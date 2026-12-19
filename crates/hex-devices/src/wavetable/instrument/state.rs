@@ -7,7 +7,7 @@ use hex_lattice_contract::{
 };
 
 pub const WAVETABLE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.wavetable");
-pub const WAVETABLE_STATE_VERSION: u32 = 1;
+pub const WAVETABLE_STATE_VERSION: u32 = 2;
 pub const MAX_WAVETABLE_VOICES: usize = 32;
 pub const DEFAULT_WAVETABLE_VOICES: u8 = 16;
 pub const DEFAULT_WAVETABLE_FRAME_SIZE: u16 = 256;
@@ -15,7 +15,7 @@ pub const MAX_WAVETABLE_EVENTS: usize = 1024;
 pub(super) const DEFAULT_MAX_EVENTS_PER_BLOCK: usize = 259;
 
 const PAYLOAD_MAGIC_V1: [u8; 4] = *b"HWT1";
-pub(super) const PAYLOAD_BYTES_V1: usize = 28;
+pub(super) const PAYLOAD_BYTES: usize = 28;
 
 /// Normalized table morph position (`0.0..=1.0`).
 pub const TABLE_POSITION: ParameterId = ParameterId::from_static(1);
@@ -130,10 +130,26 @@ pub(super) fn map_wavetable_error(error: WavetableError) -> DeviceContractError 
     }
 }
 
+/// Only explicitly selected factory patches may render without media.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WavetableSource {
+    Empty,
+    BasicShapes,
+    Asset(DeviceAssetSlot),
+}
+impl WavetableSource {
+    pub fn slot(self) -> Option<DeviceAssetSlot> {
+        match self {
+            Self::Asset(slot) => Some(slot),
+            Self::Empty | Self::BasicShapes => None,
+        }
+    }
+}
+
 /// Authored scalar state for `hex.instrument.wavetable` (no PCM or leases).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WavetableState {
-    pub slot: Option<DeviceAssetSlot>,
+    pub source: WavetableSource,
     pub frame_size: u16,
     pub table_position: f32,
     pub gain: f32,
@@ -147,7 +163,7 @@ impl WavetableState {
     /// Explicit empty silent state (unbound slot, 0 asset references).
     pub const fn empty() -> Self {
         Self {
-            slot: None,
+            source: WavetableSource::Empty,
             frame_size: DEFAULT_WAVETABLE_FRAME_SIZE,
             table_position: 0.0,
             gain: 1.0,
@@ -160,7 +176,9 @@ impl WavetableState {
 
     pub fn validate(self) -> Result<(), DeviceContractError> {
         let frame_size = usize::from(self.frame_size);
-        if !(MIN_FRAME_SIZE..=WavetableLimits::DEFAULT.max_frame_size).contains(&frame_size)
+        if (self.source == WavetableSource::BasicShapes
+            && self.frame_size != DEFAULT_WAVETABLE_FRAME_SIZE)
+            || !(MIN_FRAME_SIZE..=WavetableLimits::DEFAULT.max_frame_size).contains(&frame_size)
             || !frame_size.is_power_of_two()
         {
             return Err(DeviceContractError::MalformedState);
@@ -186,13 +204,17 @@ impl WavetableState {
     pub fn encode_payload(self) -> Result<Vec<u8>, DeviceContractError> {
         self.validate()?;
         let mut out = Vec::new();
-        out.try_reserve_exact(PAYLOAD_BYTES_V1)
+        out.try_reserve_exact(PAYLOAD_BYTES)
             .map_err(|_| DeviceContractError::MalformedState)?;
-        out.extend_from_slice(&PAYLOAD_MAGIC_V1);
+        out.extend_from_slice(if self.source == WavetableSource::BasicShapes {
+            b"HWF2"
+        } else {
+            b"HWT2"
+        });
         out.push(interp_to_u8(self.interpolation));
         out.push(self.voice_limit);
         out.extend_from_slice(&self.frame_size.to_le_bytes());
-        let raw_slot = self.slot.map_or(0_u32, DeviceAssetSlot::value);
+        let raw_slot = self.source.slot().map_or(0_u32, DeviceAssetSlot::value);
         out.extend_from_slice(&raw_slot.to_le_bytes());
         out.extend_from_slice(&self.table_position.to_le_bytes());
         out.extend_from_slice(&self.gain.to_le_bytes());
@@ -202,17 +224,31 @@ impl WavetableState {
     }
 
     pub fn decode_payload(payload: &[u8]) -> Result<Self, DeviceContractError> {
-        if payload.len() != PAYLOAD_BYTES_V1 || payload[0..4] != PAYLOAD_MAGIC_V1 {
+        Self::decode_versioned(WAVETABLE_STATE_VERSION, payload)
+    }
+
+    pub fn decode_versioned(version: u32, payload: &[u8]) -> Result<Self, DeviceContractError> {
+        let factory = match (version, payload.get(..4)) {
+            (1, Some(magic)) if magic == PAYLOAD_MAGIC_V1 => false,
+            (2, Some(b"HWT2")) => false,
+            (2, Some(b"HWF2")) => true,
+            (1 | 2, _) => return Err(DeviceContractError::MalformedState),
+            _ => return Err(DeviceContractError::UnsupportedStateVersion),
+        };
+        if payload.len() != PAYLOAD_BYTES {
             return Err(DeviceContractError::MalformedState);
         }
         let interpolation = interp_from_u8(payload[4])?;
         let voice_limit = payload[5];
         let frame_size = u16::from_le_bytes([payload[6], payload[7]]);
         let raw_slot = u32::from_le_bytes([payload[8], payload[9], payload[10], payload[11]]);
-        let slot = if raw_slot == 0 {
-            None
-        } else {
-            Some(DeviceAssetSlot::new(raw_slot).map_err(|_| DeviceContractError::MalformedState)?)
+        let source = match (factory, raw_slot) {
+            (true, 0) => WavetableSource::BasicShapes,
+            (true, _) => return Err(DeviceContractError::MalformedState),
+            (false, 0) => WavetableSource::Empty,
+            (false, id) => WavetableSource::Asset(
+                DeviceAssetSlot::new(id).map_err(|_| DeviceContractError::MalformedState)?,
+            ),
         };
         let table_position =
             f32::from_le_bytes([payload[12], payload[13], payload[14], payload[15]]);
@@ -222,7 +258,7 @@ impl WavetableState {
         let release_seconds =
             f32::from_le_bytes([payload[24], payload[25], payload[26], payload[27]]);
         let state = Self {
-            slot,
+            source,
             frame_size,
             table_position,
             gain,
@@ -245,7 +281,7 @@ impl WavetableState {
         self,
         reference: DeviceAssetReference,
     ) -> Result<NativeDeviceState, DeviceContractError> {
-        if self.slot != Some(reference.slot) {
+        if self.source.slot() != Some(reference.slot) {
             return Err(DeviceContractError::MalformedState);
         }
         self.to_native()?.with_asset_references(vec![reference])
@@ -255,11 +291,8 @@ impl WavetableState {
         if state.type_id() != WAVETABLE_TYPE_ID {
             return Err(DeviceContractError::MalformedState);
         }
-        if state.state_version() != WAVETABLE_STATE_VERSION {
-            return Err(DeviceContractError::UnsupportedStateVersion);
-        }
-        let decoded = Self::decode_payload(state.payload())?;
-        validate_asset_binding(decoded.slot, state.asset_references())?;
+        let decoded = Self::decode_versioned(state.state_version(), state.payload())?;
+        validate_asset_binding(decoded.source.slot(), state.asset_references())?;
         Ok(decoded)
     }
 }

@@ -1,6 +1,8 @@
 //! `WavetableDefinition`, preparation, and inline fixed-storage runtime factory.
 
+use super::bank::{Bank, Tables};
 use super::runtime::WavetableInstrumentRuntime;
+use super::state::WavetableSource;
 use super::state::{
     ATTACK, DEFAULT_MAX_EVENTS_PER_BLOCK, DESCRIPTORS, GAIN, INTERPOLATION, MAX_WAVETABLE_EVENTS,
     MAX_WAVETABLE_VOICES, RELEASE, TABLE_POSITION, VOICE_LIMIT, WAVETABLE_STATE_VERSION,
@@ -11,7 +13,7 @@ use crate::wavetable::{
     WavetableLimits, step_from_frequency,
 };
 use hex_lattice::{
-    DevicePreparationContext, DeviceResourceView, DeviceResources, MutableInstrumentRuntime,
+    DevicePreparationContext, DeviceResources, MutableInstrumentRuntime,
     NativeInstrumentDefinition, NativeInstrumentRuntimeLimits, PreparedAnalyticNote,
     PreparedMutableInstrumentRuntime, PreparedNativeInstrument, StereoFrame,
 };
@@ -90,15 +92,22 @@ impl NativeDeviceMetadata for WavetableDefinition {
     }
 
     fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
-        WavetableState::empty().to_native()
+        WavetableState {
+            source: WavetableSource::BasicShapes,
+            ..WavetableState::empty()
+        }
+        .to_native()
     }
 
     fn migrate_state(
         &self,
         state: &NativeDeviceState,
     ) -> Result<NativeDeviceState, DeviceContractError> {
-        WavetableState::from_native(state)?;
-        Ok(state.clone())
+        let authored = WavetableState::from_native(state)?;
+        if state.state_version() == WAVETABLE_STATE_VERSION {
+            return Ok(state.clone());
+        }
+        authored.to_native()?.with_host_metadata_from(state)
     }
 
     fn read_parameter(
@@ -209,29 +218,36 @@ fn prepare_wavetable(
         return Err(DeviceContractError::InvalidParameterValue);
     }
     let authored = WavetableState::from_native(state)?;
-    let Some(slot) = authored.slot else {
-        if !context.resources.is_empty() {
+    let source = match authored.source {
+        WavetableSource::Empty | WavetableSource::BasicShapes if !context.resources.is_empty() => {
             return Err(DeviceContractError::AssetResourcesUnavailable);
         }
-        return Ok(Box::new(EmptyWavetable));
+        WavetableSource::Empty => return Ok(Box::new(EmptyWavetable)),
+        WavetableSource::BasicShapes => {
+            Source::Factory(Bank::prepare().map_err(map_wavetable_error)?)
+        }
+        WavetableSource::Asset(slot) => {
+            let expected_ref = state
+                .asset_references()
+                .first()
+                .ok_or(DeviceContractError::MalformedState)?;
+            let view = context
+                .resources
+                .slot(slot)
+                .ok_or(DeviceContractError::AssetResourcesUnavailable)?;
+            if view.identity.asset != expected_ref.asset {
+                return Err(DeviceContractError::AssetResourcesUnavailable);
+            }
+            Source::Imported(
+                PreparedWavetableSource::prepare_on_control(
+                    view,
+                    usize::from(authored.frame_size),
+                    WavetableLimits::DEFAULT,
+                )
+                .map_err(map_wavetable_error)?,
+            )
+        }
     };
-    let expected_ref = state
-        .asset_references()
-        .first()
-        .ok_or(DeviceContractError::MalformedState)?;
-    let view = context
-        .resources
-        .slot(slot)
-        .ok_or(DeviceContractError::AssetResourcesUnavailable)?;
-    if view.identity.asset != expected_ref.asset {
-        return Err(DeviceContractError::AssetResourcesUnavailable);
-    }
-    let source = PreparedWavetableSource::prepare_on_control(
-        view,
-        usize::from(authored.frame_size),
-        WavetableLimits::DEFAULT,
-    )
-    .map_err(map_wavetable_error)?;
 
     let mut phase_steps = [None; 128];
     let freqs = context.tuning.frequencies();
@@ -323,11 +339,17 @@ impl PreparedNativeInstrument for PreparedWavetableInstrument {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Source {
+    Factory(Bank),
+    Imported(PreparedWavetableSource),
+}
+
 /// 100% inline fixed-storage factory for `hex.instrument.wavetable`.
 /// Owns zero PCM buffers, zero `Arc`s, and zero heap children.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PreparedWavetableInstrumentRuntime {
-    pub(super) source: PreparedWavetableSource,
+    source: Source,
     pub(super) output_sample_rate: u32,
     pub(super) table_position: f64,
     pub(super) master_gain: f64,
@@ -346,12 +368,23 @@ impl PreparedWavetableInstrumentRuntime {
     pub(super) fn find_resource<'a>(
         &self,
         resources: &'a dyn DeviceResources,
-    ) -> Option<DeviceResourceView<'a>> {
-        let key = self.source.key();
+    ) -> Option<Tables<'a>> {
+        let source = match self.source {
+            Source::Factory(bank) => return resources.is_empty().then_some(Tables::Factory(bank)),
+            Source::Imported(source) => source,
+        };
+        let key = source.key();
         let limit = resources.len().min(MAX_DEVICE_ASSET_REFERENCES);
         (0..limit)
             .filter_map(|i| resources.get(i))
             .find(|view| key.matches(*view))
+            .map(|view| {
+                Tables::Imported(
+                    view.pcm,
+                    source.layout().frame_size(),
+                    source.layout().table_count(),
+                )
+            })
     }
 }
 

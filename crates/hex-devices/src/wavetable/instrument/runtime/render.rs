@@ -215,8 +215,8 @@ impl WavetableInstrumentRuntime {
         let Some(view) = self.prepared.find_resource(resources) else {
             return;
         };
-        let layout = self.prepared.source.layout();
-        let frame_size = layout.frame_size();
+        let (frame_size, table_count) = view.geometry();
+        let factory = matches!(view, super::super::bank::Tables::Factory(_));
         let voice_limit = self.prepared.voice_limit;
         let mut cursor = 0_usize;
         let mut span_start = 0_usize;
@@ -316,7 +316,7 @@ impl WavetableInstrumentRuntime {
                     )
                 };
                 let (table_a, table_b, morph) =
-                    table_indices(layout.table_count(), eff_prepared.table_position);
+                    table_indices(table_count, eff_prepared.table_position);
                 let slice = TableSampleSlice {
                     base_a: table_a * frame_size,
                     base_b: table_b * frame_size,
@@ -326,7 +326,7 @@ impl WavetableInstrumentRuntime {
                     phase_scale: (frame_size as f64) / TWO_POW_64,
                 };
                 let morphing = slice.base_a != slice.base_b && slice.morph != 0.0;
-                let tables = DirectTables::from_pcm(view.pcm, slice);
+                let tables = DirectTables::from_pcm(view.pcm(0), slice);
                 let active = &mut self.active;
                 let fading = &mut self.fading;
                 let chunk_acc = &mut acc[..run_len];
@@ -334,7 +334,7 @@ impl WavetableInstrumentRuntime {
                 tables.with_precomputed_cubic(
                     eff_prepared.interpolation,
                     morphing,
-                    active_len + fading_len,
+                    if factory { 0 } else { active_len + fading_len },
                     |precomputed| {
                         let ctx = VoiceChunkContext {
                             prepared: &eff_prepared,
@@ -349,7 +349,7 @@ impl WavetableInstrumentRuntime {
                             if let Some(mut voice) = active[slot_idx] {
                                 let gain_entry = gain_indices[k].map(|gi| &gains[gi]);
                                 let voice_midi_gain = midi_gain * voice.pressure_gain();
-                                let alive = if voice.timbre == 0 {
+                                let alive = if !factory && voice.timbre == 0 {
                                     let voice_ctx = VoiceChunkContext {
                                         midi_gain: voice_midi_gain,
                                         ..ctx
@@ -365,8 +365,7 @@ impl WavetableInstrumentRuntime {
                                     let voice_pos = (eff_prepared.table_position
                                         + 0.5 * (f64::from(voice.timbre) / 127.0))
                                         .clamp(0.0, 1.0);
-                                    let (va, vb, vm) =
-                                        table_indices(layout.table_count(), voice_pos);
+                                    let (va, vb, vm) = table_indices(table_count, voice_pos);
                                     let vslice = TableSampleSlice {
                                         base_a: va * frame_size,
                                         base_b: vb * frame_size,
@@ -377,7 +376,10 @@ impl WavetableInstrumentRuntime {
                                     };
                                     let vmorphing =
                                         vslice.base_a != vslice.base_b && vslice.morph != 0.0;
-                                    let vtables = DirectTables::from_pcm(view.pcm, vslice);
+                                    let vtables = DirectTables::from_pcm(
+                                        view.pcm(voice.effective_step),
+                                        vslice,
+                                    );
                                     let vctx = VoiceChunkContext {
                                         prepared: &eff_prepared,
                                         tables: &vtables,
@@ -400,9 +402,23 @@ impl WavetableInstrumentRuntime {
                         for &slot_idx in &fading_indices[..fading_len] {
                             if let Some(mut fv) = fading[slot_idx] {
                                 let voice_midi_gain = midi_gain * fv.voice.pressure_gain();
-                                let voice_ctx = VoiceChunkContext {
-                                    midi_gain: voice_midi_gain,
-                                    ..ctx
+                                let band;
+                                let voice_ctx = if factory {
+                                    band = DirectTables::from_pcm(
+                                        view.pcm(fv.voice.effective_step),
+                                        slice,
+                                    );
+                                    VoiceChunkContext {
+                                        tables: &band,
+                                        precomputed: PrecomputedCubic::None,
+                                        midi_gain: voice_midi_gain,
+                                        ..ctx
+                                    }
+                                } else {
+                                    VoiceChunkContext {
+                                        midi_gain: voice_midi_gain,
+                                        ..ctx
+                                    }
                                 };
                                 let alive =
                                     Self::render_fading_voice_chunk(&voice_ctx, &mut fv, chunk_acc);

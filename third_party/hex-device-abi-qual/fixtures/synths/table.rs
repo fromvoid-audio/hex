@@ -72,7 +72,7 @@ pub(super) fn bind(
         asset: view.identity.asset,
     };
     let state = WavetableState {
-        slot: Some(view.slot),
+        source: hex_devices::wavetable::WavetableSource::Asset(view.slot),
         ..*authored
     }
     .to_native_with_asset(binding)

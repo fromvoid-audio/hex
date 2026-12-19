@@ -1339,7 +1339,7 @@ fn compare_sampled(
                 };
                 let mut native = WavetableState {
                     frame_size,
-                    slot: Some(binding.slot),
+                    source: hex_devices::wavetable::WavetableSource::Asset(binding.slot),
                     ..WavetableState::empty()
                 }
                 .to_native_with_asset(binding)
@@ -1352,6 +1352,11 @@ fn compare_sampled(
                         let invalid = package.with_preparation_state(&installed, bad).unwrap();
                         assert!(package.prepare_instrument(&invalid, &ctx).is_err());
                     }
+                    let mut legacy = setup.clone();
+                    legacy[..4].copy_from_slice(&1_u32.to_le_bytes());
+                    legacy[4..8].copy_from_slice(b"HWT1");
+                    let prior = package.with_preparation_state(&installed, &legacy).unwrap();
+                    package.prepare_instrument(&prior, &ctx).unwrap();
                     setup[0] += 1;
                     let newer = package.with_preparation_state(&installed, &setup).unwrap();
                     assert!(package.prepare_instrument(&newer, &ctx).is_err());

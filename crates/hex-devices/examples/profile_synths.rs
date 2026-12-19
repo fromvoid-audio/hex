@@ -82,7 +82,7 @@ fn make_wavetable_runtime(
     let resources = BorrowedDeviceResources(std::slice::from_ref(&view));
     let tuning = TuningTable::default();
     let state = WavetableState {
-        slot: Some(slot),
+        source: hex_devices::wavetable::WavetableSource::Asset(slot),
         frame_size: 256,
         table_position,
         gain: 1.0,

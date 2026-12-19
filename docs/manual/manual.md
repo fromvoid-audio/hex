@@ -1007,7 +1007,9 @@ minimal zero-parameter analytic sine-wave instrument, tuning-aware for quick tes
 
 ## wavetable `[early / underdeveloped]`
 
-> [early / underdeveloped] `wavetable` has a complete borrowed-pcm dsp oscillator kernel (`table position`, `gain`, `attack`, `release`, `interpolation`, `voice limit`), but currently exposes only a generic 6-row parameter panel and **has no ui workflow yet to load or import custom wavetable pcm files**.
+insert `wavetable` on a track and play a midi note. move `table position` from left to right to blend from sine through triangle and saw to square. high notes use fewer harmonics. adjust `attack` and `release` to shape the start and end of each note. `voice limit` sets the number of simultaneous voices.
+
+older patches with no table stay silent. patches with a project sample keep their original source.
 
 open the modulator bank to map supported wavetable controls. custom wavetable pcm import remains unavailable.
 

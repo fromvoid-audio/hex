@@ -1,4 +1,4 @@
-use super::state::PAYLOAD_BYTES_V1;
+use super::state::PAYLOAD_BYTES;
 use super::*;
 use crate::wavetable::WavetableInterpolation;
 use hex_lattice::{
@@ -53,12 +53,19 @@ fn dft_magnitude(signal: &[f32], freq_hz: f64, sample_rate: u32) -> f64 {
 }
 
 #[test]
-fn default_state_is_empty_silent_and_refuses_unexpected_resources() {
+fn legacy_unbound_state_is_empty_silent_and_refuses_unexpected_resources() {
     let registry = crate::native_instrument_registry().unwrap();
     let def = registry.definition(WAVETABLE_TYPE_ID).unwrap();
     assert!(def.supports_asset_resources());
     assert!(def.resource_factory_inline_bound().is_some_and(|b| b > 0));
-    let state = def.default_state().unwrap();
+    // Original HWT1 bytes: Hermite, 16 voices, 256 frames, unbound, 0/1/2 ms/20 ms.
+    let bytes = vec![
+        72, 87, 84, 49, 1, 16, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 63, 111, 18, 3, 59, 10,
+        215, 163, 60,
+    ];
+    let old = NativeDeviceState::new(WAVETABLE_TYPE_ID, 1, bytes).unwrap();
+    let state = def.migrate_state(&old).unwrap();
+    assert_eq!(state, WavetableState::empty().to_native().unwrap());
     assert!(state.asset_references().is_empty());
 
     let tuning = TuningTable::default();
@@ -104,7 +111,7 @@ fn default_state_is_empty_silent_and_refuses_unexpected_resources() {
 fn state_codec_parameters_migration_and_malformed_refusals() {
     let s1 = DeviceAssetSlot::new(1).unwrap();
     let authored = WavetableState {
-        slot: Some(s1),
+        source: WavetableSource::Asset(s1),
         frame_size: 256,
         table_position: 0.35,
         gain: 0.8,
@@ -120,7 +127,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         .unwrap()
         .with_output_gain_millidb(200)
         .unwrap();
-    assert_eq!(native.payload().len(), PAYLOAD_BYTES_V1);
+    assert_eq!(native.payload().len(), PAYLOAD_BYTES);
     assert_eq!(WavetableState::from_native(&native).unwrap(), authored);
 
     // Parameter read/patch preserves slot, frame_size, asset references, and host gains.
@@ -146,10 +153,10 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
     assert_eq!(decoded.table_position, 0.75);
     assert_eq!(decoded.interpolation, WavetableInterpolation::CubicHermite);
     assert_eq!(decoded.voice_limit, 4);
-    assert_eq!(decoded.slot, Some(s1));
+    assert_eq!(decoded.source.slot(), Some(s1));
     assert_eq!(decoded.frame_size, 256);
 
-    // Migration accepts v1 and rejects v0 / v2+.
+    // Migration preserves the bound source and host metadata.
     assert_eq!(
         WAVETABLE_DEFINITION.migrate_state(&patched).unwrap(),
         patched
@@ -158,7 +165,27 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         NativeDeviceState::new(WAVETABLE_TYPE_ID, 0, patched.payload().to_vec()).unwrap_err(),
         DeviceContractError::InvalidStateVersion
     );
-    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 2, patched.payload().to_vec())
+    let mut historical = patched.payload().to_vec();
+    historical[..4].copy_from_slice(b"HWT1");
+    let legacy = NativeDeviceState::new(WAVETABLE_TYPE_ID, 1, historical)
+        .unwrap()
+        .with_host_metadata_from(&patched)
+        .unwrap();
+    assert_eq!(
+        WAVETABLE_DEFINITION.migrate_state(&legacy).unwrap(),
+        patched
+    );
+    let mut invalid_factory = patched.payload().to_vec();
+    invalid_factory[..4].copy_from_slice(b"HWF2");
+    assert_eq!(
+        WavetableState::decode_payload(&invalid_factory),
+        Err(DeviceContractError::MalformedState)
+    );
+    assert_eq!(
+        WavetableState::decode_versioned(1, patched.payload()),
+        Err(DeviceContractError::MalformedState)
+    );
+    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 3, patched.payload().to_vec())
         .unwrap()
         .with_asset_references(patched.asset_references().to_vec())
         .unwrap();
@@ -228,7 +255,7 @@ fn independent_pitch_table_position_interpolation_spectral_and_partition_oracle(
             WavetableInterpolation::CubicHermite,
         ] {
             let state = WavetableState {
-                slot: Some(s1),
+                source: WavetableSource::Asset(s1),
                 frame_size: frame_size as u16,
                 table_position: pos,
                 gain: 1.0,
@@ -344,7 +371,7 @@ fn bounded_voices_stealing_held_overflow_and_stale_resource_refusal() {
     let resources = BorrowedDeviceResources(&views);
     let tuning = TuningTable::default();
     let state = WavetableState {
-        slot: Some(s1),
+        source: WavetableSource::Asset(s1),
         frame_size: 256,
         table_position: 0.0,
         gain: 1.0,
@@ -491,7 +518,7 @@ fn span_rendering_pitch_bend_cc121_and_fading_are_bit_exact_across_block_partiti
     let resources = BorrowedDeviceResources(&views);
     let tuning = TuningTable::default();
     let state = WavetableState {
-        slot: Some(s1),
+        source: WavetableSource::Asset(s1),
         frame_size: frame_size as u16,
         table_position: 0.4,
         gain: 0.8,
@@ -674,7 +701,7 @@ fn precomputed_cubic_polyphonic_matches_single_voice_oracle_bit_for_bit() {
         };
         let resources = BorrowedDeviceResources(std::slice::from_ref(&view));
         let state = WavetableState {
-            slot: Some(slot),
+            source: WavetableSource::Asset(slot),
             frame_size: frame_size as u16,
             table_position: table_pos,
             gain: 0.9,
@@ -784,7 +811,7 @@ fn wavetable_mixes_additively_into_nonzero_buffer_across_quiescent_and_active_bl
     let resources = BorrowedDeviceResources(&views);
     let tuning = TuningTable::default();
     let state = WavetableState {
-        slot: Some(s1),
+        source: WavetableSource::Asset(s1),
         frame_size: frame_size as u16,
         table_position: 0.0,
         gain: 0.8,
@@ -851,7 +878,7 @@ fn wavetable_per_note_mpe_timbre_and_pressure_modulate_targeted_voice_only() {
     let resources = BorrowedDeviceResources(&views);
     let tuning = TuningTable::default();
     let state = WavetableState {
-        slot: Some(s1),
+        source: WavetableSource::Asset(s1),
         frame_size: frame_size as u16,
         table_position: 0.0,
         gain: 0.8,
@@ -936,4 +963,62 @@ fn wavetable_per_note_mpe_timbre_and_pressure_modulate_targeted_voice_only() {
     );
     let peak = |buf: &[[f32; 2]]| buf.iter().map(|f| f[0].abs()).fold(0.0_f32, f32::max);
     assert!(peak(&with_pressure) > peak(&base) * 1.45);
+}
+
+#[test]
+fn inserted_wavetable_plays_without_media_and_releases() {
+    let registry = crate::native_instrument_registry().unwrap();
+    let def = registry.definition(WAVETABLE_TYPE_ID).unwrap();
+    let state = def.default_state().unwrap();
+    let tuning = TuningTable::default();
+    let resources = &EMPTY_DEVICE_RESOURCES;
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &tuning,
+        resources,
+    };
+    let mut spectra = Vec::new();
+    for position in [0., 1.] {
+        let patch = def
+            .patch_parameter(&state, TABLE_POSITION, ParameterValue::Float(position))
+            .unwrap();
+        let recalled = def.migrate_state(&patch).unwrap();
+        assert_eq!(patch, recalled);
+        let prepared = def.prepare_instrument(&recalled, &ctx).unwrap();
+        let factory = prepared
+            .prepare_mutable_runtime()
+            .unwrap()
+            .expect("new patches must play without external media");
+        let mut rt = factory.create_runtime();
+        let events = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 69,
+                velocity: 127,
+            },
+            NativeInstrumentEvent::NotePitchBend {
+                frame_offset: 2400,
+                occurrence_id: 1_u64.try_into().unwrap(),
+                cents: 6000,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 3600,
+                occurrence_id: 1,
+            },
+        ];
+        let mut out = vec![[0.; 2]; 4800];
+        rt.preflight_events(&events, out.len(), resources).unwrap();
+        rt.process_block(&events, &mut out, resources);
+        assert!(out[4600..].iter().all(|f| *f == [0.; 2]));
+        // Exactly eleven cycles at 440 Hz, after attack, to avoid DFT leakage.
+        let mono: Vec<_> = out[1200..2400].iter().map(|f| f[0]).collect();
+        assert!(dft_magnitude(&mono, 440., 48000) > 0.1);
+        spectra.push(dft_magnitude(&mono, 1320., 48000));
+        // At 14,080 Hz an unfiltered square would fold its third harmonic to 5,760 Hz.
+        let high: Vec<_> = out[2400..3600].iter().map(|f| f[0]).collect();
+        assert!(dft_magnitude(&high, 14_080., 48_000) > 0.9);
+        assert!(dft_magnitude(&high, 5_760., 48_000) < 0.001);
+    }
+    assert!(spectra[0] < 0.001 && spectra[1] > 0.05, "{spectra:?}");
 }
