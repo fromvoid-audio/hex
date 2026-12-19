@@ -402,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_io_errors_and_limits_retained_entries() {
+    fn reports_missing_and_denied_directory_errors() {
         let missing = TestTempDir::path_only("hex-library-missing");
         let error = scan_directory(&missing).expect_err("missing folder must fail");
         assert!(error.to_string().contains("could not read"));
@@ -415,32 +415,48 @@ mod tests {
         };
         assert!(denied.is_permission_denied());
         assert_eq!(denied.user_message(), "folder access denied");
-
-        let fixture = Fixture::new();
-        for index in 0..(MAX_RETAINED_ENTRIES + 1) {
-            fixture.file(&format!("{index:04}.wav"));
-        }
-        let listing = scan_directory(&fixture.0).expect("scan");
-        assert_eq!(listing.entries.len(), MAX_RETAINED_ENTRIES);
-        assert!(listing.truncated);
-        assert_eq!(listing.enumerated_entries, MAX_RETAINED_ENTRIES + 1);
     }
 
     #[test]
     fn caps_enumeration_and_keeps_listing_bounds() {
         let fixture = Fixture::new();
-        for index in 0..=MAX_ENUMERATED_ENTRIES {
-            fixture.file(&format!("{index:05}.wav"));
+        for index in 0..MAX_RETAINED_ENTRIES {
+            fixture.file(&format!("{index:04}.wav"));
         }
-        let listing = scan_directory(&fixture.0).expect("bounded scan");
-        assert_eq!(listing.enumerated_entries, MAX_ENUMERATED_ENTRIES);
-        assert!(listing.truncated);
-        assert_eq!(listing.entries.len(), MAX_RETAINED_ENTRIES);
-        assert!(
-            listing.entries.capacity() <= MAX_RETAINED_ENTRIES,
-            "a capped scan retained {} row slots",
-            listing.entries.capacity()
-        );
+        let exact = scan_directory(&fixture.0).unwrap();
+        assert_eq!(exact.entries.len(), MAX_RETAINED_ENTRIES);
+        assert!(!exact.truncated);
+
+        fixture.file("extra.wav");
+        let retained = scan_directory(&fixture.0).unwrap();
+        assert_eq!(retained.enumerated_entries, MAX_RETAINED_ENTRIES + 1);
+        assert!(retained.truncated);
+        assert_eq!(retained.entries, exact.entries);
+        assert!(retained.entries.capacity() <= MAX_RETAINED_ENTRIES);
+
+        // Hidden entries count towards enumeration without triggering the
+        // retained-row limit, so only iterator lookahead can flag overflow.
+        fs::rename(fixture.0.join("extra.wav"), fixture.0.join(".extra")).unwrap();
+        for index in MAX_RETAINED_ENTRIES + 1..MAX_ENUMERATED_ENTRIES {
+            fixture.file(&format!(".{index}"));
+        }
+        let full = scan_directory(&fixture.0).unwrap();
+        assert_eq!(full.enumerated_entries, MAX_ENUMERATED_ENTRIES);
+        assert!(!full.truncated);
+        assert_eq!(full.entries, exact.entries);
+
+        fixture.file(".overflow");
+        let capped = scan_directory(&fixture.0).unwrap();
+        assert_eq!(capped.enumerated_entries, MAX_ENUMERATED_ENTRIES);
+        assert!(capped.truncated);
+
+        // Whichever entry is skipped, a full page of audio must now fit.
+        fs::rename(fixture.0.join(".extra"), fixture.0.join("extra.wav")).unwrap();
+        let both = scan_directory(&fixture.0).unwrap();
+        assert_eq!(both.enumerated_entries, MAX_ENUMERATED_ENTRIES);
+        assert!(both.truncated);
+        assert_eq!(both.entries.len(), MAX_RETAINED_ENTRIES);
+        assert!(both.entries.capacity() <= MAX_RETAINED_ENTRIES);
     }
 
     #[test]
