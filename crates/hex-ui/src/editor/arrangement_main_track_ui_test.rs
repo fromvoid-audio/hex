@@ -415,8 +415,9 @@ fn unsnapped_main_gestures_keep_main_geometry_after_resize_and_pan(cx: &mut Test
             // Grabbing the selected rectangle without moving must not shift its contents.
             let handle_y = lane.top + 2.0;
             assert!(view.begin_main_time_range_move_gesture(x, handle_y));
-            assert!(view.update_time_range_move_gesture(x, handle_y, true));
+            assert!(!view.update_time_range_move_gesture(x, handle_y, true));
             assert!(view.finish_time_range_move_gesture());
+            assert_eq!(view.normalized_time_selection().as_ref(), Some(&range));
             assert!(view.test_probes.last_enqueued_edit.is_none());
 
             assert!(view.begin_main_time_selection_gesture(x, y, true, false));

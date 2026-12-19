@@ -1044,6 +1044,7 @@ mod tests {
             .debug_bounds(marker)
             .expect("authored gain point")
             .center();
+        let prior = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().clone());
         visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
         editor.read_with(&visual, |view, _| {
             assert!(view.tracks.gain_lane.draft.is_some())
@@ -1064,11 +1065,13 @@ mod tests {
         pump(&mut visual, &editor);
         editor.read_with(&visual, |view, _| {
             assert!(view.tracks.gain_lane.pending.is_none());
-            assert!(view.error.as_ref().is_some_and(|error| {
-                error
-                    .to_string()
-                    .contains("sampler supports private offline export")
-            }));
+            let current = view.state.as_ref().unwrap();
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert_eq!(current.revision, prior.revision + 1);
+            assert_eq!(
+                current.project.track(track).unwrap().gain_envelope(),
+                prior.project.track(track).unwrap().gain_envelope()
+            );
         });
         visual.run_until_parked();
         visual.simulate_click(sampler_at, Modifiers::default());

@@ -580,7 +580,7 @@ fn selected_lane_palette_and_paint_order_preserve_clip_fill_and_outer_selection_
             visual.rendered_background(header),
             Some(
                 gpui::Hsla::from(gpui::rgb(expected_tint))
-                    .alpha(0.32)
+                    .alpha(0.46)
                     .into()
             )
         );
