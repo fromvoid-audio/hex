@@ -29,7 +29,7 @@ impl EditorView {
         let track_name = track.name().to_owned();
         let name_colors = theme::element_colors(active_theme, track.color());
         let (name_fill, name_text) = if track_selected {
-            (name_colors.accent, name_colors.accent_text)
+            (name_colors.selected_track, name_colors.selected_track_text)
         } else {
             (name_colors.muted, name_colors.muted_text)
         };
@@ -406,7 +406,7 @@ impl EditorView {
             .map(|(depth, &(ancestor, color))| {
                 let identity = theme::element_colors(active_theme, color);
                 let fill = if self.tracks.selection.contains(ancestor) {
-                    identity.accent
+                    identity.selected_track
                 } else {
                     identity.muted
                 };
@@ -459,7 +459,7 @@ impl EditorView {
                 .absolute()
                 .inset_0()
                 .debug_selector(move || format!("selected-track-header-wash-{}", track_id.value()))
-                .bg(gpui::Hsla::from(rgb(theme::track_selection_fill(active_theme))).alpha(0.46))
+                .bg(gpui::Hsla::from(rgb(theme::track_selection_fill(active_theme))).alpha(0.23))
         }))
         .track_focus(&header_focus)
         .key_context("hex_track_header")
