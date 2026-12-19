@@ -134,6 +134,44 @@ fn maximal_provenance_preserves_original_bytes_and_source_identity() {
 }
 
 #[test]
+fn save_confirmation_tracks_the_first_byte_beyond_the_reader_limit() {
+    let dir = crate::common::TempDir::new("hex-confirmation");
+    let path = dir.join("small.hex");
+    let small = Project::new(48_000).unwrap();
+    save_new(&path, &small).unwrap();
+    let (_, small_token) = hex_storage::load_with_token(&path).unwrap();
+    // An explicit ceiling uses the same rule: only crossing it from at/below asks.
+    let small_len = fs::read(&path).unwrap().len();
+    assert!(
+        !small_token
+            .requires_save_confirmation_within(&small, small_len)
+            .unwrap()
+    );
+    let mut grown = Editor::new(small, 1).unwrap();
+    grown
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "t".into(),
+        }))
+        .unwrap();
+    let grown_len = encode(grown.project()).unwrap().len();
+    assert!(grown_len > small_len);
+    for (limit, expected) in [
+        (small_len - 1, false), // Already above the ceiling.
+        (small_len, true),
+        (grown_len - 1, true),
+        (grown_len, false),
+    ] {
+        assert_eq!(
+            small_token
+                .requires_save_confirmation_within(grown.project(), limit)
+                .unwrap(),
+            expected,
+            "reader limit {limit}"
+        );
+    }
+}
+
+#[test]
 fn large_documents_save_replace_recover_and_checkpoint_without_truncation() {
     use hex_storage::{
         Journal, JournalRestartToken, load_journal, load_recovery, load_with_token,
@@ -156,30 +194,6 @@ fn large_documents_save_replace_recover_and_checkpoint_without_truncation() {
     let (_, small_token) = load_with_token(&path).unwrap();
     assert!(!small_token.requires_save_confirmation(&small).unwrap());
     assert!(small_token.requires_save_confirmation(large).unwrap());
-    // An explicit ceiling uses the same rule: only crossing it from at/below asks.
-    let small_len = fs::read(&path).unwrap().len();
-    assert!(
-        !small_token
-            .requires_save_confirmation_within(&small, small_len)
-            .unwrap()
-    );
-    let mut grown = Editor::new(small.clone(), 1).unwrap();
-    grown
-        .execute(Command::from(hex_project::TrackCommand::AddTrack {
-            name: "t".into(),
-        }))
-        .unwrap();
-    assert!(
-        small_token
-            .requires_save_confirmation_within(grown.project(), small_len)
-            .unwrap()
-    );
-    // Already above the ceiling: no new compatibility loss to confirm.
-    assert!(
-        !small_token
-            .requires_save_confirmation_within(large, small_len - 1)
-            .unwrap()
-    );
     replace_existing(&path, &small_token, large).unwrap();
     let (reopened, token) = load_with_token(&path).unwrap();
     assert_eq!(reopened, *large);
@@ -188,7 +202,10 @@ fn large_documents_save_replace_recover_and_checkpoint_without_truncation() {
     assert_eq!(load_recovery(&path).unwrap().project, small);
     replace_existing(&path, &token, large).unwrap();
     assert_eq!(load_recovery(&path).unwrap().project, *large);
+    let saved = fs::read(&path).unwrap();
+    assert!(saved.len() > LEGACY_READER_DOCUMENT_BYTES);
     assert!(replace_existing(&path, &small_token, &small).is_err());
+    assert_eq!(fs::read(&path).unwrap(), saved);
     assert_eq!(load(&path).unwrap(), *large);
     let copy = dir.join("copy.hex");
     save_new(&copy, large).unwrap();
