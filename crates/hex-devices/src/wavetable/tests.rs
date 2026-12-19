@@ -399,3 +399,24 @@ fn basic_shapes_refuse_invalid_bands() {
         );
     }
 }
+
+#[test]
+fn factory_spectra_scan_without_dc_or_out_of_band_partials() {
+    assert!(factory_cycles(BANK_NAMES.len(), 48000, 220.).is_err());
+    for id in 0..BANK_NAMES.len() {
+        let low = factory_cycles(id, 48000, 180.).unwrap();
+        assert_eq!(low.len(), 1024);
+        for frame in low.chunks_exact(256) {
+            assert!(frame.iter().all(|v| v.is_finite() && v.abs() <= 1.));
+            assert!(frame.iter().any(|v| v.abs() == 1.));
+            assert!(frame.iter().sum::<f32>().abs() < 0.0001);
+        }
+        assert_ne!(low[..256], low[768..]);
+        let high = factory_cycles(id, 48000, 13000.).unwrap();
+        for frame in high.chunks_exact(256) {
+            for (i, s) in frame.iter().enumerate() {
+                assert!((*s - (std::f32::consts::TAU * i as f32 / 256.).sin()).abs() < 1e-5);
+            }
+        }
+    }
+}

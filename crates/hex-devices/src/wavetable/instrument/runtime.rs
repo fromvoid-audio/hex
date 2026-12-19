@@ -155,8 +155,8 @@ impl WavetableInstrumentRuntime {
             ParameterValue::Float((prepared.release_frames as f64 / sr) as f32),
             ParameterValue::Choice(u32::from(interp_to_u8(prepared.interpolation))),
         ]);
-        for (target, value) in values[5..].iter_mut().zip(prepared.mix.0) {
-            *target = ParameterValue::Float(value);
+        for (i, target) in values[5..].iter_mut().enumerate() {
+            *target = prepared.mix.value(i);
         }
         values
     }

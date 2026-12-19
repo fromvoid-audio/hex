@@ -60,7 +60,7 @@ def main():
             if resource_tail:
                 capabilities |= 1 << 21
             package = "hex.pkg.sampler.modes" if resource_tail else f"hex.pkg.{name}.full"
-            patch = {"sine": 6, "operator": 9, "sampler": 9, "fm4": 9, "wavetable": 10}.get(name, 7)
+            patch = {"sine": 6, "operator": 9, "sampler": 9, "fm4": 9, "wavetable": 11}.get(name, 7)
             source = work / f"{name}.c"
             source.write_text(f'#define SOURCE_ID "hex.instrument.{name}"\n'
                               f'#define PACKAGE_ID "{package}"\n'

@@ -10,9 +10,9 @@ use std::sync::OnceLock;
 
 pub(super) fn width(view: &EditorView, device: DeviceId) -> f32 {
     if view.device_panel.expanded_wavetable == Some(device) {
-        1100.
+        1280.
     } else {
-        818.
+        1028.
     }
 }
 
@@ -41,6 +41,7 @@ pub(super) fn render_body(
                     p.value,
                 ) {
                     ParameterValue::Float(v) if v.is_finite() => Some(v),
+                    ParameterValue::Choice(v) => Some(v as f32),
                     _ => None,
                 }
             })
@@ -50,6 +51,16 @@ pub(super) fn render_body(
     let position_b = value(wt::B_POSITION).clamp(0., 1.);
     let attack = value(wt::ATTACK);
     let release = value(wt::RELEASE);
+    let mut shape = |bank, mode, amount| Scope {
+        bank: value(bank) as usize,
+        warp: wt::Warp {
+            mode: value(mode) as u32,
+            amount: f64::from(value(amount)),
+        },
+        expanded,
+    };
+    let shape_a = shape(wt::A_BANK, wt::A_WARP, wt::A_AMOUNT);
+    let shape_b = shape(wt::B_BANK, wt::B_WARP, wt::B_AMOUNT);
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Instrument,
         type_id: model.type_id,
@@ -76,7 +87,7 @@ pub(super) fn render_body(
             .unwrap_or_else(|| div().child(theme::text("unavailable")))
     };
     let dial = ControlPresentation::CompactDial;
-    let mut oscillator_controls = |[scan, coarse, fine, pan, level]: [ParameterId; 5]| {
+    let mut oscillator_controls = |[scan, coarse, fine, pan, level, amount]: [ParameterId; 6]| {
         let small = ControlPresentation::MicroDial;
         [
             control(scan, "position", small, Some(Codec::Percent)),
@@ -84,6 +95,7 @@ pub(super) fn render_body(
             control(fine, "fine", small, None),
             control(pan, "pan", small, Some(Codec::Balance)),
             control(level, "level", small, Some(Codec::Percent)),
+            control(amount, "warp", small, Some(Codec::Percent)),
         ]
     };
     let controls_a = oscillator_controls([
@@ -92,6 +104,7 @@ pub(super) fn render_body(
         wt::A_FINE,
         wt::A_PAN,
         wt::A_LEVEL,
+        wt::A_AMOUNT,
     ]);
     let controls_b = oscillator_controls([
         wt::B_POSITION,
@@ -99,7 +112,45 @@ pub(super) fn render_body(
         wt::B_FINE,
         wt::B_PAN,
         wt::B_LEVEL,
+        wt::B_AMOUNT,
     ]);
+    let mut header = |name, bank, mode, bank_tag: &'static str, warp_tag: &'static str| {
+        let bank = match source {
+            Ok(wt::WavetableSource::BasicShapes) => {
+                control(bank, "bank", ControlPresentation::CompactWideSelector, None)
+                    .debug_selector(move || bank_tag.into())
+            }
+            Ok(wt::WavetableSource::Asset(_)) => div().child(theme::text("sample table")),
+            _ => div().child(theme::text("empty table")),
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(4.))
+            .text_size(px(10.))
+            .text_color(rgb(theme::color_in(theme, PaletteRole::Muted)))
+            .child(theme::text(name))
+            .child(bank)
+            .child(
+                control(mode, "warp", ControlPresentation::CompactSelector, None)
+                    .debug_selector(move || warp_tag.into()),
+            )
+    };
+    let header_a = header(
+        "osc a",
+        wt::A_BANK,
+        wt::A_WARP,
+        "wavetable-bank-a",
+        "wavetable-warp-a",
+    );
+    let header_b = header(
+        "osc b",
+        wt::B_BANK,
+        wt::B_WARP,
+        "wavetable-bank-b",
+        "wavetable-warp-b",
+    );
     let sub = control(wt::SUB_LEVEL, "sub", dial, Some(Codec::Percent));
     let gain = control(wt::GAIN, "gain", dial, Some(Codec::AmplitudeDb));
     let attack_dial = control(wt::ATTACK, "attack", dial, Some(Codec::Seconds));
@@ -119,90 +170,90 @@ pub(super) fn render_body(
     let accent = theme::color_in(theme, PaletteRole::WarmAccent);
     let wave = theme::color_in(theme, PaletteRole::Waveform);
     let muted = theme::color_in(theme, PaletteRole::Muted);
-    let label = match source {
-        Ok(wt::WavetableSource::BasicShapes) => "basic shapes",
-        Ok(wt::WavetableSource::Asset(_)) => "sample table",
-        _ => "empty table",
-    };
-    let make_graph =
-        |parameter, position: f32, selector: &'static str, marker: &'static str, accent| {
-            let mut graph = div()
-                .flex_1()
-                .min_h_0()
-                .relative()
-                .overflow_hidden()
-                .debug_selector(move || selector.into());
-            if matches!(source, Ok(wt::WavetableSource::BasicShapes)) {
-                graph = graph
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| {
-                                paint_stack(bounds, window, position, expanded, wave, accent);
-                            },
-                        )
-                        .size_full(),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .left(relative(0.035 + 0.15 * position))
-                            .top(relative(0.76 - 0.52 * position))
-                            .ml(px(-2.5))
-                            .mt(px(-2.5))
-                            .size(px(5.))
-                            .child(
-                                canvas(
-                                    |_, _, _| (),
-                                    move |bounds, _, window, _| {
-                                        window.paint_quad(
-                                            gpui::fill(bounds, rgb(accent)).corner_radii(px(2.5)),
-                                        );
-                                    },
-                                )
-                                .size_full(),
-                            )
-                            .debug_selector(move || marker.into()),
-                    );
-            } else {
-                graph = graph
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_xs()
-                    .text_color(rgb(muted))
-                    .child(theme::text(
-                        if matches!(source, Ok(wt::WavetableSource::Asset(_))) {
-                            "sample preview unavailable"
-                        } else {
-                            "no waveform loaded"
+    let make_graph = |parameter,
+                      position: f32,
+                      selector: &'static str,
+                      marker: &'static str,
+                      accent,
+                      scope: Scope| {
+        let mut graph = div()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .overflow_hidden()
+            .debug_selector(move || selector.into());
+        if matches!(source, Ok(wt::WavetableSource::BasicShapes)) {
+            graph = graph
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            paint_stack(bounds, window, position, scope, wave, accent);
                         },
-                    ));
-            }
-            if let Some(ParameterControl::Float { entity, .. }) =
-                view.device_panel.controls.get(&ParameterKey {
-                    device: id,
-                    parameter,
-                })
-            {
-                let entity = entity.clone();
-                graph = graph.cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(
-                    MouseButton::Left,
-                    move |event, window, cx| {
-                        entity.update(cx, |control, cx| {
-                            control.control_mouse_down(event, window, cx)
-                        });
-                    },
+                    )
+                    .size_full(),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(relative(0.035 + 0.15 * position))
+                        .top(relative(0.76 - 0.52 * position))
+                        .ml(px(-2.5))
+                        .mt(px(-2.5))
+                        .size(px(5.))
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, _, window, _| {
+                                    window.paint_quad(
+                                        gpui::fill(bounds, rgb(accent)).corner_radii(px(2.5)),
+                                    );
+                                },
+                            )
+                            .size_full(),
+                        )
+                        .debug_selector(move || marker.into()),
                 );
-            }
-            graph
-        };
+        } else {
+            graph = graph
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(rgb(muted))
+                .child(theme::text(
+                    if matches!(source, Ok(wt::WavetableSource::Asset(_))) {
+                        "sample preview unavailable"
+                    } else {
+                        "no waveform loaded"
+                    },
+                ));
+        }
+        if let Some(ParameterControl::Float { entity, .. }) =
+            view.device_panel.controls.get(&ParameterKey {
+                device: id,
+                parameter,
+            })
+        {
+            let entity = entity.clone();
+            graph = graph.cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(
+                MouseButton::Left,
+                move |event, window, cx| {
+                    entity.update(cx, |control, cx| {
+                        control.control_mouse_down(event, window, cx)
+                    });
+                },
+            );
+        }
+        graph
+    };
     let graph_a = make_graph(
         wt::TABLE_POSITION,
         position,
         "wavetable-scan",
         "wavetable-scan-marker",
         accent,
+        shape_a,
     );
     let graph_b = make_graph(
         wt::B_POSITION,
@@ -210,6 +261,7 @@ pub(super) fn render_body(
         "wavetable-scan-b",
         "wavetable-scan-marker-b",
         theme::color_in(theme, PaletteRole::Primary),
+        shape_b,
     );
     let heading = |name: &'static str| {
         div()
@@ -237,7 +289,7 @@ pub(super) fn render_body(
             view.device_panel.expanded_wavetable = (!expanded).then_some(id);
             cx.notify();
         }));
-    let oscillator = |header: Div, graph: Div, controls: [Div; 5]| {
+    let oscillator = |header: Div, graph: Div, controls: [Div; 6]| {
         div()
             .flex()
             .flex_col()
@@ -292,19 +344,8 @@ pub(super) fn render_body(
     device_composition::body(theme)
         .gap(px(5.))
         .py(px(3.))
-        .child(oscillator(
-            row()
-                .child(heading("osc a"))
-                .child(heading(label))
-                .child(switch),
-            graph_a,
-            controls_a,
-        ))
-        .child(oscillator(
-            row().child(heading("osc b")).child(heading(label)),
-            graph_b,
-            controls_b,
-        ))
+        .child(oscillator(header_a.child(switch), graph_a, controls_a))
+        .child(oscillator(header_b, graph_b, controls_b))
         .child(
             device_composition::dense_rail(theme, amp)
                 .w(px(150.))
@@ -321,18 +362,29 @@ pub(super) fn render_body(
         .debug_selector(move || format!("device-body-{}", id.value()))
 }
 
+#[derive(Clone, Copy)]
+struct Scope {
+    bank: usize,
+    warp: wt::Warp,
+    expanded: bool,
+}
+
 /// One full-band cycle per layer, using the same four phase-aligned frames
 /// as the oscillator. The display is independent of the last played note.
 fn paint_stack(
     bounds: Bounds<Pixels>,
     window: &mut Window,
     position: f32,
-    expanded: bool,
+    scope: Scope,
     wave: u32,
     accent: u32,
 ) {
-    static BANK: OnceLock<Option<Vec<f32>>> = OnceLock::new();
-    let Some(bank) = BANK.get_or_init(|| wt::basic_shapes(48000, 180.).ok()) else {
+    static BANKS: [OnceLock<Option<Vec<f32>>>; wt::BANK_NAMES.len()] =
+        [const { OnceLock::new() }; wt::BANK_NAMES.len()];
+    let Some(bank) = BANKS.get(scope.bank).and_then(|b| {
+        b.get_or_init(|| wt::factory_cycles(scope.bank, 48000, 180.).ok())
+            .as_ref()
+    }) else {
         return;
     };
     let n = usize::from(wt::DEFAULT_WAVETABLE_FRAME_SIZE);
@@ -341,7 +393,7 @@ fn paint_stack(
     }
     let w = f32::from(bounds.size.width);
     let h = f32::from(bounds.size.height);
-    let layers = if expanded { 24 } else { 12 };
+    let layers = if scope.expanded { 24 } else { 12 };
     for layer in (0..=layers + 1).rev() {
         let selected = layer == 0;
         let t = if selected {
@@ -353,8 +405,17 @@ fn paint_stack(
         let mix = 3. * t - index as f32;
         let mut path = PathBuilder::stroke(px(if selected { 1.9 } else { 0.8 }));
         for i in 0..=n {
-            let at = index * n + i % n;
-            let sample = bank[at] + mix * (bank[at + n] - bank[at]);
+            let phase = scope.warp.phase((i % n) as f64 / n as f64) * n as f64;
+            let at = phase as usize;
+            let morph = |sample: usize| {
+                let a = index * n + sample % n;
+                bank[a] + mix * (bank[a + n] - bank[a])
+            };
+            let x = morph(at);
+            let sample = scope
+                .warp
+                .shape(f64::from(x + (morph(at + 1) - x) * phase.fract() as f32))
+                as f32;
             let p = point(
                 bounds.origin.x + px(w * (0.035 + 0.15 * t + 0.78 * i as f32 / n as f32)),
                 bounds.origin.y + px(h * (0.76 - 0.52 * t - 0.20 * sample)),

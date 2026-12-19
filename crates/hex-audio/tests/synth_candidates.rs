@@ -1387,6 +1387,8 @@ fn compare_sampled(
                     (RELEASE, ParameterValue::Float(0.004)),
                     (VOICE_LIMIT, ParameterValue::Float(8.)),
                     (hex_devices::wavetable::B_LEVEL, ParameterValue::Float(0.7)),
+                    (hex_devices::wavetable::B_WARP, ParameterValue::Choice(3)),
+                    (hex_devices::wavetable::B_AMOUNT, ParameterValue::Float(0.5)),
                     (hex_devices::wavetable::B_FINE, ParameterValue::Float(-12.)),
                     (
                         hex_devices::wavetable::SUB_LEVEL,

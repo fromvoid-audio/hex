@@ -191,10 +191,14 @@ impl WavetableInstrumentRuntime {
             effective.interpolation = interp;
         }
         for (i, descriptor) in DESCRIPTORS[5..TARGET_COUNT].iter().enumerate() {
-            if let Some(value @ ParameterValue::Float(v)) = values.value_at(descriptor.id, offset)
+            if let Some(value) = values.value_at(descriptor.id, offset)
                 && descriptor.validate(value).is_ok()
             {
-                effective.mix.0[i] = v;
+                effective.mix.0[i] = match value {
+                    ParameterValue::Float(v) => v,
+                    ParameterValue::Choice(v) => v as f32,
+                    _ => continue,
+                };
                 targets[5 + i] = value;
             }
         }
@@ -337,7 +341,7 @@ impl WavetableInstrumentRuntime {
                     phase_scale: (frame_size as f64) / TWO_POW_64,
                 };
                 let morphing = slice.base_a != slice.base_b && slice.morph != 0.0;
-                let tables = DirectTables::from_pcm(view.pcm(0), slice);
+                let tables = DirectTables::from_pcm(view.pcm(0, 0), slice);
                 let active = &mut self.active;
                 let fading = &mut self.fading;
                 let chunk_acc = &mut acc[..run_len];
@@ -400,7 +404,7 @@ impl WavetableInstrumentRuntime {
                                     let vmorphing =
                                         vslice.base_a != vslice.base_b && vslice.morph != 0.0;
                                     let vtables = DirectTables::from_pcm(
-                                        view.pcm(voice.effective_step),
+                                        view.pcm(voice.effective_step, 0),
                                         vslice,
                                     );
                                     let vctx = VoiceChunkContext {
@@ -443,7 +447,7 @@ impl WavetableInstrumentRuntime {
                                 let band;
                                 let voice_ctx = if factory {
                                     band = DirectTables::from_pcm(
-                                        view.pcm(fv.voice.effective_step),
+                                        view.pcm(fv.voice.effective_step, 0),
                                         slice,
                                     );
                                     VoiceChunkContext {

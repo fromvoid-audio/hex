@@ -2,7 +2,8 @@
 //!
 //! Original bounded wavetable instrument built on top of `#3481`'s
 //! `PreparedWavetableSource` and `hex_lattice`'s borrowed-resource host lease
-//! contract. Exposes one finite `table position` control (`0.0..=1.0`),
+//! contract. Exposes two independently scanned and warped oscillators,
+//! a centered sub, original factory banks or shared borrowed PCM,
 //! linear/cubic-Hermite interpolation, linear attack/release envelope,
 //! bounded polyphony with oldest-releasing voice stealing, and exact host
 //! resource identity verification.
@@ -18,9 +19,11 @@
 //!   - **v1 (`HWT1`, 28 bytes):** unbound remains silent, bound retains the original slot.
 //!   - **v2 (28 bytes):** HWT2 retains v1 semantics. HWF2 selects the
 //!     immutable factory bank with no asset references.
-//!   - **v3 (68 bytes, current):** HWF3 and HWT3 append ten mix scalars. Older
+//!   - **v3 (68 bytes):** HWF3 and HWT3 append ten mix scalars. Older
 //!     states retain unity A, centered tuning, muted B and muted sub.
-//!   - Version 0 and versions > 3 are explicitly rejected (`UnsupportedStateVersion`).
+//!   - **v4 (92 bytes, current):** HWF4 and HWT4 append two bank choices and
+//!     two warp mode/depth pairs. Earlier patches retain basic shapes and no warp.
+//!   - Version 0 and versions > 4 are explicitly rejected (`UnsupportedStateVersion`).
 
 mod bank;
 mod definition;
@@ -33,10 +36,11 @@ pub use definition::{
 };
 pub use runtime::WavetableInstrumentRuntime;
 pub use state::{
-    A_COARSE, A_FINE, A_LEVEL, A_PAN, ATTACK, B_COARSE, B_FINE, B_LEVEL, B_PAN, B_POSITION,
-    DEFAULT_WAVETABLE_FRAME_SIZE, DEFAULT_WAVETABLE_VOICES, GAIN, INTERPOLATION,
-    MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES, OscillatorMix, RELEASE, SUB_LEVEL, TABLE_POSITION,
-    VOICE_LIMIT, WAVETABLE_STATE_VERSION, WAVETABLE_TYPE_ID, WavetableSource, WavetableState,
+    A_AMOUNT, A_BANK, A_COARSE, A_FINE, A_LEVEL, A_PAN, A_WARP, ATTACK, B_AMOUNT, B_BANK, B_COARSE,
+    B_FINE, B_LEVEL, B_PAN, B_POSITION, B_WARP, DEFAULT_WAVETABLE_FRAME_SIZE,
+    DEFAULT_WAVETABLE_VOICES, GAIN, INTERPOLATION, MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES,
+    OscillatorMix, RELEASE, SUB_LEVEL, TABLE_POSITION, VOICE_LIMIT, WAVETABLE_STATE_VERSION,
+    WAVETABLE_TYPE_ID, WavetableSource, WavetableState,
 };
 
 #[cfg(test)]

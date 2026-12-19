@@ -7,7 +7,7 @@ use hex_lattice_contract::{
 };
 
 pub const WAVETABLE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.wavetable");
-pub const WAVETABLE_STATE_VERSION: u32 = 3;
+pub const WAVETABLE_STATE_VERSION: u32 = 4;
 pub const MAX_WAVETABLE_VOICES: usize = 32;
 pub const DEFAULT_WAVETABLE_VOICES: u8 = 16;
 pub const DEFAULT_WAVETABLE_FRAME_SIZE: u16 = 256;
@@ -32,14 +32,25 @@ pub const VOICE_LIMIT: ParameterId = ParameterId::from_static(6);
 
 const INTERPOLATION_LABELS: [&str; 2] = ["linear", "cubic hermite"];
 
-pub(super) const MIX_COUNT: usize = 10;
+pub(super) const MIX_COUNT: usize = 16;
 pub(super) const TARGET_COUNT: usize = 5 + MIX_COUNT;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OscillatorMix(pub(super) [f32; MIX_COUNT]);
 
 impl OscillatorMix {
-    pub(super) const INITIAL: Self = Self([1., 0., 0., 0., 0., 0., 0., 0., 0., 0.]);
+    pub(super) const INITIAL: Self = {
+        let mut values = [0.; MIX_COUNT];
+        values[0] = 1.;
+        Self(values)
+    };
+    pub(super) fn value(self, i: usize) -> ParameterValue {
+        let raw = self.0[i];
+        match DESCRIPTORS[5 + i].kind {
+            ParameterKind::Choice { .. } => ParameterValue::Choice(raw as u32),
+            _ => ParameterValue::Float(raw),
+        }
+    }
 }
 impl Default for OscillatorMix {
     fn default() -> Self {
@@ -77,6 +88,26 @@ pub const B_PAN: ParameterId = ParameterId::from_static(13);
 pub const B_COARSE: ParameterId = ParameterId::from_static(14);
 pub const B_FINE: ParameterId = ParameterId::from_static(15);
 pub const SUB_LEVEL: ParameterId = ParameterId::from_static(16);
+pub const A_BANK: ParameterId = ParameterId::from_static(17);
+pub const B_BANK: ParameterId = ParameterId::from_static(18);
+pub const A_WARP: ParameterId = ParameterId::from_static(19);
+pub const B_WARP: ParameterId = ParameterId::from_static(20);
+pub const A_AMOUNT: ParameterId = ParameterId::from_static(21);
+pub const B_AMOUNT: ParameterId = ParameterId::from_static(22);
+
+const fn choice(
+    id: ParameterId,
+    label: &'static str,
+    labels: &'static [&'static str],
+) -> ParameterDescriptor {
+    ParameterDescriptor {
+        id,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
+        kind: ParameterKind::Choice { labels },
+        default: ParameterValue::Choice(0),
+        presentation: ParameterPresentation::Linear,
+    }
+}
 pub(super) const DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     ParameterDescriptor {
         id: TABLE_POSITION,
@@ -141,6 +172,12 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     scalar(B_COARSE, "b coarse", -48., 48., 0.),
     scalar(B_FINE, "b fine", -100., 100., 0.),
     scalar(SUB_LEVEL, "sub level", 0., 1., 0.),
+    choice(A_BANK, "a bank", &crate::wavetable::BANK_NAMES),
+    choice(B_BANK, "b bank", &crate::wavetable::BANK_NAMES),
+    choice(A_WARP, "a warp", &crate::wavetable::WARP_NAMES),
+    choice(B_WARP, "b warp", &crate::wavetable::WARP_NAMES),
+    scalar(A_AMOUNT, "a amount", 0., 1., 0.),
+    scalar(B_AMOUNT, "b amount", 0., 1., 0.),
     ParameterDescriptor {
         id: VOICE_LIMIT,
         label: hex_lattice_contract::ParameterLabel::from_static("voice limit"),
@@ -232,9 +269,15 @@ impl WavetableState {
     }
 
     pub fn validate(self) -> Result<(), DeviceContractError> {
-        for (descriptor, value) in DESCRIPTORS[5..TARGET_COUNT].iter().zip(self.mix.0) {
+        for (i, descriptor) in DESCRIPTORS[5..TARGET_COUNT].iter().enumerate() {
+            let value = self.mix.value(i);
+            if let ParameterValue::Choice(raw) = value
+                && raw as f32 != self.mix.0[i]
+            {
+                return Err(DeviceContractError::MalformedState);
+            }
             descriptor
-                .validate(ParameterValue::Float(value))
+                .validate(value)
                 .map_err(|_| DeviceContractError::MalformedState)?;
         }
         let frame_size = usize::from(self.frame_size);
@@ -269,9 +312,9 @@ impl WavetableState {
         out.try_reserve_exact(PAYLOAD_BYTES)
             .map_err(|_| DeviceContractError::MalformedState)?;
         out.extend_from_slice(if self.source == WavetableSource::BasicShapes {
-            b"HWF3"
+            b"HWF4"
         } else {
-            b"HWT3"
+            b"HWT4"
         });
         out.push(interp_to_u8(self.interpolation));
         out.push(self.voice_limit);
@@ -299,10 +342,18 @@ impl WavetableState {
             (2, Some(b"HWF2")) => true,
             (3, Some(b"HWT3")) => false,
             (3, Some(b"HWF3")) => true,
-            (1..=3, _) => return Err(DeviceContractError::MalformedState),
+            (4, Some(b"HWT4")) => false,
+            (4, Some(b"HWF4")) => true,
+            (1..=4, _) => return Err(DeviceContractError::MalformedState),
             _ => return Err(DeviceContractError::UnsupportedStateVersion),
         };
-        if payload.len() != if version == 3 { PAYLOAD_BYTES } else { 28 } {
+        if payload.len()
+            != match version {
+                1 | 2 => 28,
+                3 => 68,
+                _ => PAYLOAD_BYTES,
+            }
+        {
             return Err(DeviceContractError::MalformedState);
         }
         let interpolation = interp_from_u8(payload[4])?;

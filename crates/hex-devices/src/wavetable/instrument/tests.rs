@@ -177,7 +177,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         patched
     );
     let mut invalid_factory = patched.payload().to_vec();
-    invalid_factory[..4].copy_from_slice(b"HWF3");
+    invalid_factory[..4].copy_from_slice(b"HWF4");
     assert_eq!(
         WavetableState::decode_payload(&invalid_factory),
         Err(DeviceContractError::MalformedState)
@@ -186,7 +186,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         WavetableState::decode_versioned(1, patched.payload()),
         Err(DeviceContractError::MalformedState)
     );
-    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 4, patched.payload().to_vec())
+    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 5, patched.payload().to_vec())
         .unwrap()
         .with_asset_references(patched.asset_references().to_vec())
         .unwrap();
@@ -1123,9 +1123,109 @@ fn version_two_factory_preserves_single_oscillator_and_rejects_bad_mix() {
     .unwrap();
     let migrated = WAVETABLE_DEFINITION.migrate_state(&old).unwrap();
     assert_eq!(migrated, WAVETABLE_DEFINITION.default_state().unwrap());
-    assert_eq!(migrated.state_version(), 3);
+    assert_eq!(migrated.state_version(), 4);
+    let mut previous = migrated.payload()[..68].to_vec();
+    previous[..4].copy_from_slice(b"HWF3");
+    previous[48..52].copy_from_slice(&0.75f32.to_le_bytes());
+    let old = NativeDeviceState::new(WAVETABLE_TYPE_ID, 3, previous).unwrap();
+    let expected = WAVETABLE_DEFINITION
+        .patch_parameter(&migrated, super::B_LEVEL, ParameterValue::Float(0.75))
+        .unwrap();
+    assert_eq!(WAVETABLE_DEFINITION.migrate_state(&old).unwrap(), expected);
+    for value in [f32::NAN, -1., 0.5, 8.] {
+        let mut bad = migrated.payload().to_vec();
+        bad[68..72].copy_from_slice(&value.to_le_bytes());
+        assert!(WavetableState::decode_payload(&bad).is_err());
+    }
     let mut broken = migrated.payload().to_vec();
     broken[28..32].copy_from_slice(&f32::NAN.to_le_bytes());
     assert!(WavetableState::decode_payload(&broken).is_err());
     assert!(WavetableState::decode_versioned(2, &broken).is_err());
+}
+
+#[test]
+fn banks_and_warp_change_only_the_selected_channel() {
+    let def = &WAVETABLE_DEFINITION;
+    let tuning = TuningTable::default();
+    let resources = &EMPTY_DEVICE_RESOURCES;
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &tuning,
+        resources,
+    };
+    let mut patch = def.default_state().unwrap();
+    let set = |patch: &NativeDeviceState, label: &str, v| {
+        let id = def
+            .descriptors()
+            .iter()
+            .find(|p| p.label.as_str() == label)
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .id;
+        let next = def.patch_parameter(patch, id, v).unwrap();
+        assert_eq!(def.read_parameter(&next, id).unwrap(), v);
+        next
+    };
+    for (name, v) in [("a pan", -1.), ("b pan", 1.), ("b level", 1.)] {
+        patch = set(&patch, name, ParameterValue::Float(v));
+    }
+    let render = |state: &NativeDeviceState| {
+        let recalled = def.migrate_state(state).unwrap();
+        assert_eq!(state, &recalled);
+        let mut rt = def
+            .prepare_instrument(&recalled, &ctx)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+            .create_runtime();
+        let mut out = [[0.; 2]; 600];
+        rt.process_block(
+            &[NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 57,
+                velocity: 127,
+            }],
+            &mut out,
+            resources,
+        );
+        out
+    };
+    let before = render(&patch);
+    for (name, channel) in [("a bank", 0), ("b bank", 1)] {
+        for bank in 1..8 {
+            let sound = render(&set(&patch, name, ParameterValue::Choice(bank)));
+            assert!(
+                sound
+                    .iter()
+                    .zip(before)
+                    .all(|(f, b)| f[1 - channel] == b[1 - channel])
+            );
+            assert!(
+                sound
+                    .iter()
+                    .zip(before)
+                    .any(|(f, b)| (f[channel] - b[channel]).abs() > 0.05)
+            );
+        }
+    }
+    for (mode, amount, channel) in [("a warp", "a amount", 0), ("b warp", "b amount", 1)] {
+        for choice in 1..=5 {
+            let selected = set(&patch, mode, ParameterValue::Choice(choice));
+            assert_eq!(render(&selected), before);
+            let sound = render(&set(&selected, amount, ParameterValue::Float(0.65)));
+            assert!(
+                sound
+                    .iter()
+                    .zip(before)
+                    .all(|(f, b)| f[1 - channel] == b[1 - channel] && f[channel].is_finite())
+            );
+            assert!(
+                sound
+                    .iter()
+                    .zip(before)
+                    .any(|(f, b)| (f[channel] - b[channel]).abs() > 0.05)
+            );
+        }
+    }
 }

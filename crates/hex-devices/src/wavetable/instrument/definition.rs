@@ -38,6 +38,13 @@ impl WavetableDefinition {
     ) -> Option<hex_lattice_contract::ParameterSemantics> {
         use hex_lattice_contract::{ParameterModulation, ParameterSemantics};
         match parameter {
+            INTERPOLATION | super::A_BANK | super::B_BANK | super::A_WARP | super::B_WARP => {
+                Some(ParameterSemantics {
+                    modulation: ParameterModulation::SampleRate,
+                    ..crate::parameter_binding::CHOICE_ENVELOPE
+                })
+            }
+
             id if matches!(id, TABLE_POSITION | GAIN | ATTACK | RELEASE)
                 || mix_index(id).is_some() =>
             {
@@ -46,10 +53,6 @@ impl WavetableDefinition {
                     ..crate::parameter_binding::SCALAR_ENVELOPE
                 })
             }
-            INTERPOLATION => Some(ParameterSemantics {
-                modulation: ParameterModulation::SampleRate,
-                ..crate::parameter_binding::CHOICE_ENVELOPE
-            }),
             _ => None,
         }
     }
@@ -136,7 +139,7 @@ impl NativeDeviceMetadata for WavetableDefinition {
             )))),
             VOICE_LIMIT => Ok(ParameterValue::Float(f32::from(authored.voice_limit))),
             id => mix_index(id)
-                .map(|i| ParameterValue::Float(authored.mix.0[i]))
+                .map(|i| authored.mix.value(i))
                 .ok_or(DeviceContractError::UnknownParameter),
         }
     }
@@ -169,6 +172,10 @@ impl NativeDeviceMetadata for WavetableDefinition {
                     return Err(DeviceContractError::InvalidParameterValue);
                 }
                 authored.voice_limit = rounded as u8;
+            }
+            (id, ParameterValue::Choice(v)) => {
+                authored.mix.0[mix_index(id).ok_or(DeviceContractError::UnknownParameter)?] =
+                    v as f32
             }
             (id, ParameterValue::Float(v)) => {
                 authored.mix.0[mix_index(id).ok_or(DeviceContractError::UnknownParameter)?] = v
