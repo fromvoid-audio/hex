@@ -10,7 +10,7 @@ use hex_lattice_contract::{
 };
 
 #[test]
-fn catalog_and_strict_v1_roundtrip() {
+fn catalog_and_strict_current_roundtrip() {
     let catalog = native_device_catalog_for_class(NativeDeviceClass::Instrument).unwrap();
     let entry = catalog.iter().find(|e| e.type_id == TYPE_ID).unwrap();
     assert_eq!(entry.name, "dyadra");
@@ -23,10 +23,10 @@ fn catalog_and_strict_v1_roundtrip() {
     let mut payload = state.payload().to_vec();
     payload[4..8].copy_from_slice(&f32::NAN.to_le_bytes());
     for bytes in [payload, vec![0; 4], vec![255; state.payload().len()]] {
-        let bad = NativeDeviceState::new(TYPE_ID, 1, bytes).unwrap();
+        let bad = NativeDeviceState::new(TYPE_ID, 2, bytes).unwrap();
         assert_eq!(DEFINITION.migrate_state(&bad), Err(Error::MalformedState));
     }
-    let future = NativeDeviceState::new(TYPE_ID, 2, state.payload().to_vec()).unwrap();
+    let future = NativeDeviceState::new(TYPE_ID, 3, state.payload().to_vec()).unwrap();
     assert_eq!(
         DEFINITION.migrate_state(&future),
         Err(Error::UnsupportedStateVersion)
@@ -87,4 +87,144 @@ fn gate_automation_and_history_follow_sample_offsets() {
     assert!(a.iter().any(|x| x[0] != 0.));
     r.reset();
     assert!(r.is_quiescent());
+}
+
+fn render_model(model: u32, a: f32, b: f32, scale: bool, tuning: &TuningTable) -> Vec<[f32; 2]> {
+    let mut state = DEFINITION.default_state().unwrap();
+    for (id, value) in [
+        (1, Value::Choice(model)),
+        (2, Value::Float(a)),
+        (3, Value::Float(b)),
+        (26, Value::Choice(0)),
+        (37, Value::Choice(u32::from(scale))),
+    ] {
+        state = DEFINITION
+            .patch_parameter(&state, ParameterId::from_static(id), value)
+            .unwrap();
+    }
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning,
+        resources: &EMPTY,
+    };
+    let mut r = DEFINITION
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime();
+    let mut out = vec![[0.; 2]; 4096];
+    r.process_block(
+        &[Event::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 127,
+        }],
+        &mut out,
+        &EMPTY,
+    );
+    assert!(
+        out.iter().all(|s| s[0].is_finite() && s[0].abs() <= 0.21),
+        "{model}"
+    );
+    out
+}
+#[test]
+fn every_macro_model_renders_and_responds_to_both_controls() {
+    let t = TuningTable::neutral();
+    let mut signatures = Vec::new();
+    for model in 0..25 {
+        let mid = render_model(model, 0.5, 0.5, false, t);
+        assert!(mid.iter().any(|x| x[0].abs() > 1.0e-4), "{model} silent");
+        for (a, b) in [(0., 0.5), (1., 0.5), (0.5, 0.), (0.5, 1.)] {
+            let change: f32 = render_model(model, a, b, false, t)
+                .iter()
+                .zip(&mid)
+                .map(|(x, y)| (x[0] - y[0]).abs())
+                .sum();
+            assert!(change > 0.01, "{model} unchanged at {a}, {b}");
+        }
+        assert!(!signatures.contains(&mid), "duplicate {model}");
+        signatures.push(mid);
+    }
+}
+
+#[test]
+fn scale_switch_uses_project_intervals_instead_of_fixed_ratios() {
+    let neutral = TuningTable::neutral();
+    let mut hz = *neutral.frequencies();
+    for value in &mut hz[61..] {
+        *value *= 1.081;
+    }
+    let changed = TuningTable::new(hz).unwrap();
+    for model in [1, 6, 7, 8, 9, 14, 24] {
+        let run = |scale, t| render_model(model, 0.5, 0.8, scale, t);
+        assert_eq!(run(false, neutral), run(false, &changed));
+        assert!(
+            run(true, neutral) != run(true, &changed),
+            "model {model} ignores tuning"
+        );
+    }
+}
+
+#[test]
+fn v1_migrates_both_original_models_without_reinterpreting_their_controls() {
+    // 7afa835d1 layout, with non-default dual detune, octave and mono legato.
+    let f = f32::to_bits;
+    let words = [
+        1,
+        f(0.7),
+        f(0.4),
+        f(-12.),
+        0,
+        1,
+        1,
+        f(1.),
+        0,
+        0,
+        f(0.002),
+        f(0.1),
+        1,
+        0,
+        f(0.25),
+        f(0.5),
+        0,
+        f(7.),
+        1,
+        1,
+        f(0.5),
+        0,
+        0,
+        f(0.002),
+        f(0.1),
+        1,
+        f(0.2),
+        f(1.),
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+    ];
+    let bytes: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+    let old = NativeDeviceState::new(TYPE_ID, 1, bytes.clone())
+        .unwrap()
+        .with_output_gain_millidb(-5000)
+        .unwrap();
+    let migrated = DEFINITION.migrate_state(&old).unwrap();
+    assert_eq!(migrated.state_version(), 2);
+    assert_eq!(migrated.payload(), [bytes.as_slice(), &[0; 8]].concat());
+    assert_eq!(migrated.output_gain_millidb(), -5000);
+    assert_eq!(DEFINITION.migrate_state(&migrated).unwrap(), migrated);
+    let mut invalid = bytes;
+    invalid[0] = 2;
+    assert_eq!(
+        DEFINITION.migrate_state(&NativeDeviceState::new(TYPE_ID, 1, invalid).unwrap()),
+        Err(Error::MalformedState)
+    );
 }

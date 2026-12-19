@@ -1,4 +1,5 @@
-//! Dyadra v1 uses one little-endian word per descriptor, in stable ID order.
+//! Dyadra v2 adds two scale switches and expands the model choices. V1
+//! retains the initial two choices and migrates with both switches off. Each version uses one little-endian word per descriptor, in stable ID order.
 //! The payload is device-local and carries no resource references. Keep the
 //! original descriptor order when migrating older states.
 use super::{
@@ -47,12 +48,12 @@ const fn choice(
     }
 }
 const SWITCH: &[&str] = &["off", "on"];
-const MODELS: &[&str] = &["morph", "dual"];
-pub(super) const N: usize = 36;
+use super::bank::{ALGORITHMS, LABELS as MODELS};
+pub(super) const N: usize = 38;
 pub(super) static CONTROLS: [Descriptor; N] = [
     choice(1, "a model", MODELS, 0),
-    scalar(2, "a shape", 0., 1., 0.25, None),
-    scalar(3, "a width / detune", 0., 1., 0.5, None),
+    scalar(2, "a macro 1", 0., 1., 0.25, None),
+    scalar(3, "a macro 2", 0., 1., 0.5, None),
     scalar(4, "a transpose", -48., 48., 0., Some("st")),
     scalar(5, "a fine", -100., 100., 0., Some("ct")),
     choice(6, "a key track", SWITCH, 1),
@@ -64,8 +65,8 @@ pub(super) static CONTROLS: [Descriptor; N] = [
     scalar(12, "a release", 0., 20., 0.1, Some("s")),
     choice(13, "a power", SWITCH, 1),
     choice(14, "b model", MODELS, 0),
-    scalar(15, "b shape", 0., 1., 0.25, None),
-    scalar(16, "b width / detune", 0., 1., 0.5, None),
+    scalar(15, "b macro 1", 0., 1., 0.25, None),
+    scalar(16, "b macro 2", 0., 1., 0.5, None),
     scalar(17, "b transpose", -48., 48., 0., Some("st")),
     scalar(18, "b fine", -100., 100., 7., Some("ct")),
     choice(19, "b key track", SWITCH, 1),
@@ -93,6 +94,8 @@ pub(super) static CONTROLS: [Descriptor; N] = [
     ),
     choice(35, "stack", &["off", "2", "3", "4", "5", "6", "7", "8"], 0),
     choice(36, "legato", SWITCH, 0),
+    choice(37, "a scale", SWITCH, 0),
+    choice(38, "b scale", SWITCH, 0),
 ];
 pub(super) const AUTOMATED: usize = 33;
 pub(super) fn semantics(id: ParameterId) -> Option<ParameterSemantics> {
@@ -108,10 +111,12 @@ impl Settings {
         if s.type_id() != TYPE_ID {
             return Err(Error::WrongDeviceType);
         }
-        if s.state_version() != 1 {
-            return Err(Error::UnsupportedStateVersion);
-        }
-        if s.payload().len() != 4 * N || !s.asset_references().is_empty() {
+        let words = match s.state_version() {
+            1 => 36,
+            2 => N,
+            _ => return Err(Error::UnsupportedStateVersion),
+        };
+        if s.payload().len() != 4 * words || !s.asset_references().is_empty() {
             return Err(Error::MalformedState);
         }
         let mut settings = Self::defaults();
@@ -122,6 +127,9 @@ impl Settings {
             .zip(s.payload().chunks_exact(4))
         {
             let raw = u32::from_le_bytes(word.try_into().map_err(|_| Error::MalformedState)?);
+            if s.state_version() == 1 && matches!(d.id.value(), 1 | 14) && raw > 1 {
+                return Err(Error::MalformedState);
+            }
             *dst = match d.kind {
                 ParameterKind::Float { .. } => Value::Float(f32::from_bits(raw)),
                 ParameterKind::Choice { .. } => Value::Choice(raw),
@@ -141,7 +149,7 @@ impl Settings {
             };
             bytes.extend_from_slice(&word.to_le_bytes());
         }
-        NativeDeviceState::new(TYPE_ID, 1, bytes)
+        NativeDeviceState::new(TYPE_ID, 2, bytes)
     }
     pub(super) fn patch(self, rate: u32) -> Patch {
         let get = |i: usize| match self.0[i] {
@@ -151,11 +159,15 @@ impl Settings {
         };
         let time = |i| (get(i) * f64::from(rate)).round() as u32;
         let layer = |i: usize| Layer {
-            model: if get(i) == 0. {
-                Model::Shape { width: get(i + 2) }
-            } else {
-                Model::Dual { detune: get(i + 2) }
+            model: match get(i) as usize {
+                0 => Model::Shape { width: get(i + 2) },
+                1 => Model::Dual { detune: get(i + 2) },
+                other => Model::Macro {
+                    algorithm: ALGORITHMS[other - 2],
+                    amount: get(i + 2),
+                },
             },
+            scale: get(36 + i / 13) != 0.,
             shape: get(i + 1),
             transpose: get(i + 3).round() as i16,
             cents: get(i + 4),
@@ -193,7 +205,7 @@ impl NativeDeviceMetadata for Definition {
         Some("dyadra")
     }
     fn state_version(&self) -> u32 {
-        1
+        2
     }
     fn descriptors(&self) -> &'static [Descriptor] {
         &CONTROLS
@@ -221,8 +233,7 @@ impl NativeDeviceMetadata for Definition {
         Settings::defaults().encode()
     }
     fn migrate_state(&self, s: &NativeDeviceState) -> Result<NativeDeviceState, Error> {
-        Settings::decode(s)?;
-        Ok(s.clone())
+        Settings::decode(s)?.encode()?.with_host_metadata_from(s)
     }
     fn read_parameter(&self, s: &NativeDeviceState, id: ParameterId) -> Result<Value, Error> {
         Ok(Settings::decode(s)?.0[index(id)?])
