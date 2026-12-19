@@ -169,6 +169,8 @@ pub use device_modulation::{
 mod device_inventory;
 pub use device_inventory::{DeviceLocation, DeviceOwner};
 mod device_unit_template;
+mod track_template;
+pub use track_template::TrackTemplate;
 pub use device_automation::{
     AutomationInterpolation, AutomationPoint, AutomationReadSelection, AutomationValue,
     CurveTension, DeviceAutomation, DeviceAutomationReplacement, DeviceAutomationTarget,
