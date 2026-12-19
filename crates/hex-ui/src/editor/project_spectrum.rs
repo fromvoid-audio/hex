@@ -141,6 +141,7 @@ impl Default for ProjectSpectrumState {
 }
 
 struct PlotCache {
+    tracks_match: bool,
     generation: u64,
     revision: u64,
     theme: hex_preferences::ThemePreferences,
@@ -158,6 +159,7 @@ struct PlotCache {
 }
 
 struct InsightCache {
+    tracks_match: bool,
     source_ptr: *const MainInsight,
     monitor_reference: bool,
     waveform: MultibandWaveformData,

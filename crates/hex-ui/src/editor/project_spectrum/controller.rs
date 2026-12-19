@@ -141,6 +141,7 @@ impl EditorView {
         });
         let mut result = None;
         let mut output_identity = None;
+        let mut selection_changed = false;
         if expanded && let Some(audio) = self.audio.as_mut() {
             let desired = audio.control.project_spectrum_desired();
             let same = desired.is_some_and(|s| {
@@ -149,17 +150,17 @@ impl EditorView {
                     && s.sample_rate_hz == audio.sample_rate
             });
             if !same {
-                // Clear old identity immediately while a new canonical
-                // revision is still waiting for its real audio publication.
-                let _ = audio.control.project_spectrum_clear();
+                selection_changed = desired.is_some_and(|s| s.tracks() != ids);
+                // Replace a valid selection directly. Publishing an inactive
+                // capture between two tracks would interrupt the master stream.
                 self.device_panel.project_spectrum.clear_max_peak();
-                if let Some(floor) = floor {
-                    let _ = audio.control.project_spectrum_select(
-                        &ids,
-                        generation,
-                        floor,
-                        audio.sample_rate,
-                    );
+                if floor.is_none_or(|floor| {
+                    audio
+                        .control
+                        .project_spectrum_select(&ids, generation, floor, audio.sample_rate)
+                        .is_err()
+                }) {
+                    let _ = audio.control.project_spectrum_clear();
                 }
             }
             result = audio.control.project_spectrum_latest().filter(|r| {
@@ -167,6 +168,20 @@ impl EditorView {
                     && r.selection.tracks() == ids
                     && r.selection.sample_rate_hz == audio.sample_rate
             });
+            // Keep the original identity and timestamps during the handoff.
+            // Only the master/reference displays can reuse a previous selection.
+            let spectrum = &self.device_panel.project_spectrum;
+            if result.is_none()
+                && audio.control.project_spectrum_desired().is_some()
+                && spectrum.output_identity == audio.control.output_identity()
+                && let Some(previous) = spectrum.result.as_ref()
+                && previous.selection.tracks() != ids
+                && previous.selection.generation == generation
+                && previous.selection.sample_rate_hz == audio.sample_rate
+                && previous.is_fresh_at(std::time::Instant::now())
+            {
+                result = Some(previous.clone());
+            }
         }
         if result.is_some() {
             output_identity = self
@@ -217,7 +232,10 @@ impl EditorView {
             (None, None) => true,
             _ => false,
         };
-        if !same_result || self.device_panel.project_spectrum.output_identity != output_identity {
+        if selection_changed
+            || !same_result
+            || self.device_panel.project_spectrum.output_identity != output_identity
+        {
             self.device_panel.project_spectrum.plot_cache = None;
             self.device_panel.project_spectrum.insight_cache = None;
             if let Some(peak_frame) = result.as_ref().and_then(|r| self.active_peak_hold_frame(r)) {
@@ -388,8 +406,7 @@ impl EditorView {
             .as_ref()
             .filter(|r| {
                 r.selection.generation == self.project_generation
-                    && r.selection.tracks() == ids
-                    && (frozen || r.is_fresh_at(now))
+                    && (r.is_fresh_at(now) || (frozen && r.selection.tracks() == ids))
             })
         else {
             return empty();
@@ -408,8 +425,10 @@ impl EditorView {
         } else {
             &result.main_insight
         };
+        let tracks_match = result.selection.tracks() == ids;
         let source_ptr = Arc::as_ptr(insight);
         if let Some(cache) = self.device_panel.project_spectrum.insight_cache.as_ref()
+            && cache.tracks_match == tracks_match
             && cache.source_ptr == source_ptr
             && cache.monitor_reference == monitor_reference
         {
@@ -442,13 +461,14 @@ impl EditorView {
             .waveform_columns()
             .iter()
             .map(|c| {
-                let (selected_peak_l, selected_peak_r, selected_rms) = if monitor_reference {
-                    (0.0, 0.0, 0.0)
-                } else if full_mix {
-                    (c.peak_l, c.peak_r, c.rms)
-                } else {
-                    (c.selected_peak_l, c.selected_peak_r, c.selected_rms)
-                };
+                let (selected_peak_l, selected_peak_r, selected_rms) =
+                    if monitor_reference || !tracks_match {
+                        (0.0, 0.0, 0.0)
+                    } else if full_mix {
+                        (c.peak_l, c.peak_r, c.rms)
+                    } else {
+                        (c.selected_peak_l, c.selected_peak_r, c.selected_rms)
+                    };
                 MultibandWaveformSample {
                     peak_l: c.peak_l,
                     peak_r: c.peak_r,
@@ -481,6 +501,7 @@ impl EditorView {
             target: None,
         };
         self.device_panel.project_spectrum.insight_cache = Some(InsightCache {
+            tracks_match,
             source_ptr,
             monitor_reference,
             waveform: waveform.clone(),
@@ -683,8 +704,7 @@ impl EditorView {
             .as_ref()
             .filter(|r| {
                 r.selection.generation == self.project_generation
-                    && r.selection.tracks() == ids
-                    && (frozen || r.is_fresh_at(now))
+                    && (r.is_fresh_at(now) || (frozen && r.selection.tracks() == ids))
             })
         else {
             return (SpectrumPlotLayers::default(), Vec::new());
@@ -695,6 +715,20 @@ impl EditorView {
         if result.selection.sample_rate_hz != state.project.sample_rate() {
             return (SpectrumPlotLayers::default(), Vec::new());
         }
+        let tracks_match = result.selection.tracks() == ids;
+        let previous = result.selection.tracks();
+        if !tracks_match
+            && state
+                .project
+                .tracks()
+                .iter()
+                .filter(|track| previous.binary_search(&track.id().value()).is_ok())
+                .count()
+                != previous.len()
+        {
+            return (SpectrumPlotLayers::default(), Vec::new());
+        }
+        let ids = if tracks_match { ids.as_slice() } else { &[] };
         let source = (
             result.captured_at,
             result.processed_at,
@@ -708,6 +742,7 @@ impl EditorView {
         let max_peak_epoch = self.device_panel.project_spectrum.max_peak_epoch;
         if let Some(cache) = self.device_panel.project_spectrum.plot_cache.as_ref()
             && cache.generation == self.project_generation
+            && cache.tracks_match == tracks_match
             && cache.source == source
             && cache.revision == state.revision
             && cache.theme == palette
@@ -737,6 +772,7 @@ impl EditorView {
                 SpectrumPlotLayers::default()
             };
             self.device_panel.project_spectrum.plot_cache = Some(PlotCache {
+                tracks_match,
                 generation: self.project_generation,
                 revision: state.revision,
                 theme: palette,
@@ -800,6 +836,7 @@ impl EditorView {
         // Unrelated edits update the lookup key without converting points again.
         if let Some(cache) = self.device_panel.project_spectrum.plot_cache.as_mut()
             && cache.generation == self.project_generation
+            && cache.tracks_match == tracks_match
             && cache.source == source
             && cache.options == options
             && cache.monitor_reference == monitor_reference
@@ -849,6 +886,7 @@ impl EditorView {
         ));
         let layers = SpectrumPlotLayers::new(layers).unwrap_or_default();
         self.device_panel.project_spectrum.plot_cache = Some(PlotCache {
+            tracks_match,
             generation: self.project_generation,
             revision: state.revision,
             theme: palette,

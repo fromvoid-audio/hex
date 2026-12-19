@@ -152,15 +152,23 @@ impl ProjectCore {
     fn clear(&mut self) {
         self.write = 0;
         self.filled = 0;
-        for (window, ballistics) in self.windows.iter_mut().zip(self.ballistics.iter_mut()) {
-            window.clear();
-            ballistics.reset();
-        }
+        self.clear_layers_from(0);
         self.clear_reference();
         self.captured_at = None;
         self.envelope_at = None;
         self.dirty = false;
         self.pending = None;
+    }
+    fn clear_layers_from(&mut self, first: usize) {
+        for (window, ballistics) in self
+            .windows
+            .iter_mut()
+            .zip(self.ballistics.iter_mut())
+            .skip(first)
+        {
+            window.clear();
+            ballistics.reset();
+        }
     }
     fn clear_reference(&mut self) {
         self.reference_window.clear();
@@ -189,7 +197,21 @@ impl ProjectCore {
         let tracks_changed = self
             .selection
             .is_some_and(|s| s.tracks() != packet.selection.tracks());
-        if changed || gap {
+        if tracks_changed
+            && !gap
+            && !context_changed
+            && self.revision == packet.revision
+            && self.captured_at.is_some_and(|at| {
+                packet
+                    .captured_at
+                    .checked_duration_since(at)
+                    .is_some_and(|age| age <= packet.selection.stale_after())
+            })
+        {
+            // Layer zero and the reference still describe the same output stream.
+            self.clear_layers_from(1);
+            self.insight.clear_selected();
+        } else if changed || gap {
             self.clear();
             if context_changed || large_gap {
                 self.insight.reset();
@@ -312,6 +334,10 @@ impl ProjectCore {
                 self.clear();
                 return None;
             };
+            if layer > 0 && !window.is_ready() {
+                // Leave this new track silent until it has a complete window.
+                continue;
+            }
             let Ok(mut frame) = self.kernel.analyze(window) else {
                 self.clear();
                 return None;

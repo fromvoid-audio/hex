@@ -683,6 +683,42 @@ fn profile_project_spectrum_maximum() {
 }
 
 #[test]
+fn track_switch_keeps_master_live_while_the_new_track_fills_its_window() {
+    let (mut capture, mut reader, mut worker) = channel(48_000).unwrap();
+    let mailbox = ProjectSelectionMailbox::default();
+    let first = mailbox.select(&[1], 7, 11, 48_000).unwrap();
+    let now = Instant::now();
+    let blocks = FFT_SIZE / MAX_CAPTURE_FRAMES;
+    for block in 0..blocks {
+        observe(&mut capture, first, block, now);
+        worker.poll(now);
+    }
+    let before = reader.latest_at(now, first).unwrap();
+    let next = mailbox.select(&[6], 7, 11, 48_000).unwrap();
+    let later = now + next.analysis_interval();
+    observe(&mut capture, next, blocks, later);
+    worker.poll(later);
+    let switching = reader
+        .latest_at(later, next)
+        .expect("master missed a frame");
+    assert_eq!(switching.captured_at, later);
+    assert_ne!(switching.frames()[0], SpectrumFrame::silent(48_000));
+    assert_eq!(switching.frames()[1], SpectrumFrame::silent(48_000));
+    assert!(switching.main_insight.column_cursor >= before.main_insight.column_cursor);
+    let ready = later + next.analysis_interval();
+    for block in blocks + 1..2 * blocks {
+        observe(&mut capture, next, block, ready);
+        worker.poll(ready);
+    }
+    worker.poll(ready + next.analysis_interval());
+    let published = reader
+        .latest_at(ready + next.analysis_interval(), next)
+        .unwrap();
+    assert_ne!(published.frames()[1], SpectrumFrame::silent(48_000));
+    assert_ne!(published.frames()[1], before.frames()[1]);
+}
+
+#[test]
 fn fast_cadence_and_shared_sized_frames_avoid_full_payload_copies() {
     assert_eq!(
         selected(&[]).analysis_interval(),
