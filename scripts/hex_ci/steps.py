@@ -153,7 +153,9 @@ FULL_STEPS = (
         uses_cargo_target=True,
     ),
     Step("dependency-future-lints", ("python3", "scripts/check-dependency-future-lints.py"), uses_cargo_target=True),
-    Step("workspace-tests", ("cargo", "test", "--workspace", "--locked")),
+    # Nextest cannot run rustdoc. Split the selection so Cargo also runs each tier once.
+    Step("workspace-tests", ("cargo", "test", "--workspace", "--tests", "--locked"), requires_tests=True),
+    Step("workspace-doctests", ("cargo", "test", "--workspace", "--doc", "--locked"), requires_tests=True),
     Step("mts-esp-master-tests", ("cargo", "test", "--manifest-path", "third_party/mts-esp-master/Cargo.toml", "--locked"), requires_tests=True),
     Step("hex-shm-ring-tests", ("cargo", "test", "--manifest-path", "third_party/hex-shm-ring/Cargo.toml", "--locked"), requires_tests=True),
     Step("hex-device-abi-tests", ("cargo", "test", "-p", "hex-device-abi", "--locked"), requires_tests=True),
