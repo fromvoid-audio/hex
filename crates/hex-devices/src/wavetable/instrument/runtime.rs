@@ -99,6 +99,7 @@ struct ActiveVoice {
     age: u64,
     gate_age: Option<u64>,
     release_start_env: f64,
+    motion_release: [f64; 2],
     pitch_offset_cents: i16,
     timbre: u8,
     pressure: u8,
@@ -178,28 +179,15 @@ impl WavetableInstrumentRuntime {
         prepared: &PreparedWavetableInstrumentRuntime,
         voice: &ActiveVoice,
     ) -> f64 {
-        match voice.gate_age {
-            None => {
-                if prepared.attack_frames == 0 || voice.age >= prepared.attack_frames {
-                    1.0
-                } else {
-                    (voice.age as f64) / (prepared.attack_frames as f64)
-                }
-            }
-            Some(gate) => {
-                let rel = voice.age.saturating_sub(gate);
-                if prepared.release_frames == 0 || rel >= prepared.release_frames {
-                    0.0
-                } else {
-                    voice.release_start_env * (1.0 - (rel as f64 / prepared.release_frames as f64))
-                }
-            }
-        }
+        prepared
+            .contour(0)
+            .level(voice.age, voice.gate_age, voice.release_start_env)
     }
 
     fn begin_release(prepared: &PreparedWavetableInstrumentRuntime, voice: &mut ActiveVoice) {
         if voice.gate_age.is_none() {
             voice.release_start_env = Self::envelope_level_for(prepared, voice);
+            voice.motion_release = [1, 2].map(|i| prepared.contour(i).held(voice.age));
             voice.gate_age = Some(voice.age);
         }
     }
@@ -478,6 +466,7 @@ impl WavetableInstrumentRuntime {
                         age: 0,
                         gate_age: None,
                         release_start_env: 1.0,
+                        motion_release: [0.; 2],
                         pitch_offset_cents: 0,
                         timbre: 0,
                         pressure: 0,

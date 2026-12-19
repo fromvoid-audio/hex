@@ -177,7 +177,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         patched
     );
     let mut invalid_factory = patched.payload().to_vec();
-    invalid_factory[..4].copy_from_slice(b"HWF5");
+    invalid_factory[..4].copy_from_slice(b"HWF6");
     assert_eq!(
         WavetableState::decode_payload(&invalid_factory),
         Err(DeviceContractError::MalformedState)
@@ -186,7 +186,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         WavetableState::decode_versioned(1, patched.payload()),
         Err(DeviceContractError::MalformedState)
     );
-    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 6, patched.payload().to_vec())
+    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 7, patched.payload().to_vec())
         .unwrap()
         .with_asset_references(patched.asset_references().to_vec())
         .unwrap();
@@ -1123,7 +1123,15 @@ fn version_two_factory_preserves_single_oscillator_and_rejects_bad_mix() {
     .unwrap();
     let migrated = WAVETABLE_DEFINITION.migrate_state(&old).unwrap();
     assert_eq!(migrated, WAVETABLE_DEFINITION.default_state().unwrap());
-    assert_eq!(migrated.state_version(), 5);
+    assert_eq!(migrated.state_version(), 6);
+    let mut fifth = migrated.payload()[..140].to_vec();
+    fifth[..4].copy_from_slice(b"HWF5");
+    fifth[92..96].copy_from_slice(&2f32.to_le_bytes());
+    let old = NativeDeviceState::new(WAVETABLE_TYPE_ID, 5, fifth).unwrap();
+    let expected = WAVETABLE_DEFINITION
+        .patch_parameter(&migrated, F1_MODE, ParameterValue::Choice(2))
+        .unwrap();
+    assert_eq!(WAVETABLE_DEFINITION.migrate_state(&old).unwrap(), expected);
     let mut history = migrated.payload()[..92].to_vec();
     history[..4].copy_from_slice(b"HWF4");
     history[68..72].copy_from_slice(&3f32.to_le_bytes());
@@ -1320,5 +1328,92 @@ fn dual_filters_route_split_parallel_and_serial_with_independent_history() {
             .any(|f| f[1].abs() > 0.9)
     );
     patch = set(&patch, "cutoff link", ParameterValue::Choice(1));
-    assert!(render(&patch, 2, 4800).iter().all(|f| f[0] == f[1]));
+    let fixed = render(&patch, 2, 4800);
+    assert!(fixed.iter().all(|f| f[0] == f[1]));
+    patch = set(&patch, "filter depth", ParameterValue::Float(0.9));
+    let sweep = render(&patch, 2, 4800);
+    assert_ne!(fixed, sweep);
+    patch = set(&patch, "scan depth", ParameterValue::Float(0.7));
+    let both = render(&patch, 2, 4800);
+    assert_ne!(sweep, both);
+    assert_eq!(both, render(&patch, 2, 37));
+}
+
+#[test]
+fn shaped_amplitude_releases_from_current_level_and_repeats_while_held() {
+    let def = &WAVETABLE_DEFINITION;
+    let tuning = TuningTable::default();
+    let resources = &EMPTY_DEVICE_RESOURCES;
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &tuning,
+        resources,
+    };
+    let mut patch = def.default_state().unwrap();
+    let set = |patch: &NativeDeviceState, label: &str, v| {
+        let id = def
+            .descriptors()
+            .iter()
+            .find(|p| p.label.as_str() == label)
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .id;
+        def.patch_parameter(patch, id, v).unwrap()
+    };
+    let render = |state: &NativeDeviceState, off| {
+        let mut rt = def
+            .prepare_instrument(state, &ctx)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+            .create_runtime();
+        let mut out = vec![[0.; 2]; 1200];
+        let events = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 69,
+                velocity: 127,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: off,
+                occurrence_id: 1,
+            },
+        ];
+        rt.process_block(&events, &mut out, resources);
+        out
+    };
+    patch = set(&patch, "attack", ParameterValue::Float(0.));
+    let dry = render(&patch, 1199);
+    for (name, v) in [
+        ("attack", 0.005),
+        ("decay", 0.005),
+        ("sustain", 0.25),
+        ("release", 0.005),
+    ] {
+        patch = set(&patch, name, ParameterValue::Float(v));
+    }
+    let ratio = |audio: &[[f32; 2]], i: usize| audio[i][0] / dry[i][0];
+    let held = render(&patch, 900);
+    for (i, expected) in [
+        (120, 0.5),
+        (240, 1.),
+        (360, 0.625),
+        (480, 0.25),
+        (720, 0.25),
+        (1020, 0.125),
+    ] {
+        assert!((ratio(&held, i) - expected).abs() < 0.0001);
+    }
+    let early = render(&patch, 120);
+    assert!((ratio(&early, 240) - 0.25).abs() < 0.0001);
+    assert!(early[360..].iter().all(|f| *f == [0.; 2]));
+    let cycling = render(&set(&patch, "amp loop", ParameterValue::Choice(1)), 900);
+    assert!((ratio(&cycling, 720) - 1.).abs() < 0.0001);
+    assert_ne!(
+        held,
+        render(&set(&patch, "amp curve", ParameterValue::Float(0.75)), 900)
+    );
+    let moving = render(&set(&patch, "scan depth", ParameterValue::Float(1.)), 900);
+    assert_ne!(held, moving);
 }

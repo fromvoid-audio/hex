@@ -1,5 +1,6 @@
 //! Per-voice phase accumulators. Choose the anti-alias band after tuning
 //! and pitch expression, separately for each oscillator and control span.
+use super::super::{FILTER_DEPTH, SCAN_DEPTH, filters::Pair};
 use super::*;
 use crate::wavetable::Warp;
 use crate::wavetable::{WavetableInterpolation, instrument::bank::Tables};
@@ -60,6 +61,16 @@ impl<'a> Oscillator<'a> {
             gains: [level * (1. - pan.max(0.)), level * (1. + pan.min(0.))],
         }
     }
+    fn scan(&mut self, source: Tables<'a>, bank: f32, position: f64) {
+        let (size, count) = source.geometry();
+        let (a, b, morph) = table_indices(count, position);
+        if self.slice.base_a != a * size || self.slice.base_b != b * size {
+            self.slice.base_a = a * size;
+            self.slice.base_b = b * size;
+            self.tables = DirectTables::from_pcm(source.pcm(self.step, bank as usize), self.slice);
+        }
+        self.slice.morph = morph;
+    }
     fn next(&self, phase: &mut u64, mode: WavetableInterpolation) -> [f64; 2] {
         let cycle = *phase;
         *phase = phase.wrapping_add(self.step);
@@ -117,7 +128,7 @@ impl WavetableInstrumentRuntime {
             ..,
         ] = p.mix.0;
         let timbre = 0.5 * f64::from(voice.timbre) / 127.;
-        let a = Oscillator::new(
+        let mut a = Oscillator::new(
             source,
             voice.effective_step,
             (p.table_position + timbre).min(1.),
@@ -128,7 +139,7 @@ impl WavetableInstrumentRuntime {
                 amount: f64::from(a_amount),
             },
         );
-        let b = Oscillator::new(
+        let mut b = Oscillator::new(
             source,
             voice.effective_step,
             (f64::from(b_position) + timbre).min(1.),
@@ -139,7 +150,10 @@ impl WavetableInstrumentRuntime {
                 amount: f64::from(b_amount),
             },
         );
-        let filters = super::super::filters::Pair::new(p.output_sample_rate, p.mix);
+        let [amp, scan, cutoff] = [0, 1, 2].map(|i| p.contour(i));
+        let scan_depth = f64::from(p.mix.setting(SCAN_DEPTH));
+        let filter_depth = f64::from(p.mix.setting(FILTER_DEPTH));
+        let filters = Pair::new(p.output_sample_rate, &p.mix, 1.);
         let scale = f64::from(voice.velocity) / 127.
             * p.master_gain
             * ctx.midi_gain
@@ -154,7 +168,23 @@ impl WavetableInstrumentRuntime {
                         * (1. - voice.age.saturating_sub(start) as f64 / p.steal_fade_frames as f64)
                 }
             };
-            let level = scale * extra * Self::envelope_level_for(p, voice);
+            let level =
+                scale * extra * amp.level(voice.age, voice.gate_age, voice.release_start_env);
+            if scan_depth != 0. {
+                let shift =
+                    scan_depth * scan.level(voice.age, voice.gate_age, voice.motion_release[0]);
+                a.scan(source, a_bank, p.table_position + timbre + shift);
+                b.scan(source, b_bank, f64::from(b_position) + timbre + shift);
+            }
+            let dynamic;
+            let response = if filter_depth != 0. {
+                let shift =
+                    filter_depth * cutoff.level(voice.age, voice.gate_age, voice.motion_release[1]);
+                dynamic = Pair::new(p.output_sample_rate, &p.mix, (8. * shift).exp2() as f32);
+                &dynamic
+            } else {
+                &filters
+            };
             let sample_a = a.next(&mut voice.phase, p.interpolation);
             let sample_b = b.next(&mut voice.phase_b, p.interpolation);
             let sub = if sub_level > 0. {
@@ -164,7 +194,7 @@ impl WavetableInstrumentRuntime {
                 0.
             };
             voice.sub_phase = voice.sub_phase.wrapping_add(voice.effective_step / 2);
-            let pair = filters.process(&mut voice.filters, sample_a, sample_b, sub);
+            let pair = response.process(&mut voice.filters, sample_a, sample_b, sub);
             for channel in 0..2 {
                 dst[channel] += pair[channel] * level;
             }

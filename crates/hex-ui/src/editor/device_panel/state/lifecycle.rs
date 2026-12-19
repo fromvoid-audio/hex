@@ -452,7 +452,7 @@ pub(in crate::editor) fn clear_owner_state(
             let _ = audio.control.audition_cancel();
         }
         view.device_panel.expanded_wavetable = None;
-        view.device_panel.wavetable_filters = None;
+        view.device_panel.wavetable_page = None;
         view.device_panel.collapsed.clear();
         view.device_panel.collapsed_children.clear();
         view.device_panel.generation = view.project_generation;

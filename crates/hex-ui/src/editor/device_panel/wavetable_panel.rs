@@ -8,11 +8,18 @@ use hex_lattice_contract::ParameterId;
 use numeric_display::NumericDisplayCodec as Codec;
 use std::sync::OnceLock;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Page {
+    Oscillators,
+    Filters,
+    Envelopes,
+}
+
 pub(super) fn width(view: &EditorView, device: DeviceId) -> f32 {
     if view.device_panel.expanded_wavetable == Some(device) {
-        1280.
+        1320.
     } else {
-        1028.
+        1130.
     }
 }
 
@@ -25,7 +32,62 @@ pub(super) fn render_body(
     let theme = theme::ActiveTheme::get(cx);
     let id = device.id();
     let expanded = view.device_panel.expanded_wavetable == Some(id);
-    let filters = view.device_panel.wavetable_filters == Some(id);
+    let page = view
+        .device_panel
+        .wavetable_page
+        .filter(|p| p.0 == id)
+        .map_or(Page::Oscillators, |p| p.1);
+    let filters = page == Page::Filters;
+    let accent = theme::color_in(theme, PaletteRole::WarmAccent);
+    let wave = theme::color_in(theme, PaletteRole::Waveform);
+    let muted = theme::color_in(theme, PaletteRole::Muted);
+    let mut rail = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .h_full()
+        .w(px(76.))
+        .flex_shrink_0();
+    for (target, label, tag) in [
+        (Page::Oscillators, "osc", "wavetable-osc-tab"),
+        (Page::Filters, "filters", "wavetable-filter-tab"),
+        (Page::Envelopes, "env", "wavetable-env-tab"),
+    ] {
+        let active = page == target;
+        rail = rail.child(
+            div()
+                .id((tag, id.value()))
+                .debug_selector(move || tag.into())
+                .cursor_pointer()
+                .px(px(6.))
+                .py(px(3.))
+                .text_size(px(11.))
+                .text_color(rgb(if active { accent } else { muted }))
+                .child(theme::text(if active {
+                    format!("• {label}")
+                } else {
+                    format!("  {label}")
+                }))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.device_panel.wavetable_page = Some((id, target));
+                    cx.notify();
+                })),
+        );
+    }
+
+    let switch = div()
+        .id(("wavetable-expand", id.value()))
+        .debug_selector(|| "wavetable-expand".into())
+        .cursor_pointer()
+        .text_size(px(10.))
+        .text_color(rgb(accent))
+        .px(px(4.))
+        .child(theme::text(if expanded { "compact" } else { "expand" }))
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.device_panel.expanded_wavetable = (!expanded).then_some(id);
+            cx.notify();
+        }));
+    rail = rail.child(div().flex_1()).child(switch);
     let rate = view
         .state
         .as_ref()
@@ -54,8 +116,18 @@ pub(super) fn render_body(
     };
     let position = value(wt::TABLE_POSITION).clamp(0., 1.);
     let position_b = value(wt::B_POSITION).clamp(0., 1.);
-    let attack = value(wt::ATTACK);
-    let release = value(wt::RELEASE);
+    let envelopes = wt::ENVELOPES.map(|[a, d, s, r, c, l]| {
+        let [a, d, s, r, c, l] = [a, d, s, r, c, l].map(&mut value);
+        let frames = |v: f32| (f64::from(v) * f64::from(rate)).round() as u64;
+        wt::Envelope {
+            attack: frames(a),
+            decay: frames(d),
+            sustain: f64::from(s),
+            release: frames(r),
+            curve: f64::from(c),
+            looping: l == 1.,
+        }
+    });
     let mut shape = |bank, mode, amount| Scope {
         bank: value(bank) as usize,
         warp: wt::Warp {
@@ -114,6 +186,109 @@ pub(super) fn render_body(
             .unwrap_or_else(|| div().child(theme::text("unavailable")))
     };
     let dial = ControlPresentation::CompactDial;
+    let heading = |name: &'static str| {
+        div()
+            .text_size(px(10.))
+            .text_color(rgb(muted))
+            .child(theme::text(name))
+    };
+    let row = || {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(4.))
+            .flex_shrink_0()
+    };
+    let sub = control(wt::SUB_LEVEL, "sub", dial, Some(Codec::Percent));
+    let gain = control(wt::GAIN, "gain", dial, Some(Codec::AmplitudeDb));
+    let interpolation = control(
+        wt::INTERPOLATION,
+        "quality",
+        ControlPresentation::CompactWideSelector,
+        None,
+    );
+    let voices = control(
+        wt::VOICE_LIMIT,
+        "voices",
+        ControlPresentation::InlineValue,
+        None,
+    );
+    let output = div()
+        .flex()
+        .flex_col()
+        .h_full()
+        .items_center()
+        .justify_between()
+        .child(sub)
+        .child(gain)
+        .child(heading("voices"))
+        .child(voices);
+
+    let output = device_composition::dense_rail(theme, output)
+        .w(px(82.))
+        .flex_shrink_0();
+    let mut body = device_composition::body(theme)
+        .gap(px(5.))
+        .py(px(3.))
+        .id(ElementId::Name(
+            format!("device-body-{}", id.value()).into(),
+        ))
+        .debug_selector(move || format!("device-body-{}", id.value()))
+        .child(
+            device_composition::dense_rail(theme, rail)
+                .w(px(84.))
+                .flex_shrink_0(),
+        );
+    if page == Page::Envelopes {
+        for (i, (name, tag)) in [
+            ("amplitude", "wavetable-amp"),
+            ("env 2 · scan", "wavetable-env2"),
+            ("env 3 · cutoff", "wavetable-env3"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let [a, d, s, r, c, l] = wt::ENVELOPES[i];
+            let mut title = row().child(heading(name)).child(control(
+                l,
+                "loop",
+                ControlPresentation::CompactSelector,
+                None,
+            ));
+            if i > 0 {
+                title = title.child(heading("depth")).child(control(
+                    if i == 1 {
+                        wt::SCAN_DEPTH
+                    } else {
+                        wt::FILTER_DEPTH
+                    },
+                    "depth",
+                    ControlPresentation::InlineValue,
+                    Some(Codec::Percent),
+                ));
+            }
+            let small = ControlPresentation::MicroDial;
+            let controls = row()
+                .child(control(a, "attack", small, Some(Codec::Seconds)))
+                .child(control(d, "decay", small, Some(Codec::Seconds)))
+                .child(control(s, "sustain", small, Some(Codec::Percent)))
+                .child(control(r, "release", small, Some(Codec::Seconds)))
+                .child(control(c, "curve", small, Some(Codec::Percent)));
+            let color = if i == 1 {
+                theme::color_in(theme, PaletteRole::Primary)
+            } else {
+                accent
+            };
+            body = body.child(device_composition::plot_column(
+                theme,
+                title,
+                contour(envelopes[i], color, tag),
+                controls,
+            ));
+        }
+        return body.child(output);
+    }
     let ((header_a, controls_a), (header_b, controls_b)) = if filters {
         let mut section = |name: &'static str,
                            [mode, cutoff, res, slope, drive]: [ParameterId; 5],
@@ -255,25 +430,8 @@ pub(super) fn render_body(
         );
         ((header_a, controls_a.into()), (header_b, controls_b.into()))
     };
-    let sub = control(wt::SUB_LEVEL, "sub", dial, Some(Codec::Percent));
-    let gain = control(wt::GAIN, "gain", dial, Some(Codec::AmplitudeDb));
     let attack_dial = control(wt::ATTACK, "attack", dial, Some(Codec::Seconds));
     let release_dial = control(wt::RELEASE, "release", dial, Some(Codec::Seconds));
-    let interpolation = control(
-        wt::INTERPOLATION,
-        "quality",
-        ControlPresentation::CompactWideSelector,
-        None,
-    );
-    let voices = control(
-        wt::VOICE_LIMIT,
-        "voices",
-        ControlPresentation::InlineValue,
-        None,
-    );
-    let accent = theme::color_in(theme, PaletteRole::WarmAccent);
-    let wave = theme::color_in(theme, PaletteRole::Waveform);
-    let muted = theme::color_in(theme, PaletteRole::Muted);
     let drag = |mut graph: Div, parameter| {
         if let Some(ParameterControl::Float { entity, .. }) =
             view.device_panel.controls.get(&ParameterKey {
@@ -402,44 +560,6 @@ pub(super) fn render_body(
         );
         (graph_a, graph_b)
     };
-    let heading = |name: &'static str| {
-        div()
-            .text_size(px(10.))
-            .text_color(rgb(muted))
-            .child(theme::text(name))
-    };
-    let row = || {
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(4.))
-            .flex_shrink_0()
-    };
-    let switch = div()
-        .id(("wavetable-expand", id.value()))
-        .debug_selector(|| "wavetable-expand".into())
-        .cursor_pointer()
-        .text_size(px(10.))
-        .text_color(rgb(accent))
-        .px(px(4.))
-        .child(theme::text(if expanded { "compact" } else { "expand" }))
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.device_panel.expanded_wavetable = (!expanded).then_some(id);
-            cx.notify();
-        }));
-    let tab = div()
-        .id(("wavetable-filter-tab", id.value()))
-        .debug_selector(|| "wavetable-filter-tab".into())
-        .cursor_pointer()
-        .text_size(px(10.))
-        .text_color(rgb(accent))
-        .px(px(4.))
-        .child(theme::text(if filters { "oscillators" } else { "filters" }))
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.device_panel.wavetable_filters = (!filters).then_some(id);
-            cx.notify();
-        }));
     let section = |header: Div, graph: Div, controls: Vec<Div>| {
         div()
             .flex()
@@ -458,63 +578,21 @@ pub(super) fn render_body(
         .h_full()
         .justify_between()
         .gap(px(4.))
-        .child(row().child(heading("amplitude")).child(heading("ar")))
+        .child(row().child(heading("amplitude")).child(heading("adsr")))
         .child(device_composition::plot(
             theme,
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    let x = |t: f32| bounds.origin.x + px(3.) + (bounds.size.width - px(6.)) * t;
-                    let y = bounds.origin.y + px(4.);
-                    let low = bounds.origin.y + bounds.size.height - px(4.);
-                    let mut path = PathBuilder::stroke(px(1.5));
-                    let total = attack + release + 0.25;
-                    path.move_to(point(x(0.), low));
-                    path.line_to(point(x(attack / total), y));
-                    path.line_to(point(x(1. - release / total), y));
-                    path.line_to(point(x(1.), low));
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, rgb(accent));
-                    }
-                },
-            )
-            .size_full(),
+            contour(envelopes[0], accent, "wavetable-mini-amp"),
         ))
         .child(row().child(attack_dial).child(release_dial))
         .child(interpolation);
-    let output = div()
-        .flex()
-        .flex_col()
-        .h_full()
-        .items_center()
-        .justify_between()
-        .child(sub)
-        .child(gain)
-        .child(heading("voices"))
-        .child(voices);
-    device_composition::body(theme)
-        .gap(px(5.))
-        .py(px(3.))
-        .child(section(
-            header_a.child(tab).child(switch),
-            graph_a,
-            controls_a,
-        ))
+    body.child(section(header_a, graph_a, controls_a))
         .child(section(header_b, graph_b, controls_b))
         .child(
             device_composition::dense_rail(theme, amp)
                 .w(px(150.))
                 .flex_shrink_0(),
         )
-        .child(
-            device_composition::dense_rail(theme, output)
-                .w(px(82.))
-                .flex_shrink_0(),
-        )
-        .id(ElementId::Name(
-            format!("device-body-{}", id.value()).into(),
-        ))
-        .debug_selector(move || format!("device-body-{}", id.value()))
+        .child(output)
 }
 
 #[derive(Clone, Copy)]
@@ -638,4 +716,46 @@ fn paint_response(
         )
         .corner_radii(px(3.)),
     );
+}
+
+fn contour(env: wt::Envelope, color: u32, tag: &'static str) -> Div {
+    div().size_full().debug_selector(move || tag.into()).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let cycle = env.attack + env.decay;
+                let gate = if env.looping && cycle > 0 {
+                    cycle * 2
+                } else {
+                    cycle + (cycle + env.release).max(4) / 4
+                };
+                let total = gate + env.release;
+                let mut path = PathBuilder::stroke(px(1.7));
+                let level = env.held(gate);
+                for i in 0..=256 {
+                    let frame = total * i / 256;
+                    let value = if frame < gate {
+                        env.held(frame)
+                    } else {
+                        env.released(level, frame - gate)
+                    };
+                    let at = point(
+                        bounds.origin.x + px(3.) + (bounds.size.width - px(6.)) * (i as f32 / 256.),
+                        bounds.origin.y
+                            + px(4.)
+                            + (bounds.size.height - px(8.)) * (1. - value as f32),
+                    );
+                    if i == 0 {
+                        path.move_to(at)
+                    } else {
+                        path.line_to(at)
+                    }
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgb(color));
+                }
+            },
+        )
+        .size_full(),
+    )
 }
