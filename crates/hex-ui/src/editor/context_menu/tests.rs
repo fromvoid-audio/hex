@@ -441,21 +441,17 @@ fn track_header_offers_eight_non_blue_swatches_and_stale_clip_action_is_ignored(
             vec![view.timeline_nav.snap_grid.density()]
         );
         assert_eq!(menu.items.iter().filter(|item| item.checked).count(), 2);
-        assert!(
-            checked_colors[0].label
-                == view
-                    .state
-                    .as_ref()
-                    .unwrap()
-                    .project
-                    .track(track)
-                    .unwrap()
-                    .color()
-                    .key()
-        );
+        let labels: Vec<_> = menu
+            .items
+            .iter()
+            .filter(|item| item.swatch.is_some())
+            .map(|item| item.label)
+            .collect();
+        assert_eq!(labels, ["1", "2", "3", "4", "5", "6", "7", "8"]);
+        assert_eq!(checked_colors[0].label, "2");
     });
     let swatch = visual
-        .debug_bounds("context-menu-swatch-cyan")
+        .debug_bounds("context-menu-swatch-6")
         .expect("cyan swatch");
     let click = point(swatch.origin.x + px(5.0), swatch.origin.y + px(5.0));
     visual.simulate_mouse_down(click, MouseButton::Left, Modifiers::default());

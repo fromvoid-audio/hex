@@ -617,17 +617,17 @@ fn section_name_palette_delete_and_text_focus_are_guarded(cx: &mut TestAppContex
     let original_fill = painted_fill(&mut visual, 0);
     visual.simulate_mouse_down(down, MouseButton::Right, Modifiers::default());
     visual.run_until_parked();
-    let green = editor.read_with(cx, |v, _| {
+    let slot_five = editor.read_with(cx, |v, _| {
         v.interaction
             .context_menu
             .as_ref()
             .unwrap()
             .items
             .iter()
-            .position(|item| item.label == "green")
+            .position(|item| item.label == "5")
             .unwrap()
     });
-    for _ in 0..green {
+    for _ in 0..slot_five {
         visual.simulate_keystrokes("down");
     }
     visual.simulate_keystrokes("enter");

@@ -648,7 +648,7 @@ impl EditorView {
             ElementColor::TRACK_CHOICES
                 .into_iter()
                 .map(|choice| MenuItem {
-                    label: choice.key(),
+                    label: crate::editor::theme_settings::palette_slot(choice),
                     swatch: Some(theme::element_colors(active_theme, choice).accent),
                     checked: choice == color,
                     action: make(MenuKind::Color(choice)),

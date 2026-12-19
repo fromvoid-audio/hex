@@ -61,9 +61,21 @@ impl EditorView {
             .gap(px(4.0))
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .text_xs()
                     .text_color(rgb(style.muted))
-                    .child(theme::text("track & element colors")),
+                    .child(theme::text("track & element colors"))
+                    .child(
+                        self.theme_button(
+                            "auto balance",
+                            "auto balance palette",
+                            |view, _, cx| view.balance_palette(cx),
+                            cx,
+                        )
+                        .when(saving, |button| button.opacity(0.45)),
+                    ),
             )
             .child(element_row_one)
             .child(element_row_two);
