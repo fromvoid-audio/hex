@@ -39,7 +39,7 @@ def verify():
     # Finder metadata is ignored by Git and is not a dependency build input.
     # Keep symlinks and every other unexpected file visible to this check.
     extras = {
-        str(p.relative_to(VENDOR))
+        p.relative_to(VENDOR).as_posix()
         for p in VENDOR.rglob("*")
         if "target" not in p.relative_to(VENDOR).parts
         and (p.is_symlink() or (p.is_file() and p.name != ".DS_Store"))
@@ -97,7 +97,8 @@ def verify_cumulative_patch(provenance: dict):
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(VENDOR / relative, destination)
         result = subprocess.run(
-            ["git", "apply", "--reverse", "--unidiff-zero", str((VENDOR / "hex-patches.diff").resolve())],
+            ["git", "-c", "core.autocrlf=false", "apply", "--reverse", "--unidiff-zero",
+             str((VENDOR / "hex-patches.diff").resolve())],
             cwd=restored,
             capture_output=True,
             text=True,
@@ -115,7 +116,7 @@ def verify_cumulative_patch(provenance: dict):
                 f"xattr patch does not restore original {name}",
             )
         actual = {
-            str(path.relative_to(restored))
+            path.relative_to(restored).as_posix()
             for path in restored.rglob("*")
             if path.is_file() or path.is_symlink()
         }

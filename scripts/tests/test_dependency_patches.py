@@ -1,5 +1,6 @@
 """Finder metadata and source integrity for the pinned dependency patches."""
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,6 +21,47 @@ def load_script(name: str, path: Path):
 
 
 class DependencyPatchTests(unittest.TestCase):
+    def test_patch_inventories_survive_autocrlf_and_reject_modified_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts = ("gpui-patch", "cpal-patch", "xattr-compat", "dependency-patches")
+            (root / "scripts").mkdir()
+            for name in (".gitattributes", "Cargo.toml", "Cargo.lock"):
+                shutil.copyfile(ROOT / name, root / name)
+            for name in scripts:
+                filename = f"scripts/check-{name}.py"
+                shutil.copyfile(ROOT / filename, root / filename)
+            for name in ("gpui", "cpal", "xattr", "block", "proc-macro-error2"):
+                shutil.copytree(ROOT / "third_party" / name, root / "third_party" / name,
+                                ignore=shutil.ignore_patterns("target", ".DS_Store"))
+
+            def git(*args):
+                subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+            git("init", "--quiet")
+            git("-c", "core.autocrlf=false", "add", "--force", ".")
+            git("-c", "core.autocrlf=true", "checkout-index", "--all", "--prefix=checkout/")
+            checkout = root / "checkout"
+
+            def check(name):
+                args = ["--provenance-only"] if name == "xattr-compat" else []
+                return subprocess.run(
+                    [sys.executable, f"scripts/check-{name}.py", *args],
+                    cwd=checkout, capture_output=True, text=True,
+                    env={**os.environ, "GIT_CONFIG_COUNT": "1",
+                         "GIT_CONFIG_KEY_0": "core.autocrlf", "GIT_CONFIG_VALUE_0": "true"},
+                )
+
+            for name in scripts:
+                with self.subTest(name=name):
+                    result = check(name)
+                    self.assertEqual(result.returncode, 0, result.stderr[:500])
+            source = checkout / "third_party/gpui/src/app.rs"
+            source.write_bytes(source.read_bytes() + b"\n")
+            rejected = check("gpui-patch")
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("src/app.rs", rejected.stderr)
+
     def test_finder_metadata_is_ignored_but_unexpected_files_and_links_fail(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

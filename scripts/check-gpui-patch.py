@@ -37,7 +37,7 @@ def verify_cumulative_patch(vendor, manifest):
             shutil.copyfile(vendor / relative, destination)
         try:
             result = subprocess.run(
-                ["git", "apply", "--reverse", "--unidiff-zero",
+                ["git", "-c", "core.autocrlf=false", "apply", "--reverse", "--unidiff-zero",
                  str((vendor / "hex-patches.diff").resolve())],
                 cwd=restored, capture_output=True, text=True, timeout=30,
             )
@@ -52,7 +52,7 @@ def verify_cumulative_patch(vendor, manifest):
                     or hashlib.sha256(path.read_bytes()).hexdigest()
                     != manifest["original_files"][name]):
                 errors.append(f"GPUI cumulative patch does not restore original source: {name}")
-        actual = {str(path.relative_to(restored)) for path in restored.rglob("*")
+        actual = {path.relative_to(restored).as_posix() for path in restored.rglob("*")
                   if path.is_file() or path.is_symlink()}
         unexpected = actual - set(manifest["patched_files"])
         if unexpected:
@@ -130,7 +130,7 @@ def main():
     extra = {
         # Finder metadata is ignored by Git and is not a dependency build input.
         # Keep symlinks and every other unexpected file visible to this check.
-        str(path.relative_to(vendor)) for path in vendor.rglob("*")
+        path.relative_to(vendor).as_posix() for path in vendor.rglob("*")
         if path.is_symlink() or (path.is_file() and path.name != ".DS_Store")
     } - set(manifest["original_files"]) - expected_additions - local_metadata
     if extra:
