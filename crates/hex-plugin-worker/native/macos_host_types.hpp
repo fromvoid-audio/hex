@@ -39,6 +39,7 @@ struct ParameterSnapshot {
     struct Parameter {
         ParameterInfo info{};
         ParamValue value=0;
+        uint32 sorted_slot=0;
         uint64 editor_sequence=0;
         uint64 feedback_floor=0;
         std::array<int32,HOST_PRIOR_STEP_COUNT> prior_steps{};
@@ -167,6 +168,8 @@ struct EditEvent {
     // Main stamps the exact gesture's original Begin, even when a later
     // move belongs to a different cohort or Begin is already read on control.
     bool grouped_gesture=false;
+    // Worker-only. Preserve the receipt but omit this value from PCM observation.
+    bool superseded=false;
 };
 enum class HostDisposition { Idle, Refreshed, InvalidMetadata, NoController, Recursive, Retiring, WrongThread, Capacity, Pending, EditQueued };
 enum class EditorDetachAdmission { Granted, GestureActive, Refused };

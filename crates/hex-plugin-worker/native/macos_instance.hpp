@@ -465,6 +465,10 @@ public:
     bool synchronize_parameter_feedback_on_control() {
         return opened && host && !quarantined.load() && host->synchronize_parameter_feedback(controller);
     }
+    bool finalize_editor_input(const ProcessingParameterSnapshot& params,ParameterChanges& input,
+        EditEvent* edits,size_t count,std::optional<ParamID> dense) const {
+        return !count || (host && host->finalize_editor_input(params,input,edits,count,dense));
+    }
     bool peek_parameter_edit(EditEvent& result,size_t offset=0) const { return host && host->peek_edit(result,offset); }
     void consume_parameter_edit() { if(host) host->consume_edit(); }
     uint32 ready_parameter_edits() const { return host?host->ready_parameter_edits():0; }
