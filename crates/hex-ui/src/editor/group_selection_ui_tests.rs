@@ -779,3 +779,21 @@ fn g_falls_back_to_consolidation_for_crossfaded_clips_and_ranges(cx: &mut TestAp
         });
     }
 }
+
+#[test]
+fn plain_group_recognizes_the_engine_source_work_limit_without_retrying_other_failures() {
+    use super::group_refusal_requires_render;
+
+    let limit =
+        hex_engine::Invalid("grouped audio exceeds bounded aggregate source preparation work");
+    assert!(group_refusal_requires_render(limit.0));
+    assert!(group_refusal_requires_render(
+        &hex_session::SessionError::Engine(limit).to_string()
+    ));
+    assert!(!group_refusal_requires_render(
+        "playback compile failed: audio source unavailable"
+    ));
+    assert!(!group_refusal_requires_render(
+        "grouped audio source limit reached"
+    ));
+}
