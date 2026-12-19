@@ -511,15 +511,16 @@ fn sample_cycle(
 }
 
 mod basic;
-pub use basic::basic_shapes;
+pub use basic::{BANK_NAMES, WARP_NAMES, Warp, basic_shapes, factory_cycles};
 
 pub mod instrument;
 pub use instrument::{
-    A_COARSE, A_FINE, A_LEVEL, A_PAN, ATTACK, B_COARSE, B_FINE, B_LEVEL, B_PAN, B_POSITION,
-    DEFAULT_WAVETABLE_FRAME_SIZE, DEFAULT_WAVETABLE_VOICES, GAIN, INTERPOLATION,
-    MAX_WAVETABLE_VOICES, OscillatorMix, PreparedWavetableInstrumentRuntime, RELEASE, SUB_LEVEL,
-    TABLE_POSITION, VOICE_LIMIT, WAVETABLE_DEFINITION, WAVETABLE_STATE_VERSION, WAVETABLE_TYPE_ID,
-    WavetableDefinition, WavetableSource, WavetableState,
+    A_AMOUNT, A_BANK, A_COARSE, A_FINE, A_LEVEL, A_PAN, A_WARP, ATTACK, B_AMOUNT, B_BANK, B_COARSE,
+    B_FINE, B_LEVEL, B_PAN, B_POSITION, B_WARP, DEFAULT_WAVETABLE_FRAME_SIZE,
+    DEFAULT_WAVETABLE_VOICES, GAIN, INTERPOLATION, MAX_WAVETABLE_VOICES, OscillatorMix,
+    PreparedWavetableInstrumentRuntime, RELEASE, SUB_LEVEL, TABLE_POSITION, VOICE_LIMIT,
+    WAVETABLE_DEFINITION, WAVETABLE_STATE_VERSION, WAVETABLE_TYPE_ID, WavetableDefinition,
+    WavetableSource, WavetableState,
 };
 
 #[cfg(test)]

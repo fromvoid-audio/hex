@@ -346,9 +346,25 @@ fn factory_wavetable_reopens_and_renders_without_media_or_callback_allocations()
 
 #[test]
 fn stereo_wavetable_mix_reopens_and_renders_without_callback_allocations() {
-    use hex_devices::wavetable::{B_FINE, B_LEVEL, SUB_LEVEL, WAVETABLE_DEFINITION as synth};
+    use hex_devices::wavetable::{
+        A_AMOUNT, A_WARP, B_BANK, B_FINE, B_LEVEL, SUB_LEVEL, WAVETABLE_DEFINITION as synth,
+    };
     let mut state = synth.default_state().unwrap();
-    for (id, v) in [(B_LEVEL, 0.65), (B_FINE, -11.), (SUB_LEVEL, 0.4)] {
+    for (id, choice) in [(A_WARP, 1), (B_BANK, 6)] {
+        state = synth
+            .patch_parameter(
+                &state,
+                id,
+                hex_lattice_contract::ParameterValue::Choice(choice),
+            )
+            .unwrap();
+    }
+    for (id, v) in [
+        (A_AMOUNT, 0.3),
+        (B_LEVEL, 0.65),
+        (B_FINE, -11.),
+        (SUB_LEVEL, 0.4),
+    ] {
         state = synth
             .patch_parameter(&state, id, hex_lattice_contract::ParameterValue::Float(v))
             .unwrap();

@@ -1,6 +1,7 @@
 //! Per-voice phase accumulators. Choose the anti-alias band after tuning
 //! and pitch expression, separately for each oscillator and control span.
 use super::*;
+use crate::wavetable::Warp;
 use crate::wavetable::{WavetableInterpolation, instrument::bank::Tables};
 
 impl ActiveVoice {
@@ -16,6 +17,7 @@ impl ActiveVoice {
 }
 
 struct Oscillator<'a> {
+    warp: Warp,
     tables: DirectTables<'a>,
     slice: TableSampleSlice,
     step: u64,
@@ -27,10 +29,9 @@ impl<'a> Oscillator<'a> {
         source: Tables<'a>,
         base: u64,
         position: f64,
-        level: f32,
-        pan: f32,
-        coarse: f32,
-        fine: f32,
+        [level, pan, coarse, fine]: [f32; 4],
+        bank: f32,
+        warp: Warp,
     ) -> Self {
         let (size, count) = source.geometry();
         let semitones = f64::from(coarse) + f64::from(fine) * 0.01;
@@ -51,18 +52,20 @@ impl<'a> Oscillator<'a> {
         let level = f64::from(level);
         let pan = f64::from(pan);
         Self {
-            tables: DirectTables::from_pcm(source.pcm(step), slice),
+            warp,
+            tables: DirectTables::from_pcm(source.pcm(step, bank as usize), slice),
             slice,
             step,
             gains: [level * (1. - pan.max(0.)), level * (1. + pan.min(0.))],
         }
     }
     fn next(&self, phase: &mut u64, mode: WavetableInterpolation) -> [f64; 2] {
-        let scaled = *phase as f64 * self.slice.phase_scale;
+        let cycle = *phase;
         *phase = phase.wrapping_add(self.step);
         if self.gains == [0.; 2] {
             return [0.; 2];
         }
+        let scaled = self.warp.phase(cycle as f64 / TWO_POW_64) * self.slice.frame_size as f64;
         let floor = scaled.floor();
         let sample = self.tables.sample(
             self.slice,
@@ -72,7 +75,10 @@ impl<'a> Oscillator<'a> {
             self.slice.morph != 0.,
             PrecomputedCubic::None,
         );
-        [sample[0] * self.gains[0], sample[1] * self.gains[1]]
+        [
+            self.warp.shape(sample[0]) * self.gains[0],
+            self.warp.shape(sample[1]) * self.gains[1],
+        ]
     }
 }
 
@@ -101,25 +107,35 @@ impl WavetableInstrumentRuntime {
             b_coarse,
             b_fine,
             sub_level,
+            a_bank,
+            b_bank,
+            a_warp,
+            b_warp,
+            a_amount,
+            b_amount,
         ] = p.mix.0;
         let timbre = 0.5 * f64::from(voice.timbre) / 127.;
         let a = Oscillator::new(
             source,
             voice.effective_step,
             (p.table_position + timbre).min(1.),
-            a_level,
-            a_pan,
-            a_coarse,
-            a_fine,
+            [a_level, a_pan, a_coarse, a_fine],
+            a_bank,
+            Warp {
+                mode: a_warp as u32,
+                amount: f64::from(a_amount),
+            },
         );
         let b = Oscillator::new(
             source,
             voice.effective_step,
             (f64::from(b_position) + timbre).min(1.),
-            b_level,
-            b_pan,
-            b_coarse,
-            b_fine,
+            [b_level, b_pan, b_coarse, b_fine],
+            b_bank,
+            Warp {
+                mode: b_warp as u32,
+                amount: f64::from(b_amount),
+            },
         );
         let scale = f64::from(voice.velocity) / 127.
             * p.master_gain

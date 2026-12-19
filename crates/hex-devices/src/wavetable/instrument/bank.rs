@@ -1,22 +1,32 @@
 //! Immutable octave bands built once on control. Phase steps are measured
 //! in turns per sample, so the same bands serve every output rate.
 
-use crate::wavetable::{DEFAULT_WAVETABLE_FRAME_SIZE, WavetableError, basic_shapes};
+use crate::wavetable::{BANK_NAMES, DEFAULT_WAVETABLE_FRAME_SIZE, WavetableError, factory_cycles};
 use hex_lattice::DeviceResourcePcm;
 use std::sync::OnceLock;
 
+type OctaveBands = Vec<Vec<f32>>;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Bank(&'static [Vec<f32>]);
+pub(super) struct Bank(&'static [OctaveBands]);
 
 impl Bank {
     pub(super) fn prepare() -> Result<Self, WavetableError> {
-        static BANK: OnceLock<Result<Vec<Vec<f32>>, WavetableError>> = OnceLock::new();
+        static BANK: OnceLock<Result<Vec<OctaveBands>, WavetableError>> = OnceLock::new();
         BANK.get_or_init(|| {
             // One, two, four ... 127 harmonics. Use the largest
             // representable frequency below each exclusive octave edge.
-            (1..=8)
-                .map(|octave| {
-                    basic_shapes(48000, (48000.0_f64 / f64::from(1 << octave)).next_down())
+            (0..BANK_NAMES.len())
+                .map(|bank| {
+                    (1..=8)
+                        .map(|octave| {
+                            factory_cycles(
+                                bank,
+                                48000,
+                                (48000.0_f64 / f64::from(1 << octave)).next_down(),
+                            )
+                        })
+                        .collect()
                 })
                 .collect()
         })
@@ -25,9 +35,9 @@ impl Bank {
         .map_err(|e| *e)
     }
 
-    pub(super) fn pcm(self, step: u64) -> DeviceResourcePcm<'static> {
+    pub(super) fn pcm(self, step: u64, bank_index: usize) -> DeviceResourcePcm<'static> {
         let index = step.leading_zeros().saturating_sub(1).min(7) as usize;
-        DeviceResourcePcm::Mono(&self.0[index])
+        DeviceResourcePcm::Mono(&self.0[bank_index][index])
     }
 }
 
@@ -43,9 +53,9 @@ impl<'a> Tables<'a> {
             Self::Imported(_, size, count) => (size, count),
         }
     }
-    pub(super) fn pcm(self, step: u64) -> DeviceResourcePcm<'a> {
+    pub(super) fn pcm(self, step: u64, bank_index: usize) -> DeviceResourcePcm<'a> {
         match self {
-            Self::Factory(bank) => bank.pcm(step),
+            Self::Factory(bank) => bank.pcm(step, bank_index),
             Self::Imported(pcm, ..) => pcm,
         }
     }

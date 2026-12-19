@@ -36,6 +36,16 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
         .expect("oscillator b stack");
     assert!(second.left() >= stack.right());
     assert!(second.size.width >= px(150.));
+    for name in [
+        "wavetable-bank-a",
+        "wavetable-warp-a",
+        "wavetable-bank-b",
+        "wavetable-warp-b",
+    ] {
+        let control = visual.debug_bounds(name).expect("oscillator selector");
+        assert!(control.size.width >= px(48.) && control.size.height >= px(12.));
+        assert!(control.bottom() <= stack.top());
+    }
     let initial_b = visual.debug_bounds("wavetable-scan-marker-b").unwrap();
     let initial = visual
         .debug_bounds("wavetable-scan-marker")
