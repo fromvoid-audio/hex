@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-import fcntl
 import stat
 import gzip
 import hashlib
@@ -14,7 +14,6 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
-import selectors
 import subprocess
 import sys
 import tarfile
@@ -57,33 +56,30 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def _git_diagnostics(stream):
+    prefix = stream.read(8192)
+    while stream.read(8192):
+        pass
+    return prefix
+
+
 def git(root, *argv, max_bytes=8 * MAX_DATASET):
-    # Drain both pipes concurrently. Keep bounded stderr diagnostics, discarding
-    # excess without blocking the child; stdout refuses on the first excess byte.
+    # Windows selectors cannot wait on pipes. Drain stderr concurrently so a
+    # full diagnostic pipe cannot block stdout, and retain only its prefix.
     with subprocess.Popen(['git', '-C', str(root), *argv], stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE) as process:
-        output, errors = bytearray(), bytearray()
+                          stderr=subprocess.PIPE) as process, ThreadPoolExecutor(max_workers=1) as pool:
         try:
-            with selectors.DefaultSelector() as streams:
-                streams.register(process.stdout, selectors.EVENT_READ, 'output')
-                streams.register(process.stderr, selectors.EVENT_READ, 'errors')
-                while streams.get_map():
-                    for key, _ in streams.select():
-                        limit = min(8192, max_bytes + 1 - len(output)) if key.data == 'output' else 8192
-                        raw = os.read(key.fd, limit)
-                        if not raw:
-                            streams.unregister(key.fileobj)
-                        elif key.data == 'output':
-                            output.extend(raw)
-                            if len(output) > max_bytes:
-                                raise Refusal('Git input limit exceeded; no input was truncated or sent')
-                        else:
-                            errors.extend(raw[:max(0, 8192 - len(errors))])
+            diagnostics = pool.submit(_git_diagnostics, process.stderr)
+            output = process.stdout.read(max_bytes + 1)
+            if len(output) > max_bytes:
+                raise Refusal('Git input limit exceeded; no input was truncated or sent')
             code = process.wait()
+            errors = diagnostics.result()
             if code:
                 raise Refusal(f'git input unavailable (exit {code}): ' + errors.decode('utf-8', errors='replace').strip())
-            return bytes(output)
+            return output
         finally:
+            # Close the producer before joining the reader on refusal or interrupt.
             if process.poll() is None:
                 process.kill()
             process.wait()
@@ -319,6 +315,8 @@ def validate_history(root, dataset):
 
 
 def atomic_dataset(path, dataset, *, expected=None):
+    import fcntl
+
     if path.parent.is_symlink():
         raise Refusal('changelog directory is a symlink; previous files preserved')
     raw = encode(dataset)
