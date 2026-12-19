@@ -76,7 +76,6 @@ fn session_clip_backdrop(
                 header_height: SCENE_ROW_HEIGHT,
                 header_gradient: None,
                 notch: super::clip_boundary::Notch::new(true),
-                muted_hatch: !active,
             },
             true,
             move || format!("console-clip-trailing-{}", clip.value()),

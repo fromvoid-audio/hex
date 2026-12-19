@@ -77,7 +77,6 @@ fn notched_header_fills_its_clipped_corner_with_the_authored_mask(cx: &mut TestA
                     header_height: 14.0,
                     header_gradient: None,
                     notch: notch.clone(),
-                    muted_hatch: false,
                 };
                 lane = lane
                     .child(
@@ -188,7 +187,6 @@ fn pixel_ghosts_keep_authored_endpoints_on_shared_physical_columns(cx: &mut Test
                         header_height: 14.0,
                         header_gradient: None,
                         notch: super::Notch::new(native),
-                        muted_hatch: false,
                     },
                     native,
                     move || tail.into(),
@@ -1620,7 +1618,6 @@ fn resolved_backdrop_edge_follows_hover_without_capturing_input(cx: &mut TestApp
                 header_height: 12.0,
                 header_gradient: None,
                 notch: super::Notch::new(true),
-                muted_hatch: false,
             };
             div()
                 .relative()
@@ -1686,7 +1683,6 @@ fn profile_clip_edge_paint_composition(cx: &mut TestAppContext) {
                         header_height: 18.0,
                         header_gradient: None,
                         notch: notch.clone(),
-                        muted_hatch: false,
                     };
                     let observe = notch.clone();
                     let paint_style = style.clone();
