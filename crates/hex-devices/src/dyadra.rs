@@ -1,6 +1,8 @@
 //! Dyadra's per-voice macro oscillator. The caller owns note timing and pitch.
 //! Both phases run continuously so changing a macro never restarts a note.
 
+mod bank;
+pub use bank::{Algorithm, MACROS};
 mod device;
 #[cfg(test)]
 mod host_tests;
@@ -14,14 +16,23 @@ use std::f64::consts::TAU;
 pub struct Oscillator {
     phase: f64,
     copy: f64,
+    bank: bank::Bank,
 }
 
 #[derive(Clone, Copy)]
 pub enum Model {
     /// Normalized width maps to 10–90% duty, neutral at the midpoint.
-    Shape { width: f64 },
+    Shape {
+        width: f64,
+    },
     /// A second oscillator up to two percent above the played pitch.
-    Dual { detune: f64 },
+    Dual {
+        detune: f64,
+    },
+    Macro {
+        algorithm: Algorithm,
+        amount: f64,
+    },
 }
 
 impl Oscillator {
@@ -34,22 +45,60 @@ impl Oscillator {
     /// Invalid controls or frequencies outside the audible digital band
     /// return silence without advancing either oscillator.
     pub fn next_sample(&mut self, rate: u32, hz: f64, shape: f64, model: Model) -> f64 {
+        self.tuned_sample(rate, hz, shape, model, None)
+    }
+
+    fn tuned_sample(
+        &mut self,
+        rate: u32,
+        hz: f64,
+        shape: f64,
+        model: Model,
+        scale: Option<bank::Scale<'_>>,
+    ) -> f64 {
         let (width, ratio) = match model {
             Model::Shape { width } if (0.0..=1.0).contains(&width) => (0.1 + 0.8 * width, 1.0),
-            Model::Dual { detune } if (0.0..=1.0).contains(&detune) => (0.5, 1.0 + 0.02 * detune),
+            Model::Dual { detune } if (0.0..=1.0).contains(&detune) => (
+                0.5,
+                scale.map_or(1.0 + 0.02 * detune, |s| {
+                    s.ratio((detune * 7.).round() as usize)
+                }),
+            ),
+            Model::Macro { amount, .. } if (0.0..=1.0).contains(&amount) => (0.5, 1.0),
             _ => return 0.0,
         };
         let valid = hex_lattice_contract::is_supported_device_sample_rate(rate)
             && (0.0..=1.0).contains(&shape)
             && hz > 0.0
-            && hz * ratio < f64::from(rate) * 0.5;
+            && hz < f64::from(rate) * 0.5
+            && (scale.is_some() || hz * ratio < f64::from(rate) * 0.5);
         if !valid {
             return 0.0;
         }
         let step = hz / f64::from(rate);
+        if let Model::Macro { algorithm, amount } = model {
+            let value = self.bank.sample(
+                algorithm,
+                shape,
+                amount,
+                bank::Input {
+                    step,
+                    rate: f64::from(rate),
+                    phase: self.phase,
+                    scale,
+                },
+            );
+            self.phase = (self.phase + step).fract();
+            return value;
+        }
+        self.bank = bank::Bank::default();
         let sample = morph(self.phase, step, shape, width);
+        if !(ratio > 0. && step * ratio < 0.5) {
+            self.phase = (self.phase + step).fract();
+            return sample;
+        }
         let output = match model {
-            Model::Shape { .. } => sample,
+            Model::Shape { .. } | Model::Macro { .. } => sample,
             Model::Dual { .. } => (sample + morph(self.copy, step * ratio, shape, width)) * 0.5,
         };
         self.phase = (self.phase + step).fract();

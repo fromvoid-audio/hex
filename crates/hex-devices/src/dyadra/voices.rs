@@ -16,6 +16,7 @@ pub struct Layer {
     pub transpose: i16,
     pub cents: f64,
     pub tracking: bool,
+    pub scale: bool,
     pub reset: bool,
     pub level: f64,
     pub pan: f64,
@@ -31,6 +32,7 @@ impl Default for Layer {
             transpose: 0,
             cents: 0.,
             tracking: true,
+            scale: false,
             reset: true,
             level: 1.,
             pan: 0.,
@@ -277,7 +279,12 @@ impl Voices {
                 let mut mix = [0.; 2];
                 for (j, part) in pair.iter_mut().enumerate() {
                     let l = p.layers[j];
-                    let mut x = part.osc.next_sample(rate, hz[j], l.shape, l.model);
+                    let root = if l.tracking { key.round() } else { 69. } + f64::from(l.transpose);
+                    let scale = l.scale.then_some(super::bank::Scale {
+                        tuning,
+                        key: root.clamp(0., 127.) as u8,
+                    });
+                    let mut x = part.osc.tuned_sample(rate, hz[j], l.shape, l.model, scale);
                     if l.tone != 0. {
                         let cutoff = if l.tone < 0. {
                             20000. * (-10. * l.tone.abs()).exp2()
