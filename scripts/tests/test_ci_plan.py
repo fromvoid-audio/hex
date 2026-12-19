@@ -2454,7 +2454,13 @@ class SingleRunFeatureTests(unittest.TestCase):
         unit = steps["ui-default-lib-unit-tests"].argv
         for prefix in ("editor::screenshot_showcase::tests::",
                        "editor::audio_event_editor::intent_epoch_tests::",
-                       "editor::transport::controls::tests::"):
+                       "editor::transport::controls::tests::",
+                       "editor::device_automation::transform_box::tests::",
+                       "editor::midi_pitch_viewport::tests::",
+                       "editor::seek::tests::",
+                       "editor::signed_frame_viewport::tests::",
+                       "editor::waveform_geometry::tests::",
+                       "editor::waveform_overrange::tests::"):
             self.assertIn(prefix, unit)
         self.assertIn("ui-test-support", steps["ui-feature-tests"].argv)
 

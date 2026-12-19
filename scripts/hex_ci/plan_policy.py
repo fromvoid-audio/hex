@@ -160,6 +160,7 @@ UI_DEFAULT_LIB_UNIT_MODULES: dict[str, tuple[str, ...]] = {
     "src/editor/header.rs": ("editor::header::tests::",),
     "src/editor/automation_take_recovery.rs": ("editor::automation_take_recovery::unit_tests::",),
     "src/editor/device_automation.rs": ("editor::device_automation::unit_tests::",),
+    "src/editor/device_automation/transform_box.rs": ("editor::device_automation::transform_box::tests::",),
     "src/editor/device_automation/vst3.rs": ("editor::device_automation::vst3::tests::",),
     "src/editor/edit_cursor.rs": ("editor::edit_cursor::tests::",),
     "src/editor/edit_cursor/hover.rs": ("editor::edit_cursor::hover::tests::",),
@@ -251,6 +252,10 @@ UI_DEFAULT_LIB_UNIT_MODULES: dict[str, tuple[str, ...]] = {
     "src/editor/midi_loop.rs": ("editor::midi_ruler::loop_brace::tests::",),
     "src/editor/midi_origin_view.rs": ("editor::midi_origin_view::tests::",),
     "src/editor/midi_loop_notes.rs": ("editor::midi_loop_notes::tests::",),
+    "src/editor/midi_pitch_viewport.rs": ("editor::midi_pitch_viewport::tests::",),
+    "src/editor/seek.rs": ("editor::seek::tests::",),
+    "src/editor/signed_frame_viewport.rs": ("editor::signed_frame_viewport::tests::",),
+    "src/editor/waveform_overrange.rs": ("editor::waveform_overrange::tests::",),
     "src/editor/waveform_geometry/tests.rs": ("editor::waveform_geometry::tests::",),
     "src/editor/waveform_stretch.rs": ("editor::waveform_stretch::tests::",),
     "src/editor/device_panel/device_add.rs": ("editor::device_panel::device_add::tests::",),
@@ -280,10 +285,21 @@ REVIEWED_EQUIVALENT_FEATURE_CFGS: dict[tuple[str, str], str] = {
     # The headless header test observes a move request instead of calling the
     # native window API. The default build still compiles the native call.
     ("hex-ui", "src/editor/header.rs"): '#[cfg(not(all(test, feature = "ui-test-support")))]',
-    ("hex-ui", "src/editor/midi_ruler/geometry.rs"): '#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]',
+    ("hex-ui", "src/lib.rs"): '#[cfg(any(feature = "ui-test-support", all(test, feature = "ui-unit-tier")))]',
+    # These source-local tests run in the default library and unit tier.
+    **{("hex-ui", path): '#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]'
+       for path in (
+           "src/editor/device_automation/transform_box.rs",
+           "src/editor/midi_pitch_viewport.rs",
+           "src/editor/midi_ruler/geometry.rs",
+           "src/editor/seek.rs",
+           "src/editor/signed_frame_viewport.rs",
+           "src/editor/trim/geometry.rs",
+           "src/editor/waveform_geometry/tests.rs",
+           "src/editor/waveform_overrange.rs",
+           "src/vertical_scrollbar/geometry.rs",
+       )},
     ("hex-ui", "src/editor/musical_audio_controls/sliders.rs"): '#[cfg(all(test, not(feature = "ui-test-support")))]',
-    ("hex-ui", "src/editor/trim/geometry.rs"): '#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]',
-    ("hex-ui", "src/vertical_scrollbar/geometry.rs"): '#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]',
     ("hex-session", "src/service/resident_audio/tests/native_automation_recording.rs"): '#[cfg(not(feature = "recording-fault-test-support"))]',
     ("hex-desktop", "tests/native_vst3_plugins/instruments.rs"): '#[cfg(not(feature = "recording-fault-test-support"))]',
     ("hex-stream", "tests/reference_channel.rs"): '#[cfg(not(feature = "test-support"))]',
