@@ -790,6 +790,31 @@ native UI, listening, device deadline or release acceptance. Keep SDK paths and
 local receipts out of Git; record the exact receipt hashes and result with the
 issue or PR being verified.
 
+### Controlled desktop VST3 cases
+
+Use the two verified original receipts above. List the exact test names with
+`cargo nextest list --locked -p hex-desktop --features ui-test-support --test native_vst3_plugins --run-ignored only`.
+Select the original cases explicitly. This binary also contains installed
+third-party plug-in cases, timing profiles and embedded native audio tests.
+For example, from the checkout root run
+
+```sh
+export HEX_VST3_MACOS_RECEIPT="$PWD/artifacts/vst3-local-controlled/controlled-macos.json"
+export HEX_VST3_INSTANCE_RECEIPT="$PWD/artifacts/vst3-local-instance/controlled-macos.json"
+HEX_ORIGINAL_INSTANCE_VARIANT=115 cargo nextest run --locked -p hex-desktop \
+  --features ui-test-support --test native_vst3_plugins --run-ignored only \
+  --retries 0 -E 'test(=plugins::ui::rendered_vst3_instrument_drop_targets_the_instrument_slot_and_shows_editor_toggle)'
+HEX_DESKTOP_INSTRUMENT_TAKEOVER_CASE=session_record cargo nextest run --locked \
+  -p hex-desktop --features ui-test-support,recording-fault-test-support \
+  --test native_vst3_plugins --run-ignored only --retries 0 \
+  -E 'test(=plugins::instruments::recorded_session_gesture_commits_one_take_and_reopens)'
+```
+
+Keep each variant scoped to its own command. Require one executed test for each
+example and inspect the summary for failures, leaks or retries. Use the separate
+`--instance-only --original-slice-clock-observation` build only for the original
+clock observation cases. Never package that diagnostic worker.
+
 ### Signed VST3 editor regression timing
 
 Use the optimized desktop test target to time the signed regression that
