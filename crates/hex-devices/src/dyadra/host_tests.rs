@@ -355,3 +355,130 @@ fn filters_are_independent_and_bypass_preserves_v3_sound() {
         render(&[(115, Value::Choice(16)), (121, Value::Choice(15))])
     );
 }
+
+#[test]
+fn note_expression_targets_only_one_occurrence() {
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: TuningTable::neutral(),
+        resources: &EMPTY,
+    };
+    let state = DEFINITION.default_state().unwrap();
+    let factory = DEFINITION
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    let render = |ids: &[u64], bend: bool| {
+        let mut r = factory.create_runtime();
+        let mut events = ids
+            .iter()
+            .map(|&id| Event::NoteOn {
+                frame_offset: 0,
+                occurrence_id: id,
+                pitch: 57 + id as u8 * 5,
+                velocity: 100,
+            })
+            .collect::<Vec<_>>();
+        if bend {
+            let occurrence_id = 1.try_into().unwrap();
+            events.extend([
+                Event::NotePitchBend {
+                    frame_offset: 32,
+                    occurrence_id,
+                    cents: 700,
+                },
+                Event::NoteTimbre {
+                    frame_offset: 33,
+                    occurrence_id,
+                    value: 100,
+                },
+                Event::NotePressure {
+                    frame_offset: 34,
+                    occurrence_id,
+                    value: 127,
+                },
+            ]);
+        }
+        let mut frames = [[0.; 2]; 256];
+        r.preflight_events(&events, frames.len(), &EMPTY).unwrap();
+        r.process_block(&events, &mut frames, &EMPTY);
+        frames
+    };
+    let both = render(&[1, 2], true);
+    let unchanged = render(&[1, 2], false);
+    assert_eq!(&both[..32], &unchanged[..32]);
+    assert_ne!(&both[32..], &unchanged[32..]);
+    let one = render(&[1], true);
+    let two = render(&[2], false);
+    for ((mix, x), y) in both.iter().zip(one).zip(two) {
+        assert!((mix[0] - x[0] - y[0]).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn matrix_roundtrips_and_cross_layer_changes_audio() {
+    use super::matrix::Matrix;
+    let base = DEFINITION.default_state().unwrap();
+    let v4 = NativeDeviceState::new(TYPE_ID, 4, base.payload()[..500].to_vec()).unwrap();
+    assert_eq!(DEFINITION.migrate_state(&v4).unwrap(), base);
+    let mut old = v4.payload().to_vec();
+    old[20..24].copy_from_slice(&0u32.to_le_bytes());
+    let drone = DEFINITION
+        .migrate_state(&NativeDeviceState::new(TYPE_ID, 4, old).unwrap())
+        .unwrap();
+    assert_eq!(
+        DEFINITION
+            .read_parameter(&drone, ParameterId::from_static(136))
+            .unwrap(),
+        Value::Float(69.)
+    );
+    assert!(size_of::<super::runtime::Factory>() <= 4096);
+    let mut m = Matrix::read(&base).unwrap();
+    assert!(m.set(0, 23, 14, 1.));
+    assert!(!m.set(2, 23, 14, 0.));
+    assert!(!m.set(0, 23, 14, f64::NAN));
+    m.copy_to_other(0);
+    assert_eq!(m.depth(1, 23, 14), Some(1.));
+    m.clear(1);
+    let state = m.write(&base).unwrap();
+    assert_eq!(Matrix::read(&state).unwrap().depth(0, 23, 14), Some(1.));
+    let state = DEFINITION
+        .patch_parameter(&state, ParameterId::from_static(26), Value::Choice(0))
+        .unwrap();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: TuningTable::neutral(),
+        resources: &EMPTY,
+    };
+    let mut r = DEFINITION
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime();
+    let mut frames = [[0.; 2]; 512];
+    r.process_block(
+        &[Event::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 127,
+        }],
+        &mut frames,
+        &EMPTY,
+    );
+    assert!(frames[100..].iter().all(|f| f[0] == 0.));
+    assert!(frames[100..].iter().any(|f| f[1].abs() > 0.05));
+    let mut bad = base.payload().to_vec();
+    let len = bad.len();
+    bad[len - 2..].copy_from_slice(&10001i16.to_le_bytes());
+    assert_eq!(
+        DEFINITION.migrate_state(
+            &NativeDeviceState::new(TYPE_ID, DEFINITION.state_version(), bad).unwrap()
+        ),
+        Err(Error::MalformedState)
+    );
+}

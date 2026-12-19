@@ -1,3 +1,5 @@
+//! v5 adds performance settings and two 25×19 signed depth banks after
+//! the scalar words. Little endian i16 basis points, target then source order.
 //! v4 appends two independently bypassed filter banks.
 //! v3 appends independent contours and LFOs with neutral depths.
 //! Dyadra v2 adds two scale switches and expands the model choices. V1
@@ -51,7 +53,8 @@ const fn choice(
 }
 const SWITCH: &[&str] = &["off", "on"];
 use super::bank::{ALGORITHMS, LABELS as MODELS};
-pub(super) const N: usize = 125;
+pub(super) const N: usize = 136;
+use super::matrix::Matrix;
 const FILTERS: &[&str] = &[
     "morph 12",
     "morph 24",
@@ -249,6 +252,29 @@ pub(super) static CONTROLS: [Descriptor; N] = [
     scalar(123, "b filter 1", 0., 1., 0.35, None),
     scalar(124, "b filter 2", 0., 1., 0., None),
     choice(125, "b filter scale", SWITCH, 0),
+    scalar(126, "a octave", -4., 4., 0., None),
+    scalar(127, "b octave", -4., 4., 0., None),
+    choice(128, "a phase spread", SWITCH, 0),
+    choice(129, "b phase spread", SWITCH, 0),
+    choice(130, "use scale", SWITCH, 0),
+    choice(
+        131,
+        "scale root",
+        &[
+            "c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b",
+        ],
+        0,
+    ),
+    choice(
+        132,
+        "scale",
+        &["major", "minor", "dorian", "pentatonic", "chromatic"],
+        0,
+    ),
+    choice(133, "b independent glide", SWITCH, 0),
+    scalar(134, "b glide", 0., 10., 0., Some("s")),
+    choice(135, "b glide mode", &["continuous", "stepped"], 0),
+    scalar(136, "fixed note", 0., 127., 60., None),
 ];
 pub(super) const AUTOMATED: usize = N - 5;
 pub(super) static PARAMETERS: [Descriptor; AUTOMATED] = {
@@ -264,10 +290,20 @@ pub(super) fn semantics(id: ParameterId) -> Option<ParameterSemantics> {
     crate::parameter_binding::descriptor_modulation_semantics(&PARAMETERS, id)
 }
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct Settings(pub [Value; N]);
+pub(super) struct Settings(pub [Value; N], pub Matrix);
+impl Matrix {
+    pub fn read(state: &NativeDeviceState) -> Result<Self, Error> {
+        Ok(Settings::decode(state)?.1)
+    }
+    pub fn write(self, state: &NativeDeviceState) -> Result<NativeDeviceState, Error> {
+        let mut settings = Settings::decode(state)?;
+        settings.1 = self;
+        settings.encode()?.with_host_metadata_from(state)
+    }
+}
 impl Settings {
     fn defaults() -> Self {
-        Self(CONTROLS.map(|d| d.default))
+        Self(CONTROLS.map(|d| d.default), Matrix::default())
     }
     fn decode(s: &NativeDeviceState) -> Result<Self, Error> {
         if s.type_id() != TYPE_ID {
@@ -277,10 +313,16 @@ impl Settings {
             1 => 36,
             2 => 38,
             3 => 113,
-            4 => N,
+            4 => 125,
+            5 => N,
             _ => return Err(Error::UnsupportedStateVersion),
         };
-        if s.payload().len() != 4 * words || !s.asset_references().is_empty() {
+        let extra = if s.state_version() == 5 {
+            size_of::<Matrix>()
+        } else {
+            0
+        };
+        if s.payload().len() != 4 * words + extra || !s.asset_references().is_empty() {
             return Err(Error::MalformedState);
         }
         let mut settings = Self::defaults();
@@ -301,10 +343,27 @@ impl Settings {
             };
             d.validate(*dst).map_err(|_| Error::MalformedState)?;
         }
+        for (cell, word) in settings
+            .1
+            .0
+            .iter_mut()
+            .flatten()
+            .flatten()
+            .zip(s.payload()[words * 4..].chunks_exact(2))
+        {
+            *cell = i16::from_le_bytes([word[0], word[1]]);
+            if !(-10000..=10000).contains(cell) {
+                return Err(Error::MalformedState);
+            }
+        }
+        // Earlier versions used A4 as the fixed note when key tracking was disabled.
+        if s.state_version() < 5 && [5, 18].iter().any(|&i| settings.0[i] == Value::Choice(0)) {
+            settings.0[135] = Value::Float(69.);
+        }
         Ok(settings)
     }
     fn encode(self) -> Result<NativeDeviceState, Error> {
-        let mut bytes = Vec::with_capacity(N * 4);
+        let mut bytes = Vec::with_capacity(N * 4 + size_of::<Matrix>());
         for value in self.0 {
             let word = match value {
                 Value::Float(v) => v.to_bits(),
@@ -313,7 +372,10 @@ impl Settings {
             };
             bytes.extend_from_slice(&word.to_le_bytes());
         }
-        NativeDeviceState::new(TYPE_ID, 4, bytes)
+        for cell in self.1.0.iter().flatten().flatten() {
+            bytes.extend_from_slice(&cell.to_le_bytes());
+        }
+        NativeDeviceState::new(TYPE_ID, 5, bytes)
     }
     pub(super) fn patch(self, rate: u32) -> Patch {
         let get = |i: usize| match self.0[i] {
@@ -371,6 +433,15 @@ impl Settings {
                 },
                 scale: get(36 + i / 13) != 0.,
                 shape: get(i + 1),
+                octave: get(125 + i / 13).round() as i16,
+                phase_spread: get(127 + i / 13) != 0.,
+                scale_mode: if get(129) != 0. {
+                    get(131) as u8 + 1
+                } else {
+                    0
+                },
+                root: get(130) as u8,
+                fixed: get(135).round() as u8,
                 transpose: get(i + 3).round() as i16,
                 cents: get(i + 4),
                 tracking: get(i + 5) != 0.,
@@ -400,6 +471,7 @@ impl Settings {
             drive: get(27),
             limit: get(28) != 0.,
             glide: time(29),
+            b_glide: (get(132) != 0.).then(|| (time(133), get(134) != 0.)),
             stepped: get(30) != 0.,
             spread: get(31),
             spread_to_pan: get(32),
@@ -420,7 +492,7 @@ impl NativeDeviceMetadata for Definition {
         Some("dyadra")
     }
     fn state_version(&self) -> u32 {
-        4
+        5
     }
     fn descriptors(&self) -> &'static [Descriptor] {
         &CONTROLS
@@ -479,6 +551,9 @@ impl NativeDeviceMetadata for Definition {
     }
 }
 impl NativeInstrumentDefinition for Definition {
+    fn supports_per_note_pitch(&self) -> bool {
+        true
+    }
     fn supports_modulation_bank(&self, s: &NativeDeviceState) -> bool {
         s.type_id() == TYPE_ID
     }

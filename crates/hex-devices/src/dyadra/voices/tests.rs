@@ -159,3 +159,49 @@ fn glissando_uses_discrete_project_keys_across_render_chunks() {
     assert_ne!(stepped[18], smooth[18]);
     assert!(stepped[135..].iter().all(|x| *x == [0.; 2]));
 }
+
+#[test]
+fn poly_glide_and_rate_scaling_are_layer_local() {
+    let mut p = patch();
+    p.glide = 8;
+    p.b_glide = Some((0, true));
+    let mut v = Voices::default();
+    v.on(&p, 1, 60, 127);
+    v.on(&p, 2, 68, 127);
+    v.sample(&p, 48000, TuningTable::neutral(), |_| 1.);
+    assert_eq!((v.notes[1].key, v.notes[1].b_key), (61., 68.));
+    let mut delta = [0.; super::super::matrix::ROWS];
+    delta[8] = 0.2;
+    delta[14] = -0.5;
+    let mut l = p.layers[0];
+    l.attack = 400;
+    l.motion.lfos[0].hz = 4.;
+    super::super::matrix::modulate(&mut l, delta, 48000);
+    assert_eq!(l.attack, 100);
+    assert_eq!(l.motion.lfos[0].hz, 2.);
+}
+#[test]
+fn scale_transpose_and_phase_spread_change_stacked_pitch_and_phase() {
+    let mut l = Layer {
+        scale_mode: 2,
+        transpose: 2,
+        ..Default::default()
+    };
+    assert_eq!(transposed(60., l), 63.);
+    l.transpose = -1;
+    assert_eq!(transposed(60., l), 58.);
+    l.tracking = false;
+    l.root = 2;
+    l.transpose = 0;
+    assert_eq!(transposed(93., l), 62.);
+    let mut p = patch();
+    p.stack = 2;
+    p.spread = 1.;
+    p.layers[0].phase_spread = true;
+    let mut v = Voices::default();
+    v.on(&p, 1, 60, 127);
+    v.sample(&p, 48000, TuningTable::neutral(), |_| 1.);
+    let parts = &v.notes[0].parts;
+    assert_ne!(parts[0][0].osc.phase, parts[1][0].osc.phase);
+    assert_eq!(parts[0][1].osc.phase, parts[1][1].osc.phase);
+}

@@ -8,6 +8,7 @@ mod filter;
 pub use filter::Filter;
 #[cfg(test)]
 mod host_tests;
+pub mod matrix;
 pub mod motion;
 mod runtime;
 pub mod voices;

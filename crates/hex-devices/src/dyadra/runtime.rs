@@ -60,6 +60,9 @@ impl PreparedMutableInstrumentRuntime for Factory {
     fn parameter_modulation_semantics(&self, id: ParameterId) -> Option<ParameterSemantics> {
         semantics(id)
     }
+    fn supports_note_pressure(&self) -> bool {
+        true
+    }
     fn supports_active_occurrence_ids(&self) -> bool {
         true
     }
@@ -94,7 +97,7 @@ impl PreparedMutableInstrumentRuntime for Factory {
     fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
         Box::new(Runtime {
             config: *self,
-            voices: Voices::default(),
+            voices: Voices::with_matrix(&self.settings.1),
             targets: self.settings,
             bend: 0,
         })
@@ -130,8 +133,51 @@ impl Runtime {
             | Event::Expression {
                 expression: Expression::PitchBend(value),
                 ..
-            } => self.bend = value,
-            Event::ControlChange { cc: 120, .. } => self.voices.reset(),
+            } => {
+                self.bend = value;
+                self.voices.channel[0] = f64::from(Expression::PitchBend(value).normalized());
+            }
+            Event::NotePressure {
+                occurrence_id,
+                value,
+                ..
+            } => self
+                .voices
+                .expression(occurrence_id.get(), 0, f64::from(value) / 127.),
+            Event::NoteTimbre {
+                occurrence_id,
+                value,
+                ..
+            } => self
+                .voices
+                .expression(occurrence_id.get(), 1, f64::from(value) / 127.),
+            Event::NotePitchBend {
+                occurrence_id,
+                cents,
+                ..
+            } => self
+                .voices
+                .expression(occurrence_id.get(), 2, f64::from(cents)),
+            Event::Expression {
+                expression: Expression::ChannelPressure(value),
+                ..
+            } => self.voices.channel[1] = f64::from(value) / 127.,
+            Event::Expression {
+                expression: Expression::ModWheel(value),
+                ..
+            }
+            | Event::ControlChange { cc: 1, value, .. } => {
+                self.voices.channel[2] = f64::from(value) / 127.
+            }
+            Event::ControlChange { cc: 121, .. } => {
+                self.voices.channel = [0.; 3];
+                self.bend = 0;
+            }
+
+            Event::ControlChange { cc: 120, .. } => {
+                self.voices.reset();
+                self.bend = 0;
+            }
             _ => {}
         }
     }
@@ -203,6 +249,9 @@ impl MutableInstrumentRuntime for Runtime {
     fn parameter_automation_readonly(&self) -> Option<&dyn InstrumentParameterRuntime> {
         Some(self)
     }
+    fn supports_note_pressure(&self) -> bool {
+        true
+    }
     fn supports_active_occurrence_ids(&self) -> bool {
         true
     }
@@ -271,7 +320,8 @@ impl MutableInstrumentRuntime for Runtime {
                 Event::ControlChange { cc, value, .. } => cc <= 127 && value <= 127,
                 Event::Expression { expression, .. } => expression.is_valid(),
                 Event::PitchBend { value, .. } => (-8192..=8191).contains(&value),
-                _ => false,
+                Event::NotePressure { value, .. } | Event::NoteTimbre { value, .. } => value <= 127,
+                Event::NotePitchBend { cents, .. } => (-9600..=9600).contains(&cents),
             };
             if !valid {
                 return Err(Error::InvalidEventBatch);
