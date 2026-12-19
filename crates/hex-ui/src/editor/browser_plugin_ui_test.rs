@@ -848,7 +848,7 @@ fn browser_vst3_selected_native_worker_persists_real_row_and_reload_without_fore
         view.scan_trusted_plugin(module.clone(), cx);
     });
     wait_for_plugin_scan(&mut visual, &editor);
-    editor.read_with(&visual, |view, cx| {
+    let discovered = editor.read_with(&visual, |view, cx| {
         let rows = view.browser_visible_plugins(cx);
         let evidence = || format!("{:?}", view.browser.plugins.scan_evidence());
         assert_eq!(rows.len(), 1, "{}", evidence());
@@ -861,7 +861,7 @@ fn browser_vst3_selected_native_worker_persists_real_row_and_reload_without_fore
         assert_eq!(rows[0].module, module, "{}", evidence());
         assert_eq!(
             rows[0].status,
-            "vst3 instrument · hosting unavailable",
+            "vst3 instrument · drag or enter to insert",
             "{}",
             evidence()
         );
@@ -879,6 +879,8 @@ fn browser_vst3_selected_native_worker_persists_real_row_and_reload_without_fore
             "{}",
             evidence()
         );
+        assert!(rows[0].selection.is_some(), "{}", evidence());
+        rows
     });
     assert!(visual.debug_bounds("browser-vst3-row-0").is_some());
     editor.update(&mut visual, |view, cx| {
@@ -888,13 +890,13 @@ fn browser_vst3_selected_native_worker_persists_real_row_and_reload_without_fore
     });
     visual.run_until_parked();
     editor.read_with(&visual, |view, cx| {
-        assert_eq!(view.browser_visible_plugins(cx).len(), 1)
+        assert_eq!(view.browser_visible_plugins(cx), discovered)
     });
     let stored = std::fs::read(physical.join("plugin-catalog.json")).unwrap();
     editor.update(&mut visual, |view, cx| view.start_plugin_catalog(cx));
     wait_for_plugin_scan(&mut visual, &editor);
     editor.read_with(&visual, |view, cx| {
-        assert_eq!(view.browser_visible_plugins(cx).len(), 1)
+        assert_eq!(view.browser_visible_plugins(cx), discovered)
     });
     assert_eq!(
         std::fs::read(physical.join("plugin-catalog.json")).unwrap(),
