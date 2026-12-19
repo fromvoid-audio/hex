@@ -114,12 +114,15 @@ fn restored_stream_source_recovers_through_actual_desktop_restart() {
         std::thread::yield_now();
     }
     fs::write(&path, b"changed source bytes").unwrap();
+    // Rendering page zero can already have verified page one by prefetch.
+    // Seek beyond both so the worker must read the changed file.
+    let cold_frame = 2 * hex_engine::STREAM_PAGE_FRAMES as u64;
     let seek = h
         .audio
         .as_mut()
         .unwrap()
         .control
-        .command_with_ticket(PlaybackCommand::Seek(4096))
+        .command_with_ticket(PlaybackCommand::Seek(cold_frame))
         .unwrap();
     loop {
         h.render();
