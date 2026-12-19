@@ -187,7 +187,7 @@ static void check_editor_placement() {
     [original release];
 }
 
-class ResizeView final : public IPlugView {
+class ResizeView : public IPlugView {
     NSWindow* window;
 public:
     explicit ResizeView(NSWindow* window):window(window) {}
@@ -256,6 +256,63 @@ public:
         return accepts?kResultOk:kInvalidArgument;
     }
 };
+
+static void check_deferred_editor_size() {
+    class DeferredView final : public ResizeView {
+        NSView* parent=nil;
+        IPlugFrame* frame=nullptr;
+        const int width;
+    public:
+        int removals=0;
+        explicit DeferredView(int width):ResizeView(nil),width(width) {}
+        tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override {
+            return !std::strcmp(type,kPlatformTypeNSView)?kResultOk:kResultFalse;
+        }
+        tresult PLUGIN_API setFrame(IPlugFrame* host) override {
+            frame=host;
+            return kResultOk;
+        }
+        tresult PLUGIN_API attached(void* host,FIDString) override {
+            parent=static_cast<NSView*>(host);
+            // Guitar Rig requests its initial resize during attachment.
+            if(width==800) {
+                ViewRect rect{};
+                assert(getSize(&rect)==kResultOk);
+                return frame->resizeView(this,&rect);
+            }
+            return kResultOk;
+        }
+        tresult PLUGIN_API getSize(ViewRect* rect) override {
+            if(!parent || !width) return kNotInitialized;
+            *rect=ViewRect(0,0,width,380);
+            return kResultOk;
+        }
+        tresult PLUGIN_API onSize(ViewRect*) override {
+            ++calls;
+            return kResultOk;
+        }
+        tresult PLUGIN_API removed() override {
+            ++removals;
+            parent=nil;
+            return kResultOk;
+        }
+    };
+    EditorWindow editor(0);
+    for(int width:{720,800,0,4097}) {
+        DeferredView view(width);
+        const auto opened=editor.open(&view,false);
+        if(width==720 || width==800) {
+            assert(opened==EditorState::Open);
+            const auto position=editor.position();
+            assert(position && position->width==width && position->height==380);
+            assert(view.calls==1);
+            assert(editor.close());
+        } else {
+            assert(opened==EditorState::Unavailable);
+        }
+        assert(!editor.is_open() && view.removals==1);
+    }
+}
 
 static void check_focus(NSWindowStyleMask style) {
     auto* window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,320,240)
@@ -1126,6 +1183,7 @@ int main() {
         check_floating_panel();
         check_editor_placement();
         check_editor_handoff_resize();
+        check_deferred_editor_size();
         ResizeView fixed(nullptr);
         assert(!(EditorFrame::window_style(fixed)&NSWindowStyleMaskResizable));
         fixed.resizable=true;

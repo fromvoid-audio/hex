@@ -87,10 +87,14 @@ public:
                                     std::optional<EditorPosition> placement=std::nullopt) {
         view=editor;
         if(!view) return EditorState::Unavailable;
+        if(view->isPlatformTypeSupported(kPlatformTypeNSView)!=kResultOk) return unavailable();
         ViewRect rect{};
-        NSSize size{};
-        if(view->isPlatformTypeSupported(kPlatformTypeNSView)!=kResultOk ||
-           view->getSize(&rect)!=kResultOk || !EditorFrame::extent(rect,size))
+        const auto size_result=view->getSize(&rect);
+        // Some views (Guitar Rig 7) need an NSView before they can report a
+        // size. Keep the temporary panel hidden until the view confirms it.
+        const bool deferred_size=size_result==kNotInitialized;
+        NSSize size=NSMakeSize(640,480);
+        if(!deferred_size && (size_result!=kResultOk || !EditorFrame::extent(rect,size)))
             return unavailable();
 
         const bool restore_owner=!activate && owner_is_frontmost_application(owner);
@@ -111,7 +115,7 @@ public:
         attach_application_panel();
         [window setReleasedWhenClosed:NO];
         [window setTitle:@"vst3 editor"];
-        if(!placement) [window center];
+        if(!placement && !deferred_size) [window center];
         frame=new(std::nothrow) EditorFrame(window,view);
         if(!frame) return unavailable();
         // Register transport-Space interception before view->attached() so our
@@ -122,6 +126,12 @@ public:
         if(!frame_set && frame_result!=kNotImplemented) return unavailable();
         if(view->attached([window contentView],kPlatformTypeNSView)!=kResultOk) return unavailable();
         attached=true;
+        if(deferred_size) {
+            ViewRect actual{};
+            if(view->getSize(&actual)!=kResultOk || frame->resizeView(view,&actual)!=kResultOk)
+                return unavailable();
+            if(!placement) [window center];
+        }
         resize_delegate=[[HexVSTEditorResizeDelegate alloc] initWithEditorFrame:frame];
         if(!resize_delegate) return unavailable();
         [window setDelegate:resize_delegate];
