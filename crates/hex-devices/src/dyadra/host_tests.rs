@@ -23,10 +23,15 @@ fn catalog_and_strict_current_roundtrip() {
     let mut payload = state.payload().to_vec();
     payload[4..8].copy_from_slice(&f32::NAN.to_le_bytes());
     for bytes in [payload, vec![0; 4], vec![255; state.payload().len()]] {
-        let bad = NativeDeviceState::new(TYPE_ID, 2, bytes).unwrap();
+        let bad = NativeDeviceState::new(TYPE_ID, DEFINITION.state_version(), bytes).unwrap();
         assert_eq!(DEFINITION.migrate_state(&bad), Err(Error::MalformedState));
     }
-    let future = NativeDeviceState::new(TYPE_ID, 3, state.payload().to_vec()).unwrap();
+    let future = NativeDeviceState::new(
+        TYPE_ID,
+        DEFINITION.state_version() + 1,
+        state.payload().to_vec(),
+    )
+    .unwrap();
     assert_eq!(
         DEFINITION.migrate_state(&future),
         Err(Error::UnsupportedStateVersion)
@@ -217,8 +222,18 @@ fn v1_migrates_both_original_models_without_reinterpreting_their_controls() {
         .with_output_gain_millidb(-5000)
         .unwrap();
     let migrated = DEFINITION.migrate_state(&old).unwrap();
-    assert_eq!(migrated.state_version(), 2);
-    assert_eq!(migrated.payload(), [bytes.as_slice(), &[0; 8]].concat());
+    assert_eq!(migrated.state_version(), DEFINITION.state_version());
+    let v2 = [bytes.as_slice(), &[0; 8]].concat();
+    assert_eq!(&migrated.payload()[..152], v2);
+    let previous = NativeDeviceState::new(TYPE_ID, 2, v2).unwrap();
+    assert_eq!(
+        DEFINITION.migrate_state(&previous).unwrap().payload(),
+        migrated.payload()
+    );
+    assert_eq!(
+        &migrated.payload()[152..],
+        &DEFINITION.default_state().unwrap().payload()[152..]
+    );
     assert_eq!(migrated.output_gain_millidb(), -5000);
     assert_eq!(DEFINITION.migrate_state(&migrated).unwrap(), migrated);
     let mut invalid = bytes;
@@ -227,4 +242,67 @@ fn v1_migrates_both_original_models_without_reinterpreting_their_controls() {
         DEFINITION.migrate_state(&NativeDeviceState::new(TYPE_ID, 1, invalid).unwrap()),
         Err(Error::MalformedState)
     );
+}
+
+#[test]
+fn shaped_amplitude_reaches_silence_while_key_is_held() {
+    let mut state = DEFINITION.default_state().unwrap();
+    for (id, value) in [
+        (26, Value::Choice(0)),
+        (39, Value::Float(0.001)),
+        (40, Value::Float(0.)),
+    ] {
+        state = DEFINITION
+            .patch_parameter(&state, ParameterId::from_static(id), value)
+            .unwrap();
+    }
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: TuningTable::neutral(),
+        resources: &EMPTY,
+    };
+    let mut r = DEFINITION
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime();
+    let mut out = [[0.; 2]; 256];
+    r.process_block(
+        &[Event::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 127,
+        }],
+        &mut out,
+        &EMPTY,
+    );
+    assert!(out[..96].iter().any(|f| f[0].abs() > 0.001));
+    assert!(out[144..].iter().all(|f| *f == [0.; 2]));
+}
+
+#[test]
+fn linked_contours_edit_from_either_side_then_detach() {
+    let mut state = DEFINITION.default_state().unwrap();
+    for (id, value) in [
+        (39, Value::Float(0.13)),
+        (113, Value::Choice(1)),
+        (86, Value::Float(0.75)),
+        (113, Value::Choice(0)),
+        (39, Value::Float(0.2)),
+    ] {
+        state = DEFINITION
+            .patch_parameter(&state, ParameterId::from_static(id), value)
+            .unwrap();
+    }
+    for (id, value) in [(39, 0.2), (76, 0.13), (49, 0.75), (86, 0.75)] {
+        assert_eq!(
+            DEFINITION
+                .read_parameter(&state, ParameterId::from_static(id))
+                .unwrap(),
+            Value::Float(value)
+        );
+    }
 }

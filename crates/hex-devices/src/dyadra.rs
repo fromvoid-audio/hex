@@ -6,6 +6,7 @@ pub use bank::{Algorithm, MACROS};
 mod device;
 #[cfg(test)]
 mod host_tests;
+pub mod motion;
 mod runtime;
 pub mod voices;
 pub use device::{DEFINITION, TYPE_ID};

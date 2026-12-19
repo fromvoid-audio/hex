@@ -12,6 +12,7 @@ pub const MAX_STACK: usize = 8;
 #[derive(Clone, Copy)]
 pub struct Layer {
     pub model: Model,
+    pub motion: super::motion::Motion,
     pub shape: f64,
     pub transpose: i16,
     pub cents: f64,
@@ -24,10 +25,22 @@ pub struct Layer {
     pub attack: u32,
     pub release: u32,
 }
+impl Layer {
+    fn finished(&self, age: u64, off: u64) -> bool {
+        if self.motion.amp.mode == 1 {
+            age >= u64::from(self.attack)
+                + u64::from(self.motion.amp.decay)
+                + u64::from(self.release)
+        } else {
+            age - off >= u64::from(self.release)
+        }
+    }
+}
 impl Default for Layer {
     fn default() -> Self {
         Self {
             model: Model::Shape { width: 0.5 },
+            motion: Default::default(),
             shape: 0.25,
             transpose: 0,
             cents: 0.,
@@ -57,6 +70,7 @@ pub struct Patch {
     pub drive: f64,
     pub limit: bool,
     pub volume: f64,
+    pub bps: f64,
 }
 impl Default for Patch {
     fn default() -> Self {
@@ -79,6 +93,7 @@ impl Default for Patch {
             drive: 1.,
             limit: true,
             volume: 0.2,
+            bps: 2.,
         }
     }
 }
@@ -105,12 +120,14 @@ struct Note {
     remaining: u32,
     age: u64,
     released: Option<u64>,
+    motion: [super::motion::State; 2],
     parts: [[Part; 2]; MAX_STACK],
 }
 impl Note {
     fn start(&mut self, patch: &Patch, key: Key, connected: bool) {
         if !connected || !patch.legato {
             self.age = 0;
+            self.motion = Default::default();
             for pair in &mut self.parts {
                 for (part, layer) in pair.iter_mut().zip(patch.layers) {
                     if layer.reset {
@@ -137,27 +154,17 @@ impl Note {
         }
         self.age = self.age.saturating_add(1);
         if let Some(at) = self.released
-            && patch
-                .layers
-                .iter()
-                .all(|l| self.age - at >= u64::from(l.release))
+            && patch.layers.iter().all(|l| l.finished(self.age, at))
         {
             self.id = 0;
         }
     }
     fn amplitude(&self, l: Layer) -> f64 {
-        let held = self.released.unwrap_or(self.age);
-        let attack = if l.attack == 0 {
-            1.
-        } else {
-            (held as f64 / f64::from(l.attack)).min(1.)
-        };
-        let release = match self.released {
-            None => 1.,
-            Some(_) if l.release == 0 => 0.,
-            Some(at) => (1. - (self.age - at) as f64 / f64::from(l.release)).max(0.),
-        };
-        attack * release * f64::from(self.velocity) / 127.
+        l.motion
+            .amp
+            .at(self.age, self.released, l.attack, l.release)
+            * f64::from(self.velocity)
+            / 127.
     }
 }
 fn frequency(tuning: &TuningTable, key: f64, layer: Layer) -> f64 {
@@ -179,6 +186,7 @@ fn frequency(tuning: &TuningTable, key: f64, layer: Layer) -> f64 {
 #[derive(Clone, Default)]
 pub struct Voices {
     notes: [Note; MAX_VOICES],
+    free: [[f64; 2]; 2],
     held: [Key; MAX_VOICES],
     order: u64,
 }
@@ -245,7 +253,7 @@ impl Voices {
                     .max_by_key(|k| k.order)
             {
                 n.start(p, *k, true);
-            } else if p.layers.iter().all(|l| l.release == 0) {
+            } else if p.layers.iter().all(|l| l.finished(n.age, n.age)) {
                 n.id = 0;
             } else {
                 n.released = Some(n.age);
@@ -265,9 +273,33 @@ impl Voices {
             return out;
         }
         let count = p.stack.clamp(1, MAX_STACK);
+        let free = self.free;
+        for (pair, l) in self.free.iter_mut().zip(&p.layers) {
+            for (phase, lfo) in pair.iter_mut().zip(l.motion.lfos) {
+                *phase += lfo.step(f64::from(rate), p.bps);
+            }
+        }
         for n in self.notes.iter_mut().filter(|n| n.id != 0) {
             let key = if p.stepped { n.key.round() } else { n.key };
-            let hz = p.layers.map(|l| frequency(tuning, key, l));
+            let mut layers = p.layers;
+            for (i, l) in layers.iter_mut().enumerate() {
+                let sources = n.motion[i].tick(
+                    &l.motion,
+                    n.age,
+                    n.released,
+                    free[i],
+                    f64::from(rate),
+                    p.bps,
+                );
+                l.shape = (l.shape
+                    + sources
+                        .into_iter()
+                        .zip(l.motion.depths)
+                        .map(|(x, d)| x * d)
+                        .sum::<f64>())
+                .clamp(0., 1.);
+            }
+            let hz = layers.map(|l| frequency(tuning, key, l));
             let levels = p.layers.map(|l| n.amplitude(l) * l.level);
             let scale = p.volume * gain(n.id) / count as f64;
             for (i, pair) in n.parts[..count].iter_mut().enumerate() {
@@ -278,7 +310,7 @@ impl Voices {
                 };
                 let mut mix = [0.; 2];
                 for (j, part) in pair.iter_mut().enumerate() {
-                    let l = p.layers[j];
+                    let l = layers[j];
                     let root = if l.tracking { key.round() } else { 69. } + f64::from(l.transpose);
                     let scale = l.scale.then_some(super::bank::Scale {
                         tuning,
