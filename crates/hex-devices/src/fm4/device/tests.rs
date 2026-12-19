@@ -325,7 +325,8 @@ fn definition_is_admitted_by_builtin_and_explicit_registries() {
             .definition(crate::external_instrument::EXTERNAL_INSTRUMENT_TYPE_ID)
             .is_some()
     );
-    assert_eq!(builtins.definitions().len(), 9);
+    assert!(builtins.definition(crate::dyadra::TYPE_ID).is_some());
+    assert_eq!(builtins.definitions().len(), 10);
 }
 
 #[test]

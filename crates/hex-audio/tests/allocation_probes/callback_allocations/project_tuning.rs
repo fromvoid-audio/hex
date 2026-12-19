@@ -7,6 +7,7 @@ fn builtin_fm4_and_operator_custom_tuning_handoff_and_release_allocate_nothing()
         "hex.instrument.fm4",
         "hex.instrument.operator",
         "hex.instrument.subtractive",
+        "hex.instrument.dyadra",
     ] {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
