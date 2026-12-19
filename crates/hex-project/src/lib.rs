@@ -169,6 +169,7 @@ pub use device_modulation::{
 mod device_inventory;
 pub use device_inventory::{DeviceLocation, DeviceOwner};
 mod device_unit_template;
+mod track_template;
 pub use device_automation::{
     AutomationInterpolation, AutomationPoint, AutomationReadSelection, AutomationValue,
     CurveTension, DeviceAutomation, DeviceAutomationReplacement, DeviceAutomationTarget,
@@ -177,6 +178,7 @@ pub use device_automation::{
     MAX_DEVICE_AUTOMATION_TOUCH_SPANS, MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE,
     validate_device_automation,
 };
+pub use track_template::TrackTemplate;
 mod freeze;
 pub use freeze::{FrozenTrackSnapshot, TrackFreezeState};
 mod mixer_automation;
