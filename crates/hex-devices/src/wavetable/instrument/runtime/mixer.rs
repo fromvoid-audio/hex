@@ -1,5 +1,6 @@
 //! Per-voice phase accumulators. Choose the anti-alias band after tuning
 //! and pitch expression, separately for each oscillator and control span.
+use super::super::{DETUNE, STACK_COUNT, Strand, UNISON, VOICE_MODE, WIDTH, stack};
 use super::super::{FILTER_DEPTH, SCAN_DEPTH, filters::Pair};
 use super::*;
 use crate::wavetable::Warp;
@@ -78,6 +79,32 @@ impl<'a> Oscillator<'a> {
             self.tables = DirectTables::from_pcm(source.pcm(self.step, bank as usize), self.slice);
         }
         self.slice.morph = morph;
+    }
+    fn stacked(
+        &mut self,
+        source: Tables<'a>,
+        bank: f32,
+        phases: (&mut u64, &mut [u64; 7]),
+        mode: WavetableInterpolation,
+        strands: &[Strand],
+    ) -> [f64; 2] {
+        let (main, extra) = phases;
+        if strands.len() == 1 {
+            return self.next(main, mode);
+        }
+        let base = self.step;
+        let mut sum = [0.; 2];
+        for (strand, phase) in strands
+            .iter()
+            .zip(std::iter::once(main).chain(extra.iter_mut()))
+        {
+            self.tune(source, bank, base, strand.ratio);
+            let sample = self.next(phase, mode);
+            sum[0] += sample[0] * (1. - strand.pan);
+            sum[1] += sample[1] * (1. + strand.pan);
+        }
+        self.tune(source, bank, base, 1.);
+        sum.map(|v| v / strands.len() as f64)
     }
     fn next(&self, phase: &mut u64, mode: WavetableInterpolation) -> [f64; 2] {
         let cycle = *phase;
@@ -164,6 +191,14 @@ impl WavetableInstrumentRuntime {
         let filters = Pair::new(p.output_sample_rate, &p.mix, 1.);
         let matrix = ctx.matrix;
         let steps = [a.step, b.step];
+        let mono = p.mix.setting(VOICE_MODE) != 0.;
+        let (lanes, count) = stack(
+            p.mix.setting(UNISON) as u32,
+            p.mix.setting(STACK_COUNT) as usize + 2,
+            f64::from(p.mix.setting(DETUNE)),
+            f64::from(p.mix.setting(WIDTH)),
+        );
+        let strands = &lanes[..count];
         let scale = f64::from(voice.velocity) / 127.
             * p.master_gain
             * ctx.midi_gain
@@ -182,7 +217,12 @@ impl WavetableInstrumentRuntime {
             let scan_level = scan.level(voice.age, voice.gate_age, voice.motion_release[0]);
             let filter_level = cutoff.level(voice.age, voice.gate_age, voice.motion_release[1]);
             let m = matrix.sample(ctx, voice, i, [amp_level, scan_level, filter_level]);
-            let level = scale * extra * amp_level * (1. + m.gain);
+            let (audible, slide) = if mono {
+                voice.lead.advance(p.output_sample_rate)
+            } else {
+                (1., 0.)
+            };
+            let level = scale * extra * amp_level * (1. + m.gain) * audible;
             let shift = scan_depth * scan_level;
             if scan_depth != 0. || matrix.active() {
                 a.scan(source, a_bank, p.table_position + timbre + shift + m.scan_a);
@@ -192,8 +232,9 @@ impl WavetableInstrumentRuntime {
                     f64::from(b_position) + timbre + shift + m.scan_b,
                 );
             }
-            let ratio = if m.pitch == 0. { 1. } else { m.pitch.exp2() };
-            if matrix.active() {
+            let pitch = m.pitch + slide;
+            let ratio = if pitch == 0. { 1. } else { pitch.exp2() };
+            if mono || matrix.active() {
                 a.tune(source, a_bank, steps[0], ratio);
                 b.tune(source, b_bank, steps[1], ratio);
                 a.warp.amount = (f64::from(a_amount) + m.warp_a).clamp(0., 1.);
@@ -207,8 +248,20 @@ impl WavetableInstrumentRuntime {
             } else {
                 &filters
             };
-            let sample_a = a.next(&mut voice.phase, p.interpolation);
-            let sample_b = b.next(&mut voice.phase_b, p.interpolation);
+            let sample_a = a.stacked(
+                source,
+                a_bank,
+                (&mut voice.phase, &mut voice.stack_a),
+                p.interpolation,
+                strands,
+            );
+            let sample_b = b.stacked(
+                source,
+                b_bank,
+                (&mut voice.phase_b, &mut voice.stack_b),
+                p.interpolation,
+                strands,
+            );
             let sub = if sub_level > 0. {
                 f64::from(sub_level)
                     * (voice.sub_phase as f64 * (std::f64::consts::TAU / TWO_POW_64)).sin()

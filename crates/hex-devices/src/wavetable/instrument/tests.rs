@@ -177,7 +177,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         patched
     );
     let mut invalid_factory = patched.payload().to_vec();
-    invalid_factory[..4].copy_from_slice(b"HWF7");
+    invalid_factory[..4].copy_from_slice(b"HWF8");
     assert_eq!(
         WavetableState::decode_payload(&invalid_factory),
         Err(DeviceContractError::MalformedState)
@@ -186,7 +186,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         WavetableState::decode_versioned(1, patched.payload()),
         Err(DeviceContractError::MalformedState)
     );
-    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 8, patched.payload().to_vec())
+    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 9, patched.payload().to_vec())
         .unwrap()
         .with_asset_references(patched.asset_references().to_vec())
         .unwrap();
@@ -1123,7 +1123,15 @@ fn version_two_factory_preserves_single_oscillator_and_rejects_bad_mix() {
     .unwrap();
     let migrated = WAVETABLE_DEFINITION.migrate_state(&old).unwrap();
     assert_eq!(migrated, WAVETABLE_DEFINITION.default_state().unwrap());
-    assert_eq!(migrated.state_version(), 7);
+    assert_eq!(migrated.state_version(), 8);
+    let mut seventh = migrated.payload()[..348].to_vec();
+    seventh[..4].copy_from_slice(b"HWF7");
+    seventh[344..348].copy_from_slice(&0.5f32.to_le_bytes());
+    let old = NativeDeviceState::new(WAVETABLE_TYPE_ID, 7, seventh).unwrap();
+    let expected = WAVETABLE_DEFINITION
+        .patch_parameter(&migrated, ROUTES[7][2], ParameterValue::Float(0.5))
+        .unwrap();
+    assert_eq!(WAVETABLE_DEFINITION.migrate_state(&old).unwrap(), expected);
     let mut sixth = migrated.payload()[..212].to_vec();
     sixth[..4].copy_from_slice(b"HWF6");
     sixth[204..208].copy_from_slice(&0.6f32.to_le_bytes());
@@ -1505,5 +1513,84 @@ fn matrix_routes_bipolar_expression_and_tracks_the_host_clock() {
         let quarter = render(&synced, 1 << 30);
         assert!(quarter[250][0].abs() < 0.01 && quarter[250][1].abs() > 0.1);
         assert_ne!(render(&synced, 0), quarter);
+    }
+}
+
+#[test]
+fn mono_returns_to_held_pitch_and_unison_spreads_across_block_boundaries() {
+    let def = &WAVETABLE_DEFINITION;
+    let tuning = TuningTable::default();
+    let resources = &EMPTY_DEVICE_RESOURCES;
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &tuning,
+        resources,
+    };
+    let set = |patch: &NativeDeviceState, label: &str, v| {
+        let id = def
+            .descriptors()
+            .iter()
+            .find(|p| p.label.as_str() == label)
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .id;
+        def.patch_parameter(patch, id, v).unwrap()
+    };
+    let render = |state: &NativeDeviceState, split| {
+        let mut rt = def
+            .prepare_instrument(state, &ctx)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+            .create_runtime();
+        let mut out = vec![[0.; 2]; 14400];
+        for (i, dst) in out.chunks_mut(3600).enumerate() {
+            let event = match i {
+                0 | 1 => NativeInstrumentEvent::NoteOn {
+                    frame_offset: 0,
+                    occurrence_id: 1 + i as u64,
+                    pitch: if i == 0 { 69 } else { 81 },
+                    velocity: 127,
+                },
+                _ => NativeInstrumentEvent::NoteOff {
+                    frame_offset: 0,
+                    occurrence_id: 4 - i as u64,
+                },
+            };
+            for (j, chunk) in dst.chunks_mut(split).enumerate() {
+                let events = if j == 0 {
+                    std::slice::from_ref(&event)
+                } else {
+                    &[]
+                };
+                rt.preflight_events(events, chunk.len(), resources).unwrap();
+                rt.process_block(events, chunk, resources);
+            }
+        }
+        assert!(rt.is_quiescent());
+        out
+    };
+    let base = def.default_state().unwrap();
+    let mono = set(&base, "voice mode", ParameterValue::Choice(1));
+    let hard = render(&mono, 3600);
+    let glide = set(&mono, "glide", ParameterValue::Float(0.01));
+    let played = render(&glide, 3600);
+    assert_ne!(played, hard);
+    assert_eq!(played, render(&glide, 73));
+    for (i, pitch, other) in [(0, 440., 880.), (1, 880., 440.), (2, 440., 880.)] {
+        let signal: Vec<_> = played[3600 * i + 1200..3600 * (i + 1)]
+            .iter()
+            .map(|f| f[0])
+            .collect();
+        assert!(dft_magnitude(&signal, pitch, 48000) > 0.9);
+        assert!(dft_magnitude(&signal, other, 48000) < 0.001);
+    }
+    assert!(played[12000..].iter().all(|f| *f == [0.; 2]));
+    for style in 1..=4 {
+        let stack = set(&base, "unison", ParameterValue::Choice(style));
+        let wide = render(&stack, 3600);
+        assert_eq!(wide, render(&stack, 113));
+        assert!(wide.iter().all(|f| f.iter().all(|x| x.is_finite())));
+        assert!(wide.iter().any(|f| (f[0] - f[1]).abs() > 0.05));
     }
 }

@@ -347,6 +347,7 @@ impl WavetableInstrumentRuntime {
                 let morphing = slice.base_a != slice.base_b && slice.morph != 0.0;
                 let tables = DirectTables::from_pcm(view.pcm(0, 0), slice);
                 let active = &mut self.active;
+                voices::select(active, &eff_prepared);
                 let fading = &mut self.fading;
                 let chunk_acc = &mut acc[..run_len];
                 chunk_acc.fill([0.0; 2]);

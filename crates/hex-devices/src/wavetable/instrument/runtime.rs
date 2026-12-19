@@ -17,6 +17,7 @@ use std::any::Any;
 
 mod mixer;
 mod motion;
+mod voices;
 pub use motion::lfo_wave;
 mod render;
 use super::state::{OscillatorMix, TARGET_COUNT};
@@ -95,6 +96,9 @@ impl MidiState {
 
 #[derive(Clone, Copy, Debug)]
 struct ActiveVoice {
+    lead: voices::Lead,
+    stack_a: [u64; 7],
+    stack_b: [u64; 7],
     pitch: u8,
     filters: super::filters::History,
     occurrence_id: u64,
@@ -458,12 +462,22 @@ impl WavetableInstrumentRuntime {
                         return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
                     }
                 }
+                let order = active
+                    .iter()
+                    .flatten()
+                    .map(|v| v.lead.order)
+                    .max()
+                    .unwrap_or_default()
+                    .saturating_add(1);
                 if let Some(slot) = active[..prepared.voice_limit]
                     .iter_mut()
                     .find(|entry| entry.is_none())
                 {
                     let effective_step = midi.effective_step(base_step, 0);
                     *slot = Some(ActiveVoice {
+                        lead: voices::Lead::new(order),
+                        stack_a: [0; 7],
+                        stack_b: [0; 7],
                         pitch,
                         filters: Default::default(),
                         occurrence_id,

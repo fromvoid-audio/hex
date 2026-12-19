@@ -210,4 +210,15 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
         let region = visual.debug_bounds(tag).expect("motion controls");
         assert!(region.size.width > px(100.) && region.size.height >= px(12.));
     }
+
+    let voices = visual
+        .debug_bounds("wavetable-voice-tab")
+        .expect("voice page")
+        .center();
+    visual.simulate_click(voices, Modifiers::default());
+    visual.run_until_parked();
+    let spread = visual
+        .debug_bounds("wavetable-spread")
+        .expect("voice spread");
+    assert!(spread.size.width > px(150.) && spread.size.height > px(20.));
 }

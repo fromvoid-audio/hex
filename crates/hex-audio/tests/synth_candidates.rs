@@ -1391,6 +1391,15 @@ fn compare_sampled(
                     (VOICE_LIMIT, ParameterValue::Float(8.)),
                     (hex_devices::wavetable::B_LEVEL, ParameterValue::Float(0.7)),
                     (hex_devices::wavetable::B_WARP, ParameterValue::Choice(3)),
+                    (hex_devices::wavetable::UNISON, ParameterValue::Choice(2)),
+                    (
+                        hex_devices::wavetable::STACK_COUNT,
+                        ParameterValue::Choice(2),
+                    ),
+                    (
+                        hex_devices::wavetable::VOICE_MODE,
+                        ParameterValue::Choice(1),
+                    ),
                     (
                         hex_devices::wavetable::LFOS[1][2],
                         ParameterValue::Choice(3),
