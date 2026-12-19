@@ -344,15 +344,11 @@ mod tests;
 
 #[cfg(test)]
 mod path_tests {
-    use super::preferences_path_for_home;
-    use std::path::Path;
-
     #[test]
     fn unset_or_empty_home_returns_none_instead_of_system_library() {
-        assert_eq!(preferences_path_for_home(None), None);
-        assert_eq!(preferences_path_for_home(Some(Path::new(""))), None);
-        let resolved = preferences_path_for_home(Some(Path::new("/Users/tester"))).unwrap();
-        assert!(resolved.starts_with("/Users/tester"));
-        assert!(!resolved.starts_with("/Library/"));
+        crate::editor::test_environment::assert_preferences_path(
+            super::preferences_path_for_home,
+            "project-directory.json",
+        );
     }
 }
