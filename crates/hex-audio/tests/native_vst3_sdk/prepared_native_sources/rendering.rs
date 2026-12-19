@@ -1023,13 +1023,13 @@ fn actual_native_track_return_main_bypass_handoff_keeps_original_endpoint_and_cl
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
 fn actual_native_main_removal_drains_original_finite_echo_and_bridge_before_it_stops() {
     let _serial = serial();
-    assert_live_handoff(2, LiveEdit::Remove);
+    assert_live_handoff(2, LiveEdit::FiniteRemove);
 }
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
-fn actual_native_infinite_main_tail_refuses_removal_without_changing_original_audio() {
+fn actual_native_infinite_main_tail_keeps_original_worker_after_removal() {
     let _serial = serial();
-    assert_live_handoff(2, LiveEdit::RefusedRemove);
+    assert_live_handoff(2, LiveEdit::InfiniteRemove);
 }
 
 #[test]
@@ -1216,15 +1216,15 @@ fn actual_native_main_tail_survives_successors_and_retires_before_backend_shutdo
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LiveEdit {
     Bypass,
-    Remove,
-    RefusedRemove,
+    FiniteRemove,
+    InfiniteRemove,
 }
 fn assert_live_handoff(location: usize, edit: LiveEdit) {
     let PreparedFixture {
         mut control,
         mut data,
         errors,
-        mut retirement,
+        retirement,
         binding,
         unused,
         owner,
@@ -1234,8 +1234,8 @@ fn assert_live_handoff(location: usize, edit: LiveEdit) {
         location,
         false,
         match edit {
-            LiveEdit::Remove => "tail",
-            LiveEdit::RefusedRemove => "infinite",
+            LiveEdit::FiniteRemove => "tail",
+            LiveEdit::InfiniteRemove => "infinite",
             LiveEdit::Bypass => "processing",
         },
     );
@@ -1261,7 +1261,7 @@ fn assert_live_handoff(location: usize, edit: LiveEdit) {
                         device,
                         bypassed: true,
                     }),
-                    LiveEdit::Remove | LiveEdit::RefusedRemove => Command::from(hex_project::DeviceCommand::RemoveDevice(device)),
+                    LiveEdit::FiniteRemove | LiveEdit::InfiniteRemove => Command::from(hex_project::DeviceCommand::RemoveDevice(device)),
                 })
                 .unwrap();
             second = Some(replacement_preparation(
@@ -1291,7 +1291,7 @@ fn assert_live_handoff(location: usize, edit: LiveEdit) {
         });
         assert_eq!(
             control.status.applied_revision.load(Acquire),
-            if block == 0 || edit == LiveEdit::RefusedRemove {
+            if block == 0 {
                 1
             } else {
                 2
@@ -1299,7 +1299,7 @@ fn assert_live_handoff(location: usize, edit: LiveEdit) {
         );
         committed += 8;
         let deadline = Instant::now() + Duration::from_secs(3);
-        let expected_blocks = if edit == LiveEdit::Remove {
+        let expected_blocks = if edit == LiveEdit::FiniteRemove {
             (committed / 8).min(5)
         } else {
             committed / 8
@@ -1315,31 +1315,13 @@ fn assert_live_handoff(location: usize, edit: LiveEdit) {
             std::thread::yield_now();
         }
         if block == 1 {
-            if edit == LiveEdit::RefusedRemove {
-                let refused = crate::prepared::candidate_tests::recover(
-                    &mut control,
-                    second.as_ref().unwrap(),
-                );
-                assert_eq!(
-                    refused.return_kind,
-                    crate::AudioCandidateReturnKind::NeverInstalled
-                );
-                drop(refused);
-                assert!(
-                    control.recover_audio_candidate(&first).is_none(),
-                    "original graph remains active"
-                );
-            } else if edit == LiveEdit::Bypass {
-                let old = crate::prepared::candidate_tests::recover(&mut control, &first);
-                assert_eq!(old.return_kind, crate::AudioCandidateReturnKind::Replaced);
-                drop(old);
-            } else {
+            if edit != LiveEdit::Bypass {
                 assert!(
                     control.recover_audio_candidate(&first).is_none(),
                     "captured tail retains its original anchor"
                 );
             }
-            // An accepted graph still references the original source;
+            // The replacement or retained tail still references the original source;
             // asking retirement must still preserve its physical endpoint.
             let deadline = Instant::now() + Duration::from_secs(3);
             while !control.retire_native_source_preparation(binding) {
@@ -1359,66 +1341,55 @@ fn assert_live_handoff(location: usize, edit: LiveEdit) {
         }
     }
     let mut expected = [[0.0; 2]; 64];
-    let gain = if location == 1 { 2.0 } else { 1.0 };
-    if edit == LiveEdit::Remove {
-        assert_eq!(
-            location, 2,
-            "this oracle covers the Main clock-preserving cut"
-        );
+    if edit == LiveEdit::Bypass {
+        // The aligned wet/dry ramp starts at the cut (frame 8), while
+        // the original worker has two quanta of pipeline latency.
+        for (i, frame) in samples.iter().enumerate() {
+            let wet = 0.5 + (i / 8) as f32 * 0.125;
+            // At 48 kHz the 5 ms fade advances before each sample.
+            let dry_mix = (i + 16 - 8 + 1) as f32 / 240.0;
+            expected[i + 16] = frame.map(|v| {
+                let aligned = v + (v * wet - v) * (1.0 - dry_mix);
+                if location == 1 { v + aligned } else { aligned }
+            });
+        }
+    } else {
+        assert_eq!(location, 2);
         expected[8..32].copy_from_slice(&samples[8..32]);
         for (i, frame) in samples[..8].iter().enumerate() {
             for channel in 0..2 {
                 expected[i + 16][channel] += frame[channel] * 0.5;
-                expected[i + 19][channel] += frame[channel] * 0.125;
+                if edit == LiveEdit::FiniteRemove {
+                    expected[i + 19][channel] += frame[channel] * 0.125;
+                }
             }
         }
         assert_eq!(
             crate::candidate_custody::native_source_test_fixture::original_worker_published_blocks(
                 &root, binding
             ),
-            Some(5)
+            Some(if edit == LiveEdit::FiniteRemove { 5 } else { 8 })
         );
-    } else {
-        for (i, frame) in samples.iter().enumerate() {
-            let scale = if edit == LiveEdit::RefusedRemove {
-                0.5 + (i / 8) as f32 * 0.125
-            } else {
-                gain
-            };
-            expected[i + 16] = [frame[0] * scale, frame[1] * scale];
+    }
+    for (i, (actual, reference)) in output.iter().zip(expected).enumerate() {
+        if edit == LiveEdit::Bypass && (16..48).contains(&i) {
+            // Repeated single-precision ramp steps can round differently
+            // from the closed-form reference. Silence remains exact.
+            for channel in 0..2 {
+                assert!(
+                    (actual[channel] - reference[channel]).abs() <= 2.0 * f32::EPSILON,
+                    "handoff location {location} frame {i}: {actual:?} != {reference:?}"
+                );
+            }
+        } else {
+            assert_eq!(*actual, reference, "location {location} frame {i}");
         }
     }
-    assert_eq!(output, expected, "actual handoff location {location}");
-    drop(data);
-    drop(errors);
-    assert!(!retirement.advance().unwrap());
-    retirement = std::thread::spawn(move || {
-        let mut backend = Some(());
-        let mut pending = false;
-        let mut disposed = false;
-        let _ = crate::lifecycle::test_dispose_backend(
-            &mut backend,
-            &mut pending,
-            &mut disposed,
-            &mut retirement,
-            |_| Ok(()),
-        )
-        .unwrap();
-        assert!(disposed && backend.is_none());
-        retirement
-    })
-    .join()
-    .unwrap();
-    if edit == LiveEdit::Remove {
-        let old = crate::prepared::candidate_tests::recover(&mut control, &first);
-        assert_eq!(old.return_kind, crate::AudioCandidateReturnKind::Replaced);
-        drop(old);
-    }
-    let current_ticket = if edit == LiveEdit::RefusedRemove {
-        first
-    } else {
-        second.unwrap()
-    };
+    let mut retirement = close_backend(data, errors, retirement);
+    let old = crate::prepared::candidate_tests::recover(&mut control, &first);
+    assert_eq!(old.return_kind, crate::AudioCandidateReturnKind::Replaced);
+    drop(old);
+    let current_ticket = second.unwrap();
     let current = crate::prepared::candidate_tests::recover(&mut control, &current_ticket);
     assert_eq!(
         current.return_kind,
@@ -1432,7 +1403,7 @@ fn assert_live_handoff(location: usize, edit: LiveEdit) {
     };
     assert!(disposal.status.success());
     let terminal = disposal.terminal.unwrap();
-    let blocks = if edit == LiveEdit::Remove { 5 } else { 8 };
+    let blocks = if edit == LiveEdit::FiniteRemove { 5 } else { 8 };
     assert_eq!((terminal.blocks, terminal.frames), (blocks, blocks * 8));
     if let Some(unused) = unused {
         let _ = recover(&mut control, unused);
