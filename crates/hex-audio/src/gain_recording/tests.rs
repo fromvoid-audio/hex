@@ -546,3 +546,103 @@ fn multi_slot_capacity_32_coordinated_flush_and_zero_callback_allocations() {
     assert_eq!(control.active_count(), 0);
     assert!(!callback.receipt_fault);
 }
+
+#[test]
+fn full_take_preserves_the_last_applied_value_and_can_finish() {
+    let (mut control, mut callback) = channel();
+    let target = target();
+    control.begin(target, 0.5).unwrap();
+    // Drain every application so only the take length can limit admission.
+    for sequence in 1..=MAX_TAKE_EVENTS {
+        let gain = if sequence % 2 == 0 { 1.5 } else { 0.5 };
+        if sequence > 1 {
+            control.change_for(target, gain).unwrap();
+        }
+        let frame = sequence - 1;
+        assert_eq!(
+            callback.prepare(|_| Ok(clock(frame, 0))),
+            Some((target.track_id, target.control, gain))
+        );
+        callback.finish_quantum(sequence, true);
+        assert_eq!(
+            control.try_receipt(),
+            Some(Receipt::Applied {
+                target,
+                sequence,
+                gain,
+                performance_frame: frame,
+                content_frame: frame + 100,
+                loop_pass: 0,
+            })
+        );
+    }
+    assert_eq!(
+        control.change_for(target, 0.75),
+        Err("gain take is full; release to save it")
+    );
+    assert!(control.credits.is_empty());
+    control.release_for(target).unwrap();
+    assert_eq!(
+        control.change_for(target, 0.25),
+        Err("gain recording is finishing")
+    );
+    let end = MAX_TAKE_EVENTS;
+    assert_eq!(callback.prepare(|_| Ok(clock(end, 0))), None);
+    callback.finish_quantum(end + 240, true);
+    assert_eq!(
+        control.try_receipt(),
+        Some(Receipt::Finished {
+            target,
+            performance_frame: end,
+            content_frame: end + 100,
+            loop_pass: 0,
+        })
+    );
+    assert!(control.try_receipt().is_none());
+    assert!(control.credits.is_empty());
+    assert_eq!(control.active_count(), 0);
+}
+
+#[test]
+fn invalid_mixer_values_never_consume_a_change_or_credit() {
+    use hex_engine::MixerRecordingControl::{Balance, Gain, Mute, Send};
+    for (kind, min, max) in [
+        (Gain, 0.0, 2.0),
+        (Balance, -1.0, 1.0),
+        (Mute, 0.0, 1.0),
+        (Send(2), 0.0, 2.0),
+    ] {
+        let (mut control, mut callback) = channel();
+        let target = Target {
+            control: kind,
+            ..target()
+        };
+        control.begin(target, min).unwrap();
+        for bad in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            min - 0.01,
+            max + 0.01,
+        ] {
+            assert!(
+                control.change_for(target, bad).is_err(),
+                "{kind:?} accepted {bad}"
+            );
+        }
+        control.change_for(target, max).unwrap();
+        assert_eq!(callback.prepare(|_| Ok(clock(0, 0))), Some((1, kind, max)));
+        callback.finish_quantum(1, true);
+        assert_eq!(
+            control.try_receipt(),
+            Some(Receipt::Superseded {
+                target,
+                sequence: 1
+            })
+        );
+        assert!(
+            matches!(control.try_receipt(), Some(Receipt::Applied {sequence: 2, gain, ..}) if gain == max)
+        );
+        assert!(control.credits.is_empty());
+    }
+}
