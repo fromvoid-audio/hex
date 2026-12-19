@@ -192,6 +192,12 @@ pub enum TrackCommand {
     RemoveTrack(TrackId),
     /// Remove explicit tracks through the existing cleanup as one history edit.
     RemoveTracks(Vec<TrackId>),
+    /// Replace all prior assignments with one tag in one edit. Existing project colors win.
+    AssignTrackTag {
+        track: TrackId,
+        tag: crate::TrackTag,
+        color: crate::ElementColor,
+    },
     SetTrackTags {
         track: TrackId,
         tags: Vec<crate::TrackTag>,

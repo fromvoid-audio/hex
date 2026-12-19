@@ -1,9 +1,17 @@
 //! Canonical, bounded track labels. Tags own no routing, audio or view state.
 //! Text entry normalizes whitespace/case once; snapshots must already be canonical.
-//! Lists are sorted and unique. Renaming a tag edits that track's value only;
-//! equal labels on other tracks remain independent assignments, with no tag IDs.
+//! New picker edits replace the assignment with one tag. Older sorted, unique
+//! lists still round-trip intact. Equal labels share one project palette slot.
 use crate::{Invalid, Track};
 
+/// Project palette entries remain reusable after the last assignment is removed.
+pub const MAX_PROJECT_TAG_COLORS: usize = 4096;
+
+impl crate::Project {
+    pub fn tag_colors(&self) -> &std::collections::BTreeMap<TrackTag, crate::ElementColor> {
+        &self.tag_colors
+    }
+}
 pub const MAX_TRACK_TAGS: usize = 16;
 pub const MAX_TRACK_TAG_BYTES: usize = 64;
 pub const MAX_TRACK_TAG_CHARS: usize = 32;
@@ -95,6 +103,54 @@ pub(crate) fn snapshot_list(values: Vec<String>) -> Result<Vec<TrackTag>, Invali
 mod tests {
     use super::*;
     use crate::{Command, Created, Editor, Project};
+    #[test]
+    fn picker_replaces_legacy_assignments_and_undo_restores_all_of_them() {
+        use crate::{ElementColor, TrackCommand};
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(
+                TrackCommand::AddTrack {
+                    name: "keys".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("missing track")
+        };
+        let old = vec![
+            TrackTag::new("bass").unwrap(),
+            TrackTag::new("live").unwrap(),
+        ];
+        editor
+            .execute(
+                TrackCommand::SetTrackTags {
+                    track,
+                    tags: old.clone(),
+                }
+                .into(),
+            )
+            .unwrap();
+        let tag = TrackTag::new("vocals").unwrap();
+        let assign = |color| {
+            Command::from(TrackCommand::AssignTrackTag {
+                track,
+                tag: tag.clone(),
+                color,
+            })
+        };
+        editor.execute(assign(ElementColor::Cyan)).unwrap();
+        assert_eq!(
+            editor.project().track(track).unwrap().tags(),
+            std::slice::from_ref(&tag)
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().track(track).unwrap().tags(), old);
+        assert!(editor.redo());
+        editor.execute(assign(ElementColor::Green)).unwrap();
+        assert_eq!(editor.project().tag_colors()[&tag], ElementColor::Cyan);
+    }
+
     #[test]
     fn labels_are_bounded_and_snapshot_validation_never_normalizes_saved_data() {
         assert_eq!(TrackTag::new("  LOW   End  ").unwrap().as_str(), "low end");

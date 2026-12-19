@@ -224,6 +224,11 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .map(DeviceOutputRouteDto::from)
             .collect(),
         auto_first_section: AutoFirstSectionDto::from_model(project.auto_first_section()),
+        tag_colors: project
+            .tag_colors()
+            .iter()
+            .map(|(tag, color)| (tag.as_str(), color.key()))
+            .collect(),
         mark_types: project
             .mark_types()
             .iter()
@@ -466,6 +471,25 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
         main_mono: body.main_mono,
         automation_modes: body.automation_modes.into_iter().map(Into::into).collect(),
         reference_track: body.reference_track.map(Into::into),
+        tag_colors: {
+            let mut colors = BTreeMap::new();
+            for (name, key) in body.tag_colors {
+                let tag = super::saved_tag(&name)?;
+                if colors
+                    .last_key_value()
+                    .is_some_and(|(last, _)| last >= &tag)
+                {
+                    return Err(StorageError::Invalid(
+                        "tag colors must be sorted and unique",
+                    ));
+                }
+                colors.insert(
+                    tag,
+                    hex_project::ElementColor::from_key(&key).map_err(invalid)?,
+                );
+            }
+            colors
+        },
         mark_types,
         track_focal_ranges,
         audio_feeds: body.audio_feeds.into_iter().map(Into::into).collect(),

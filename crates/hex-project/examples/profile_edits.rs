@@ -66,6 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         main_mono: false,
         automation_modes: Vec::new(),
         reference_track: None,
+        tag_colors: Default::default(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),

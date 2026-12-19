@@ -119,7 +119,10 @@ impl Project {
         crate::arrangement_locators::validate(&self.arrangement_locators, self.tempo_map())?;
         crate::arrangement_locators::validate_markers(self.review_markers(), self.tempo_map())?;
 
-        // Mark types.
+        // Tag palette and mark types.
+        if self.tag_colors.len() > crate::MAX_PROJECT_TAG_COLORS {
+            return Err(Invalid("too many project tag colors"));
+        }
         if self.mark_types.len() > crate::MAX_MARK_TYPES {
             return Err(Invalid("mark type limit reached"));
         }

@@ -25,6 +25,7 @@ pub(in crate::editor) enum ActiveOverlayKind {
     DeviceInsertConfirmation,
     FocalBrushPicker,
     MarkTypeEditor,
+    TrackTagPicker,
     UpdatePreparing,
 }
 
@@ -72,6 +73,8 @@ impl EditorView {
             Some(ActiveOverlayKind::DeviceInsertConfirmation)
         } else if self.interaction.focal_delete.is_picker_open() {
             Some(ActiveOverlayKind::FocalBrushPicker)
+        } else if self.tag_picker_open() {
+            Some(ActiveOverlayKind::TrackTagPicker)
         } else if self.is_focal_mark_editor_open() {
             Some(ActiveOverlayKind::MarkTypeEditor)
         } else if self.update_preparing() {
@@ -116,6 +119,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tag_picker_open() {
+            self.close_tag_picker(window, cx);
+        }
         if self.is_focal_mark_editor_open() {
             self.close_mark_type_editor(window, cx);
         }

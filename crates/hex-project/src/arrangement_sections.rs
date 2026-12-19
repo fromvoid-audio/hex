@@ -345,6 +345,7 @@ impl Project {
             track_sounds,
             review_markers,
             arrangement_locators,
+            tag_colors,
             mark_types,
             tuning,
             routing,
@@ -384,6 +385,7 @@ impl Project {
             && *track_sounds == other.track_sounds
             && *review_markers == other.review_markers
             && *arrangement_locators == other.arrangement_locators
+            && *tag_colors == other.tag_colors
             && *mark_types == other.mark_types
             && *aliases == other.aliases
             && *native_sources == other.native_sources

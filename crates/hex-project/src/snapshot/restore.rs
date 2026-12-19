@@ -323,6 +323,10 @@ impl Project {
             mark_type_ids.insert(mark_type.id);
             mark_types.push(crate::focal_points::from_mark_type_snapshot(mark_type)?);
         }
+        if snapshot.tag_colors.len() > crate::MAX_PROJECT_TAG_COLORS {
+            return Err(Invalid("too many project tag colors"));
+        }
+        project.tag_colors = Arc::new(snapshot.tag_colors);
         project.mark_types = Arc::new(mark_types);
         let mut assets = BTreeMap::new();
         for asset in snapshot.assets {

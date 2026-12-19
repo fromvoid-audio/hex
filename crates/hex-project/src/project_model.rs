@@ -30,6 +30,8 @@ pub struct Project {
     pub(crate) auto_first_section: AutoFirstSection,
     pub(crate) review_markers: std::sync::Arc<Vec<u64>>,
     pub(crate) arrangement_locators: std::sync::Arc<Vec<ArrangementLocator>>,
+    pub(crate) tag_colors:
+        std::sync::Arc<std::collections::BTreeMap<crate::TrackTag, crate::ElementColor>>,
     pub(crate) mark_types: std::sync::Arc<Vec<MarkType>>,
     pub(crate) tuning: hex_tuning::ProjectTuning,
     pub(crate) routing: CowContent<Vec<ReturnFeed>>,
@@ -82,6 +84,7 @@ impl Project {
             track_sounds: Default::default(),
             review_markers: Default::default(),
             arrangement_locators: Default::default(),
+            tag_colors: Default::default(),
             mark_types: Default::default(),
             tuning: hex_tuning::ProjectTuning::default(),
             routing: CowContent::default(),
@@ -127,6 +130,7 @@ impl Project {
             track_sounds,
             review_markers,
             arrangement_locators,
+            tag_colors,
             mark_types,
             tuning: _,
             routing,
@@ -162,6 +166,7 @@ impl Project {
             && track_sounds == &other.track_sounds
             && review_markers == &other.review_markers
             && arrangement_locators == &other.arrangement_locators
+            && tag_colors == &other.tag_colors
             && mark_types == &other.mark_types
             && routing == &other.routing
             && audio_feeds == &other.audio_feeds

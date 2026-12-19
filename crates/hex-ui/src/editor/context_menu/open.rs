@@ -385,7 +385,7 @@ impl EditorView {
         if let Some(track) = after_track {
             if let Some(menu) = &mut self.interaction.context_menu {
                 menu.items.push(MenuItem {
-                    label: "edit tags · comma separated",
+                    label: "track tag…",
                     swatch: None,
                     checked: false,
                     action: EditorContextAction::Tags(super::super::track_tags::Action::Edit {

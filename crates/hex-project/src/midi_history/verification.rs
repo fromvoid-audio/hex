@@ -484,6 +484,7 @@ pub(super) fn same_shell(
         track_sounds,
         review_markers,
         arrangement_locators,
+        tag_colors,
         mark_types,
         tuning,
         routing,
@@ -568,6 +569,7 @@ pub(super) fn same_shell(
         || track_sounds != &b.track_sounds
         || review_markers != &b.review_markers
         || arrangement_locators != &b.arrangement_locators
+        || tag_colors != &b.tag_colors
         || mark_types != &b.mark_types
         || tuning != &b.tuning
         || routing != &b.routing

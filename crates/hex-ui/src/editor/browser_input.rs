@@ -45,6 +45,13 @@ pub(super) fn plugin_parameter_search(cx: &mut Context<TextInput>) -> TextInput 
     settings.max_bytes = 256;
     TextInput::new(cx, settings)
 }
+pub(super) fn track_tag_name(cx: &mut Context<TextInput>) -> TextInput {
+    let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
+    settings.id = "track-tag-name".into();
+    settings.placeholder = theme::text("new tag…");
+    settings.max_bytes = hex_project::MAX_TRACK_TAG_BYTES;
+    TextInput::new(cx, settings)
+}
 pub(super) fn tag_input(cx: &mut Context<TextInput>) -> TextInput {
     let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
     settings.id = "browser-mini-tag-text".into();
@@ -125,15 +132,6 @@ pub(super) fn review(text: &str, cx: &mut Context<TextInput>) -> TextInput {
 }
 pub(super) fn name(content: String, cx: &mut Context<TextInput>) -> TextInput {
     let settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
-    let mut input = TextInput::new(cx, settings);
-    input.set_text(&content, cx);
-    input.select_all_text(cx);
-    input
-}
-/// Bounded comma-separated labels use the shared native value input.
-pub(super) fn tags(content: String, cx: &mut Context<TextInput>) -> TextInput {
-    let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
-    settings.max_bytes = hex_project::MAX_TRACK_TAGS * (hex_project::MAX_TRACK_TAG_BYTES + 2);
     let mut input = TextInput::new(cx, settings);
     input.set_text(&content, cx);
     input.select_all_text(cx);

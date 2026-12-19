@@ -329,6 +329,7 @@ impl Project {
                 .reference_track
                 .as_deref()
                 .map(crate::ReferenceTrackSnapshot::from),
+            tag_colors: self.tag_colors().clone(),
             mark_types: self
                 .mark_types()
                 .iter()

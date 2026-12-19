@@ -72,6 +72,7 @@ impl Project {
             track_sounds,
             review_markers,
             arrangement_locators,
+            tag_colors,
             mark_types,
             tuning,
             routing,
@@ -108,6 +109,7 @@ impl Project {
             || track_sounds != &target.track_sounds
             || review_markers != &target.review_markers
             || arrangement_locators != &target.arrangement_locators
+            || tag_colors != &target.tag_colors
             || mark_types != &target.mark_types
             || tuning != &target.tuning
             || routing != &target.routing

@@ -455,6 +455,7 @@ pub(super) fn isolated_single_clip_project(
         main_mono: false,
         automation_modes: Vec::new(),
         reference_track: None,
+        tag_colors: Default::default(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         audio_feeds: Vec::new(),

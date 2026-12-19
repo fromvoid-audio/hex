@@ -161,6 +161,8 @@ pub(super) struct ProjectSer<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) auto_first_section: Option<AutoFirstSectionDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) tag_colors: Vec<(&'a str, &'static str)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) mark_types: Vec<MarkTypeDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) track_focal_ranges: Vec<TrackFocalRangesDto>,
@@ -359,6 +361,10 @@ pub(super) struct MarkTypeDto {
     pub(super) color: String,
 }
 
+fn read_tag_colors<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<(String, String)>, D::Error> {
+    bounded(d, hex_project::MAX_PROJECT_TAG_COLORS)
+}
+
 fn read_mark_types<'de, D>(deserializer: D) -> Result<Vec<MarkTypeDto>, D::Error>
 where
     D: Deserializer<'de>,
@@ -547,6 +553,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(default)]
     pub(super) auto_first_section: Option<AutoFirstSectionDto>,
+    #[serde(default, deserialize_with = "read_tag_colors")]
+    pub(super) tag_colors: Vec<(String, String)>,
     #[serde(default, deserialize_with = "read_mark_types")]
     pub(super) mark_types: Vec<MarkTypeDto>,
     #[serde(default, deserialize_with = "read_track_focal_ranges")]

@@ -402,6 +402,17 @@ impl Project {
             }
             TrackCommand::RemoveTracks(ids) => self.remove_track_subtrees(&ids),
             TrackCommand::RemoveTrack(id) => self.remove_track_subtrees(&[id]),
+            TrackCommand::AssignTrackTag { track, tag, color } => {
+                let new_color = !self.tag_colors.contains_key(&tag);
+                if new_color && self.tag_colors.len() >= crate::MAX_PROJECT_TAG_COLORS {
+                    return Err(Invalid("project tag palette is full"));
+                }
+                self.track_mut(track)?.tags = vec![tag.clone()];
+                if new_color {
+                    std::sync::Arc::make_mut(&mut self.tag_colors).insert(tag, color);
+                }
+                Ok(Created::None)
+            }
             TrackCommand::SetTrackTags { track, tags } => {
                 let tags = crate::track_tags::canonical_list(tags)?;
                 self.track_mut(track)?.tags = tags;
