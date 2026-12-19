@@ -508,6 +508,12 @@ impl EditorView {
         viewport: std::ops::Range<u64>,
         window_height: f32,
     ) -> impl Iterator<Item = (&'a hex_project::Clip, std::ops::Range<u64>)> {
+        // The gate and tile boundaries stay fixed during a slide. Only the
+        // source reads move, including while the released edit awaits its receipt.
+        let slide = self
+            .displayed_loop_clip_id()
+            .filter(|&id| self.displaying_audio_slide(id))
+            .and_then(|id| self.pending_clip_loop_audio(id));
         let clip_index = self.timeline_caches.arrangement_clip_index.borrow();
         let current = clip_index.is_current(self.project_generation, state);
         let viewport_frames = viewport.end.saturating_sub(viewport.start);
@@ -533,8 +539,10 @@ impl EditorView {
                 };
                 detail_track_clips(track, index, &clip_viewport)
             })
-            .filter(|clip| {
-                clip.audio_edit().is_none() || !state.audio_clip_waveforms.contains_key(&clip.id())
+            .filter(move |clip| {
+                slide.is_some_and(|shown| shown.id() == clip.id())
+                    || clip.audio_edit().is_none()
+                    || !state.audio_clip_waveforms.contains_key(&clip.id())
             })
             .filter_map(move |clip| {
                 let end = clip.start().checked_add(clip.duration())?;
@@ -542,7 +550,10 @@ impl EditorView {
                 (!span.is_empty()).then_some((clip, span))
             })
             .flat_map(move |(clip, span)| {
-                arrangement_tiles(state, clip, span, viewport_frames).map(move |tile| (clip, tile))
+                let shown = slide
+                    .filter(|shown| shown.id() == clip.id())
+                    .unwrap_or(clip);
+                arrangement_tiles(state, clip, span, viewport_frames).map(move |tile| (shown, tile))
             })
     }
 
@@ -1403,6 +1414,8 @@ mod tests {
             service,
             replacement,
             imported,
+            clip,
+            identity,
             ..
         } = verified_streaming_coarse_fixture("pan-long-clip", cx);
         let window = cx.add_window(|window, cx| {
@@ -1417,7 +1430,7 @@ mod tests {
             view
         });
         let editor = window.root(cx).unwrap();
-        let visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
         visual.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
@@ -1442,6 +1455,27 @@ mod tests {
                 let sample = waveform.bounded_samples(local..local + 1, 1).unwrap()[0];
                 assert!(sample[0] > 0.95, "lost impulse at pan {start}");
             }
+        });
+
+        // The shifted read is outside the initially cached end of the file.
+        editor.update(&mut visual, |view, cx| {
+            view.commit_audio_clip_loop(
+                clip,
+                hex_project::AudioViewResizeOperation::Slide { ticks: -260_000 },
+            );
+            cx.notify();
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.displaying_audio_slide(clip));
+            assert!(
+                view.timeline_caches
+                    .waveform_detail_cache
+                    .borrow()
+                    .lookup_covering(identity, 20_000, 20_512)
+                    .is_some(),
+                "detail must follow the shifted source, not the original timeline"
+            );
         });
     }
 
@@ -1523,6 +1557,44 @@ mod tests {
                 "repainted zoomed clip must show exact silent PCM in 0..512 rather than coarse bin 0 spike (span={span})"
             );
         });
+
+        let down = clip_bounds.center();
+        let to = gpui::point(down.x - gpui::px(48.), down.y);
+        let mods = gpui::Modifiers {
+            platform: true,
+            alt: true,
+            ..Default::default()
+        };
+        visual.simulate_mouse_down(down, gpui::MouseButton::Left, mods);
+        for release in [false, true] {
+            editor.read_with(&visual, |view, _| {
+                view.timeline_caches
+                    .waveform_geometry_cache
+                    .borrow_mut()
+                    .clear_paint_samples();
+            });
+            if release {
+                visual.simulate_mouse_up(to, gpui::MouseButton::Left, mods);
+            } else {
+                visual.simulate_mouse_move(to, gpui::MouseButton::Left, mods);
+            }
+            visual.run_until_parked();
+            editor.read_with(&visual, |view, _| {
+                assert!(view.displaying_audio_slide(clip));
+                let cache = view.timeline_caches.waveform_geometry_cache.borrow();
+                let paint = cache
+                    .painted_waveforms()
+                    .iter()
+                    .rev()
+                    .find(|paint| clip_bounds.contains(&paint.bounds.center()))
+                    .expect("slide waveform");
+                let span = paint.ordinates[0].1 - paint.ordinates[0].0;
+                assert!(
+                    span < 1.,
+                    "slide smeared the offscreen impulse over silence: {span}, released={release}"
+                );
+            });
+        }
     }
 
     #[cfg(feature = "ui-test-support")]
