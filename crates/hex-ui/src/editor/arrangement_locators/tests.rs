@@ -2478,6 +2478,25 @@ fn main_locator_play_handles_start_and_queue_inside_scenes(cx: &mut TestAppConte
         assert!(!paths.is_empty(), "missing {selector}");
         assert_ne!(paths[0].color, gpui::rgb(accent).into());
     }
+    let scene = visual.debug_bounds("arrangement-section-0").unwrap();
+    let scene_play = visual.debug_bounds("scene-play-outline").unwrap();
+    let locator_play = visual.debug_bounds("main-locator-play-outline").unwrap();
+    assert!(
+        [first, second].into_iter().any(|id| {
+            bounds(&mut visual, "locator-main-line", id).left() == locator_play.left()
+        }),
+        "locator triangle must start on its line: {locator_play:?}"
+    );
+    assert_eq!(
+        scene_play.left(),
+        scene.left(),
+        "scene triangle must start at the seam"
+    );
+    fixture.editor.read_with(&visual, |view, _| {
+        let center = scene_play.center();
+        assert!(view.pointer_hits_section_launch(center.x.into(), center.y.into()));
+        assert!(!view.pointer_hits_section_launch(f32::from(scene.left()) + 3.0, center.y.into()));
+    });
     let outside_play = Box::leak(format!("locator-main-play-{}", outside.value()).into_boxed_str());
     assert!(visual.debug_bounds(outside_play).is_none());
     for id in [first, second] {

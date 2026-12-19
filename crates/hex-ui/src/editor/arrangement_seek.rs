@@ -687,7 +687,7 @@ impl super::EditorView {
 }
 
 // Keep the silhouette legible over both the lifted selection and the miniature
-// waveform. The two nested fills stay inside the existing play hit target.
+// waveform. Both fills start at the line, with contrast along the sloped edges.
 fn outlined_triangle(fill: u32, selector: &'static str) -> gpui::Div {
     use gpui::{PathBuilder, canvas, div, point, prelude::*, px, rgb};
     let outline = crate::theme::waveform_ink_for_fill(fill);
@@ -700,17 +700,11 @@ fn outlined_triangle(fill: u32, selector: &'static str) -> gpui::Div {
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
-                    for (color, left, right, vertical) in
-                        [(outline, 0., 0., 0.), (fill, 1., 2., 1.7)]
-                    {
+                    for (color, right, vertical) in [(outline, 0., 0.), (fill, 2., 1.7)] {
                         let mut triangle = PathBuilder::fill();
-                        triangle
-                            .move_to(point(bounds.left() + px(left), bounds.top() + px(vertical)));
+                        triangle.move_to(point(bounds.left(), bounds.top() + px(vertical)));
                         triangle.line_to(point(bounds.right() - px(right), bounds.center().y));
-                        triangle.line_to(point(
-                            bounds.left() + px(left),
-                            bounds.bottom() - px(vertical),
-                        ));
+                        triangle.line_to(point(bounds.left(), bounds.bottom() - px(vertical)));
                         triangle.close();
                         if let Ok(path) = triangle.build() {
                             window.paint_path(path, rgb(color));
