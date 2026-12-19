@@ -157,6 +157,7 @@ impl DocumentV11 {
                 .scenes
                 .into_iter()
                 .map(|scene| SceneSnapshot {
+                    timeline: None,
                     alternative_origin: None,
                     id: scene.id,
                     name: scene.name,
@@ -709,6 +710,7 @@ pub(in crate::schema) fn session_v12_into_snapshot(session: SessionDtoV12) -> Se
             .scenes
             .into_iter()
             .map(|scene| SceneSnapshot {
+                timeline: None,
                 alternative_origin: None,
                 id: scene.id,
                 name: scene.name,

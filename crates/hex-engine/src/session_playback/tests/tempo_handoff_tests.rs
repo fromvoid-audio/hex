@@ -1091,6 +1091,7 @@ fn pending_scene_launch_keeps_its_resolved_clip_when_scene_contents_change() {
 
     let mut snapshot = original.snapshot();
     snapshot.session.scenes.push(SceneSnapshot {
+        timeline: None,
         alternative_origin: None,
         id: 7,
         name: "moved clip".into(),

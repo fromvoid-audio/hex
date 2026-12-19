@@ -192,7 +192,10 @@ impl Project {
     }
     pub(crate) fn validate_retained_audio_roots(&self) -> Result<(), Invalid> {
         let mut count = 0usize;
-        for clip in self.tracks().iter().flat_map(|track| track.clips()) {
+        for clip in self.tracks().iter().flat_map(|track| track.clips()).chain(
+            self.scene_lanes()
+                .flat_map(crate::TrackContent::audio_clips),
+        ) {
             if let Some(events) = clip
                 .audio_edit()
                 .and_then(|edit| edit.domain.events.as_ref())
@@ -217,7 +220,15 @@ impl Project {
         let unchanged_context = self.sample_rate() == before.sample_rate()
             && self.next_identity() >= before.next_identity()
             && self.tracks.len() == before.tracks.len()
-            && self.assets == before.assets;
+            && self.assets == before.assets
+            && self.scenes().len() == before.scenes().len()
+            && self.scenes().iter().zip(before.scenes()).all(|(a, b)| {
+                match (&a.timeline, &b.timeline) {
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                }
+            });
         if unchanged_context
             && self.tracks.iter().zip(&before.tracks).all(|(after, old)| {
                 after.ptr_eq(old) || after.clips().iter().all(|c| !c.has_retained_audio_roots())

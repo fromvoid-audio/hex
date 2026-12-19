@@ -570,21 +570,25 @@ pub(super) fn build_session(
     Ok(SessionSnapshot {
         scenes: vec![
             SceneSnapshot {
+                timeline: None,
                 alternative_origin: None,
                 id: scenes.intro,
                 name: "intro".into(),
             },
             SceneSnapshot {
+                timeline: None,
                 alternative_origin: None,
                 id: scenes.verse,
                 name: "verse".into(),
             },
             SceneSnapshot {
+                timeline: None,
                 alternative_origin: None,
                 id: scenes.chorus,
                 name: "chorus".into(),
             },
             SceneSnapshot {
+                timeline: None,
                 alternative_origin: None,
                 id: scenes.outro,
                 name: "outro".into(),

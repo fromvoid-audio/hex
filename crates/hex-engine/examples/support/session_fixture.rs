@@ -170,6 +170,7 @@ pub fn project_with_tracks(
         tracks,
         session: SessionSnapshot {
             scenes: vec![SceneSnapshot {
+                timeline: None,
                 alternative_origin: None,
                 id: 1,
                 name: "mixed".into(),

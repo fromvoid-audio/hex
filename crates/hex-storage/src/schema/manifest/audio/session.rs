@@ -11,6 +11,8 @@ fn read_origin<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D:
 #[derive(Serialize)]
 struct SceneSer<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
+    timeline: Option<TimelineSer<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     alternative_origin: Option<u64>,
     id: u64,
     name: &'a str,
@@ -19,6 +21,8 @@ struct SceneSer<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SceneDe {
+    #[serde(default, deserialize_with = "read_timeline")]
+    timeline: Option<TimelineDe>,
     #[serde(default, deserialize_with = "read_origin")]
     alternative_origin: Option<u64>,
     id: u64,
@@ -205,17 +209,22 @@ fn read_cells<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SessionCellD
 }
 
 impl<'a> SessionSer<'a> {
-    pub(in super::super) fn from_model(project: &'a Project) -> Self {
-        Self {
+    pub(in super::super) fn from_model(project: &'a Project) -> Result<Self, StorageError> {
+        Ok(Self {
             scenes: project
                 .scenes()
                 .iter()
-                .map(|s| SceneSer {
-                    alternative_origin: s.alternative_origin().map(hex_project::SectionId::value),
-                    id: s.id().value(),
-                    name: s.name(),
+                .map(|s| {
+                    Ok(SceneSer {
+                        timeline: s.timeline().map(TimelineSer::from_model).transpose()?,
+                        alternative_origin: s
+                            .alternative_origin()
+                            .map(hex_project::SectionId::value),
+                        id: s.id().value(),
+                        name: s.name(),
+                    })
                 })
-                .collect(),
+                .collect::<Result<_, StorageError>>()?,
             cells: project
                 .session_cells()
                 .iter()
@@ -255,7 +264,7 @@ impl<'a> SessionSer<'a> {
                     },
                 })
                 .collect(),
-        }
+        })
     }
 }
 
@@ -264,12 +273,15 @@ impl SessionDe {
         let scenes = self
             .scenes
             .into_iter()
-            .map(|s| SceneSnapshot {
-                alternative_origin: s.alternative_origin,
-                id: s.id,
-                name: s.name,
+            .map(|s| {
+                Ok(SceneSnapshot {
+                    timeline: s.timeline.map(TimelineDe::into_snapshot).transpose()?,
+                    alternative_origin: s.alternative_origin,
+                    id: s.id,
+                    name: s.name,
+                })
             })
-            .collect();
+            .collect::<Result<_, StorageError>>()?;
         let cells = self
             .cells
             .into_iter()
@@ -337,5 +349,108 @@ impl SessionDe {
             })
             .collect::<Result<Vec<_>, StorageError>>()?;
         Ok(SessionSnapshot { scenes, cells })
+    }
+}
+
+#[derive(Serialize)]
+struct TimelineSer<'a> {
+    length_raw: u64,
+    frames: u64,
+    color: &'static str,
+    lanes: Vec<LaneSer<'a>>,
+}
+#[derive(Serialize)]
+struct LaneSer<'a> {
+    track: u64,
+    audio: Vec<AudioClipDtoSer<'a>>,
+    midi: Vec<MidiClipDtoSer<'a>>,
+}
+impl<'a> TimelineSer<'a> {
+    fn from_model(t: &'a hex_project::SceneTimeline) -> Result<Self, StorageError> {
+        let lanes = t
+            .lanes()
+            .map(|(track, lane)| {
+                Ok(LaneSer {
+                    track: track.value(),
+                    audio: lane
+                        .audio_clips()
+                        .iter()
+                        .map(AudioClipDtoSer::from_model)
+                        .collect::<Result<_, _>>()?,
+                    midi: lane
+                        .midi_clips()
+                        .iter()
+                        .map(|c| MidiClipDtoSer::from_model(c, false))
+                        .collect(),
+                })
+            })
+            .collect::<Result<_, StorageError>>()?;
+        Ok(Self {
+            length_raw: t.length().raw(),
+            frames: t.frames(),
+            color: t.color().key(),
+            lanes,
+        })
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineDe {
+    length_raw: u64,
+    frames: u64,
+    color: String,
+    #[serde(deserialize_with = "read_lanes")]
+    lanes: Vec<LaneDe>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneDe {
+    track: u64,
+    #[serde(deserialize_with = "read_audio")]
+    audio: Vec<AudioClipDtoDe>,
+    #[serde(deserialize_with = "read_midi")]
+    midi: Vec<MidiClipDtoDe>,
+}
+fn read_timeline<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<TimelineDe>, D::Error> {
+    TimelineDe::deserialize(d).map(Some)
+}
+fn read_lanes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<LaneDe>, D::Error> {
+    bounded(d, hex_project::MAX_TRACKS)
+}
+fn read_audio<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<AudioClipDtoDe>, D::Error> {
+    bounded(d, MAX_CLIPS)
+}
+fn read_midi<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<MidiClipDtoDe>, D::Error> {
+    bounded(d, MAX_CLIPS)
+}
+impl TimelineDe {
+    fn into_snapshot(self) -> Result<hex_project::SceneTimelineSnapshot, StorageError> {
+        let lanes = self
+            .lanes
+            .into_iter()
+            .map(|l| {
+                Ok((
+                    l.track,
+                    hex_project::TrackContentSnapshot::Hybrid {
+                        audio_clips: l
+                            .audio
+                            .into_iter()
+                            .map(AudioClipDtoDe::into_snapshot)
+                            .collect::<Result<_, _>>()?,
+                        midi_clips: l
+                            .midi
+                            .into_iter()
+                            .map(MidiClipDtoDe::into_snapshot)
+                            .collect::<Result<_, _>>()?,
+                    },
+                ))
+            })
+            .collect::<Result<_, StorageError>>()?;
+        Ok(hex_project::SceneTimelineSnapshot {
+            length_raw: self.length_raw,
+            frames: self.frames,
+            color: hex_project::ElementColor::from_key(&self.color).map_err(invalid)?,
+            lanes,
+        })
     }
 }

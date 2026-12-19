@@ -4378,3 +4378,95 @@ fn schema168_tag_palette_and_single_assignments_survive_history_and_reopen() {
     assert_eq!(cleared.track(track).unwrap().tags().first(), Some(&bass));
     assert_eq!(cleared.tag_colors().get(&vox), Some(&ElementColor::Rose));
 }
+
+#[test]
+fn timed_console_scene_round_trip_keeps_crossings_gaps_and_track_content() {
+    use hex_project::{ClipCommand, ElementColor, MidiCommand, SectionCommand};
+    let mut e = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Imported { track, .. } = e
+        .execute(
+            ClipCommand::ImportAudioTrack {
+                name: "audio".into(),
+                path: "scene.wav".into(),
+                sample_rate: 48000,
+                frames: 48000,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    let beat = |n| BeatTime::from_quarters(n).unwrap();
+    let Created::ArrangementSection(section) = e
+        .execute(
+            SectionCommand::AddArrangementSection {
+                name: "verse".into(),
+                color: ElementColor::Amber,
+                start: beat(1),
+                end: beat(9),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    for n in [3, 6] {
+        e.execute(
+            MidiCommand::PlaceMidiClip {
+                track,
+                start: beat(n),
+                length: beat(1),
+            }
+            .into(),
+        )
+        .unwrap();
+    }
+    let old = e.project().clone();
+    assert_eq!(crate::decode(&crate::encode(&old).unwrap()).unwrap(), old);
+    let (candidate, scene) = old.with_captured_scene(section, None).unwrap();
+    let bytes = crate::encode(&candidate).unwrap();
+    let reopened = crate::decode(&bytes).unwrap();
+    assert_eq!(reopened, candidate);
+    assert_eq!(crate::schema_version_for(&reopened), 170);
+    let timeline = reopened
+        .scenes()
+        .iter()
+        .find(|s| s.id() == scene)
+        .unwrap()
+        .timeline()
+        .unwrap();
+    let lane = timeline.lane(track).unwrap();
+    assert_eq!(timeline.color(), ElementColor::Amber);
+    assert_eq!(lane.audio_clips().len(), 1);
+    let audio = &lane.audio_clips()[0];
+    assert_eq!(
+        (audio.start(), audio.source_offset(), audio.duration()),
+        (0, 24000, 24000)
+    );
+    assert_eq!(
+        lane.midi_clips()
+            .iter()
+            .map(|c| c.start())
+            .collect::<Vec<_>>(),
+        [beat(2), beat(5)]
+    );
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    for (pointer, value) in [
+        ("/version", 169.into()),
+        ("/project/session/scenes/0/timeline/frames", 0.into()),
+        ("/project/session/scenes/0/timeline/lanes/0/track", 0.into()),
+    ] {
+        let mut bad = doc.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        assert!(crate::decode(&serde_json::to_vec(&bad).unwrap()).is_err());
+    }
+    assert_eq!(
+        reopened
+            .console_scene_copy_end(scene, BeatTime::ZERO)
+            .unwrap(),
+        beat(8)
+    );
+    assert_eq!(e.project(), &old);
+}

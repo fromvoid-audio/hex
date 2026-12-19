@@ -16,8 +16,17 @@ impl Project {
         scene: SceneId,
         start: BeatTime,
     ) -> Result<BeatTime, Invalid> {
-        if self.scenes().iter().all(|item| item.id() != scene) {
-            return Err(Invalid("console scene no longer exists"));
+        let definition = self
+            .scenes()
+            .iter()
+            .find(|item| item.id() == scene)
+            .ok_or(Invalid("console scene no longer exists"))?;
+        if let Some(timeline) = definition.timeline() {
+            return start
+                .raw()
+                .checked_add(timeline.length().raw())
+                .map(BeatTime::from_raw)
+                .ok_or(Invalid("scene exceeds timeline"));
         }
         let tempo = self.tempo_map();
         let start_frame = tempo.beat_to_frame(start)?;
@@ -62,6 +71,57 @@ impl Project {
     ) -> Result<(), Invalid> {
         let start_frame = self.tempo_map().beat_to_frame(start)?;
         let mut placements = Vec::new();
+        if let Some(timeline) = self
+            .scenes()
+            .iter()
+            .find(|s| s.id() == scene)
+            .and_then(|s| s.timeline())
+        {
+            let end = self.console_scene_copy_end(scene, start)?;
+            let end_frame = self.tempo_map().beat_to_frame(end)?;
+            for (id, lane) in timeline.lanes() {
+                let track = self
+                    .track(id)
+                    .filter(|t| !t.is_group() && !t.is_frozen())
+                    .ok_or(Invalid("console scene track is unavailable"))?;
+                if track.clips().iter().any(|c| {
+                    c.start() < end_frame && c.start().saturating_add(c.duration()) > start_frame
+                }) || track.midi_clips().iter().any(|c| {
+                    c.start() < end
+                        && c.start().raw().saturating_add(c.length().raw()) > start.raw()
+                }) {
+                    return Err(Invalid("scene drop would overwrite arrangement clips"));
+                }
+                placements
+                    .try_reserve(lane.audio_clips().len() + lane.midi_clips().len())
+                    .map_err(|_| Invalid("could not reserve scene placements"))?;
+                for clip in lane.audio_clips() {
+                    let at = start_frame
+                        .checked_add(clip.start())
+                        .ok_or(Invalid("scene start overflow"))?;
+                    let copy = clip.moved_to(at, self.tempo_map())?;
+                    if copy
+                        .start()
+                        .checked_add(copy.duration())
+                        .is_none_or(|last| last > end_frame)
+                    {
+                        return Err(Invalid("scene audio exceeds the destination tempo window"));
+                    }
+                    placements.push(ClipGroupPreview {
+                        track: id,
+                        content: ClipGroupContent::Audio(copy),
+                    });
+                }
+                for clip in lane.midi_clips() {
+                    let mut copy = clip.clone();
+                    copy.start = checked_beat_end(start, clip.start().raw())?;
+                    placements.push(ClipGroupPreview {
+                        track: id,
+                        content: ClipGroupContent::Midi(copy),
+                    });
+                }
+            }
+        }
         for cell in self
             .session_cells()
             .iter()

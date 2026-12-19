@@ -73,13 +73,21 @@ pub struct Snapshot {
     pub meter_points: Vec<MeterPoint>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionSnapshot {
     pub scenes: Vec<SceneSnapshot>,
     pub cells: Vec<SessionCellSnapshot>,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneTimelineSnapshot {
+    pub length_raw: u64,
+    pub frames: u64,
+    pub color: crate::ElementColor,
+    pub lanes: Vec<(u64, TrackContentSnapshot)>,
+}
+#[derive(Debug, Clone, PartialEq)]
 pub struct SceneSnapshot {
+    pub timeline: Option<SceneTimelineSnapshot>,
     pub alternative_origin: Option<u64>,
     pub id: u64,
     pub name: String,

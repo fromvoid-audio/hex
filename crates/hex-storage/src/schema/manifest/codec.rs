@@ -74,7 +74,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .iter()
             .map(DeviceSer::from_model)
             .collect::<Result<Vec<_>, _>>()?,
-        session: SessionSer::from_model(project),
+        session: SessionSer::from_model(project)?,
         aliases: AliasesSer::from_snapshot(&aliases_snapshot)?,
         return_feeds: SliceSeq(project.return_feeds(), ReturnFeedDto::from),
         audio_feeds: SliceSeq(project.audio_feeds(), AudioFeedDto::from),

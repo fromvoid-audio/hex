@@ -31,7 +31,40 @@ pub(super) fn restore_session(
         {
             return Err(Invalid("invalid historical section identity"));
         }
+        if scene.timeline.is_some() && scene.alternative_origin.is_some() {
+            return Err(Invalid("alternatives cannot contain a scene timeline"));
+        }
+        let timeline = scene
+            .timeline
+            .map(|t| {
+                let mut lanes = BTreeMap::new();
+                for (id, input) in t.lanes {
+                    let track = TrackId(id);
+                    if !tracks.iter().any(|item| item.id() == track) || lanes.contains_key(&track) {
+                        return Err(Invalid("invalid scene track"));
+                    }
+                    let content = super::restore_tracks::restore_content(
+                        input,
+                        ids,
+                        max_id,
+                        total_clips,
+                        total_notes,
+                        assets,
+                        project,
+                    )?;
+                    lanes.insert(track, content);
+                }
+                crate::SceneTimeline::new(
+                    crate::BeatTime::from_raw(t.length_raw),
+                    t.frames,
+                    t.color,
+                    lanes,
+                )
+                .map(std::sync::Arc::new)
+            })
+            .transpose()?;
         scenes.push(crate::Scene {
+            timeline,
             alternative_origin: scene.alternative_origin.map(crate::SectionId),
             id: crate::SceneId(scene.id),
             name: scene.name,
@@ -85,6 +118,12 @@ pub(super) fn restore_session(
         let &column = scene_indices
             .get(&cell.scene)
             .ok_or(Invalid("session cell scene is missing"))?;
+        if scenes[column]
+            .timeline()
+            .is_some_and(|t| t.lane(TrackId(cell.track)).is_none())
+        {
+            return Err(Invalid("scene playback cell has no matching lane"));
+        }
         let word = &mut row[column / 64];
         let mask = 1_u64 << (column % 64);
         if *word & mask != 0 {
@@ -257,6 +296,7 @@ mod tests {
             let id = snapshot.next_id;
             snapshot.next_id += 17;
             snapshot.session.scenes.push(SceneSnapshot {
+                timeline: None,
                 alternative_origin: None,
                 id,
                 name: "scene".into(),

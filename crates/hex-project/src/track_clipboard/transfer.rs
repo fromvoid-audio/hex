@@ -112,6 +112,7 @@ impl Project {
                     scenes.push(Scene {
                         id,
                         name: scene.name().to_owned(),
+                        timeline: None,
                         alternative_origin: None,
                         follow_action: Default::default(),
                     });

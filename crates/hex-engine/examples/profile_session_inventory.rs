@@ -15,6 +15,7 @@ const PREVIOUS_INLINE_SAMPLER_BYTES: usize = 40;
 fn fixture() -> Result<Project, Box<dyn Error>> {
     let scenes = (1..=3)
         .map(|id| SceneSnapshot {
+            timeline: None,
             alternative_origin: None,
             id,
             name: format!("scene {id}"),

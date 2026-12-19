@@ -65,14 +65,18 @@ pub struct SceneFollowActionSnapshot {
     pub after_bars: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
+    pub(crate) timeline: Option<std::sync::Arc<SceneTimeline>>,
     pub(crate) alternative_origin: Option<crate::SectionId>,
     pub(crate) id: SceneId,
     pub(crate) name: String,
     pub(crate) follow_action: SceneFollowAction,
 }
 impl Scene {
+    pub fn timeline(&self) -> Option<&SceneTimeline> {
+        self.timeline.as_deref()
+    }
     /// Historical source of an independent version. Deleting its section
     /// leaves an ordinary playable console scene with no live back-reference.
     pub fn alternative_origin(&self) -> Option<crate::SectionId> {
@@ -263,7 +267,7 @@ impl SessionCell {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionGrid {
     pub(crate) scenes: Vec<Scene>,
     pub(crate) cells: Vec<SessionCell>,
@@ -301,6 +305,7 @@ pub(crate) fn apply(
             project.session.scenes.insert(
                 index,
                 Scene {
+                    timeline: None,
                     alternative_origin: None,
                     id,
                     name,
@@ -720,7 +725,9 @@ pub(crate) fn apply(
 
 mod commands;
 mod scene_capture;
+mod timeline;
 use commands::*;
+pub use timeline::SceneTimeline;
 #[cfg(test)]
 mod scene_command_tests {
     use super::*;
@@ -825,6 +832,7 @@ mod scene_command_tests {
     fn move_scene_preserves_cell_identity_and_does_not_allocate_ids() {
         let (mut project, _, scene) = fixture(true);
         let extra = Scene {
+            timeline: None,
             alternative_origin: None,
             id: SceneId(project.next_id),
             name: "second".into(),
@@ -833,6 +841,7 @@ mod scene_command_tests {
         project.next_id += 1;
         project.session.scenes.push(extra.clone());
         let last = Scene {
+            timeline: None,
             alternative_origin: None,
             id: SceneId(project.next_id),
             name: "third".into(),
