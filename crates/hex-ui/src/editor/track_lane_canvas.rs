@@ -47,7 +47,12 @@ pub(super) struct HoveredArrangementClip {
 impl HoveredArrangementClip {
     pub(super) fn resolved_cursor(self, option_held: bool) -> CursorStyle {
         match self.zone {
-            LaneHitZone::TrimRight if option_held && self.repeat_available => CursorStyle::Loop,
+            LaneHitZone::TrimLeft | LaneHitZone::TrimRight
+                if option_held && self.repeat_available =>
+            {
+                CursorStyle::Loop
+            }
+            LaneHitZone::TrimLeft => drag::rectangle_part(Some(TrimEdge::Left)).cursor(),
             LaneHitZone::TrimRight => drag::rectangle_part(Some(TrimEdge::Right)).cursor(),
             LaneHitZone::GainHandle if option_held => CursorStyle::ResizeUpDown,
             LaneHitZone::GainHandle => self.cursor,

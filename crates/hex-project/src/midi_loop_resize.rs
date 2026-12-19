@@ -7,6 +7,8 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MidiViewResizeOperation {
+    /// Enable Repeat and move the left edge, retaining the ending beat.
+    RepeatOuterStart { beat: BeatTime },
     /// Explicit corner gesture: capture the visible one-shot range, or retain
     /// an authored loop, then enable Repeat and change only outer duration.
     RepeatOuterEnd { beat: BeatTime },
@@ -77,6 +79,32 @@ impl MidiClipLoopResize {
     pub fn playback_offset(self) -> BeatTime {
         self.playback_offset
     }
+    // The part before loop_start plays only once. Wrap backwards
+    // within the repeating part without bringing back a hidden intro.
+    fn offset_for_left_edge(self, old_start: BeatTime) -> Result<BeatTime, Invalid> {
+        let intro = self
+            .loop_start
+            .raw()
+            .saturating_sub(self.source_start.raw());
+        let offset = self.playback_offset.raw();
+        let shifted =
+            i128::from(offset) + i128::from(self.start.raw()) - i128::from(old_start.raw());
+        let elapsed = if offset >= intro && shifted < i128::from(intro) {
+            let period = self
+                .loop_end
+                .raw()
+                .checked_sub(self.loop_start.raw())
+                .filter(|length| *length > 0)
+                .ok_or(Invalid("midi loop is empty"))?;
+            i128::from(intro) + (shifted - i128::from(intro)).rem_euclid(i128::from(period))
+        } else {
+            shifted
+        };
+        u64::try_from(elapsed)
+            .map(BeatTime::from_raw)
+            .map_err(|_| Invalid("midi repeat exceeds its source window"))
+    }
+
     pub fn source_playback(self) -> Result<MidiSourcePlayback, Invalid> {
         let playback = MidiSourcePlayback::new(
             self.source_length,
@@ -337,7 +365,8 @@ impl MidiClip {
         let playback = directed.unreversed().unwrap_or(directed);
         let offset = playback.playback_offset();
         let beat = match operation {
-            MidiViewResizeOperation::RepeatOuterEnd { beat }
+            MidiViewResizeOperation::RepeatOuterStart { beat }
+            | MidiViewResizeOperation::RepeatOuterEnd { beat }
             | MidiViewResizeOperation::CycleEnd { beat } => beat,
             MidiViewResizeOperation::Slide { .. }
             | MidiViewResizeOperation::PlayStart { .. }
@@ -348,11 +377,20 @@ impl MidiClip {
                 ));
             }
         };
-        let delta = beat
-            .raw()
-            .checked_sub(self.start().raw())
-            .filter(|n| *n > 0)
-            .ok_or(Invalid("loop boundary must follow clip start"))?;
+        let from_left = matches!(operation, MidiViewResizeOperation::RepeatOuterStart { .. });
+        let delta = if from_left {
+            self.start()
+                .raw()
+                .checked_add(self.length().raw())
+                .and_then(|end| end.checked_sub(beat.raw()))
+                .filter(|n| *n > 0)
+                .ok_or(Invalid("loop outer start must precede clip end"))?
+        } else {
+            beat.raw()
+                .checked_sub(self.start().raw())
+                .filter(|n| *n > 0)
+                .ok_or(Invalid("loop boundary must follow clip start"))?
+        };
         let mut next = MidiClipLoopResize {
             content_view: self.content_view,
             start: self.start(),
@@ -364,7 +402,8 @@ impl MidiClip {
             playback_offset: offset,
         };
         match operation {
-            MidiViewResizeOperation::RepeatOuterEnd { .. } => {
+            MidiViewResizeOperation::RepeatOuterStart { .. }
+            | MidiViewResizeOperation::RepeatOuterEnd { .. } => {
                 if !self.looping() && self.one_shot_boundary() == MidiOneShotBoundary::SourceEnd {
                     let start = self
                         .source_start()
@@ -379,6 +418,12 @@ impl MidiClip {
                     next.source_length = next.source_length.max(next.loop_end);
                 }
                 next.length = BeatTime::from_raw(delta);
+                if from_left {
+                    next.start = beat;
+                    if directed.unreversed().is_none() {
+                        next.playback_offset = next.offset_for_left_edge(self.start())?;
+                    }
+                }
             }
             MidiViewResizeOperation::Slide { .. }
             | MidiViewResizeOperation::PlayStart { .. }
@@ -510,6 +555,7 @@ pub(crate) fn apply(
     }
     let next = original.preview_loop_resize(operation)?;
     let mut candidate = original.clone();
+    candidate.start = next.start;
     candidate.content_view = next.content_view;
     candidate.length = next.length;
     candidate.playback_offset = next.playback_offset;
@@ -603,6 +649,35 @@ mod tests {
             .unwrap();
 
         (editor, clip_id)
+    }
+
+    #[test]
+    fn left_repeat_keeps_the_original_note_phase_across_successive_resizes() {
+        let (mut editor, id) = slide_fixture();
+        let beat = |n| BeatTime::from_quarters(n).unwrap();
+        for (start, phase) in [(2, 2), (0, 0), (5, 1)] {
+            let operation = MidiViewResizeOperation::RepeatOuterStart { beat: beat(start) };
+            editor
+                .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
+                    clip: id,
+                    operation,
+                }))
+                .unwrap();
+            let clip = editor.project().midi_clip(id).unwrap();
+            assert_eq!(clip.start(), beat(start));
+            assert_eq!(clip.length(), beat(8 - start));
+            assert_eq!(
+                clip.source_playback()
+                    .unwrap()
+                    .source_phase_at_elapsed(BeatTime::ZERO),
+                Some(beat(phase))
+            );
+        }
+        let clip = editor.project().midi_clip(id).unwrap();
+        assert!(
+            clip.preview_loop_resize(MidiViewResizeOperation::RepeatOuterStart { beat: beat(8) })
+                .is_err()
+        );
     }
 
     #[test]

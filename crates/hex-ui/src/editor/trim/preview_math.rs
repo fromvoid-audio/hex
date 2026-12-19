@@ -260,7 +260,7 @@ pub(in crate::editor) fn preview_clip(
             &drag.clip,
             project.tempo_map(),
             drag.asset_playback_frames,
-            kind.audio_operation(frame),
+            kind.audio_operation(drag.edge, frame),
         )
     } else if drag.stretch_modifier.get() {
         hex_project::preview_audio_clip_stretch(

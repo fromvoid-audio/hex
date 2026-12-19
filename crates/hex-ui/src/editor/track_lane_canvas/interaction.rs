@@ -117,24 +117,14 @@ impl EditorView {
                 0.0
             };
             if hw > 0.0 && local_y < edge_trim_h {
-                if vis_start == entry.start && rel_x <= hw {
-                    return Some(LaneHit {
-                        clip_id: entry.id,
-                        is_midi,
-                        clip_start: entry.start,
-                        clip_end: entry.end,
-                        visible_start: vis_start,
-                        visible_end: vis_end,
-                        clip_left,
-                        clip_width,
-                        raw_clip_left,
-                        raw_clip_width,
-                        zone: LaneHitZone::TrimLeft,
-                        repeat_available: false,
-                        cursor: drag::rectangle_part(Some(TrimEdge::Left)).cursor(),
-                    });
-                }
-                if vis_end == entry.end && rel_x >= clip_width - hw {
+                let edge = if vis_start == entry.start && rel_x <= hw {
+                    Some((TrimEdge::Left, LaneHitZone::TrimLeft))
+                } else if vis_end == entry.end && rel_x >= clip_width - hw {
+                    Some((TrimEdge::Right, LaneHitZone::TrimRight))
+                } else {
+                    None
+                };
+                if let Some((edge, zone)) = edge {
                     let repeat_available = match entry.kind {
                         IndexedClipKind::Audio(i) => track.clips().get(i).is_some_and(|c| {
                             loop_handles::audio_repeat_available(c, &state.project)
@@ -147,7 +137,7 @@ impl EditorView {
                     let cursor = if self.interaction.option_held && repeat_available {
                         CursorStyle::Loop
                     } else {
-                        drag::rectangle_part(Some(TrimEdge::Right)).cursor()
+                        drag::rectangle_part(Some(edge)).cursor()
                     };
                     return Some(LaneHit {
                         clip_id: entry.id,
@@ -160,7 +150,7 @@ impl EditorView {
                         clip_width,
                         raw_clip_left,
                         raw_clip_width,
-                        zone: LaneHitZone::TrimRight,
+                        zone,
                         repeat_available,
                         cursor,
                     });

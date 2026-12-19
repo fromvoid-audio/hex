@@ -332,3 +332,41 @@ fn silent_repeat_fragments_keep_phase_inside_audio_and_silence() {
         }
     }
 }
+
+#[test]
+fn left_repeat_keeps_phase_across_whole_cycles_and_partial_silent_gaps() {
+    use crate::ClipCommand;
+    let (mut editor, clip) = silent_repeat();
+    let track = editor.project().tracks()[0].id();
+    editor
+        .execute(Command::from(ClipCommand::MoveClip {
+            clip,
+            track,
+            start: 30,
+        }))
+        .unwrap();
+    for (start, phase) in [(9, 9), (0, 0), (33, 3)] {
+        let operation = AudioViewResizeOperation::RepeatOuterStart {
+            project_frame: start,
+        };
+        editor
+            .execute(Command::from(ClipCommand::ResizeAudioClipView {
+                clip,
+                operation,
+            }))
+            .unwrap();
+        let result = editor.project().clip(clip).unwrap();
+        assert_eq!((result.start(), result.duration()), (start, 62 - start));
+        let edit = result.audio_edit().unwrap();
+        assert_eq!(edit.repeat_period, Some(10));
+        assert_eq!(edit.placement.unwrap().cycle_phase, phase);
+    }
+    assert!(
+        preview_view_resize(
+            editor.project().clip(clip).unwrap(),
+            editor.project().tempo_map(),
+            AudioViewResizeOperation::RepeatOuterStart { project_frame: 62 }
+        )
+        .is_err()
+    );
+}

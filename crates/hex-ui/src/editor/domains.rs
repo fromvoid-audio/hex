@@ -575,7 +575,7 @@ pub(in crate::editor) struct ArrangementInteractionState {
     pub(in crate::editor) active_trim_drag: Option<trim::TrimDrag>,
     pub(in crate::editor) pending_trim: Option<trim::PendingTrim>,
     pub(in crate::editor) fade_key_held: bool,
-    /// Option held: the right clip header edge offers repeat-extend.
+    /// Option held: either clip header edge offers repeat-extend.
     pub(in crate::editor) option_held: bool,
     pub(in crate::editor) gain_brush: super::gain_brush::State,
     pub(in crate::editor) time_selection_key_held: bool,
