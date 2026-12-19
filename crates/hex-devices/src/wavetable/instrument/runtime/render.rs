@@ -233,8 +233,9 @@ impl WavetableInstrumentRuntime {
         let Some(view) = self.prepared.find_resource(resources) else {
             return;
         };
-        let (frame_size, table_count) = view.geometry();
-        let factory = matches!(view, super::super::bank::Tables::Factory(_));
+        let direct = view.input(0.);
+        let (frame_size, table_count) = direct.geometry();
+        let factory = matches!(direct, super::super::bank::Tables::Factory(_));
         let voice_limit = self.prepared.voice_limit;
         let mut cursor = 0_usize;
         let mut span_start = 0_usize;
@@ -345,7 +346,7 @@ impl WavetableInstrumentRuntime {
                     phase_scale: (frame_size as f64) / TWO_POW_64,
                 };
                 let morphing = slice.base_a != slice.base_b && slice.morph != 0.0;
-                let tables = DirectTables::from_pcm(view.pcm(0, 0), slice);
+                let tables = DirectTables::from_pcm(direct.pcm(0, 0), slice);
                 let active = &mut self.active;
                 voices::select(active, &eff_prepared);
                 let fading = &mut self.fading;
@@ -423,7 +424,7 @@ impl WavetableInstrumentRuntime {
                                     let vmorphing =
                                         vslice.base_a != vslice.base_b && vslice.morph != 0.0;
                                     let vtables = DirectTables::from_pcm(
-                                        view.pcm(voice.effective_step, 0),
+                                        direct.pcm(voice.effective_step, 0),
                                         vslice,
                                     );
                                     let vctx = VoiceChunkContext {
@@ -467,7 +468,7 @@ impl WavetableInstrumentRuntime {
                                 let band;
                                 let voice_ctx = if factory {
                                     band = DirectTables::from_pcm(
-                                        view.pcm(fv.voice.effective_step, 0),
+                                        direct.pcm(fv.voice.effective_step, 0),
                                         slice,
                                     );
                                     VoiceChunkContext {

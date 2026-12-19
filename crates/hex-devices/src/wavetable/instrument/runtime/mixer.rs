@@ -20,6 +20,7 @@ impl ActiveVoice {
 }
 
 struct Oscillator<'a> {
+    smooth: bool,
     warp: Warp,
     tables: DirectTables<'a>,
     slice: TableSampleSlice,
@@ -35,6 +36,7 @@ impl<'a> Oscillator<'a> {
         [level, pan, coarse, fine]: [f32; 4],
         bank: f32,
         warp: Warp,
+        mode: f32,
     ) -> Self {
         let (size, count) = source.geometry();
         let semitones = f64::from(coarse) + f64::from(fine) * 0.01;
@@ -45,8 +47,8 @@ impl<'a> Oscillator<'a> {
         };
         let (a, b, morph) = table_indices(count, position);
         let slice = TableSampleSlice {
-            base_a: a * size,
-            base_b: b * size,
+            base_a: source.offset(a),
+            base_b: source.offset(b),
             morph,
             frame_size: size,
             mask: size - 1,
@@ -56,6 +58,7 @@ impl<'a> Oscillator<'a> {
         let pan = f64::from(pan);
         Self {
             warp,
+            smooth: matches!(source, Tables::Sample(..)) && mode == 1.,
             tables: DirectTables::from_pcm(source.pcm(step, bank as usize), slice),
             slice,
             step,
@@ -71,11 +74,12 @@ impl<'a> Oscillator<'a> {
     }
 
     fn scan(&mut self, source: Tables<'a>, bank: f32, position: f64) {
-        let (size, count) = source.geometry();
+        let (_, count) = source.geometry();
         let (a, b, morph) = table_indices(count, position);
-        if self.slice.base_a != a * size || self.slice.base_b != b * size {
-            self.slice.base_a = a * size;
-            self.slice.base_b = b * size;
+        let (base_a, base_b) = (source.offset(a), source.offset(b));
+        if self.slice.base_a != base_a || self.slice.base_b != base_b {
+            self.slice.base_a = base_a;
+            self.slice.base_b = base_b;
             self.tables = DirectTables::from_pcm(source.pcm(self.step, bank as usize), self.slice);
         }
         self.slice.morph = morph;
@@ -122,6 +126,14 @@ impl<'a> Oscillator<'a> {
             self.slice.morph != 0.,
             PrecomputedCubic::None,
         );
+        // Taper the outer eighths of each window with a smoothstep.
+        let sample = if self.smooth {
+            let t = scaled / self.slice.frame_size as f64;
+            let x = (8. * t.min(1. - t)).clamp(0., 1.);
+            sample.map(|s| s * x * x * (3. - 2. * x))
+        } else {
+            sample
+        };
         [
             self.warp.shape(sample[0]) * self.gains[0],
             self.warp.shape(sample[1]) * self.gains[1],
@@ -163,8 +175,12 @@ impl WavetableInstrumentRuntime {
             ..,
         ] = p.mix.0;
         let timbre = 0.5 * f64::from(voice.timbre) / 127.;
+        let mode_a = p.mix.setting(super::super::A_SOURCE);
+        let mode_b = p.mix.setting(super::super::B_SOURCE);
+        let source_a = source.input(mode_a);
+        let source_b = source.input(mode_b);
         let mut a = Oscillator::new(
-            source,
+            source_a,
             voice.effective_step,
             (p.table_position + timbre).min(1.),
             [a_level, a_pan, a_coarse, a_fine],
@@ -173,9 +189,10 @@ impl WavetableInstrumentRuntime {
                 mode: a_warp as u32,
                 amount: f64::from(a_amount),
             },
+            mode_a,
         );
         let mut b = Oscillator::new(
-            source,
+            source_b,
             voice.effective_step,
             (f64::from(b_position) + timbre).min(1.),
             [b_level, b_pan, b_coarse, b_fine],
@@ -184,6 +201,7 @@ impl WavetableInstrumentRuntime {
                 mode: b_warp as u32,
                 amount: f64::from(b_amount),
             },
+            mode_b,
         );
         let [amp, scan, cutoff] = [0, 1, 2].map(|i| p.contour(i));
         let scan_depth = f64::from(p.mix.setting(SCAN_DEPTH));
@@ -225,9 +243,13 @@ impl WavetableInstrumentRuntime {
             let level = scale * extra * amp_level * (1. + m.gain) * audible;
             let shift = scan_depth * scan_level;
             if scan_depth != 0. || matrix.active() {
-                a.scan(source, a_bank, p.table_position + timbre + shift + m.scan_a);
+                a.scan(
+                    source_a,
+                    a_bank,
+                    p.table_position + timbre + shift + m.scan_a,
+                );
                 b.scan(
-                    source,
+                    source_b,
                     b_bank,
                     f64::from(b_position) + timbre + shift + m.scan_b,
                 );
@@ -235,8 +257,8 @@ impl WavetableInstrumentRuntime {
             let pitch = m.pitch + slide;
             let ratio = if pitch == 0. { 1. } else { pitch.exp2() };
             if mono || matrix.active() {
-                a.tune(source, a_bank, steps[0], ratio);
-                b.tune(source, b_bank, steps[1], ratio);
+                a.tune(source_a, a_bank, steps[0], ratio);
+                b.tune(source_b, b_bank, steps[1], ratio);
                 a.warp.amount = (f64::from(a_amount) + m.warp_a).clamp(0., 1.);
                 b.warp.amount = (f64::from(b_amount) + m.warp_b).clamp(0., 1.);
             }
@@ -249,14 +271,14 @@ impl WavetableInstrumentRuntime {
                 &filters
             };
             let sample_a = a.stacked(
-                source,
+                source_a,
                 a_bank,
                 (&mut voice.phase, &mut voice.stack_a),
                 p.interpolation,
                 strands,
             );
             let sample_b = b.stacked(
-                source,
+                source_b,
                 b_bank,
                 (&mut voice.phase_b, &mut voice.stack_b),
                 p.interpolation,

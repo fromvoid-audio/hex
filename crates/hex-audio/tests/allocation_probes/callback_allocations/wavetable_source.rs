@@ -163,6 +163,15 @@ fn resident_wavetable_source_renders_with_zero_callback_allocations_and_control_
 
 #[test]
 fn registered_wavetable_instrument_playback_zero_alloc_reclamation_and_storage_migration() {
+    check_bound_render(false);
+}
+
+#[test]
+fn smoothed_browser_sample_reopens_and_renders_without_callback_allocations() {
+    check_bound_render(true);
+}
+
+fn check_bound_render(browser_sample: bool) {
     use hex_devices::wavetable::{WAVETABLE_TYPE_ID, WavetableState};
     use hex_engine::audio_transform::AudioTransformPreparation;
     use hex_engine::native_device_resources::PreparedDeviceResources;
@@ -222,6 +231,11 @@ fn registered_wavetable_instrument_playback_zero_alloc_reclamation_and_storage_m
         asset: DeviceAssetKey::new(asset.value()).unwrap(),
     })
     .unwrap();
+    let state = if browser_sample {
+        WavetableState::sample_template(&state, slot, 512).unwrap()
+    } else {
+        state
+    };
     insert_playable_clip(&mut editor, track, &state);
     // 2. Save and reopen via hex-storage; verify exact type, payload, and asset reference.
     let saved_bytes = hex_storage::encode(editor.project()).unwrap();

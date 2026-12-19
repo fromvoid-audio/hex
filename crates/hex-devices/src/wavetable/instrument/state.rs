@@ -7,7 +7,7 @@ use hex_lattice_contract::{
 };
 
 pub const WAVETABLE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.wavetable");
-pub const WAVETABLE_STATE_VERSION: u32 = 8;
+pub const WAVETABLE_STATE_VERSION: u32 = 9;
 pub const MAX_WAVETABLE_VOICES: usize = 32;
 pub const DEFAULT_WAVETABLE_VOICES: u8 = 16;
 pub const DEFAULT_WAVETABLE_FRAME_SIZE: u16 = 256;
@@ -32,7 +32,7 @@ pub const VOICE_LIMIT: ParameterId = ParameterId::from_static(6);
 
 const INTERPOLATION_LABELS: [&str; 2] = ["linear", "cubic hermite"];
 
-pub(super) const MIX_COUNT: usize = 86;
+pub(super) const MIX_COUNT: usize = 88;
 pub(super) const TARGET_COUNT: usize = 5 + MIX_COUNT;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -256,6 +256,9 @@ pub const UNISON: ParameterId = ParameterId::from_static(89);
 pub const STACK_COUNT: ParameterId = ParameterId::from_static(90);
 pub const DETUNE: ParameterId = ParameterId::from_static(91);
 pub const WIDTH: ParameterId = ParameterId::from_static(92);
+pub const A_SOURCE: ParameterId = ParameterId::from_static(93);
+pub const B_SOURCE: ParameterId = ParameterId::from_static(94);
+const INPUTS: [&str; 3] = ["bank", "smooth", "raw"];
 pub(super) static DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     ParameterDescriptor {
         id: TABLE_POSITION,
@@ -410,6 +413,8 @@ pub(super) static DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     ),
     scalar(DETUNE, "detune", 0., 1., 0.24),
     scalar(WIDTH, "width", 0., 1., 0.85),
+    choice(A_SOURCE, "a source", &INPUTS),
+    choice(B_SOURCE, "b source", &INPUTS),
     ParameterDescriptor {
         id: VOICE_LIMIT,
         label: hex_lattice_contract::ParameterLabel::from_static("voice limit"),
@@ -460,11 +465,13 @@ pub enum WavetableSource {
     Empty,
     BasicShapes,
     Asset(DeviceAssetSlot),
+    /// Free-length WAV scanned in overlapping or evenly spaced windows.
+    Sample(DeviceAssetSlot),
 }
 impl WavetableSource {
     pub fn slot(self) -> Option<DeviceAssetSlot> {
         match self {
-            Self::Asset(slot) => Some(slot),
+            Self::Asset(slot) | Self::Sample(slot) => Some(slot),
             Self::Empty | Self::BasicShapes => None,
         }
     }
@@ -498,6 +505,26 @@ impl WavetableState {
             interpolation: WavetableInterpolation::CubicHermite,
             voice_limit: DEFAULT_WAVETABLE_VOICES,
         }
+    }
+
+    /// The project edit binds the new asset after checking the old references.
+    /// Keep a replacement's source choices unless both were switched to banks.
+    pub fn sample_template(
+        state: &NativeDeviceState,
+        slot: DeviceAssetSlot,
+        frames: usize,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        if !(MIN_FRAME_SIZE..=crate::wavetable::MAX_TOTAL_FRAMES).contains(&frames) {
+            return Err(DeviceContractError::MalformedState);
+        }
+        let mut patch = Self::from_native(state)?;
+        patch.source = WavetableSource::Sample(slot);
+        patch.frame_size =
+            (1usize << frames.ilog2()).min(WavetableLimits::DEFAULT.max_frame_size) as u16;
+        if patch.mix.setting(A_SOURCE) == 0. && patch.mix.setting(B_SOURCE) == 0. {
+            patch.mix.0[(A_SOURCE.value() - A_LEVEL.value()) as usize] = 1.;
+        }
+        patch.to_native()?.with_host_metadata_from(state)
     }
 
     pub fn validate(self) -> Result<(), DeviceContractError> {
@@ -544,9 +571,11 @@ impl WavetableState {
         out.try_reserve_exact(PAYLOAD_BYTES)
             .map_err(|_| DeviceContractError::MalformedState)?;
         out.extend_from_slice(if self.source == WavetableSource::BasicShapes {
-            b"HWF8"
+            b"HWF9"
+        } else if matches!(self.source, WavetableSource::Sample(_)) {
+            b"HWS9"
         } else {
-            b"HWT8"
+            b"HWT9"
         });
         out.push(interp_to_u8(self.interpolation));
         out.push(self.voice_limit);
@@ -584,7 +613,9 @@ impl WavetableState {
             (7, Some(b"HWF7")) => true,
             (8, Some(b"HWT8")) => false,
             (8, Some(b"HWF8")) => true,
-            (1..=8, _) => return Err(DeviceContractError::MalformedState),
+            (9, Some(b"HWF9")) => true,
+            (9, Some(b"HWT9" | b"HWS9")) => false,
+            (1..=9, _) => return Err(DeviceContractError::MalformedState),
             _ => return Err(DeviceContractError::UnsupportedStateVersion),
         };
         if payload.len()
@@ -595,6 +626,7 @@ impl WavetableState {
                 5 => 140,
                 6 => 212,
                 7 => 348,
+                8 => 372,
                 _ => PAYLOAD_BYTES,
             }
         {
@@ -607,6 +639,9 @@ impl WavetableState {
         let source = match (factory, raw_slot) {
             (true, 0) => WavetableSource::BasicShapes,
             (true, _) => return Err(DeviceContractError::MalformedState),
+            (false, id) if payload.starts_with(b"HWS9") => WavetableSource::Sample(
+                DeviceAssetSlot::new(id).map_err(|_| DeviceContractError::MalformedState)?,
+            ),
             (false, 0) => WavetableSource::Empty,
             (false, id) => WavetableSource::Asset(
                 DeviceAssetSlot::new(id).map_err(|_| DeviceContractError::MalformedState)?,

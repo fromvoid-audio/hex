@@ -177,7 +177,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         patched
     );
     let mut invalid_factory = patched.payload().to_vec();
-    invalid_factory[..4].copy_from_slice(b"HWF8");
+    invalid_factory[..4].copy_from_slice(b"HWF9");
     assert_eq!(
         WavetableState::decode_payload(&invalid_factory),
         Err(DeviceContractError::MalformedState)
@@ -186,7 +186,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         WavetableState::decode_versioned(1, patched.payload()),
         Err(DeviceContractError::MalformedState)
     );
-    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 9, patched.payload().to_vec())
+    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 10, patched.payload().to_vec())
         .unwrap()
         .with_asset_references(patched.asset_references().to_vec())
         .unwrap();
@@ -1123,7 +1123,11 @@ fn version_two_factory_preserves_single_oscillator_and_rejects_bad_mix() {
     .unwrap();
     let migrated = WAVETABLE_DEFINITION.migrate_state(&old).unwrap();
     assert_eq!(migrated, WAVETABLE_DEFINITION.default_state().unwrap());
-    assert_eq!(migrated.state_version(), 8);
+    assert_eq!(migrated.state_version(), 9);
+    let mut eighth = migrated.payload()[..372].to_vec();
+    eighth[..4].copy_from_slice(b"HWF8");
+    let old = NativeDeviceState::new(WAVETABLE_TYPE_ID, 8, eighth).unwrap();
+    assert_eq!(WAVETABLE_DEFINITION.migrate_state(&old).unwrap(), migrated);
     let mut seventh = migrated.payload()[..348].to_vec();
     seventh[..4].copy_from_slice(b"HWF7");
     seventh[344..348].copy_from_slice(&0.5f32.to_le_bytes());
@@ -1592,5 +1596,98 @@ fn mono_returns_to_held_pitch_and_unison_spreads_across_block_boundaries() {
         assert_eq!(wide, render(&stack, 113));
         assert!(wide.iter().all(|f| f.iter().all(|x| x.is_finite())));
         assert!(wide.iter().any(|f| (f[0] - f[1]).abs() > 0.05));
+    }
+}
+
+#[test]
+fn irregular_sample_scans_to_the_last_window_and_smooths_the_seam() {
+    let def = &WAVETABLE_DEFINITION;
+    let reference = ref_for(1, 7);
+    let mut pcm = vec![0.25; 701];
+    pcm[445..].fill(-0.75);
+    let views = [DeviceResourceView {
+        slot: reference.slot,
+        identity: identity(7, 1),
+        sample_rate: 48000,
+        pcm: DeviceResourcePcm::Mono(&pcm),
+    }];
+    let resources = BorrowedDeviceResources(&views);
+    let bound = WavetableState {
+        source: WavetableSource::Sample(reference.slot),
+        attack_seconds: 0.,
+        ..WavetableState::empty()
+    }
+    .to_native_with_asset(reference)
+    .unwrap();
+    let render = |pos, mode| {
+        let state = def
+            .patch_parameter(&bound, TABLE_POSITION, ParameterValue::Float(pos))
+            .unwrap();
+        let patch = def
+            .patch_parameter(&state, A_SOURCE, ParameterValue::Choice(mode))
+            .unwrap();
+        let tuning = TuningTable::default();
+        let ctx = DevicePreparationContext {
+            sample_rate: 48000,
+            tuning: &tuning,
+            resources: &resources,
+        };
+        let mut rt = def
+            .prepare_instrument(&patch, &ctx)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+            .create_runtime();
+        let mut out = [[0.; 2]; 100];
+        rt.process_block(
+            &[NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 69,
+                velocity: 127,
+            }],
+            &mut out,
+            &resources,
+        );
+        out
+    };
+    assert_eq!(render(0., 2)[0], [0.25; 2]);
+    assert_eq!(render(1., 2)[0], [-0.75; 2]);
+    let smooth = render(1., 1);
+    assert_eq!(smooth[0], [0.; 2]);
+    assert!(smooth[55][0] < -0.7);
+    assert_ne!(render(1., 0), smooth);
+}
+
+#[test]
+fn browser_sample_keeps_patch_settings_and_rejects_unsupported_lengths() {
+    let def = &WAVETABLE_DEFINITION;
+    let base = def.default_state().unwrap();
+    let reference = ref_for(1, 7);
+    let load = |state, frames| WavetableState::sample_template(state, reference.slot, frames);
+    for frames in [0, 63, crate::wavetable::MAX_TOTAL_FRAMES + 1] {
+        assert!(load(&base, frames).is_err());
+    }
+    let tuned = def
+        .patch_parameter(&base, A_COARSE, ParameterValue::Float(-12.))
+        .unwrap();
+    let routed = def
+        .patch_parameter(&tuned, ROUTES[0][2], ParameterValue::Float(0.7))
+        .unwrap();
+    let first = load(&routed, 701)
+        .unwrap()
+        .with_asset_references(vec![reference])
+        .unwrap();
+    assert_eq!(
+        def.read_parameter(&first, A_SOURCE).unwrap(),
+        ParameterValue::Choice(1)
+    );
+    let raw = def
+        .patch_parameter(&first, A_SOURCE, ParameterValue::Choice(2))
+        .unwrap();
+    let next = load(&raw, 4096).unwrap();
+    for id in [A_COARSE, ROUTES[0][2], A_SOURCE] {
+        assert_eq!(def.read_parameter(&next, id), def.read_parameter(&raw, id));
     }
 }

@@ -102,7 +102,7 @@ impl EditorView {
             .track(track)
             .ok_or("select a midi track before loading a sampler")?;
         let slot = if let Some(device) = track.instrument() {
-            if SamplerLoadSlot::package_sample_slot(device.state()).is_none() {
+            if SamplerLoadSlot::device_sample_slot(device.state()).is_none() {
                 hex_engine::validate_sampler_replacement_on_control(device.state())
                     .map_err(|error| error.0)?;
             }
@@ -230,7 +230,10 @@ impl EditorView {
             }
             self.first_sampler_target(path.clone()).ok().map(|target| (
                 if matches!(&target.slot, SamplerLoadSlot::Existing { expected_state, .. }
-                        if SamplerLoadSlot::package_sample_slot(expected_state).is_some())
+                        if expected_state.type_id() == hex_devices::wavetable::WAVETABLE_TYPE_ID) {
+                    "load into wavetable"
+                } else if matches!(&target.slot, SamplerLoadSlot::Existing { expected_state, .. }
+                        if SamplerLoadSlot::device_sample_slot(expected_state).is_some())
                 {
                     "load sample into device"
                 } else if matches!(&target.slot, SamplerLoadSlot::Existing { expected_state, .. }
@@ -654,7 +657,7 @@ impl EditorView {
         }
         if matches!(target.owner, hex_project::InstrumentAssetOwner::Source(_))
             || matches!(&target.slot, SamplerLoadSlot::Existing { expected_state, .. }
-                if !hex_engine::is_empty_sampler_state_on_control(expected_state) && SamplerLoadSlot::package_sample_slot(expected_state).is_none())
+                if !hex_engine::is_empty_sampler_state_on_control(expected_state) && SamplerLoadSlot::device_sample_slot(expected_state).is_none())
         {
             self.submit_sampler_replacement(target);
             cx.notify();
@@ -875,6 +878,9 @@ impl EditorView {
             .as_ref()
             .and_then(|state| {
                 let device = state.project.track(done.track?)?.instrument()?;
+                if device.state().type_id() == hex_devices::wavetable::WAVETABLE_TYPE_ID {
+                    return Some("wavetable");
+                }
                 hex_devices::installed_presentation(device.state().type_id())
                     .map(|device| device.name.as_str())
             })

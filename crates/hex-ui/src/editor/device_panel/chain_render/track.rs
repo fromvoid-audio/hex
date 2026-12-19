@@ -621,6 +621,7 @@ pub(in crate::editor) fn render_track(
                 visible_chain_bounds: visible_chain_bounds.clone(),
                 is_sampler: class == NativeDeviceClass::Instrument
                     && (hex_devices::device_previews::is_sampler(device.state().type_id())
+                        || device.state().type_id() == hex_devices::wavetable::WAVETABLE_TYPE_ID
                         || package_panel::accepts_sample(device.state().type_id())),
                 replace_vst3: class == NativeDeviceClass::Effect
                     && device.state().type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID

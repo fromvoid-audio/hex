@@ -1015,13 +1015,18 @@ two band-limited oscillators with semitone, detune and level controls feed a 24 
 
 minimal zero-parameter analytic sine-wave instrument, tuning-aware for quick testing and microtonal reference auditioning.
 
-## wavetable `[early / underdeveloped]`
+## wavetable
 
-insert `wavetable` on a track and play a midi note. move `table position` from left to right to blend from sine through triangle and saw to square. high notes use fewer harmonics. adjust `attack` and `release` to shape the start and end of each note. `voice limit` sets the number of simultaneous voices.
+insert `wavetable` and play a midi note. on **osc**, drag vertically on the wave stack to scan through the bank. basic shapes moves from sine through triangle and saw to square. raise the level of oscillator b to blend in a second bank. tune the oscillators independently and try a warp mode with the warp dial.
+
+in a resident project, drop a mono or stereo wav file onto the wavetable device card. use 64 to 524,288 source frames. the two oscillators share the file and scan it independently. **smooth** fades each cycle at the seam. **raw** keeps the original waveform. choose **bank** to return to a factory sound while keeping the file attached. dropping another file replaces the shared sample. undo restores the previous one.
+
+- **filters** lets you drag the cutoff curves. choose serial, parallel or split routing.
+- **env** shapes the amplitude and two modulation envelopes.
+- **matrix** routes envelopes, lfos and performance controls to sound parameters. choose a source and target, then set a positive or negative depth.
+- **voices** controls mono glide and stereo unison. increase detune and width to spread the voices.
 
 older patches with no table stay silent. patches with a project sample keep their original source.
-
-open the modulator bank to map supported wavetable controls. custom wavetable pcm import remains unavailable.
 
 ## multisample `[early / underdeveloped]`
 
@@ -1292,7 +1297,7 @@ hex is active alpha software on macos apple silicon. the table summarizes curren
 | subsystem | current status | concrete gaps and limitations |
 | --- | --- | --- |
 | **modulation and modulators** | `[early / underdeveloped]` | 16 built-in sources, cross-device mapping and selected mixer destinations are available. audio-input and note-triggered sources remain local. per-note pressure and per-band parametric eq modulation remain limited. see [what works today](#what-works-today). |
-| **wavetable and multisample ui** | `[early / underdeveloped]` | both instruments have parameter rows and modulator banks. custom wavetable pcm import and multisample key and velocity zone editing remain unavailable. |
+| **wavetable and multisample ui** | `[early / underdeveloped]` | wavetable has a native editor and wav import. multisample key and velocity zone editing remains unavailable. |
 | **audio and instrument racks** | `[early / underdeveloped]` | general audio and instrument rack editors remain unavailable. drum rack and midi rack have their own workflows. external instrument and external audio effect are separate hardware devices. |
 | **midi effects browser and ui** | implemented | all nine native midi effects have browser entries, dedicated controls and modulator banks. tracks support multiple midi processing stages. see the [midi effect reference](#hex-midi-effect-reference). |
 | **clap and au plug-in hosting** | `[early / underdeveloped]` | clap supports offline bundle scanning only. audio units hosting is unavailable. vst3 hosting is macos arm64 only. |

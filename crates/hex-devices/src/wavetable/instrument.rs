@@ -29,9 +29,11 @@
 //!     Earlier patches retain linear attack/release, unity sustain and no motion.
 //!   - **v7 (348 bytes):** HWF7/HWT7 append two LFOs and eight routes.
 //!     All modulation routes start disconnected for earlier patches.
-//!   - **v8 (372 bytes, current):** HWF8/HWT8 add mono, glide and stereo stacks.
+//!   - **v8 (372 bytes):** HWF8/HWT8 add mono, glide and stereo stacks.
 //!     Earlier patches retain polyphonic single-oscillator-pair playback.
-//!   - Version 0 and versions > 8 are explicitly rejected (`UnsupportedStateVersion`).
+//!   - **v9 (380 bytes, current):** HWF9/HWT9 preserve earlier source semantics.
+//!     HWS9 scans a borrowed sample, with factory/smooth/raw routing per oscillator.
+//!   - Version 0 and versions > 9 are explicitly rejected (`UnsupportedStateVersion`).
 
 mod bank;
 mod unison;
@@ -50,8 +52,8 @@ pub use definition::{
 };
 pub use runtime::{WavetableInstrumentRuntime, lfo_wave};
 pub use state::{
-    A_AMOUNT, A_BANK, A_COARSE, A_FINE, A_LEVEL, A_PAN, A_WARP, ATTACK, B_AMOUNT, B_BANK, B_COARSE,
-    B_FINE, B_LEVEL, B_PAN, B_POSITION, B_WARP, DEFAULT_WAVETABLE_FRAME_SIZE,
+    A_AMOUNT, A_BANK, A_COARSE, A_FINE, A_LEVEL, A_PAN, A_SOURCE, A_WARP, ATTACK, B_AMOUNT, B_BANK,
+    B_COARSE, B_FINE, B_LEVEL, B_PAN, B_POSITION, B_SOURCE, B_WARP, DEFAULT_WAVETABLE_FRAME_SIZE,
     DEFAULT_WAVETABLE_VOICES, DETUNE, ENVELOPES, F1_CUTOFF, F1_DRIVE, F1_MODE, F1_RES, F1_SLOPE,
     F2_CUTOFF, F2_DRIVE, F2_MODE, F2_RES, F2_SLOPE, FILTER_DEPTH, GAIN, GLIDE, INTERPOLATION, LFOS,
     LINK, MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES, OscillatorMix, RELEASE, ROUTES, ROUTING,

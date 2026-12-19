@@ -198,6 +198,15 @@ impl PreparedWavetableSource {
         frame_size: usize,
         limits: WavetableLimits,
     ) -> Result<Self, WavetableError> {
+        Self::prepare_layout(view, frame_size, limits, false)
+    }
+
+    fn prepare_layout(
+        view: DeviceResourceView<'_>,
+        frame_size: usize,
+        limits: WavetableLimits,
+        sample: bool,
+    ) -> Result<Self, WavetableError> {
         limits.validate()?;
         if view.identity.derivation_version == 0 {
             return Err(WavetableError::InvalidIdentity);
@@ -212,10 +221,16 @@ impl PreparedWavetableSource {
             return Err(WavetableError::InvalidFrameSize);
         }
         let total_frames = view.pcm.frames();
-        if total_frames == 0 || !total_frames.is_multiple_of(frame_size) {
+        if total_frames < frame_size || (!sample && !total_frames.is_multiple_of(frame_size)) {
             return Err(WavetableError::UnalignedFrameCount);
         }
-        let table_count = total_frames / frame_size;
+        let table_count = if sample {
+            total_frames
+                .div_ceil(frame_size)
+                .min(limits.max_table_count)
+        } else {
+            total_frames / frame_size
+        };
         if !(MIN_TABLE_COUNT..=limits.max_table_count).contains(&table_count) {
             return Err(WavetableError::TableCountOutOfBounds);
         }
@@ -515,8 +530,8 @@ pub use basic::{BANK_NAMES, WARP_NAMES, Warp, basic_shapes, factory_cycles};
 
 pub mod instrument;
 pub use instrument::{
-    A_AMOUNT, A_BANK, A_COARSE, A_FINE, A_LEVEL, A_PAN, A_WARP, ATTACK, B_AMOUNT, B_BANK, B_COARSE,
-    B_FINE, B_LEVEL, B_PAN, B_POSITION, B_WARP, DEFAULT_WAVETABLE_FRAME_SIZE,
+    A_AMOUNT, A_BANK, A_COARSE, A_FINE, A_LEVEL, A_PAN, A_SOURCE, A_WARP, ATTACK, B_AMOUNT, B_BANK,
+    B_COARSE, B_FINE, B_LEVEL, B_PAN, B_POSITION, B_SOURCE, B_WARP, DEFAULT_WAVETABLE_FRAME_SIZE,
     DEFAULT_WAVETABLE_VOICES, DETUNE, ENVELOPES, Envelope, F1_CUTOFF, F1_DRIVE, F1_MODE, F1_RES,
     F1_SLOPE, F2_CUTOFF, F2_DRIVE, F2_MODE, F2_RES, F2_SLOPE, FILTER_DEPTH, Filter, GAIN, GLIDE,
     INTERPOLATION, LFOS, LINK, MAX_WAVETABLE_VOICES, OscillatorMix,
