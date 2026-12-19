@@ -827,9 +827,11 @@ fn in_place_bounce_and_history_succeed_with_live_midi_input_and_audition() {
         let mut rev = 1u64;
         let mut current = None;
 
-        let operator_state = hex_engine::default_native_device_state_for_class(
+        // FM4 admits live expression on both tracks without rebuilding an
+        // Operator bank on every history step. Sine would drop expression.
+        let instrument_state = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
-            hex_devices::operator_state::OPERATOR_TYPE_ID,
+            hex_devices::fm4::device::FM4_TYPE_ID,
         )
         .unwrap();
 
@@ -840,7 +842,7 @@ fn in_place_bounce_and_history_succeed_with_live_midi_input_and_audition() {
                     name: "bounce-me".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: operator_state.clone(),
+                    state: instrument_state.clone(),
                 }),
                 ctx(rev),
                 &mut sink,
@@ -900,7 +902,7 @@ fn in_place_bounce_and_history_succeed_with_live_midi_input_and_audition() {
                     name: "live-midi".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: operator_state,
+                    state: instrument_state,
                 }),
                 ctx(rev),
                 &mut sink,
