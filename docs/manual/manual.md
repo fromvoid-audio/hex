@@ -1248,6 +1248,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | toggle activation for the focused selection / momentary mute brush | `c` or `/` / hold `5` and drag |
 | delete selected clips, tracks, or devices | `x` or `backspace` |
 | toggle object and time selection / momentary time-selection tool | `y` / hold `2` |
+| paste into the time range covered by the arrangement selection, including gaps | `command+y` |
 | insert a selected browser sample at the playhead | `return` on the sample row |
 | play the arrangement clipboard at the playhead | `command+c` once, then tap `v` |
 | fill a selected time range with repeats | `command+v` with the range selected |

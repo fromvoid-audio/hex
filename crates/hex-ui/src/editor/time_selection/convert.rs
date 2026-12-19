@@ -119,19 +119,26 @@ impl EditorView {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if !self.range_input_available()
-            || self.interaction.time_selection_gesture.is_some()
-            || self.interaction.time_range_move_gesture.is_some()
-            || self.timeline_nav.sections.held()
-            || self.interaction.loop_rail_gesture.is_some()
-            || self.locked_play_start_drag_active()
-            || self.interaction.arrangement_pan.is_some()
-        {
+        if !self.can_convert_arrangement_selection() {
             return false;
         }
         if let Some(range) = self.normalized_time_selection() {
             return self.select_clips_overlapping_time_range(&range, window, cx);
         }
+        self.convert_arrangement_selection_to_time()
+    }
+
+    pub(super) fn can_convert_arrangement_selection(&self) -> bool {
+        self.range_input_available()
+            && self.interaction.time_selection_gesture.is_none()
+            && self.interaction.time_range_move_gesture.is_none()
+            && !self.timeline_nav.sections.held()
+            && self.interaction.loop_rail_gesture.is_none()
+            && !self.locked_play_start_drag_active()
+            && self.interaction.arrangement_pan.is_none()
+    }
+
+    pub(super) fn convert_arrangement_selection_to_time(&mut self) -> bool {
         let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
             return false;
         };

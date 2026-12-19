@@ -725,8 +725,14 @@ fn cmd_v_with_time_selection_fills_target_while_cursor_pastes_once(cx: &mut Test
         assert_eq!(view.selected_clip_ids().len(), 3);
     });
 
-    // Clear time selection by clicking an edit cursor -> Cmd+V pastes a single copy at cursor.
+    // Only Cmd+V should paste at a bare cursor.
     let cursor_frame = destination(&editor, &mut visual, target, 0.80);
+    let revision = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
+    visual.simulate_keystrokes("cmd-y");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().revision, revision);
+    });
     visual.simulate_keystrokes("cmd-v");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
@@ -1544,4 +1550,52 @@ fn shift_v_paste_bounce_renders_copied_clip_onto_selected_track_and_blocks_group
         );
         assert!(view.persistence.bounce_control.is_none());
     });
+}
+
+#[gpui::test]
+fn cmd_y_pastes_over_the_selected_clips_or_existing_range_in_one_edit(cx: &mut TestAppContext) {
+    use super::drag::group_drag_ui_test::{click as click_clip, fixture};
+
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    click_clip(&mut visual, clips[0], false);
+    visual.simulate_keystrokes("cmd-c");
+    pump(&editor, &mut visual);
+    let original = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.tracks()[0]
+            .clips()
+            .to_vec()
+    });
+
+    for existing_range in [false, true] {
+        click_clip(&mut visual, clips[1], false);
+        click_clip(&mut visual, clips[2], true);
+        if existing_range {
+            visual.simulate_keystrokes("y");
+        }
+        visual.simulate_keystrokes("cmd-y");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let result = view.state.as_ref().unwrap().project.tracks()[0].clips();
+            assert_eq!(result.len(), 4, "paste should fill the gap between clips");
+            assert_eq!(result[0], original[0]);
+            let spans: Vec<_> = result[1..]
+                .iter()
+                .map(|clip| (clip.start(), clip.duration()))
+                .collect();
+            assert_eq!(
+                spans,
+                [(96_000, 24_000), (120_000, 24_000), (144_000, 24_000)]
+            );
+        });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.state.as_ref().unwrap().project.tracks()[0].clips(),
+                original
+            );
+        });
+    }
 }

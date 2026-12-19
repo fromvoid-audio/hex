@@ -7,7 +7,7 @@ const EDITOR_PRINTABLE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing && !
 const TOGGLE_LOOP_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing";
 const TRANSPORT_KEY_CONTEXT: &str =
     "hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control";
-const ARRANGEMENT_BOUNCE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection";
+const ARRANGEMENT_EDIT_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection";
 const ARRANGEMENT_GROUP_KEY_CONTEXT: &str =
     "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_device_selection";
 
@@ -184,6 +184,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             ToggleObjectTimeSelection,
             Some(EDITOR_PRINTABLE_KEY_CONTEXT),
         ),
+        KeyBinding::new("cmd-y", PasteOverSelection, Some(ARRANGEMENT_EDIT_KEY_CONTEXT)),
         KeyBinding::new("cmd-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
         // `b` toggles draw mode inside the midi editor (`hex_midi`).
         // Arrangement has no draw mode, so `b` bounces and mutes sources there,
@@ -191,7 +192,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new(
             "b",
             BounceAndMuteSources,
-            Some(ARRANGEMENT_BOUNCE_KEY_CONTEXT),
+            Some(ARRANGEMENT_EDIT_KEY_CONTEXT),
         ),
         KeyBinding::new(
             "cmd-b",
@@ -201,12 +202,12 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new(
             "shift-b",
             BounceMixedRangeAndMute,
-            Some(ARRANGEMENT_BOUNCE_KEY_CONTEXT),
+            Some(ARRANGEMENT_EDIT_KEY_CONTEXT),
         ),
         KeyBinding::new(
             "cmd-shift-b",
             BounceMixedRange,
-            Some(ARRANGEMENT_BOUNCE_KEY_CONTEXT),
+            Some(ARRANGEMENT_EDIT_KEY_CONTEXT),
         ),
         // `l` is handled directly in `capture_key_down`/`capture_key_up`
         // (`arrangement_locators::review_markers`) for project review bookmarks:
@@ -444,7 +445,7 @@ mod tests {
 
         for expr in [
             EDITOR_PRINTABLE_KEY_CONTEXT,
-            ARRANGEMENT_BOUNCE_KEY_CONTEXT,
+            ARRANGEMENT_EDIT_KEY_CONTEXT,
             "hex_editor && !hex_mark_menu && !hex_text_input",
             "hex_editor && !hex_text_editing && !hex_text_input && !hex_arrangement_sections",
             "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi",
