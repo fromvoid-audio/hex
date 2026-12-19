@@ -238,7 +238,18 @@ fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
 
 #[test]
 fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_read() {
-    let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
+    let new_editor = || Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
+    let readable = |project: &Project, track, device, id| {
+        Entry::read(
+            project,
+            0,
+            Owner::Track(track),
+            device,
+            DeviceAutomationTarget::Parameter(id),
+        )
+        .is_some()
+    };
+    let mut editor = new_editor();
     let Created::Track(fx_track) = editor
         .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "fx".into(),
@@ -273,21 +284,13 @@ fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_
             editor.project().device(device).unwrap().state(),
         )
         .unwrap();
-        let automatable: Vec<_> = view
-            .parameters
-            .iter()
-            .filter_map(|p| {
-                Entry::read(
-                    editor.project(),
-                    0,
-                    Owner::Track(fx_track),
-                    device,
-                    DeviceAutomationTarget::Parameter(p.descriptor.id),
-                )
-            })
-            .collect();
         assert!(
-            !automatable.is_empty(),
+            view.parameters.iter().any(|p| readable(
+                editor.project(),
+                fx_track,
+                device,
+                p.descriptor.id
+            )),
             "expected automatable parameters for effect {effect_id}"
         );
         if effect_id == "hex.filter" {
@@ -295,16 +298,7 @@ fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_
                 .parameters
                 .iter()
                 .filter(|p| matches!(p.descriptor.kind, ParameterKind::Choice { .. }))
-                .filter(|p| {
-                    Entry::read(
-                        editor.project(),
-                        0,
-                        Owner::Track(fx_track),
-                        device,
-                        DeviceAutomationTarget::Parameter(p.descriptor.id),
-                    )
-                    .is_some()
-                })
+                .filter(|p| readable(editor.project(), fx_track, device, p.descriptor.id))
                 .count();
             assert!(
                 discrete_choices >= 4,
@@ -344,6 +338,7 @@ fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_
         "hex.instrument.multisample",
         "hex.rack.drum",
     ] {
+        let mut editor = new_editor();
         let Created::Track(track) = editor
             .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: instrument_id.into(),
@@ -386,23 +381,13 @@ fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_
         let view =
             hex_engine::native_device_view_for_class(NativeDeviceClass::Instrument, device.state())
                 .unwrap();
-        let count = view
+        let discoverable = view
             .parameters
             .iter()
-            .filter(|p| {
-                Entry::read(
-                    editor.project(),
-                    0,
-                    Owner::Track(track),
-                    device.id(),
-                    DeviceAutomationTarget::Parameter(p.descriptor.id),
-                )
-                .is_some()
-            })
-            .count();
+            .any(|p| readable(editor.project(), track, device.id(), p.descriptor.id));
         assert!(
-            count >= 1,
-            "expected at least 1 automatable parameter for instrument {instrument_id}, got {count}"
+            discoverable,
+            "expected at least 1 automatable parameter for instrument {instrument_id}"
         );
     }
 
@@ -418,6 +403,7 @@ fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_
         "hex.midi.arpeggiator",
         "hex.rack.midi",
     ] {
+        let mut editor = new_editor();
         let Created::Track(track) = editor
             .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: midi_id.into(),
@@ -444,23 +430,13 @@ fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_
             editor.project().device(device).unwrap().state(),
         )
         .unwrap();
-        let count = view
+        let discoverable = view
             .parameters
             .iter()
-            .filter(|p| {
-                Entry::read(
-                    editor.project(),
-                    0,
-                    Owner::Track(track),
-                    device,
-                    DeviceAutomationTarget::Parameter(p.descriptor.id),
-                )
-                .is_some()
-            })
-            .count();
+            .any(|p| readable(editor.project(), track, device, p.descriptor.id));
         assert!(
-            count >= 1,
-            "expected at least 1 automatable parameter for MIDI processor {midi_id}, got {count}"
+            discoverable,
+            "expected at least 1 automatable parameter for MIDI processor {midi_id}"
         );
     }
 }
