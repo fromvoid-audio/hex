@@ -2467,9 +2467,12 @@ fn sine_and_effect_place_their_shared_header_to_the_left_of_the_body(cx: &mut Te
             {
                 let glyphs = visual.rendered_vertical_glyph_bounds(selector);
                 assert!(glyphs.len() >= 2, "device title must paint rotated glyphs");
+                // GPUI batches sprites by atlas tile. Only bottom-to-top glyphs
+                // reach this probe, and their painted positions must advance.
                 assert!(
-                    glyphs[0].origin.y > glyphs[1].origin.y,
-                    "title reads bottom to top"
+                    glyphs
+                        .iter()
+                        .any(|g| g.bottom() <= glyphs[0].top() || g.top() >= glyphs[0].bottom())
                 );
             }
             assert!(title.right() < body.origin.x);

@@ -379,11 +379,12 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(900.0), px(700.0)));
     visual.run_until_parked();
-    let button = visual.debug_bounds("device-source-picker").unwrap();
     editor.update(&mut visual, |view, cx| {
         view.tracks.selection.replace(&[receiver, target]);
         cx.notify();
     });
+    visual.run_until_parked();
+    let button = visual.debug_bounds("device-source-picker").unwrap();
     visual.simulate_click(button.center(), Modifiers::default());
     editor.read_with(&visual, |view, _| {
         assert!(view.interaction.context_menu.is_none());
@@ -394,8 +395,12 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
         cx.notify();
     });
     visual.run_until_parked();
+    let button = visual.debug_bounds("device-source-picker").unwrap();
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.context_menu.is_some())
+    });
     editor.update(&mut visual, |view, _| {
         view.begin_device_gesture(
             GestureTarget::TrackGain { track: target },
@@ -405,6 +410,10 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
     });
     visual.simulate_keystrokes("enter");
     editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.error.as_deref(),
+            Some("source assignment canceled · finish the current edit")
+        );
         assert!(view.device_panel.gesture.snapshot().is_some());
         assert_eq!(view.state.as_ref().unwrap().project, original);
     });
@@ -415,6 +424,7 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
         view.device_panel.gesture.snapshot().is_none() && !view.edit_pending()
     });
     visual.run_until_parked();
+    let button = visual.debug_bounds("device-source-picker").unwrap();
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
     let (stale, stale_jump) = editor.read_with(&visual, |view, _| {
@@ -448,6 +458,10 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
             assert!(view.interaction.context_menu.is_none());
             let revision = view.state.as_ref().unwrap().revision;
             stale.perform(view, window, cx);
+            assert_eq!(
+                view.error.as_deref(),
+                Some("source assignment canceled · selection changed")
+            );
             stale_jump.perform(view, window, cx);
             assert_eq!(view.selected_track(), Some(target));
             assert_eq!(view.state.as_ref().unwrap().revision, revision);
