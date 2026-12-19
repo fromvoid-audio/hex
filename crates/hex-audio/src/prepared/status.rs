@@ -19,6 +19,8 @@ pub struct Status {
     pub(super) project_spectrum: crate::spectrum_worker::ProjectSelectionMailbox,
     pub(super) applied_source: applied_source::AppliedSourceStatus,
     pub(super) recording_source: applied_source::AppliedSourceStatus,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) returned_ordinary_source: applied_source::AppliedSourceStatus,
     pub(super) render_fault_record: crate::render_fault::RenderFaultRecord,
     pub(super) transport_observation: transport_observation::TransportObservationSlot,
     pub(super) route_slots: Box<[AtomicRouteSlot]>,
@@ -351,6 +353,8 @@ impl Status {
             verified_streaming_mode: AtomicBool::new(false),
             applied_source: applied_source::AppliedSourceStatus::default(),
             recording_source: applied_source::AppliedSourceStatus::default(),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            returned_ordinary_source: applied_source::AppliedSourceStatus::default(),
             ordinary_native_revision: AtomicU64::new(0),
             midi_recording_fault: AtomicBool::new(false),
             route_transition_overflowed: AtomicBool::new(false),

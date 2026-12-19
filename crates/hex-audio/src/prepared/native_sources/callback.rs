@@ -235,6 +235,10 @@ impl Callback {
             self.plugins.native_sources_mut().request_epoch_return();
             self.return_requested_native_sources();
             self.return_graph(active);
+            self.transport
+                .status()
+                .returned_ordinary_source
+                .publish(Some(source));
             self.transport.status().applied_source.publish(None);
             self.publish_active_routes(true);
             self.publish_transport();

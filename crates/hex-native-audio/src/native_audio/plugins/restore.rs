@@ -210,7 +210,7 @@ impl Plugins {
         }
         let source = control
             .status
-            .recording_source()
+            .ordinary_native_restore_source()
             .ok_or("ordinary vst3 restore source unavailable")?;
         // A live edit can commit on the session worker while its callback
         // handoff is refused (leaving the applied graph on an earlier revision
