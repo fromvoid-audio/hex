@@ -21,12 +21,11 @@ use std::{
 };
 
 #[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-#[cfg(test)]
-static VST3_FULL_HASH_COUNT: AtomicUsize = AtomicUsize::new(0);
-#[cfg(test)]
-static CLAP_FULL_HASH_COUNT: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    // Verification is synchronous. Count work by the calling test thread
+    // while leaving the production cache shared across callers.
+    static VST3_FULL_HASH_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum CachedSource {
@@ -261,7 +260,7 @@ fn verify_vst3_unchanged_with(
     }
 
     #[cfg(test)]
-    VST3_FULL_HASH_COUNT.fetch_add(1, Ordering::Relaxed);
+    VST3_FULL_HASH_COUNT.set(VST3_FULL_HASH_COUNT.get() + 1);
 
     // Capture symlink-safe stat metadata BEFORE hashing and require identical
     // metadata AFTER hashing so concurrent modification never poisons the cache.
@@ -341,9 +340,6 @@ fn verify_clap_unchanged_with(
         }
     }
 
-    #[cfg(test)]
-    CLAP_FULL_HASH_COUNT.fetch_add(1, Ordering::Relaxed);
-
     let pre_snapshot = capture_clap_snapshot(identity);
     match hash_check() {
         Ok(()) => {
@@ -373,7 +369,7 @@ pub(crate) fn verify_clap_unchanged(identity: &ClapBundleIdentity) -> Result<(),
 
 #[cfg(test)]
 pub(crate) fn vst3_full_hash_count() -> usize {
-    VST3_FULL_HASH_COUNT.load(Ordering::Relaxed)
+    VST3_FULL_HASH_COUNT.get()
 }
 
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
@@ -509,6 +505,19 @@ mod tests {
             hashes_before,
             "recorded initial-scan fingerprint must serve the stat fast path"
         );
+
+        // A cold verification on a different caller warms the shared cache
+        // without counting as work by this caller.
+        remove_cache(&bundle.supplied_path);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let before = vst3_full_hash_count();
+                verify_vst3_unchanged(&bundle, &executable).unwrap();
+                assert_eq!(vst3_full_hash_count(), before + 1);
+            });
+        });
+        verify_vst3_unchanged(&bundle, &executable).unwrap();
+        assert_eq!(vst3_full_hash_count(), hashes_before);
 
         // 3. Executable modification between pre-scan and post-scan stat refuses to record
         //    and evicts the stale cache entry so verification detects the change.
