@@ -307,7 +307,7 @@ pub(super) fn render_body(
         .h_full()
         .justify_between()
         .gap(px(4.))
-        .child(row().child(heading("amplitude")).child(switch))
+        .child(row().child(heading("amplitude")).child(heading("ar")))
         .child(device_composition::plot(
             theme,
             canvas(
@@ -344,7 +344,7 @@ pub(super) fn render_body(
     device_composition::body(theme)
         .gap(px(5.))
         .py(px(3.))
-        .child(oscillator(header_a, graph_a, controls_a))
+        .child(oscillator(header_a.child(switch), graph_a, controls_a))
         .child(oscillator(header_b, graph_b, controls_b))
         .child(
             device_composition::dense_rail(theme, amp)
