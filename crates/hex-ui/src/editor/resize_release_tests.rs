@@ -650,7 +650,7 @@ fn released_resize_survives_earlier_completion_until_project_replacement(cx: &mu
             .context_menu
             .as_ref()
             .expect("preview extension hits the clip");
-        assert_eq!(menu.items[0].label, "use accent flavor");
+        assert_eq!(menu.items[0].label, "clip color…");
         assert!(v.interaction.pending_trim.is_some());
     });
     visual.simulate_keystrokes("escape");

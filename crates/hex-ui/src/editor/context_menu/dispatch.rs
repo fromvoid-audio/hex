@@ -8,7 +8,16 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dismiss_context_menu(window, cx);
+        // Opening the picker reuses the menu's anchor and focus for its draft.
+        if !matches!(
+            action,
+            EditorContextAction::ClipColor {
+                choice: ClipColorChoice::Open,
+                ..
+            }
+        ) {
+            self.dismiss_context_menu(window, cx);
+        }
         match action {
             EditorContextAction::RestartAudioEngine => {
                 self.recover_audio();
@@ -311,11 +320,11 @@ impl EditorView {
                     cx.notify();
                 }
             }
-            EditorContextAction::ClipFlavor {
+            EditorContextAction::ClipColor {
                 generation,
                 track,
                 clip,
-                flavor,
+                choice,
             } => {
                 if generation == self.project_generation
                     && self
@@ -323,6 +332,24 @@ impl EditorView {
                         .as_ref()
                         .is_some_and(|s| clip_belongs_to_track(&s.project, track, clip))
                 {
+                    let flavor = match choice {
+                        ClipColorChoice::Open => {
+                            return self.open_clip_color_picker(track, clip, cx);
+                        }
+                        ClipColorChoice::Track => ClipFlavor::Muted,
+                        ClipColorChoice::Apply(picker) => {
+                            let rgb = picker.read(cx).color();
+                            ClipFlavor::Rgb([rgb.red, rgb.green, rgb.blue])
+                        }
+                    };
+                    if self
+                        .state
+                        .as_ref()
+                        .and_then(|s| s.project.clip_flavor(clip))
+                        == Some(flavor)
+                    {
+                        return;
+                    }
                     self.enqueue(Request::Edit(Command::from(
                         hex_project::ClipCommand::SetClipFlavor { clip, flavor },
                     )));
@@ -805,7 +832,7 @@ impl EditorView {
                             .as_ref()
                             .is_none_or(|s| s.project.track(*track).is_none())
                 }
-                EditorContextAction::ClipFlavor {
+                EditorContextAction::ClipColor {
                     generation,
                     track,
                     clip,
@@ -838,16 +865,19 @@ impl EditorView {
             return None;
         }
         self.interaction.context_menu.as_ref().map(|menu| {
-            if !menu.items.iter().any(|item| {
-                matches!(
-                    item.action,
-                    EditorContextAction::NoteChase(_)
-                        | EditorContextAction::Automation(_)
-                        | EditorContextAction::SourcePicker(_)
-                        | EditorContextAction::SourceManager(_)
-                        | EditorContextAction::MoveTracksToGroup(_)
-                )
-            }) {
+            let header = clip_color::header(menu, cx);
+            if header.is_none()
+                && !menu.items.iter().any(|item| {
+                    matches!(
+                        item.action,
+                        EditorContextAction::NoteChase(_)
+                            | EditorContextAction::Automation(_)
+                            | EditorContextAction::SourcePicker(_)
+                            | EditorContextAction::SourceManager(_)
+                            | EditorContextAction::MoveTracksToGroup(_)
+                    )
+                })
+            {
                 return crate::context_menu::popup(
                     menu,
                     window,
@@ -864,7 +894,7 @@ impl EditorView {
                 Self::select_context_item,
                 Self::dismiss_context_menu,
                 Self::navigate_context_menu,
-                (context_item_label, context_item_enabled),
+                (context_item_label, context_item_enabled, header),
             )
         })
     }

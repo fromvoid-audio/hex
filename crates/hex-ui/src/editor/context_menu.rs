@@ -1,5 +1,7 @@
 #[path = "adaptive_grid_menu.rs"]
 mod adaptive_grid_menu;
+mod clip_color;
+use clip_color::ClipColorChoice;
 mod dispatch;
 mod move_to_group;
 mod open;
@@ -196,11 +198,11 @@ pub(super) enum EditorContextAction {
         track: TrackId,
         color: ElementColor,
     },
-    ClipFlavor {
+    ClipColor {
         generation: u64,
         track: TrackId,
         clip: ClipId,
-        flavor: ClipFlavor,
+        choice: ClipColorChoice,
     },
     ProjectTargetGain {
         generation: u64,

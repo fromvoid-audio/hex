@@ -509,7 +509,11 @@ fn inactive_clip_surfaces_recede_into_background_and_labels_remain_legible() {
             );
             let (active_note_rgb, active_note_opacity) = clip_note_preview_ink(theme, fill, true);
             let (muted_note_rgb, muted_note_opacity) = clip_note_preview_ink(theme, fill, false);
-            assert_eq!(active_note_rgb, theme.color(PaletteRole::ClipText));
+            let preferred = theme.color(PaletteRole::ClipText);
+            if contrast_ratio(preferred, fill) >= 3.0 {
+                assert_eq!(active_note_rgb, preferred);
+            }
+            assert!(contrast_ratio(active_note_rgb, fill) >= 3.0);
             assert_eq!(active_note_opacity, 1.0);
             assert_eq!(muted_note_rgb >> 16, muted_note_rgb & 0xff);
             assert_eq!((muted_note_rgb >> 8) & 0xff, muted_note_rgb & 0xff);
@@ -918,5 +922,34 @@ fn overview_waveform_colors_stay_legible_over_dark_light_and_envelope_surfaces()
             "centerline must stay quieter than inactive waveform ink"
         );
         assert_eq!(colors.overrange, theme.color(PaletteRole::Error));
+    }
+}
+
+#[test]
+fn explicit_clip_colors_override_track_hues_and_keep_detail_visible() {
+    use hex_project::{ClipFlavor, ElementColor};
+    let theme = ActiveTheme::default();
+    for fill in [
+        0x000000,
+        0xffffff,
+        0x0788ff,
+        theme.color(PaletteRole::ClipText),
+    ] {
+        let [_, r, g, b] = fill.to_be_bytes();
+        let flavor = ClipFlavor::Rgb([r, g, b]);
+        for identity in [ElementColor::Red, ElementColor::Cyan] {
+            assert_eq!(clip_fill(theme, identity, flavor, false), fill);
+            for selected in [false, true] {
+                let body = arrangement_clip_body_fill(fill, selected);
+                let ink = clip_waveform_ink(
+                    theme,
+                    identity,
+                    ClipWaveformBackground::Arrangement { flavor, selected },
+                    true,
+                );
+                assert!(contrast_ratio(ink, body) >= 3.0);
+                assert!(contrast_ratio(clip_note_preview_ink(theme, body, true).0, body) >= 3.0);
+            }
+        }
     }
 }

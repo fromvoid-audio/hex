@@ -497,7 +497,11 @@ fn console_audio_midi_flavors_follow_shared_fill_and_history_without_geometry_ch
                 ))));
             });
             pump(&f.editor, &mut visual);
-            for flavor in [ClipFlavor::Muted, ClipFlavor::Accent] {
+            for flavor in [
+                ClipFlavor::Muted,
+                ClipFlavor::Accent,
+                ClipFlavor::Rgb([7, 136, 255]),
+            ] {
                 f.editor.update(&mut visual, |v, _| {
                     assert!(v.enqueue(Request::Edit(Command::from(
                         hex_project::ClipCommand::SetClipFlavor { clip, flavor }
@@ -776,4 +780,62 @@ fn disabled_audio_and_midi_clips_paint_neutral_bodies_and_titles_and_restore_col
             visual.run_until_parked();
         }
     }
+}
+
+#[gpui::test]
+fn clip_color_override_survives_track_recolor_until_reset(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    let mut visual = VisualTestContext::from_window(f.window, cx);
+    visual.run_until_parked();
+    let header = selector("clip-name", f.audio);
+    let open = |visual: &mut VisualTestContext| {
+        let p = visual.debug_bounds(header).unwrap().center();
+        visual.simulate_mouse_down(p, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(p, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("clip-color-field").is_some());
+    };
+    let original = visual.rendered_background(header).unwrap();
+    open(&mut visual);
+    let field = visual.debug_bounds("clip-color-field").unwrap().center();
+    visual.simulate_click(field, Modifiers::default());
+    visual.simulate_keystrokes("escape");
+    pump(&f.editor, &mut visual);
+    assert_eq!(visual.rendered_background(header), Some(original));
+    for command in [
+        Command::from(hex_project::ClipCommand::SetClipFlavor {
+            clip: f.audio,
+            flavor: ClipFlavor::Rgb([7, 136, 255]),
+        }),
+        Command::from(hex_project::TrackCommand::SetTrackColor {
+            track: f.track,
+            color: ElementColor::Rose,
+        }),
+    ] {
+        f.editor.update(&mut visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(command)))
+        });
+        pump(&f.editor, &mut visual);
+        assert_eq!(
+            visual.rendered_background(header),
+            Some(gpui::rgb(0x0788ff).into())
+        );
+    }
+    open(&mut visual);
+    visual.simulate_keystrokes("down enter");
+    pump(&f.editor, &mut visual);
+    let inherited = theme::clip_fill(&visual, ElementColor::Rose, ClipFlavor::Muted, false);
+    assert_eq!(
+        visual.rendered_background(header),
+        Some(gpui::rgb(inherited).into())
+    );
+    f.editor
+        .update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump(&f.editor, &mut visual);
+    assert_eq!(
+        visual.rendered_background(header),
+        Some(gpui::rgb(0x0788ff).into())
+    );
 }

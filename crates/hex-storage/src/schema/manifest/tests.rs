@@ -4232,3 +4232,43 @@ fn verify_pattern_mode_migration(
     }
     assert_eq!(std::fs::read(path).unwrap(), original);
 }
+
+#[test]
+fn schema167_clip_colors_round_trip_and_require_the_new_reader() {
+    use hex_project::{ClipCommand, ClipFlavor};
+    let mut editor = Editor::new(build_rich_multi_feature_project(), 8).unwrap();
+    let clip = editor.project().tracks()[0].clips()[0].id();
+    let set = |flavor| Command::from(ClipCommand::SetClipFlavor { clip, flavor });
+    editor.execute(set(ClipFlavor::Accent)).unwrap();
+    editor
+        .execute(hex_project::SectionCommand::SetReviewMarkers(vec![0]).into())
+        .unwrap();
+    let old = crate::encode(editor.project()).unwrap();
+    let prior: Value = serde_json::from_slice(&old).unwrap();
+    assert_eq!(prior["version"], 166);
+    let mut editor = Editor::new(crate::decode(&old).unwrap(), 8).unwrap();
+    assert_eq!(editor.project().clip_flavor(clip), Some(ClipFlavor::Accent));
+    editor.execute(set(ClipFlavor::Rgb([7, 136, 255]))).unwrap();
+    let bytes = crate::encode(editor.project()).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 167);
+    assert_eq!(
+        crate::decode(&bytes).unwrap().snapshot(),
+        editor.project().snapshot()
+    );
+    let mut invalid = doc.clone();
+    let color = &mut invalid["project"]["tracks"][0]["audio_clips"][0]["flavor"]["rgb"];
+    assert_eq!(*color, serde_json::json!([7, 136, 255]));
+    *color = serde_json::json!([256, 0, 0]);
+    assert!(crate::decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    let mut undeclared = doc.clone();
+    undeclared["capabilities"] = prior["capabilities"].clone();
+    assert!(crate::decode(&serde_json::to_vec(&undeclared).unwrap()).is_err());
+    doc["version"] = 166.into();
+    doc["capabilities"] = prior["capabilities"].clone();
+    assert!(crate::decode(&serde_json::to_vec(&doc).unwrap()).is_err());
+    assert!(editor.undo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), old);
+    assert!(editor.redo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), bytes);
+}
