@@ -2416,7 +2416,10 @@ fn main_locator_play_handles_start_and_queue_inside_scenes(cx: &mut TestAppConte
     for id in [first, second] {
         let handle = bounds(&mut visual, "locator-main-play", id);
         let line = bounds(&mut visual, "locator-main-line", id);
-        assert!((handle.center().x - line.center().x).abs() <= px(1.0));
+        assert_eq!(handle.bottom(), line.bottom());
+        assert_eq!(handle.size, gpui::size(px(15.0), px(15.0)));
+        assert!(handle.left() <= line.left() && handle.right() > line.right());
+        assert!(handle.center().x > line.right());
     }
     fixture.editor.update(&mut visual, |view, cx| {
         view.viewport = Some(Viewport {
@@ -2432,7 +2435,7 @@ fn main_locator_play_handles_start_and_queue_inside_scenes(cx: &mut TestAppConte
     let scene = visual.debug_bounds("arrangement-section-0").unwrap();
     assert!(scene.contains(&first) && scene.contains(&second));
     assert!(first.x < second.x);
-    assert!((first.x - line.center().x).abs() <= px(1.0));
+    assert!(first.x > line.right() && first.x < line.left() + px(8.0));
     assert_eq!(first.y, second.y);
     visual.simulate_click(first, Modifiers::default());
     fixture.backend.render(&mut [[0.0; 2]; 16]).unwrap();
