@@ -48,13 +48,15 @@ impl Wav {
                 pcm.push([1000.0 / 32768.0, 12_000.0 / 32768.0]);
             }
         } else {
+            let mut writer = std::io::BufWriter::new(&mut file);
             for index in 0..frames {
                 let left = ((index % 97) as i16 - 48) * 250;
                 let right = ((index % 71) as i16 - 35) * 700;
-                file.write_all(&left.to_le_bytes()).unwrap();
-                file.write_all(&right.to_le_bytes()).unwrap();
+                writer.write_all(&left.to_le_bytes()).unwrap();
+                writer.write_all(&right.to_le_bytes()).unwrap();
                 pcm.push([f32::from(left) / 32768.0, f32::from(right) / 32768.0]);
             }
+            writer.flush().unwrap();
         }
         drop(file);
         (Self(path), pcm)
