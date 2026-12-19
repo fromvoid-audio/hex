@@ -109,6 +109,7 @@ impl EditorView {
             return;
         }
         let Some(clip) = self.clip_name_target() else {
+            self.begin_lane_name(window, cx);
             return;
         };
         let Some(state) = self.state.as_ref() else {
