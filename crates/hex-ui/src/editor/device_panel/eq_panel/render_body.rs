@@ -121,7 +121,7 @@ pub(in crate::editor::device_panel) fn render_body(
                 selected: state.nodes.first().map(|n| n.id),
                 group: Vec::new(),
                 collapse: None,
-                command_delete: None,
+                delete_on_release: None,
                 group_drag: None,
                 armed: false,
                 show_input: true,

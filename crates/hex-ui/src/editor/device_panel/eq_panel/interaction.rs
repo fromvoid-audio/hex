@@ -168,7 +168,7 @@ pub(super) fn marquee_event(
     };
     selection::apply_marquee(&mut panel.selected, &mut panel.group, &event.selected);
     panel.collapse = None;
-    panel.command_delete = None;
+    panel.delete_on_release = None;
     cx.notify();
 }
 // Input cancellation is separate from admitted preview custody. The last
@@ -466,11 +466,13 @@ pub(super) fn handle_event(
     };
     match event.phase {
         ResponseGraphPhase::Press => {
-            let command_delete = event.modifiers == gpui::Modifiers::command();
+            let delete_on_release = event.modifiers == gpui::Modifiers::command()
+                || (event.modifiers == gpui::Modifiers::default()
+                    && panel.entity.read(cx).is_node_double_pressed(event.node_id));
             if let Some(p) = view.device_panel.eq_panels.get_mut(&device) {
-                p.command_delete = command_delete.then_some(id);
+                p.delete_on_release = delete_on_release.then_some(id);
             }
-            if !command_delete
+            if !delete_on_release
                 && view
                     .device_panel
                     .eq_panels
@@ -488,7 +490,7 @@ pub(super) fn handle_event(
                 if p.collapse.take() == Some(id) {
                     p.group.clear();
                 }
-                (p.command_delete.take() == Some(id)).then_some(id)
+                (p.delete_on_release.take() == Some(id)).then_some(id)
             });
             if let Some(delete_id) = delete_id
                 && !view.selection_delete_blocked()
@@ -502,7 +504,7 @@ pub(super) fn handle_event(
         }
         ResponseGraphPhase::ReleaseOutside => {
             if let Some(p) = view.device_panel.eq_panels.get_mut(&device) {
-                p.command_delete = None;
+                p.delete_on_release = None;
             }
             if let Some(audio) = view.audio.as_mut() {
                 let _ = audio.control.audition_cancel();
@@ -528,7 +530,7 @@ pub(super) fn handle_event(
                 .get_mut(&device)
                 .is_some_and(|p| {
                     p.collapse = None;
-                    let deferred = p.command_delete.take().is_some();
+                    let deferred = p.delete_on_release.take().is_some();
                     deferred && p.armed
                 });
             if start_audition {
@@ -543,7 +545,7 @@ pub(super) fn handle_event(
         ResponseGraphPhase::Change | ResponseGraphPhase::Commit | ResponseGraphPhase::Cancel => {
             if event.phase == ResponseGraphPhase::Cancel {
                 if let Some(p) = view.device_panel.eq_panels.get_mut(&device) {
-                    p.command_delete = None;
+                    p.delete_on_release = None;
                 }
                 if let Some(audio) = view.audio.as_mut() {
                     let _ = audio.control.audition_cancel();

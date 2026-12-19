@@ -538,6 +538,12 @@ impl ResponseGraph {
             .map(|node| node.position)
     }
 
+    /// True during the second press on this node, before it becomes a drag.
+    pub fn is_node_double_pressed(&self, id: u32) -> bool {
+        self.press
+            .is_some_and(|press| press.node_id == id && id != 0 && press.double_click)
+    }
+
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }

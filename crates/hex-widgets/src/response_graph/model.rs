@@ -374,6 +374,7 @@ pub(super) struct MarqueePress {
 
 #[derive(Clone, Copy)]
 pub(super) struct Press {
+    pub(super) double_click: bool,
     pub(super) node_id: u32,
     pub(super) pointer_origin: [f32; 2],
     pub(super) node_origin: [f32; 2],
