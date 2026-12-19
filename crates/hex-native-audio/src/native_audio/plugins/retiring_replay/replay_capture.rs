@@ -170,6 +170,10 @@ impl Plugins {
             return Err("vst3 replacement does not already contain the retiring edit".into());
         }
         let mut available_recovery = if let Some((_, cohorts)) = apply {
+            // A stopped successor cannot drain a pending editor gesture during
+            // capture. Report its admitted edit before reading recovery state.
+            // The guarded write below still rejects edits racing this query.
+            confirm_unedited_successor(control, binding, cancellation)?;
             let mut targets: Vec<(u32, f64)> = Vec::new();
             for &point in cohorts.iter().flatten() {
                 if !targets.iter().any(|target| target.0 == point.0) {
@@ -394,6 +398,10 @@ fn confirm_unedited_successor(
             | Err(NativeControlError::PreparationBusy) => edits::poll_control(control),
             Ok(NativeWorkerControllerProgress::EditorFrontier(0)) => {
                 return edits::check_cancel(cancellation);
+            }
+            Ok(NativeWorkerControllerProgress::EditorFrontier(_)) => {
+                edits::check_cancel(cancellation)?;
+                return Err("vst3 replacement accepted a newer editor edit".into());
             }
             _ => return Err("vst3 replacement editor input changed during capture".into()),
         }
