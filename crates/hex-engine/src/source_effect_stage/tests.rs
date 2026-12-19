@@ -4548,7 +4548,7 @@ fn nested_multi_device_native_source_plays_back_with_parent_bypass_preserving_ch
 }
 
 #[test]
-fn all_seven_zero_latency_effects_prepare_automate_and_live_preview_in_source_chains() {
+fn zero_latency_effects_prepare_automate_and_live_preview_in_source_chains() {
     use crate::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
     use hex_lattice_contract::{DeviceAutomationTarget, NativeDeviceMetadata, ParameterValue};
     use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime};
@@ -4558,6 +4558,7 @@ fn all_seven_zero_latency_effects_prepare_automate_and_live_preview_in_source_ch
         hex_devices::eq_three::EQ_THREE_TYPE_ID,
         hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID,
         hex_devices::transient_shaper::TYPE_ID,
+        hex_devices::drum_bus::TYPE_ID,
         hex_devices::phaser_flanger::PHASER_FLANGER_TYPE_ID,
         hex_devices::redux::REDUX_TYPE_ID,
         hex_devices::erosion::EROSION_TYPE_ID,

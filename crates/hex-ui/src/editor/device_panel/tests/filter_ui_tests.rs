@@ -98,6 +98,7 @@ pub(super) fn exercise_filter(
 #[gpui::test]
 fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppContext) {
     for name in [
+        "hex.drum-bus",
         "hex.transient-shaper",
         "hex.clipper",
         "hex.declick",

@@ -92,6 +92,11 @@ impl gpui::Render for Scope {
         } else {
             "2 s · peak dbfs"
         };
+        let input_label = if self.source == Some(hex_devices::drum_bus::TYPE_ID) {
+            "bass"
+        } else {
+            "in"
+        };
         let maximum = peaks
             .iter()
             .fold([0_f32; 2], |[a, b], [i, o]| [a.max(*i), b.max(*o)]);
@@ -119,7 +124,7 @@ impl gpui::Render for Scope {
                     .flex()
                     .justify_between()
                     .w_full()
-                    .child(readout("in", maximum[0], style.text))
+                    .child(readout(input_label, maximum[0], style.text))
                     .child(theme::text(label))
                     .child(readout("out", maximum[1], style.accent)),
             )

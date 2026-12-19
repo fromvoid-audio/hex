@@ -712,10 +712,11 @@ fn scalar_effects_and_filter_all_parameters_are_supported_and_prepare() {
         panic!("track");
     };
 
-    let cases: [(&dyn NativeDeviceMetadata, usize); 4] = [
+    let cases: [(&dyn NativeDeviceMetadata, usize); 5] = [
         (&hex_devices::declick::DEFINITION, 1),
         (&hex_devices::clipper::DEFINITION, 2),
         (&hex_devices::transient_shaper::DEFINITION, 2),
+        (&hex_devices::drum_bus::DEFINITION, 16),
         (&hex_devices::filter::DEFINITION, 22),
     ];
 

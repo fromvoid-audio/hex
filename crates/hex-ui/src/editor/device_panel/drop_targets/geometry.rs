@@ -90,7 +90,9 @@ pub(in crate::editor::device_panel) fn native_frame_width(
         (NativeDeviceClass::Effect, Some("hex.compressor")) => {
             compressor_panel::panels(view, device).width()
         }
-        (NativeDeviceClass::Effect, _) if peak_panel::supports(type_id) => peak_panel::WIDTH,
+        (NativeDeviceClass::Effect, _) if peak_panel::supports(type_id) => {
+            peak_panel::width(type_id)
+        }
         (NativeDeviceClass::Effect, Some("hex.filter")) => filter_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.gate")) => gate_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.reverb")) => reverb_panel::FRAME_WIDTH,
