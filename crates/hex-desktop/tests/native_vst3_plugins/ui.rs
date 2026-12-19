@@ -325,6 +325,7 @@ fn rendered_pending_eq_case(cx: &mut TestAppContext, finish: PendingEqFinish) {
     // The log-frequency midpoint at 48 kHz and the centre of the gain scale.
     eq.add(Node::new(node, (20.0_f32 * 20_000.0).sqrt(), 0.0, 0).unwrap())
         .unwrap();
+    let mut gate = None;
     let mut fixture = open_browser_metadata(
         cx,
         0,
@@ -336,7 +337,7 @@ fn rendered_pending_eq_case(cx: &mut TestAppContext, finish: PendingEqFinish) {
         0,
         Some(eq.encode().unwrap()),
         false,
-        None,
+        Some(&mut |h| gate = Some(h.probe_next_native_publication())),
     );
     fixture
         .visual
@@ -403,7 +404,13 @@ fn rendered_pending_eq_case(cx: &mut TestAppContext, finish: PendingEqFinish) {
         .visual
         .simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
 
-    // Complete repaints while the callback and worker-event timer are held.
+    // Hold actual EQ publication across completed repaints. The event timer
+    // can otherwise deliver the acknowledgement before the first repaint.
+    let (prepared, release, _busy) = gate.unwrap();
+    until("EQ publication before acknowledgement", || {
+        fixture.step(cx);
+        prepared.try_recv().is_ok()
+    });
     for _ in 0..3 {
         fixture.visual.update(|window, _| window.refresh());
         fixture.visual.run_until_parked();
@@ -416,6 +423,7 @@ fn rendered_pending_eq_case(cx: &mut TestAppContext, finish: PendingEqFinish) {
                 .is_some()
         );
     }
+    release.send(()).unwrap();
     until(
         "EQ reaches canonical state while hosted facts are held",
         || {
@@ -469,7 +477,7 @@ fn save_and_install_with_pending_eq(
     edited: &hex_devices::eq::EqState,
 ) {
     let selected = fixture.files.0.join("pending-eq.hex");
-    let path = fixture.files.0.join("pending-eq/pending-eq.hex");
+    let path = fixture.files.0.join("pending-eq/pending-eq_b1.hex");
     let baseline = fixture.view(cx).state.unwrap();
     fixture.visual.simulate_keystrokes("cmd-s");
     until("Save As picker while hosted Facts remain pending", || {
