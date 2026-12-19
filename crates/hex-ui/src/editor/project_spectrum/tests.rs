@@ -1091,6 +1091,22 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         assert_eq!(view.project_spectrum_ids(), [source.value()]);
         assert!(view.cancel_time_selection_gesture());
         assert_eq!(view.project_spectrum_ids(), [target.value()]);
+
+        // The new track has no samples yet. Keep the fresh main signal,
+        // without ever painting the former track under the new selection.
+        view.sync_project_spectrum_canvas(later, cx);
+        let (waveform, stereo) = view.project_insight_data(later);
+        assert_eq!(waveform.columns.len(), 1);
+        assert_eq!(waveform.columns[0].peak_l, 0.25);
+        assert_eq!(waveform.columns[0].selected_peak_l, 0.0);
+        assert_eq!(waveform.columns[0].selected_rms, 0.0);
+        assert_eq!(stereo.correlation, 0.5);
+        assert_eq!(view.project_spectrum_layers(later, &*cx).len(), 1);
+        assert!(view.project_spectrum_layers(stale, &*cx).is_empty());
+        assert!(view.project_insight_data(stale).0.columns.is_empty());
+
+        view.device_panel.project_spectrum.result = Some(result(view, later));
+        assert_eq!(view.project_spectrum_layers(later, &*cx).len(), 2);
     });
     visual.run_until_parked();
 }
