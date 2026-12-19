@@ -41,12 +41,23 @@ models! {
 pub(super) struct Scale<'a> {
     pub tuning: &'a TuningTable,
     pub key: u8,
+    pub mode: u8,
+    pub root: u8,
 }
 impl Scale<'_> {
     pub fn ratio(self, steps: usize) -> f64 {
         let root = usize::from(self.key);
         let table = self.tuning.frequencies();
-        table.get(root + steps).map_or(0., |hz| hz / table[root])
+        let mut key = root + steps;
+        let notes = super::voices::scale_notes(self.mode);
+        if !notes.is_empty() {
+            while key > root
+                && !notes.contains(&((key as i16 - i16::from(self.root)).rem_euclid(12)))
+            {
+                key -= 1;
+            }
+        }
+        table.get(key).map_or(0., |hz| hz / table[root])
     }
 }
 #[derive(Default, Clone, Copy)]

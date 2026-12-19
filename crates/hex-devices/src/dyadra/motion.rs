@@ -99,7 +99,7 @@ pub struct Motion {
     pub fx: [(u8, f64); 2],
     pub depths: [f64; 4],
 }
-fn noise(k: u64) -> f64 {
+pub(super) fn noise(k: u64) -> f64 {
     let x = (k ^ 0x8723da47).wrapping_mul(0x9e3779b97f4a7c15);
     let z = (x ^ (x >> 31)).wrapping_mul(0xbf58476d1ce4e5b9);
     (z >> 32) as f64 / 2147483648. - 1.
@@ -244,6 +244,7 @@ impl Processor {
 #[derive(Clone, Copy, Default)]
 pub(super) struct State {
     phase: [f64; 2],
+    restarted: [bool; 2],
     processors: [Processor; 2],
 }
 impl State {
@@ -258,7 +259,11 @@ impl State {
     ) -> [f64; 4] {
         let mut t = [0.; 2];
         for (i, lfo) in p.lfos.iter().enumerate() {
-            t[i] = lfo.offset + if lfo.restart { self.phase[i] } else { free[i] };
+            if (age == 0 || self.restarted[i]) && !lfo.restart {
+                self.phase[i] = free[i];
+            }
+            self.restarted[i] = lfo.restart;
+            t[i] = lfo.offset + self.phase[i];
             self.phase[i] += lfo.step(rate, bps);
         }
         let raw = generator(p.lfos[0].shape, t[0], p.macros);
