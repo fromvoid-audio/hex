@@ -303,13 +303,46 @@ impl PreparedRevision {
         track: TrackId,
         maximum: usize,
     ) -> bool {
+        self.bounded_source_pair(candidate, track, maximum)
+            .is_some_and(|(old, new)| old.arrangement_sources_match(new))
+    }
+
+    /// Only active clips can reserve authored voices. Compare their complete
+    /// descriptors for capacity accounting, keeping the scan bounded even if
+    /// every clip is muted. Device moves still require exact source equality.
+    pub(crate) fn bounded_active_arrangement_sources_match(
+        &self,
+        candidate: &Self,
+        track: TrackId,
+        maximum: usize,
+    ) -> bool {
+        self.bounded_source_pair(candidate, track, maximum)
+            .is_some_and(|(old, new)| {
+                old.arrangement_midi_sources
+                    .iter()
+                    .filter(|clip| clip.active)
+                    .eq(new
+                        .arrangement_midi_sources
+                        .iter()
+                        .filter(|clip| clip.active))
+            })
+    }
+
+    fn bounded_source_pair<'a>(
+        &'a self,
+        candidate: &'a Self,
+        track: TrackId,
+        maximum: usize,
+    ) -> Option<(
+        &'a PreparedMutableTrackRevision,
+        &'a PreparedMutableTrackRevision,
+    )> {
         self.source_track_revision(track)
             .zip(candidate.source_track_revision(track))
-            .is_some_and(|(old, new)| {
+            .filter(|(old, new)| {
                 old.midi_source_track == new.midi_source_track
                     && old.arrangement_midi_sources.len() <= maximum
                     && new.arrangement_midi_sources.len() <= maximum
-                    && old.arrangement_sources_match(new)
             })
     }
 }

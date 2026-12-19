@@ -112,6 +112,8 @@ mod section_launch;
 mod tempo_cut;
 pub use tempo_cut::FencedTempoCut;
 use tempo_cut::{FencedAdmission, TEMPO_STREAM_WINDOW_FRAMES};
+#[cfg(all(test, feature = "allocation-probe"))]
+mod muted_delete_tests;
 #[cfg(test)]
 mod spectrum_multi_tests;
 #[cfg(test)]
