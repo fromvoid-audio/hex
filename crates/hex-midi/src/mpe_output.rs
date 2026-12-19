@@ -739,12 +739,23 @@ mod tests {
         ports: Vec<OutputPort>,
         events: Vec<WireEvent>,
         paused: bool,
+        blocked: bool,
         notifier: Option<Arc<dyn Fn() + Send + Sync>>,
     }
 
     #[derive(Clone)]
     struct SyntheticMpeLedger {
         inner: Arc<(Mutex<LedgerState>, Condvar)>,
+    }
+
+    struct PausedOutput<'a>(&'a SyntheticMpeLedger);
+
+    impl Drop for PausedOutput<'_> {
+        fn drop(&mut self) {
+            let (state, ready) = &*self.0.inner;
+            state.lock().unwrap().paused = false;
+            ready.notify_all();
+        }
     }
 
     impl SyntheticMpeLedger {
@@ -777,12 +788,21 @@ mod tests {
             }
         }
 
-        fn set_paused(&self, paused: bool) {
-            let mut state = self.inner.0.lock().unwrap();
-            state.paused = paused;
-            if !paused {
-                self.inner.1.notify_all();
-            }
+        fn pause(&self) -> PausedOutput<'_> {
+            self.inner.0.lock().unwrap().paused = true;
+            PausedOutput(self)
+        }
+
+        fn wait_for_blocked_send(&self) {
+            let (state, ready) = &*self.inner;
+            let (state, _) = ready
+                .wait_timeout_while(state.lock().unwrap(), Duration::from_secs(2), |s| {
+                    !s.blocked
+                })
+                .unwrap();
+            let blocked = state.blocked;
+            drop(state);
+            assert!(blocked, "MIDI worker did not enter the paused send");
         }
 
         fn wait_for(&self, predicate: impl Fn(&[WireEvent]) -> bool) -> Vec<WireEvent> {
@@ -840,13 +860,11 @@ mod tests {
             message: EncodedMidiMessage,
         ) -> Result<(), OutputSendError> {
             let mut state = self.inner.0.lock().unwrap();
-            while state.paused {
-                let (next, _) = self
-                    .inner
-                    .1
-                    .wait_timeout(state, Duration::from_millis(5))
-                    .unwrap();
-                state = next;
+            if state.paused {
+                state.blocked = true;
+                self.inner.1.notify_all();
+                state = self.inner.1.wait_while(state, |s| s.paused).unwrap();
+                state.blocked = false;
             }
             if !state.ports.iter().any(|p| p.id == *endpoint) {
                 return Err(OutputSendError::Disconnected("removed".into()));
@@ -1214,12 +1232,14 @@ mod tests {
         assert_eq!(allocator.active_count(), 1);
 
         // Priority Stop under queue pressure clears local slots and releases member channel 1.
-        ledger.set_paused(true);
-        let _ = allocator.send_master_cc(1, &mut producer, 160, 1, 10);
-        std::thread::sleep(Duration::from_millis(10));
+        let pause = ledger.pause();
+        allocator
+            .send_master_cc(1, &mut producer, 160, 1, 10)
+            .unwrap();
+        ledger.wait_for_blocked_send();
         allocator.stop(1, &mut producer).unwrap();
         assert_eq!(allocator.active_count(), 0);
-        ledger.set_paused(false);
+        drop(pause);
 
         let after_stop = ledger.wait_for(|e| e.iter().any(|w| w.bytes == [0xb1, 120, 0]));
         assert!(after_stop.iter().any(|w| w.bytes == [0x81, 60, 0]));
@@ -1363,30 +1383,32 @@ mod tests {
 
         // Pause the synthetic backend so the worker blocks inside `send()` on the
         // first filler message and cannot drain subsequent normal-ring slots.
-        ledger.set_paused(true);
+        let pause = ledger.pause();
 
         let capacity = producer.normal_available();
         assert!(capacity > ZONE_SETUP_MESSAGES);
 
-        let mut filler_sent = 0usize;
+        let filler = TimestampedOutputMessage {
+            timestamp_ns: 1,
+            message: OutputMessage::ControlChange {
+                channel: 0,
+                cc: 1,
+                value: 0,
+            },
+        };
+        let send_filler = |producer: &mut OutputProducer| {
+            assert_eq!(producer.try_send(1, filler), OutputEnqueueResult::Queued);
+        };
+        send_filler(&mut producer);
+        ledger.wait_for_blocked_send();
+        assert_eq!(producer.normal_available(), capacity);
+        let mut filler_sent = 1;
         let mut fill_to_leave = |producer: &mut OutputProducer, leave: usize| {
-            while producer.normal_available() > leave {
-                assert_eq!(
-                    producer.try_send(
-                        1,
-                        TimestampedOutputMessage {
-                            timestamp_ns: 1,
-                            message: OutputMessage::ControlChange {
-                                channel: 0,
-                                cc: 1,
-                                value: 0,
-                            },
-                        },
-                    ),
-                    OutputEnqueueResult::Queued
-                );
+            for _ in leave..producer.normal_available() {
+                send_filler(producer);
                 filler_sent += 1;
             }
+            assert_eq!(producer.normal_available(), leave);
         };
 
         // Leave fewer than ZONE_SETUP_MESSAGES (18) free slots.
@@ -1397,6 +1419,8 @@ mod tests {
             allocator.send_zone_setup(1, &mut producer, 100),
             Err(MpeOutputError::QueueOverflow)
         );
+
+        assert_eq!(producer.normal_available(), ZONE_SETUP_MESSAGES - 1);
 
         // Fill further leaving fewer than NOTE_ON_MESSAGES (4) free slots.
         fill_to_leave(&mut producer, NOTE_ON_MESSAGES - 1);
@@ -1420,9 +1444,11 @@ mod tests {
         );
         assert_eq!(allocator.active_count(), 0);
 
+        assert_eq!(producer.normal_available(), NOTE_ON_MESSAGES - 1);
+
         // Unpause and drain: only the filler CC 1 messages may appear on the wire —
         // zero partial RPN messages and zero partial NoteOn expression messages.
-        ledger.set_paused(false);
+        drop(pause);
         let drained = ledger.wait_for(|events| events.len() >= filler_sent);
         assert_eq!(drained.len(), filler_sent);
         assert!(
