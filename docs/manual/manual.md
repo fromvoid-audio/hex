@@ -1023,6 +1023,7 @@ open the device preset menu for **undertow** (bass), **porcelain** (keys), **fil
 
 in a resident project, drop a mono or stereo wav file onto the wavetable device card. use 64 to 524,288 source frames. the two oscillators share the file and scan it independently. **smooth** fades each cycle at the seam. **raw** keeps the original waveform. choose **bank** to return to a factory sound while keeping the file attached. dropping another file replaces the shared sample. undo restores the previous one.
 
+- **expand** on **osc** shows both filters beside the wave stacks. choose a mode and drag a curve vertically to change its cutoff. when linked, either curve adjusts both cutoffs.
 - **filters** lets you drag the cutoff curves. choose serial, parallel or split routing.
 - **env** shapes the amplitude and two modulation envelopes.
 - **matrix** routes envelopes, lfos and performance controls to sound parameters. choose a source and target, then set a positive or negative depth.
