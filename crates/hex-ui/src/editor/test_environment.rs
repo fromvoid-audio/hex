@@ -10,6 +10,21 @@ use std::{
     task::{Poll, Waker},
 };
 
+pub(super) fn assert_preferences_path(
+    resolve: fn(Option<&Path>) -> Option<PathBuf>,
+    filename: &str,
+) {
+    assert_eq!(resolve(None), None);
+    assert_eq!(resolve(Some(Path::new(""))), None);
+    let home = Path::new("/Users/tester");
+    let resolved = resolve(Some(home)).unwrap();
+    assert!(resolved.starts_with(home));
+    assert_eq!(
+        resolved,
+        hex_preferences::app_support_dir_from(home).join(filename)
+    );
+}
+
 /// One test-only constructor input boundary; explicit fixture paths are caller-owned.
 #[derive(Default)]
 pub(super) struct Inputs {
