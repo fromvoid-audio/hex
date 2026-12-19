@@ -150,7 +150,7 @@ use `d` for an independent copy from the start. see [which edits travel](#linked
 2. open **events**, select one hit and press `/`. loop the phrase to hear the gap. press `/` again to bring the hit back.
 3. to pull a hit back onto the arrangement as a separate clip, select the event in the lower editor and press `g` there.
 
-choose `command+g` when you want [one flat audio clip](#non-destructive-clip-grouping-and-event-editing-g) with the track effects still available to adjust.
+choose `command+g` when you want [one flat audio clip](#clip-grouping-and-event-editing-g) with the track effects still available to adjust.
 
 ## print a drum loop and keep the sources
 
@@ -1027,6 +1027,26 @@ two band-limited oscillators with semitone, detune and level controls feed a 24 
 ## sine
 
 minimal zero-parameter analytic sine-wave instrument, tuning-aware for quick testing and microtonal reference auditioning.
+
+## dyadra
+
+add `dyadra` to a midi track and play a note. **sound** keeps both layers visible. choose a model, then shape it with the two dials beside pitch. their names change with the model. use each layer’s filter switch to compare its filtered and dry sound. pan and level set the blend. drive and limit act on the two layers together.
+
+### choose where movement belongs
+
+for a sweep that moves the whole chord together, open **modulators** in the device sidebar. add an lfo, choose **map** and drag on layer a’s cutoff. map the same lfo to layer b with the opposite depth. use a shared macro to play both layers from one control.
+
+for movement that belongs to a single note, open **voice**. pick the receiving layer and a destination. drag a source value up or down to set a signed depth. for example, select **layer b**, choose **cutoff**, then enable b’s filter, lower its cutoff and raise **other mod**. each new note now opens b’s filter with a’s modulation envelope. try **slide** for note-by-note control from an expressive keyboard. zero removes the connection.
+
+**expand matrix** shows every destination for the selected layer. the columns marked **x** come from the other layer. copy replaces the opposite layer’s internal routes. clear removes the displayed layer’s routes. use undo to reverse either edit. return to **sound** to close the grid.
+
+### shape a note
+
+- **env** edits the amplitude and modulation contours. link copies a’s envelopes to b and keeps edits together. unlink to edit them independently. use undo to recover the earlier contours. drag a handle vertically to change a segment, or edit the value below it. gate holds sustain. trigger plays once, loop repeats the full contour and ad loop repeats attack and decay.
+- **motion** sets two lfos per layer. choose a free rate or a beat division. the two effects process lfo 1 in order. **voice** offers the original lfo 1 and the processed **fx** signal separately.
+- **play** sets polyphony, glide, stacking, phase and scale. stack makes extra copies of a note. use spread as a voice source or raise stereo to separate those copies. more copies and resonators use more processing time. scale root and mode belong to the patch. the project tuning supplies the key frequencies.
+
+try a short metallic pluck. select **tine** on a, switch b off, enable **plate**, and shorten release. for a wider sound, bring b back with **triangle flock**, choose two stacked voices and raise spread and stereo. save the result from the device preset menu.
 
 ## wavetable
 

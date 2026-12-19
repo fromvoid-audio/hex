@@ -66,6 +66,9 @@ pub(in crate::editor::device_panel) fn native_frame_width(
         hex_devices::effect_panel_type(type_id)
     };
     let frame_width = match (class, panel.as_str().ok()) {
+        (NativeDeviceClass::Instrument, _) if type_id == hex_devices::dyadra::TYPE_ID => {
+            dyadra_panel::width(view, device)
+        }
         (NativeDeviceClass::Instrument, _)
             if type_id == hex_devices::wavetable::WAVETABLE_TYPE_ID =>
         {

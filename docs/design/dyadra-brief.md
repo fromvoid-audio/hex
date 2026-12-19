@@ -10,9 +10,9 @@ This brief describes the intended instrument.
 
 Start with a solid low note on a. Bring in a second texture on b. Keep both
 rows visible in the 200 px strip, with power, pitch, model, two named sound
-controls, filter, tone, pan and level aligned vertically. Step through models
-with arrows or open the picker. Changing a model updates its two control
-labels in place. Power and selection have separate targets.
+controls, filter, tone, pan and level aligned vertically. Choose models
+from the picker. Changing a model updates its two control labels in place.
+Power and selection have separate targets.
 
 Select a section to open its detail to the right. Keep the corresponding
 curve from the other layer faintly visible and draw the selected curve in
@@ -21,13 +21,19 @@ or moving focus between sections must leave the sound untouched.
 
 ## Make the layers interact
 
-Select any destination to see its incoming modulation. For example, choose
-the width of a, then raise the depth of b’s processed first lfo. Show the
-source layer, signed depth and resulting range together. Keep the raw lfo
-available independently. Expand to see the whole matrix, including per-note
-expression. Return to the destination without losing the selection.
+Use hex’s device modulators for motion shared by a chord. Map one lfo to
+both cutoffs, set opposite depths and hear the balance shift. Keep the two
+sound rows available while assigning sources. Shared macros and automation
+use the same parameter controls as other hex instruments.
 
-Use project tuning for scale steps and show whether pitch changes are in
-degrees or semitones. Keep voice count, stacking, spread, glide, drive,
-limiting and output reachable while shaping either layer. Use shared keyboard
-focus, exact value entry and one undo step per gesture throughout.
+Open voice in one click for movement inside each note. Choose a receiving
+layer and destination, then set signed depths from the local sources,
+expression or the other layer. Keep the raw and processed first lfo
+independent. Expand the matrix only for an overview or a batch edit.
+Retain the destination when returning to voice.
+
+Use project tuning for key frequencies and patch root and mode for scale
+steps. Group voice count, stacking, spread, phase and glide under play.
+Keep drive, limiting and output beside the page controls while shaping
+either layer. Use shared keyboard focus, exact value entry and one undo
+step per gesture throughout.
