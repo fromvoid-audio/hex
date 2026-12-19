@@ -476,7 +476,7 @@ fn inactive_clip_surfaces_recede_into_background_and_labels_remain_legible() {
                 false
             )
         );
-        // Inactive outlines and hatch ink stay strictly neutral.
+        // Inactive outlines stay strictly neutral.
         for role in [
             PaletteRole::ClipOutline,
             PaletteRole::Primary,
@@ -520,10 +520,6 @@ fn inactive_clip_surfaces_recede_into_background_and_labels_remain_legible() {
             assert_eq!((muted_note_rgb >> 8) & 0xff, muted_note_rgb & 0xff);
             assert_eq!(muted_note_opacity, clip_detail_opacity(false));
         }
-        let (own_ink, own_alpha) = muted_surface_hatch_ink(theme, false);
-        let (inh_ink, inh_alpha) = muted_surface_hatch_ink(theme, true);
-        assert_eq!(own_ink, inh_ink);
-        assert!(own_alpha > 0.0 && inh_alpha > 0.0 && inh_alpha <= own_alpha);
     }
 }
 

@@ -9,7 +9,7 @@ use super::{
     viewport::Viewport,
 };
 use crate::theme;
-use gpui::{AnyElement, CursorStyle, Hsla, canvas, div, prelude::*, px, relative, rgb};
+use gpui::{AnyElement, CursorStyle, Hsla, div, prelude::*, px, relative, rgb};
 use hex_project::{
     ClipFlavor, ElementColor, GroupOutputMuteRange, MAX_GROUP_DEPTH, Project, Track, TrackId,
 };
@@ -300,18 +300,6 @@ pub(super) fn visible_group_output_mute_spans(
     spans
 }
 
-fn hatch_canvas(active_theme: theme::ActiveTheme, inherited: bool) -> AnyElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            super::clip_boundary::paint_muted_hatch(bounds, 0.0, active_theme, inherited, window);
-        },
-    )
-    .absolute()
-    .inset_0()
-    .into_any_element()
-}
-
 struct MuteSpanStyle {
     track_color: ElementColor,
     veil_alpha: f32,
@@ -368,7 +356,6 @@ fn build_mute_span_overlay(
         .when(!inherited, |el| el.border_t(px(1.0)).border_b(px(1.0)))
         .when(span.show_left_edge, |el| el.border_l(px(style.hairline)))
         .when(span.show_right_edge, |el| el.border_r(px(style.hairline)))
-        .child(hatch_canvas(active_theme, inherited))
         .when(!inherited && style.top_bar_height > 0.0, |el| {
             el.child(
                 div()
@@ -424,7 +411,7 @@ impl EditorView {
 
     /// Passive overlays marking authored `group_output_mutes` on the owning
     /// group head lane and across its expanded descendant rows using the shared
-    /// muted clip surface and diagonal hatch language.
+    /// muted clip colors.
     pub(in crate::editor) fn group_output_mute_lane_overlays(
         &self,
         state: &ViewState,
@@ -953,19 +940,24 @@ mod ui_tests {
         // Pressing `/` immediately mutes that exact group range.
         visual.simulate_keystrokes("/");
         receive(&mut visual, &view);
-        view.read_with(&visual, |v, _| {
+        let group_color = view.read_with(&visual, |v, _| {
+            let track = v.state.as_ref().unwrap().project.track(group).unwrap();
             assert_eq!(
-                v.state
-                    .as_ref()
-                    .unwrap()
-                    .project
-                    .track(group)
-                    .unwrap()
-                    .group_output_mutes(),
+                track.group_output_mutes(),
                 &[GroupOutputMuteRange::new(0, 192_000).unwrap()]
             );
+            track.color()
         });
-        assert!(visual.debug_bounds(mute_0).is_some());
+        let fill = theme::clip_activity_fill(&visual, group_color, ClipFlavor::Muted, false, false);
+        // The time selection paints above the mute with identical bounds.
+        let expected = Hsla::from(rgb(fill)).alpha(OWN_VEIL_ALPHA).into();
+        let scale = visual.update(|window, _| window.scale_factor());
+        let bounds = visual.debug_bounds(mute_0).unwrap().scale(scale);
+        assert!(
+            visual
+                .rendered_filled_quads(mute_0)
+                .contains(&(bounds, expected))
+        );
 
         // Clicking empty space in the lower 2/3 clears the time selection.
         let lower_empty = point(

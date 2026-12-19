@@ -244,7 +244,6 @@ pub(super) fn clip_drag_ghost(
         header_height: crate::editor::clip_name::CLIP_NAME_HEIGHT,
         header_gradient: None,
         notch: crate::editor::clip_boundary::Notch::new(has_border && notched),
-        muted_hatch: !active,
     };
     let mut ghost = hex_widgets::rectangle_surface_pixels(left, top, width, height)
         .left_0()

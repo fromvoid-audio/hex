@@ -380,35 +380,6 @@ pub fn clip_activity_outline(theme: impl ThemeSource, active: bool, role: Palett
     }
 }
 
-/// Shared diagonal stripe geometry and opacity for muted clips and muted group ranges.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MutedSurfaceHatch {
-    pub angle_degrees: f32,
-    pub spacing: f32,
-    pub alpha: f32,
-    pub inherited_alpha: f32,
-    pub stroke_device_px: f32,
-}
-
-pub const MUTED_SURFACE_HATCH: MutedSurfaceHatch = MutedSurfaceHatch {
-    angle_degrees: 45.0,
-    spacing: 8.0,
-    alpha: 0.26,
-    inherited_alpha: 0.22,
-    stroke_device_px: 1.0,
-};
-
-/// Neutral stripe ink and opacity shared by muted clips and muted group overlays.
-pub fn muted_surface_hatch_ink(theme: impl ThemeSource, inherited: bool) -> (u32, f32) {
-    let ink = clip_activity_outline(theme, false, PaletteRole::Text);
-    let alpha = if inherited {
-        MUTED_SURFACE_HATCH.inherited_alpha
-    } else {
-        MUTED_SURFACE_HATCH.alpha
-    };
-    (ink, alpha)
-}
-
 const INACTIVE_TEXT_CONTRAST_STEP: f32 = 0.45;
 
 /// Clip title and header icon ink. Active clips use full-contrast readable text
