@@ -2917,3 +2917,20 @@ index effd77eba..70a2ccb70 100644
      target_vendor = "apple",
      feature = "audioworklet",
  ))]
+diff --git a/src/host/asio/device.rs b/src/host/asio/device.rs
+index e99dc6fc0..925755aec 100644
+--- a/src/host/asio/device.rs
++++ b/src/host/asio/device.rs
+@@ -225,10 +225,8 @@ impl Iterator for Devices {
+                         current_callback_flag: Arc::new(AtomicU32::new(u32::MAX)),
+                     });
+                 }
+-                // A different driver is already loaded (e.g. an active Stream holds it). Stop
+-                // cleanly rather than spinning through the rest of the list.
+-                Err(sys::LoadDriverError::DriverAlreadyExists) => return None,
+-                // Driver failed to load for its own reasons; skip and try the next.
++                // An active stream can hold a driver later in the list. Each
++                // iteration consumes a name, so skip busy and failed drivers.
+                 Err(_) => continue,
+             }
+         }

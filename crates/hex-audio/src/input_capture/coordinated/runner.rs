@@ -610,17 +610,14 @@ fn coordinate(
         output.stop();
         return failure(path, None, CoordinatedFailure::CancelledBeforeInput);
     }
-    // CoreAudio reports input capture behind its callback and output playback
-    // ahead. Prepare and drain input until a complete packet starts within the
-    // retained output history. These are pre-recording frames: the UI is not
-    // told recording has begun until the WAV header is written below.
-    #[cfg(target_os = "macos")]
-    let same_clock = input.source().0.cpal_id().host() == cpal::HostId::CoreAudio
-        && index.packet(0).is_some_and(|packet| {
-            packet.clock.origin == crate::sample_recording::OutputClockOrigin::CoreAudioHostTime
-        });
-    #[cfg(not(target_os = "macos"))]
-    let same_clock = false;
+    // Capture can precede playback by both device latencies. Drain only
+    // comparable clocks until the retained output history covers the input.
+    let origin = crate::sample_recording::OutputClockOrigin::for_backend(
+        input.source().0.cpal_id().host().name(),
+    );
+    let same_clock = index
+        .packet(0)
+        .is_some_and(|packet| origin.shares_clock(packet.clock.origin));
     if same_clock
         && let Err(reason) = drain_same_clock_preroll(
             &mut input,

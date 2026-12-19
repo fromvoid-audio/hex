@@ -102,12 +102,8 @@ pub struct OutputClock {
     pub(crate) origin: OutputClockOrigin,
 }
 
-/// The origin is stamped inside the native output owner, not supplied by UI.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OutputClockOrigin {
-    CoreAudioHostTime,
-    Unknown,
-}
+mod native_clock;
+pub(crate) use native_clock::OutputClockOrigin;
 
 pub struct Control {
     incoming: Producer<Capture>,

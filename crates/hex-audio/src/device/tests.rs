@@ -646,6 +646,8 @@ fn zero_frame_zero_rate_and_overflow_callbacks_do_not_record_spurious_deadline_m
 fn actual_host_finish_commits_extrema_but_refused_chunks_never_acknowledge_gain() {
     host_copy_receipt_regression::<f32>();
     host_copy_receipt_regression::<i16>();
+    host_copy_receipt_regression::<cpal::I24>();
+    host_copy_receipt_regression::<i32>();
     host_copy_receipt_regression::<u16>();
 }
 

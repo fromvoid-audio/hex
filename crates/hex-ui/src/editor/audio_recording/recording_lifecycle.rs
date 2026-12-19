@@ -52,8 +52,8 @@ impl EditorView {
             self.error = Some("wait for software monitoring to finish stopping".into());
             return;
         }
-        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            self.error = Some("audio recording currently requires macos arm64".into());
+        if !super::NATIVE_RECORDING_SUPPORTED {
+            self.error = Some("audio recording requires macos arm64 or windows x64".into());
             return;
         }
         if self.mode != EditorMode::Arrangement

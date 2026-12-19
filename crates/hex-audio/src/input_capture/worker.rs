@@ -301,10 +301,8 @@ fn run_worker(
     config: InputConfig,
     output: WriterOutput<cpal::StreamInstant>,
 ) -> Result<(), String> {
-    let host = cpal::default_host();
-    if id.cpal_id().host() != host.id() {
-        return Err("audio input belongs to a different host".into());
-    }
+    let host = crate::native_hosts::selected(id.cpal_id().host())
+        .ok_or("audio input belongs to an unavailable host")?;
     let mut selected = None;
     let devices = host
         .devices()
@@ -327,22 +325,21 @@ fn run_worker(
     let configs = device
         .supported_input_configs()
         .map_err(|error| format!("audio input formats failed: {error}"))?;
-    let mut supported = false;
-    for (index, range) in configs.enumerate() {
+    let mut formats = Vec::new();
+    for (index, range) in configs.filter(|range| range.channels() <= 2).enumerate() {
         if index == 128 {
             return Err("audio input format limit exceeded".into());
         }
         if range.channels() == config.channels
-            && range.sample_format() == cpal::SampleFormat::F32
             && (range.min_sample_rate()..=range.max_sample_rate()).contains(&config.sample_rate)
         {
-            supported = true;
-            break;
+            formats.push(range.sample_format());
         }
     }
-    if !supported {
-        return Err("selected audio input does not support this format".into());
-    }
+    let format = crate::input_devices::CAPTURE_FORMATS
+        .into_iter()
+        .find(|format| formats.contains(format))
+        .ok_or("selected audio input does not support this format")?;
     if shared.stop.load(Acquire) {
         return Ok(());
     }
@@ -362,25 +359,36 @@ fn run_worker(
         sample_rate: config.sample_rate,
         buffer_size: cpal::BufferSize::Default,
     };
-    let stream = device
-        .build_input_stream(
-            stream_config,
-            move |samples: &[f32], info: &cpal::InputCallbackInfo| {
-                if let Some(writer) = data.owner_mut() {
-                    writer.submit(samples, info.timestamp().capture);
-                }
-            },
-            move |error: cpal::Error| {
-                if error.kind() == cpal::ErrorKind::Xrun {
-                    return;
-                }
-                if let Some(state) = errors.owner_ref() {
-                    state.fail(DEVICE_FAILED);
-                }
-            },
-            None,
-        )
-        .map_err(|error| format!("audio input open failed: {error}"))?;
+    // Select the native sample type once, before entering the callback.
+    macro_rules! open {
+        ($sample:ty) => {
+            device.build_input_stream(
+                stream_config,
+                move |samples: &[$sample], info: &cpal::InputCallbackInfo| {
+                    if let Some(writer) = data.owner_mut() {
+                        writer.submit(samples, info.timestamp().capture);
+                    }
+                },
+                move |error: cpal::Error| {
+                    if error.kind() == cpal::ErrorKind::Xrun {
+                        return;
+                    }
+                    if let Some(state) = errors.owner_ref() {
+                        state.fail(DEVICE_FAILED);
+                    }
+                },
+                None,
+            )
+        };
+    }
+    let stream = match format {
+        cpal::SampleFormat::F32 => open!(f32),
+        cpal::SampleFormat::I32 => open!(i32),
+        cpal::SampleFormat::I24 => open!(cpal::I24),
+        cpal::SampleFormat::I16 => open!(i16),
+        _ => return Err("unsupported audio input format".into()),
+    }
+    .map_err(|error| format!("audio input open failed: {error}"))?;
     custody.stream = Some(stream);
     if shared.stop.load(Acquire) {
         return Ok(());

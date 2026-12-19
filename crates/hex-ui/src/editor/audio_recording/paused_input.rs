@@ -149,7 +149,7 @@ impl EditorView {
             hex_project::InputMonitoring::Auto => recorder.software_monitor,
             hex_project::InputMonitoring::Off => false,
         };
-        if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        if !super::NATIVE_RECORDING_SUPPORTED
             || !monitoring_enabled
             || recorder.blocks_edits()
             || recorder.retiring_monitor_output.is_some()

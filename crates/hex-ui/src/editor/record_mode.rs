@@ -634,8 +634,8 @@ impl EditorView {
                 }
             }
             TrackRecordKind::Audio => {
-                if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-                    self.error = Some("audio recording currently requires macos arm64".into());
+                if !super::audio_recording::NATIVE_RECORDING_SUPPORTED {
+                    self.error = Some("audio recording requires macos arm64 or windows x64".into());
                     self.recording.mode.blocked_capture_attempt = Some(attempt_key);
                     return true;
                 }

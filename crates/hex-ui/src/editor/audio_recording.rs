@@ -7,6 +7,11 @@
 //! - `paused_input`: stopped-transport armed-track software input monitor lifecycle.
 //! - `recording_lifecycle`: coordinated take start/stop, monitor gating, poll tick, and commit.
 use super::{EditorMode, EditorView};
+pub(super) const NATIVE_RECORDING_SUPPORTED: bool = cfg!(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(windows, target_arch = "x86_64"),
+));
+
 mod input_menu;
 mod paused_input;
 mod recording_lifecycle;

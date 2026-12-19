@@ -104,7 +104,7 @@ fn mock_input_at(fail: bool, nanos: u32) -> (InputCapture, Receiver<()>) {
         signal,
     )
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn input_with_preroll() -> (InputCapture, Receiver<()>) {
     let (producer, input) = rtrb::RingBuffer::new(input_capture::PACKETS);
     let shared = Arc::new(Shared {
@@ -230,7 +230,9 @@ fn emit_with_latency(
             playback: StreamInstant::new(50, 0),
             offset_frames: offset,
             graph_latency_frames: latency,
-            origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
+            origin: crate::sample_recording::OutputClockOrigin::for_backend(
+                cpal::default_host().id().name(),
+            ),
         }));
         callback.finish(valid);
         true
@@ -584,7 +586,7 @@ fn captures_both_owners_and_returns_a_complete_clock_candidate() {
     }
     job.stop_on_control();
     let result = wait_result(&mut job, &mut callback, &map, &mut offset);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         let placement = result.arrangement_take(source()).unwrap();
         assert_eq!(
@@ -632,7 +634,7 @@ fn captures_both_owners_and_returns_a_complete_clock_candidate() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn output_lead_input_preroll_yields_alignable_recorded_samples() {
     let temp = Temp::new();
     let (input, started) = input_with_preroll();
@@ -650,7 +652,9 @@ fn output_lead_input_preroll_yields_alignable_recorded_samples() {
                 playback: StreamInstant::new(50, 1_000_000),
                 offset_frames: offset,
                 graph_latency_frames: Some(0),
-                origin: sample_recording::OutputClockOrigin::CoreAudioHostTime,
+                origin: sample_recording::OutputClockOrigin::for_backend(
+                    cpal::default_host().id().name(),
+                ),
             }));
             callback.finish(true);
             offset += 64;
@@ -682,7 +686,9 @@ fn output_lead_input_preroll_yields_alignable_recorded_samples() {
                 playback: StreamInstant::new(50, 1_000_000),
                 offset_frames: offset,
                 graph_latency_frames: Some(0),
-                origin: sample_recording::OutputClockOrigin::CoreAudioHostTime,
+                origin: sample_recording::OutputClockOrigin::for_backend(
+                    cpal::default_host().id().name(),
+                ),
             }));
             callback.finish(true);
             offset += 64;

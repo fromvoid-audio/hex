@@ -100,11 +100,26 @@ pub fn probe_output_devices_on_control() -> Result<OutputDevicesSnapshot, String
         .default_output_device()
         .and_then(|device| device.id().ok())
         .map(|id| id.to_string());
+    let mut devices = Vec::new();
+    append_outputs(&host, default_uid.as_deref(), &mut devices)?;
+    if let Some(asio) = crate::native_hosts::asio() {
+        append_outputs(&asio, None, &mut devices)?;
+    }
+    Ok(OutputDevicesSnapshot {
+        devices,
+        default_uid,
+    })
+}
+
+fn append_outputs(
+    host: &cpal::Host,
+    default_uid: Option<&str>,
+    devices: &mut Vec<OutputDeviceInfo>,
+) -> Result<(), String> {
     let iter = host
         .output_devices()
         .map_err(|error| format!("could not enumerate audio output devices: {error}"))?;
-    let mut devices = Vec::new();
-    for device in iter.take(MAX_OUTPUT_DEVICES) {
+    for device in iter.take(MAX_OUTPUT_DEVICES - devices.len()) {
         let Ok(id) = device.id() else {
             continue;
         };
@@ -146,10 +161,10 @@ pub fn probe_output_devices_on_control() -> Result<OutputDevicesSnapshot, String
             supported_sample_rates.push(nominal_sample_rate_hz);
             supported_sample_rates.sort_unstable();
         }
-        let is_default = default_uid.as_deref() == Some(uid.as_str());
+        let is_default = default_uid == Some(uid.as_str());
         devices.push(OutputDeviceInfo {
             uid,
-            name,
+            name: crate::native_hosts::label(host.id(), name),
             nominal_sample_rate_hz,
             channels: default_cfg.channels(),
             min_buffer_frames,
@@ -158,10 +173,7 @@ pub fn probe_output_devices_on_control() -> Result<OutputDevicesSnapshot, String
             is_default,
         });
     }
-    Ok(OutputDevicesSnapshot {
-        devices,
-        default_uid,
-    })
+    Ok(())
 }
 
 /// Resolve the CPAL output device for `device_uid` (`None` returns the system default).
@@ -169,12 +181,16 @@ pub fn probe_output_devices_on_control() -> Result<OutputDevicesSnapshot, String
 pub(crate) fn resolve_output_device_on_control(
     device_uid: Option<&str>,
 ) -> Result<cpal::Device, String> {
-    let host = cpal::default_host();
     match device_uid {
-        None => host
+        None => cpal::default_host()
             .default_output_device()
             .ok_or_else(|| "no default audio output device".to_owned()),
         Some(uid) => {
+            let host = uid
+                .parse::<cpal::DeviceId>()
+                .ok()
+                .and_then(|id| crate::native_hosts::selected(id.host()))
+                .ok_or("selected audio output device is unavailable")?;
             let iter = host
                 .output_devices()
                 .map_err(|error| format!("could not enumerate audio output devices: {error}"))?;

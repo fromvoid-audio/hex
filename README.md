@@ -32,7 +32,7 @@ hex is a native Rust application built with GPUI and CPAL. Follow the setup inst
 
 - [macOS on Apple silicon](docs/build.md#macos) — primary development platform
 - [Linux on Ubuntu 24.04 LTS](docs/build.md#linux) — experimental
-- [Windows 11 on Intel or AMD](docs/build.md#windows) — experimental
+- [Windows 11 on Intel or AMD](docs/build.md#windows) — experimental, with [optional ASIO setup](docs/build.md#windows-asio)
 
 <details>
 <summary>macOS build and launch commands</summary>

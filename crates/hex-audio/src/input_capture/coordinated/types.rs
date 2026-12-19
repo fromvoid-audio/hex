@@ -198,7 +198,7 @@ impl std::error::Error for ArrangementTakeError {}
 
 impl CoordinatedOutcome {
     /// Check this exact completed take against the expected callback-applied
-    /// source and the pinned macOS CoreAudio host-time implementation. This
+    /// source and a common native timestamp domain. This
     /// neither mutates the project nor proves physical device latency.
     pub fn arrangement_take(
         &self,
@@ -221,18 +221,14 @@ impl CoordinatedOutcome {
         {
             return Err(ArrangementTakeError::InconsistentInput);
         }
-        #[cfg(target_os = "macos")]
-        let input_is_coreaudio = input.input_device.cpal_id().host() == cpal::HostId::CoreAudio;
-        #[cfg(not(target_os = "macos"))]
-        let input_is_coreaudio = false;
-        if !input_is_coreaudio
-            || (0..output.len()).any(|i| {
-                output.packet(i).is_none_or(|packet| {
-                    packet.clock.origin
-                        != crate::sample_recording::OutputClockOrigin::CoreAudioHostTime
-                })
-            })
-        {
+        let origin = crate::sample_recording::OutputClockOrigin::for_backend(
+            input.input_device.cpal_id().host().name(),
+        );
+        if (0..output.len()).any(|i| {
+            output
+                .packet(i)
+                .is_none_or(|packet| !origin.shares_clock(packet.clock.origin))
+        }) {
             return Err(ArrangementTakeError::UnsupportedClock);
         }
         let placement = align_audible_take(SharedClock, input, output)

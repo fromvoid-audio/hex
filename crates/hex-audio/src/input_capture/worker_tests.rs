@@ -4,6 +4,25 @@ use super::tests::{INPUT_LEASE_TEST, channel};
 use super::*;
 
 #[test]
+fn signed_input_preserves_stereo_level_and_polarity() {
+    let (mut writer, mut reader, state) = channel(2);
+    writer.submit(&[16384_i16, -8192], 1);
+    writer.submit(
+        &[
+            cpal::I24::new(4194304).unwrap(),
+            cpal::I24::new(-2097152).unwrap(),
+        ],
+        2,
+    );
+    writer.submit(&[1073741824_i32, -536870912], 3);
+    for stamp in 1..=3 {
+        let block = read(&mut reader, &state).unwrap().unwrap();
+        assert_eq!(block.stamp, stamp);
+        assert_eq!(block.pcm[0], [0.5, -0.25]);
+    }
+}
+
+#[test]
 fn copies_mono_and_stereo_with_original_timestamp_and_offsets() {
     let (mut writer, mut reader, state) = channel(1);
     let input: Vec<f32> = (0..FRAMES + 2).map(|value| value as f32 / 512.0).collect();
