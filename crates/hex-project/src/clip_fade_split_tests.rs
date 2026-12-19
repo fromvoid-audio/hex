@@ -758,33 +758,33 @@ fn musical_event_auto_fade_uses_milliseconds_in_the_processing_clock() {
 
 #[test]
 fn dragged_ranges_fade_only_cut_edges_including_overwrites_and_overlaps() {
-    let outer = ClipFade::new(4_000, 0, 100, 140).unwrap();
-    let (mut editor, clip) = imported(4_000, outer);
+    let outer = ClipFade::new(6_000, 0, 100, 140).unwrap();
+    let (mut editor, clip) = imported(6_000, outer);
     let track = editor.project().tracks()[0].id();
     let before = editor.project().clone();
     for (destination, enabled, expected) in [
         (
-            2000,
+            3600,
             true,
             vec![
                 (0, 100, 240),
-                (1200, 240, 240),
-                (2000, 200, 200),
-                (2400, 240, 140),
+                (2000, 240, 240),
+                (3600, 200, 200),
+                (4000, 240, 140),
             ],
         ),
         (
-            1000,
+            1800,
             true,
-            vec![(0, 100, 240), (1000, 200, 200), (1400, 240, 140)],
+            vec![(0, 100, 240), (1800, 200, 200), (2200, 240, 140)],
         ),
         (
-            2000,
+            3600,
             false,
-            vec![(0, 100, 0), (1200, 0, 0), (2000, 0, 0), (2400, 0, 140)],
+            vec![(0, 100, 0), (2000, 0, 0), (3600, 0, 0), (4000, 0, 140)],
         ),
     ] {
-        let range = crate::TimeRange::new(vec![track], 800, 1200)
+        let range = crate::TimeRange::new(vec![track], 1600, 2000)
             .unwrap()
             .with_transfer_fade(enabled.then_some(5));
         editor
@@ -810,7 +810,7 @@ fn dragged_ranges_fade_only_cut_edges_including_overwrites_and_overlaps() {
         assert!(editor.undo());
         assert_eq!(editor.project().tracks(), before.tracks());
     }
-    let range = crate::TimeRange::new(vec![track], 800, 1200)
+    let range = crate::TimeRange::new(vec![track], 1600, 2000)
         .unwrap()
         .with_transfer_fade(Some(5));
     editor
@@ -818,7 +818,7 @@ fn dragged_ranges_fade_only_cut_edges_including_overwrites_and_overlaps() {
             crate::ClipCommand::CopyTimeRangeToNewTracks {
                 range,
                 before_track: None,
-                frame: 1000,
+                frame: 1800,
                 initial_gain: None,
             },
         ))

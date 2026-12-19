@@ -11,7 +11,15 @@ struct Fixture {
     original: ClipId,
 }
 fn fixture() -> Fixture {
-    let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let mut editor = Editor::new(Project::new(8_000).unwrap(), 32).unwrap();
+    // Keep these compact carving fixtures above the 125-frame minimum
+    // (8 kHz, 240 bpm), including both sides of partial overwrites.
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+            beat: BeatTime::ZERO,
+            tempo: Tempo::new(240_000_000).unwrap(),
+        }))
+        .unwrap();
     let Created::Imported {
         track,
         asset,
@@ -20,7 +28,7 @@ fn fixture() -> Fixture {
         .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "original".into(),
             path: "immutable.wav".into(),
-            sample_rate: 48_000,
+            sample_rate: 8_000,
             frames: 1_000,
         }))
         .unwrap()
@@ -46,7 +54,7 @@ fn audio(track: TrackId, asset: AssetId, start: u64, duration: u64) -> Command {
     })
 }
 fn time(frame: u64) -> BeatTime {
-    BeatTime::from_ratio(frame, 24_000).unwrap()
+    BeatTime::from_ratio(frame, 2_000).unwrap()
 }
 fn midi(track: TrackId, start: u64, duration: u64) -> Command {
     Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -224,7 +232,7 @@ fn colliding_tempo_point_crops_the_audio_tail_like_a_global_tempo_edit() {
         .execute_prepared::<_, Invalid>(
             Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
-                tempo: Tempo::new(480_000_000).unwrap(),
+                tempo: Tempo::new(960_000_000).unwrap(),
             }),
             |_| {
                 prepared = true;
@@ -408,7 +416,7 @@ fn midi_extent_changes_and_both_edge_extensions_overwrite_audio_peers() {
             _ => Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
                 clip: original,
                 edge: TrimEdge::Left,
-                beat: time(100),
+                beat: time(150),
             }),
         };
         f.editor.execute(command).unwrap();
@@ -421,7 +429,7 @@ fn midi_extent_changes_and_both_edge_extensions_overwrite_audio_peers() {
                 retained.source_offset()
             ),
             if mode == 2 {
-                (0, 100, 0)
+                (0, 150, 0)
             } else {
                 (800, 200, 200)
             }
@@ -436,7 +444,7 @@ fn midi_extent_changes_and_both_edge_extensions_overwrite_audio_peers() {
                 ))
                 .unwrap(),
         );
-        assert_eq!(span, if mode == 2 { (100, 800) } else { (0, 800) });
+        assert_eq!(span, if mode == 2 { (150, 800) } else { (0, 800) });
         assert_eq!(Project::from_snapshot(after.snapshot()).unwrap(), after);
         assert!(f.editor.undo());
         assert_restored_with_monotonic_ids(&f.editor, &before, &after);
@@ -534,7 +542,7 @@ fn import_at(track: TrackId, start: u64, frames: u64, name: &str) -> Command {
         track,
         start,
         path: name.into(),
-        source_sample_rate: 48_000,
+        source_sample_rate: 8_000,
         source_frames: frames,
         playback_frames: frames,
         conversion_version: hex_project::IDENTITY_CONVERSION,
