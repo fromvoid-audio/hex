@@ -1073,7 +1073,7 @@ choose **external instrument** for a hardware sound source or **external audio e
 
 ![the demo lead’s eq. the steep rise at the left removes low frequencies. the shallow dip and boost shape the middle of the sound.](images/equalizer.png){width=85%}
 
-**clean up a lead in context.** play the lead and bass together. open **eq** on the lead and double-click near the left edge of the graph to add a low cut. move it up in frequency until the lead starts losing body, then back off. use `shift`-wheel over the cut to change its slope. select the band and press `/` to compare with the cut disabled.
+**clean up a lead in context.** play the lead and bass together. open **eq** on the lead and double-click near the left edge of the graph to add a low cut. move it up in frequency until the lead starts losing body, then back off. use `shift`-wheel over the cut to change its slope. select the band and press `/` to compare with the cut disabled. double-click the node to remove it and its automation. undo restores both.
 
 ## choose a processor by ear
 

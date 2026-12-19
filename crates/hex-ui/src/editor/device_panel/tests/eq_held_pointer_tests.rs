@@ -1890,6 +1890,48 @@ fn active_eq_node_drag_promotes_superseded_preview_for_live_meters_and_keeps_sta
 }
 
 #[gpui::test]
+fn eq_double_click_removes_only_the_hit_node_and_undo_restores_it(cx: &mut TestAppContext) {
+    let (handle, editor, _environment, device) = held_node_window(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let first = plot(&mut visual, device, 0.5, 0.5);
+    let second = plot(&mut visual, device, 0.72, 0.62);
+    eq_double_click(&mut visual, second);
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    let original = editor.read_with(cx, |view, _| read(view, device));
+    assert_eq!(original.nodes.len(), 2);
+
+    eq_double_click_down(&mut visual, first);
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(first, MouseButton::Left, Modifiers::default());
+    pump_until(&editor, cx, settled);
+    assert_eq!(editor.read_with(cx, |view, _| read(view, device)), original);
+
+    eq_double_click(&mut visual, first);
+    pump_until(&editor, cx, settled);
+    let remaining = editor.read_with(cx, |view, _| read(view, device));
+    assert_eq!(remaining.nodes.as_slice(), &original.nodes[1..]);
+
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, settled);
+    assert_eq!(editor.read_with(cx, |view, _| read(view, device)), original);
+
+    // Dragging on the second press moves the band instead of removing it.
+    visual.run_until_parked();
+    let moved = plot(&mut visual, device, 0.4, 0.6);
+    eq_double_click_down(&mut visual, first);
+    visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+    pump_until(&editor, cx, settled);
+    let dragged = editor.read_with(cx, |view, _| read(view, device));
+    assert_eq!(dragged.nodes.len(), 2);
+    assert!(
+        dragged.node(original.nodes[0].id).unwrap().frequency_hz < original.nodes[0].frequency_hz
+    );
+}
+
+#[gpui::test]
 fn eq_command_click_deletes_only_the_clicked_node_and_preserves_drag_escape_and_undo(
     cx: &mut TestAppContext,
 ) {

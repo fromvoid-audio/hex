@@ -2,12 +2,11 @@
 //! scalar graph drags use the existing paired-parameter gesture protocol.
 //! Selection is view state: `selected` drives the footer controls and a
 //! marquee `group` holds a multi-selection. A blank click clears selection,
-//! a blank drag draws a marquee, hovering the response curve previews a point
-//! that a plain drag grabs to add and position, and a double-click creates a
-//! node. Holding the second press or Command-dragging blank space also creates
-//! and positions a node.
-//! Command-clicking an existing node deletes it in one atomic edit; Command-dragging
-//! a bell node vertically adjusts its Q factor without moving frequency or gain.
+//! a blank drag draws a marquee, and dragging a curve preview adds a node.
+//! Double-click blank space to add a node. Drag on the second press or
+//! Command-drag blank space to position it.
+//! Double-click or Command-click an existing node to delete it in one edit.
+//! Command-drag a bell vertically to adjust Q without moving frequency or gain.
 //! The wheel edits the hovered node’s Q. Shift-wheel edits low/high cut slope.
 //! Shift-Command toggles marquee hits.
 //! Shift-press on a node adds it to the group. Dragging a grouped
@@ -78,8 +77,8 @@ pub(super) struct Panel {
     group: Vec<NodeId>,
     /// A stationary press on a grouped node collapses the group on release.
     collapse: Option<NodeId>,
-    /// A stationary Command-press on an existing node deletes it on release.
-    command_delete: Option<NodeId>,
+    /// A drag or cancellation disarms double-click and Command-click removal.
+    delete_on_release: Option<NodeId>,
     pub(in crate::editor::device_panel) group_drag: Option<gestures::GroupDrag>,
     armed: bool,
     show_input: bool,
@@ -123,7 +122,7 @@ impl Panel {
     pub(super) fn release_pointer_capture(&mut self, cx: &mut Context<EditorView>) -> bool {
         let had_active = self.pair_drag.take().is_some()
             | self.group_drag.take().is_some()
-            | self.command_delete.take().is_some()
+            | self.delete_on_release.take().is_some()
             | self.node_scroll.take().is_some();
         self.scroll_queue.clear_pending();
         let had_graph = self

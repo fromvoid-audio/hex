@@ -50,6 +50,7 @@ impl ResponseGraph {
                     return;
                 }
                 self.press = Some(Press {
+                    double_click: false,
                     node_id: 0,
                     pointer_origin: self.unclamped_position(event.position).unwrap_or(position),
                     node_origin: [peak_position[0], 0.5],
@@ -76,6 +77,7 @@ impl ResponseGraph {
                     return;
                 }
                 self.press = Some(Press {
+                    double_click: false,
                     node_id: 0,
                     pointer_origin: position,
                     node_origin: curve_position,
@@ -108,6 +110,7 @@ impl ResponseGraph {
                         return;
                     }
                     self.press = Some(Press {
+                        double_click: false,
                         node_id: 0,
                         pointer_origin: position,
                         node_origin: position,
@@ -154,6 +157,7 @@ impl ResponseGraph {
             && !event.modifiers.control
             && self.relative_command_y_nodes.contains(&node_id);
         self.press = Some(Press {
+            double_click: event.click_count == 2,
             node_id,
             pointer_origin: if relative_command_y {
                 self.unclamped_position(event.position).unwrap_or(position)
