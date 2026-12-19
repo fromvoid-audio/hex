@@ -168,7 +168,6 @@ fn registered_wavetable_instrument_playback_zero_alloc_reclamation_and_storage_m
     use hex_engine::native_device_resources::PreparedDeviceResources;
     use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
     use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference};
-    use hex_project::BeatTime;
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
@@ -176,8 +175,7 @@ fn registered_wavetable_instrument_playback_zero_alloc_reclamation_and_storage_m
     let (_observer, dropped) = control_drop_probe::observe(control_thread);
     let cancel = AtomicBool::new(false);
 
-    // 1. Open and migrate an explicit supported prior-schema project (v63) before adding
-    //    hex.instrument.wavetable and saving/reopening at current schema.
+    // Reopen the current project before adding the leased source.
     let prior_project = Project::new(48_000).unwrap();
     assert_eq!(
         hex_storage::schema_version_for(&prior_project),
@@ -209,7 +207,7 @@ fn registered_wavetable_instrument_playback_zero_alloc_reclamation_and_storage_m
     };
     let slot = DeviceAssetSlot::new(1).unwrap();
     let state = WavetableState {
-        slot: Some(slot),
+        source: hex_devices::wavetable::WavetableSource::Asset(slot),
         frame_size: 256,
         table_position: 0.5,
         gain: 0.9,
@@ -223,35 +221,7 @@ fn registered_wavetable_instrument_playback_zero_alloc_reclamation_and_storage_m
         asset: DeviceAssetKey::new(asset.value()).unwrap(),
     })
     .unwrap();
-    editor
-        .execute(Command::from(
-            hex_project::DeviceCommand::InsertInstrument {
-                track,
-                state: state.clone(),
-            },
-        ))
-        .unwrap();
-    let Created::Clip(clip) = editor
-        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_raw(1_u64 << 32),
-        }))
-        .unwrap()
-    else {
-        panic!("clip");
-    };
-    editor
-        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::from_raw(1_u64 << 30),
-            pitch: 69,
-            channel: 0,
-            velocity: 127,
-        }))
-        .unwrap();
-
+    insert_playable_clip(&mut editor, track, &state);
     // 2. Save and reopen via hex-storage; verify exact type, payload, and asset reference.
     let saved_bytes = hex_storage::encode(editor.project()).unwrap();
     let reopened = hex_storage::decode(&saved_bytes).unwrap();
@@ -321,4 +291,93 @@ fn registered_wavetable_instrument_playback_zero_alloc_reclamation_and_storage_m
     drop(resources);
     drop(store);
     assert_eq!(dropped.try_recv().unwrap(), control_thread);
+}
+
+fn insert_playable_clip(editor: &mut Editor, track: TrackId, state: &NativeDeviceState) {
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: state.clone(),
+            },
+        ))
+        .unwrap();
+    assert!(editor.undo());
+    assert!(
+        editor
+            .project()
+            .track(track)
+            .unwrap()
+            .instrument()
+            .is_none()
+    );
+    assert!(editor.redo());
+    let Created::Clip(clip) = editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_raw(1_u64 << 32),
+        }))
+        .unwrap()
+    else {
+        panic!("clip");
+    };
+    editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_raw(1_u64 << 30),
+            pitch: 69,
+            channel: 0,
+            velocity: 127,
+        }))
+        .unwrap();
+}
+
+#[test]
+fn factory_wavetable_reopens_and_renders_without_media_or_callback_allocations() {
+    use hex_engine::SessionPlayback;
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "factory".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let state = hex_devices::wavetable::WAVETABLE_DEFINITION
+        .default_state()
+        .unwrap();
+    insert_playable_clip(&mut editor, track, &state);
+    let reopened = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
+    assert_eq!(
+        reopened.track(track).unwrap().instrument().unwrap().state(),
+        &state
+    );
+    let revision = PreparedRevision::prepare(
+        &reopened,
+        &BTreeMap::new(),
+        Arc::new(SineTable::new()),
+        None,
+    )
+    .unwrap();
+    let mut playback = SessionPlayback::new(Arc::new(revision)).unwrap();
+    let mut out = [[0.; 2]; 512];
+    let info = measure(|| {
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        playback.render(&mut out).unwrap();
+        playback.apply(SessionPlaybackCommand::Stop).unwrap();
+    });
+    assert_eq!(
+        (
+            info.count_total,
+            info.count_current,
+            info.bytes_total,
+            info.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    assert!(out.iter().flatten().all(|v| v.is_finite()));
+    assert!(out.iter().flatten().any(|v| v.abs() > 0.1));
 }

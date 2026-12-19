@@ -8,16 +8,19 @@
 //! resource identity verification.
 //!
 //! # Ownership & Supported Persisted Schemas
-//! - All wavetable PCM and source leases stay exclusively with the host
+//! - All imported PCM and source leases stay exclusively with the host
 //!   (`ResidentDeviceAssets` / `PreparedDeviceResources`). The opaque
 //!   `NativeDeviceState` payload stores only scalar settings and binds its
 //!   asset slot via `NativeDeviceState::asset_references()`.
 //! - `PreparedWavetableInstrumentRuntime` and `WavetableInstrumentRuntime`
 //!   are 100% inline fixed storage with zero heap children.
 //! - **Supported persisted state versions:**
-//!   - **v1 (`HWT1`, 28 bytes, current):** initial wavetable instrument schema.
-//!   - Version 0 and versions > 1 are explicitly rejected (`UnsupportedStateVersion`).
+//!   - **v1 (`HWT1`, 28 bytes):** unbound remains silent, bound retains the original slot.
+//!   - **v2 (28 bytes, current):** HWT2 retains v1 semantics. HWF2 selects the
+//!     immutable factory bank with no asset references.
+//!   - Version 0 and versions > 2 are explicitly rejected (`UnsupportedStateVersion`).
 
+mod bank;
 mod definition;
 mod runtime;
 mod state;
@@ -30,7 +33,7 @@ pub use runtime::WavetableInstrumentRuntime;
 pub use state::{
     ATTACK, DEFAULT_WAVETABLE_FRAME_SIZE, DEFAULT_WAVETABLE_VOICES, GAIN, INTERPOLATION,
     MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES, RELEASE, TABLE_POSITION, VOICE_LIMIT,
-    WAVETABLE_STATE_VERSION, WAVETABLE_TYPE_ID, WavetableState,
+    WAVETABLE_STATE_VERSION, WAVETABLE_TYPE_ID, WavetableSource, WavetableState,
 };
 
 #[cfg(test)]

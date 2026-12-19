@@ -101,7 +101,7 @@ fn main() {
 
     let wt_prepare = |interp: WavetableInterpolation, pos: f32| {
         let state = WavetableState {
-            slot: Some(wt_slot),
+            source: hex_devices::wavetable::WavetableSource::Asset(wt_slot),
             frame_size: wt_frame_size as u16,
             table_position: pos,
             gain: 0.85,

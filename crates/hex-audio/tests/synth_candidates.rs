@@ -1339,7 +1339,7 @@ fn compare_sampled(
                 };
                 let mut native = WavetableState {
                     frame_size,
-                    slot: Some(binding.slot),
+                    source: hex_devices::wavetable::WavetableSource::Asset(binding.slot),
                     ..WavetableState::empty()
                 }
                 .to_native_with_asset(binding)

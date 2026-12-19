@@ -357,7 +357,8 @@ instrument reports its own voice limit and up to 259 events per block.
 Check overlapping notes, release tails and per-note expression against the
 matching built-in. Compatible graph replacements can copy voice history.
 
-Wavetable starts silent. Load a mono or stereo WAV through the browser as
+The signed Wavetable comparison package starts silent. The built-in instrument
+uses its factory bank on insertion. Load a mono or stereo WAV through the browser as
 described under “Play a project sample”. Use 1 to 256 consecutive cycles of
 256 frames each by default. To preserve another supported cycle size, pass
 the little-endian four-byte Wavetable state version followed by the encoded

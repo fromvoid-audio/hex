@@ -165,7 +165,7 @@ fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history(
         asset: DeviceAssetKey::new(asset_a.value()).unwrap(),
     };
     let state_pos0 = WavetableState {
-        slot: Some(s1),
+        source: hex_devices::wavetable::WavetableSource::Asset(s1),
         frame_size: 256,
         table_position: 0.0,
         gain: 1.0,
@@ -337,7 +337,7 @@ fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history(
 
     // 4. Invalid (unaligned 300-frame) source replacement refuses prepare while preserving pb0/pb1!
     let bad_state = WavetableState {
-        slot: Some(s1),
+        source: hex_devices::wavetable::WavetableSource::Asset(s1),
         frame_size: 256,
         table_position: 0.0,
         gain: 1.0,
@@ -367,7 +367,7 @@ fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history(
 
     // 5. Valid source replacement to asset_b (table 0 = 2nd harmonic = 880 Hz) updates spectrum!
     let state_b = WavetableState {
-        slot: Some(s1),
+        source: hex_devices::wavetable::WavetableSource::Asset(s1),
         frame_size: 256,
         table_position: 0.0,
         gain: 1.0,

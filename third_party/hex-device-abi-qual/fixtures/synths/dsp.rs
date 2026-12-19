@@ -225,10 +225,7 @@ pub extern "C" fn synth_restore(
     if let Synth::Unbound(authored, ..) = synth {
         // The live bank owns all exposed controls. The resource call binds
         // the actual slot. Only cycle size is unique to the setup payload.
-        if version != hex_devices::wavetable::WAVETABLE_STATE_VERSION {
-            return false;
-        }
-        let Ok(setup) = hex_devices::wavetable::WavetableState::decode_payload(payload) else {
+        let Ok(setup) = WavetableState::decode_versioned(version, payload) else {
             return false;
         };
         authored.frame_size = setup.frame_size;
