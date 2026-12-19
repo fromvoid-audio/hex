@@ -306,7 +306,7 @@ impl EditorView {
                 }) {
                     header = header
                         .pl(px(16.0))
-                        .child(self.section_launch_action(id, cx));
+                        .child(self.section_launch_action(id, m.color, cx));
                 }
                 header = header.child(theme::text(if marker_only {
                     format!("◇ {}", m.name)
