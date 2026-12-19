@@ -104,6 +104,7 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
     };
     let edited = current(cx);
     assert_ne!(edited, original);
+    assert!(visual.debug_bounds("wavetable-inline-filter-1").is_none());
     let expand = visual.debug_bounds("wavetable-expand").unwrap().center();
     visual.simulate_click(expand, Modifiers::default());
     visual.run_until_parked();
@@ -116,18 +117,42 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
         assert_eq!(current(cx), expected);
     }
 
+    let [first, second] = ["wavetable-inline-filter-1", "wavetable-inline-filter-2"]
+        .map(|name| visual.debug_bounds(name).expect("expanded filter plot"));
+    assert!(first.left() >= visual.debug_bounds("wavetable-scan").unwrap().right());
+    assert!(first.right() <= visual.debug_bounds("wavetable-scan-b").unwrap().left());
+    assert!(first.right() <= px(1400.));
+    assert!(first.bottom() <= second.top() && second.size.height > px(20.));
+    let cutoff = |cx: &mut TestAppContext| {
+        use hex_devices::wavetable as wt;
+        use hex_lattice_contract::NativeDeviceMetadata;
+        wt::WAVETABLE_DEFINITION
+            .read_parameter(&current(cx), wt::F1_CUTOFF)
+            .unwrap()
+    };
+    let initial = cutoff(cx);
+    let drag = |visual: &mut VisualTestContext,
+                cx: &mut TestAppContext,
+                start: gpui::Point<gpui::Pixels>,
+                delta| {
+        let end = point(start.x, start.y + px(delta));
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        pump_until(&editor, cx, |v| {
+            v.worker_requests_pending == 0
+                && v.pending_requests.is_empty()
+                && v.device_panel.gesture.snapshot().is_none()
+        });
+    };
+    drag(&mut visual, cx, first.center(), 16.);
+    let adjusted = cutoff(cx);
+    assert_ne!(initial, adjusted);
+
     let before_b = hex_devices::wavetable::WavetableState::from_native(&current(cx)).unwrap();
     let start = visual.debug_bounds("wavetable-scan-b").unwrap().center();
-    let end = point(start.x, start.y - px(16.));
-    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-    visual.run_until_parked();
-    pump_until(&editor, cx, |v| {
-        v.worker_requests_pending == 0
-            && v.pending_requests.is_empty()
-            && v.device_panel.gesture.snapshot().is_none()
-    });
+    drag(&mut visual, cx, start, -16.);
     let after_b = hex_devices::wavetable::WavetableState::from_native(&current(cx)).unwrap();
     assert_eq!(before_b.table_position, after_b.table_position);
     assert_ne!(before_b.mix, after_b.mix);
@@ -165,20 +190,13 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
         .center();
     visual.simulate_click(switch, Modifiers::default());
     visual.run_until_parked();
+    assert_eq!(cutoff(cx), adjusted);
+    assert!(visual.debug_bounds("wavetable-inline-filter-1").is_none());
     let first = visual.debug_bounds("wavetable-filter-1").expect("filter 1");
     let second = visual.debug_bounds("wavetable-filter-2").expect("filter 2");
     assert!(first.size.height > px(20.) && first.right() <= second.left());
     let start = first.center();
-    let end = point(start.x, start.y + px(25.));
-    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-    visual.run_until_parked();
-    pump_until(&editor, cx, |v| {
-        v.worker_requests_pending == 0
-            && v.pending_requests.is_empty()
-            && v.device_panel.gesture.snapshot().is_none()
-    });
+    drag(&mut visual, cx, start, 25.);
     assert_ne!(current(cx), before);
 
     let envelopes = visual

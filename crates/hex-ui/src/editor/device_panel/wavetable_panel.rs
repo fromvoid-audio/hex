@@ -148,7 +148,8 @@ pub(super) fn render_body(
     let sample_b = imported && value(wt::B_SOURCE) != 0.;
     let linked = value(wt::LINK) == 1.;
     let cutoff_b = if linked { wt::F1_CUTOFF } else { wt::F2_CUTOFF };
-    let responses = filters.then(|| {
+    let inline_filters = expanded && page == Page::Oscillators;
+    let responses = (filters || inline_filters).then(|| {
         let mut response = |mode, cutoff, res, slope| {
             let hz = value(cutoff);
             (
@@ -673,6 +674,29 @@ pub(super) fn render_body(
     };
     let attack_dial = control(wt::ATTACK, "attack", dial, Some(Codec::Seconds));
     let release_dial = control(wt::RELEASE, "release", dial, Some(Codec::Seconds));
+    let inline_headers = inline_filters.then(|| {
+        [
+            ("f1", wt::F1_MODE, wt::F1_CUTOFF),
+            ("f2", wt::F2_MODE, cutoff_b),
+        ]
+        .map(|(name, mode, cutoff)| {
+            let mode_control = control(mode, "mode", ControlPresentation::CompactSelector, None);
+            let frequency = if mode == wt::F2_MODE && linked {
+                heading("linked")
+            } else {
+                control(
+                    cutoff,
+                    "cutoff",
+                    ControlPresentation::MicroDial,
+                    Some(Codec::Hertz),
+                )
+            };
+            row()
+                .child(heading(name))
+                .child(mode_control)
+                .child(frequency)
+        })
+    });
     let drag = |mut graph: Div, parameter| {
         if let Some(ParameterControl::Float { entity, .. }) =
             view.device_panel.controls.get(&ParameterKey {
@@ -766,34 +790,51 @@ pub(super) fn render_body(
         }
         drag(graph, parameter)
     };
-    let (graph_a, graph_b) = if let Some([a, b]) = responses {
-        let plot = |parameter, (filter, hz): (wt::Filter, f32), selector: &'static str, color| {
-            drag(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .debug_selector(move || selector.into())
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| {
-                                paint_response(bounds, window, filter, hz, color, wave);
-                            },
-                        )
-                        .size_full(),
-                    ),
-                parameter,
-            )
-        };
+    let plot = |parameter, (filter, hz): (wt::Filter, f32), selector: &'static str, color| {
+        drag(
+            div()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .debug_selector(move || selector.into())
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            paint_response(bounds, window, filter, hz, color, wave);
+                        },
+                    )
+                    .size_full(),
+                ),
+            parameter,
+        )
+    };
+    let secondary = theme::color_in(theme, PaletteRole::Primary);
+    let inline = inline_headers
+        .zip(responses)
+        .map(|([first, second], [a, b])| {
+            div()
+                .flex()
+                .flex_col()
+                .h_full()
+                .w(px(160.))
+                .flex_shrink_0()
+                .gap(px(3.))
+                .child(first)
+                .child(device_composition::plot(
+                    theme,
+                    plot(wt::F1_CUTOFF, a, "wavetable-inline-filter-1", accent),
+                ))
+                .child(second)
+                .child(device_composition::plot(
+                    theme,
+                    plot(cutoff_b, b, "wavetable-inline-filter-2", secondary),
+                ))
+        });
+    let (graph_a, graph_b) = if let Some([a, b]) = responses.filter(|_| filters) {
         (
             plot(wt::F1_CUTOFF, a, "wavetable-filter-1", accent),
-            plot(
-                cutoff_b,
-                b,
-                "wavetable-filter-2",
-                theme::color_in(theme, PaletteRole::Primary),
-            ),
+            plot(cutoff_b, b, "wavetable-filter-2", secondary),
         )
     } else {
         let graph_a = make_graph(
@@ -809,7 +850,7 @@ pub(super) fn render_body(
             position_b,
             "wavetable-scan-b",
             "wavetable-scan-marker-b",
-            theme::color_in(theme, PaletteRole::Primary),
+            secondary,
             shape_b,
         );
         (graph_a, graph_b)
@@ -840,6 +881,7 @@ pub(super) fn render_body(
         .child(row().child(attack_dial).child(release_dial))
         .child(interpolation);
     body.child(section(header_a, graph_a, controls_a))
+        .children(inline)
         .child(section(header_b, graph_b, controls_b))
         .child(
             device_composition::dense_rail(theme, amp)
