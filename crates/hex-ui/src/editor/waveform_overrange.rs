@@ -92,7 +92,7 @@ impl Worker {
     pub(super) fn exit_observer(&self) -> Arc<AtomicBool> {
         self.worker.exit_observer()
     }
-    #[cfg(all(test, feature = "ui-unit-tier"))]
+    #[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]
     pub(super) fn saturated_for_test(
         request: &Request,
     ) -> (
@@ -311,7 +311,7 @@ fn calculate(job: Job) -> Option<Reply> {
     })
 }
 
-#[cfg(all(test, feature = "ui-unit-tier"))]
+#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]
 mod tests {
     use super::*;
     use hex_project::{Command, Created, Editor, Project};
