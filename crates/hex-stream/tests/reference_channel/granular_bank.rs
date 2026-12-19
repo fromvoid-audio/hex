@@ -48,7 +48,7 @@ fn source_fixture(
     rate: u32,
     nan_tail: bool,
 ) -> (Wav, VerifiedGranularSource, Vec<[f32; 2]>) {
-    let (wav, source, expected) =
+    let (wav, source, render_reference) =
         source_fixture_using(mode, rate, nan_tail, |raw, root, reader, plan| {
             VerifiedGranularSource::prepare_from_reader_on_control(
                 raw,
@@ -59,7 +59,7 @@ fn source_fixture(
                 || false,
             )
         });
-    (wav, source.unwrap(), expected)
+    (wav, source.unwrap(), render_reference())
 }
 fn preparation_limits() -> GranularSourcePreparationLimits {
     GranularSourcePreparationLimits {
@@ -83,7 +83,7 @@ fn source_fixture_using(
 ) -> (
     Wav,
     Result<VerifiedGranularSource, GranularSourceError>,
-    Vec<[f32; 2]>,
+    impl FnOnce() -> Vec<[f32; 2]>,
 ) {
     let (wav, pcm) = Wav::create(8192, false);
     if nan_tail {
@@ -131,18 +131,6 @@ fn source_fixture_using(
         (reader, plan)
     };
     let converted_frames = plan.output_frames();
-    let pcm = resample_with_version(
-        &Audio::new(48_000, pcm).unwrap(),
-        rate,
-        ResampleLimits {
-            max_source_frames: 8192,
-            max_output_frames: 16384,
-        },
-        version,
-    )
-    .unwrap()
-    .frames()
-    .to_vec();
     let mut editor = Editor::new(Project::new(rate).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
         .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
@@ -207,40 +195,54 @@ fn source_fixture_using(
         *reader.fingerprint(),
     )
     .unwrap();
-    let root = || {
+    let root = move |raw: &StreamedSourceMetadata| {
         streamed_granular_root(
-            &raw,
+            raw,
             editor.project().clip(clip).unwrap().audio_edit().unwrap(),
             editor.project().tempo_map(),
             &AtomicBool::new(false),
         )
         .unwrap()
     };
-    let (metadata, region, map, mode, pitch_cents, law) = root().into_parts();
-    let expected = hex_warp::render_with_resampler(
-        &hex_warp::Request {
-            attacks: &[],
-            input: hex_warp::Input {
-                frames: &pcm,
-                sample_rate: rate,
-                region_start: region.start(),
-                region_length: region.length(),
-                phase: region.phase(),
-                looping: region.looping(),
-                envelope: region.envelope(),
+    let source = prepare(raw.clone(), root(&raw), reader, plan);
+    // Admission and refusal cases need real media and preparation, but no
+    // resident render. Build the independent reference only for PCM checks.
+    let render_reference = move || {
+        let pcm = resample_with_version(
+            &Audio::new(48_000, pcm).unwrap(),
+            rate,
+            ResampleLimits {
+                max_source_frames: 8192,
+                max_output_frames: 16384,
             },
-            map: &map,
-            output_frames: metadata.playback_frames() as usize,
-            pitch_cents,
-            mode,
-        },
-        law,
-        &mut || false,
-    )
-    .unwrap()
-    .frames;
-    let source = prepare(raw.clone(), root(), reader, plan);
-    (wav, source, expected)
+            version,
+        )
+        .unwrap();
+        let (metadata, region, map, mode, pitch_cents, law) = root(&raw).into_parts();
+        hex_warp::render_with_resampler(
+            &hex_warp::Request {
+                attacks: &[],
+                input: hex_warp::Input {
+                    frames: pcm.frames(),
+                    sample_rate: rate,
+                    region_start: region.start(),
+                    region_length: region.length(),
+                    phase: region.phase(),
+                    looping: region.looping(),
+                    envelope: region.envelope(),
+                },
+                map: &map,
+                output_frames: metadata.playback_frames() as usize,
+                pitch_cents,
+                mode,
+            },
+            law,
+            &mut || false,
+        )
+        .unwrap()
+        .frames
+    };
+    (wav, source, render_reference)
 }
 
 #[test]
@@ -1357,7 +1359,7 @@ fn run_allocated_scratch_matches_manual_owner_and_exact_processing_limit() {
         for rate in [44_100, 48_000] {
             let (_wav, automatic, expected) = source_at_rate(mode, rate);
             let bound = automatic.reserved_processing_bytes();
-            let (_wav, manual, manual_expected) =
+            let (_wav, manual, render_manual_reference) =
                 source_fixture_using(mode, rate, false, |raw, root, reader, plan| {
                     VerifiedGranularSource::prepare(
                         GranularSourcePreparation {
@@ -1377,7 +1379,7 @@ fn run_allocated_scratch_matches_manual_owner_and_exact_processing_limit() {
                         || false,
                     )
                 });
-            assert_eq!(expected, manual_expected);
+            assert_eq!(expected, render_manual_reference());
             assert!(manual.unwrap().reserved_processing_bytes() >= bound);
             for short in [false, true] {
                 let (_wav, result, _) =
