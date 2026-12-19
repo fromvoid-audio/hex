@@ -1171,8 +1171,8 @@ fn project_sample_placement_publishes_or_refuses_before_commit() {
 fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     let observed = Arc::new(Observed::default());
     // One old pending owner and one candidate use the existing graph ceiling, as the
-    // production policy does per runtime role. This fixture's former20MB reservation could
-    // not reserve the existing3MiB keyboard allowance; no production limit is changed.
+    // production policy does per runtime role. This fixture's former 20 MB reservation could
+    // not reserve the existing 3 MiB keyboard allowance; no production limit is changed.
     let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES
         .checked_mul(2)
         .unwrap();
@@ -1219,9 +1219,11 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     assert!(observed.effect_compilations.load(Ordering::Acquire) > 0);
     assert!(added.playback.is_none());
     let track = added.state.project.tracks()[0].id();
+    // Keep an ordinary native voice alongside the sampler. The sampler owns
+    // the keyboard, expression and publication checks below.
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.operator"),
+        hex_devices::SINE_INSTRUMENT_TYPE_ID,
     )
     .unwrap();
     service
