@@ -820,7 +820,7 @@ with the arrangement timeline focused (and computer midi keyboard off):
 
 ## groups, return buses, multi-output, and sidechain routing
 
-hover a track input or output to underline the connected channels in arrangement or console. hover a specific send, feed or routing menu choice to trace its source and destination, including a proposed connection before you click. the lines show routing, even when a channel is muted. moving away clears them.
+in arrangement, open a track’s input or output menu and hover a routing choice to preview the connection. in console, hover a track input or output to underline the connected channels. hover a send or feed to trace its source and destination. the lines show routing, even when a channel is muted. moving away clears them.
 
 - right-click a track header or empty track area for **insert track** or **insert return track**. return buses stay pinned above **main** in arrangement.
 - in console, show **sends** and turn the lettered knob for the return you want. in arrangement, drag the bottom of a track header down to reveal the knobs. scroll sideways for more returns, or click **↗** for the full list at any height.

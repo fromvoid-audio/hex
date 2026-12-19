@@ -301,10 +301,6 @@ impl EditorView {
 
         let input_picker = div()
             .id(("track-input-picker", track_id.value()))
-            .on_hover(cx.listener(move |v, h: &bool, _, cx| {
-                let owner = RoutingOwner::Track(track_id);
-                v.hover_route(owner, owner, *h, cx);
-            }))
             .debug_selector(move || format!("track-input-picker-{}", track_id.value()))
             .relative()
             .flex_1()
@@ -381,10 +377,6 @@ impl EditorView {
 
         let output_picker = div()
             .id(("track-output-picker", track_id.value()))
-            .on_hover(cx.listener(move |v, h: &bool, _, cx| {
-                let owner = RoutingOwner::Track(track_id);
-                v.hover_route(owner, owner, *h, cx);
-            }))
             .debug_selector(move || format!("track-output-picker-{}", track_id.value()))
             .flex_1()
             .min_w_0()
@@ -789,28 +781,27 @@ mod tests {
         visual.simulate_resize(size(px(1100.0), px(700.0)));
         visual.run_until_parked();
 
-        // 1. Output picker on `src` -> select `bus` via canonical `SetTrackOutput`.
+        let source_marker = Box::leak(format!("route-track-{}", src.value()).into_boxed_str());
+        let bus_marker = Box::leak(format!("route-track-{}", bus.value()).into_boxed_str());
+        let input = visual
+            .debug_bounds(Box::leak(
+                format!("track-input-picker-{}", src.value()).into_boxed_str(),
+            ))
+            .expect("input picker bounds");
         let out_bounds = visual
             .debug_bounds(Box::leak(
                 format!("track-output-picker-{}", src.value()).into_boxed_str(),
             ))
             .expect("output picker bounds");
-        visual.simulate_mouse_move(out_bounds.center(), None, Modifiers::default());
-        visual.run_until_parked();
-        let source_marker = Box::leak(format!("route-track-{}", src.value()).into_boxed_str());
-        assert!(visual.debug_bounds(source_marker).is_some());
-        assert!(visual.debug_bounds("route-main").is_some());
-        assert!(
-            visual
-                .debug_bounds(Box::leak(
-                    format!("route-track-{}", bus.value()).into_boxed_str()
-                ))
-                .is_none()
-        );
-        visual.simulate_mouse_move(gpui::point(px(100.), px(10.)), None, Modifiers::default());
-        visual.run_until_parked();
-        assert!(visual.debug_bounds("route-main").is_none());
-        assert!(visual.debug_bounds(source_marker).is_none());
+        for picker in [input, out_bounds] {
+            visual.simulate_mouse_move(picker.center(), None, Modifiers::default());
+            visual.run_until_parked();
+            assert!(visual.debug_bounds(source_marker).is_none());
+            assert!(visual.debug_bounds("route-main").is_none());
+            assert!(visual.debug_bounds(bus_marker).is_none());
+        }
+
+        // Opening the menu still previews an explicit destination before committing.
         visual.simulate_mouse_down(out_bounds.center(), MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(out_bounds.center(), MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
@@ -822,13 +813,9 @@ mod tests {
             .expect("output menu item bounds");
         visual.simulate_mouse_move(item_bounds.center(), None, Modifiers::default());
         visual.run_until_parked();
-        assert!(
-            visual
-                .debug_bounds(Box::leak(
-                    format!("route-track-{}", bus.value()).into_boxed_str()
-                ))
-                .is_some()
-        );
+        assert!(visual.debug_bounds(bus_marker).is_some());
+        assert!(visual.debug_bounds(source_marker).is_some());
+        assert!(visual.debug_bounds("route-main").is_some());
         assert!(entity.read_with(&visual, |v, _| v.test_probes.last_enqueued_edit.is_none()));
         visual.simulate_mouse_down(
             item_bounds.center(),
