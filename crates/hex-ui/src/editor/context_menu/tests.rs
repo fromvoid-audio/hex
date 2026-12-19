@@ -3289,6 +3289,7 @@ fn track_menu_default_devices_survive_reload_and_clear(cx: &mut TestAppContext) 
         visual.run_until_parked();
     };
     choose(&mut visual, "save as default track");
+    pump(&editor, &mut visual);
     let root = files.root().join("config");
     assert!(
         hex_storage::preset::defaults::load_track(&root)
@@ -3308,6 +3309,7 @@ fn track_menu_default_devices_survive_reload_and_clear(cx: &mut TestAppContext) 
         );
     });
     choose(&mut visual, "clear default track");
+    pump(&editor, &mut visual);
     assert!(
         hex_storage::preset::defaults::load_track(&root)
             .unwrap()

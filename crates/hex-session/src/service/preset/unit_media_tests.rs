@@ -887,3 +887,53 @@ fn media_unit_failures_and_legacy_loads_retain_project_history_and_good_files() 
     assert!(root_after_v2.comparison().is_some());
     assert!(v2_loaded.state.project.device(child_fx).is_some());
 }
+
+#[test]
+fn track_default_retains_verified_sampler_audio_before_publish() {
+    let dir = Directory::new();
+    let wav = dir.0.join("original.wav");
+    let frames = [[0.25, -0.5], [0.125, 0.75], [-0.5, 0.125]];
+    write_wav(&wav, 11025, &frames);
+    let (service, _) = resident_service(16);
+    let (loaded, track, _) = load_sampler_track(&service, &wav);
+    fs::remove_file(wav).unwrap();
+    let (reply, receiver) = std::sync::mpsc::sync_channel(1);
+    service
+        .submit(Request::SaveTrackDefault {
+            project_generation: 0,
+            revision: loaded.state.revision,
+            track: Some(track),
+            root: dir.0.clone(),
+            reply,
+        })
+        .unwrap();
+    let saved = event(&service);
+    assert!(saved.error.is_none(), "{:?}", saved.error);
+    assert_eq!(saved.state.revision, loaded.state.revision);
+    let template = receiver.try_recv().unwrap().unwrap();
+    assert_eq!(
+        load_track_template(&dir.0).unwrap().as_ref(),
+        Some(&*template)
+    );
+    let asset = template.units()[0].1.assets()[0];
+    assert_eq!(asset.source_rate, 11025);
+    let store = originals::OriginalStore::new(&dir.0, 8192).unwrap();
+    store.load(asset, &AtomicBool::new(false)).unwrap();
+
+    let (reply, receiver) = std::sync::mpsc::sync_channel(1);
+    service
+        .submit(Request::SaveTrackDefault {
+            project_generation: 0,
+            revision: loaded.state.revision - 1,
+            track: None,
+            root: dir.0.clone(),
+            reply,
+        })
+        .unwrap();
+    assert!(event(&service).error.is_some());
+    assert!(receiver.try_recv().is_err());
+    assert_eq!(
+        load_track_template(&dir.0).unwrap().as_ref(),
+        Some(&*template)
+    );
+}

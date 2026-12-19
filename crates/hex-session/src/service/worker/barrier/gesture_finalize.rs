@@ -185,6 +185,17 @@ impl WorkerLoop {
                 *expected,
             )
             .err(),
+            Request::SaveTrackDefault {
+                project_generation: g,
+                revision: r,
+                track,
+                ..
+            } if *g != project_generation
+                || *r != revision
+                || track.is_some_and(|id| session.project().track(id).is_none()) =>
+            {
+                Some("track changed · save the default again".into())
+            }
             Request::SaveChainPreset {
                 project_generation: g,
                 revision: r,

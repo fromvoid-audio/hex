@@ -1,5 +1,5 @@
 //! New-track gain and device preferences and admission-time capture. Persistence runs
-//! on a background executor; a pending or failed save never changes the value
+//! on control workers; a pending or failed save never changes the value
 //! used by a creation request. Empty track display follows its own ordered
 //! Service reply while project and audio preparation retain canonical custody.
 use super::{
@@ -17,6 +17,7 @@ use hex_widgets::{
     NumericControlPresentation, NumericEventPhase, NumericScale, NumericSpec,
 };
 use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
 
 struct Binding {
     control: Entity<NumericControl>,
@@ -52,6 +53,7 @@ pub(super) struct State {
     path: Option<PathBuf>,
     committed: TrackDefaults,
     pub(super) has_template: bool,
+    template_reply: Option<mpsc::Receiver<Option<Arc<hex_project::TrackTemplate>>>>,
     loading: bool,
     saving: bool,
     writable: bool,
@@ -68,6 +70,7 @@ impl State {
             path,
             committed: TrackDefaults::default(),
             has_template: false,
+            template_reply: None,
             loading: true,
             saving: false,
             writable: true,
@@ -128,7 +131,7 @@ impl EditorView {
             return;
         };
         #[cfg(test)]
-        let test_environment = std::sync::Arc::clone(&self.test_environment);
+        let test_environment = Arc::clone(&self.test_environment);
         let this = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let result = cx
@@ -150,7 +153,7 @@ impl EditorView {
                 match template.and_then(|template| {
                     let enabled = template.is_some();
                     view.service
-                        .set_default_track_template(template.map(std::sync::Arc::new))?;
+                        .set_default_track_template(template.map(Arc::new))?;
                     Ok(enabled)
                 }) {
                     Ok(enabled) => state.has_template = enabled,
@@ -199,59 +202,46 @@ impl EditorView {
             cx.notify();
             return;
         };
-        let Some(project) = self.state.as_ref().map(|state| state.project.clone()) else {
+        let Some(current) = &self.state else {
             return;
         };
-        state.saving = true;
-        self.status = "saving default track…".into();
-        #[cfg(test)]
-        let test_environment = self.test_environment.clone();
-        let this = cx.entity().downgrade();
-        cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    #[cfg(test)]
-                    let _test_environment = test_environment;
-                    let template = source
-                        .map(|track| project.capture_track_template(track))
-                        .transpose()
-                        .map_err(|error| error.to_string())?;
-                    let warning = hex_session::service::preset::save_track_template(
-                        &root,
-                        template.as_ref(),
-                    )?;
-                    Ok::<_, String>((template.map(std::sync::Arc::new), warning))
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.settings.track_defaults.saving = false;
-                match result.and_then(|(template, warning)| {
-                    view.service.set_default_track_template(template)?;
-                    Ok(warning)
-                }) {
-                    Ok(warning) => {
-                        view.settings.track_defaults.has_template = source.is_some();
-                        view.status = if source.is_some() {
-                            "default track saved"
-                        } else {
-                            "default track cleared"
-                        }
-                        .into();
-                        if let Some(message) = warning {
-                            view.error = Some(message.into());
-                        }
-                    }
-                    Err(error) => {
-                        view.status = "default track unchanged".into();
-                        view.error = Some(format!("could not save default track · {error}").into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let (reply, receiver) = mpsc::sync_channel(1);
+        if self.enqueue(Request::SaveTrackDefault {
+            project_generation: self.project_generation,
+            revision: current.revision,
+            track: source,
+            root,
+            reply,
+        }) {
+            let state = &mut self.settings.track_defaults;
+            state.saving = true;
+            state.template_reply = Some(receiver);
+            self.status = "saving default track…".into();
+        }
         cx.notify();
+    }
+
+    /// The worker sends only after atomic publication. Refusal or dropping
+    /// a queued request disconnects this one-shot without replacing the default.
+    pub(super) fn poll_track_template_save(&mut self) -> bool {
+        let state = &mut self.settings.track_defaults;
+        let Some(reply) = &state.template_reply else {
+            return false;
+        };
+        match reply.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => {}
+            Ok(template) => {
+                let enabled = template.is_some();
+                match self.service.set_default_track_template(template) {
+                    Ok(()) => state.has_template = enabled,
+                    Err(error) => self.error = Some(error.into()),
+                }
+            }
+        }
+        state.saving = false;
+        state.template_reply = None;
+        true
     }
 
     fn save_track_defaults_value(&mut self, preferences: TrackDefaults, cx: &mut Context<Self>) {
@@ -270,7 +260,7 @@ impl EditorView {
         state.saving = true;
         state.error = None;
         #[cfg(test)]
-        let test_environment = std::sync::Arc::clone(&self.test_environment);
+        let test_environment = Arc::clone(&self.test_environment);
         let this = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let result = cx

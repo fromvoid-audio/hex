@@ -432,24 +432,46 @@ pub fn load_track_template(root: &Path) -> Result<Option<hex_project::TrackTempl
 
 /// Publish or clear on a control worker. A successful publication with a
 /// directory-sync warning is already visible and must update the active setting.
-pub fn save_track_template(
+pub(super) fn publish_track_default(
+    session: &Session,
+    track: Option<hex_project::TrackId>,
     root: &Path,
-    template: Option<&hex_project::TrackTemplate>,
-) -> Result<Option<String>, String> {
-    validate_default_root(root)?;
-    if let Some(template) = template {
+) -> Result<(Option<hex_project::TrackTemplate>, Option<String>), String> {
+    load_track_template(root)?;
+    let template = track
+        .map(|track| {
+            session
+                .project()
+                .capture_track_template_with_verified_originals(track, |asset| {
+                    session
+                        .native_assets
+                        .original_source_facts_on_control(asset)
+                        .ok()
+                })
+        })
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    if let Some(template) = &template {
         if template.units().is_empty() {
             return Err("choose a track with devices".into());
         }
         validate_template(template)?;
-    }
-    match hex_storage::preset::defaults::save_track(root, template) {
-        Ok(()) => Ok(None),
-        Err(error @ hex_storage::preset::Error::PublishedButNotDurable { .. }) => {
-            Ok(Some(error.to_string()))
+        for (_, unit) in template.units() {
+            if !unit.assets().is_empty() {
+                originals::OriginalStore::new(root, original_frame_budget(session))
+                    .and_then(|store| store.retain_unit(session, unit, &session.shutdown))
+                    .map_err(|error| error.to_string())?;
+            }
         }
-        Err(error) => Err(error.to_string()),
     }
+    let warning = match hex_storage::preset::defaults::save_track(root, template.as_ref()) {
+        Ok(()) => None,
+        Err(error @ hex_storage::preset::Error::PublishedButNotDurable { .. }) => {
+            Some(error.to_string())
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    Ok((template, warning))
 }
 
 pub(super) fn validate_default_root(root: &Path) -> Result<(), String> {

@@ -154,6 +154,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::ContinueSamplerEdit
         | Request::SaveDevicePreset { .. }
         | Request::SaveDeviceDefault { .. }
+        | Request::SaveTrackDefault { .. }
         | Request::SaveChainPreset { .. }
         | Request::SaveDeviceUnitPreset { .. }
         | Request::SaveDeviceUnitDefault { .. }

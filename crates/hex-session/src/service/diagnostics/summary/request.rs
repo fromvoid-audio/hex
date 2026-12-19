@@ -281,6 +281,9 @@ pub(in super::super) fn request(value: &Request) -> Description {
         Request::SaveDevicePreset { path, .. } => {
             describe!("save_device_preset"; ["path_redacted_bytes" => path.as_os_str().len()]; omitted="owner")
         }
+        Request::SaveTrackDefault { root, .. } => {
+            describe!("save_track_default"; ["root_redacted_bytes" => root.as_os_str().len()]; omitted="track")
+        }
         Request::SaveDeviceDefault { root, .. } => {
             describe!("save_device_default"; ["root_redacted_bytes" => root.as_os_str().len()]; omitted="owner")
         }

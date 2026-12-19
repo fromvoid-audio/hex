@@ -166,6 +166,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::SaveDeviceUnitPreset { .. }
         | Request::SaveDeviceUnitDefault { .. }
         | Request::SaveDeviceDefault { .. }
+        | Request::SaveTrackDefault { .. }
         | Request::Open(_)
         | Request::OpenWith { .. }
         | Request::NewWithAudioMode { .. }
