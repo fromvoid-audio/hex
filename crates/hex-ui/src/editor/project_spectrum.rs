@@ -1,4 +1,4 @@
-//! View-only project analyzer with Prism-inspired calibrated display,
+//! Project analyzer and temporary mix/reference listening controls with Prism-inspired calibrated display,
 //! interactive crosshair/note readout, display-side slope/smoothing/range/peak
 //! controls, freeze capture, and an isolated canvas entity so 60 Hz spectrum
 //! animation and crosshair movement repaint without invalidating `EditorView`.
@@ -11,6 +11,7 @@ use gpui::{
     MouseMoveEvent, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent, SharedString, WeakEntity,
     Window, canvas, div, prelude::*, px, rgb,
 };
+use hex_audio::reference_player::MonitorBand;
 use hex_audio::spectrum::{
     FLOOR_DBFS, SPECTRUM_BANDS, SpectrumFrame, SpectrumSettings, band_center_hz,
 };

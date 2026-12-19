@@ -8,11 +8,13 @@
 
 mod callback;
 mod control;
+mod monitor;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use callback::Callback;
 pub use control::Control;
+pub use monitor::MonitorBand;
 
 use hex_engine::Audio;
 use rtrb::RingBuffer;
@@ -35,6 +37,7 @@ pub(super) struct Shared {
     pub(super) playing: AtomicBool,
     pub(super) play_epoch: AtomicU64,
     pub(super) eof_play_epoch: AtomicU64,
+    monitor_band: AtomicU32,
     pub(super) monitor_reference: AtomicBool,
     pub(super) loop_seq: AtomicU64,
     pub(super) loop_enabled: AtomicBool,
@@ -48,6 +51,13 @@ pub(super) struct Shared {
 }
 
 impl Shared {
+    fn monitor_band(&self) -> MonitorBand {
+        MonitorBand::ALL
+            .get(self.monitor_band.load(std::sync::atomic::Ordering::Acquire) as usize)
+            .copied()
+            .unwrap_or_default()
+    }
+
     fn new() -> Self {
         Self {
             generation: AtomicU64::new(0),
@@ -55,6 +65,7 @@ impl Shared {
             playing: AtomicBool::new(false),
             play_epoch: AtomicU64::new(0),
             eof_play_epoch: AtomicU64::new(0),
+            monitor_band: AtomicU32::new(MonitorBand::Full as u32),
             monitor_reference: AtomicBool::new(false),
             loop_seq: AtomicU64::new(0),
             loop_enabled: AtomicBool::new(false),
@@ -75,6 +86,7 @@ pub struct Snapshot {
     pub generation: u64,
     pub loaded: bool,
     pub playing: bool,
+    pub monitor_band: MonitorBand,
     pub monitor_reference: bool,
     pub loop_enabled: bool,
     pub loop_start: u64,
@@ -123,6 +135,7 @@ pub(crate) fn channel(rate: u32) -> (Control, Callback) {
             cached_loop_end: 0,
             gain: 1.0,
             gain_step: five_ms_step,
+            monitor: monitor::Monitor::new(rate),
             monitor_mix: 0.0,
             crossfade_step: five_ms_step,
             last_frame: [0.0; 2],

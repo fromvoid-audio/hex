@@ -1,4 +1,4 @@
-use super::{MAX_REFERENCE_GAIN, ReferenceMedia, Shared, Snapshot};
+use super::{MAX_REFERENCE_GAIN, MonitorBand, ReferenceMedia, Shared, Snapshot};
 use hex_engine::{Audio, Invalid};
 use rtrb::{Consumer, Producer, PushError};
 use std::sync::{
@@ -158,6 +158,15 @@ impl Control {
         Ok(())
     }
 
+    /// Audition a band of the current output, even without reference media.
+    pub fn set_monitor_band(&self, band: MonitorBand) -> Result<(), Invalid> {
+        if band != MonitorBand::Full && !self.permitted() {
+            return Err(Invalid("monitor output is unavailable"));
+        }
+        self.shared.monitor_band.store(band as u32, Release);
+        Ok(())
+    }
+
     /// Switch A/B monitoring between the project mix (`false`) and reference track (`true`).
     pub fn set_monitor(&mut self, monitor: bool) -> Result<(), Invalid> {
         if !self.permitted() {
@@ -191,6 +200,7 @@ impl Control {
             loaded,
             playing,
             monitor_reference,
+            monitor_band: self.shared.monitor_band(),
             loop_enabled: self.loop_enabled,
             loop_start: self.loop_start,
             loop_end: self.loop_end,

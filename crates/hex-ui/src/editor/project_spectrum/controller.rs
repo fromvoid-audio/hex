@@ -2,6 +2,28 @@
 use super::*;
 
 impl EditorView {
+    pub(super) fn spectrum_monitor_band(&self) -> Option<MonitorBand> {
+        self.audio
+            .as_ref()?
+            .control
+            .reference_snapshot()
+            .filter(|s| s.available)
+            .map(|s| s.monitor_band)
+    }
+
+    pub(super) fn toggle_spectrum_band(&self, band: MonitorBand, cx: &mut Context<Self>) {
+        if let Some(audio) = &self.audio {
+            let target = if self.spectrum_monitor_band() == Some(band) {
+                MonitorBand::Full
+            } else {
+                band
+            };
+            // The controls reflect the accepted audio setting on the next paint.
+            let _ = audio.control.set_monitor_band(target);
+            cx.notify();
+        }
+    }
+
     pub(in crate::editor) fn clear_range_spectrum_source(&mut self) {
         self.device_panel.project_spectrum.range_source = None;
     }
@@ -110,6 +132,15 @@ impl EditorView {
             && self.device_panel.project_spectrum.expanded
             && !self.persistence.opening_project
             && !self.device_panel.sample_recorder.visible;
+        if (!spectrum_visible || self.device_panel.reference_player.visible)
+            && let Some(audio) = &self.audio
+            && audio
+                .control
+                .reference_snapshot()
+                .is_some_and(|s| s.monitor_band != MonitorBand::Full)
+        {
+            let _ = audio.control.set_monitor_band(MonitorBand::Full);
+        }
         let reference_metering = !self.persistence.opening_project
             && self.has_reference_track()
             && (self.device_panel.reference_player.visible

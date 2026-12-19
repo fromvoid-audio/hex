@@ -2597,6 +2597,7 @@ dependencies = [
  "crossbeam-queue",
  "hex-device-packages",
  "hex-devices",
+ "hex-dsp",
  "hex-engine",
  "hex-lattice",
  "hex-lattice-contract",

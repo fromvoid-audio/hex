@@ -1201,3 +1201,42 @@ fn selected_solo_waveform_uses_final_stereo_output_only_for_the_complete_solo_se
         check(model.project(), &[kick, other], 7, true);
     });
 }
+
+#[gpui::test]
+fn spectrum_listening_controls_toggle_without_freezing_and_reset_on_close(cx: &mut TestAppContext) {
+    use hex_audio::reference_player::MonitorBand;
+    let fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.simulate_resize(size(px(1280.0), px(800.0)));
+    visual.run_until_parked();
+    for (selector, expected) in [
+        ("project-spectrum-listen-low", MonitorBand::Low),
+        ("project-spectrum-listen-low", MonitorBand::Full),
+        ("project-spectrum-listen-sub", MonitorBand::Sub),
+        ("project-spectrum-listen-mid", MonitorBand::Mid),
+        ("project-spectrum-listen-presence", MonitorBand::Presence),
+        ("project-spectrum-listen-full", MonitorBand::Full),
+        ("project-spectrum-listen-high", MonitorBand::High),
+        ("project-spectrum-toggle", MonitorBand::Full),
+    ] {
+        let pos = visual.debug_bounds(selector).expect(selector).center();
+        visual.simulate_click(pos, Modifiers::default());
+        visual.run_until_parked();
+        fixture.editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.audio
+                    .as_ref()
+                    .unwrap()
+                    .control
+                    .reference_snapshot()
+                    .unwrap()
+                    .monitor_band,
+                expected,
+                "{selector}"
+            );
+            assert!(!view.device_panel.project_spectrum.options.frozen);
+        });
+    }
+    drop(visual);
+    fixture.finish(cx);
+}

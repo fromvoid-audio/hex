@@ -237,6 +237,10 @@ fn reference_player_and_master_spectrum_capture_concurrently_without_callback_al
     control.reference_player.set_loop(true, 0, 0).unwrap();
     control.reference_player.set_playing(true).unwrap();
     control.reference_player.set_monitor(true).unwrap();
+    control
+        .reference_player
+        .set_monitor_band(crate::reference_player::MonitorBand::Low)
+        .unwrap();
 
     let mut actual = [[0.0; 2]; 256];
     let now = Instant::now();
@@ -265,6 +269,11 @@ fn reference_player_and_master_spectrum_capture_concurrently_without_callback_al
     }
     #[cfg(not(feature = "allocation-probe"))]
     pump();
+
+    assert!(
+        actual.iter().flatten().all(|sample| sample.abs() < 0.001),
+        "low-band listening should remove the 4 khz reference tone from output"
+    );
 
     let deadline = Instant::now() + DELIVERY_BOUND;
     let published = loop {
