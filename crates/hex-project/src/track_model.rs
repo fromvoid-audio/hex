@@ -71,7 +71,6 @@ pub const MAX_GROUP_TRACK_LIMIT: u16 = 999;
 pub struct TrackData {
     pub(crate) group_output_mutes: Arc<[GroupOutputMuteRange]>,
     pub(crate) focal_ranges: Arc<[FocalRange]>,
-    pub(crate) tag_order: Vec<TrackTag>,
     pub(crate) tags: Vec<TrackTag>,
     pub(crate) kind: TrackKind,
     pub(crate) parent_group: Option<TrackId>,

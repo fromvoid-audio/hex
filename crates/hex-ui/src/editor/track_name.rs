@@ -1,4 +1,4 @@
-//! Typed header focus and one bounded text draft over canonical name/tag edits.
+//! Typed header focus and one bounded text draft over canonical name and group limit edits.
 //! Existing draft barriers, cancellation and open finalization own both text domains.
 use super::{
     CancelTrackName, CommitTrackName, EditorView, RemoveHeaderTracks, RenameTrack,
@@ -58,14 +58,12 @@ pub(super) struct TrackNameState {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HeaderEditMode {
     Name,
-    Tags,
     GroupTrackLimit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum HeaderEditKind {
     Name,
-    Tags(Vec<hex_project::TrackTag>),
     GroupTrackLimit(Option<u16>),
 }
 
@@ -81,9 +79,6 @@ impl NameEdit {
     fn matches(&self, project: &Project) -> bool {
         match &self.kind {
             HeaderEditKind::Name => self.target.name(project) == Some(self.original.as_str()),
-            HeaderEditKind::Tags(tags) => {
-                matches!(self.target, Target::Track(id) if project.track(id).is_some_and(|track| track.tags() == tags.as_slice()))
-            }
             HeaderEditKind::GroupTrackLimit(limit) => {
                 matches!(self.target, Target::Track(id) if project.track(id).is_some_and(|track| track.is_group() && track.group_track_limit() == *limit))
             }
@@ -107,19 +102,6 @@ pub(super) fn parse_group_track_limit(text: &str) -> Result<Option<u16>, hex_pro
         ));
     }
     Ok(Some(value))
-}
-pub(super) fn parse_tags(text: &str) -> Result<Vec<hex_project::TrackTag>, hex_project::Invalid> {
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut tags = Vec::new();
-    for value in text.split(',') {
-        if tags.len() == hex_project::MAX_TRACK_TAGS {
-            return Err(hex_project::Invalid("a track supports at most 16 tags"));
-        }
-        tags.push(hex_project::TrackTag::new(value)?);
-    }
-    Ok(tags)
 }
 impl TrackNameState {
     pub(super) fn is_editing(&self) -> bool {
@@ -415,7 +397,7 @@ impl EditorView {
                 self.focus.focus(window);
             }
         }
-        // Inline tag and group-limit inputs can lose actual window focus before
+        // Inline group-limit inputs can lose actual window focus before
         // GPUI delivers their deferred blur notification. Retire only this
         // current draft; no hidden edit may keep header/loop guards active.
         if self.tracks.name.edit.as_ref().is_some_and(|edit| {
@@ -472,22 +454,6 @@ impl EditorView {
             self.begin_name_target(target, window, cx);
         }
     }
-    pub(super) fn begin_captured_track_tags(
-        &mut self,
-        track: TrackId,
-        generation: u64,
-        revision: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if generation == self.project_generation
-            && self.state.as_ref().is_some_and(|state| {
-                state.revision == revision && state.project.track(track).is_some()
-            })
-        {
-            self.begin_header_text(Target::Track(track), HeaderEditMode::Tags, window, cx);
-        }
-    }
     pub(super) fn begin_group_track_limit(
         &mut self,
         track: TrackId,
@@ -529,7 +495,6 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let blocked_message = match mode {
-            HeaderEditMode::Tags => Some("finish or cancel the current edit before editing tags"),
             HeaderEditMode::GroupTrackLimit => {
                 Some("finish or cancel the current edit before editing group track limit")
             }
@@ -570,19 +535,6 @@ impl EditorView {
                 };
                 (HeaderEditKind::Name, original)
             }
-            HeaderEditMode::Tags => {
-                let Target::Track(track) = target else { return };
-                let Some(track) = state.project.track(track) else {
-                    return;
-                };
-                let tags = track.tags().to_vec();
-                let original = tags
-                    .iter()
-                    .map(|tag| tag.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                (HeaderEditKind::Tags(tags), original)
-            }
             HeaderEditMode::GroupTrackLimit => {
                 let Target::Track(track) = target else { return };
                 let Some(track) = state.project.track(track).filter(|t| t.is_group()) else {
@@ -595,7 +547,6 @@ impl EditorView {
         };
         let input = cx.new(|cx| match mode {
             HeaderEditMode::Name => browser_input::name(original.clone(), cx),
-            HeaderEditMode::Tags => browser_input::tags(original.clone(), cx),
             HeaderEditMode::GroupTrackLimit => {
                 browser_input::group_track_limit(original.clone(), cx)
             }
@@ -639,20 +590,6 @@ impl EditorView {
             && text != edit.original
         {
             match &edit.kind {
-                HeaderEditKind::Tags(_) => match (edit.target, parse_tags(&text)) {
-                    (Target::Track(track), Ok(tags)) => {
-                        self.enqueue_device_barrier(Request::Edit(Command::from(
-                            hex_project::TrackCommand::SetTrackTags { track, tags },
-                        )));
-                    }
-                    (_, Err(error)) => {
-                        self.error = Some(error.to_string().into());
-                        if keep_invalid {
-                            self.tracks.name.edit = Some(edit);
-                        }
-                    }
-                    _ => {}
-                },
                 HeaderEditKind::GroupTrackLimit(original_limit) => {
                     match (edit.target, parse_group_track_limit(&text)) {
                         (Target::Track(track), Ok(limit)) => {
@@ -702,7 +639,6 @@ impl EditorView {
                 .as_ref()
                 .is_some_and(|state| edit.matches(&state.project))
             || match &edit.kind {
-                HeaderEditKind::Tags(_) => parse_tags(name).is_err(),
                 HeaderEditKind::GroupTrackLimit(_) => parse_group_track_limit(name).is_err(),
                 HeaderEditKind::Name => {
                     name.trim().is_empty()
@@ -740,16 +676,6 @@ impl EditorView {
             .unwrap_or(&self.focus)
             .focus(window);
         cx.notify();
-    }
-    pub(super) fn track_tags_input(&self, track: TrackId) -> Option<Entity<TextInput>> {
-        self.tracks
-            .name
-            .edit
-            .as_ref()
-            .filter(|edit| {
-                edit.target == Target::Track(track) && matches!(edit.kind, HeaderEditKind::Tags(_))
-            })
-            .map(|edit| edit.input.clone())
     }
     pub(super) fn group_track_limit_input(&self, track: TrackId) -> Option<Entity<TextInput>> {
         self.tracks

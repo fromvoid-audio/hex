@@ -137,15 +137,6 @@ pub(super) fn name(content: String, cx: &mut Context<TextInput>) -> TextInput {
     input.select_all_text(cx);
     input
 }
-/// Bounded comma-separated labels use the shared native value input.
-pub(super) fn tags(content: String, cx: &mut Context<TextInput>) -> TextInput {
-    let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
-    settings.max_bytes = hex_project::MAX_TRACK_TAGS * (hex_project::MAX_TRACK_TAG_BYTES + 2);
-    let mut input = TextInput::new(cx, settings);
-    input.set_text(&content, cx);
-    input.select_all_text(cx);
-    input
-}
 /// Compact 3-digit (`1..=999`) visual group track-count warning limit input.
 pub(super) fn group_track_limit(content: String, cx: &mut Context<TextInput>) -> TextInput {
     let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);

@@ -205,7 +205,6 @@ fn invalid_split_positions_and_limits_leave_state_and_redo_untouched() {
         }],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -341,7 +340,6 @@ fn exhausted_id_space_refuses_split_without_state_or_history_changes() {
         }],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,

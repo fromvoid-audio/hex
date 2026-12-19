@@ -1025,7 +1025,6 @@ fn mutable_handoff_refuses_pre_cut_note_on_new_track_then_allows_cleared_retry()
         let session_note = 25;
         snapshot.tracks.push(TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,

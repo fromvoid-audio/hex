@@ -46,7 +46,6 @@ fn fixture() -> Result<Project, hex_project::Invalid> {
             .collect();
         tracks.push(TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,

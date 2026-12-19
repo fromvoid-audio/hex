@@ -1,6 +1,7 @@
 //! Compact tag controls and bounded menus over canonical track metadata.
 //! Selection delegates to its existing owner; the cached visibility projection
-//! owns the view filter. Neither interaction sends an audio/project edit.
+//! owns the view filter. The picker assigns one tag per track. Historical
+//! multi-tag tracks stay intact until explicitly reassigned.
 use super::{EditorView, context_menu::EditorContextAction};
 use crate::{
     context_menu::{MenuItem, PopupMenu},
@@ -11,7 +12,7 @@ use hex_project::{Track, TrackId, TrackTag};
 use std::collections::BTreeSet;
 mod picker;
 const PAGE: usize = 24;
-// Older projects and comma-separated text edits may lack a palette entry.
+// Older projects may lack a palette entry.
 // A fixed byte hash keeps this display cue stable across sessions/platforms.
 fn tag_element_color(tag: &TrackTag) -> hex_project::ElementColor {
     let hash = tag.as_str().bytes().fold(2_166_136_261_u32, |hash, byte| {
@@ -78,7 +79,7 @@ impl Action {
     }
     pub(super) fn label(&self) -> gpui::SharedString {
         match self {
-            Self::Edit { .. } => "edit tags · comma separated".into(),
+            Self::Edit { .. } => "track tag…".into(),
             Self::Filter { tag: Some(tag), .. } => format!("filter: {}", tag.as_str()).into(),
             Self::Filter { tag: None, .. } => "clear tag filter".into(),
             Self::Select { tag, .. } => format!("select: {}", tag.as_str()).into(),
@@ -105,11 +106,7 @@ impl EditorView {
             return;
         }
         match action {
-            Action::Edit {
-                generation,
-                revision,
-                track,
-            } => self.begin_captured_track_tags(track, generation, revision, window, cx),
+            Action::Edit { track, .. } => self.open_tag_picker(track, window, cx),
             Action::Filter { tag, .. } => self.set_track_tag_filter(tag, cx),
             Action::Select { track, tag, .. } => {
                 self.select_tag_tracks(&tag, gpui::Modifiers::default(), Some(track), window, cx)
@@ -288,17 +285,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         let id = track.id();
-        if let Some(input) = self.track_tags_input(id) {
-            return Some(
-                div()
-                    .id(("track-tags-editor", id.value()))
-                    .debug_selector(move || format!("track-tags-input-{}", id.value()))
-                    .w(px(92.))
-                    .min_w_0()
-                    .child(input),
-            );
-        }
-        let first = track.primary_tag()?.clone();
+        let first = track.tags().first()?.clone();
         let click = first.clone();
         let all = track
             .tags()

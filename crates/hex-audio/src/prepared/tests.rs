@@ -255,7 +255,6 @@ fn spectrum_graph(
         }],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -454,7 +453,6 @@ fn native_effect_track_and_return_graph(
         }],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -622,7 +620,6 @@ fn compressor_track_and_return_graph(threshold_db: f32) -> Playback {
         }],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -809,7 +806,6 @@ fn native_track_and_return_graph(
         }],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -1525,7 +1521,6 @@ fn session_audio_graph() -> (
         }],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -1647,7 +1642,6 @@ fn session_playback(track_id: u64) -> Playback {
         assets: Vec::new(),
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,

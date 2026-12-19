@@ -239,7 +239,6 @@ fn duplicate_overflow_and_clip_limit_refuse_atomically() {
         }],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,

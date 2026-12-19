@@ -69,7 +69,6 @@ pub fn project(
         }
         track_snapshots.push(TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,

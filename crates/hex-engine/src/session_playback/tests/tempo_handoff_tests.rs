@@ -1567,7 +1567,6 @@ fn reordered_tracks_keep_project_order_and_deleted_arrangement_tail_uses_old_mix
     for (track_id, clip_id, note_id, gain) in [(7, 13, 14, 0.25), (10, 11, 12, 0.75)] {
         snapshot.tracks.push(TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -1800,7 +1799,6 @@ fn moving_selected_clip_to_another_track_releases_old_route() {
     let mut snapshot = original.snapshot();
     snapshot.tracks.push(TrackSnapshot {
         group_output_mutes: Vec::new(),
-        tag_order: Vec::new(),
         tags: Vec::new(),
         kind: hex_project::TrackKind::Ordinary,
         parent_group: None,

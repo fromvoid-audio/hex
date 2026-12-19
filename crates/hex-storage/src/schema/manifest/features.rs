@@ -901,13 +901,7 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         "track_tag_colors",
         crate::TRACK_TAG_COLORS_SCHEMA_VERSION,
         "older schema cannot save track tag colors",
-        |project| {
-            !project.tag_colors().is_empty()
-                || project
-                    .tracks()
-                    .iter()
-                    .any(|track| !track.tag_order().is_empty())
-        },
+        |project| !project.tag_colors().is_empty(),
         ManifestGate::DecodedProject {
             refusal: "schemas before 168 cannot carry track tag colors",
         },

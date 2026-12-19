@@ -381,7 +381,6 @@ impl Project {
                 .iter()
                 .map(|track| TrackSnapshot {
                     group_output_mutes: track.group_output_mutes().to_vec(),
-                    tag_order: track.tag_order.clone(),
                     tags: track
                         .tags
                         .iter()

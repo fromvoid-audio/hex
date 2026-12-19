@@ -50,7 +50,7 @@ impl EditorView {
     ) -> gpui::Stateful<Div> {
         let id = track.id();
         let theme = theme::ActiveTheme::get(cx);
-        let tag = track.primary_tag();
+        let tag = track.tags().first();
         let edge = theme.color(theme::PaletteRole::Background);
         let color = tag.map_or(theme.color(theme::PaletteRole::Muted), |tag| {
             theme::element_colors(theme, self.tag_color(tag)).accent
@@ -86,7 +86,12 @@ impl EditorView {
             )
     }
 
-    fn open_tag_picker(&mut self, track: TrackId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_tag_picker(
+        &mut self,
+        track: TrackId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !crate::editor::device_panel::finalize_controls(self, cx)
             || !self.track_view_change_available(cx)
         {
@@ -189,19 +194,16 @@ impl EditorView {
             };
             tag
         };
-        let command = if owner.has_tag(&tag) {
+        let command = if owner.tags() == std::slice::from_ref(&tag) {
             if row.is_none() {
                 self.tag_picker_error("this track already has that tag", cx);
                 return;
             }
-            let mut tags = owner.tags().to_vec();
-            tags.retain(|entry| entry != &tag);
-            TrackCommand::SetTrackTags { track, tags }
-        } else {
-            if owner.tags().len() >= hex_project::MAX_TRACK_TAGS {
-                self.tag_picker_error("remove a tag first · 16 per track", cx);
-                return;
+            TrackCommand::SetTrackTags {
+                track,
+                tags: Vec::new(),
             }
+        } else {
             let color = if picker.choices.contains(&tag) {
                 self.tag_color(&tag)
             } else {
@@ -233,6 +235,12 @@ impl EditorView {
         let theme = theme::ActiveTheme::get(cx);
         let style = theme::control_style(theme);
         let track = picker.track;
+        let owner = self.state.as_ref()?.project.track(track)?;
+        let hint = if owner.tags().len() > 1 {
+            "choose one to replace all previous tags"
+        } else {
+            "choose one · click the selected tag to clear"
+        };
         let mut swatches = div().flex().gap(px(7.)).items_center();
         for (index, color) in ElementColor::TRACK_CHOICES.into_iter().enumerate() {
             swatches = swatches.child(
@@ -314,7 +322,7 @@ impl EditorView {
                     div()
                         .flex()
                         .justify_between()
-                        .child(theme::text("track tags"))
+                        .child(theme::text("track tag"))
                         .child(
                             div()
                                 .id("close-track-tags")
@@ -351,6 +359,7 @@ impl EditorView {
                 )
                 .children(picker.error.map(|error| {
                     div()
+                        .debug_selector(|| "track-tag-validation".into())
                         .text_color(rgb(style.accent))
                         .child(theme::text(error))
                 }))
@@ -361,7 +370,7 @@ impl EditorView {
                             .border_t_1()
                             .border_color(rgb(style.border))
                             .text_color(rgb(style.muted))
-                            .child(theme::text("click to add or remove")),
+                            .child(theme::text(hint)),
                     )
                     .child(rows)
                 });

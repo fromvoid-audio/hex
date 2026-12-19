@@ -147,7 +147,6 @@ impl Project {
             let crate::TrackData {
                 group_output_mutes,
                 focal_ranges,
-                tag_order,
                 tags,
                 kind,
                 parent_group,
@@ -191,7 +190,6 @@ impl Project {
                 || input_monitoring != &next.input_monitoring
                 || color != &next.color
                 || id != &next.id
-                || tag_order != &next.tag_order
                 || tags != &next.tags
                 || group_output_mutes != &next.group_output_mutes
                 || focal_ranges != &next.focal_ranges

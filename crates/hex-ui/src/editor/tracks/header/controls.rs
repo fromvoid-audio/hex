@@ -178,7 +178,13 @@ impl EditorView {
                 group_depth,
                 is_group,
             )])
-            .child(track_name_view.pr(px(12.0)))
+            .child(
+                div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .pr(px(14.0))
+                    .child(track_name_view),
+            )
             .children(
                 (header_height >= TRACK_ROW_HEIGHT)
                     .then(|| self.build_track_io_row(&state.project, state.revision, track, cx)),

@@ -604,7 +604,6 @@ pub(super) fn same_shell(
         let crate::TrackData {
             group_output_mutes,
             focal_ranges,
-            tag_order,
             tags,
             kind,
             parent_group,
@@ -652,7 +651,6 @@ pub(super) fn same_shell(
             && input_monitoring == &b.input_monitoring
             && color == &b.color
             && id == &b.id
-            && tag_order == &b.tag_order
             && tags == &b.tags
             && group_output_mutes == &b.group_output_mutes
             && focal_ranges == &b.focal_ranges

@@ -224,12 +224,8 @@ fn rendered_tag_text_commits_one_worker_edit_and_escape_and_invalid_input_are_sa
         &view,
         |action| matches!(action,Action::Edit {track,..} if *track==ids[0]),
     );
-    assert!(
-        visual
-            .debug_bounds(selector("track-tags-input", ids[0]))
-            .is_some()
-    );
-    visual.simulate_input(" Drums, LOWEND ");
+    assert!(visual.debug_bounds("new-track-tag").is_some());
+    visual.simulate_input(" Drums ");
     visual.simulate_keystrokes("enter");
     receive(&mut visual, &view);
     view.read_with(&visual, |v, _| {
@@ -241,7 +237,7 @@ fn rendered_tag_text_commits_one_worker_edit_and_escape_and_invalid_input_are_sa
                 .track(ids[0])
                 .unwrap()
                 .tags(),
-            tags(&["drums", "lowend"])
+            tags(&["drums"])
         )
     });
     view.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
@@ -268,15 +264,16 @@ fn rendered_tag_text_commits_one_worker_edit_and_escape_and_invalid_input_are_sa
     visual.simulate_input("drums,,lowend");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
+    assert!(visual.debug_bounds("track-tag-validation").is_some());
     view.read_with(&visual, |v, _| {
-        assert!(v.tracks.name.is_editing());
-        assert!(v.error.is_some());
+        assert!(v.tag_picker_open());
+
         assert_eq!(v.state.as_ref().unwrap().revision, before);
     });
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     view.read_with(&visual, |v, _| {
-        assert!(!v.tracks.name.is_editing());
+        assert!(!v.tag_picker_open());
         assert_eq!(v.state.as_ref().unwrap().revision, before);
     });
 }
@@ -382,12 +379,8 @@ fn folded_matches_stay_selected_and_filter_applies_to_console_headers(cx: &mut T
     choose(&mut visual, &view, |action| {
         matches!(action, Action::Edit { .. })
     });
-    assert!(
-        visual
-            .debug_bounds(selector("track-tags-input", ids[1]))
-            .is_some()
-    );
-    visual.simulate_input("drums, live");
+    assert!(visual.debug_bounds("new-track-tag").is_some());
+    visual.simulate_input("live");
     visual.simulate_keystrokes("enter");
     receive(&mut visual, &view);
     view.read_with(&visual, |v, _| {
@@ -400,7 +393,7 @@ fn folded_matches_stay_selected_and_filter_applies_to_console_headers(cx: &mut T
                 .track(ids[1])
                 .unwrap()
                 .tags(),
-            tags(&["drums", "live"])
+            tags(&["live"])
         );
     });
 }
@@ -447,9 +440,7 @@ fn filter_catalog_pages_are_bounded_and_keep_later_tags_reachable(cx: &mut TestA
 }
 
 #[gpui::test]
-fn invalid_tag_blur_retires_the_draft_without_committing_or_blocking_other_headers(
-    cx: &mut TestAppContext,
-) {
+fn clicking_outside_picker_discards_an_invalid_tag_without_committing(cx: &mut TestAppContext) {
     let (mut visual, view, ids) = live_tracks(cx, 2, false);
     edit(
         &mut visual,
@@ -472,19 +463,17 @@ fn invalid_tag_blur_retires_the_draft_without_committing_or_blocking_other_heade
     );
     view.read_with(&visual, |v, _| {
         assert!(
-            !v.tracks.name.is_editing(),
+            !v.tag_picker_open(),
             "a refused blurred tag edit must not leave an active header draft"
         );
-        assert!(v.error.is_some());
+
         assert_eq!(v.state.as_ref().unwrap().project, before);
         assert_eq!(v.worker_requests_pending, 0);
     });
 }
 
 #[gpui::test]
-fn valid_tag_blur_commits_once_and_history_restores_the_original_assignment(
-    cx: &mut TestAppContext,
-) {
+fn add_button_replaces_the_only_tag_once_and_undo_restores_the_assignment(cx: &mut TestAppContext) {
     let (mut visual, view, ids) = live_tracks(cx, 2, false);
     edit(
         &mut visual,
@@ -500,14 +489,10 @@ fn valid_tag_blur_commits_once_and_history_restores_the_original_assignment(
         matches!(action, Action::Edit { .. })
     });
     visual.simulate_input("live");
-    click(
-        &mut visual,
-        selector("track-name", ids[1]),
-        Modifiers::default(),
-    );
+    click(&mut visual, "add-track-tag", Modifiers::default());
     receive(&mut visual, &view);
     view.read_with(&visual, |v, _| {
-        assert!(!v.tracks.name.is_editing());
+        assert!(!v.tag_picker_open());
         assert_eq!(v.worker_requests_pending, 0);
         assert!(v.pending_requests.is_empty());
         assert_eq!(
@@ -647,7 +632,8 @@ fn corner_creates_reuses_and_removes_a_colored_tag_through_the_worker(cx: &mut T
                 .project
                 .track(ids[0])
                 .unwrap()
-                .primary_tag(),
+                .tags()
+                .first(),
             Some(&tag)
         );
     });
@@ -667,7 +653,21 @@ fn corner_creates_reuses_and_removes_a_colored_tag_through_the_worker(cx: &mut T
     view.read_with(&visual, |v, _| {
         let project = &v.state.as_ref().unwrap().project;
         assert!(project.track(ids[0]).unwrap().tags().is_empty());
-        assert_eq!(project.track(ids[1]).unwrap().primary_tag(), Some(&tag));
+        assert_eq!(
+            project.track(ids[1]).unwrap().tags(),
+            std::slice::from_ref(&tag)
+        );
         assert_eq!(project.tag_colors()[&tag], hex_project::ElementColor::Cyan);
+    });
+    corner(&mut visual, ids[1]);
+    visual.simulate_input("synth");
+    click(&mut visual, "add-track-tag", Modifiers::default());
+    receive(&mut visual, &view);
+    corner(&mut visual, ids[1]);
+    click(&mut visual, "track-tag-row-1", Modifiers::default());
+    receive(&mut visual, &view);
+    view.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        assert_eq!(project.track(ids[1]).unwrap().tags(), &[tag]);
     });
 }

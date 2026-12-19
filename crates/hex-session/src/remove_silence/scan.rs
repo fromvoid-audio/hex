@@ -407,7 +407,6 @@ pub(super) fn isolated_single_clip_project(
 
     let track_snapshot = hex_project::TrackSnapshot {
         group_output_mutes: Vec::new(),
-        tag_order: Vec::new(),
         tags: Vec::new(),
         kind: track.kind(),
         parent_group: None,

@@ -4274,7 +4274,7 @@ fn schema167_clip_colors_round_trip_and_require_the_new_reader() {
 }
 
 #[test]
-fn schema168_tag_palette_and_recent_assignments_survive_history_and_reopen() {
+fn schema168_tag_palette_and_single_assignments_survive_history_and_reopen() {
     use hex_project::{ClipCommand, ClipFlavor, ElementColor, TrackCommand, TrackTag};
     let mut editor = Editor::new(build_rich_multi_feature_project(), 8).unwrap();
     let track = editor.project().tracks()[0].id();
@@ -4304,7 +4304,7 @@ fn schema168_tag_palette_and_recent_assignments_survive_history_and_reopen() {
     assert_eq!(prior["version"], 167);
     let mut editor = Editor::new(crate::decode(&old).unwrap(), 8).unwrap();
     assert_eq!(
-        editor.project().track(track).unwrap().primary_tag(),
+        editor.project().track(track).unwrap().tags().first(),
         Some(&bass)
     );
     editor
@@ -4322,10 +4322,10 @@ fn schema168_tag_palette_and_recent_assignments_survive_history_and_reopen() {
     assert_eq!(doc["version"], 168);
     let restored = crate::decode(&bytes).unwrap();
     assert_eq!(restored.snapshot(), editor.project().snapshot());
-    assert_eq!(restored.track(track).unwrap().primary_tag(), Some(&vox));
+    assert_eq!(restored.track(track).unwrap().tags().first(), Some(&vox));
     assert_eq!(restored.tag_colors().get(&vox), Some(&ElementColor::Rose));
     let mut bad = doc.clone();
-    bad["project"]["tracks"][0]["tag_order"] = serde_json::json!(["unknown"]);
+    bad["project"]["tag_colors"][0][1] = "unknown".into();
     assert!(crate::decode(&serde_json::to_vec(&bad).unwrap()).is_err());
     let mut bad = doc.clone();
     bad["project"]["tag_colors"][0][0] = " VOX ".into();
@@ -4347,6 +4347,6 @@ fn schema168_tag_palette_and_recent_assignments_survive_history_and_reopen() {
         )
         .unwrap();
     let cleared = crate::decode(&crate::encode(editor.project()).unwrap()).unwrap();
-    assert_eq!(cleared.track(track).unwrap().primary_tag(), Some(&bass));
+    assert_eq!(cleared.track(track).unwrap().tags().first(), Some(&bass));
     assert_eq!(cleared.tag_colors().get(&vox), Some(&ElementColor::Rose));
 }

@@ -173,7 +173,6 @@ pub struct GroupTrackLimitSnapshot {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackSnapshot {
     pub group_output_mutes: Vec<crate::GroupOutputMuteRange>,
-    pub tag_order: Vec<crate::TrackTag>,
     pub tags: Vec<String>,
     pub kind: crate::TrackKind,
     pub parent_group: Option<u64>,

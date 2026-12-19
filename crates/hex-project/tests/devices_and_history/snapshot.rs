@@ -65,7 +65,6 @@ fn valid_snapshot() -> Snapshot {
         )],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -241,7 +240,6 @@ fn rejects_track_asset_and_clip_limit_overruns() {
     tracks.tracks = (0..=MAX_TRACKS)
         .map(|index| TrackSnapshot {
             group_output_mutes: Vec::new(),
-            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,

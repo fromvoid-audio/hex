@@ -328,7 +328,6 @@ impl Project {
             crate::group_output_mute::validate_ranges(track.kind, &track.group_output_mutes)?;
             crate::focal_points::validate_ranges(&track.focal_ranges, &mark_type_ids)?;
             crate::track_tags::validate_slice(&track.tags)?;
-            track.validate_tag_order()?;
 
             let audio_clips = track.clips();
             let midi_clips = track.midi_clips();

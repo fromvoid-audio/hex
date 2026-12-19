@@ -95,7 +95,6 @@ fn project(source_start: u64, source_end: u64) -> Project {
         tracks: vec![
             TrackSnapshot {
                 group_output_mutes: Vec::new(),
-                tag_order: Vec::new(),
                 tags: Vec::new(),
                 kind: hex_project::TrackKind::Ordinary,
                 parent_group: None,
@@ -117,7 +116,6 @@ fn project(source_start: u64, source_end: u64) -> Project {
             },
             TrackSnapshot {
                 group_output_mutes: Vec::new(),
-                tag_order: Vec::new(),
                 tags: Vec::new(),
                 kind: hex_project::TrackKind::Ordinary,
                 parent_group: None,
