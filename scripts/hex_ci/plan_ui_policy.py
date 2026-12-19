@@ -94,7 +94,7 @@ UI_UNIT_HARNESS_MODULES = {
         "editor::tracks::clone_source_window::", "editor::tracks::group_overlap::",
     },
 }
-UI_UNIT_FEATURES = {"unit_piano_roll": "ui-unit-tier", "unit_timeline": "ui-unit-tier", "unit_automation": "ui-unit-tier", "unit_device": "ui-unit-tier", "unit_section": "ui-unit-tier", "unit_editor_logic": "ui-unit-tier"}
+UI_UNIT_FEATURES = {"unit_piano_roll": "ui-unit-tier", "unit_timeline": "ui-unit-tier", "unit_automation": "ui-unit-tier", "unit_device": "ui-unit-tier", "unit_editor_logic": "ui-unit-tier"}
 UI_DEFAULT_STANDALONE_TESTS = (
     "track_group_focus", "browser_disclosure_assets", "browser_place_assets",
     "cursor_assets", "midi_audition_icon", "transport_icon_assets",

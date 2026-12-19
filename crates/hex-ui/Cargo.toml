@@ -33,11 +33,6 @@ path = "tests/unit_device.rs"
 required-features = ["ui-unit-tier"]
 
 [[test]]
-name = "unit_section"
-path = "tests/unit_section.rs"
-required-features = ["ui-unit-tier"]
-
-[[test]]
 name = "unit_editor_logic"
 path = "tests/unit_editor_logic.rs"
 required-features = ["ui-unit-tier"]

@@ -3412,7 +3412,7 @@ class ModuleScopeTests(unittest.TestCase):
         self.assertTrue(any(step.step_id == "ui-timeline-unit-tests" for step in steps))
         self.assertTrue(any(step.step_id == "ui-automation-unit-tests" for step in steps))
         self.assertTrue(any(step.step_id == "ui-device-unit-tests" for step in steps))
-        self.assertTrue(any(step.step_id == "ui-section-unit-tests" for step in steps))
+        self.assertFalse(any("unit_section" in step.argv for step in steps))
         self.assertTrue(any(step.step_id == "ui-editor-logic-unit-tests" for step in steps))
 
     def test_editor_error_unit_target_follows_its_owner(self):
@@ -5266,9 +5266,6 @@ class ModuleScopeTests(unittest.TestCase):
                           {"name": "hex_ui", "kind": ["lib"], "crate_types": ["lib"],
                            "src_path": str(root / "crates/hex-ui/src/lib.rs"), "edition": "2024",
                            "test": True, "doc": True, "doctest": True},
-                          {"name": "unit_section", "kind": ["test"], "crate_types": ["bin"],
-                           "src_path": "tests/unit_section.rs", "edition": "2024", "test": True,
-                           "doc": False, "doctest": False, "required-features": ["ui-unit-tier"]},
                       ]}]
         unit = (
             "editor::arrangement_sections::tests::"
@@ -5317,19 +5314,6 @@ class ModuleScopeTests(unittest.TestCase):
                 self.assertEqual(boundary["test_packages"], ["hex-ui-model"])
                 self.assertEqual(boundary["module_filters"], {"hex-ui-model": [prefix]})
 
-        projection = "crates/hex-ui/tests/unit_section.rs"
-        boundary = plan.boundary_selection(root, [projection], inventory, [owner])
-        self.assertEqual(boundary["ui_standalone_unit_targets"], {"unit_section": []})
-        self.assertEqual(boundary["module_filters"], {})
-        steps = {step.step_id: step for step in ci.planned_steps({
-            "scope": "rust", "affected_packages": [owner], "boundary": boundary,
-            "cargo_inventory": inventory, "paths": [projection]})}
-        self.assertIn("ui-unit-unit_section", steps)
-        self.assertNotIn("ui-unit-unit_editor_logic", steps)
-        self.assertEqual(steps["ui-unit-unit_section"].argv,
-                         ("cargo", "test", "-p", "hex-ui", "--features", "ui-unit-tier",
-                          "--test", "unit_section", "--locked"))
-
     def test_section_hit_unit_target_follows_its_owner(self):
         root = SCRIPTS.parent
         kit_inventory = [{"name": "hex-ui-kit", "manifest": "crates/hex-ui-kit/Cargo.toml",
@@ -5347,9 +5331,12 @@ class ModuleScopeTests(unittest.TestCase):
                 plan.module_test_filters(root, [f"crates/hex-ui-model/src/{name}.rs"], model_inventory, ["hex-ui-model"]),
                 {"hex-ui-model": [name + "::"]},
             )
-        self.assertTrue(any(step.step_id == "ui-section-unit-tests" for step in ci.planned_steps({"scope": "full"})))
+        full = ci.planned_steps({"scope": "full"})
         health = ci.planned_steps({"scope": "rust", "health": {"python": False, "workspace_inputs": True, "packages": []}})
-        self.assertTrue(any(step.step_id == "health-ui-section-unit" for step in health))
+        for steps in (full, health):
+            self.assertTrue(any(step.argv[:3] == ("cargo", "test", "--workspace") for step in steps))
+            self.assertTrue(any(step.argv[:4] == ("cargo", "test", "-p", "hex-ui-kit") for step in steps))
+            self.assertFalse(any("unit_section" in step.argv for step in steps))
 
     def test_section_surface_geometry_keeps_actual_rendered_consumers(self):
         root = SCRIPTS.parent

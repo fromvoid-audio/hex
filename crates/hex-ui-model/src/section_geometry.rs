@@ -27,7 +27,7 @@ mod tests {
         for width in [0.1, 1.0, 4.0, 12.0, 100.0] {
             for height in [1.0, 14.0, 40.0] {
                 let c = cut(width, height, CHAMFER);
-                assert!(c >= 0.0 && c <= width / 2.0 && c <= height / 2.0);
+                assert!(c > 0.0 && c <= width / 2.0 && c <= height / 2.0);
                 assert_eq!(miniature_right(width, height, c, height - c), width);
                 assert!((miniature_right(width, height, c, height) - (width - c)).abs() < 0.00001);
             }

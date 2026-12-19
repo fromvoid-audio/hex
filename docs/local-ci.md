@@ -173,10 +173,12 @@ Device display tests use:
 cargo test -p hex-ui --features ui-unit-tier --test unit_device --locked
 ```
 
-Section hit tests use:
+Run section geometry and edge hit tests at their owners. Keep the standalone
+kit run because workspace feature unification enables GPUI and model test support.
 
 ```sh
-cargo test -p hex-ui --features ui-unit-tier --test unit_section --locked
+cargo test -p hex-ui-model --locked --lib section_geometry::
+cargo test -p hex-ui-kit --locked --lib section_hit::
 ```
 
 Editor logic tests, including Session route view state, EQ response sampling,
@@ -236,8 +238,8 @@ Record preparation and compilation separately from the test-process wall time.
 The default debug and optimized executions should be reported separately.
 
 Run `cargo test -p hex-ui --tests --locked` for the default library and
-default standalone unit targets. The six `ui-unit-tier` targets above complete
-the unit tier. These `ui-test-support` invocations form the integration tier,
+default standalone unit targets. The five `ui-unit-tier` targets and both section owners above
+complete the unit tier. These `ui-test-support` invocations form the integration tier,
 including rendered focus and shortcuts, pending-edit receipts, delayed
 acknowledgement repaint, and open/save flows. For each tier, time the combined setup and test execution with compilation measured separately. The unit-tier execution budget is under 1 second (`< 1s`) and the total merge verification budget (including preflight, compilation, Clippy, and tests) is 3 minutes (`<= 180s`).
 
