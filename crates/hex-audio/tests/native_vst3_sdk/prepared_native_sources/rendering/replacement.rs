@@ -24,6 +24,10 @@ fn actual_native_replacement_selects_new_source_or_preserves_original_on_refusal
             .stage_eligible_audio_candidate(owner, vec![], PublicationPolicy::InheritRuntime, 41)
             .unwrap_or_else(|r| panic!("first graph: {}", r.reason));
         control.command(PlaybackCommand::Play).unwrap();
+        // Track cuts the old chain immediately. Main retains the old
+        // endpoint for its pipeline. Return refuses the changed layout.
+        let old_blocks = [1, 8, 4][location];
+        let installed = location != 1;
         let mut successor = None;
         let mut reintroduced = None;
         let mut output = [[0.0; 2]; 64];
@@ -63,10 +67,12 @@ fn actual_native_replacement_selects_new_source_or_preserves_original_on_refusal
                 assert_ne!(captured, saved);
                 let mut editor = Editor::new(project.clone(), 8).unwrap();
                 editor
-                    .execute(Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
-                        device,
-                        state: captured,
-                    }))
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device,
+                            state: captured,
+                        },
+                    ))
                     .unwrap();
                 control.publish_native_source_endpoint(next).unwrap();
                 allocation_free(|| {
@@ -110,16 +116,11 @@ fn actual_native_replacement_selects_new_source_or_preserves_original_on_refusal
             });
             assert_eq!(
                 control.status.applied_revision.load(Acquire),
-                if location == 2 && block > 0 { 2 } else { 1 }
+                if installed && block > 0 { 2 } else { 1 }
             );
-            let expected_old = if location == 2 {
-                (block as u64 + 1).min(4)
-            } else {
-                block as u64 + 1
-            };
-            wait_for_blocks(&root, binding, expected_old);
+            wait_for_blocks(&root, binding, (block as u64 + 1).min(old_blocks));
             if let Some((next, _)) = successor.as_ref() {
-                if location == 2 {
+                if installed {
                     wait_for_blocks(&root, *next, block as u64);
                 } else {
                     assert_eq!(
@@ -128,7 +129,7 @@ fn actual_native_replacement_selects_new_source_or_preserves_original_on_refusal
                     );
                 }
             }
-            if block == 1 && location != 2 {
+            if block == 1 && !installed {
                 let refused = crate::prepared::candidate_tests::recover(
                     &mut control,
                     &successor.as_ref().unwrap().1,
@@ -153,14 +154,14 @@ fn actual_native_replacement_selects_new_source_or_preserves_original_on_refusal
         }
         let mut expected = [[0.0; 2]; 64];
         for (index, frame) in samples.iter().enumerate() {
-            let gain = if location == 2 {
+            let gain = if installed {
                 if index < 8 {
-                    0.5
+                    if location == 0 { 0.0 } else { 0.5 }
                 } else {
                     (0.5 + ((index - 8) / 8) as f32 * 0.125) * 0.75
                 }
             } else {
-                0.5 + (index / 8) as f32 * 0.125 + if location == 1 { 1.0 } else { 0.0 }
+                1.5 + (index / 8) as f32 * 0.125
             };
             expected[index + 16] = [frame[0] * gain, frame[1] * gain];
         }
@@ -169,7 +170,7 @@ fn actual_native_replacement_selects_new_source_or_preserves_original_on_refusal
             "source-selected replacement owner {location}"
         );
         let mut retirement = close_backend(data, errors, retirement);
-        if location == 2 {
+        if installed {
             let old = crate::prepared::candidate_tests::recover(&mut control, &first);
             assert_eq!(old.return_kind, crate::AudioCandidateReturnKind::Replaced);
             drop(old);
@@ -177,17 +178,14 @@ fn actual_native_replacement_selects_new_source_or_preserves_original_on_refusal
         let (next, second) = successor.unwrap();
         let current = crate::prepared::candidate_tests::recover(
             &mut control,
-            if location == 2 { &second } else { &first },
+            if installed { &second } else { &first },
         );
         assert_eq!(
             current.return_kind,
             crate::AudioCandidateReturnKind::FinalActive
         );
         drop(current);
-        for (source, blocks) in [
-            (binding, if location == 2 { 4 } else { 8 }),
-            (next, if location == 2 { 7 } else { 0 }),
-        ] {
+        for (source, blocks) in [(binding, old_blocks), (next, if installed { 7 } else { 0 })] {
             let returned = recover(&mut control, source);
             assert!(returned.error.is_none() && returned.cleanup_error.is_none());
             let native::PreparationDisposal::Reaped(disposal) = returned.disposal else {
