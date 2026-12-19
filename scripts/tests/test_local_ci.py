@@ -4820,6 +4820,26 @@ class MergeBudgetAndPreflightTests(unittest.TestCase):
 
 
 class NextestRunnerTests(unittest.TestCase):
+    def test_macos_serializes_only_nextest_launches(self):
+        step = local_ci.Step("probe", ("cargo", "test", "--lib"), requires_tests=True)
+        with tempfile.TemporaryDirectory() as directory:
+            runner = local_ci.LocalCiRunner(Path(directory), steps=(step,), test_runner="nextest")
+            runner.output_dir.mkdir(parents=True)
+            runner.env.update(TOKIO_WORKER_THREADS="4", NEXTEST_TEST_THREADS="12")
+
+            def execute(argv, **kwargs):
+                env = kwargs["env"]
+                self.assertEqual(env["TOKIO_WORKER_THREADS"], expected)
+                self.assertEqual(env["NEXTEST_TEST_THREADS"], "12")
+                print("    Summary [   0.125s] 1 test run: 1 passed", file=kwargs["stdout"])
+                return subprocess.CompletedProcess(argv, 0)
+
+            for index, (platform, expected) in enumerate((("darwin", "1"), ("linux", "4")), 1):
+                with self.subTest(platform=platform), patch.object(sys, "platform", platform), \
+                        patch.object(subprocess, "run", execute):
+                    self.assertEqual(runner._run_step(step, index)["status"], "passed")
+                    self.assertEqual(runner.env["TOKIO_WORKER_THREADS"], "4")
+
     def test_nextest_qualification_preserves_unclean_and_blocked_results(self):
         step = local_ci.Step("probe", ("cargo", "test", "--lib"), requires_tests=True)
         cases = (

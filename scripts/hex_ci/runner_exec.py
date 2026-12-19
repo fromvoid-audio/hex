@@ -198,10 +198,14 @@ class LocalCiRunner(_RunnerStateMixin, _RunnerTargetMixin):
             with log_path.open("w", encoding="utf-8") as log, \
                     self._mod("terminal_progress")(f"checking {step.step_id}", announce=False):
                 phase = "running command"
+                env = self.env
+                if sys.platform == "darwin" and effective_argv[:3] == ("cargo", "nextest", "run"):
+                    # Keep parallel tests while preventing sibling pipe inheritance during launch.
+                    env = dict(env, TOKIO_WORKER_THREADS="1")
                 result = subprocess.run(
                     list(effective_argv),
                     cwd=self.root,
-                    env=self.env,
+                    env=env,
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     check=False,

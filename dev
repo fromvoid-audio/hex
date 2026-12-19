@@ -223,7 +223,7 @@ def run_job(job, package, pattern, features):
             cmd.append(pattern)
     diagnostics = []
     stderr = sp.STDOUT if testing else None
-    with cargo_lock(), sp.Popen(cmd, stdout=sp.PIPE, stderr=stderr, text=True) as child:
+    with cargo_lock(), sp.Popen(cmd, stdout=sp.PIPE, stderr=stderr, text=True, env=command_env(cmd)) as child:
         for line in child.stdout:
             if testing:
                 print(line, end="", flush=True)
@@ -251,10 +251,18 @@ def run_job(job, package, pattern, features):
     return child.returncode
 
 
+def command_env(cmd):
+    # Concurrent launches on Darwin can pass a sibling's output pipe to a test.
+    # Limit the runner runtime, leaving Nextest's test concurrency unchanged.
+    if sys.platform == "darwin" and cmd[:3] == ["cargo", "nextest", "run"]:
+        return dict(os.environ, TOKIO_WORKER_THREADS="1")
+    return None
+
+
 def execute(cmd, require_tests=False):
     started = time.monotonic()
     with tempfile.NamedTemporaryFile(prefix="run-", suffix=".log", dir=STATE, delete=False) as log:
-        proc = sp.run(cmd, stdout=log, stderr=sp.STDOUT)
+        proc = sp.run(cmd, stdout=log, stderr=sp.STDOUT, env=command_env(cmd))
     output = Path(log.name).read_text(errors="replace")
     code = proc.returncode
     if not code and require_tests and not re.search(r"test result: ok\. [1-9]\d* passed", output):
