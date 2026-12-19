@@ -7,7 +7,7 @@ use hex_lattice_contract::{
 };
 
 pub const WAVETABLE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.wavetable");
-pub const WAVETABLE_STATE_VERSION: u32 = 4;
+pub const WAVETABLE_STATE_VERSION: u32 = 5;
 pub const MAX_WAVETABLE_VOICES: usize = 32;
 pub const DEFAULT_WAVETABLE_VOICES: u8 = 16;
 pub const DEFAULT_WAVETABLE_FRAME_SIZE: u16 = 256;
@@ -32,7 +32,7 @@ pub const VOICE_LIMIT: ParameterId = ParameterId::from_static(6);
 
 const INTERPOLATION_LABELS: [&str; 2] = ["linear", "cubic hermite"];
 
-pub(super) const MIX_COUNT: usize = 16;
+pub(super) const MIX_COUNT: usize = 28;
 pub(super) const TARGET_COUNT: usize = 5 + MIX_COUNT;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,7 +41,15 @@ pub struct OscillatorMix(pub(super) [f32; MIX_COUNT]);
 impl OscillatorMix {
     pub(super) const INITIAL: Self = {
         let mut values = [0.; MIX_COUNT];
-        values[0] = 1.;
+        let mut i = 0;
+        while i < MIX_COUNT {
+            values[i] = match DESCRIPTORS[5 + i].default {
+                ParameterValue::Float(v) => v,
+                ParameterValue::Choice(v) => v as f32,
+                ParameterValue::Bool(v) => v as u8 as f32,
+            };
+            i += 1;
+        }
         Self(values)
     };
     pub(super) fn value(self, i: usize) -> ParameterValue {
@@ -106,6 +114,27 @@ const fn choice(
         kind: ParameterKind::Choice { labels },
         default: ParameterValue::Choice(0),
         presentation: ParameterPresentation::Linear,
+    }
+}
+pub const F1_MODE: ParameterId = ParameterId::from_static(23);
+pub const F1_CUTOFF: ParameterId = ParameterId::from_static(24);
+pub const F1_RES: ParameterId = ParameterId::from_static(25);
+pub const F1_SLOPE: ParameterId = ParameterId::from_static(26);
+pub const F1_DRIVE: ParameterId = ParameterId::from_static(27);
+pub const F2_MODE: ParameterId = ParameterId::from_static(28);
+pub const F2_CUTOFF: ParameterId = ParameterId::from_static(29);
+pub const F2_RES: ParameterId = ParameterId::from_static(30);
+pub const F2_SLOPE: ParameterId = ParameterId::from_static(31);
+pub const F2_DRIVE: ParameterId = ParameterId::from_static(32);
+pub const ROUTING: ParameterId = ParameterId::from_static(33);
+pub const LINK: ParameterId = ParameterId::from_static(34);
+
+const MODES: [&str; 5] = ["off", "low pass", "high pass", "band pass", "notch"];
+const SLOPES: [&str; 2] = ["12 db", "24 db"];
+const fn cutoff(id: ParameterId, label: &'static str) -> ParameterDescriptor {
+    ParameterDescriptor {
+        presentation: ParameterPresentation::Logarithmic,
+        ..scalar(id, label, 20., 20000., 16000.)
     }
 }
 pub(super) const DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
@@ -178,6 +207,18 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     choice(B_WARP, "b warp", &crate::wavetable::WARP_NAMES),
     scalar(A_AMOUNT, "a amount", 0., 1., 0.),
     scalar(B_AMOUNT, "b amount", 0., 1., 0.),
+    choice(F1_MODE, "filter 1 mode", &MODES),
+    cutoff(F1_CUTOFF, "filter 1 cutoff"),
+    scalar(F1_RES, "filter 1 resonance", 0., 1., 0.),
+    choice(F1_SLOPE, "filter 1 slope", &SLOPES),
+    scalar(F1_DRIVE, "filter 1 drive", 0., 1., 0.),
+    choice(F2_MODE, "filter 2 mode", &MODES),
+    cutoff(F2_CUTOFF, "filter 2 cutoff"),
+    scalar(F2_RES, "filter 2 resonance", 0., 1., 0.),
+    choice(F2_SLOPE, "filter 2 slope", &SLOPES),
+    scalar(F2_DRIVE, "filter 2 drive", 0., 1., 0.),
+    choice(ROUTING, "filter routing", &["serial", "parallel", "split"]),
+    choice(LINK, "cutoff link", &["free", "linked"]),
     ParameterDescriptor {
         id: VOICE_LIMIT,
         label: hex_lattice_contract::ParameterLabel::from_static("voice limit"),
@@ -312,9 +353,9 @@ impl WavetableState {
         out.try_reserve_exact(PAYLOAD_BYTES)
             .map_err(|_| DeviceContractError::MalformedState)?;
         out.extend_from_slice(if self.source == WavetableSource::BasicShapes {
-            b"HWF4"
+            b"HWF5"
         } else {
-            b"HWT4"
+            b"HWT5"
         });
         out.push(interp_to_u8(self.interpolation));
         out.push(self.voice_limit);
@@ -344,13 +385,16 @@ impl WavetableState {
             (3, Some(b"HWF3")) => true,
             (4, Some(b"HWT4")) => false,
             (4, Some(b"HWF4")) => true,
-            (1..=4, _) => return Err(DeviceContractError::MalformedState),
+            (5, Some(b"HWT5")) => false,
+            (5, Some(b"HWF5")) => true,
+            (1..=5, _) => return Err(DeviceContractError::MalformedState),
             _ => return Err(DeviceContractError::UnsupportedStateVersion),
         };
         if payload.len()
             != match version {
                 1 | 2 => 28,
                 3 => 68,
+                4 => 92,
                 _ => PAYLOAD_BYTES,
             }
         {

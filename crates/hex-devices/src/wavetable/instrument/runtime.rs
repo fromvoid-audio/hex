@@ -88,6 +88,7 @@ impl MidiState {
 
 #[derive(Clone, Copy, Debug)]
 struct ActiveVoice {
+    filters: super::filters::History,
     occurrence_id: u64,
     velocity: u8,
     phase: u64,
@@ -466,6 +467,7 @@ impl WavetableInstrumentRuntime {
                 {
                     let effective_step = midi.effective_step(base_step, 0);
                     *slot = Some(ActiveVoice {
+                        filters: Default::default(),
                         occurrence_id,
                         velocity,
                         phase: 0,
