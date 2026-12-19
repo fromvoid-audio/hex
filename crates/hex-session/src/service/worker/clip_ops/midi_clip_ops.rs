@@ -3,6 +3,17 @@ use super::super::*;
 use std::ops::ControlFlow;
 
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
+    if let Request::Edit(command) = &request
+        && ctx.outcome.device_insert_proposal().is_none()
+        && let Err(error) = ctx
+            .worker
+            .doc
+            .session
+            .append_track_originals(command, &mut ctx.meta.pending_unit_originals)
+    {
+        ctx.outcome.error = Some(error.to_string());
+        return ControlFlow::Continue(());
+    }
     match request {
         Request::PaintMidiClip(_) => {
             ctx.outcome.error = Some("clip paint target was not resolved".into());

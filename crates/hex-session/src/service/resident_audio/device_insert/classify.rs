@@ -437,6 +437,8 @@ pub(in crate::service) fn submit_browser_edit_with_originals(
     originals: Vec<(hex_project::AssetId, hex_media::DecodedAudio)>,
     request: BrowserEditRequest<'_>,
 ) -> Result<BrowserEdit, SessionError> {
+    let mut originals = originals;
+    session.append_track_originals(&command, &mut originals)?;
     if originals.is_empty() {
         return submit_browser_edit(session, command, request);
     }

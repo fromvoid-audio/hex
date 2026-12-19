@@ -246,7 +246,7 @@ impl Session {
                     Preparation {
                         project: candidate,
                         media: &candidate_media,
-                        native,
+                        native: crate::service::NativeSamplerSources::Committed(native),
                         table: sine_table,
                         transforms,
                         waveforms,

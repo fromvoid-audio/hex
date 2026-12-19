@@ -48,6 +48,7 @@ pub use browser_preview::{
 #[cfg(test)]
 mod audio_batch_tests;
 mod audio_sink;
+pub(crate) use audio_sink::native_sampler::NativeSamplerSources;
 pub mod automation_draft;
 pub mod automation_take;
 mod native_automation_recording;

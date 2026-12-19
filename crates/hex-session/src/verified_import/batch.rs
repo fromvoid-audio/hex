@@ -203,7 +203,7 @@ impl Session {
             .values()
             .flat_map(|resident| [&resident.source_audio, &resident.audio])
             .collect::<Vec<_>>();
-        let native = &self.native_assets;
+        let stage = self.track_import(self.resident_frames);
         let transforms = &self.audio_transforms;
         let limits = self.native_reservation;
         let max_frames = self.max_resident_frames;
@@ -230,22 +230,29 @@ impl Session {
                     }
                     bank.verified.insert(*asset, source.clone());
                 }
-                let prepared = prepare(
-                    crate::import_batch::Preparation {
-                        project: candidate,
-                        media: &bank,
-                        native,
-                        table: Arc::clone(&table),
-                        transforms,
-                        waveforms: &candidate_waveforms,
-                        legacy: &legacy,
-                        limits,
-                        max_frames,
-                        shutdown,
-                        wake,
-                        previous,
+                let prepared = stage.prepare(
+                    candidate,
+                    &mut self.native_assets,
+                    &mut self.source_overviews,
+                    |native| {
+                        prepare(
+                            crate::import_batch::Preparation {
+                                project: candidate,
+                                media: &bank,
+                                native,
+                                table: Arc::clone(&table),
+                                transforms,
+                                waveforms: &candidate_waveforms,
+                                legacy: &legacy,
+                                limits,
+                                max_frames,
+                                shutdown,
+                                wake,
+                                previous,
+                            },
+                            &mut admit,
+                        )
                     },
-                    &mut admit,
                 )?;
                 Ok::<_, SessionError>((created, prepared))
             },

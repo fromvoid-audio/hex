@@ -119,6 +119,13 @@ impl Editor {
         self.default_track = template.filter(|t| !t.units().is_empty());
     }
 
+    /// Frozen control-side locations used to stage media before admitting a new track.
+    pub fn default_track_with_originals(&self) -> Option<&Arc<crate::TrackTemplate>> {
+        self.default_track
+            .as_ref()
+            .filter(|t| t.has_bound_originals())
+    }
+
     fn apply_edit(&self, candidate: &mut Project, command: Command) -> Result<Created, Invalid> {
         use crate::TrackCommand;
         let inner = command.unwrap_auto_group_color();

@@ -1,5 +1,6 @@
 //! Opt-in owned-decoded admission. Encoded file buffers, decoder scratch and
 //! pre-admission decoding peaks retain their separate existing limits.
+mod track;
 use crate::*;
 use hex_engine::native_device_resources::ResourcePreparationError;
 use hex_engine::{AudioRootStorageSummary, AudioStorageLedgerReservation};
@@ -438,29 +439,13 @@ impl Session {
                     reservation.max_scan_frames,
                     cancel,
                     |stage| {
-                        let mut source_overviews = old_overviews.clone();
-                        for &id in &staged_ids {
-                            let source = stage.source(id).ok_or(SessionError::Invalid(
-                                "staged original source is unavailable",
-                            ))?;
-                            let frames = source.resident_frames().ok_or(SessionError::Invalid(
-                                "staged original source is not resident",
-                            ))?;
-                            let facts = stage.original_source_facts_on_control(id)?;
-                            let overview =
-                                crate::source_overview::OriginalSourceOverview::prepare_cancellable(
-                                    overview_budget,
-                                    frames,
-                                    source.sample_rate(),
-                                    facts,
-                                    |_| {
-                                        cancel.load(Ordering::Acquire)
-                                            || shutdown.load(Ordering::Acquire)
-                                    },
-                                )?;
-                            source_overviews =
-                                source_overviews.inserted(overview_budget, id, overview)?;
-                        }
+                        let source_overviews = stage_overviews(
+                            stage,
+                            &staged_ids,
+                            old_overviews,
+                            overview_budget,
+                            || cancel.load(Ordering::Acquire) || shutdown.load(Ordering::Acquire),
+                        )?;
                         let mut prepared = prepare(
                             old,
                             candidate,
@@ -511,6 +496,34 @@ impl Session {
             |_, _, _| Ok(()),
         )
     }
+}
+
+fn stage_overviews(
+    stage: &hex_engine::native_device_resources::StagedNativeAssetView<'_>,
+    staged_ids: &[AssetId],
+    old_overviews: &OriginalSourceOverviews,
+    overview_budget: &crate::source_overview::OverviewBudget,
+    cancelled: impl Fn() -> bool,
+) -> Result<OriginalSourceOverviews, SessionError> {
+    let mut source_overviews = old_overviews.clone();
+    for &id in staged_ids {
+        let source = stage.source(id).ok_or(SessionError::Invalid(
+            "staged original source is unavailable",
+        ))?;
+        let frames = source.resident_frames().ok_or(SessionError::Invalid(
+            "staged original source is not resident",
+        ))?;
+        let facts = stage.original_source_facts_on_control(id)?;
+        let overview = crate::source_overview::OriginalSourceOverview::prepare_cancellable(
+            overview_budget,
+            frames,
+            source.sample_rate(),
+            facts,
+            |_| cancelled(),
+        )?;
+        source_overviews = source_overviews.inserted(overview_budget, id, overview)?;
+    }
+    Ok(source_overviews)
 }
 
 #[cfg(test)]

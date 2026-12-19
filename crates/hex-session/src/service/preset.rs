@@ -420,12 +420,19 @@ fn validate_template(template: &hex_project::TrackTemplate) -> Result<(), String
     Ok(())
 }
 
+fn bind_track_originals(root: &Path, template: &mut hex_project::TrackTemplate) {
+    let directory = originals::OriginalStore::directory(root);
+    template.bind_original_paths(|asset| directory.join(originals::OriginalStore::filename(asset)));
+}
+
 /// Read and validate all providers on a control worker before enabling creation.
 pub fn load_track_template(root: &Path) -> Result<Option<hex_project::TrackTemplate>, String> {
     validate_default_root(root)?;
-    let template = hex_storage::preset::defaults::load_track(root).map_err(|e| e.to_string())?;
-    if let Some(template) = &template {
+    let mut template =
+        hex_storage::preset::defaults::load_track(root).map_err(|e| e.to_string())?;
+    if let Some(template) = &mut template {
         validate_template(template)?;
+        bind_track_originals(root, template);
     }
     Ok(template)
 }
@@ -438,7 +445,7 @@ pub(super) fn publish_track_default(
     root: &Path,
 ) -> Result<(Option<hex_project::TrackTemplate>, Option<String>), String> {
     load_track_template(root)?;
-    let template = track
+    let mut template = track
         .map(|track| {
             session
                 .project()
@@ -451,7 +458,8 @@ pub(super) fn publish_track_default(
         })
         .transpose()
         .map_err(|error| error.to_string())?;
-    if let Some(template) = &template {
+    if let Some(template) = &mut template {
+        bind_track_originals(root, template);
         if template.units().is_empty() {
             return Err("choose a track with devices".into());
         }
