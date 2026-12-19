@@ -1043,7 +1043,7 @@ fn selected_track_header_has_no_selection_outline_and_color_strip_stays_distinct
         );
         assert_eq!(
             visual.rendered_background(plate).unwrap(),
-            gpui::rgb(theme::element_colors(&visual, color).accent).into()
+            gpui::rgb(theme::element_colors(&visual, color).selected_track).into()
         );
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.selected_track, Some(id));

@@ -206,6 +206,7 @@ fn default_palette_keeps_the_four_shipped_roles_and_readable_derived_tokens() {
         defaults.secondary.packed()
     );
     assert_eq!(track_selection_fill(theme), 0xa4ccd7);
+    assert_eq!(TRACK_SELECTION_OPACITY, 0.10);
     assert_eq!(workspace_panel_style(theme).surface, 0x202020);
     assert_eq!(workspace_gutter_fill(theme), 0x121212);
     assert_eq!(theme.color(PaletteRole::ClipOutline), 0x000000);
@@ -735,6 +736,13 @@ fn custom_element_palette_updates_elements_clips_and_keeps_contrast_legible() {
     // muted vs accent clip fills.
     let dark_red = element_colors(custom_theme, hex_project::ElementColor::Red);
     assert_eq!(dark_red.accent_text, 0xffffff);
+    for theme in [default_theme, custom_theme] {
+        for identity in hex_project::ElementColor::ALL {
+            let colors = element_colors(theme, identity);
+            assert!(contrast_ratio(colors.selected_track, 0) > contrast_ratio(colors.accent, 0));
+            assert!(contrast_ratio(colors.selected_track, colors.selected_track_text) >= 4.5);
+        }
+    }
     assert!(contrast_ratio(dark_red.accent, dark_red.accent_text) >= 4.5);
     assert!(contrast_ratio(dark_red.muted, dark_red.muted_text) >= 4.5);
     let muted_clip = clip_fill(

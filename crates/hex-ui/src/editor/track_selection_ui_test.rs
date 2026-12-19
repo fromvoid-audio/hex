@@ -547,7 +547,7 @@ fn selected_lane_palette_and_paint_order_preserve_clip_fill_and_outer_selection_
         visual.run_until_parked();
         assert_eq!(
             visual.rendered_background(tint),
-            Some(gpui::Hsla::from(gpui::rgb(0xf1f5f6)).alpha(0.18).into())
+            Some(gpui::Hsla::from(gpui::rgb(0xf1f5f6)).alpha(0.08).into())
         );
         let fill = editor.read_with(&visual, |v, cx| {
             let p = &v.state.as_ref().unwrap().project;
@@ -580,7 +580,7 @@ fn selected_lane_palette_and_paint_order_preserve_clip_fill_and_outer_selection_
             visual.rendered_background(header),
             Some(
                 gpui::Hsla::from(gpui::rgb(expected_tint))
-                    .alpha(0.46)
+                    .alpha(0.23)
                     .into()
             )
         );

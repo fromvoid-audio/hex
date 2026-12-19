@@ -202,7 +202,7 @@ impl EditorView {
                     .absolute()
                     .inset_0()
                     .debug_selector(move || format!("selected-track-wash-{}", track_id.value()))
-                    .bg(gpui::Hsla::from(rgb(0xf1f5f6)).alpha(0.18)),
+                    .bg(gpui::Hsla::from(rgb(0xf1f5f6)).alpha(0.08)),
             );
         }
         self.ensure_group_mute_index(state);

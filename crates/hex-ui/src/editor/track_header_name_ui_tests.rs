@@ -39,7 +39,7 @@ fn assert_color(visual: &mut VisualTestContext, editor: &Entity<EditorView>, tra
                 .color(),
         );
         if v.tracks.selection.contains(track) {
-            c.accent
+            c.selected_track
         } else {
             c.muted
         }

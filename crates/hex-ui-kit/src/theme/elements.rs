@@ -14,6 +14,9 @@ pub struct ElementColors {
     pub accent: u32,
     pub muted_text: u32,
     pub accent_text: u32,
+    /// Arrangement name plate and connected group rails when selected.
+    pub selected_track: u32,
+    pub selected_track_text: u32,
 }
 
 pub fn element_colors(
@@ -58,7 +61,10 @@ pub(super) fn resolve_element_colors(
     };
     let muted = mix(surface, hue, 0.82);
     let accent = mix(surface, hue, 0.98);
+    let selected_track = mix(accent, 0xffffff, 0.18);
     ElementColors {
+        selected_track,
+        selected_track_text: contrast_text(selected_track, 0x000000),
         muted,
         accent,
         muted_text: contrast_text(muted, 0x000000),
