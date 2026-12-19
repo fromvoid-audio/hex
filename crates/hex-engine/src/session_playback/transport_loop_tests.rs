@@ -2719,3 +2719,150 @@ fn canonical_loop_enable_disable_preserves_held_gate() {
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn live_loop_toggle_preserves_sounding_notes_inside_near_and_beyond_the_loop() {
+    // At 30,000 a note is held until 72,000. Compare against an uninterrupted
+    // render until the next real wrap, including the first callback after each edit.
+    for (start, end, frame, enabled) in [
+        (24_000, 48_000, 30_000, false),
+        (24_000, 30_256, 30_000, false),
+        (0, 27_000, 30_000, false),
+        (24_000, 48_000, 30_000, true),
+        (24_000, 30_256, 30_000, true),
+        (24_000, 48_000, 54_000, true),
+    ] {
+        let mut editor = hex_project::Editor::new(transport_loop_project(false), 8).unwrap();
+        editor
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start,
+                    end,
+                    enabled,
+                },
+            ))
+            .unwrap();
+        let mut active = SessionPlayback::new(prepare_mutable(editor.project())).unwrap();
+        let mut reference = SessionPlayback::new(prepare_mutable(editor.project())).unwrap();
+        for playback in [&mut active, &mut reference] {
+            playback.apply(SessionPlaybackCommand::Play).unwrap();
+            playback.render(&mut vec![[0.0; 2]; frame]).unwrap();
+        }
+        for _ in 0..2 {
+            editor
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::ToggleLoopRegion,
+                ))
+                .unwrap();
+            let mut candidate = SessionPlayback::new(prepare_mutable(editor.project())).unwrap();
+            let report = candidate.try_inherit_state_live_from(&mut active).unwrap();
+            let mut expected = [[0.0; 2]; 128];
+            let mut actual = expected;
+            reference.render(&mut expected).unwrap();
+            candidate.render(&mut actual).unwrap();
+            assert!(expected.iter().flatten().any(|sample| *sample != 0.0));
+            assert!(
+                actual == expected,
+                "toggle altered PCM, {start}..{end} at {frame}, enabled={enabled}, restart={}",
+                report.running_audio_restart()
+            );
+            assert!(!report.running_audio_restart());
+            active = candidate;
+        }
+        // Restoring the original setting must also restore its gate deadline.
+        // Follow the attack at the actual wrap or the note-off on a linear pass.
+        let mut actual = vec![[0.0; 2]; 43_000];
+        let mut expected = actual.clone();
+        reference.render(&mut expected).unwrap();
+        active.render(&mut actual).unwrap();
+        assert!(
+            actual == expected,
+            "wrong release or wrap after toggling {start}..{end} at {frame}"
+        );
+        assert_eq!(active.arrangement_frame(), reference.arrangement_frame());
+    }
+}
+
+#[test]
+fn live_loop_toggle_preserves_compensated_audio_and_instrument_mix() {
+    use crate::signal_graph::tests::{fixture_at_rate, prepare};
+    use hex_lattice_contract::NativeDeviceMetadata;
+    use hex_project::{BeatTime, Command, Created, MidiCommand, TrackCommand};
+    let mut f = fixture_at_rate(&[&[256]], 32_768, 44_100);
+    for audio in f.media.values_mut() {
+        *audio = crate::Audio::new(44_100, vec![[0.125, -0.125]; 32_768]).unwrap();
+    }
+    let Created::Track(track) = f
+        .editor
+        .execute(Command::from(TrackCommand::InsertTrackWithDevice {
+            name: "held instrument".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_devices::fm4::device::FM4_DEFINITION
+                .default_state()
+                .unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Clip(clip) = f
+        .editor
+        .execute(Command::from(MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    f.editor
+        .execute(Command::from(MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        }))
+        .unwrap();
+    f.editor
+        .execute(Command::from(TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 16_384,
+            enabled: false,
+        }))
+        .unwrap();
+    let revision = prepare(&f).unwrap();
+    let mut active = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut reference = SessionPlayback::new(revision).unwrap();
+    for playback in [&mut active, &mut reference] {
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        playback.render(&mut [[0.0; 2]; 2048]).unwrap();
+    }
+    for _ in 0..4 {
+        f.editor
+            .execute(Command::from(TrackCommand::ToggleLoopRegion))
+            .unwrap();
+        let mut candidate = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
+        let report = candidate.try_inherit_state_live_from(&mut active).unwrap();
+        for _ in 0..4 {
+            let mut expected = [[0.0; 2]; 128];
+            let mut actual = expected;
+            reference.render(&mut expected).unwrap();
+            candidate.render(&mut actual).unwrap();
+            assert!(
+                expected
+                    .iter()
+                    .any(|[l, r]| (l - r).abs() > 0.1 && (l + r).abs() > 0.0001)
+            );
+            assert!(
+                actual == expected,
+                "toggle interrupted the mix, restart={}",
+                report.running_audio_restart()
+            );
+        }
+        active = candidate;
+    }
+}

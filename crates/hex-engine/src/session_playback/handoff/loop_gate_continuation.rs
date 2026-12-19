@@ -1,4 +1,4 @@
-//! Native held-gate inclusion across a mixed VST3 Arrangement loop edit.
+//! Native held-gate inclusion across a live Arrangement loop edit.
 //! The candidate's admitted stream owns future gates. Old released proofs are
 //! charged in addition, and an unmatched held occurrence retains the cut policy.
 //! Matched gates use the candidate's own future deadlines, adding no NoteOn or
@@ -74,14 +74,21 @@ pub(super) fn plan(
     let frame = previous.clocks.arrangement_frame;
     let query_end = frame.checked_add(1)?;
     let performance = previous.clocks.performance_frame;
-    let old_loop = previous
-        .loop_region()
-        .filter(|region| region.enabled() && frame <= region.end())?;
-    // At/after the new end playback remains linear until a later transport
-    // action. The periodic envelope does not bound that authored suffix.
-    let new_loop = candidate
-        .loop_region()
-        .filter(|region| region.enabled() && frame < region.end())?;
+    // Disabled loops and ends already behind the cursor are linear.
+    // Moving between two enabled scopes keeps its stricter periodic proof.
+    let old_loop = previous.loop_region();
+    let new_loop = candidate.loop_region();
+    if let (Some(old), Some(new)) = (old_loop, new_loop)
+        && (frame > old.end() || frame >= new.end())
+    {
+        return None;
+    }
+    let old_end = old_loop
+        .filter(|region| frame <= region.end())
+        .map_or(u64::MAX, |region| region.end());
+    let new_end = new_loop
+        .filter(|region| frame < region.end())
+        .map_or(u64::MAX, |region| region.end());
     let mut plan = Plan {
         gates: [GateRetiming::default(); MAX_MUTABLE_OCCURRENCE_PROOFS],
         len: 0,
@@ -145,13 +152,14 @@ pub(super) fn plan(
                 if proof.signature != signature {
                     continue;
                 }
-                let old_end = span.gate_end.min(old_loop.end());
-                let expected = old_end
+                let expected = span
+                    .gate_end
+                    .min(old_end)
                     .checked_sub(frame)
                     .and_then(|left| performance.checked_add(left));
                 let next = span
                     .gate_end
-                    .min(new_loop.end())
+                    .min(new_end)
                     .checked_sub(frame)
                     .and_then(|left| performance.checked_add(left));
                 if expected == Some(gate.previous)

@@ -414,7 +414,10 @@ fn held_mutable_arrangement_loop_handoff_preserves_pcm_without_callback_allocati
     for (old_enabled, new_enabled, block_frames) in
         [(true, true, 256), (false, true, 17), (true, false, 1)]
     {
-        check_held_arrangement_loop_handoff(old_enabled, new_enabled, block_frames);
+        check_held_arrangement_loop_handoff(old_enabled, Some(new_enabled), block_frames);
+    }
+    for enabled in [false, true] {
+        check_held_arrangement_loop_handoff(enabled, None, 128);
     }
 }
 
