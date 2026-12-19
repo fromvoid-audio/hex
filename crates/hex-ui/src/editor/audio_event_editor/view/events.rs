@@ -121,7 +121,14 @@ pub(super) fn add_event_elements(
         } else {
             None
         };
+    let grouped = frame.root.domain.grouped_gain_frames();
     let mut spans = Vec::new();
+    if view.audio_detail.automation.is_some()
+        && let Some(length) = grouped
+        && let Some(span) = Span::source(frame.root_window, length)
+    {
+        spans.push(span);
+    }
     let mut header_height = 0.;
     let label_size = window.rem_size() * 0.75;
     let font = window
@@ -220,7 +227,9 @@ pub(super) fn add_event_elements(
             .map_or(0.0, |zones| (zones.handle_height() - 3.0).max(0.0));
         if view.audio_detail.automation.is_some() {
             header_height = handle_height;
-            let _ = automation_spans(frame, *event, visible_start, visible_end, &mut spans);
+            if grouped.is_none() {
+                let _ = automation_spans(frame, *event, visible_start, visible_end, &mut spans);
+            }
         }
         let show_left =
             event.start >= bounds_content.0 && i128::from(start) >= frame.root_window.start;

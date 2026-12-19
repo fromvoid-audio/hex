@@ -518,8 +518,13 @@ impl RateChange<'_> {
     ) -> Result<(), Invalid> {
         (content.source_offset, content.source_length) =
             self.media_interval(asset, content.source_offset, content.source_length)?;
+        let grouped = content.grouped_gain_frames().is_some();
         for point in &mut content.source_gain {
-            point.frame = self.media_frame(asset, point.frame)?;
+            point.frame = if grouped {
+                self.relative_frame(group_start.unwrap_or(0), point.frame)?
+            } else {
+                self.media_frame(asset, point.frame)?
+            };
         }
         if let Some(warp) = &mut content.warp {
             self.warp_markers(asset, &mut warp.markers)?;

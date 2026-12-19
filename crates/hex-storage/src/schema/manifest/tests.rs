@@ -4030,6 +4030,34 @@ fn grouped_silent_repeat_fragments_round_trip() {
         crate::decode(&encoded).unwrap().snapshot(),
         editor.project().snapshot()
     );
+    let clip = editor
+        .project()
+        .tracks()
+        .iter()
+        .flat_map(|t| t.clips())
+        .find(|c| c.has_retained_audio_roots())
+        .unwrap()
+        .id();
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![hex_project::SourceGainPoint {
+                    frame: 0,
+                    gain_q16: 32768,
+                }],
+            },
+        ))
+        .unwrap();
+    let encoded = crate::encode(editor.project()).unwrap();
+    assert_eq!(
+        crate::decode(&encoded).unwrap().snapshot(),
+        editor.project().snapshot()
+    );
+    let mut doc: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(doc["version"], 169);
+    doc["version"] = 168.into();
+    assert!(crate::decode(&serde_json::to_vec(&doc).unwrap()).is_err());
 }
 
 #[test]

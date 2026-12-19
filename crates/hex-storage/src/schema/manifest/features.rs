@@ -457,6 +457,32 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
             present: |project| !project.group_track_limits.is_empty(),
         },
     ),
+    SchemaFeature::manifest(
+        "grouped_gain",
+        crate::GROUPED_GAIN_SCHEMA_VERSION,
+        "older schema cannot save grouped audio gain envelopes",
+        |project| {
+            let automated = |clip: &hex_project::Clip| {
+                clip.has_retained_audio_roots()
+                    && clip
+                        .audio_edit()
+                        .is_some_and(|edit| !edit.domain.source_gain.is_empty())
+            };
+            project
+                .tracks()
+                .iter()
+                .flat_map(|track| track.clips())
+                .any(|clip| {
+                    automated(clip)
+                        || clip
+                            .retained_audio_roots()
+                            .any(|root| automated(&root.clip))
+                })
+        },
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 169 cannot carry grouped audio gain envelopes",
+        },
+    ),
     SchemaFeature::legacy(
         "instrument_modulation",
         crate::INSTRUMENT_MODULATION_SCHEMA_VERSION,

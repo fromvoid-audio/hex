@@ -731,6 +731,23 @@ fn preview_source_policy(
         .clone()
         .ok_or(Invalid("audio domain is missing"))?;
     let edit = Arc::make_mut(&mut owned_edit);
+    // A group repeats its assembled view, never its first media file.
+    if looping == Some(true) && edit.placement.is_none() && clip.has_retained_audio_roots() {
+        let (start, end) = edit.loop_bounds();
+        let asset = project
+            .asset(clip.asset())
+            .ok_or(Invalid("audio media missing"))?;
+        return crate::preview_audio_view_resize(
+            &clip,
+            project.tempo_map(),
+            asset.playback_frames(),
+            crate::AudioViewResizeOperation::ScopeRange {
+                start,
+                end,
+                looping: true,
+            },
+        );
+    }
     if let (Some(placement), Some(looping)) = (&mut edit.placement, looping) {
         if looping {
             if let Some((ls, le)) = edit.loop_range.take() {

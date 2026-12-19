@@ -587,7 +587,7 @@ impl AudioClipEdit {
             && !self.domain.warp_enabled
             && !self.domain.looping
             && self.domain.pitch_cents == 0
-            && self.domain.source_gain.is_empty()
+            && (self.domain.source_gain.is_empty() || self.domain.grouped_gain_frames().is_some())
     }
 
     /// The full-source Re-Pitch root supported by bounded verified streaming.

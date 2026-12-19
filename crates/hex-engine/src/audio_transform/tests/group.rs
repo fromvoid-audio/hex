@@ -2404,3 +2404,48 @@ fn regroup_audio_loop_repeats_the_edited_pass_through_a_partial_final_cycle() {
         after
     );
 }
+
+#[test]
+fn grouped_gain_spans_sources_and_undo_restores_the_original_mix() {
+    let (mut editor, ids, media) = group_fixture();
+    let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
+    let Created::Clip(clip) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let before = render(&prepare(&editor, &media, &context), 0, 16000, 127);
+    let group = editor.project().clip(clip).unwrap();
+    let start = group.start() as usize;
+    let length = group.duration();
+    let gain = |end| {
+        Command::from(hex_project::ClipCommand::SetAudioClipSourceGain {
+            clip,
+            points: vec![
+                SourceGainPoint {
+                    frame: 0,
+                    gain_q16: 0,
+                },
+                SourceGainPoint {
+                    frame: end,
+                    gain_q16: 65536,
+                },
+            ],
+        })
+    };
+    assert!(editor.execute(gain(length + 1)).is_err());
+    editor.execute(gain(length)).unwrap();
+    let after = render(&prepare(&editor, &media, &context), 0, 16000, 257);
+    for (i, (a, b)) in before.iter().zip(&after).enumerate() {
+        let scale = i.saturating_sub(start) as f32 / length as f32;
+        for channel in 0..2 {
+            assert!((a[channel] * scale - b[channel]).abs() < 1e-6, "frame {i}");
+        }
+    }
+    assert!(editor.undo());
+    assert_eq!(
+        render(&prepare(&editor, &media, &context), 0, 16000, 64),
+        before
+    );
+}

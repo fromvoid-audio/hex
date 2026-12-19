@@ -234,10 +234,7 @@ pub(super) fn view(
         revision: state.revision,
         generation: view.project_generation,
     };
-    let asset_frames = state
-        .project
-        .asset(clip.asset())
-        .map_or(0, |asset| asset.playback_frames());
+    let gain_frames = super::clip_automation::gain_frames(&state.project, clip).unwrap_or(0);
     let domain = clip.audio_edit().map(|e| e.domain.as_ref());
     let active = domain.is_some_and(|d| d.warp_enabled);
     let markers: Vec<hex_project::WarpMarker> = if active {
@@ -392,8 +389,8 @@ pub(super) fn view(
                 .map_or(0, |prev| prev.frame.saturating_add(1));
             let max = source_gain
                 .get(index + 1)
-                .map_or(asset_frames, |next| next.frame.saturating_sub(1))
-                .min(asset_frames);
+                .map_or(gain_frames, |next| next.frame.saturating_sub(1))
+                .min(gain_frames);
             let card = div()
                 .flex()
                 .flex_col()

@@ -111,7 +111,7 @@ fn audio_event_lower_body_paints_and_repaints_while_upper_rail_moves_range(
 }
 
 #[gpui::test]
-fn audio_event_lower_body_preserves_reserved_leading_and_trailing_trims(cx: &mut TestAppContext) {
+fn audio_event_header_edges_trim_leading_and_trailing_boundaries(cx: &mut TestAppContext) {
     for leading in [true, false] {
         let (handle, editor, _, clip) = audio_detail_fixture(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -132,7 +132,7 @@ fn audio_event_lower_body_preserves_reserved_leading_and_trailing_trims(cx: &mut
                 .first()
                 .unwrap()
         });
-        let y = area.top() + px(22.0) + (area.size.height - px(22.0)) * 0.8;
+        let y = visual.debug_bounds("audio-event-1").unwrap().top() + px(8.0);
         let down = point(
             if leading {
                 area.left() + px(2.0)

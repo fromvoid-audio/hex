@@ -84,10 +84,8 @@ pub(super) fn command(
         }
         Action::EnvelopeAdd | Action::EnvelopeRemove(..) => {
             let mut points = domain.map_or_else(Vec::new, |d| d.source_gain.clone());
-            let frames = project
-                .asset(clip.asset())
-                .ok_or(Invalid("audio asset missing"))?
-                .playback_frames();
+            let frames = super::super::clip_automation::gain_frames(project, clip)
+                .ok_or(Invalid("audio asset missing"))?;
             match action {
                 Action::EnvelopeAdd => {
                     if points.len() >= hex_project::MAX_AUDIO_POINTS {
@@ -320,10 +318,8 @@ pub(super) fn set_envelope_frame(
     let clip = project
         .clip(id)
         .ok_or(Invalid("audio clip no longer exists"))?;
-    let frames = project
-        .asset(clip.asset())
-        .ok_or(Invalid("audio asset missing"))?
-        .playback_frames();
+    let frames = super::super::clip_automation::gain_frames(project, clip)
+        .ok_or(Invalid("audio asset missing"))?;
     let mut points = clip
         .audio_edit()
         .map_or_else(Vec::new, |edit| edit.domain.source_gain.clone());

@@ -996,7 +996,7 @@ fn g_consolidates_selected_audio_events_into_one_event(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn grouped_audio_hides_single_source_view_and_anchor_waveform_fallback(cx: &mut TestAppContext) {
+fn grouped_audio_hides_anchor_but_edits_automation_across_sources(cx: &mut TestAppContext) {
     use super::super::clip_drag_ui_test::upper_rail_owned_fixture;
     use super::super::drag::group_drag_ui_test::pump;
     use hex_session::service::Request;
@@ -1076,6 +1076,30 @@ fn grouped_audio_hides_single_source_view_and_anchor_waveform_fallback(cx: &mut 
     assert!(visual.debug_bounds("audio-event-waveform-1").is_none());
     editor.read_with(&visual, |view, _| {
         assert!(!view.audio_detail.event.source_view)
+    });
+    assert!(visual.debug_bounds("audio-clip-loop-toggle").is_some());
+    assert!(visual.debug_bounds("audio-source-gain-toggle").is_some());
+    let button = visual
+        .debug_bounds("clip-automation-open")
+        .expect("group automation");
+    visual.simulate_click(button.center(), Modifiers::default());
+    visual.run_until_parked();
+    let graph = visual.debug_bounds("clip-automation-graph").unwrap();
+    let at = point(graph.left() + graph.size.width * 0.75, graph.center().y);
+    visual.simulate_click(at, Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let clip = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(view.selected_clip.unwrap())
+            .unwrap();
+        let domain = &clip.audio_edit().unwrap().domain;
+        assert_eq!(domain.source_gain.len(), 1);
+        assert!(domain.source_gain[0].frame > domain.clock.length() / 2);
+        assert_eq!(clip.audio_events().sources.len(), 2);
     });
 }
 
