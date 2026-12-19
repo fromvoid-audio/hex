@@ -76,7 +76,7 @@ impl PreparedMutableInstrumentRuntime for Factory {
         1
     }
     fn declared_twin_bytes(&self) -> usize {
-        size_of::<Runtime>()
+        size_of::<Runtime>() + Voices::FILTER_BYTES
     }
     fn max_events_per_block(&self) -> usize {
         EVENTS
@@ -311,7 +311,7 @@ impl MutableInstrumentRuntime for Runtime {
             .downcast_ref::<Self>()
             .filter(|r| r.config == self.config)
         {
-            self.voices.clone_from(&r.voices);
+            self.voices.copy_history(&r.voices, false);
             self.bend = r.bend;
             self.targets = r.targets;
         }
@@ -335,12 +335,12 @@ impl MutableInstrumentRuntime for Runtime {
         if self.can_retarget_history_from(prev, proof)
             && let Some(r) = prev.as_any().downcast_ref::<Self>()
         {
-            self.voices.clone_from(&r.voices);
+            self.voices.copy_history(&r.voices, true);
             self.bend = r.bend;
         }
     }
     fn fixed_storage_bytes(&self) -> usize {
-        size_of::<Self>()
+        size_of::<Self>() + Voices::FILTER_BYTES
     }
     fn as_any(&self) -> &dyn Any {
         self

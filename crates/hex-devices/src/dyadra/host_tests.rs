@@ -306,3 +306,52 @@ fn linked_contours_edit_from_either_side_then_detach() {
         );
     }
 }
+
+#[test]
+fn filters_are_independent_and_bypass_preserves_v3_sound() {
+    let base = DEFINITION.default_state().unwrap();
+    let v3 = NativeDeviceState::new(TYPE_ID, 3, base.payload()[..452].to_vec()).unwrap();
+    assert_eq!(DEFINITION.migrate_state(&v3).unwrap(), base);
+    let render = |changes: &[(u32, Value)]| {
+        let mut state = base.clone();
+        for &(id, value) in changes {
+            state = DEFINITION
+                .patch_parameter(&state, ParameterId::from_static(id), value)
+                .unwrap();
+        }
+        let ctx = DevicePreparationContext {
+            sample_rate: 48000,
+            tuning: TuningTable::neutral(),
+            resources: &EMPTY,
+        };
+        let mut r = DEFINITION
+            .prepare_instrument(&state, &ctx)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+            .create_runtime();
+        let mut out = [[0.; 2]; 512];
+        r.process_block(
+            &[Event::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 72,
+                velocity: 127,
+            }],
+            &mut out,
+            &EMPTY,
+        );
+        out
+    };
+    let dry = render(&[]);
+    let a = render(&[(114, Value::Choice(1))]);
+    let b = render(&[(120, Value::Choice(1))]);
+    assert_ne!(dry, a);
+    assert_ne!(dry, b);
+    assert_ne!(a, b);
+    assert_eq!(
+        dry,
+        render(&[(115, Value::Choice(16)), (121, Value::Choice(15))])
+    );
+}

@@ -1,3 +1,4 @@
+//! v4 appends two independently bypassed filter banks.
 //! v3 appends independent contours and LFOs with neutral depths.
 //! Dyadra v2 adds two scale switches and expands the model choices. V1
 //! retains the initial two choices and migrates with both switches off. Each version uses one little-endian word per descriptor, in stable ID order.
@@ -50,7 +51,26 @@ const fn choice(
 }
 const SWITCH: &[&str] = &["off", "on"];
 use super::bank::{ALGORITHMS, LABELS as MODELS};
-pub(super) const N: usize = 113;
+pub(super) const N: usize = 125;
+const FILTERS: &[&str] = &[
+    "morph 12",
+    "morph 24",
+    "soft low",
+    "soft high",
+    "hard band",
+    "crunch",
+    "switched",
+    "filth",
+    "peak",
+    "notch",
+    "phaser",
+    "reduce",
+    "vowel",
+    "comb +",
+    "comb -",
+    "plate",
+    "membrane",
+];
 const MODES: &[&str] = &["gate", "trigger", "loop", "ad loop"];
 const WAVES: &[&str] = &["morph", "ramp", "wander", "alternate", "euclid", "pulsate"];
 const CLASSIC: &[&str] = &["sine", "triangle", "rise", "fall", "square", "sample hold"];
@@ -217,6 +237,18 @@ pub(super) static CONTROLS: [Descriptor; N] = [
     scalar(111, "b fx to macro 1", -1.0, 1.0, 0.0, None),
     scalar(112, "b lfo 2 to macro 1", -1.0, 1.0, 0.0, None),
     choice(113, "link envelopes", SWITCH, 0),
+    choice(114, "a filter", SWITCH, 0),
+    choice(115, "a filter type", FILTERS, 0),
+    scalar(116, "a cutoff", 20., 20000., 1200., Some("hz")),
+    scalar(117, "a filter 1", 0., 1., 0.35, None),
+    scalar(118, "a filter 2", 0., 1., 0., None),
+    choice(119, "a filter scale", SWITCH, 0),
+    choice(120, "b filter", SWITCH, 0),
+    choice(121, "b filter type", FILTERS, 0),
+    scalar(122, "b cutoff", 20., 20000., 1200., Some("hz")),
+    scalar(123, "b filter 1", 0., 1., 0.35, None),
+    scalar(124, "b filter 2", 0., 1., 0., None),
+    choice(125, "b filter scale", SWITCH, 0),
 ];
 pub(super) const AUTOMATED: usize = N - 5;
 pub(super) static PARAMETERS: [Descriptor; AUTOMATED] = {
@@ -244,7 +276,8 @@ impl Settings {
         let words = match s.state_version() {
             1 => 36,
             2 => 38,
-            3 => N,
+            3 => 113,
+            4 => N,
             _ => return Err(Error::UnsupportedStateVersion),
         };
         if s.payload().len() != 4 * words || !s.asset_references().is_empty() {
@@ -280,7 +313,7 @@ impl Settings {
             };
             bytes.extend_from_slice(&word.to_le_bytes());
         }
-        NativeDeviceState::new(TYPE_ID, 3, bytes)
+        NativeDeviceState::new(TYPE_ID, 4, bytes)
     }
     pub(super) fn patch(self, rate: u32) -> Patch {
         let get = |i: usize| match self.0[i] {
@@ -306,7 +339,15 @@ impl Settings {
         };
         let layer = |i: usize| {
             let m = 38 + i / 13 * 37;
+            let f = 113 + i / 13 * 6;
             Layer {
+                filter: super::Filter {
+                    kind: if get(f) > 0. { get(f + 1) as u8 + 1 } else { 0 },
+                    hz: get(f + 2),
+                    a: get(f + 3),
+                    b: get(f + 4),
+                    scale: get(f + 5) > 0.,
+                },
                 motion: Motion {
                     amp: envelope(m, [0., 1., 0.]),
                     attack: time(m + 6),
@@ -379,7 +420,7 @@ impl NativeDeviceMetadata for Definition {
         Some("dyadra")
     }
     fn state_version(&self) -> u32 {
-        3
+        4
     }
     fn descriptors(&self) -> &'static [Descriptor] {
         &CONTROLS

@@ -12,6 +12,7 @@ pub const MAX_STACK: usize = 8;
 #[derive(Clone, Copy)]
 pub struct Layer {
     pub model: Model,
+    pub filter: super::Filter,
     pub motion: super::motion::Motion,
     pub shape: f64,
     pub transpose: i16,
@@ -41,6 +42,7 @@ impl Default for Layer {
         Self {
             model: Model::Shape { width: 0.5 },
             motion: Default::default(),
+            filter: Default::default(),
             shape: 0.25,
             transpose: 0,
             cents: 0.,
@@ -183,16 +185,56 @@ fn frequency(tuning: &TuningTable, key: f64, layer: Layer) -> f64 {
     pitch * (layer.cents / 1200.).exp2()
 }
 
-#[derive(Clone, Default)]
+type FilterState = super::filter::State;
+const FILTER_COUNT: usize = MAX_VOICES * MAX_STACK * 2;
+#[derive(Clone)]
 pub struct Voices {
+    filters: Box<[FilterState]>,
     notes: [Note; MAX_VOICES],
     free: [[f64; 2]; 2],
     held: [Key; MAX_VOICES],
     order: u64,
 }
+impl Default for Voices {
+    fn default() -> Self {
+        Self {
+            filters: vec![FilterState::default(); FILTER_COUNT].into_boxed_slice(),
+            notes: Default::default(),
+            free: Default::default(),
+            held: Default::default(),
+            order: 0,
+        }
+    }
+}
 impl Voices {
+    pub(super) const FILTER_BYTES: usize = FILTER_COUNT * size_of::<FilterState>();
+    // Both runtime twins reserve the same bank on the control thread.
+    pub(super) fn copy_history(&mut self, source: &Self, retune: bool) {
+        self.notes = source.notes;
+        self.free = source.free;
+        self.held = source.held;
+        self.order = source.order;
+        for (i, note) in self.notes.iter().enumerate() {
+            if note.id == 0 {
+                continue;
+            }
+            let start = i * 2 * MAX_STACK;
+            let range = start..start + 2 * MAX_STACK;
+            let dest = &mut self.filters[range.clone()];
+            dest.copy_from_slice(&source.filters[range]);
+            if retune {
+                for state in dest {
+                    state.invalidate();
+                }
+            }
+        }
+    }
     pub fn reset(&mut self) {
-        *self = Self::default();
+        self.notes.fill(Note::default());
+        self.held.fill(Key::default());
+        self.free = Default::default();
+        self.order = 0;
+        // New onsets clear only the stack members they use.
     }
     pub fn idle(&self) -> bool {
         self.notes.iter().all(|v| v.id == 0)
@@ -279,7 +321,12 @@ impl Voices {
                 *phase += lfo.step(f64::from(rate), p.bps);
             }
         }
-        for n in self.notes.iter_mut().filter(|n| n.id != 0) {
+        for (n, filters) in self
+            .notes
+            .iter_mut()
+            .zip(self.filters.chunks_exact_mut(MAX_STACK * 2))
+            .filter(|(n, _)| n.id != 0)
+        {
             let key = if p.stepped { n.key.round() } else { n.key };
             let mut layers = p.layers;
             for (i, l) in layers.iter_mut().enumerate() {
@@ -317,6 +364,11 @@ impl Voices {
                         key: root.clamp(0., 127.) as u8,
                     });
                     let mut x = part.osc.tuned_sample(rate, hz[j], l.shape, l.model, scale);
+                    let filter = &mut filters[2 * i + j];
+                    if n.age == 0 && l.filter.kind != 0 {
+                        *filter = FilterState::default();
+                    }
+                    x = filter.process(x, l.filter, f64::from(rate), tuning.frequencies());
                     if l.tone != 0. {
                         let cutoff = if l.tone < 0. {
                             20000. * (-10. * l.tone.abs()).exp2()
