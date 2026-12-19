@@ -3,7 +3,7 @@ use gpui::{Div, IntoElement, div, prelude::*, px, rgb};
 
 pub const PANEL_FRAME_RADIUS: f32 = 4.0;
 /// Padding per edge keeps content inside the rounded corners.
-pub const PANEL_FRAME_INSET: f32 = 3.0;
+pub const PANEL_FRAME_INSET: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct PanelStyle {

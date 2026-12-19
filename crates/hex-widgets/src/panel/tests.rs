@@ -68,8 +68,8 @@ fn rounded_panel_contains_oversized_paint_and_hits_at_both_sizes(cx: &mut TestAp
         }
         assert!(visual.rendered_border("panel").is_none());
         let inner = mask.get();
-        assert_eq!(inner.origin, panel.origin + point(px(3.0), px(3.0)));
-        assert_eq!(inner.size, panel.size - size(px(6.0), px(6.0)));
+        assert_eq!(inner.origin, panel.origin + point(px(4.0), px(4.0)));
+        assert_eq!(inner.size, panel.size - size(px(8.0), px(8.0)));
         let before = clicks.get();
         for at in [
             panel.origin + point(px(1.0), px(1.0)),

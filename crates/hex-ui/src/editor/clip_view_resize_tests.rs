@@ -534,10 +534,10 @@ fn editor_picker_fits_bottom_right_and_closed_pane_has_no_header(cx: &mut TestAp
                 let main = visual.debug_bounds("workspace-main-panel").unwrap();
                 let content = visual.debug_bounds("clip-view").unwrap();
                 assert_eq!(frame.top(), main.bottom() + px(3.0));
-                assert_eq!(content.top(), frame.top() + px(3.0));
-                assert_eq!(content.left(), frame.left() + px(3.0));
-                assert_eq!(content.right(), frame.right() - px(3.0));
-                assert_eq!(content.bottom(), frame.bottom() - px(3.0));
+                assert_eq!(content.top(), frame.top() + px(4.0));
+                assert_eq!(content.left(), frame.left() + px(4.0));
+                assert_eq!(content.right(), frame.right() - px(4.0));
+                assert_eq!(content.bottom(), frame.bottom() - px(4.0));
                 let scale = visual.update(|window, _| window.scale_factor());
                 let (corners, _) = visual
                     .rendered_surface_geometry("workspace-editor-panel")

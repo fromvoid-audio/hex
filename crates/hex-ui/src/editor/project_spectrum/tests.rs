@@ -418,14 +418,14 @@ fn project_spectrum_collapse_resize_and_cancel_preserve_layout_and_history(
         visual.run_until_parked();
         assert_eq!(
             visual.debug_bounds("project-spectrum").unwrap().size.height,
-            px(28.0)
+            px(30.0)
         );
         assert!(visual.debug_bounds("project-spectrum-plot").is_none());
         let collapsed = visual.debug_bounds("project-spectrum").unwrap();
         let controls = visual.debug_bounds("project-spectrum-controls").unwrap();
         assert_eq!(controls.size.height, px(22.0));
-        assert!(controls.top() >= collapsed.top() + px(3.0));
-        assert!(controls.bottom() <= collapsed.bottom() - px(3.0));
+        assert!(controls.top() >= collapsed.top() + px(4.0));
+        assert!(controls.bottom() <= collapsed.bottom() - px(4.0));
         let toggle = visual
             .debug_bounds("project-spectrum-toggle")
             .unwrap()
@@ -505,7 +505,7 @@ fn framed_workspace_keeps_compact_spectrum_and_complete_devices_at_minimum_size(
     visual.simulate_resize(size(px(880.0), px(480.0)));
     visual.run_until_parked();
     let compact_spectrum = visual.debug_bounds("project-spectrum").unwrap();
-    assert_eq!(compact_spectrum.size.height, px(28.0));
+    assert_eq!(compact_spectrum.size.height, px(30.0));
     assert!(
         visual.debug_bounds("project-spectrum-plot").is_some(),
         "compact mode retains live master and every selected layer"
@@ -617,15 +617,15 @@ fn browser_and_spectrum_share_columns_in_both_workspaces(cx: &mut TestAppContext
             let stereo = visual.debug_bounds("project-insight-stereo").unwrap();
             assert_eq!(
                 waveform.top(),
-                spectrum.top() + px(3.0),
+                spectrum.top() + px(4.0),
                 "only the structural inset"
             );
-            assert_eq!(waveform.left(), spectrum.left() + px(3.0));
-            assert_eq!(plot.top(), spectrum.top() + px(3.0));
+            assert_eq!(waveform.left(), spectrum.left() + px(4.0));
+            assert_eq!(plot.top(), spectrum.top() + px(4.0));
             assert_eq!(plot.left(), waveform.right() + px(1.0));
-            assert_eq!(stereo.top(), spectrum.top() + px(3.0));
+            assert_eq!(stereo.top(), spectrum.top() + px(4.0));
             assert_eq!(stereo.left(), plot.right() + px(1.0));
-            assert_eq!(stereo.right(), spectrum.right() - px(3.0));
+            assert_eq!(stereo.right(), spectrum.right() - px(4.0));
             assert!(waveform.size.width > px(100.0));
             assert!(plot.size.width > waveform.size.width);
             assert!(stereo.size.width >= px(104.0));
@@ -657,7 +657,7 @@ fn browser_and_spectrum_share_columns_in_both_workspaces(cx: &mut TestAppContext
             assert_eq!(main.right(), spectrum.right());
             let body_width =
                 visual.update(|window, cx| editor.read(cx).workspace_body_width(window));
-            assert_eq!(main.size.width, px(body_width + 6.0));
+            assert_eq!(main.size.width, px(body_width + 8.0));
             let (corners, _) = visual
                 .rendered_surface_geometry("workspace-main-panel")
                 .unwrap();
