@@ -173,6 +173,18 @@ impl Service {
             .set_device_defaults_directory(root);
         Ok(())
     }
+    /// Snapshot the application preference with future submissions only.
+    pub fn set_default_track_template(
+        &mut self,
+        template: Option<Arc<hex_project::TrackTemplate>>,
+    ) -> Result<(), String> {
+        self.requests
+            .as_mut()
+            .ok_or("session worker is closed")?
+            .track_template = template;
+        Ok(())
+    }
+
     pub fn new(
         sample_rate: u32,
         history_capacity: usize,

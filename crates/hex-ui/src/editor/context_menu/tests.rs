@@ -3247,3 +3247,77 @@ fn normalize_browser_sample_requires_confirmation_and_replaces_clicked_file(
     }
     assert_eq!(&std::fs::read(path).unwrap()[44..], &[255, 127, 0, 192]);
 }
+
+#[gpui::test]
+fn track_menu_default_devices_survive_reload_and_clear(cx: &mut TestAppContext) {
+    use super::super::loop_selection_ui_test::{fixture, pump};
+    let (handle, editor, _, _, files) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let track = editor.update(&mut visual, |view, _| {
+        let id = view.state.as_ref().unwrap().project.tracks()[1].id();
+        assert!(
+            view.enqueue(Request::Edit(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: id,
+                    state: hex_project::default_instrument_state().unwrap()
+                }
+                .into()
+            ))
+        );
+        id
+    });
+    pump(&editor, &mut visual);
+    let choose = |visual: &mut VisualTestContext, label: &str| {
+        visual.update(|window, cx| {
+            editor.update(cx, |v, cx| {
+                v.open_track_context_menu(point(px(120.), px(100.)), Some(track), window, cx);
+                let item = v
+                    .interaction
+                    .context_menu
+                    .as_ref()
+                    .unwrap()
+                    .items
+                    .iter()
+                    .find(|i| i.label == label)
+                    .expect("track default action")
+                    .action
+                    .clone();
+                v.select_context_item(item, window, cx);
+            })
+        });
+        visual.run_until_parked();
+    };
+    choose(&mut visual, "save as default track");
+    let root = files.root().join("config");
+    assert!(
+        hex_storage::preset::defaults::load_track(&root)
+            .unwrap()
+            .is_some()
+    );
+    editor.update(&mut visual, |v, cx| v.start_track_defaults_load(cx));
+    visual.run_until_parked();
+    editor.update(&mut visual, |v, _| v.insert_default_track(None));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let rows = v.state.as_ref().unwrap().project.tracks();
+        assert_eq!(rows.len(), 3);
+        assert_ne!(
+            rows[1].instrument().unwrap().id(),
+            rows[2].instrument().unwrap().id()
+        );
+    });
+    choose(&mut visual, "clear default track");
+    assert!(
+        hex_storage::preset::defaults::load_track(&root)
+            .unwrap()
+            .is_none()
+    );
+    editor.update(&mut visual, |v, _| v.insert_default_track(None));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let rows = v.state.as_ref().unwrap().project.tracks();
+        assert!(rows[2].instrument().is_some());
+        assert!(rows[3].instrument().is_none());
+    });
+}

@@ -614,3 +614,83 @@ fn reparenting_into_group_inherits_group_color_only_when_auto_color_is_enabled()
         hex_project::ElementColor::Amber
     );
 }
+
+#[test]
+fn track_template_is_captured_at_submission_for_samples_and_browser_instruments() {
+    use hex_project::{DeviceChainOwner, DeviceChainSection, DeviceCommand};
+    let files = TestDir::new();
+    let path = files.0.join("beat.wav");
+    fs::write(&path, wav_mono(&[4096; 512])).unwrap();
+    let mut service = Service::new(48_000, 32, 8192).unwrap();
+    let initial = next_event(&service);
+    let insert = |revision, name| Request::InsertBrowserInstrumentTrack {
+        project_generation: 0,
+        revision,
+        class: NativeDeviceClass::Instrument,
+        type_id: DeviceTypeId::from_static(name),
+        new_track_gain: None,
+        control: None,
+    };
+    let source = run(
+        &service,
+        insert(initial.state.revision, "hex.instrument.sine"),
+    );
+    let track = source.state.project.tracks()[0].id();
+    let mut prepared = source;
+    for section in [DeviceChainSection::Main, DeviceChainSection::Out] {
+        prepared = run(
+            &service,
+            Request::Edit(
+                DeviceCommand::InsertDeviceInSection {
+                    owner: DeviceChainOwner::Track(track),
+                    section,
+                    before: None,
+                    state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                        "hex.utility",
+                    ))
+                    .unwrap(),
+                }
+                .into(),
+            ),
+        );
+    }
+    let template = Arc::new(
+        prepared
+            .state
+            .project
+            .capture_track_template(track)
+            .unwrap(),
+    );
+    service
+        .set_default_track_template(Some(template.clone()))
+        .unwrap();
+    service.submit(Request::Import(path)).unwrap();
+    service.set_default_track_template(None).unwrap();
+    let sample = next_event(&service);
+    assert!(sample.error.is_none(), "{:?}", sample.error);
+    assert!(sample.playback.is_some());
+    let row = &sample.state.project.tracks()[1];
+    assert_eq!(row.out_devices().len(), 1);
+    assert_eq!(row.main_devices().len(), 1);
+    assert_eq!(
+        row.instrument().unwrap().state(),
+        &hex_project::default_instrument_state().unwrap()
+    );
+    service.set_default_track_template(Some(template)).unwrap();
+    let wt = DeviceTypeId::from_static("hex.instrument.wavetable");
+    let dropped = run(
+        &service,
+        insert(sample.state.revision, "hex.instrument.wavetable"),
+    );
+    let row = &dropped.state.project.tracks()[2];
+    assert_eq!(row.instrument().unwrap().state().type_id(), wt);
+    assert_eq!(row.main_devices().len(), 1);
+    assert_eq!(row.out_devices().len(), 1);
+    service.set_default_track_template(None).unwrap();
+    run(&service, Request::Undo);
+    let redo = run(&service, Request::Redo);
+    assert_eq!(
+        redo.state.project.snapshot(),
+        dropped.state.project.snapshot()
+    );
+}

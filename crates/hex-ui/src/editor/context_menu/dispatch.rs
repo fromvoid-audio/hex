@@ -56,6 +56,18 @@ impl EditorView {
                 }
                 cx.notify();
             }
+            EditorContextAction::SaveDefaultTrack {
+                track,
+                generation,
+                revision,
+            } => {
+                if generation == self.project_generation
+                    && self.state.as_ref().is_some_and(|s| s.revision == revision)
+                {
+                    self.save_track_template(Some(track), cx);
+                }
+            }
+            EditorContextAction::ClearDefaultTrack => self.save_track_template(None, cx),
             EditorContextAction::ExplainTrack {
                 track,
                 generation,
@@ -640,6 +652,11 @@ impl EditorView {
                     revision,
                     ..
                 }
+                | EditorContextAction::SaveDefaultTrack {
+                    track,
+                    generation,
+                    revision,
+                }
                 | EditorContextAction::ExplainTrack {
                     track,
                     generation,
@@ -741,6 +758,9 @@ impl EditorView {
                                 .before_track
                                 .is_some_and(|track| state.project.track(track).is_none())
                         })
+                }
+                EditorContextAction::ClearDefaultTrack => {
+                    !self.settings.track_defaults.has_template
                 }
                 EditorContextAction::InsertReturn { generation } => {
                     *generation != self.project_generation
