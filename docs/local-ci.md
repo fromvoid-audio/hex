@@ -221,6 +221,14 @@ cargo test -p hex-ui --features ui-test-support --test sample_recorder_layout --
 cargo test -p hex-ui --features ui-test-support --test operator_focus --locked
 ```
 
+For a timing audit, save three independent successful Nextest JUnit reports
+from the same prebuilt selection. Run
+`python3 scripts/suite_timing.py first.xml second.xml third.xml > cases.csv`.
+It rejects duplicate runs, changed case sets and failed or retried cases.
+The nearest-rank p95 of three samples equals the worst sample. Check the
+inventory and exit codes separately and time setup and discovery with a wall
+clock. Summed case durations double-count concurrent work.
+
 For first-process Operator timing, build just the optimized test executable:
 
 ```sh
