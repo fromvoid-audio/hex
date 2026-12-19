@@ -123,42 +123,63 @@ mod tests {
         let f = Fixture::new();
         let modules = f.0.join("modules");
         fs::create_dir(&modules).unwrap();
-        for n in 0..=MAX_MODULES {
-            fs::create_dir(modules.join(format!("{n}.vst3"))).unwrap();
+        let mut expected = Vec::new();
+        for n in 0..MAX_MODULES {
+            let bundle = modules.join(format!("{n}.vst3"));
+            fs::create_dir(&bundle).unwrap();
+            expected.push(bundle);
         }
+        expected.sort();
+        assert_eq!(
+            enumerate(std::slice::from_ref(&modules), || false)
+                .unwrap()
+                .bundles,
+            expected
+        );
+        fs::create_dir(modules.join("extra.vst3")).unwrap();
         assert!(
             enumerate(&[modules], || false)
                 .unwrap_err()
                 .contains("capacity")
         );
+
         let depth = f.0.join("depth");
         let mut path = depth.clone();
         fs::create_dir(&path).unwrap();
-        for _ in 0..=MAX_DEPTH {
+        for _ in 0..MAX_DEPTH {
             path = path.join("nested");
             fs::create_dir(&path).unwrap();
         }
-        assert!(enumerate(&[depth], || false).unwrap_err().contains("depth"));
-        let directories = f.0.join("directories");
-        fs::create_dir(&directories).unwrap();
-        for n in 0..MAX_DIRECTORIES {
-            fs::create_dir(directories.join(n.to_string())).unwrap();
-        }
-        assert!(
-            enumerate(&[directories], || false)
-                .unwrap_err()
-                .contains("directory bound")
+        let deepest = path.join("last.vst3");
+        fs::create_dir(&deepest).unwrap();
+        assert_eq!(
+            enumerate(std::slice::from_ref(&depth), || false)
+                .unwrap()
+                .bundles,
+            [deepest]
         );
+        fs::create_dir(path.join("nested")).unwrap();
+        assert!(enumerate(&[depth], || false).unwrap_err().contains("depth"));
+
+        // The root counts as a directory. Only its children count as entries.
         let entries = f.0.join("entries");
         fs::create_dir(&entries).unwrap();
-        for n in 0..=MAX_ENTRIES {
+        let scan = || enumerate(std::slice::from_ref(&entries), || false);
+        for n in 1..MAX_DIRECTORIES {
+            fs::create_dir(entries.join(n.to_string())).unwrap();
+        }
+        assert!(scan().unwrap().bundles.is_empty());
+        let extra = entries.join("extra");
+        fs::create_dir(&extra).unwrap();
+        assert!(scan().unwrap_err().contains("directory bound"));
+        fs::remove_dir(extra).unwrap();
+
+        for n in MAX_DIRECTORIES..=MAX_ENTRIES {
             fs::write(entries.join(n.to_string()), []).unwrap();
         }
-        assert!(
-            enumerate(&[entries], || false)
-                .unwrap_err()
-                .contains("entry bound")
-        );
+        assert!(scan().unwrap().bundles.is_empty());
+        fs::write(entries.join("overflow"), []).unwrap();
+        assert!(scan().unwrap_err().contains("entry bound"));
         assert!(enumerate(&[PathBuf::from("relative")], || false).is_err());
         let missing = enumerate(&[f.0.join("absent")], || false).unwrap();
         assert!(missing.bundles.is_empty());
