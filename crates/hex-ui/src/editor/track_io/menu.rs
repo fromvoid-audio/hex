@@ -785,11 +785,17 @@ fn io_menu_item(
         );
     }
     if enabled && let Some(command) = command {
-        let candidate = command.clone();
+        // Input choices highlight just the row. Only output destinations
+        // preview a signal path across the mixer.
+        if let Some(hex_project::RoutingCommand::SetTrackOutput { track, destination }) =
+            command.as_routing()
+        {
+            let (track, destination) = (*track, *destination);
+            item = item.on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                view.hover_output_candidate(track, destination, *hovered, cx);
+            }));
+        }
         item = item
-            .on_hover(cx.listener(move |v, hover: &bool, _, cx| {
-                v.hover_route_candidate(&candidate, *hover, cx)
-            }))
             .cursor_pointer()
             .hover(move |style| style.bg(hover_bg))
             .on_click(cx.listener(move |view, _, window, cx| {

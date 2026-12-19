@@ -781,8 +781,9 @@ mod tests {
         visual.simulate_resize(size(px(1100.0), px(700.0)));
         visual.run_until_parked();
 
-        let source_marker = Box::leak(format!("route-track-{}", src.value()).into_boxed_str());
-        let bus_marker = Box::leak(format!("route-track-{}", bus.value()).into_boxed_str());
+        let source_marker: &str =
+            Box::leak(format!("route-track-{}", src.value()).into_boxed_str());
+        let bus_marker: &str = Box::leak(format!("route-track-{}", bus.value()).into_boxed_str());
         let input = visual
             .debug_bounds(Box::leak(
                 format!("track-input-picker-{}", src.value()).into_boxed_str(),
@@ -800,6 +801,31 @@ mod tests {
             assert!(visual.debug_bounds("route-main").is_none());
             assert!(visual.debug_bounds(bus_marker).is_none());
         }
+
+        // Browsing input sources should only highlight the menu row.
+        visual.simulate_click(input.center(), Modifiers::default());
+        visual.run_until_parked();
+        let row: &str = Box::leak(format!("track-io-audio-track-{}", bus.value()).into_boxed_str());
+        let candidate = visual.debug_bounds(row).expect("input source row");
+        visual.simulate_mouse_move(candidate.center(), None, Modifiers::default());
+        visual.run_until_parked();
+        for marker in [source_marker, bus_marker, "route-main"] {
+            assert!(
+                visual.debug_bounds(marker).is_none(),
+                "input hover painted {marker}"
+            );
+        }
+        assert!(entity.read_with(&visual, |v, _| v.test_probes.last_enqueued_edit.is_none()));
+        let hover: gpui::Background =
+            rgb(theme::color_in(&visual, theme::PaletteRole::Hover)).into();
+        assert!(
+            visual
+                .rendered_filled_quads(row)
+                .iter()
+                .any(|(_, fill)| *fill == hover)
+        );
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
 
         // Opening the menu still previews an explicit destination before committing.
         visual.simulate_mouse_down(out_bounds.center(), MouseButton::Left, Modifiers::default());

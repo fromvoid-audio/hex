@@ -1,7 +1,7 @@
 //! Transient route inspection. Walk only toward sources on the input side
 //! and toward sinks on the output side. Shared buses never pull in siblings.
 use super::*;
-use hex_project::{RoutingCommand, RoutingOwner as Owner};
+use hex_project::RoutingOwner as Owner;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Graph = BTreeMap<Owner, Vec<Owner>>;
@@ -104,40 +104,26 @@ impl EditorView {
         cx.notify();
     }
 
-    pub(super) fn hover_route_candidate(
+    pub(super) fn hover_output_candidate(
         &mut self,
-        command: &Command,
+        track: TrackId,
+        destination: TrackOutputDestination,
         hovered: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(project) = self.state.as_ref().map(|s| &s.project) else {
-            return;
+        let to = match destination {
+            TrackOutputDestination::Default => self
+                .state
+                .as_ref()
+                .and_then(|state| state.project.track(track))
+                .and_then(Track::parent_group)
+                .map_or(Owner::Main, Owner::Track),
+            TrackOutputDestination::Main => Owner::Main,
+            TrackOutputDestination::Track(id) => Owner::Track(id),
+            TrackOutputDestination::Return(id) => Owner::Return(id),
+            TrackOutputDestination::SendsOnly => return,
         };
-        let (from, to) = match command.as_routing() {
-            Some(RoutingCommand::SetTrackOutput { track, destination }) => {
-                let to = match destination {
-                    TrackOutputDestination::Default => project
-                        .track(*track)
-                        .and_then(Track::parent_group)
-                        .map_or(Owner::Main, Owner::Track),
-                    TrackOutputDestination::Main => Owner::Main,
-                    TrackOutputDestination::Track(id) => Owner::Track(*id),
-                    TrackOutputDestination::Return(id) => Owner::Return(*id),
-                    TrackOutputDestination::SendsOnly => return,
-                };
-                (Owner::Track(*track), to)
-            }
-            Some(RoutingCommand::AssignTrackAudioInput {
-                source: Some(src),
-                destination,
-            }) => (*src, Owner::Track(*destination)),
-            Some(RoutingCommand::SetMidiSource {
-                source: Some(src),
-                destination,
-            }) => (Owner::Track(*src), Owner::Track(*destination)),
-            _ => return,
-        };
-        self.hover_route(from, to, hovered, cx);
+        self.hover_route(Owner::Track(track), to, hovered, cx);
     }
 
     pub(in crate::editor) fn signal_path_contains(&self, owner: Owner) -> bool {
