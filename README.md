@@ -6,7 +6,7 @@ hex is a digital audio workstation for macOS. Record audio and MIDI, play clips 
 
 Choose the **.dmg** under **Assets**, open it, and drag hex into Applications. The same release includes an offline HTML manual. **hex is in active alpha.** Start with a new project or a copy of a song you want to keep.
 
-![Audio and MIDI tracks in the hex arrangement](docs/screenshots/arrangement.png)
+![hex arrangement with grouped audio and MIDI tracks, the project browser, Insight meters and an open EQ](docs/screenshots/readme-arrangement.png)
 
 ## Make your first loop
 
