@@ -177,11 +177,15 @@ impl NativeParameterAutomation for BandDense {
 }
 #[test]
 fn every_kind_choice_matches_canonical_handoffs_in_its_routing() {
-    for rate in [8000, 96000] {
-        for mode in 0..3 {
-            let base = all_bands(mode);
+    let warmup = signal(513);
+    for mode in 0..3 {
+        let base = all_bands(mode);
+        // The 256-frame handoff at 48 kHz scales with rate. Compare every
+        // transition sample and one complete 31-frame period after settling.
+        for (rate, transition) in [(8000, 43), (96000, 512)] {
+            let input = signal(transition + 31);
             let mut source = room(&base, rate, false);
-            source.process_block(&mut signal(513), &R);
+            source.process_block(&mut warmup.clone(), &R);
             for binding in BINDINGS
                 .iter()
                 .filter(|b| matches!(b.descriptor.kind, ParameterKind::Choice { .. }))
@@ -197,6 +201,7 @@ fn every_kind_choice_matches_canonical_handoffs_in_its_routing() {
                 if !selected(source.mode).contains(&bank) {
                     continue;
                 }
+                let prepared = prepare(&base, rate, &[id]).unwrap();
                 for choice in 0..8 {
                     let value = ParameterValue::Choice(choice);
                     let authored = Values {
@@ -206,16 +211,17 @@ fn every_kind_choice_matches_canonical_handoffs_in_its_routing() {
                         start: 0,
                     };
                     let changed = EQ8_DEFINITION.patch_parameter(&base, id, value).unwrap();
-                    let mut actual = prepare(&base, rate, &[id]).unwrap().runtime();
+                    let mut actual = prepared.runtime();
                     actual.inherit_history_from(&source);
                     let mut canonical = room(&changed, rate, false);
                     canonical.inherit_history_from(&source);
-                    let mut out = signal(513);
-                    let mut reference = out.clone();
+                    let mut out = input.clone();
+                    let mut reference = input.clone();
                     actual
                         .process_automation(&mut out, &authored, false)
                         .unwrap();
                     canonical.process_block(&mut reference, &R);
+                    assert_eq!(actual.smooth_remaining, 0);
                     assert_eq!(out, reference, "id {id:?} choice {choice} rate {rate}");
                 }
             }
