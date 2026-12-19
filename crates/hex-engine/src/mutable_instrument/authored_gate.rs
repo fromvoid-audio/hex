@@ -159,6 +159,33 @@ pub(crate) fn stage_authored_gates(
                 _ => occurrence.quiet_deadline_frame > performance_start,
             }
     });
+    let segment_offset = |onset: MutableNoteOnset| {
+        let delta = onset.source_start.checked_sub(source_start)?;
+        (delta < width && track.is_none_or(|track| onset.key.track == track)).then_some(delta)
+    };
+
+    // An edit can move a sounding note ahead of the playhead without changing
+    // its key. End its held gate no later than the new attack. Stage that off
+    // through the normal release path so the old tail keeps its own voice ID.
+    for onset in onsets.iter() {
+        let Some(delta) = segment_offset(onset) else {
+            continue;
+        };
+        // performance_end was checked above and delta is inside the segment.
+        let frame = performance_start + delta;
+        if let Some(held) = scratch.iter_mut().find(|proof| {
+            !proof.note_off_sent
+                && proof.signature.key == onset.key
+                && proof.signature.onset_beat != onset.onset_beat
+                && proof.gate_end_frame > frame
+        }) && !has_mutable_suppression(
+            suppressions,
+            MutableOccurrenceSignature::new(onset),
+            frame,
+        ) {
+            held.gate_end_frame = frame;
+        }
+    }
     for occurrence in scratch.iter_mut() {
         if !occurrence.note_off_sent && occurrence.gate_end_frame < performance_start {
             return Err(MutableInstrumentRuntimeError::OrphanedGate);
@@ -198,16 +225,9 @@ pub(crate) fn stage_authored_gates(
     }
 
     for (onset_index, onset) in onsets.iter().enumerate() {
-        if track.is_some_and(|track| onset.key.track != track) || onset.source_start < source_start
-        {
-            continue;
-        }
-        let Some(onset_delta) = onset.source_start.checked_sub(source_start) else {
+        let Some(onset_delta) = segment_offset(onset) else {
             continue;
         };
-        if onset_delta >= width {
-            continue;
-        }
         let contributor_fade = if onset.contributor_fade_in {
             if onset_delta != 0 {
                 return Err(MutableInstrumentRuntimeError::InvalidSourceSpan);
@@ -239,19 +259,18 @@ pub(crate) fn stage_authored_gates(
                     _ => proof.quiet_deadline_frame > onset_frame,
                 }
         });
-        if scratch
-            .iter()
-            .any(|active| active.signature.key == onset.key)
-            || onsets.iter().take(onset_index).any(|previous| {
-                previous.key == onset.key
-                    && !has_mutable_suppression(
-                        suppressions,
-                        MutableOccurrenceSignature::new(previous),
-                        performance_start
-                            .saturating_add(previous.source_start.saturating_sub(source_start)),
-                    )
-            })
-        {
+        if scratch.iter().any(|active| {
+            active.signature.key == onset.key
+                && (!active.note_off_sent || active.signature.onset_beat == onset.onset_beat)
+        }) || onsets.iter().take(onset_index).any(|previous| {
+            previous.key == onset.key
+                && !has_mutable_suppression(
+                    suppressions,
+                    MutableOccurrenceSignature::new(previous),
+                    performance_start
+                        .saturating_add(previous.source_start.saturating_sub(source_start)),
+                )
+        }) {
             return Err(MutableInstrumentRuntimeError::DuplicateOccurrence);
         }
         *next_id = next_id
