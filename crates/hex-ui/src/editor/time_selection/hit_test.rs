@@ -207,11 +207,10 @@ impl EditorView {
             let on_edge = (visible_start == start && x < left + edge)
                 || (visible_end == end && x >= left + width - edge);
             let in_edge_rail = y < lane.top + super::super::trim::edge_trim_height(lane.height);
-            let right_edge = visible_end == end && x >= left + width - edge && in_edge_rail;
+            let repeat_edge = on_edge && in_edge_rail;
             Some((
-                (include_header && y < lane.top + header_hit_height(lane.height))
-                    || (on_edge && in_edge_rail),
-                right_edge,
+                (include_header && y < lane.top + header_hit_height(lane.height)) || repeat_edge,
+                repeat_edge,
             ))
         };
         // MIDI is drawn after audio; later clips cover earlier clips of each kind.
@@ -225,9 +224,9 @@ impl EditorView {
                     return None;
                 }
                 let preview = state.midi_preview.get(clip.id())?;
-                handle_hit(preview.frame_start, preview.frame_end).map(|(ordinary, right_edge)| {
+                handle_hit(preview.frame_start, preview.frame_end).map(|(ordinary, repeat_edge)| {
                     let repeat = option
-                        && right_edge
+                        && repeat_edge
                         && super::super::trim::loop_handles::midi_repeat_available(clip);
                     let boundary = super::super::trim::loop_handles::midi_controls(
                         clip,
@@ -250,9 +249,9 @@ impl EditorView {
                         return None;
                     }
                     let end = clip.start().checked_add(clip.duration())?;
-                    handle_hit(clip.start(), end).map(|(ordinary, right_edge)| {
+                    handle_hit(clip.start(), end).map(|(ordinary, repeat_edge)| {
                         let repeat = option
-                            && right_edge
+                            && repeat_edge
                             && super::super::trim::loop_handles::audio_repeat_available(
                                 clip,
                                 &state.project,

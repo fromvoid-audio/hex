@@ -30,7 +30,7 @@ impl EditorView {
         let mut handles = Vec::with_capacity(4);
         let source = AudioTrimSource {
             loop_kind: None,
-            repeat_available: false,
+            repeat_available: loop_handles::audio_repeat_available(clip, &state.project),
             generation: self.project_generation,
             revision: state.revision,
             track,
@@ -49,7 +49,6 @@ impl EditorView {
         {
             let mut right = source.clone();
             right.edge = TrimEdge::Right;
-            right.repeat_available = loop_handles::audio_repeat_available(clip, &state.project);
             handles.push(self.trim_handle(state, right, clip_width, None, scale, cx));
         }
         if let Some(controls) = loop_handles::audio_controls(clip, &state.project, lane, viewport) {
@@ -57,6 +56,7 @@ impl EditorView {
                 let mut drag = source.clone();
                 drag.edge = TrimEdge::Right;
                 drag.loop_kind = Some(control.kind);
+                drag.repeat_available = false;
                 handles.push(self.trim_handle(state, drag, clip_width, Some(control), scale, cx));
             }
         }
@@ -88,7 +88,7 @@ impl EditorView {
         };
         let drag = MidiTrimDrag {
             loop_kind: None,
-            repeat_available: false,
+            repeat_available: loop_handles::midi_repeat_available(clip),
             repeat: Rc::new(Cell::new(false)),
             canceled: Rc::new(Cell::new(false)),
             capture: Rc::new(Cell::new(None)),
@@ -128,7 +128,6 @@ impl EditorView {
         if visible_end == clip_end_frame {
             let mut right = drag.clone();
             right.edge = TrimEdge::Right;
-            right.repeat_available = loop_handles::midi_repeat_available(clip);
             handles.push(self.midi_trim_handle(
                 state,
                 right,
@@ -148,6 +147,7 @@ impl EditorView {
                 let mut payload = drag.clone();
                 payload.edge = TrimEdge::Right;
                 payload.loop_kind = Some(control.kind);
+                payload.repeat_available = false;
                 handles.push(self.midi_trim_handle(
                     state,
                     payload,
@@ -198,10 +198,8 @@ impl EditorView {
                 TrimEdge::Right => ("midi-trim-right", "midi-clip-trim-right"),
             },
         };
-        let repeat_hover = control.is_none()
-            && edge == TrimEdge::Right
-            && payload.repeat_available
-            && self.interaction.option_held;
+        let repeat_hover =
+            control.is_none() && payload.repeat_available && self.interaction.option_held;
         let repeat_available = payload.repeat_available;
         loop_handles::base(edge, clip_width, lane.height, control, repeat_hover, scale)
             .id((element_prefix, clip_id.value()))
@@ -301,10 +299,8 @@ impl EditorView {
                 TrimEdge::Right => ("trim-right", "clip-trim-right"),
             },
         };
-        let repeat_hover = control.is_none()
-            && edge == TrimEdge::Right
-            && source.repeat_available
-            && self.interaction.option_held;
+        let repeat_hover =
+            control.is_none() && source.repeat_available && self.interaction.option_held;
         let repeat_available = source.repeat_available;
         loop_handles::base(edge, clip_width, lane.height, control, repeat_hover, scale)
             .id((element_prefix, clip_id.value()))

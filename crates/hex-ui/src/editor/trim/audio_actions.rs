@@ -277,9 +277,8 @@ impl EditorView {
             .iter()
             .find(|c| c.id() == clip_id)?;
         let asset = state.project.asset(clip.asset())?;
-        let repeat_available = loop_kind.is_none()
-            && edge == TrimEdge::Right
-            && loop_handles::audio_repeat_available(clip, &state.project);
+        let repeat_available =
+            loop_kind.is_none() && loop_handles::audio_repeat_available(clip, &state.project);
         Some(AudioTrimSource {
             loop_kind,
             repeat_available,
@@ -311,9 +310,7 @@ impl EditorView {
             .midi_clips()
             .iter()
             .find(|c| c.id() == clip_id)?;
-        let repeat_available = loop_kind.is_none()
-            && edge == TrimEdge::Right
-            && loop_handles::midi_repeat_available(clip);
+        let repeat_available = loop_kind.is_none() && loop_handles::midi_repeat_available(clip);
         Some(MidiTrimDrag {
             loop_kind,
             repeat_available,

@@ -29,7 +29,7 @@ mod preview_state;
 pub(super) use preview_state::{MidiEdgePreview, TrimPreviewState};
 use preview_state::{replace_audio_trim_preview, replace_midi_trim_preview};
 
-/// Option-dragging the right header edge repeat-extends; see [`TrimDrag::repeat`].
+/// Option-dragging either header edge repeat-extends; see [`TrimDrag::repeat`].
 fn midi_loop_kind(drag: &MidiTrimDrag) -> Option<LoopHandleKind> {
     if drag.repeat.get() {
         Some(LoopHandleKind::Outer)
@@ -41,7 +41,7 @@ fn midi_loop_kind(drag: &MidiTrimDrag) -> Option<LoopHandleKind> {
 fn midi_edge_preview(drag: &MidiTrimDrag, beat: BeatTime) -> Option<MidiEdgePreview> {
     if let Some(kind) = midi_loop_kind(drag) {
         drag.clip
-            .preview_loop_resize(kind.midi_operation(beat))
+            .preview_loop_resize(kind.midi_operation(drag.edge, beat))
             .ok()
             .map(MidiEdgePreview::Loop)
     } else if drag.stretch_modifier.get() {
@@ -71,7 +71,7 @@ fn midi_edge_preview(drag: &MidiTrimDrag, beat: BeatTime) -> Option<MidiEdgePrev
 #[derive(Clone, Debug)]
 pub(super) struct TrimDrag {
     loop_kind: Option<LoopHandleKind>,
-    /// The right header edge can repeat-extend this clip with option.
+    /// Either header edge can repeat-extend this clip with option.
     repeat_available: bool,
     /// Option was held when this gesture started: repeat-extend for its whole
     /// duration, whatever modifiers change afterwards.
@@ -181,16 +181,30 @@ pub(super) enum LoopHandleKind {
     FirstBoundary,
 }
 impl LoopHandleKind {
-    fn audio_operation(self, project_frame: u64) -> hex_project::AudioViewResizeOperation {
+    fn audio_operation(
+        self,
+        edge: TrimEdge,
+        project_frame: u64,
+    ) -> hex_project::AudioViewResizeOperation {
         match self {
+            Self::Outer if edge == TrimEdge::Left => {
+                hex_project::AudioViewResizeOperation::RepeatOuterStart { project_frame }
+            }
             Self::Outer => hex_project::AudioViewResizeOperation::RepeatOuterEnd { project_frame },
             Self::FirstBoundary => {
                 hex_project::AudioViewResizeOperation::CycleEnd { project_frame }
             }
         }
     }
-    fn midi_operation(self, beat: BeatTime) -> hex_project::MidiViewResizeOperation {
+    fn midi_operation(
+        self,
+        edge: TrimEdge,
+        beat: BeatTime,
+    ) -> hex_project::MidiViewResizeOperation {
         match self {
+            Self::Outer if edge == TrimEdge::Left => {
+                hex_project::MidiViewResizeOperation::RepeatOuterStart { beat }
+            }
             Self::Outer => hex_project::MidiViewResizeOperation::RepeatOuterEnd { beat },
             Self::FirstBoundary => hex_project::MidiViewResizeOperation::CycleEnd { beat },
         }

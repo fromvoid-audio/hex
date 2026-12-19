@@ -109,23 +109,22 @@ fn selector(f: &Fixture, kind: &str) -> &'static str {
         .into_boxed_str(),
     )
 }
-/// The right clip header edge, where option starts an outer repeat (#3796).
-fn right_edge(f: &Fixture) -> &'static str {
+fn header_edge(f: &Fixture, side: &str) -> &'static str {
     Box::leak(
         format!(
-            "{}clip-trim-right-{}",
+            "{}clip-trim-{side}-{}",
             if f.midi { "midi-" } else { "" },
             f.clip.value()
         )
         .into_boxed_str(),
     )
 }
-/// `"outer"` option-drags the right header edge; `"cycle"` drags the first
-/// repeat boundary.
+/// `"outer"` and `"left"` option-drag the right and left header edges.
+/// `"cycle"` drags the first repeat boundary.
 fn drag(f: &mut Fixture, kind: &str, dx: f32, modifiers: Modifiers) -> gpui::Point<gpui::Pixels> {
-    let (selector, modifiers) = if kind == "outer" {
+    let (selector, modifiers) = if matches!(kind, "outer" | "left") {
         (
-            right_edge(f),
+            header_edge(f, if kind == "left" { "left" } else { "right" }),
             Modifiers {
                 alt: true,
                 ..modifiers
@@ -158,8 +157,6 @@ fn drag(f: &mut Fixture, kind: &str, dx: f32, modifiers: Modifiers) -> gpui::Poi
 fn clip_loop_outer_real_pointer_retains_released_paint_and_one_worker_history_edge(
     cx: &mut TestAppContext,
 ) {
-    // A covering time selection owns the header rail, where option-drag
-    // copies the range, so outer repeat is exercised without one.
     for (midi, reversed) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut f = fixture(cx, midi);
         if reversed {
@@ -183,7 +180,7 @@ fn clip_loop_outer_real_pointer_retains_released_paint_and_one_worker_history_ed
                 .is_none(),
             "loop action belongs to the edge cursor, not a painted clip icon"
         );
-        let trim = f.visual.debug_bounds(right_edge(&f)).unwrap();
+        let trim = f.visual.debug_bounds(header_edge(&f, "right")).unwrap();
         f.visual
             .simulate_mouse_move(trim.center(), None, Modifiers::default());
         f.visual.run_until_parked();
@@ -617,7 +614,7 @@ fn clip_loop_compact_row_option_edge_repeats_and_keeps_first_boundary(cx: &mut T
         // A compact row is all header: the whole right edge trims, and
         // option on it repeats.
         assert!(f.visual.debug_bounds(selector(&f, "outer")).is_none());
-        let edge = f.visual.debug_bounds(right_edge(&f)).unwrap();
+        let edge = f.visual.debug_bounds(header_edge(&f, "right")).unwrap();
         assert_eq!(edge.size.height, px(22.0));
         f.visual
             .simulate_mouse_move(edge.center(), None, Modifiers::default());
@@ -904,7 +901,7 @@ fn header_right_edge_modes_follow_the_modifier_at_drag_start_and_the_corner_is_t
             format!("{}clip-visual-{id}", if midi { "midi-" } else { "" }),
         )
         .expect("painted clip");
-        let trim = f.visual.debug_bounds(right_edge(&f)).unwrap();
+        let trim = f.visual.debug_bounds(header_edge(&f, "right")).unwrap();
         assert!(f.visual.debug_bounds(selector(&f, "outer")).is_none());
         let header = edge_trim_height(f32::from(clip.size.height));
         assert!(
@@ -1133,7 +1130,11 @@ fn option_repeat_edge_has_priority_over_a_covering_time_selection(cx: &mut TestA
             cx.notify();
         });
         f.visual.run_until_parked();
-        let down = f.visual.debug_bounds(right_edge(&f)).unwrap().center();
+        let down = f
+            .visual
+            .debug_bounds(header_edge(&f, "right"))
+            .unwrap()
+            .center();
         let selection_handle = f
             .visual
             .debug_bounds(Box::leak(
@@ -1166,6 +1167,18 @@ fn option_repeat_edge_has_priority_over_a_covering_time_selection(cx: &mut TestA
             f.visual.rendered_cursor_style(),
             Some(gpui::CursorStyle::OpenHand),
             "range remains movable away from the clip edge"
+        );
+        let left = f
+            .visual
+            .debug_bounds(header_edge(&f, "left"))
+            .unwrap()
+            .center();
+        f.visual.simulate_mouse_move(left, None, option);
+        f.visual.run_until_parked();
+        assert_eq!(
+            f.visual.rendered_cursor_style(),
+            Some(gpui::CursorStyle::Loop),
+            "left edge midi={midi}"
         );
         f.visual.simulate_mouse_move(down, None, option);
         f.visual.run_until_parked();
@@ -1319,6 +1332,65 @@ fn first_boundary_handle_lives_in_top_third_so_lower_body_selects_time(cx: &mut 
                 "lower-body drag across repeat seam commits a time selection (midi={midi})"
             );
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+        });
+    }
+}
+
+#[gpui::test]
+fn option_left_header_extends_backwards_without_moving_the_original_cycle(cx: &mut TestAppContext) {
+    for midi in [false, true] {
+        let mut f = fixture(cx, midi);
+        let before = f
+            .editor
+            .read_with(&f.visual, |v, _| v.state.as_ref().unwrap().project.clone());
+        let target = drag(&mut f, "left", -42., Modifiers::default());
+        f.visual.simulate_mouse_up(
+            target,
+            MouseButton::Left,
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        );
+        pump(&f.editor, &mut f.visual);
+        f.editor.read_with(&f.visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            let after = &v.state.as_ref().unwrap().project;
+            if midi {
+                let old = before.midi_clip(f.clip).unwrap();
+                let new = after.midi_clip(f.clip).unwrap();
+                assert!(new.looping());
+                assert!(new.start() < old.start());
+                let added = old.start().raw() - new.start().raw();
+                assert_eq!(new.length().raw(), old.length().raw() + added);
+                assert_eq!(
+                    new.source_playback()
+                        .unwrap()
+                        .source_phase_at_elapsed(BeatTime::from_raw(added)),
+                    Some(old.source_start())
+                );
+            } else {
+                let old = before.clip(f.clip).unwrap();
+                let new = after.clip(f.clip).unwrap();
+                assert!(new.repeats());
+                assert!(new.start() < old.start());
+                assert_eq!(new.start() + new.duration(), old.start() + old.duration());
+                assert_eq!(
+                    hex_project::AudioViewProjection::new(new, after.tempo_map())
+                        .unwrap()
+                        .logical_first_boundary(),
+                    i128::from(old.start())
+                );
+            }
+        });
+        f.editor
+            .update(&mut f.visual, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump(&f.editor, &mut f.visual);
+        f.editor.read_with(&f.visual, |v, _| {
+            assert_eq!(
+                v.state.as_ref().unwrap().project.snapshot(),
+                before.snapshot()
+            )
         });
     }
 }

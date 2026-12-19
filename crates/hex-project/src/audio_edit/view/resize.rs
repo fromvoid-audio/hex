@@ -52,6 +52,10 @@ pub enum AudioViewResizeOperation {
         project_frame: u64,
     },
     /// Explicit corner gesture: enable Repeat and resize in one transaction.
+    RepeatOuterStart {
+        project_frame: u64,
+    },
+    /// Capture or retain the repeat cycle and move the right edge.
     RepeatOuterEnd {
         project_frame: u64,
     },
@@ -161,6 +165,7 @@ pub fn preview_view_resize(
             operation,
             AudioViewResizeOperation::CycleEnd { .. }
                 | AudioViewResizeOperation::OuterEnd { .. }
+                | AudioViewResizeOperation::RepeatOuterStart { .. }
                 | AudioViewResizeOperation::RepeatOuterEnd { .. }
         )
     {
@@ -566,6 +571,7 @@ pub fn preview_view_resize(
     }
     let project_frame = match operation {
         AudioViewResizeOperation::OuterEnd { project_frame }
+        | AudioViewResizeOperation::RepeatOuterStart { project_frame }
         | AudioViewResizeOperation::RepeatOuterEnd { project_frame }
         | AudioViewResizeOperation::CycleEnd { project_frame } => project_frame,
         AudioViewResizeOperation::CycleRange { .. }
@@ -582,6 +588,8 @@ pub fn preview_view_resize(
         i128::from(project_frame)
     };
     let delta = position - start;
+    let mut outer_start = None;
+    let mut reference_start_raw = reference_start_raw;
     let mut placement = old.unwrap_or(AudioViewPlacement {
         mode: AudioViewMode::Repeat,
         outer_length: length_clock(view_end - view_start),
@@ -597,6 +605,36 @@ pub fn preview_view_resize(
         | AudioViewResizeOperation::PlayStart { .. }
         | AudioViewResizeOperation::ClipEnd { .. } => {
             return Err(Invalid("clip-local audio operation was not resolved"));
+        }
+        AudioViewResizeOperation::RepeatOuterStart { project_frame } => {
+            let length = u64::try_from(i128::from(placement.outer_length.length()) - delta)
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or(Invalid("loop outer start must precede clip end"))?;
+            placement.outer_length = length_clock(length);
+            placement.mode = AudioViewMode::Repeat;
+            loop_range = None;
+            outer_start = Some(project_frame);
+            reference_start_raw = reference_start_raw.map(|_| position);
+
+            // Preserve the read at every retained timeline position. A reversed
+            // finite window already reads from the fixed right edge.
+            let reversed = clip
+                .audio_edit()
+                .and_then(|edit| edit.content_view)
+                .is_some_and(|view| view.window.reversed);
+            let phase = repeat_lead_in
+                .map_or(i128::from(placement.cycle_phase), |lead| -i128::from(lead))
+                + if reversed { 0 } else { delta };
+            if repeat_lead_in.is_some() && phase < 0 {
+                repeat_lead_in = Some(
+                    u64::try_from(-phase).map_err(|_| Invalid("audio loop lead-in overflow"))?,
+                );
+            } else {
+                repeat_lead_in = None;
+                let cycle = repeat_period.unwrap_or(view_end - view_start);
+                placement.cycle_phase = phase.rem_euclid(i128::from(cycle)) as u64;
+            }
         }
         AudioViewResizeOperation::OuterEnd { .. }
         | AudioViewResizeOperation::RepeatOuterEnd { .. } => {
@@ -670,7 +708,7 @@ pub fn preview_view_resize(
         projection::ProjectionParts {
             clock,
             view: view_start..view_end,
-            start: reference_start_raw.unwrap_or(i128::from(clip.start)),
+            start: reference_start_raw.unwrap_or(i128::from(outer_start.unwrap_or(clip.start))),
             placement: Some(placement),
             displacement,
             repeat_period,
@@ -688,7 +726,7 @@ pub fn preview_view_resize(
         frame_end,
         play_start_position: None,
         content_override: None,
-        outer_start: None,
+        outer_start,
         loop_range,
         repeat_lead_in,
     })
@@ -867,6 +905,7 @@ pub fn preview_audio_view_resize(
     }
     match operation {
         AudioViewResizeOperation::OuterEnd { .. }
+        | AudioViewResizeOperation::RepeatOuterStart { .. }
         | AudioViewResizeOperation::RepeatOuterEnd { .. } => {
             preview.with_resized_instance_fade(clip, tempo)
         }

@@ -51,8 +51,10 @@ impl Clip {
                 && fade.span() == original.duration()
                 && edit.domain.fade_start == edit.view_start;
             let extending_repeat = self.repeats()
-                && self.start() == original.start()
-                && self.duration() > original.duration();
+                && self.duration() > original.duration()
+                && (self.start() == original.start()
+                    || self.start().checked_add(self.duration())
+                        == original.start().checked_add(original.duration()));
             if !extending_repeat || !covers_clip {
                 return Ok(self);
             }

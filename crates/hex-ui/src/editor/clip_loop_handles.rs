@@ -1,7 +1,7 @@
 //! Shared painted/captured loop zones in outer clip pixels. Musical projection
 //! comes from project queries; ordinary trim/warp/fade policies stay with owners.
 //! First-boundary handles use horizontal arrows. Outer repeat-extend has no
-//! corner of its own: option-dragging the right header edge repeats the clip
+//! corner of its own: option-dragging either header edge repeats the clip
 //! (Pulse #3796) and shows the circle cursor (`CursorStyle::Loop`, drawn from
 //! `assets/cursors/loop.svg`), on hover while option is held and for the drag.
 //! Edge trimming and the first-boundary loop handle live in the clip's top
@@ -99,7 +99,7 @@ fn geometry(
     })
 }
 
-/// Whether option-dragging the right header edge can repeat-extend this clip.
+/// Whether option-dragging either header edge can repeat-extend this clip.
 pub(in crate::editor) fn audio_repeat_available(clip: &Clip, project: &Project) -> bool {
     clip.start()
         .checked_add(clip.duration())

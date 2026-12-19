@@ -846,6 +846,26 @@ fn repeating_an_edited_one_shot_keeps_clip_fades_on_the_outside() {
             },
         }))
         .unwrap();
+    let mut moved = editor.project().clip(clip).unwrap().clone();
+    moved.start = 250;
+    let left = preview_audio_view_resize(
+        &moved,
+        editor.project().tempo_map(),
+        100,
+        AudioViewResizeOperation::RepeatOuterStart { project_frame: 0 },
+    )
+    .unwrap();
+    assert_eq!(left.audio_events().events[0].fade, Some(inner));
+    assert_eq!(left.retained_fade(), ClipFade::new(350, 0, 20, 30).unwrap());
+    assert_eq!(
+        left.projected_outer_fade(editor.project().tempo_map())
+            .unwrap()
+            .unwrap()
+            .gain_at(250)
+            .unwrap(),
+        1.0
+    );
+
     let before = editor.project().clip(clip).unwrap().clone();
     let operation = AudioViewResizeOperation::RepeatOuterEnd { project_frame: 350 };
     let preview =

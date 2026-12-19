@@ -410,7 +410,7 @@ press `option+x` to remove the active track lanes. use `command+z` to restore th
 
 ## clips, dragging, snapping, and splitting
 
-- drag a clip header to move it. drag its edges to trim, hold `shift` to stretch, or hold `option` on the right edge to repeat the clip. the first-repeat seam handle is in the top third of a looped clip.
+- drag a clip header to move it. drag its edges to trim, hold `shift` to stretch, or hold `option` on either header edge to repeat the clip. dragging the left edge earlier keeps the right edge and existing material in time. the first-repeat seam handle is in the top third of a looped clip.
 - select a clip in arrangement and press `command+a` to select all audio and midi clips on its track.
 - drag one or more clips horizontally to snap the grabbed edge to the grid. drag straight up or down to change tracks while keeping the exact timing.
 - with the grid on, hold `shift` during a move to align with nearby clip starts, clip ends or locators. a labeled line marks the target. release `shift` to return to the grid, or hold `command` to move freely.

@@ -163,7 +163,7 @@ impl EditorView {
         let request = Request::Edit(if let Some(kind) = midi_loop_kind(drag) {
             Command::from(hex_project::MidiCommand::ResizeMidiClipView {
                 clip: drag.clip.id(),
-                operation: kind.midi_operation(beat),
+                operation: kind.midi_operation(drag.edge, beat),
             })
         } else if stretch {
             Command::from(hex_project::MidiCommand::StretchMidiClipEdge {
@@ -466,7 +466,7 @@ impl EditorView {
         let request = Request::Edit(if let Some(kind) = effective_loop_kind(drag) {
             Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: drag.clip.id(),
-                operation: kind.audio_operation(frame),
+                operation: kind.audio_operation(drag.edge, frame),
             })
         } else if stretch {
             Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
