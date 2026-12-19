@@ -793,6 +793,20 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
             refusal: "schemas before 158 cannot carry sampler v4",
         },
     ),
+    SchemaFeature::manifest(
+        "scene_timeline",
+        crate::SCENE_TIMELINE_SCHEMA_VERSION,
+        "older schema cannot save timed console scenes",
+        |project| {
+            project
+                .scenes()
+                .iter()
+                .any(|scene| scene.timeline().is_some())
+        },
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 170 cannot carry timed console scenes",
+        },
+    ),
     SchemaFeature::post_112(
         "scoped_musical_events",
         crate::SCOPED_MUSICAL_EVENTS_SCHEMA_VERSION,

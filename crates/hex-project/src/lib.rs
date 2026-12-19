@@ -274,9 +274,9 @@ mod session;
 mod snapshot;
 mod split_tracks;
 pub use session::{
-    MAX_SCENE_FOLLOW_BARS, Scene, SceneFollowAction, SceneFollowActionSnapshot, SessionAudioClip,
-    SessionAudioLoop, SessionCell, SessionCellContent, SessionGrid, SessionMidiClip,
-    SessionSceneTarget, session_audio_source_frame,
+    MAX_SCENE_FOLLOW_BARS, Scene, SceneFollowAction, SceneFollowActionSnapshot, SceneTimeline,
+    SessionAudioClip, SessionAudioLoop, SessionCell, SessionCellContent, SessionGrid,
+    SessionMidiClip, SessionSceneTarget, session_audio_source_frame,
 };
 pub mod timebase;
 pub use edit::{
@@ -307,8 +307,8 @@ pub use returns::{MAX_RETURN_SENDS_PER_TRACK, MAX_RETURN_TRACKS, ReturnTrack, Se
 pub use snapshot::{
     AssetSnapshot, ClipSnapshot, DeviceChainOutSectionSnapshot, DeviceChainOwnerSnapshot,
     DeviceSnapshot, GroupTrackLimitSnapshot, MidiClipSnapshot, MidiNoteSnapshot,
-    MidiSourceSnapshot, ReturnTrackSnapshot, SceneSnapshot, SendLevelSnapshot,
-    SessionAudioClipSnapshot, SessionCellContentSnapshot, SessionCellSnapshot,
+    MidiSourceSnapshot, ReturnTrackSnapshot, SceneSnapshot, SceneTimelineSnapshot,
+    SendLevelSnapshot, SessionAudioClipSnapshot, SessionCellContentSnapshot, SessionCellSnapshot,
     SessionMidiClipSnapshot, SessionSnapshot, Snapshot, TrackContentSnapshot,
     TrackMidiProcessorSnapshot, TrackSnapshot,
 };

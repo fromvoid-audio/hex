@@ -594,15 +594,22 @@ impl Project {
         project.validate_reference_track()?;
         project.validate_device_automation()?;
         project.validate_device_modulation()?;
-        for track in &project.tracks {
-            for clip in track.clips() {
-                if let Some(edit) = &clip.edit {
-                    let frames = project
-                        .asset(clip.asset)
-                        .ok_or(Invalid("audio domain media missing"))?
-                        .playback_frames();
-                    edit.validate(clip, project.tempo_map(), frames)?;
-                }
+        for clip in project
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips())
+            .chain(
+                project
+                    .scene_lanes()
+                    .flat_map(crate::TrackContent::audio_clips),
+            )
+        {
+            if let Some(edit) = &clip.edit {
+                let frames = project
+                    .asset(clip.asset)
+                    .ok_or(Invalid("audio domain media missing"))?
+                    .playback_frames();
+                edit.validate(clip, project.tempo_map(), frames)?;
             }
         }
         project.validate_serial_units()?;

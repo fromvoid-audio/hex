@@ -97,161 +97,15 @@ pub(super) fn restore_tracks(
         } else {
             None
         };
-        let (audio_clips, midi_clips) = track.content.into_parts();
-        let track_clip_count = audio_clips
-            .len()
-            .checked_add(midi_clips.len())
-            .ok_or(Invalid("clip count overflow"))?;
-        *total_clips = (*total_clips)
-            .checked_add(track_clip_count)
-            .ok_or(Invalid("clip count overflow"))?;
-        if *total_clips > MAX_CLIPS {
-            return Err(Invalid("clip limit reached"));
-        }
-        let mut compiled_audio = Vec::with_capacity(audio_clips.len());
-        for clip in audio_clips {
-            insert_id(clip.id, ids, max_id)?;
-            name_valid(&clip.name)?;
-            let media = assets
-                .get(&AssetId(clip.asset))
-                .ok_or(Invalid("clip media reference is missing"))?;
-            interval_valid(
-                clip.start,
-                clip.duration,
-                clip.source_offset,
-                clip.source_length,
-                media,
-            )?;
-            clip.fade.validate_segment(clip.duration)?;
-            if (clip.looping && clip.source_phase >= clip.source_length)
-                || (!clip.looping && clip.source_phase != 0)
-            {
-                return Err(Invalid("clip source phase is outside its source interval"));
-            }
-            compiled_audio.push(Clip {
-                active: clip.active,
-                name: clip.name.into(),
-                flavor: clip.flavor,
-                id: ClipId(clip.id),
-                asset: AssetId(clip.asset),
-                start: clip.start,
-                duration: clip.duration,
-                source_offset: clip.source_offset,
-                source_length: clip.source_length,
-                looping: clip.looping,
-                source_phase: clip.source_phase,
-                edit: clip.edit.map(Arc::new),
-                fade: clip.fade,
-                gain: clip.gain,
-            });
-        }
-        let mut compiled_midi = Vec::with_capacity(midi_clips.len());
-        for clip in midi_clips {
-            insert_id(clip.id, ids, max_id)?;
-            name_valid(&clip.name)?;
-            let start = crate::BeatTime::from_raw(clip.start_raw);
-            let length = crate::BeatTime::from_raw(clip.length_raw);
-            let source_length = crate::BeatTime::from_raw(clip.source_length_raw);
-            let source_start = crate::BeatTime::from_raw(clip.source_start_raw);
-            let loop_start = crate::BeatTime::from_raw(clip.loop_start_raw);
-            let loop_end = crate::BeatTime::from_raw(clip.loop_end_raw);
-            crate::midi::validate_clip(start, length)?;
-            crate::midi::validate_source_boundary(
-                source_length,
-                source_start,
-                loop_start,
-                loop_end,
-                clip.looping,
-                clip.one_shot_boundary,
-            )?;
-            let alias_content = project.aliases.midi_content(ClipId(clip.id))?;
-            if let Some(content) = &alias_content
-                && (!clip.notes.is_empty()
-                    || !clip.expression_lanes.is_empty()
-                    || content.source_length != source_length)
-            {
-                return Err(Invalid(
-                    "alias midi member contains inline notes, expression lanes, or wrong extent",
-                ));
-            }
-            *total_notes = (*total_notes)
-                .checked_add(clip.notes.len())
-                .ok_or(Invalid("note count overflow"))?;
-            if *total_notes > crate::MAX_NOTES {
-                return Err(Invalid("note limit reached"));
-            }
-            let mut notes = Vec::with_capacity(clip.notes.len());
-            for note in clip.notes {
-                insert_id(note.id, ids, max_id)?;
-                let note_start = crate::BeatTime::from_raw(note.start_raw);
-                let duration = crate::BeatTime::from_raw(note.duration_raw);
-                crate::midi::validate_note(
-                    note_start,
-                    duration,
-                    source_length,
-                    note.pitch,
-                    note.channel,
-                    note.velocity,
-                )?;
-                note.expression.validate()?;
-                crate::midi::validate_note_expression_points(&note.expression_points, duration)?;
-                notes.push(MidiNote {
-                    id: NoteId(note.id),
-                    active: note.active,
-                    start: note_start,
-                    duration,
-                    pitch: note.pitch,
-                    channel: note.channel,
-                    velocity: note.velocity,
-                    expression: note.expression,
-                    expression_points: note.expression_points,
-                });
-            }
-            crate::midi_note_overwrite::validate_occupancy(&notes)?;
-            crate::midi::validate_expression_lanes(&clip.expression_lanes, source_length)?;
-            clip.volume.validate_source_length(source_length)?;
-            clip.playback_offset_raw
-                .checked_add(length.raw())
-                .ok_or(Invalid("midi playback window end overflow"))?;
-            if let Some(view) = clip.content_view
-                && view.length()? != length.raw()
-            {
-                return Err(Invalid("midi content window differs from placement"));
-            }
-            compiled_midi.push(MidiClip {
-                content_view: clip.content_view,
-                active: clip.active,
-                playback_offset: crate::BeatTime::from_raw(clip.playback_offset_raw),
-                volume: clip.volume.clone(),
-                name: clip.name.as_str().into(),
-                flavor: clip.flavor,
-                id: ClipId(clip.id),
-                start,
-                length,
-                source: std::sync::Arc::new(crate::MidiSource {
-                    content: alias_content.unwrap_or_else(|| {
-                        std::sync::Arc::new(crate::MidiContent {
-                            source_length,
-                            notes,
-                            expression_lanes: clip.expression_lanes,
-                        })
-                    }),
-                    one_shot_boundary: clip.one_shot_boundary,
-                    pattern_mode: clip.pattern_mode,
-                    pattern_lengths: crate::MidiSource::validated_pattern_lengths(
-                        clip.pattern_lengths,
-                    )?,
-                    source_start,
-                    loop_start,
-                    loop_end,
-                    looping: clip.looping,
-                }),
-            });
-        }
-        let content = TrackContent {
-            audio_clips: compiled_audio,
-            midi_clips: compiled_midi,
-        };
+        let content = restore_content(
+            track.content,
+            ids,
+            max_id,
+            total_clips,
+            total_notes,
+            assets,
+            project,
+        )?;
         if track.sends.len() > crate::MAX_RETURN_SENDS_PER_TRACK {
             return Err(Invalid("track return send limit reached"));
         }
@@ -463,4 +317,171 @@ pub(super) fn restore_tracks(
     }
 
     Ok(tracks)
+}
+
+pub(super) fn restore_content(
+    input: TrackContentSnapshot,
+    ids: &mut BTreeSet<u64>,
+    max_id: &mut u64,
+    total_clips: &mut usize,
+    total_notes: &mut usize,
+    assets: &std::collections::BTreeMap<AssetId, crate::Asset>,
+    project: &crate::Project,
+) -> Result<TrackContent, Invalid> {
+    let (audio_clips, midi_clips) = input.into_parts();
+    let track_clip_count = audio_clips
+        .len()
+        .checked_add(midi_clips.len())
+        .ok_or(Invalid("clip count overflow"))?;
+    *total_clips = (*total_clips)
+        .checked_add(track_clip_count)
+        .ok_or(Invalid("clip count overflow"))?;
+    if *total_clips > MAX_CLIPS {
+        return Err(Invalid("clip limit reached"));
+    }
+    let mut compiled_audio = Vec::with_capacity(audio_clips.len());
+    for clip in audio_clips {
+        insert_id(clip.id, ids, max_id)?;
+        name_valid(&clip.name)?;
+        let media = assets
+            .get(&AssetId(clip.asset))
+            .ok_or(Invalid("clip media reference is missing"))?;
+        interval_valid(
+            clip.start,
+            clip.duration,
+            clip.source_offset,
+            clip.source_length,
+            media,
+        )?;
+        clip.fade.validate_segment(clip.duration)?;
+        if (clip.looping && clip.source_phase >= clip.source_length)
+            || (!clip.looping && clip.source_phase != 0)
+        {
+            return Err(Invalid("clip source phase is outside its source interval"));
+        }
+        compiled_audio.push(Clip {
+            active: clip.active,
+            name: clip.name.into(),
+            flavor: clip.flavor,
+            id: ClipId(clip.id),
+            asset: AssetId(clip.asset),
+            start: clip.start,
+            duration: clip.duration,
+            source_offset: clip.source_offset,
+            source_length: clip.source_length,
+            looping: clip.looping,
+            source_phase: clip.source_phase,
+            edit: clip.edit.map(Arc::new),
+            fade: clip.fade,
+            gain: clip.gain,
+        });
+    }
+    let mut compiled_midi = Vec::with_capacity(midi_clips.len());
+    for clip in midi_clips {
+        insert_id(clip.id, ids, max_id)?;
+        name_valid(&clip.name)?;
+        let start = crate::BeatTime::from_raw(clip.start_raw);
+        let length = crate::BeatTime::from_raw(clip.length_raw);
+        let source_length = crate::BeatTime::from_raw(clip.source_length_raw);
+        let source_start = crate::BeatTime::from_raw(clip.source_start_raw);
+        let loop_start = crate::BeatTime::from_raw(clip.loop_start_raw);
+        let loop_end = crate::BeatTime::from_raw(clip.loop_end_raw);
+        crate::midi::validate_clip(start, length)?;
+        crate::midi::validate_source_boundary(
+            source_length,
+            source_start,
+            loop_start,
+            loop_end,
+            clip.looping,
+            clip.one_shot_boundary,
+        )?;
+        let alias_content = project.aliases.midi_content(ClipId(clip.id))?;
+        if let Some(content) = &alias_content
+            && (!clip.notes.is_empty()
+                || !clip.expression_lanes.is_empty()
+                || content.source_length != source_length)
+        {
+            return Err(Invalid(
+                "alias midi member contains inline notes, expression lanes, or wrong extent",
+            ));
+        }
+        *total_notes = (*total_notes)
+            .checked_add(clip.notes.len())
+            .ok_or(Invalid("note count overflow"))?;
+        if *total_notes > crate::MAX_NOTES {
+            return Err(Invalid("note limit reached"));
+        }
+        let mut notes = Vec::with_capacity(clip.notes.len());
+        for note in clip.notes {
+            insert_id(note.id, ids, max_id)?;
+            let note_start = crate::BeatTime::from_raw(note.start_raw);
+            let duration = crate::BeatTime::from_raw(note.duration_raw);
+            crate::midi::validate_note(
+                note_start,
+                duration,
+                source_length,
+                note.pitch,
+                note.channel,
+                note.velocity,
+            )?;
+            note.expression.validate()?;
+            crate::midi::validate_note_expression_points(&note.expression_points, duration)?;
+            notes.push(MidiNote {
+                id: NoteId(note.id),
+                active: note.active,
+                start: note_start,
+                duration,
+                pitch: note.pitch,
+                channel: note.channel,
+                velocity: note.velocity,
+                expression: note.expression,
+                expression_points: note.expression_points,
+            });
+        }
+        crate::midi_note_overwrite::validate_occupancy(&notes)?;
+        crate::midi::validate_expression_lanes(&clip.expression_lanes, source_length)?;
+        clip.volume.validate_source_length(source_length)?;
+        clip.playback_offset_raw
+            .checked_add(length.raw())
+            .ok_or(Invalid("midi playback window end overflow"))?;
+        if let Some(view) = clip.content_view
+            && view.length()? != length.raw()
+        {
+            return Err(Invalid("midi content window differs from placement"));
+        }
+        compiled_midi.push(MidiClip {
+            content_view: clip.content_view,
+            active: clip.active,
+            playback_offset: crate::BeatTime::from_raw(clip.playback_offset_raw),
+            volume: clip.volume.clone(),
+            name: clip.name.as_str().into(),
+            flavor: clip.flavor,
+            id: ClipId(clip.id),
+            start,
+            length,
+            source: std::sync::Arc::new(crate::MidiSource {
+                content: alias_content.unwrap_or_else(|| {
+                    std::sync::Arc::new(crate::MidiContent {
+                        source_length,
+                        notes,
+                        expression_lanes: clip.expression_lanes,
+                    })
+                }),
+                one_shot_boundary: clip.one_shot_boundary,
+                pattern_mode: clip.pattern_mode,
+                pattern_lengths: crate::MidiSource::validated_pattern_lengths(
+                    clip.pattern_lengths,
+                )?,
+                source_start,
+                loop_start,
+                loop_end,
+                looping: clip.looping,
+            }),
+        });
+    }
+    let content = TrackContent {
+        audio_clips: compiled_audio,
+        midi_clips: compiled_midi,
+    };
+    Ok(content)
 }

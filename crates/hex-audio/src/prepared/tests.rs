@@ -1557,6 +1557,7 @@ fn session_audio_graph() -> (
         }],
         session: SessionSnapshot {
             scenes: vec![SceneSnapshot {
+                timeline: None,
                 alternative_origin: None,
                 id: 2,
                 name: "scene".into(),

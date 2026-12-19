@@ -177,10 +177,14 @@ pub(crate) fn validate_note(
 
 pub(crate) fn clip_count(project: &Project) -> usize {
     project
-        .tracks
-        .iter()
-        .map(|t| t.clips().len() + t.midi_clips().len())
+        .scene_lanes()
+        .map(|lane| lane.audio_clips.len() + lane.midi_clips.len())
         .sum::<usize>()
+        + project
+            .tracks
+            .iter()
+            .map(|t| t.clips().len() + t.midi_clips().len())
+            .sum::<usize>()
         + project
             .session
             .cells
@@ -213,6 +217,9 @@ impl<'a> NoteBudget<'a> {
 
     pub(crate) fn with_session(project: &'a Project) -> Result<Self, Invalid> {
         let mut budget = Self::new(project);
+        for clip in project.scene_lanes().flat_map(TrackContent::midi_clips) {
+            budget.add(clip.notes().len())?;
+        }
         for cell in &project.session.cells {
             if let crate::SessionCellContent::Midi(clip) = &cell.content {
                 budget.retain(clip.id, clip.source.notes.len())?;
@@ -250,6 +257,11 @@ pub(crate) fn note_count(project: &Project) -> usize {
         })
         .sum();
     shared
+        + project
+            .scene_lanes()
+            .flat_map(TrackContent::midi_clips)
+            .map(|clip| clip.notes().len())
+            .sum::<usize>()
         + project
             .tracks
             .iter()

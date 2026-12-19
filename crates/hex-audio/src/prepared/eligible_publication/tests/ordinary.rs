@@ -4734,6 +4734,7 @@ fn refused_parameter_successor_reenables_predecessor_launch_prewarm() {
     let clip = scene + 1;
     snapshot.next_id += 2;
     snapshot.session.scenes.push(hex_project::SceneSnapshot {
+        timeline: None,
         alternative_origin: None,
         id: scene,
         name: "launch".into(),

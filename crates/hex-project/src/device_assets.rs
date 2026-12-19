@@ -32,6 +32,10 @@ impl Project {
         self.tracks()
             .iter()
             .flat_map(|t| t.clips())
+            .chain(
+                self.scene_lanes()
+                    .flat_map(crate::TrackContent::audio_clips),
+            )
             .flat_map(|c| c.referenced_assets())
             .chain(
                 self.session_cells()

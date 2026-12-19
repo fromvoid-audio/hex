@@ -1022,6 +1022,7 @@ fn audio_project(source_start: u64, source_end: u64, asset_id: u64) -> Project {
         }],
         session: SessionSnapshot {
             scenes: vec![SceneSnapshot {
+                timeline: None,
                 alternative_origin: None,
                 id: 2,
                 name: "scene".into(),
@@ -1151,6 +1152,7 @@ fn mixed_audio_midi_project(source_start: u64, source_end: u64) -> Project {
         }),
     });
     snapshot.session.scenes.push(SceneSnapshot {
+        timeline: None,
         alternative_origin: None,
         id: 7,
         name: "stop audio".into(),
@@ -1319,6 +1321,7 @@ fn project_at_tempo(gain: f32, note_start: u64, note_duration: u64, tempo: Tempo
         }],
         session: SessionSnapshot {
             scenes: vec![SceneSnapshot {
+                timeline: None,
                 alternative_origin: None,
                 id: 4,
                 name: "scene".into(),

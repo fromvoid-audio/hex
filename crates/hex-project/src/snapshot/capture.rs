@@ -20,6 +20,60 @@ impl From<&crate::MidiNote> for MidiNoteSnapshot {
 }
 
 impl Project {
+    fn snapshot_content(&self, content: &crate::TrackContent) -> TrackContentSnapshot {
+        TrackContentSnapshot::Hybrid {
+            audio_clips: content
+                .audio_clips
+                .iter()
+                .map(|clip| ClipSnapshot {
+                    active: clip.active,
+                    name: clip.name().to_owned(),
+                    flavor: clip.flavor,
+                    id: clip.id.0,
+                    asset: clip.asset.0,
+                    start: clip.start,
+                    duration: clip.duration,
+                    source_offset: clip.source_offset,
+                    source_length: clip.source_length,
+                    looping: clip.looping,
+                    source_phase: clip.source_phase,
+                    edit: clip.audio_edit().cloned(),
+                    fade: clip.fade,
+                    gain: clip.gain,
+                })
+                .collect(),
+            midi_clips: content
+                .midi_clips
+                .iter()
+                .map(|clip| {
+                    let (notes, expression_lanes) =
+                        self.snapshot_midi_events(clip.id, &clip.source);
+                    MidiClipSnapshot {
+                        content_view: clip.content_view,
+                        active: clip.active,
+                        playback_offset_raw: clip.playback_offset.raw(),
+                        one_shot_boundary: clip.source.one_shot_boundary,
+                        pattern_mode: clip.source.pattern_mode,
+                        pattern_lengths: clip.source.pattern_lengths.clone(),
+                        volume: clip.volume.clone(),
+                        name: clip.name().to_owned(),
+                        flavor: clip.flavor,
+                        id: clip.id.0,
+                        start_raw: clip.start.raw(),
+                        length_raw: clip.length.raw(),
+                        source_length_raw: clip.source.source_length.raw(),
+                        source_start_raw: clip.source.source_start.raw(),
+                        loop_start_raw: clip.source.loop_start.raw(),
+                        loop_end_raw: clip.source.loop_end.raw(),
+                        looping: clip.source.looping,
+                        notes,
+                        expression_lanes,
+                    }
+                })
+                .collect(),
+        }
+    }
+
     fn snapshot_midi_events(
         &self,
         id: crate::ClipId,
@@ -421,59 +475,7 @@ impl Project {
                         state: instrument.state.clone(),
                     }),
                     instrument_position: track.instrument_position,
-                    content: TrackContentSnapshot::Hybrid {
-                        audio_clips: track
-                            .content
-                            .audio_clips
-                            .iter()
-                            .map(|clip| ClipSnapshot {
-                                active: clip.active,
-                                name: clip.name().to_owned(),
-                                flavor: clip.flavor,
-                                id: clip.id.0,
-                                asset: clip.asset.0,
-                                start: clip.start,
-                                duration: clip.duration,
-                                source_offset: clip.source_offset,
-                                source_length: clip.source_length,
-                                looping: clip.looping,
-                                source_phase: clip.source_phase,
-                                edit: clip.audio_edit().cloned(),
-                                fade: clip.fade,
-                                gain: clip.gain,
-                            })
-                            .collect(),
-                        midi_clips: track
-                            .content
-                            .midi_clips
-                            .iter()
-                            .map(|clip| {
-                                let (notes, expression_lanes) =
-                                    self.snapshot_midi_events(clip.id, &clip.source);
-                                MidiClipSnapshot {
-                                    content_view: clip.content_view,
-                                    active: clip.active,
-                                    playback_offset_raw: clip.playback_offset.raw(),
-                                    one_shot_boundary: clip.source.one_shot_boundary,
-                                    pattern_mode: clip.source.pattern_mode,
-                                    pattern_lengths: clip.source.pattern_lengths.clone(),
-                                    volume: clip.volume.clone(),
-                                    name: clip.name().to_owned(),
-                                    flavor: clip.flavor,
-                                    id: clip.id.0,
-                                    start_raw: clip.start.raw(),
-                                    length_raw: clip.length.raw(),
-                                    source_length_raw: clip.source.source_length.raw(),
-                                    source_start_raw: clip.source.source_start.raw(),
-                                    loop_start_raw: clip.source.loop_start.raw(),
-                                    loop_end_raw: clip.source.loop_end.raw(),
-                                    looping: clip.source.looping,
-                                    notes,
-                                    expression_lanes,
-                                }
-                            })
-                            .collect(),
-                    },
+                    content: self.snapshot_content(&track.content),
                     sends: track
                         .sends
                         .iter()
@@ -513,6 +515,17 @@ impl Project {
                     .scenes
                     .iter()
                     .map(|scene| SceneSnapshot {
+                        timeline: scene.timeline().map(|t| SceneTimelineSnapshot {
+                            length_raw: t.length().raw(),
+                            frames: t.frames(),
+                            color: t.color(),
+                            lanes: t
+                                .lanes()
+                                .map(|(track, content)| {
+                                    (track.value(), self.snapshot_content(content))
+                                })
+                                .collect(),
+                        }),
                         alternative_origin: scene.alternative_origin().map(crate::SectionId::value),
                         id: scene.id.value(),
                         name: scene.name.clone(),

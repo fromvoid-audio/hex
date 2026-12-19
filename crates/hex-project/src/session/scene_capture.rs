@@ -345,4 +345,68 @@ mod tests {
             assert!(editor.undo());
         }
     }
+    #[test]
+    fn scene_copies_preserve_leading_and_trailing_silence() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(TrackCommand::AddTrack {
+                name: "test".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::ArrangementSection(section) = editor
+            .execute(Command::from(SectionCommand::AddArrangementSection {
+                start: BeatTime::ZERO,
+                end: BeatTime::from_quarters(4).unwrap(),
+                color: ElementColor::Amber,
+                name: "offset clip".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("section");
+        };
+        for start in [BeatTime::ONE, BeatTime::ZERO] {
+            editor
+                .execute(Command::from(MidiCommand::PlaceMidiClip {
+                    track,
+                    start,
+                    length: BeatTime::ONE,
+                }))
+                .unwrap();
+
+            let (candidate, scene) = editor.project().with_captured_scene(section, None).unwrap();
+            let mut placed = Editor::new(candidate, 8).unwrap();
+            let timeline = placed
+                .project()
+                .scenes()
+                .iter()
+                .find(|s| s.id() == scene)
+                .unwrap()
+                .timeline()
+                .unwrap();
+            assert_eq!(timeline.length(), BeatTime::from_quarters(4).unwrap());
+            assert_eq!(timeline.lane(track).unwrap().midi_clips()[0].start(), start);
+            let at = BeatTime::from_quarters(8).unwrap();
+            placed
+                .execute(
+                    SectionCommand::CopyConsoleSceneToArrangement {
+                        scene,
+                        start: at,
+                        color: ElementColor::Amber,
+                    }
+                    .into(),
+                )
+                .unwrap();
+            let clips = placed.project().track(track).unwrap().midi_clips();
+            assert_eq!(clips.len(), 2);
+            assert_eq!(clips[1].start().raw(), at.raw() + start.raw());
+            assert_ne!(clips[0].id(), clips[1].id());
+            assert!(placed.undo());
+            assert_eq!(placed.project().track(track).unwrap().midi_clips().len(), 1);
+            assert!(placed.redo());
+            assert!(editor.undo());
+        }
+    }
 }

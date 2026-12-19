@@ -170,6 +170,14 @@ pub(super) fn apply_with_cuts(
         notes: crate::midi::NoteBudget::new(project),
         occurrences: 0,
     };
+    for lane in project.scene_lanes() {
+        for _ in lane.audio_clips() {
+            count.clip(0)?;
+        }
+        for clip in lane.midi_clips() {
+            count.clip(clip.notes().len())?;
+        }
+    }
     for cell in &project.session.cells {
         match &cell.content {
             crate::SessionCellContent::Audio(_) => count.clip(0)?,

@@ -150,11 +150,20 @@ pub(super) fn duplicate_scene(
                 .ok_or(Invalid("project id space exhausted"))?;
         }
     }
+    let timeline = project.session.scenes[source_index]
+        .timeline()
+        .cloned()
+        .map(|mut timeline| {
+            timeline.assign_ids(project)?;
+            Ok::<_, Invalid>(Arc::new(timeline))
+        })
+        .transpose()?;
     let follow_action = project.session.scenes[source_index].follow_action;
     let duplicate_index = source_index + 1;
     project.session.scenes.insert(
         duplicate_index,
         Scene {
+            timeline,
             alternative_origin: None,
             id: duplicate_id,
             name: duplicate_name,
@@ -206,8 +215,14 @@ pub(super) fn require_known_cell_key(
     project
         .track(track)
         .ok_or(Invalid("track no longer exists"))?;
-    if !project.session.scenes.iter().any(|item| item.id == scene) {
-        return Err(Invalid("scene no longer exists"));
+    let target = project
+        .session
+        .scenes
+        .iter()
+        .find(|item| item.id == scene)
+        .ok_or(Invalid("scene no longer exists"))?;
+    if target.timeline().is_some() {
+        return Err(Invalid("edit the timed scene in arrangement"));
     }
     Ok(())
 }

@@ -919,6 +919,7 @@ fn snapshot_rejects_session_caps_before_constructing_cells_or_scenes() {
         .session
         .scenes
         .resize_with(hex_project::MAX_SCENES + 1, || SceneSnapshot {
+            timeline: None,
             alternative_origin: None,
             id: 1,
             name: String::new(),

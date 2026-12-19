@@ -14,6 +14,87 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Project {
+    fn validate_content(
+        &self,
+        content: &crate::TrackContent,
+        ids: &mut BTreeSet<u64>,
+        max_id: &mut u64,
+        total_clips: &mut usize,
+        total_notes: &mut usize,
+    ) -> Result<(), Invalid> {
+        let audio_clips = content.audio_clips();
+        let midi_clips = content.midi_clips();
+        let track_clip_count = audio_clips
+            .len()
+            .checked_add(midi_clips.len())
+            .ok_or(Invalid("clip count overflow"))?;
+        *total_clips = total_clips
+            .checked_add(track_clip_count)
+            .ok_or(Invalid("clip count overflow"))?;
+        if *total_clips > MAX_CLIPS {
+            return Err(Invalid("clip limit reached"));
+        }
+        for clip in audio_clips {
+            insert_id(clip.id.value(), ids, max_id)?;
+            name_valid(clip.name())?;
+            let media = self
+                .assets
+                .get(&clip.asset)
+                .ok_or(Invalid("clip media reference is missing"))?;
+            interval_valid(
+                clip.start,
+                clip.duration,
+                clip.source_offset,
+                clip.source_length,
+                media,
+            )?;
+            clip.fade.validate_segment(clip.duration)?;
+            if (clip.looping && clip.source_phase >= clip.source_length)
+                || (!clip.looping && clip.source_phase != 0)
+            {
+                return Err(Invalid("clip source phase is outside its source interval"));
+            }
+            if let Some(edit) = &clip.edit {
+                edit.validate(clip, self.tempo_map(), media.playback_frames())?;
+            }
+        }
+        for clip in midi_clips {
+            insert_id(clip.id.value(), ids, max_id)?;
+            name_valid(clip.name())?;
+            let source = &clip.source;
+            let source_length = source.content.source_length;
+            crate::midi::validate_clip(clip.start, clip.length)?;
+            crate::midi::validate_source_boundary(
+                source_length,
+                source.source_start,
+                source.loop_start,
+                source.loop_end,
+                source.looping,
+                source.one_shot_boundary,
+            )?;
+            if let Some(alias_content) = self.aliases.midi_content(clip.id)? {
+                if *alias_content != *source.content {
+                    return Err(Invalid("alias midi member contradicts source"));
+                }
+            } else {
+                validate_inline_midi_content(&source.content, ids, max_id, total_notes)?;
+            }
+            clip.volume.validate_source_length(source_length)?;
+            clip.playback_offset
+                .raw()
+                .checked_add(clip.length.raw())
+                .ok_or(Invalid("midi playback window end overflow"))?;
+            if let Some(view) = clip.content_view
+                && view.length()? != clip.length.raw()
+            {
+                return Err(Invalid("midi content window differs from placement"));
+            }
+        }
+
+        Ok(())
+    }
+}
+impl Project {
     /// Validate every current-format [`Project`] invariant in place without
     /// cloning the project or constructing a throwaway [`Snapshot`].
     pub fn validate_in_place(&self) -> Result<(), Invalid> {
@@ -329,79 +410,13 @@ impl Project {
             crate::focal_points::validate_ranges(&track.focal_ranges, &mark_type_ids)?;
             crate::track_tags::validate_slice(&track.tags)?;
 
-            let audio_clips = track.clips();
-            let midi_clips = track.midi_clips();
-            let track_clip_count = audio_clips
-                .len()
-                .checked_add(midi_clips.len())
-                .ok_or(Invalid("clip count overflow"))?;
-            total_clips = total_clips
-                .checked_add(track_clip_count)
-                .ok_or(Invalid("clip count overflow"))?;
-            if total_clips > MAX_CLIPS {
-                return Err(Invalid("clip limit reached"));
-            }
-            for clip in audio_clips {
-                insert_id(clip.id.value(), &mut ids, &mut max_id)?;
-                name_valid(clip.name())?;
-                let media = self
-                    .assets
-                    .get(&clip.asset)
-                    .ok_or(Invalid("clip media reference is missing"))?;
-                interval_valid(
-                    clip.start,
-                    clip.duration,
-                    clip.source_offset,
-                    clip.source_length,
-                    media,
-                )?;
-                clip.fade.validate_segment(clip.duration)?;
-                if (clip.looping && clip.source_phase >= clip.source_length)
-                    || (!clip.looping && clip.source_phase != 0)
-                {
-                    return Err(Invalid("clip source phase is outside its source interval"));
-                }
-                if let Some(edit) = &clip.edit {
-                    edit.validate(clip, self.tempo_map(), media.playback_frames())?;
-                }
-            }
-            for clip in midi_clips {
-                insert_id(clip.id.value(), &mut ids, &mut max_id)?;
-                name_valid(clip.name())?;
-                let source = &clip.source;
-                let source_length = source.content.source_length;
-                crate::midi::validate_clip(clip.start, clip.length)?;
-                crate::midi::validate_source_boundary(
-                    source_length,
-                    source.source_start,
-                    source.loop_start,
-                    source.loop_end,
-                    source.looping,
-                    source.one_shot_boundary,
-                )?;
-                if let Some(alias_content) = self.aliases.midi_content(clip.id)? {
-                    if *alias_content != *source.content {
-                        return Err(Invalid("alias midi member contradicts source"));
-                    }
-                } else {
-                    validate_inline_midi_content(
-                        &source.content,
-                        &mut ids,
-                        &mut max_id,
-                        &mut total_notes,
-                    )?;
-                }
-                clip.volume.validate_source_length(source_length)?;
-                clip.playback_offset
-                    .raw()
-                    .checked_add(clip.length.raw())
-                    .ok_or(Invalid("midi playback window end overflow"))?;
-                if let Some(view) = clip.content_view
-                    && view.length()? != clip.length.raw()
-                {
-                    return Err(Invalid("midi content window differs from placement"));
-                }
-            }
+            self.validate_content(
+                &track.content,
+                &mut ids,
+                &mut max_id,
+                &mut total_clips,
+                &mut total_notes,
+            )?;
 
             if track.sends.len() > crate::MAX_RETURN_SENDS_PER_TRACK {
                 return Err(Invalid("track return send limit reached"));
@@ -467,6 +482,20 @@ impl Project {
             insert_id(scene.id.value(), &mut ids, &mut max_id)?;
             name_valid(&scene.name)?;
             scene.follow_action.validate()?;
+            if let Some(timeline) = scene.timeline() {
+                for (id, content) in timeline.lanes() {
+                    if self.track(id).is_none() {
+                        return Err(Invalid("scene track missing"));
+                    }
+                    self.validate_content(
+                        content,
+                        &mut ids,
+                        &mut max_id,
+                        &mut total_clips,
+                        &mut total_notes,
+                    )?;
+                }
+            }
             scene_indices.insert(scene.id.value(), index);
         }
         for section in self.arrangement_sections.iter() {
@@ -492,6 +521,12 @@ impl Project {
             let &column = scene_indices
                 .get(&cell.scene.value())
                 .ok_or(Invalid("session cell scene is missing"))?;
+            if self.session.scenes[column]
+                .timeline()
+                .is_some_and(|t| t.lane(cell.track).is_none())
+            {
+                return Err(Invalid("scene playback cell has no matching lane"));
+            }
             let word = &mut row[column / 64];
             let mask = 1_u64 << (column % 64);
             if *word & mask != 0 {

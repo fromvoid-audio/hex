@@ -589,6 +589,13 @@ impl Project {
             .collect::<Vec<_>>();
         std::sync::Arc::make_mut(&mut self.track_sounds)
             .retain(|v| !ids.iter().any(|id| id.value() == v.track));
+        for scene in &mut self.session.scenes {
+            if let Some(timeline) = &mut scene.timeline {
+                std::sync::Arc::make_mut(timeline)
+                    .lanes
+                    .retain(|track, _| !ids.contains(track));
+            }
+        }
         self.tracks.retain(|track| !ids.contains(&track.id()));
         for track in &mut self.tracks {
             if matches!(
