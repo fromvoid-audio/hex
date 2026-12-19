@@ -393,10 +393,11 @@ inline bool Host::synchronize_parameter_feedback(IEditController* controller) {
         // setter. Setters can repaint or notify the vendor's editor.
         auto normalized=controller->getParamNormalized(value.id);
         if(recursive) return false;
-        // A controller can advance its own knob before dispatching its next
-        // performEdit. Mirror an echo into a deferred controller only while
-        // it still reports our last observation. Always refresh the cache.
-        const bool moved_ahead=current_native && editing && normalized!=parameter.value;
+        // End (including a synthetic standalone End) can precede this mirror.
+        // Preserve independent movement and controller rounding after release.
+        // A deferred controller still reports our last observation and needs
+        // the setter. Later host-authored input follows the normal path.
+        const bool moved_ahead=current_native && normalized!=parameter.value;
         if(!moved_ahead && normalized!=value.normalized) {
             applying_feedback=true;
             const auto updated=controller->setParamNormalized(value.id,value.normalized);

@@ -340,6 +340,38 @@ int main(int argc,char** argv) { @autoreleasepool {
         assert(controls.synchronize_parameter_feedback(&moving));
         assert(moving.value==0.375 && moving.setter_calls==1);
     }
+    if(argc==1 || !std::strcmp(argv[1],"late-native-feedback")) {
+        for(bool standalone:{false,true}) for(ParamValue observed:{0.625,0.25,double(float(1.0/3))}) {
+            Controller controller;
+            Host host;
+            assert(host.refresh_on_control(&controller).disposition==HostDisposition::Refreshed);
+            const auto target=observed==0.625?0.5:1.0/3;
+            if(!standalone) assert(host.beginEdit(7)==kResultOk);
+            assert(host.performEdit(7,target)==kResultOk);
+            controller.value=observed;
+            if(!standalone) assert(host.endEdit(7)==kResultOk);
+            ParameterFeedback pending;
+            for(auto kind:{Begin,Perform,End}) {
+                assert(host.dispatch(&controller).disposition==HostDisposition::EditQueued);
+                EditEvent edit{};
+                assert(host.peek_edit(edit) && edit.kind==kind);
+                if(kind==Perform) assert(pending.put(edit.id,edit.normalized,edit.sequence,true));
+                host.consume_edit();
+                host.complete_parameter_edit();
+            }
+            assert(host.publish_parameter_feedback(pending));
+            assert(host.synchronize_parameter_feedback(&controller));
+            const bool deferred=observed==0.25;
+            const auto expected=deferred?target:observed;
+            assert(controller.value==expected && controller.setter_calls==int(deferred));
+            assert(host.snapshot()->parameters[0].value==expected);
+            // A subsequent intentional host write still owns the parameter.
+            assert(pending.put(7,0.375,host.editor_frontier_on_worker()));
+            assert(host.publish_parameter_feedback(pending));
+            assert(host.synchronize_parameter_feedback(&controller));
+            assert(controller.value==0.375 && controller.setter_calls==1+int(deferred));
+        }
+    }
     if(argc==1 || !std::strcmp(argv[1],"next-native-gesture")) {
         Controller moving;
         Host controls;
