@@ -294,15 +294,14 @@ impl ProjectedOuterAudioFade<'_> {
         self.fade.is_neutral()
     }
 
-    /// Forward musical repeats keep the envelope in destination time.
+    /// Scheduled repeats keep the envelope in forward destination time.
     pub fn has_repeat_clock(&self) -> bool {
         self.author.is_some()
-            && self.view.clip().repeats()
-            && self
-                .view
-                .clip()
-                .audio_edit()
-                .is_some_and(|edit| edit.placement.is_some() && edit.content_view.is_none())
+            && (self.view.needs_indexed_repeat()
+                || (self.view.clip().repeats()
+                    && self.view.clip().audio_edit().is_some_and(|edit| {
+                        edit.placement.is_some() && edit.content_view.is_none()
+                    })))
     }
 
     /// A repeat resized in its current musical clock has one frame of fade

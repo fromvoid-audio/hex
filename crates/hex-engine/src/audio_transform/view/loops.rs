@@ -142,6 +142,7 @@ pub(in super::super) struct RootLoop {
 /// One reservation and playback decision for the compiler and native slots.
 pub(crate) struct SharedLoopPlan {
     pub(crate) root_frames: u64,
+    pub(crate) work_frames: u64,
     pub(crate) reserved_phase: Option<std::num::NonZeroU64>,
     playback: Playback,
 }
@@ -155,6 +156,7 @@ impl SharedLoopPlan {
     pub(super) fn scheduled(root_frames: u64, repeat: RepeatSchedule) -> Self {
         Self {
             root_frames,
+            work_frames: root_frames,
             reserved_phase: None,
             playback: Playback::Scheduled(repeat),
         }
@@ -372,8 +374,11 @@ pub(crate) fn shared_loop_plan(
     let Some(edit) = clip.audio_edit() else {
         return Ok(None);
     };
-    if edit.content_view.is_some()
-        || edit.placement.is_none()
+    if edit.content_view.is_some() {
+        let projection = AudioViewProjection::new(clip, tempo)?;
+        return runs::directed::plan(clip, edit, &projection, tempo);
+    }
+    if edit.placement.is_none()
         || super::instance_fade::materializes_musical_outer_fade(clip, tempo)?
     {
         return Ok(None);
@@ -401,6 +406,7 @@ pub(super) fn playback_plan(
             .flatten();
         return Ok(Some(SharedLoopPlan {
             root_frames: shape.root_frames,
+            work_frames: shape.root_frames,
             reserved_phase,
             playback: Playback::Window(shape),
         }));

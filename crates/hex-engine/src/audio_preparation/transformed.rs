@@ -219,7 +219,7 @@ fn root_work(
             .map_err(invalid);
     }
     if let Some(plan) = crate::audio_transform::shared_loop_plan(clip, tempo).map_err(invalid)? {
-        return Ok(plan.root_frames);
+        return Ok(plan.work_frames);
     }
     let projection = AudioViewProjection::new(clip, tempo).map_err(invalid)?;
     if projection.occurrence_count() > 8_192 || clip.duration() > MAX_AUDIO_DOMAIN_FRAMES {

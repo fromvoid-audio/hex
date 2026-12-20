@@ -14,7 +14,7 @@ use hex_project::{
 const MAX_VIEW_OCCURRENCES: u64 = 8_192;
 
 mod loops;
-mod runs;
+pub(super) mod runs;
 pub(crate) use loops::shared_loop_plan;
 pub(super) use loops::{
     bind_occurrence_clock, looped_clip, occurrence_edit, placed_clip, root_loop, validate_copy,

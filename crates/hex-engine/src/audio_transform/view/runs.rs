@@ -2,17 +2,25 @@
 //! how many complete cycles fit before the next change of processing clock.
 //! A root spanning a tempo change keeps its exact occurrence-specific DSP.
 use super::*;
+pub(in crate::audio_transform) mod directed;
 use hex_project::{AudioViewMode, TempoMap};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RepeatSchedule {
     Constant(crate::MusicalRepeat),
+    DirectedFrames {
+        window: hex_project::ContentWindow,
+        source: u64,
+        period: u64,
+        phase: u64,
+    },
     Runs(Arc<Program>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Program {
     roots: Box<[Run]>,
+    read_origin: u64,
     frames: u64,
     fade: Option<RetimedFade>,
 }
@@ -136,7 +144,7 @@ impl RetimedFade {
             .ok_or(Invalid("missing repeat fade clock"))?;
         let tempo = projection.placement_tempo();
         let reference = projection.placement_reference();
-        let shift = i128::from(projection.base_frame_at_elapsed(0)?)
+        let shift = i128::from(projection.frame_at_elapsed(0)?)
             - hex_project::audio_projection_frame(tempo, reference)?;
         let points = |map: &TempoMap, shift| {
             (0..map.points().len())
@@ -188,6 +196,14 @@ impl RepeatSchedule {
     pub(crate) fn validate(&self, start: u64, frames: u64) -> Result<(), Invalid> {
         match self {
             Self::Constant(repeat) => repeat.validate(start, frames),
+            Self::DirectedFrames {
+                source,
+                period,
+                phase,
+                ..
+            } if phase < period && source.checked_add(*period).is_some_and(|end| end <= frames) => {
+                Ok(())
+            }
             Self::Runs(program) if program.frames == frames => Ok(()),
             _ => Err(Invalid("repeat schedule differs from prepared roots")),
         }
@@ -201,7 +217,20 @@ impl RepeatSchedule {
     ) -> crate::Frame {
         let (index, fade) = match self {
             Self::Constant(repeat) => (repeat.source_index(start, position), None),
+            Self::DirectedFrames {
+                window,
+                source,
+                period,
+                phase,
+            } => {
+                let index = window
+                    .read_position(position - start)
+                    .ok()
+                    .map(|pos| (*source + ((pos % period) + phase) % period) as usize);
+                (index, None)
+            }
             Self::Runs(program) => {
+                let position = program.read_origin + (position - start);
                 let i = program.roots.partition_point(|run| run.start <= position);
                 let index = i
                     .checked_sub(1)
@@ -221,7 +250,7 @@ impl RepeatSchedule {
     }
     pub(crate) fn retained_bytes(&self) -> usize {
         match self {
-            Self::Constant(_) => 0,
+            Self::Constant(_) | Self::DirectedFrames { .. } => 0,
             Self::Runs(program) => {
                 std::mem::size_of::<Program>()
                     + 2 * std::mem::size_of::<usize>()
@@ -360,6 +389,7 @@ pub(in super::super) fn plan(
         .transpose()?;
     let program = Program {
         roots: roots.into_boxed_slice(),
+        read_origin: clip.start(),
         frames,
         fade,
     };
