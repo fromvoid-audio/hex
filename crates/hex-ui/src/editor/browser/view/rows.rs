@@ -44,6 +44,79 @@ fn sample_label(
 }
 
 impl EditorView {
+    fn with_browser_batch_drag(
+        row: gpui::Stateful<Div>,
+        index: usize,
+        source: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let entity = cx.entity();
+        let click_path = source.clone();
+        row.on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
+            let gpui::ClickEvent::Mouse(click) = event else {
+                return;
+            };
+            let modifiers = click.down.modifiers;
+            if click.down.button == MouseButton::Left
+                && !modifiers.platform
+                && !modifiers.shift
+                && let Some(current) =
+                    view.painted_browser_file_index(index, &click_path, EntryKind::WaveAudio, cx)
+            {
+                view.select_browser_row(current, modifiers);
+                view.browser_selection_audition(Some(click_path.clone()), cx);
+                cx.notify();
+            }
+        }))
+        .on_drag_from_press(move |_, _, _, cx| {
+            let batch = entity.update(cx, |view, cx| {
+                let indices = &view.browser.selected_indices;
+                if !view.browser.results_focused
+                    || indices.len() < 2
+                    || !indices.contains(&index)
+                    || view.painted_browser_file_index(index, &source, EntryKind::WaveAudio, cx)
+                        != Some(index)
+                {
+                    return None;
+                }
+                if indices.len() > hex_project::MAX_ASSETS {
+                    view.error = Some(
+                        format!(
+                            "audio drop refused · choose at most {} audio files",
+                            hex_project::MAX_ASSETS
+                        )
+                        .into(),
+                    );
+                    cx.notify();
+                    return None;
+                }
+                let files = view.browser_visible_entries(cx);
+                let start = view.browser_file_row_start(cx);
+                let mut paths = Vec::with_capacity(indices.len());
+                for &row in indices {
+                    let Some(entry) = row
+                        .checked_sub(start)
+                        .and_then(|i| files.get(i))
+                        .filter(|entry| entry.kind == EntryKind::WaveAudio)
+                    else {
+                        view.error = Some("select only audio files to drag them together".into());
+                        cx.notify();
+                        return None;
+                    };
+                    paths.push(entry.path.clone());
+                }
+                Some(BrowserAudioBatch {
+                    paths,
+                    project_generation: view.project_generation,
+                    revision: view.state.as_ref()?.revision,
+                    scan_generation: view.browser.scan_generation(),
+                })
+            })?;
+            let ghost = cx.new(|_| BrowserBatchGhost(batch.paths.len()));
+            Some((batch, ghost))
+        })
+    }
+
     pub(in crate::editor::browser) fn with_browser_audio_drag(
         row: gpui::Stateful<Div>,
         payload: drag::BrowserAudioDrag,
@@ -337,6 +410,7 @@ impl EditorView {
         };
         let active_theme = theme::ActiveTheme::get(cx);
         let selected = self.browser_row_selected(index);
+        let batch = drag_payload.is_some() && selected && self.browser.selected_indices.len() > 1;
         let click_path = path.clone();
         let click_kind = entry.kind;
         let project_folder =
@@ -366,6 +440,11 @@ impl EditorView {
                     };
                     view.checkpoint_browser_history(cx);
                     view.browser.random_context_sample = None;
+                    // A plain press on a selection might start a drag. Collapse
+                    // only on a completed click, after GPUI rules out dragging.
+                    if batch && !event.modifiers.platform && !event.modifiers.shift {
+                        return;
+                    }
                     view.select_browser_row(current, event.modifiers);
                     view.browser_selection_audition(
                         (click_kind == EntryKind::WaveAudio).then(|| click_path.clone()),
@@ -456,7 +535,11 @@ impl EditorView {
                     });
                 }
             });
-            row = Self::with_browser_audio_drag(row, payload, cx);
+            row = if batch {
+                Self::with_browser_batch_drag(row, index, path.clone(), cx)
+            } else {
+                Self::with_browser_audio_drag(row, payload, cx)
+            };
         } else if entry.kind != EntryKind::Directory {
             let file = file_move::FileDrag {
                 path: path.clone(),

@@ -591,6 +591,37 @@ fn drag_source_caption(kind: EntryKind, name: &str) -> String {
     }
 }
 
+/// Ordered browser files captured once when the drag threshold is crossed.
+pub(super) struct BrowserAudioBatch {
+    paths: Vec<PathBuf>,
+    project_generation: u64,
+    revision: u64,
+    scan_generation: u64,
+}
+
+impl BrowserAudioBatch {
+    pub(super) fn current_paths(&self, view: &EditorView) -> Option<&[PathBuf]> {
+        (self.project_generation == view.project_generation
+            && self.scan_generation == view.browser.scan_generation()
+            && view.state.as_ref()?.revision == self.revision)
+            .then_some(&self.paths)
+    }
+}
+
+struct BrowserBatchGhost(usize);
+
+impl gpui::Render for BrowserBatchGhost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_theme = theme::ActiveTheme::get(cx);
+        div()
+            .px_1()
+            .whitespace_nowrap()
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
+            .child(theme::text(format!("{} files", self.0)))
+    }
+}
+
 pub(super) struct BrowserAudioDragGhost;
 
 impl gpui::Render for BrowserAudioDragGhost {

@@ -1598,3 +1598,92 @@ fn browser_places_failed_save_survives_a_later_queued_success(cx: &mut TestAppCo
         );
     });
 }
+
+#[gpui::test]
+fn browser_selected_files_drag_as_one_ordered_batch(cx: &mut TestAppContext) {
+    let (handle, editor, track, directory, _) = browser_drag_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        let listing = view.browser.listing.as_mut().unwrap();
+        for (name, frames) in [("middle.wav", 7200), ("tail.wav", 9600)] {
+            let path = directory.0.join(name);
+            std::fs::write(&path, mono_pcm_wav(frames)).unwrap();
+            listing.entries.push(LibraryEntry {
+                name: name.into(),
+                path,
+                kind: EntryKind::WaveAudio,
+            });
+        }
+        listing.enumerated_entries = 3;
+        view.browser.scans.generation += 1;
+        view.browser.samples.replace(
+            hex_library::catalog::scan_samples(std::slice::from_ref(&directory.0)).catalog,
+        );
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let first = visual.debug_bounds("browser-entry-0").unwrap().center();
+    let last = visual.debug_bounds("browser-entry-2").unwrap().center();
+    let plain = Modifiers::default();
+    visual.simulate_click(first, plain);
+    visual.simulate_click(
+        last,
+        Modifiers {
+            shift: true,
+            ..plain
+        },
+    );
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.browser.selected_indices.len(), 3)
+    });
+    visual.simulate_click(last, plain);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.browser.selected_indices.len(), 1)
+    });
+    visual.simulate_click(
+        first,
+        Modifiers {
+            platform: true,
+            ..plain
+        },
+    );
+    visual.run_until_parked();
+    visual.simulate_mouse_down(last, MouseButton::Left, plain);
+    visual.simulate_mouse_move(point(last.x + px(12.), last.y), MouseButton::Left, plain);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.browser.selected_indices.len(),
+            2,
+            "drag must preserve the selection"
+        )
+    });
+    let lane = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", track.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let target = lane.center();
+    visual.simulate_mouse_move(target, MouseButton::Left, plain);
+    visual.run_until_parked();
+    let a = visual.debug_bounds("finder-clip-0").unwrap();
+    let b = visual.debug_bounds("finder-clip-1").unwrap();
+    assert!(visual.debug_bounds("finder-clip-2").is_none());
+    assert_eq!(a.top(), b.top());
+    assert!((f32::from(b.size.width - a.size.width * 2.)).abs() <= 3.);
+    visual.simulate_modifiers_change(Modifiers { alt: true, ..plain });
+    visual.run_until_parked();
+    let stacked = visual.debug_bounds("finder-clip-1").unwrap();
+    assert!(stacked.top() > a.top());
+    assert_eq!(stacked.left(), a.left());
+    visual.simulate_modifiers_change(plain);
+    visual.run_until_parked();
+    visual.simulate_mouse_up(target, MouseButton::Left, plain);
+    editor.read_with(cx, |view, _| {
+        assert!(view.persistence.audio_batch.is_some(), "{:?}", view.error);
+        assert!(view.interaction.external_audio_hover.is_none());
+    });
+}
