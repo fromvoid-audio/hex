@@ -1,5 +1,6 @@
 //! Arrangement view layout, panning, surface framing, and sibling submodule coordination.
 use super::EditorView;
+use super::browser::BrowserAudioBatch;
 use super::drag::BrowserAudioDrag;
 use super::viewport::Viewport;
 use crate::theme;
@@ -660,6 +661,26 @@ impl EditorView {
                     view.drop_saved_track(drag, window, cx);
                 }),
             )
+            .on_drag_move::<BrowserAudioBatch>(cx.listener(
+                |view, event: &gpui::DragMoveEvent<BrowserAudioBatch>, window, cx| {
+                    if let Some(paths) = event
+                        .dragged_item()
+                        .downcast_ref::<BrowserAudioBatch>()
+                        .and_then(|batch| batch.current_paths(view))
+                    {
+                        view.hover_external_audio(paths, window, cx);
+                    }
+                },
+            ))
+            .on_drop(cx.listener(|view, batch: &BrowserAudioBatch, window, cx| {
+                if let Some(paths) = batch.current_paths(view) {
+                    view.drop_external_paths(paths, window, cx);
+                } else {
+                    view.interaction.external_audio_hover = None;
+                    view.error = Some("audio drop canceled · project or browser changed".into());
+                    cx.notify();
+                }
+            }))
             .on_drag_move::<ExternalPaths>(cx.listener(
                 |view, event: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
                     if let Some(paths) = event.dragged_item().downcast_ref::<ExternalPaths>() {

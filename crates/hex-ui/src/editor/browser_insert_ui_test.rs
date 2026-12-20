@@ -846,6 +846,8 @@ fn browser_insert_captures_selected_track_frame_native_path_and_atomic_overwrite
     cx: &mut TestAppContext,
 ) {
     let (handle, editor, _directory, path) = fixture(cx);
+    // Leave a prefix longer than the 1/64-note overwrite minimum.
+    std::fs::write(&path, mono_pcm_wav(4_800)).unwrap();
     let visual = &mut VisualTestContext::from_window(handle, cx);
     let track = select_sample(&editor, visual);
     editor.update(visual, |view, _| {
@@ -879,7 +881,7 @@ fn browser_insert_captures_selected_track_frame_native_path_and_atomic_overwrite
             path
         );
         view.selected_track = Some(track);
-        view.audio_pub.offline_cursor = 108;
+        view.audio_pub.offline_cursor = 2_500;
         state.project.clone()
     });
     visual.simulate_keystrokes("enter");
@@ -888,8 +890,8 @@ fn browser_insert_captures_selected_track_frame_native_path_and_atomic_overwrite
         let state = view.state.as_ref().unwrap();
         let clips = state.project.track(track).unwrap().clips();
         assert_eq!(clips.len(), 2);
-        assert_eq!((clips[0].start(), clips[0].duration()), (100, 8));
-        assert_eq!((clips[1].start(), clips[1].duration()), (108, 24));
+        assert_eq!((clips[0].start(), clips[0].duration()), (100, 2_400));
+        assert_eq!((clips[1].start(), clips[1].duration()), (2_500, 4_800));
         assert_eq!(clips[0].id(), before.track(track).unwrap().clips()[0].id());
         assert_eq!(state.project.tracks()[1], before.tracks()[1]);
         state.project.clone()
