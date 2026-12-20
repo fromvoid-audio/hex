@@ -33,6 +33,7 @@ struct PendingAction {
     prepared: hex_engine::PreparedStreamAction,
     ticket: u64,
     fade_in: bool,
+    stopped_play_from: bool,
 }
 #[derive(Clone, Copy)]
 struct PendingSeekFade {
@@ -47,6 +48,7 @@ pub(super) struct Workspace {
     pub(super) source_changed: bool,
     pub(super) read_failed: bool,
     pub(super) capacity_conflict: bool,
+    play_preroll_attempts: u8,
     capacity_attempts: u8,
     candidate_capacity_attempts: u8,
     candidate_frame_limit: usize,
@@ -95,6 +97,7 @@ impl Workspace {
             read_failed: false,
             capacity_conflict: false,
             page_fade: Default::default(),
+            play_preroll_attempts: 0,
             capacity_attempts: 0,
             candidate_capacity_attempts: 0,
             candidate_frame_limit: 256,

@@ -105,6 +105,54 @@ impl ActiveView<'_> {
         }
     }
 
+    /// Cover one extra short block on a stopped start so a page boundary
+    /// immediately after the first block need not interrupt audible playback.
+    /// Keep the existing 256-frame transaction limit and fall back to required
+    /// demand after eight callbacks (about 23 ms at 128 frames and 44.1 kHz).
+    pub(in super::super) fn prepare_render_transition(
+        &mut self,
+        request: &mut StreamInstall<'_>,
+    ) -> Result<Option<hex_engine::StreamChunkWindow>, hex_engine::Invalid> {
+        const MAX_PREROLL_ATTEMPTS: u8 = 8;
+        let frames = request.frames;
+        let stopped_play = request.pending_play
+            && self
+                .state
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.status())
+                .is_some_and(|status| !status.playing);
+        if (1..=128).contains(&frames)
+            && let Some(workspace) = self.state.streaming.as_mut()
+            && workspace.play_preroll_attempts < MAX_PREROLL_ATTEMPTS
+            && (stopped_play
+                || workspace
+                    .pending_action
+                    .as_ref()
+                    .is_some_and(|action| action.stopped_play_from))
+        {
+            workspace.play_preroll_attempts += 1;
+            request.frames = frames * 2;
+            let result =
+                self.state
+                    .prepare_stream_window(None, request, ProtectionRole::Transition);
+            request.frames = frames;
+            if result.is_ok()
+                || !self
+                    .state
+                    .streaming
+                    .as_ref()
+                    .is_some_and(|w| w.capacity_conflict)
+            {
+                return result;
+            }
+            // Optional lookahead must never refuse an otherwise valid start.
+            self.state.cancel_stream_pending(request.domains);
+        }
+        self.state
+            .prepare_stream_window(None, request, ProtectionRole::Transition)
+    }
+
     #[cfg(all(test, feature = "allocation-probe"))]
     pub(crate) fn render_streamed(
         &mut self,
@@ -143,6 +191,9 @@ impl ActiveView<'_> {
         } = lanes;
         if let Some(workspace) = self.state.streaming.as_mut() {
             workspace.capacity_conflict = false;
+            if !pending_play && workspace.pending_action.is_none() {
+                workspace.play_preroll_attempts = 0;
+            }
             if pending_play || workspace.pending_action.is_some() {
                 workspace.page_fade = Default::default();
             }
@@ -210,9 +261,7 @@ impl ActiveView<'_> {
                 confirmed_fade: None,
                 tempo_cut: None,
             };
-            let mut planned =
-                self.state
-                    .prepare_stream_window(None, &mut request, ProtectionRole::Transition);
+            let mut planned = self.prepare_render_transition(&mut request);
             let mut source_changed = self
                 .state
                 .streaming
@@ -359,7 +408,8 @@ impl ActiveView<'_> {
             {
                 output.len() - committed
             } else {
-                window.frames
+                // Play may have protected a successor. Only render this output slice.
+                window.frames.min(chunk_frames)
             };
             if rendered_frames == 0 {
                 self.silence_stream_suffix(&mut output[committed..], false);

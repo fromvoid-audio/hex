@@ -110,6 +110,7 @@ impl ActiveView<'_> {
             prepared,
             ticket,
             fade_in: playing_seek,
+            stopped_play_from: !playing && is_stream_seek(action),
         });
         StageAction::Pending
     }
@@ -188,6 +189,7 @@ impl ActiveView<'_> {
             prepared,
             ticket: fade.ticket,
             fade_in: true,
+            stopped_play_from: false,
         });
         Some(Ok(None))
     }
@@ -239,11 +241,7 @@ impl ActiveView<'_> {
         {
             return ActionResolution::Ready(None);
         }
-        match self.state.prepare_stream_window(
-            None,
-            request,
-            hex_stream::ProtectionRole::Transition,
-        ) {
+        match self.prepare_render_transition(request) {
             Ok(Some(_)) => {}
             Ok(None) => return ActionResolution::Pending,
             Err(_) => {
