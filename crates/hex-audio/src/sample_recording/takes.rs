@@ -8,7 +8,7 @@ use std::{
     io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc,
         mpsc::{self, Receiver, TryRecvError},
     },
     thread::{self, JoinHandle},
@@ -66,7 +66,6 @@ pub fn write_take_in_root(
 /// Owned background worker handle writing sample takes to WAV files.
 pub struct TakeWriteJob {
     result: Receiver<Result<Takes, TakeWriteError>>,
-    exited: Arc<(Mutex<bool>, Condvar)>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -75,7 +74,7 @@ impl TakeWriteJob {
     pub fn try_recv(&mut self) -> Result<Result<Takes, TakeWriteError>, TryRecvError> {
         let received = self.result.try_recv();
         if !matches!(received, Err(TryRecvError::Empty)) {
-            let _ = crate::join_bounded(&mut self.handle, &self.exited, Duration::from_millis(50));
+            let _ = crate::join_bounded(&mut self.handle, Duration::ZERO);
         }
         received
     }
@@ -83,14 +82,13 @@ impl TakeWriteJob {
     /// Wait up to `timeout` for the writer thread to finish and join cleanly.
     /// Callers should stop the paired sample-recording control before calling this.
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
-        crate::join_bounded(&mut self.handle, &self.exited, timeout)
+        crate::join_bounded(&mut self.handle, timeout)
     }
 
     #[cfg(any(test, feature = "worker-test-support"))]
     pub fn from_test_receiver(result: Receiver<Result<Takes, TakeWriteError>>) -> Self {
         Self {
             result,
-            exited: Arc::new((Mutex::new(true), Condvar::new())),
             handle: None,
         }
     }
@@ -98,11 +96,7 @@ impl TakeWriteJob {
 
 impl Drop for TakeWriteJob {
     fn drop(&mut self) {
-        if self.handle.as_ref().is_some_and(JoinHandle::is_finished)
-            && let Some(handle) = self.handle.take()
-        {
-            let _ = handle.join();
-        }
+        let _ = crate::join_bounded(&mut self.handle, Duration::ZERO);
     }
 }
 
@@ -114,8 +108,6 @@ pub fn spawn_take_writer(
     dir_name: String,
 ) -> io::Result<TakeWriteJob> {
     let (complete, result) = mpsc::sync_channel(1);
-    let exited = Arc::new((Mutex::new(false), Condvar::new()));
-    let thread_exited = Arc::clone(&exited);
     let handle = thread::Builder::new()
         .name("hex-sample-takes".into())
         .spawn(move || {
@@ -123,15 +115,9 @@ pub fn spawn_take_writer(
                 write_takes(reader, directory)
             });
             let _ = complete.send(outcome);
-            let (lock, cvar) = &*thread_exited;
-            if let Ok(mut done) = lock.lock() {
-                *done = true;
-                cvar.notify_all();
-            }
         })?;
     Ok(TakeWriteJob {
         result,
-        exited,
         handle: Some(handle),
     })
 }

@@ -17,7 +17,7 @@ use std::{
     io,
     path::PathBuf,
     sync::{
-        Arc, Condvar, Mutex,
+        Arc,
         atomic::{
             AtomicBool,
             Ordering::{Acquire, Release},
@@ -38,7 +38,6 @@ pub struct PreparedTake {
 pub struct TakeSetupJob {
     cancel: Arc<AtomicBool>,
     result: Receiver<Result<PreparedTake, String>>,
-    exited: Arc<(Mutex<bool>, Condvar)>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -56,7 +55,7 @@ impl TakeSetupJob {
     pub fn try_recv(&mut self) -> Result<Result<PreparedTake, String>, TryRecvError> {
         let received = self.result.try_recv();
         if !matches!(received, Err(TryRecvError::Empty)) {
-            let _ = crate::join_bounded(&mut self.handle, &self.exited, Duration::from_millis(50));
+            let _ = crate::join_bounded(&mut self.handle, Duration::ZERO);
         }
         received
     }
@@ -64,7 +63,7 @@ impl TakeSetupJob {
     /// Cancel setup and join the worker thread within `timeout`.
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
         self.cancel();
-        crate::join_bounded(&mut self.handle, &self.exited, timeout)
+        crate::join_bounded(&mut self.handle, timeout)
     }
 
     #[cfg(any(test, feature = "worker-test-support"))]
@@ -75,7 +74,6 @@ impl TakeSetupJob {
         Self {
             cancel,
             result,
-            exited: Arc::new((Mutex::new(true), Condvar::new())),
             handle: None,
         }
     }
@@ -84,11 +82,7 @@ impl TakeSetupJob {
 impl Drop for TakeSetupJob {
     fn drop(&mut self) {
         self.cancel();
-        if self.handle.as_ref().is_some_and(JoinHandle::is_finished)
-            && let Some(handle) = self.handle.take()
-        {
-            let _ = handle.join();
-        }
+        let _ = crate::join_bounded(&mut self.handle, Duration::ZERO);
     }
 }
 
@@ -105,8 +99,6 @@ pub fn spawn_selected_take_setup(
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
     let (sender, result) = mpsc::sync_channel(1);
-    let exited = Arc::new((Mutex::new(false), Condvar::new()));
-    let thread_exited = Arc::clone(&exited);
     let handle = thread::Builder::new()
         .name("hex-record-input-setup".into())
         .spawn(move || {
@@ -119,16 +111,10 @@ pub fn spawn_selected_take_setup(
                 software_monitor,
             );
             let _ = sender.send(job);
-            let (lock, cvar) = &*thread_exited;
-            if let Ok(mut done) = lock.lock() {
-                *done = true;
-                cvar.notify_all();
-            }
         })?;
     Ok(TakeSetupJob {
         cancel,
         result,
-        exited,
         handle: Some(handle),
     })
 }
@@ -142,7 +128,6 @@ pub struct PreparedMonitorInput {
 /// Owned setup worker handle for opening a stopped-transport software monitor input.
 pub struct MonitorInputSetupJob {
     result: Receiver<Result<PreparedMonitorInput, String>>,
-    exited: Arc<(Mutex<bool>, Condvar)>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -151,21 +136,20 @@ impl MonitorInputSetupJob {
     pub fn try_recv(&mut self) -> Result<Result<PreparedMonitorInput, String>, TryRecvError> {
         let received = self.result.try_recv();
         if !matches!(received, Err(TryRecvError::Empty)) {
-            let _ = crate::join_bounded(&mut self.handle, &self.exited, Duration::from_millis(50));
+            let _ = crate::join_bounded(&mut self.handle, Duration::ZERO);
         }
         received
     }
 
     /// Wait up to `timeout` for the monitor setup worker to finish and join its thread.
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
-        crate::join_bounded(&mut self.handle, &self.exited, timeout)
+        crate::join_bounded(&mut self.handle, timeout)
     }
 
     #[cfg(any(test, feature = "worker-test-support"))]
     pub fn from_test_receiver(result: Receiver<Result<PreparedMonitorInput, String>>) -> Self {
         Self {
             result,
-            exited: Arc::new((Mutex::new(true), Condvar::new())),
             handle: None,
         }
     }
@@ -173,11 +157,7 @@ impl MonitorInputSetupJob {
 
 impl Drop for MonitorInputSetupJob {
     fn drop(&mut self) {
-        if self.handle.as_ref().is_some_and(JoinHandle::is_finished)
-            && let Some(handle) = self.handle.take()
-        {
-            let _ = handle.join();
-        }
+        let _ = crate::join_bounded(&mut self.handle, Duration::ZERO);
     }
 }
 
@@ -188,8 +168,6 @@ pub fn spawn_monitor_input_setup(
     selected: Option<InputDeviceId>,
 ) -> io::Result<MonitorInputSetupJob> {
     let (send, result) = mpsc::sync_channel(1);
-    let exited = Arc::new((Mutex::new(false), Condvar::new()));
-    let thread_exited = Arc::clone(&exited);
     let handle = thread::Builder::new()
         .name("hex-monitor-input-setup".into())
         .spawn(move || {
@@ -205,15 +183,9 @@ pub fn spawn_monitor_input_setup(
                 })
             })();
             let _ = send.try_send(outcome);
-            let (lock, cvar) = &*thread_exited;
-            if let Ok(mut done) = lock.lock() {
-                *done = true;
-                cvar.notify_all();
-            }
         })?;
     Ok(MonitorInputSetupJob {
         result,
-        exited,
         handle: Some(handle),
     })
 }
@@ -300,8 +272,6 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
-        let exited = Arc::new((Mutex::new(false), Condvar::new()));
-        let thread_exited = Arc::clone(&exited);
         let handle = thread::Builder::new()
             .name("hex-test-setup-cancel".into())
             .spawn(move || {
@@ -309,17 +279,11 @@ mod tests {
                     thread::sleep(Duration::from_millis(1));
                 }
                 let _ = tx.send(Err("audio recording canceled".into()));
-                let (lock, cvar) = &*thread_exited;
-                if let Ok(mut done) = lock.lock() {
-                    *done = true;
-                    cvar.notify_all();
-                }
             })
             .unwrap();
         let mut job = TakeSetupJob {
             cancel,
             result: rx,
-            exited,
             handle: Some(handle),
         };
         assert!(!job.is_canceled());

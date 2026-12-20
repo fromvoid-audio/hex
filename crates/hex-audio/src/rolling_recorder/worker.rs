@@ -56,7 +56,6 @@ pub struct RollingWorker {
     buffered_epoch: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     wake: Arc<(Mutex<bool>, Condvar)>,
-    exited: Arc<(Mutex<bool>, Condvar)>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -75,14 +74,12 @@ impl RollingWorker {
         let buffered_epoch = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let wake = Arc::new((Mutex::new(false), Condvar::new()));
-        let exited = Arc::new((Mutex::new(false), Condvar::new()));
 
         let thread_history = Arc::clone(&history);
         let thread_buffered = Arc::clone(&buffered_frames);
         let thread_epoch = Arc::clone(&buffered_epoch);
         let thread_stop = Arc::clone(&stop);
         let thread_wake = Arc::clone(&wake);
-        let thread_exited = Arc::clone(&exited);
 
         let handle = thread::Builder::new()
             .name("hex-rolling-audio".into())
@@ -109,11 +106,6 @@ impl RollingWorker {
                         let _ = cvar.wait_timeout(stopped, wait_for);
                     }
                 }
-                let (lock, cvar) = &*thread_exited;
-                if let Ok(mut done) = lock.lock() {
-                    *done = true;
-                    cvar.notify_all();
-                }
             })
             .map_err(|_| Invalid("could not start rolling audio worker"))?;
 
@@ -127,7 +119,6 @@ impl RollingWorker {
             buffered_epoch,
             stop,
             wake,
-            exited,
             handle: Some(handle),
         })
     }
@@ -185,8 +176,6 @@ impl RollingWorker {
         let epoch = self.epoch;
         let history = Arc::clone(&self.history);
         let (tx, result) = mpsc::sync_channel(1);
-        let exited = Arc::new((Mutex::new(false), Condvar::new()));
-        let thread_exited = Arc::clone(&exited);
         let handle = thread::Builder::new()
             .name("hex-rolling-keep".into())
             .spawn(move || {
@@ -221,15 +210,9 @@ impl RollingWorker {
                         })
                 })();
                 let _ = tx.send(outcome);
-                let (lock, cvar) = &*thread_exited;
-                if let Ok(mut done) = lock.lock() {
-                    *done = true;
-                    cvar.notify_all();
-                }
             })?;
         Ok(RollingKeepJob {
             result,
-            exited,
             handle: Some(handle),
         })
     }
@@ -239,7 +222,7 @@ impl RollingWorker {
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
         self.stop.store(true, Ordering::Release);
         self.notify_worker(true);
-        crate::join_bounded(&mut self.handle, &self.exited, timeout)
+        crate::join_bounded(&mut self.handle, timeout)
     }
 
     fn notify_worker(&self, stopping: bool) {
@@ -264,7 +247,6 @@ impl RollingWorker {
             buffered_epoch: Arc::new(AtomicU64::new(parts.epoch)),
             stop: parts.stop,
             wake: parts.wake,
-            exited: Arc::new((Mutex::new(true), Condvar::new())),
             handle: None,
         }
     }
@@ -281,18 +263,13 @@ impl Drop for RollingWorker {
         // the UI thread; join opportunistically if the thread already finished.
         self.stop.store(true, Ordering::Release);
         self.notify_worker(true);
-        if self.handle.as_ref().is_some_and(JoinHandle::is_finished)
-            && let Some(handle) = self.handle.take()
-        {
-            let _ = handle.join();
-        }
+        let _ = crate::join_bounded(&mut self.handle, Duration::ZERO);
     }
 }
 
 /// Owned background WAV writer handle for a kept rolling capture.
 pub struct RollingKeepJob {
     result: Receiver<Result<Take, RollingWriteError>>,
-    exited: Arc<(Mutex<bool>, Condvar)>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -301,24 +278,20 @@ impl RollingKeepJob {
     pub fn try_recv(&mut self) -> Result<Result<Take, RollingWriteError>, TryRecvError> {
         let received = self.result.try_recv();
         if !matches!(received, Err(TryRecvError::Empty)) {
-            let _ = crate::join_bounded(&mut self.handle, &self.exited, Duration::from_millis(50));
+            let _ = crate::join_bounded(&mut self.handle, Duration::ZERO);
         }
         received
     }
 
     /// Wait up to `timeout` for the background keep writer to finish and join its thread.
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
-        crate::join_bounded(&mut self.handle, &self.exited, timeout)
+        crate::join_bounded(&mut self.handle, timeout)
     }
 }
 
 impl Drop for RollingKeepJob {
     fn drop(&mut self) {
-        if self.handle.as_ref().is_some_and(JoinHandle::is_finished)
-            && let Some(handle) = self.handle.take()
-        {
-            let _ = handle.join();
-        }
+        let _ = crate::join_bounded(&mut self.handle, Duration::ZERO);
     }
 }
 
