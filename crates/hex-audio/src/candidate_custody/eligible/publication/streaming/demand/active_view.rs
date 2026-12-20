@@ -105,6 +105,32 @@ impl ActiveView<'_> {
         }
     }
 
+    /// Cover one extra short block on a stopped start so a page boundary
+    /// immediately after the first block need not interrupt audible playback.
+    /// Keep the existing 256-frame transaction limit and fall back to required
+    /// demand after eight callbacks (about 23 ms at 128 frames and 44.1 kHz).
+    fn play_readiness_frames(&mut self, frames: usize) -> usize {
+        const MAX_PREROLL_ATTEMPTS: u8 = 8;
+        if frames > 128
+            || self
+                .state
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.status())
+                .is_none_or(|status| status.playing)
+        {
+            return frames;
+        }
+        let Some(workspace) = self.state.streaming.as_mut() else {
+            return frames;
+        };
+        if workspace.play_preroll_attempts >= MAX_PREROLL_ATTEMPTS {
+            return frames;
+        }
+        workspace.play_preroll_attempts += 1;
+        frames * 2
+    }
+
     #[cfg(all(test, feature = "allocation-probe"))]
     pub(crate) fn render_streamed(
         &mut self,
@@ -143,6 +169,9 @@ impl ActiveView<'_> {
         } = lanes;
         if let Some(workspace) = self.state.streaming.as_mut() {
             workspace.capacity_conflict = false;
+            if !pending_play {
+                workspace.play_preroll_attempts = 0;
+            }
             if pending_play || workspace.pending_action.is_some() {
                 workspace.page_fade = Default::default();
             }
@@ -200,11 +229,17 @@ impl ActiveView<'_> {
                 Some(remaining) => (output.len() - committed).min(remaining.max(1)),
                 None => output.len() - committed,
             };
+            let starting = pending_play && !play_applied;
+            let readiness_frames = if starting && seek_fade_remaining.is_none() {
+                self.play_readiness_frames(chunk_frames)
+            } else {
+                chunk_frames
+            };
             let mut request = StreamInstall {
                 domains,
-                pending_play: pending_play && !play_applied,
+                pending_play: starting,
                 command_prefix,
-                frames: chunk_frames,
+                frames: readiness_frames,
                 fenced_restart: false,
                 foreign_continuation: false,
                 confirmed_fade: None,
@@ -319,7 +354,7 @@ impl ActiveView<'_> {
                     };
                 }
             };
-            if pending_play && !play_applied {
+            if starting {
                 let play = self
                     .state
                     .runtime
@@ -359,7 +394,8 @@ impl ActiveView<'_> {
             {
                 output.len() - committed
             } else {
-                window.frames
+                // Play may have protected a successor. Only render this output slice.
+                window.frames.min(chunk_frames)
             };
             if rendered_frames == 0 {
                 self.silence_stream_suffix(&mut output[committed..], false);
