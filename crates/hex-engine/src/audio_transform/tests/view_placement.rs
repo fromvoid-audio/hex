@@ -1576,14 +1576,13 @@ fn musical_outer_fade_reuses_cached_pcm_and_peaks_across_recompiles() {
     };
 
     let faded_editor = author_fade(500, 750);
-    assert!(materializes_musical_outer_fade(
-        faded_editor
-            .project()
-            .clip(clip)
-            .unwrap()
-            .audio_edit()
-            .unwrap()
-    ));
+    assert!(
+        materializes_musical_outer_fade(
+            faded_editor.project().clip(clip).unwrap(),
+            faded_editor.project().tempo_map()
+        )
+        .unwrap()
+    );
 
     let context = isolated(64 * 1024 * 1024, 32 * 1024 * 1024, 64);
     let pass0 = prepare(&faded_editor, &media, &context);
@@ -1695,4 +1694,75 @@ fn extending_a_faded_pitch_edit_repeats_only_the_unfaded_audio() {
         assert_eq!(*actual, expected, "frame {frame}");
     }
     assert_eq!(render(&prepared, 7_997, 12, 1), output[7_997..8_009]);
+}
+
+#[test]
+fn long_warped_repeat_keeps_one_root_and_unwrapped_edge_fades() {
+    use hex_project::{AudioViewResizeOperation, ClipCommand, TrackCommand};
+    for (bpm, root_frames) in [(120, 88_200), (145, 72_993)] {
+        let (mut editor, clip, media) = fixture_at(44_100, root_frames, 220, 220, false);
+        editor
+            .execute(Command::from(TrackCommand::SetProjectTempo {
+                tempo: Tempo::new(bpm * 1_000_000).unwrap(),
+            }))
+            .unwrap();
+        let settings = default_audio_warp(
+            editor.project().clip(clip).unwrap(),
+            editor.project().tempo_map(),
+            WarpMode::RePitch,
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(settings),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: hex_project::MAX_AUDIO_DOMAIN_FRAMES * 8 + 123,
+                },
+            }))
+            .unwrap();
+        let placed = editor.project().clip(clip).unwrap();
+        let end = placed.duration();
+        assert!(end > hex_project::MAX_AUDIO_DOMAIN_FRAMES);
+        let fade = placed
+            .projected_outer_fade(editor.project().tempo_map())
+            .unwrap()
+            .unwrap();
+        assert!(!fade.is_neutral());
+        let context = isolated(2 * 1024 * 1024, 1024 * 1024, 4);
+        let faded = prepare(&editor, &media, &context);
+        let frames =
+            crate::audio_preparation::transformed::prepared_pcm_frames(editor.project()).unwrap();
+        assert_eq!(
+            frames,
+            faded.arrangement().audio_clip_views()[0]
+                .audio
+                .frames()
+                .len() as u64
+        );
+        assert!(frames.abs_diff(root_frames) <= 1);
+        let mut plain = Editor::new(editor.project().clone(), 1).unwrap();
+        plain
+            .execute(Command::from(ClipCommand::SetClipFades {
+                clip,
+                fade_in: 0,
+                fade_out: 0,
+            }))
+            .unwrap();
+        let reference = prepare(&plain, &media, &context);
+        for start in [0, end / 2, end - 256] {
+            let actual = render(&faded, start, 256, 31);
+            let dry = render(&reference, start, 256, 64);
+            assert!(dry.iter().any(|frame| frame[0] != 0.0));
+            for (i, (sample, source)) in actual.iter().zip(dry).enumerate() {
+                let gain = fade.gain_at(start + i as u64).unwrap();
+                assert_eq!(*sample, source.map(|value| value * gain));
+            }
+        }
+    }
 }

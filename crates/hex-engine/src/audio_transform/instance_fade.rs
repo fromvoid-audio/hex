@@ -1,5 +1,6 @@
 //! Destination-only fade finalization after the source program's last read.
-//! Musical fades use bounded PCM on control. The callback sees an ordinary
+//! Clock-aligned repeats use one scalar envelope. Other musical fades use
+//! bounded PCM on control. The callback sees an ordinary
 //! resident clip and never evaluates a project tempo map.
 use super::cache_store::{Entry, EntryKey};
 use super::preview_peaks::{
@@ -42,19 +43,23 @@ impl<'a> OuterPlaybackFade<'a> {
         outer: Option<&'a ProjectedOuterAudioFade<'a>>,
         target: super::view::ViewCompileTarget<'a>,
     ) -> Result<Option<Self>, Invalid> {
-        outer
-            .map(|fade| match target.edit.domain.clock {
-                AudioDomainClock::Frames(_) => Ok(Self::Frame(fade.frame_playback_envelope()?)),
-                AudioDomainClock::Beats(_) => Ok(Self::Musical {
-                    projected: fade,
-                    cache: Some(MusicalOuterFadeCache {
-                        tempo_map: target.tempo_map,
-                        edit: target.edit,
-                        asset: target.asset,
-                    }),
-                }),
-            })
-            .transpose()
+        let Some(fade) = outer else {
+            return Ok(None);
+        };
+        if matches!(target.edit.domain.clock, AudioDomainClock::Frames(_)) {
+            return Ok(Some(Self::Frame(fade.frame_playback_envelope()?)));
+        }
+        if let Some(envelope) = fade.repeat_playback_envelope() {
+            return Ok(Some(Self::Frame(envelope)));
+        }
+        Ok(Some(Self::Musical {
+            projected: fade,
+            cache: Some(MusicalOuterFadeCache {
+                tempo_map: target.tempo_map,
+                edit: target.edit,
+                asset: target.asset,
+            }),
+        }))
     }
 
     pub(super) fn admit(self, duration: u64, resident: bool) -> Result<(), Invalid> {
@@ -77,10 +82,19 @@ impl<'a> OuterPlaybackFade<'a> {
 }
 
 /// A materialized output consumes one additional finite frame pass and buffer.
-pub(crate) fn materializes_musical_outer_fade(edit: &AudioClipEdit) -> bool {
-    edit.domain.fade_clock == AudioClipFadeClock::Outer
+pub(crate) fn materializes_musical_outer_fade(
+    clip: &hex_project::Clip,
+    tempo: &TempoMap,
+) -> Result<bool, Invalid> {
+    let Some(edit) = clip.audio_edit() else {
+        return Ok(false);
+    };
+    Ok(edit.domain.fade_clock == AudioClipFadeClock::Outer
         && matches!(edit.domain.clock, AudioDomainClock::Beats(_))
         && !edit.domain.fade.is_neutral()
+        && clip
+            .projected_outer_fade(tempo)?
+            .is_some_and(|fade| fade.repeat_playback_envelope().is_none()))
 }
 
 /// The collecting Arrangement compile owns this slot for one destination clip.
@@ -108,7 +122,8 @@ impl AudioTransformPreparation {
         if duration > *remaining_frames || clip.audio.is_none() {
             return PeakSummary::default();
         }
-        let phase = match neutral_phase(clip) {
+        // Clip::at reads dry PCM before the scalar playback envelope.
+        let phase = match resident_phase(clip) {
             Some(phase) => phase,
             None => return PeakSummary::default(),
         };
@@ -200,9 +215,11 @@ impl AudioTransformPreparation {
             cache: None,
         }
         .admit(duration, true)?;
-        let phase = neutral_phase(&clip).ok_or(Invalid(
-            "musical outer fade requires unfaded resident placement",
-        ))?;
+        let phase = resident_phase(&clip)
+            .filter(|_| clip.metadata.as_ref().is_none_or(|m| m.fade.is_none()))
+            .ok_or(Invalid(
+                "musical outer fade requires unfaded resident placement",
+            ))?;
         let length = usize::try_from(duration)
             .map_err(|_| Invalid("musical outer fade span exceeds addressable frames"))?;
         let bytes = length
@@ -350,13 +367,10 @@ impl AudioTransformPreparation {
     }
 }
 
-fn neutral_phase(clip: &Clip) -> Option<u64> {
+fn resident_phase(clip: &Clip) -> Option<u64> {
     let Some(metadata) = &clip.metadata else {
         return Some(0);
     };
-    (metadata.fade.is_none()
-        && metadata.sparse.is_none()
-        && metadata.streamed.is_none()
-        && !metadata.reversed)
+    (metadata.sparse.is_none() && metadata.streamed.is_none() && !metadata.reversed)
         .then_some(metadata.source_phase)
 }
