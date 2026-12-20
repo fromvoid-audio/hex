@@ -273,7 +273,12 @@ pub(super) fn drag_readout(view: &EditorView, destination: Destination) -> Optio
             format!("crossfade · {:.2} ms", g.value)
         }
         Draft::Envelope(_) => {
-            if g.parameter == SamplerParameter::SustainPercent {
+            if g.parameter == SamplerParameter::PitchEnvSemitones {
+                format!("pitch · {:+.2} st", g.value)
+            } else if matches!(
+                g.parameter,
+                SamplerParameter::SustainPercent | SamplerParameter::FilterSustainPercent
+            ) {
                 format!("sustain · {:.1}%", g.value)
             } else if g.value >= 1000.0 {
                 format!("{} · {:.2} s", g.parameter.label(), g.value / 1000.0)

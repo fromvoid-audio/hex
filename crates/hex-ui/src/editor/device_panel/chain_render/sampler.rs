@@ -206,7 +206,10 @@ pub(super) fn panel(
         } else {
             format!("{:+.1} db", 20. * gain.log10())
         };
-        let ratio = 2_f64.powf((pitch + authored.detune_cents / 100.) / 12.);
+        let detune = view
+            .sampler_display_value(owner, device, DetuneCents, cx)
+            .unwrap_or(authored.detune_cents);
+        let ratio = 2_f64.powf((pitch + detune / 100.) / 12.);
         let direction = if authored.reverse {
             "reverse"
         } else {
@@ -336,68 +339,59 @@ pub(in crate::editor::device_panel) fn controls(
             )
             .child(amp)
         }
-        SamplerTab::Playback => row.gap(px(4.)).children(
-            [
-                Mode,
-                Gate,
-                Reverse,
-                RootNote,
-                DetuneCents,
-                Pan,
-                VelocityAmount,
-                FadeInMs,
-                FadeOutMs,
-                LoopMode,
-                CrossfadeLaw,
-            ]
-            .map(field),
-        ),
-        SamplerTab::Voice => row.gap(px(4.)).children(
-            [
-                Voices,
-                VoiceMode,
-                GlideMs,
-                ChokeSelf,
-                PitchBendRange,
-                AmpHoldMs,
-                AmpCurve,
-                DownPitchInterp,
-                SustainLoopReleaseTail,
-            ]
-            .map(field),
-        ),
-        SamplerTab::Filter => row.gap(px(4.)).children(
-            [
-                FilterMode,
-                FilterCutoffHz,
-                FilterResonance,
-                FilterDriveDb,
-                FilterKeytrack,
-                FilterVelAmount,
-                FilterEnvAmount,
-                FilterAttackMs,
-                FilterDecayMs,
-                FilterSustainPercent,
-                FilterReleaseMs,
-            ]
-            .map(field),
-        ),
-        SamplerTab::Mod => row.gap(px(4.)).children(
-            [
-                PitchEnvSemitones,
-                PitchEnvAttackMs,
-                PitchEnvDecayMs,
-                LfoShape,
-                LfoRetrigger,
-                LfoRateHz,
-                LfoPitchSemitones,
-                LfoFilterSemitones,
-                LfoAmpDepth,
-                LfoPanDepth,
-                ModWheelDepth,
-            ]
-            .map(field),
-        ),
+        SamplerTab::Playback => row
+            .justify_between()
+            .child(group().children([Mode, Gate, Reverse].map(&mut field)))
+            .child(group().children([RootNote, DetuneCents, Pan, VelocityAmount].map(&mut field)))
+            .child(group().children([FadeInMs, FadeOutMs].map(&mut field)))
+            .child(group().children([LoopMode, CrossfadeLaw].map(field))),
+        SamplerTab::Voice => {
+            row.justify_between()
+                .child(group().children(
+                    [Voices, VoiceMode, GlideMs, ChokeSelf, PitchBendRange].map(&mut field),
+                ))
+                .child(group().children([AmpHoldMs, AmpCurve].map(&mut field)))
+                .child(group().children([DownPitchInterp, SustainLoopReleaseTail].map(field)))
+        }
+        SamplerTab::Filter => row
+            .justify_between()
+            .child(group().children(
+                [FilterMode, FilterCutoffHz, FilterResonance, FilterDriveDb].map(&mut field),
+            ))
+            .child(
+                group()
+                    .children([FilterKeytrack, FilterVelAmount, FilterEnvAmount].map(&mut field)),
+            )
+            .child(
+                group().children(
+                    [
+                        FilterAttackMs,
+                        FilterDecayMs,
+                        FilterSustainPercent,
+                        FilterReleaseMs,
+                    ]
+                    .map(field),
+                ),
+            ),
+        SamplerTab::Mod => {
+            row.justify_between()
+                .child(group().children(
+                    [PitchEnvSemitones, PitchEnvAttackMs, PitchEnvDecayMs].map(&mut field),
+                ))
+                .child(group().children([LfoShape, LfoRetrigger, LfoRateHz].map(&mut field)))
+                .child(
+                    group().children(
+                        [
+                            LfoPitchSemitones,
+                            LfoFilterSemitones,
+                            LfoAmpDepth,
+                            LfoPanDepth,
+                            ModWheelDepth,
+                        ]
+                        .map(field),
+                    ),
+                )
+        }
     }
 }
 

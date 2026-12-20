@@ -465,6 +465,13 @@ fn sampler_boundary_end_handle_keeps_grab_offset_and_submits_original_end_frame(
 }
 
 fn classic(cx: &mut TestAppContext) -> (VisualTestContext, Entity<EditorView>) {
+    classic_with_filter(cx, false)
+}
+
+fn classic_with_filter(
+    cx: &mut TestAppContext,
+    enabled: bool,
+) -> (VisualTestContext, Entity<EditorView>) {
     let (handle, editor, track, device) = fixture(cx, 1024, true);
     editor.update(cx, |view, cx| {
         let source = SourceTarget::resolve(
@@ -488,6 +495,16 @@ fn classic(cx: &mut TestAppContext) -> (VisualTestContext, Entity<EditorView>) {
             10.,
         )
         .unwrap();
+        let loaded = if enabled {
+            hex_engine::patch_sampler_parameter_on_control(
+                SamplerParameter::FilterMode,
+                &loaded,
+                1.,
+            )
+            .unwrap()
+        } else {
+            loaded
+        };
         model
             .execute(Command::from(
                 hex_project::DeviceCommand::ReplaceDeviceState {
@@ -919,6 +936,7 @@ fn exercise_slice_markers(
 
     // Slice regions, marker, handle, labels, SliceBaseNote, and +slice/-slice actions render.
     for selector in [
+        "sampler-node-d",
         "sampler-slice-region-0",
         "sampler-slice-region-1",
         "sampler-slice-marker-1",
@@ -1420,4 +1438,66 @@ fn sampler_loop_band_drag_and_crossfade_handle_preserve_delayed_ack_preview(
     visual.run_until_parked();
     let band_restored = visual.debug_bounds("sampler-loop-band").unwrap();
     assert!((f32::from(band_restored.left()) - f32::from(band_before.left())).abs() < 2.0);
+}
+
+#[gpui::test]
+fn sampler_tabs_edit_the_selected_contour(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (mut visual, editor) = classic_with_filter(cx, true);
+    visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+    visual.run_until_parked();
+    let playback = visual.debug_bounds("sampler-tab-playback").unwrap();
+    visual.simulate_click(playback.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-envelope").is_none());
+    use SamplerParameter::*;
+    for (tab, node, parameter, dx, dy) in [
+        ("sampler-tab-voice", "sampler-node-h", AmpHoldMs, 18., 0.),
+        (
+            "sampler-tab-filter",
+            "sampler-node-a",
+            FilterAttackMs,
+            18.,
+            0.,
+        ),
+        (
+            "sampler-tab-filter",
+            "sampler-node-s",
+            FilterSustainPercent,
+            0.,
+            -10.,
+        ),
+        (
+            "sampler-tab-mod",
+            "sampler-node-d",
+            PitchEnvDecayMs,
+            18.,
+            0.,
+        ),
+        (
+            "sampler-tab-mod",
+            "sampler-node-p",
+            PitchEnvSemitones,
+            0.,
+            -10.,
+        ),
+    ] {
+        let button = visual.debug_bounds(tab).unwrap();
+        visual.simulate_click(button.center(), Modifiers::default());
+        visual.run_until_parked();
+        let down = visual.debug_bounds(node).unwrap().center();
+        let moved = down + point(px(dx), px(dy));
+        visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let request = submitted_request(&editor, &mut visual);
+        assert_eq!(request.parameter, parameter);
+        editor.update(&mut visual, |view, cx| {
+            view.receive(terminal(view, &request, false));
+            cx.notify();
+        });
+        visual.run_until_parked();
+    }
 }
