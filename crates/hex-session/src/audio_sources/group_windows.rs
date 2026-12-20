@@ -23,6 +23,10 @@ use std::{
 
 const MAX_GROUP_WINDOW_CACHE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_GROUP_WINDOW_CACHE_ENTRIES: usize = 256;
+// Match the engine's per-asset domain limit. Allow two full domains of
+// stereo f32 PCM (256 MiB) across files during control-side preparation.
+// This is separate from the retained cache and excludes decoder scratch.
+const MAX_GROUP_WINDOW_FRAMES: u64 = 2 * MAX_AUDIO_DOMAIN_FRAMES;
 const COALESCE_GAP_FRAMES: u64 = 4_096;
 
 struct CachedWindow {
@@ -281,8 +285,11 @@ type WindowRanges = BTreeMap<AssetId, Vec<(u64, u64)>>;
 fn coalesce_group_ranges(ranges: &mut WindowRanges) -> Result<(), Invalid> {
     // Charge the union of required reads across all files before spending any
     // spare frames on gaps. Optional read-ahead must never make a valid group fail.
-    let mut spare = MAX_AUDIO_DOMAIN_FRAMES;
+    let mut spare = MAX_GROUP_WINDOW_FRAMES;
     for list in ranges.values_mut() {
+        if list.iter().any(|&(start, end)| start > end) {
+            return Err(Invalid("grouped audio window range reversed"));
+        }
         list.sort_unstable();
         list.dedup_by(|next, previous| {
             if next.0 <= previous.1 {
@@ -292,19 +299,25 @@ fn coalesce_group_ranges(ranges: &mut WindowRanges) -> Result<(), Invalid> {
                 false
             }
         });
+        let mut available = MAX_AUDIO_DOMAIN_FRAMES;
         for &(start, end) in list.iter() {
-            let length = end
-                .checked_sub(start)
-                .ok_or(Invalid("grouped audio window range reversed"))?;
+            let length = end - start;
+            available = available.checked_sub(length).ok_or(Invalid(
+                "audio source windows exceed the per-file preparation limit",
+            ))?;
             spare = spare.checked_sub(length).ok_or(Invalid(
                 "grouped audio source window exceeds bounded preparation length",
             ))?;
         }
     }
     for list in ranges.values_mut() {
+        // Required intervals were validated and charged in the first pass.
+        let mut available =
+            MAX_AUDIO_DOMAIN_FRAMES - list.iter().map(|&(start, end)| end - start).sum::<u64>();
         list.dedup_by(|next, previous| {
             let gap = next.0 - previous.1;
-            if gap <= COALESCE_GAP_FRAMES && gap <= spare {
+            if gap <= COALESCE_GAP_FRAMES && gap <= spare.min(available) {
+                available -= gap;
                 spare -= gap;
                 previous.1 = next.1;
                 true
@@ -480,7 +493,7 @@ mod tests {
     use super::*;
     use hex_project::{Command, Created, Editor};
     #[test]
-    fn optional_window_padding_cannot_refuse_the_required_group_audio() {
+    fn separate_file_windows_share_bounded_preparation_before_optional_padding() {
         let mut editor = Editor::new(Project::new(48000).unwrap(), 1).unwrap();
         let mut asset = |name: &str| {
             let Created::Imported { asset, .. } = editor
@@ -498,24 +511,39 @@ mod tests {
         };
         let a = asset("a.wav");
         let b = asset("b.wav");
+        let c = asset("c.wav");
+        // Extending a second clip by one frame must not exhaust the first
+        // asset's domain. Plan ranges only, without allocating the PCM.
+        let mut resized =
+            WindowRanges::from([(a, vec![(0, MAX_AUDIO_DOMAIN_FRAMES)]), (b, vec![(0, 1)])]);
+        coalesce_group_ranges(&mut resized).unwrap();
+        assert_eq!(resized[&b], [(0, 1)]);
         // Adjacent read-ahead across both files would exceed the aggregate limit.
         let mut windows = WindowRanges::from([
             (a, vec![(20, 28), (0, 16), (2, 6)]),
             (b, vec![(0, 10), (12, MAX_AUDIO_DOMAIN_FRAMES - 23)]),
+            (c, vec![(0, MAX_AUDIO_DOMAIN_FRAMES)]),
         ]);
         let result = coalesce_group_ranges(&mut windows);
         assert!(
             result.is_ok(),
             "optional padding rejected required group audio: {result:?}"
         );
-        // Exact reads use MAX-1 frames, so neither the 4- nor the 2-frame gap fits.
+        // Exact reads leave one frame, so neither the 4- nor the 2-frame gap fits.
         assert_eq!(windows[&a], [(0, 16), (20, 28)]);
         assert_eq!(windows[&b], [(0, 10), (12, MAX_AUDIO_DOMAIN_FRAMES - 23)]);
         let mut ordinary = WindowRanges::from([(a, vec![(0, 10), (12, 14)])]);
         coalesce_group_ranges(&mut ordinary).unwrap();
         assert_eq!(ordinary[&a], [(0, 14)]);
-        let mut excess =
-            WindowRanges::from([(a, vec![(0, MAX_AUDIO_DOMAIN_FRAMES)]), (b, vec![(0, 1)])]);
-        assert!(coalesce_group_ranges(&mut excess).is_err());
+        resized.insert(c, vec![(0, MAX_AUDIO_DOMAIN_FRAMES)]);
+        assert!(coalesce_group_ranges(&mut resized).is_err());
+        // Global spare capacity cannot fund a gap beyond one file's limit.
+        let mut full = WindowRanges::from([(a, vec![(0, 1), (2, MAX_AUDIO_DOMAIN_FRAMES + 1)])]);
+        coalesce_group_ranges(&mut full).unwrap();
+        assert_eq!(full[&a].len(), 2);
+        let mut oversized = WindowRanges::from([(a, vec![(0, MAX_AUDIO_DOMAIN_FRAMES + 1)])]);
+        assert!(coalesce_group_ranges(&mut oversized).is_err());
+        let mut reversed = WindowRanges::from([(a, vec![(0, 10), (4, 3)])]);
+        assert!(coalesce_group_ranges(&mut reversed).is_err());
     }
 }
