@@ -403,45 +403,6 @@ impl EditorView {
         drag.cursor_position().map(|(_, frame)| frame)
     }
 
-    /// Callback-confirmed anchor for the held gesture. Never infer an audible
-    /// position from a submitted pointer target.
-    #[cfg(all(test, feature = "ui-test-support"))]
-    pub(super) fn audible_clip_move_anchor(&self) -> Option<(hex_project::TrackId, u64)> {
-        let (destination, frame) = self.audible_clip_move_position()?;
-        Some((destination.existing_track()?, frame))
-    }
-
-    #[cfg(all(test, feature = "ui-test-support"))]
-    pub(super) fn audible_clip_move_position(
-        &self,
-    ) -> Option<(hex_session::service::ClipMovePreviewDestination, u64)> {
-        let drag = self.interaction.active_clip_drag.as_ref()?;
-        let (audio_revision, applied) = self.interaction.applied_clip_preview?;
-        let desired = self.interaction.expected_clip_preview?;
-        let state = self.state.as_ref()?;
-        if !self.drag_start_is_current(drag)
-            || self
-                .audio_status()?
-                .applied_revision
-                .load(std::sync::atomic::Ordering::Acquire)
-                != audio_revision
-            || applied.context != desired.context
-            || applied.context.project_generation != self.project_generation
-            || applied.context.editor_revision != state.revision
-            || applied.gesture != desired.gesture
-            || applied.sequence > desired.sequence
-        {
-            return None;
-        }
-        let frame = match applied.position {
-            hex_project::ClipGroupPosition::Audio(frame) => frame,
-            hex_project::ClipGroupPosition::Midi(beat) => {
-                state.project.tempo_map().beat_to_frame(beat).ok()?
-            }
-        };
-        Some((applied.destination, frame))
-    }
-
     pub(super) fn pending_clip_move_matches(&self, request: &Request) -> bool {
         self.interaction
             .pending_clip_move

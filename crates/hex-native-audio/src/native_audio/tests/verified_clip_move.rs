@@ -424,9 +424,9 @@ fn verified_pure_streaming_held_clip_move_auditions_cancels_commits_and_undoes_w
     expect_level(&h, 0.25, Some(target.identity()));
     assert_eq!(h.domain(context).0, domain);
 
-    // Move out of loop window again, then cancel (Escape) and verify canonical audio returns.
+    // Lift at the original position, then cancel and verify canonical audio returns.
     target.sequence = 5;
-    target.position = ClipGroupPosition::Audio(48_000);
+    target.destination = ArrangementMoveDestination::Lifted;
     assert!(
         h.service
             .as_ref()
@@ -438,12 +438,10 @@ fn verified_pure_streaming_held_clip_move_auditions_cancels_commits_and_undoes_w
     expect_level(&h, 0.25, None);
     assert_eq!(h.domain(context).0, domain);
 
-    // Second gesture: audition move to 48_000, hold through release, commit once, then undo.
+    // Keep the lifted clip silent through release, commit once, then undo.
     let commit_target = ArrangementMoveAudition {
         gesture: 2,
         sequence: 1,
-        destination: ArrangementMoveDestination::Existing(track),
-        position: ClipGroupPosition::Audio(48_000),
         ..target
     };
     assert!(

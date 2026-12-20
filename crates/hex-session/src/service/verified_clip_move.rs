@@ -358,6 +358,23 @@ mod tests {
         let source = &before.tracks()[0];
         let destination = before.tracks()[2].id();
         assert_eq!(canonical.required_sources().count(), 1);
+        let audio = source.clips()[0].id();
+        let midi = before.tracks()[1].midi_clips()[0].id();
+        let lifted = ArrangementMoveAudition {
+            context: canonical.context(),
+            gesture: 1,
+            sequence: 1,
+            clips: vec![audio, midi].into(),
+            anchor: audio,
+            destination: ArrangementMoveDestination::Lifted,
+            position: ClipGroupPosition::Audio(0),
+            mode: ArrangementMoveMode::Move,
+        };
+        let projection = VerifiedClipMoveSource::capture(Arc::clone(&canonical), lifted).unwrap();
+        for clip in [audio, midi] {
+            assert_eq!(projection.project.clip_active(clip), Some(false));
+            assert_eq!(canonical.project_metadata().clip_active(clip), Some(true));
+        }
         for (clip, position) in [
             (source.clips()[0].id(), ClipGroupPosition::Audio(32)),
             (
