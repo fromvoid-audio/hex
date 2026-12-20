@@ -638,7 +638,42 @@ impl EditorView {
         cx.notify();
     }
 
-    fn project_spectrum_config(&self, legend: Vec<SpectrumPlotLegendItem>) -> SpectrumPlotConfig {
+    fn listening_response(&mut self, max_hz: f32) -> Option<SpectrumPlotResponse> {
+        let snapshot = self.audio.as_ref()?.control.reference_snapshot()?;
+        let band = snapshot.monitor_band;
+        let rate = snapshot.sample_rate;
+        if !snapshot.available || band == MonitorBand::Full || rate == 0 || max_hz <= MIN_PLOT_HZ {
+            return None;
+        }
+        let cache = &mut self.device_panel.project_spectrum.response_cache;
+        if let Some((cached_band, cached_rate, max, response)) = cache
+            && (*cached_band, *cached_rate, *max) == (band, rate, max_hz)
+        {
+            return Some(response.clone());
+        }
+        let (low, high) = band.cutoffs_hz();
+        let log_span = (max_hz / MIN_PLOT_HZ).ln();
+        let position = |hz: f64| ((hz as f32 / MIN_PLOT_HZ).ln() / log_span).clamp(0.0, 1.0);
+        let gain = band.response_db(rate);
+        let curve_db = (0..=192)
+            .map(|i| {
+                let x = i as f32 / 192.0;
+                let hz = (MIN_PLOT_HZ * (x * log_span).exp()).min(max_hz);
+                [x, gain(f64::from(hz))]
+            })
+            .collect();
+        let response = SpectrumPlotResponse {
+            passband: [low.map_or(0.0, position), high.map_or(1.0, position)],
+            curve_db,
+        };
+        *cache = Some((band, rate, max_hz, response.clone()));
+        Some(response)
+    }
+
+    pub(super) fn project_spectrum_config(
+        &mut self,
+        legend: Vec<SpectrumPlotLegendItem>,
+    ) -> SpectrumPlotConfig {
         let sample_rate = self
             .state
             .as_ref()
@@ -660,6 +695,7 @@ impl EditorView {
                 self.device_panel.project_spectrum.options.peak_mode,
                 PeakMode::Hold | PeakMode::Decay
             ),
+            response: self.listening_response(max_hz),
             crosshair: None,
             badge: if self.device_panel.project_spectrum.options.frozen {
                 Some(SharedString::from("frozen"))

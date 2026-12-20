@@ -19,9 +19,9 @@ use hex_audio::spectrum_worker::{MAIN_WAVEFORM_COLUMNS, MainInsight, PublishedPr
 use hex_widgets::{
     ControlStyle, MeterColors, MultibandWaveformData, MultibandWaveformPalette,
     MultibandWaveformSample, SpectrumPlotConfig, SpectrumPlotCrosshair, SpectrumPlotLayer,
-    SpectrumPlotLayers, SpectrumPlotLegendItem, SplitterEvent, SplitterGesture, SplitterInput,
-    StereoMeterData, format_hz_and_note, layered_spectrum_plot, layered_spectrum_plot_with_config,
-    multiband_waveform, spectrum_plot_bounds, stereo_meter,
+    SpectrumPlotLayers, SpectrumPlotLegendItem, SpectrumPlotResponse, SplitterEvent,
+    SplitterGesture, SplitterInput, StereoMeterData, format_hz_and_note,
+    layered_spectrum_plot_with_config, multiband_waveform, spectrum_plot_bounds, stereo_meter,
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
@@ -71,6 +71,7 @@ pub(super) struct ProjectSpectrumState {
     awaiting_selection: bool,
     output_identity: Option<u64>,
     plot_cache: Option<PlotCache>,
+    response_cache: Option<(MonitorBand, u32, f32, SpectrumPlotResponse)>,
     insight_cache: Option<InsightCache>,
     options: DisplayOptions,
     max_peak_dbfs: Option<[f32; SPECTRUM_BANDS]>,
@@ -130,6 +131,7 @@ impl Default for ProjectSpectrumState {
             awaiting_selection: false,
             output_identity: None,
             plot_cache: None,
+            response_cache: None,
             insight_cache: None,
             options: DisplayOptions::default(),
             max_peak_dbfs: None,

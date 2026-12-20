@@ -5,7 +5,7 @@ use super::*;
 struct CrosshairLabelCache {
     primary_key: Option<(u32, u32, u32)>,
     primary_label: SharedString,
-    secondary_key: Option<(Option<i32>, Option<i32>, i32)>,
+    secondary_key: Option<[Option<i32>; 4]>,
     secondary_label: SharedString,
 }
 
@@ -120,11 +120,13 @@ impl ProjectSpectrumCanvas {
             (None, Some(py)) => (None, Some(min_db + py * span_db)),
             (None, None) => (None, None),
         };
-        let secondary_key = (
-            live_db.map(quantize_db_tenths),
-            pk_db.map(quantize_db_tenths),
-            quantize_db_tenths(cursor_db),
-        );
+        let cut_db = self
+            .config
+            .response
+            .as_ref()
+            .map(|response| sample_normalized_curve(&response.curve_db, norm_x));
+        let secondary_key =
+            [live_db, pk_db, Some(cursor_db), cut_db].map(|db| db.map(quantize_db_tenths));
         let secondary_label: Option<SharedString> = {
             let mut cache = self.crosshair_cache.borrow_mut();
             if cache.secondary_key == Some(secondary_key) {
@@ -137,6 +139,12 @@ impl ProjectSpectrumCanvas {
                     (Some(live_db), None) => format!("{live_db:.1} db").into(),
                     (None, Some(pk_db)) => format!("{cursor_db:.1} db · pk {pk_db:.1} db").into(),
                     (None, None) => format!("{cursor_db:.1} db").into(),
+                };
+                let formatted = if let Some(cut) = cut_db {
+                    let cut = if cut > -0.05 { 0.0 } else { cut };
+                    format!("{formatted} · filter {cut:.1} db").into()
+                } else {
+                    formatted
                 };
                 cache.secondary_key = Some(secondary_key);
                 cache.secondary_label = formatted.clone();
@@ -562,7 +570,21 @@ impl ProjectSpectrumControlsCanvas {
             .text_color(rgb(style.muted))
             .text_size(px(8.5))
             .whitespace_nowrap()
-            .child(theme::text("listen"))
+            .child(if active == MonitorBand::Full {
+                div().child(theme::text("listen"))
+            } else {
+                let (low, high) = active.cutoffs_hz();
+                let range = match (low, high) {
+                    (Some(lo), Some(hi)) => format!("{lo}–{hi} hz"),
+                    (Some(lo), None) => format!(">{lo} hz"),
+                    (None, Some(hi)) => format!("<{hi} hz"),
+                    _ => String::new(),
+                };
+                div()
+                    .debug_selector(|| "project-spectrum-listening-range".into())
+                    .text_color(rgb(style.accent))
+                    .child(theme::text(range))
+            })
             .children(buttons.into_iter().map(|(band, id, label, tooltip)| {
                 Self::pill_button(
                     id,

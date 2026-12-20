@@ -298,7 +298,11 @@ impl EditorView {
                 }
                 let (layers, _) = self
                     .project_spectrum_layers_and_legend(std::time::Instant::now(), active_theme);
-                let plot = layered_spectrum_plot(layers, style);
+                let mut config = self.project_spectrum_config(Vec::new());
+                config.show_axes = false;
+                config.badge = None;
+                config.peak_ribbon = false;
+                let plot = layered_spectrum_plot_with_config(layers, config, style);
                 header = header.child(
                     div().flex_1().min_w_0().h(px(18.0)).child(
                         plot.id("project-spectrum-plot")

@@ -172,6 +172,13 @@ fn spectrum_listening_filters_both_sources_and_preserves_analysis() {
     callback.begin_block(false);
     callback.render_and_mix(&mut output, &mut scratch);
     assert!(peak(&output, 0) > 0.9 && peak(&output, 1) < 0.01);
+    let response = MonitorBand::Low.response_db(rate);
+    // Compare settled sine amplitude with the display transfer function.
+    assert!((response(120.0) - 20.0 * peak(&output, 0).log10()).abs() < 0.01);
+    assert!((response(250.0) + 3.01).abs() < 0.02);
+    assert!(response(8000.0) < -90.0);
+    assert_eq!(MonitorBand::Full.response_db(rate)(120.0), 0.0);
+    assert!(MonitorBand::High.response_db(8000)(3500.0) < -100.0);
     let reference: Vec<Frame> = tones.iter().map(|f| [f[1], f[0]]).collect();
     control
         .load(Arc::new(Audio::new(rate, reference.clone()).unwrap()))

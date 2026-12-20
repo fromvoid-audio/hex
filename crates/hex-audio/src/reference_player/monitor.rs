@@ -25,15 +25,34 @@ impl MonitorBand {
         Self::High,
     ];
 
-    fn sections(self, rate: f64) -> Sections {
-        let (low, high) = match self {
+    /// Nominal high-pass and low-pass cutoffs in Hz, open at either end.
+    pub fn cutoffs_hz(self) -> (Option<f64>, Option<f64>) {
+        match self {
             Self::Full => (None, None),
             Self::Sub => (None, Some(60.0)),
             Self::Low => (Some(60.0), Some(250.0)),
             Self::Mid => (Some(250.0), Some(2000.0)),
             Self::Presence => (Some(2000.0), Some(6000.0)),
             Self::High => (Some(6000.0), None),
-        };
+        }
+    }
+
+    /// Control-side steady-state gain for the listening overlay. Reuse the
+    /// monitor's actual coefficients, including the low-rate Nyquist rules.
+    pub fn response_db(self, rate: u32) -> impl Fn(f64) -> f32 {
+        let rate = f64::from(rate);
+        let sections = self.sections(rate);
+        move |hz| {
+            let gain = sections
+                .iter()
+                .map(|section| section.magnitude_at_hz(hz, rate).unwrap_or(0.0))
+                .product::<f64>();
+            (20.0 * gain.clamp(1e-8, 1.0).log10()) as f32
+        }
+    }
+
+    fn sections(self, rate: f64) -> Sections {
+        let (low, high) = self.cutoffs_hz();
         let mut sections = [BiquadCoefficients::IDENTITY; 4];
         // Fourth-order Butterworth at each edge. At low device rates an upper
         // edge beyond Nyquist is redundant, a lower edge there has no passband.

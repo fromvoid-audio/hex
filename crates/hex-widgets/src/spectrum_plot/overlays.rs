@@ -60,6 +60,77 @@ thread_local! {
         RefCell::new(ChipLabelCache::new(MAX_CROSSHAIR_LABEL_CACHE_ENTRIES));
 }
 
+/// Shade rejected frequencies after the traces but below the readout. The
+/// curve shares the grid's dB spacing, with unity at the zero line.
+pub(super) fn paint_response(
+    plot: Bounds<Pixels>,
+    response: &super::SpectrumPlotResponse,
+    config: &SpectrumPlotConfig,
+    style: ControlStyle,
+    window: &mut Window,
+) {
+    let [low, high] = response.passband;
+    let span = config.max_dbfs - config.min_dbfs;
+    if !(0.0..=1.0).contains(&low)
+        || !(low..=1.0).contains(&high)
+        || !span.is_finite()
+        || span <= 0.0
+    {
+        return;
+    }
+    let x = |fraction: f32| plot.left() + plot.size.width * fraction;
+    let accent = Hsla::from(rgb(style.accent));
+    let shade = Hsla::from(rgb(0x000000)).opacity(0.52);
+    window.with_content_mask(Some(ContentMask { bounds: plot }), |window| {
+        for (start, end, color) in [
+            (0.0, low, shade),
+            (low, high, accent.opacity(0.075)),
+            (high, 1.0, shade),
+        ] {
+            if end > start {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(x(start), plot.top()),
+                        size(x(end) - x(start), plot.size.height),
+                    ),
+                    color,
+                ));
+            }
+        }
+        for edge in [low, high] {
+            if edge > 0.0 && edge < 1.0 {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(x(edge) - px(0.5), plot.top()),
+                        size(px(1.0), plot.size.height),
+                    ),
+                    accent.opacity(0.56),
+                ));
+            }
+        }
+        let mut path = gpui::PathBuilder::stroke(px(1.6));
+        for (index, &[position, db]) in response.curve_db.iter().take(super::MAX_POINTS).enumerate()
+        {
+            if !position.is_finite() || !db.is_finite() {
+                return;
+            }
+            let offset = ((config.max_dbfs - db) / span).clamp(-1.0, 2.0);
+            let p = point(
+                x(position.clamp(0.0, 1.0)),
+                plot.top() + px(1.0) + (plot.size.height - px(2.0)).max(px(0.0)) * offset,
+            );
+            if index == 0 {
+                path.move_to(p);
+            } else {
+                path.line_to(p);
+            }
+        }
+        if let Ok(path) = path.build() {
+            window.paint_path(path, accent);
+        }
+    });
+}
+
 pub(super) fn paint_overlays(
     bounds: Bounds<Pixels>,
     plot: Bounds<Pixels>,

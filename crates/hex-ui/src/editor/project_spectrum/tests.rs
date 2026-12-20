@@ -1233,6 +1233,60 @@ fn spectrum_listening_controls_toggle_without_freezing_and_reset_on_close(cx: &m
         let pos = visual.debug_bounds(selector).expect(selector).center();
         visual.simulate_click(pos, Modifiers::default());
         visual.run_until_parked();
+        assert_eq!(
+            visual
+                .debug_bounds("project-spectrum-listening-range")
+                .is_some(),
+            expected != MonitorBand::Full,
+            "{selector} must visibly identify the active frequency range"
+        );
+        if expected == MonitorBand::Mid {
+            let freeze = visual
+                .debug_bounds("project-spectrum-freeze")
+                .unwrap()
+                .center();
+            visual.simulate_click(freeze, Modifiers::default());
+            visual.run_until_parked();
+            fixture.editor.update(&mut visual, |view, _| {
+                let config = view.project_spectrum_config(Vec::new());
+                assert_eq!(config.badge, Some(SharedString::from("frozen")));
+                let response = config.response.unwrap();
+                let hz = |x: f32| config.min_hz * (config.max_hz / config.min_hz).powf(x);
+                let [low, high] = response.passband.map(hz);
+                assert!((low - 250.0).abs() < 0.1 && (high - 2000.0).abs() < 0.1);
+                for edge in response.passband {
+                    assert!(
+                        (sample_normalized_curve(&response.curve_db, edge) + 3.01).abs() < 0.05
+                    );
+                }
+            });
+            visual.simulate_click(freeze, Modifiers::default());
+            visual.run_until_parked();
+        }
+        if selector != "project-spectrum-toggle" {
+            let plot = visual.debug_bounds("project-spectrum-plot").unwrap();
+            visual.simulate_mouse_move(
+                point(plot.left() + px(25.0), plot.bottom() - px(26.0)),
+                None,
+                Modifiers::default(),
+            );
+            visual.run_until_parked();
+            fixture.editor.read_with(&visual, |view, cx| {
+                let canvas = view
+                    .device_panel
+                    .project_spectrum
+                    .canvas
+                    .as_ref()
+                    .unwrap()
+                    .read(cx);
+                let label = canvas.build_crosshair().unwrap().secondary_label.unwrap();
+                assert_eq!(
+                    label.contains("filter"),
+                    expected != MonitorBand::Full,
+                    "{selector}: {label}"
+                );
+            });
+        }
         fixture.editor.read_with(&visual, |view, _| {
             assert_eq!(
                 view.audio

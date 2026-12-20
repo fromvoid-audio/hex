@@ -111,12 +111,21 @@ pub struct SpectrumPlotConfig {
     pub show_axes: bool,
     /// Paint a translucent Prism-style ribbon between the primary peak and live curves.
     pub peak_ribbon: bool,
+    /// Optional listening response, independent of the measured signal.
+    pub response: Option<SpectrumPlotResponse>,
     /// Optional interactive crosshair and floating frequency/note/dB readout.
     pub crosshair: Option<SpectrumPlotCrosshair>,
     /// Optional subtle status pill in the upper-left (e.g. `frozen`).
     pub badge: Option<SharedString>,
     /// Optional compact colored layer legend chips in the upper-left.
     pub legend: Vec<SpectrumPlotLegendItem>,
+}
+
+/// A control-side filter curve in normalized log-frequency x and relative dB.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpectrumPlotResponse {
+    pub passband: [f32; 2],
+    pub curve_db: Arc<[[f32; 2]]>,
 }
 
 impl Default for SpectrumPlotConfig {
@@ -128,6 +137,7 @@ impl Default for SpectrumPlotConfig {
             max_dbfs: 0.0,
             show_axes: false,
             peak_ribbon: false,
+            response: None,
             crosshair: None,
             badge: None,
             legend: Vec::new(),
@@ -246,6 +256,9 @@ pub fn layered_spectrum_plot_with_config(
                             layers.iter().map(|layer| layer.trace.as_deref()),
                             window,
                         );
+                    }
+                    if let Some(response) = &config.response {
+                        overlays::paint_response(plot, response, &config, style, window);
                     }
                     // 6. Optional frozen badge, layer legend, crosshair & readout pill.
                     overlays::paint_overlays(bounds, plot, &config, style, window, cx);
