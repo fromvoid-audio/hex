@@ -1295,13 +1295,69 @@ fn spectrum_listening_controls_toggle_without_freezing_and_reset_on_close(cx: &m
                     .control
                     .reference_snapshot()
                     .unwrap()
-                    .monitor_band,
+                    .monitor
+                    .band(),
                 expected,
                 "{selector}"
             );
             assert!(!view.device_panel.project_spectrum.options.frozen);
         });
     }
+    drop(visual);
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn spectrum_listening_edges_drag_and_reset_before_bypass(cx: &mut TestAppContext) {
+    let fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.simulate_resize(size(px(1280.0), px(800.0)));
+    visual.run_until_parked();
+    let low = visual
+        .debug_bounds("project-spectrum-listen-low")
+        .unwrap()
+        .center();
+    visual.simulate_click(low, Modifiers::default());
+    visual.run_until_parked();
+    let plot = spectrum_plot_bounds(visual.debug_bounds("project-spectrum-plot").unwrap(), true);
+    let at = |hz: f32| {
+        point(
+            plot.left() + plot.size.width * ((hz / 20.0).log10() / 3.0),
+            plot.center().y,
+        )
+    };
+    for (from, to) in [(250., 900.), (60., 150.)] {
+        visual.simulate_mouse_down(at(from), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(at(to), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(at(to), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    }
+    for (expected, modified) in [([150., 900.], true), ([60., 250.], false)] {
+        fixture.editor.update(&mut visual, |view, _| {
+            let config = view.project_spectrum_config(Vec::new());
+            assert_eq!(view.spectrum_monitor_band().unwrap().modified(), modified);
+            let actual = config
+                .response
+                .unwrap()
+                .passband
+                .map(|x| 20.0 * 1000_f32.powf(x));
+            for (hz, target) in actual.into_iter().zip(expected) {
+                assert!((hz - target).abs() < 1.0, "expected {target} hz, got {hz}");
+            }
+            assert_ne!(config.badge, Some(SharedString::from("frozen")));
+        });
+        let button = visual
+            .debug_bounds("project-spectrum-listen-low")
+            .unwrap()
+            .center();
+        visual.simulate_click(button, Modifiers::default());
+        visual.run_until_parked();
+    }
+    assert!(
+        visual
+            .debug_bounds("project-spectrum-listening-range")
+            .is_none()
+    );
     drop(visual);
     fixture.finish(cx);
 }

@@ -179,6 +179,22 @@ fn spectrum_listening_filters_both_sources_and_preserves_analysis() {
     assert!(response(8000.0) < -90.0);
     assert_eq!(MonitorBand::Full.response_db(rate)(120.0), 0.0);
     assert!(MonitorBand::High.response_db(8000)(3500.0) < -100.0);
+    let custom = MonitorSelection::new(MonitorBand::Low, Some(3500), Some(15000)).unwrap();
+    control.set_monitor_selection(custom).unwrap();
+    assert_eq!(control.snapshot().monitor, custom);
+    output.copy_from_slice(&tones);
+    callback.render_and_mix(&mut output, &mut scratch);
+    // Six samples per cycle can miss the 8 kHz peak. Compare energy over whole cycles.
+    let energy = |frames: &[Frame]| {
+        frames[2400..]
+            .iter()
+            .map(|frame| frame[1].powi(2))
+            .sum::<f32>()
+    };
+    let gain_db = 10.0 * (energy(&output) / energy(&tones)).log10();
+    assert!(peak(&output, 0) < 0.01 && gain_db > -0.1);
+    assert!((custom.response_db(rate)(8000.0) - gain_db).abs() < 0.01);
+    control.set_monitor_band(MonitorBand::Low).unwrap();
     let reference: Vec<Frame> = tones.iter().map(|f| [f[1], f[0]]).collect();
     control
         .load(Arc::new(Audio::new(rate, reference.clone()).unwrap()))
@@ -196,6 +212,20 @@ fn spectrum_listening_filters_both_sources_and_preserves_analysis() {
     callback.begin_block(false);
     callback.render_and_mix(&mut output, &mut scratch);
     assert_eq!(output[2400..], tones[2400..]);
+}
+
+#[test]
+fn listening_edges_preserve_preset_identity_and_reject_invalid_ranges() {
+    for band in [MonitorBand::Sub, MonitorBand::High] {
+        let custom = MonitorSelection::new(band, Some(40), Some(9000)).unwrap();
+        assert!(custom.modified());
+        assert_eq!(custom.band(), band);
+        let (low, high) = MonitorSelection::from(band).cutoffs_hz();
+        assert!(!MonitorSelection::new(band, low, high).unwrap().modified());
+    }
+    for (low, high) in [(19, 60), (200, 200), (901, 900), (500, 20_001)] {
+        assert!(MonitorSelection::new(MonitorBand::Low, Some(low), Some(high)).is_err());
+    }
 }
 
 #[test]
@@ -224,7 +254,7 @@ fn spectrum_listening_bands_follow_device_rate_and_switch_smoothly() {
             assert!(tail.iter().all(|f| f[1].abs() < 0.02), "{rate} {band:?}");
         }
         callback.invalidate_on_fault();
-        assert_eq!(control.snapshot().monitor_band, MonitorBand::Full);
+        assert_eq!(control.snapshot().monitor.band(), MonitorBand::Full);
         let mut frame = [[0.5; 2]];
         control.set_monitor_band(MonitorBand::High).unwrap();
         callback.render_and_mix(&mut frame, &mut [[0.0; 2]]);
@@ -245,6 +275,11 @@ fn spectrum_listening_switches_without_callback_allocation_or_release() {
         MonitorBand::Full,
     ] {
         control.set_monitor_band(band).unwrap();
+        if band == MonitorBand::Low {
+            control
+                .set_monitor_selection(MonitorSelection::new(band, Some(90), Some(700)).unwrap())
+                .unwrap();
+        }
         let usage = allocation_counter::measure(|| {
             callback.render_and_mix(&mut frames, &mut scratch);
         });

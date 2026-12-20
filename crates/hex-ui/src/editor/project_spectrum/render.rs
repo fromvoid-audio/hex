@@ -302,7 +302,13 @@ impl EditorView {
                 config.show_axes = false;
                 config.badge = None;
                 config.peak_ribbon = false;
-                let plot = layered_spectrum_plot_with_config(layers, config, style);
+                let plot = super::canvas::interactive_plot(
+                    layers,
+                    config,
+                    style,
+                    editor.clone(),
+                    self.device_panel.project_spectrum.compact_drag.clone(),
+                );
                 header = header.child(
                     div().flex_1().min_w_0().h(px(18.0)).child(
                         plot.id("project-spectrum-plot")

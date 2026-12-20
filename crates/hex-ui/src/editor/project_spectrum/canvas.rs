@@ -26,6 +26,7 @@ pub(in crate::editor) struct ProjectSpectrumCanvas {
     style: ControlStyle,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     hover_pos: Option<Point<Pixels>>,
+    edge_drag: EdgeDrag,
     crosshair_cache: std::cell::RefCell<CrosshairLabelCache>,
 }
 
@@ -42,6 +43,7 @@ impl ProjectSpectrumCanvas {
             style,
             bounds: Rc::new(Cell::new(None)),
             hover_pos: None,
+            edge_drag: Default::default(),
             crosshair_cache: std::cell::RefCell::new(CrosshairLabelCache::default()),
         }
     }
@@ -165,12 +167,149 @@ impl ProjectSpectrumCanvas {
     }
 }
 
+/// Keep the grabbed edge through repaints and pointer excursions outside the plot.
+#[derive(Clone, Default)]
+pub(super) struct EdgeDrag(Rc<Cell<Option<Edge>>>);
+
+#[derive(Clone, Copy)]
+enum Edge {
+    Lower,
+    Upper,
+}
+
+impl Edge {
+    fn moved(self, current: MonitorSelection, hz: u16, max: u16) -> Option<MonitorSelection> {
+        let (mut low, mut high) = current.cutoffs_hz();
+        let min = MIN_PLOT_HZ as u16;
+        match self {
+            Self::Lower => {
+                let value = hz.min(high.unwrap_or(max).min(max).saturating_sub(1));
+                low = (value > min).then_some(value);
+            }
+            Self::Upper => {
+                let value = hz.max(low.unwrap_or(min) + 1);
+                high = (value < max).then_some(value);
+            }
+        }
+        MonitorSelection::new(current.band(), low, high).ok()
+    }
+}
+
+pub(super) fn interactive_plot(
+    layers: SpectrumPlotLayers,
+    config: SpectrumPlotConfig,
+    style: ControlStyle,
+    editor: WeakEntity<EditorView>,
+    drag: EdgeDrag,
+) -> gpui::Div {
+    let axes = config.show_axes;
+    let max = config.max_hz;
+    let edges = config.response.as_ref().map(|response| response.passband);
+    let plot = layered_spectrum_plot_with_config(layers, config, style);
+    let Some(edges) = edges else {
+        drag.0.set(None);
+        return plot;
+    };
+    plot.child(
+        canvas(
+            move |bounds, window, _| {
+                let plot = spectrum_plot_bounds(bounds, axes);
+                let [left, right] = edges.map(|x| plot.left() + plot.size.width * x);
+                let middle = (left + right) * 0.5;
+                // Split overlapping hit areas so either edge of a narrow range stays reachable.
+                let mut handle = |start, end| {
+                    window.insert_hitbox(
+                        Bounds::new(
+                            gpui::point(start, plot.top()),
+                            gpui::size(end - start, plot.size.height),
+                        ),
+                        gpui::HitboxBehavior::Normal,
+                    )
+                };
+                (
+                    plot,
+                    handle(left - px(6.), (left + px(6.)).min(middle)),
+                    handle((right - px(6.)).max(middle), right + px(6.)),
+                )
+            },
+            move |_, (plot, left, right), window, _| {
+                if plot.size.width <= px(0.) {
+                    return;
+                }
+                for hit in [&left, &right] {
+                    window.set_cursor_style(CursorStyle::ResizeLeftRight, hit);
+                }
+                let start = drag.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase.capture() && event.button == MouseButton::Left {
+                        start.0.set(None);
+                    }
+                    if phase.bubble()
+                        && event.button == MouseButton::Left
+                        && (left.is_hovered(window) || right.is_hovered(window))
+                    {
+                        start.0.set(Some(if left.is_hovered(window) {
+                            Edge::Lower
+                        } else {
+                            Edge::Upper
+                        }));
+                        cx.stop_propagation();
+                    }
+                });
+                let finish = drag.clone();
+                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, _| {
+                    if phase.capture() && event.button == MouseButton::Left {
+                        finish.0.set(None);
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if !phase.capture() {
+                        return;
+                    }
+                    let Some(edge) = drag.0.get() else {
+                        return;
+                    };
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        drag.0.set(None);
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let x = (f32::from(event.position.x - plot.left())
+                        / f32::from(plot.size.width))
+                    .clamp(0., 1.);
+                    let hz = (MIN_PLOT_HZ * (max / MIN_PLOT_HZ).powf(x)).round() as u16;
+                    let _ = editor.update(cx, |view, cx| {
+                        let Some(current) = view.spectrum_monitor_band() else {
+                            return;
+                        };
+                        if let Some(next) = edge.moved(current, hz, max as u16)
+                            && current != next
+                            && let Some(audio) = &view.audio
+                            && audio.control.set_monitor_selection(next).is_ok()
+                        {
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .inset_0(),
+    )
+}
+
 impl Render for ProjectSpectrumCanvas {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut config = self.config.clone();
         config.crosshair = self.build_crosshair();
         let bounds_cell = Rc::clone(&self.bounds);
-        let plot = layered_spectrum_plot_with_config(self.layers.clone(), config, self.style);
+        let plot = interactive_plot(
+            self.layers.clone(),
+            config,
+            self.style,
+            self.editor.clone(),
+            self.edge_drag.clone(),
+        );
         let editor_click = self.editor.clone();
         let editor_right = self.editor.clone();
         let editor_wheel = self.editor.clone();
@@ -471,7 +610,7 @@ pub(in crate::editor) struct ProjectSpectrumControlsCanvas {
     expanded: bool,
     show_analyzer_pills: bool,
     options: DisplayOptions,
-    monitor_band: Option<MonitorBand>,
+    monitor_band: Option<MonitorSelection>,
     monitor_reference: Option<bool>,
     style: ControlStyle,
 }
@@ -494,7 +633,7 @@ impl ProjectSpectrumControlsCanvas {
         expanded: bool,
         show_analyzer_pills: bool,
         options: DisplayOptions,
-        monitor_band: Option<MonitorBand>,
+        monitor_band: Option<MonitorSelection>,
         monitor_reference: Option<bool>,
         style: ControlStyle,
     ) -> bool {
@@ -518,7 +657,7 @@ impl ProjectSpectrumControlsCanvas {
 
     pub(super) fn listening_controls(
         editor: WeakEntity<EditorView>,
-        active: MonitorBand,
+        active: MonitorSelection,
         style: ControlStyle,
     ) -> gpui::Div {
         let buttons = [
@@ -570,7 +709,7 @@ impl ProjectSpectrumControlsCanvas {
             .text_color(rgb(style.muted))
             .text_size(px(8.5))
             .whitespace_nowrap()
-            .child(if active == MonitorBand::Full {
+            .child(if active.band() == MonitorBand::Full {
                 div().child(theme::text("listen"))
             } else {
                 let (low, high) = active.cutoffs_hz();
@@ -578,7 +717,7 @@ impl ProjectSpectrumControlsCanvas {
                     (Some(lo), Some(hi)) => format!("{lo}–{hi} hz"),
                     (Some(lo), None) => format!(">{lo} hz"),
                     (None, Some(hi)) => format!("<{hi} hz"),
-                    _ => String::new(),
+                    _ => "full range".to_string(),
                 };
                 div()
                     .debug_selector(|| "project-spectrum-listening-range".into())
@@ -586,11 +725,27 @@ impl ProjectSpectrumControlsCanvas {
                     .child(theme::text(range))
             })
             .children(buttons.into_iter().map(|(band, id, label, tooltip)| {
+                let modified = active.band() == band && active.modified();
+                let mut style = style;
+                if modified {
+                    // Keep the edited preset distinct even with a warm theme accent.
+                    let amber = 0xffb65c;
+                    style.accent = if theme::contrast_ratio(style.accent, amber) > 1.4 {
+                        amber
+                    } else {
+                        0x9567df
+                    };
+                    style.accent_text = theme::readable_text(style.accent, style.accent_text);
+                }
                 Self::pill_button(
                     id,
                     label,
-                    tooltip,
-                    active == band,
+                    if modified {
+                        "restore preset cutoffs"
+                    } else {
+                        tooltip
+                    },
+                    active.band() == band,
                     style,
                     editor.clone(),
                     move |view, cx| view.toggle_spectrum_band(band, cx),

@@ -11,7 +11,7 @@ use gpui::{
     MouseMoveEvent, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent, SharedString, WeakEntity,
     Window, canvas, div, prelude::*, px, rgb,
 };
-use hex_audio::reference_player::MonitorBand;
+use hex_audio::reference_player::{MonitorBand, MonitorSelection};
 use hex_audio::spectrum::{
     FLOOR_DBFS, SPECTRUM_BANDS, SpectrumFrame, SpectrumSettings, band_center_hz,
 };
@@ -71,7 +71,8 @@ pub(super) struct ProjectSpectrumState {
     awaiting_selection: bool,
     output_identity: Option<u64>,
     plot_cache: Option<PlotCache>,
-    response_cache: Option<(MonitorBand, u32, f32, SpectrumPlotResponse)>,
+    compact_drag: canvas::EdgeDrag,
+    response_cache: Option<(MonitorSelection, u32, f32, SpectrumPlotResponse)>,
     insight_cache: Option<InsightCache>,
     options: DisplayOptions,
     max_peak_dbfs: Option<[f32; SPECTRUM_BANDS]>,
@@ -131,6 +132,7 @@ impl Default for ProjectSpectrumState {
             awaiting_selection: false,
             output_identity: None,
             plot_cache: None,
+            compact_drag: Default::default(),
             response_cache: None,
             insight_cache: None,
             options: DisplayOptions::default(),

@@ -94,9 +94,7 @@ impl Callback {
             .store(epoch.saturating_add(1), SeqCst);
         self.shared.playing.store(false, SeqCst);
         self.shared.monitor_reference.store(false, SeqCst);
-        self.shared
-            .monitor_band
-            .store(super::MonitorBand::Full as u32, SeqCst);
+        self.shared.monitor.reset();
         self.monitor.reset();
         self.shared.generation.store(0, SeqCst);
     }
@@ -255,7 +253,7 @@ impl Callback {
 
         // Filter only the listening bus. Reference analysis reads the unfiltered scratch.
         self.monitor
-            .process(&mut output[..count], self.shared.monitor_band());
+            .process(&mut output[..count], &self.shared.monitor);
         produced_active
     }
 

@@ -2,18 +2,18 @@
 use super::*;
 
 impl EditorView {
-    pub(super) fn spectrum_monitor_band(&self) -> Option<MonitorBand> {
+    pub(super) fn spectrum_monitor_band(&self) -> Option<MonitorSelection> {
         self.audio
             .as_ref()?
             .control
             .reference_snapshot()
             .filter(|s| s.available)
-            .map(|s| s.monitor_band)
+            .map(|s| s.monitor)
     }
 
     pub(super) fn toggle_spectrum_band(&self, band: MonitorBand, cx: &mut Context<Self>) {
         if let Some(audio) = &self.audio {
-            let target = if self.spectrum_monitor_band() == Some(band) {
+            let target = if self.spectrum_monitor_band() == Some(band.into()) {
                 MonitorBand::Full
             } else {
                 band
@@ -137,7 +137,7 @@ impl EditorView {
             && audio
                 .control
                 .reference_snapshot()
-                .is_some_and(|s| s.monitor_band != MonitorBand::Full)
+                .is_some_and(|s| s.monitor.band() != MonitorBand::Full)
         {
             let _ = audio.control.set_monitor_band(MonitorBand::Full);
         }
@@ -640,9 +640,13 @@ impl EditorView {
 
     fn listening_response(&mut self, max_hz: f32) -> Option<SpectrumPlotResponse> {
         let snapshot = self.audio.as_ref()?.control.reference_snapshot()?;
-        let band = snapshot.monitor_band;
+        let band = snapshot.monitor;
         let rate = snapshot.sample_rate;
-        if !snapshot.available || band == MonitorBand::Full || rate == 0 || max_hz <= MIN_PLOT_HZ {
+        if !snapshot.available
+            || band.band() == MonitorBand::Full
+            || rate == 0
+            || max_hz <= MIN_PLOT_HZ
+        {
             return None;
         }
         let cache = &mut self.device_panel.project_spectrum.response_cache;
@@ -653,7 +657,7 @@ impl EditorView {
         }
         let (low, high) = band.cutoffs_hz();
         let log_span = (max_hz / MIN_PLOT_HZ).ln();
-        let position = |hz: f64| ((hz as f32 / MIN_PLOT_HZ).ln() / log_span).clamp(0.0, 1.0);
+        let position = |hz: u16| ((hz as f32 / MIN_PLOT_HZ).ln() / log_span).clamp(0.0, 1.0);
         let gain = band.response_db(rate);
         let curve_db = (0..=192)
             .map(|i| {
