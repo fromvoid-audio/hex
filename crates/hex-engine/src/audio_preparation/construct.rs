@@ -495,6 +495,7 @@ impl AudioPreparationCustody {
                     },
                     reserve_fade: transformed && !clip.retained_fade().is_neutral(),
                     reserved_phase: shared_loop.and_then(|plan| plan.reserved_phase),
+                    frame_view: clip.audio_edit().and_then(crate::clip::FrameView::new),
                     musical_repeat: shared_loop.and_then(|plan| plan.musical_repeat),
                     owner: None,
                     prepared_origin: None,

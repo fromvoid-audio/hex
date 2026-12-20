@@ -668,12 +668,36 @@ impl AudioClipEdit {
             && domain.fade.is_neutral()
     }
 
+    /// A long frame placement that can read the original media directly.
+    /// No processing, independent period, or root envelope may be bypassed.
+    pub fn is_long_direct_frame_view(&self) -> bool {
+        let domain = &self.domain;
+        matches!(domain.clock, AudioDomainClock::Frames(n)
+            if n > MAX_AUDIO_DOMAIN_FRAMES && n <= MAX_SPARSE_AUDIO_TIMELINE_FRAMES && n <= domain.source_length)
+            && matches!(self.timing, AudioClipTiming::Frames)
+            && self
+                .placement
+                .is_some_and(|p| matches!(p.mode, AudioViewMode::Once | AudioViewMode::Repeat))
+            && self.repeat_period.is_none()
+            && self.processing_projection.is_none()
+            && self.content_view.is_none()
+            && !domain.looping
+            && domain.source_phase == 0
+            && !domain.warp_enabled
+            && domain.pitch_cents == 0
+            && domain.source_gain.is_empty()
+            && domain.events.is_none()
+            && domain.musical_event_source.is_none()
+            && (domain.fade.is_neutral() || domain.fade_clock == AudioClipFadeClock::Outer)
+    }
+
     pub(crate) fn accepts_projected_extent(&self, length: u64, clip: &Clip) -> bool {
         if length <= MAX_AUDIO_DOMAIN_FRAMES {
             return true;
         }
         length <= MAX_SPARSE_AUDIO_TIMELINE_FRAMES
-            && (self.is_plain_reversed_capture(clip)
+            && (self.is_long_direct_frame_view()
+                || self.is_plain_reversed_capture(clip)
                 || (self.domain.fade_clock == AudioClipFadeClock::Outer
                     && self.plain_reversed_source(clip).is_some())
                 || self.is_plain_pitch_source(clip)

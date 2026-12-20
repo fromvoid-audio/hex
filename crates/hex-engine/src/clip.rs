@@ -48,7 +48,7 @@ pub struct Clip {
 }
 
 mod views;
-pub(crate) use views::MusicalRepeat;
+pub(crate) use views::{FrameView, MusicalRepeat};
 pub use views::{PreparedAudioClipView, PreparedAudioPeak, PreparedAudioRepeat};
 
 /// Control-owned uncommon playback state; neutral clips keep their compact stride.
@@ -60,7 +60,23 @@ pub(crate) struct ClipMetadata {
     pub(crate) fade: Option<hex_project::ClipFade>,
     pub(crate) streamed: Option<Arc<StreamedSourceMetadata>>,
     pub(crate) sparse: Option<Arc<SparseFrameMap>>,
+    pub(crate) frame_view: Option<FrameView>,
     pub(crate) musical_repeat: Option<MusicalRepeat>,
+}
+
+impl Default for ClipMetadata {
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            source_phase: 0,
+            reversed: false,
+            fade: None,
+            streamed: None,
+            sparse: None,
+            frame_view: None,
+            musical_repeat: None,
+        }
+    }
 }
 
 impl ClipMetadata {
@@ -70,6 +86,7 @@ impl ClipMetadata {
             && self.fade.is_none()
             && self.streamed.is_none()
             && self.sparse.is_none()
+            && self.frame_view.is_none()
             && self.musical_repeat.is_none()
             && self.gain == 1.0
     }
@@ -148,13 +165,8 @@ impl Clip {
             None
         } else {
             Some(Box::new(ClipMetadata {
-                gain: 1.0,
-                source_phase: 0,
-                reversed: false,
                 fade: Some(fade),
-                streamed: None,
-                sparse: None,
-                musical_repeat: None,
+                ..Default::default()
             }))
         };
         Ok(Self {
@@ -182,13 +194,8 @@ impl Clip {
             }
         } else if phase != 0 {
             self.metadata = Some(Box::new(ClipMetadata {
-                gain: 1.0,
                 source_phase: phase,
-                reversed: false,
-                fade: None,
-                streamed: None,
-                sparse: None,
-                musical_repeat: None,
+                ..Default::default()
             }));
         }
         Ok(self)
@@ -209,13 +216,8 @@ impl Clip {
             metadata.musical_repeat = Some(repeat);
         } else {
             self.metadata = Some(Box::new(ClipMetadata {
-                gain: 1.0,
-                source_phase: 0,
-                reversed: false,
-                fade: None,
-                streamed: None,
-                sparse: None,
                 musical_repeat: Some(repeat),
+                ..Default::default()
             }));
         }
         Ok(self)
@@ -234,13 +236,8 @@ impl Clip {
             }
         } else if fade.is_some() {
             self.metadata = Some(Box::new(ClipMetadata {
-                gain: 1.0,
-                source_phase: 0,
-                reversed: false,
                 fade,
-                streamed: None,
-                sparse: None,
-                musical_repeat: None,
+                ..Default::default()
             }));
         }
         Ok(self)
@@ -268,12 +265,7 @@ impl Clip {
         } else if linear != 1.0 {
             self.metadata = Some(Box::new(ClipMetadata {
                 gain: linear,
-                source_phase: 0,
-                reversed: false,
-                fade: None,
-                streamed: None,
-                sparse: None,
-                musical_repeat: None,
+                ..Default::default()
             }));
         }
         self
@@ -310,13 +302,8 @@ impl Clip {
             source_offset: offset,
             source_length: length,
             metadata: Some(Box::new(ClipMetadata {
-                gain: 1.0,
-                source_phase: 0,
-                reversed: false,
-                fade: None,
-                streamed: None,
                 sparse: Some(sparse),
-                musical_repeat: None,
+                ..Default::default()
             })),
         })
     }
@@ -334,6 +321,18 @@ impl Clip {
             });
         }
         let offset = position - self.start;
+        if let Some(view) = self.metadata.as_deref().and_then(|m| m.frame_view) {
+            return view
+                .span(offset)
+                .and_then(|(frame, _)| {
+                    self.audio
+                        .as_ref()?
+                        .frames()
+                        .get(self.source_offset + frame as usize)
+                })
+                .copied()
+                .unwrap_or([0.0; 2]);
+        }
         let length = self.source_length as u64;
         if !self.looping && offset >= length {
             return [0.0; 2];
@@ -380,6 +379,7 @@ impl Clip {
                 || metadata.reversed
                 || metadata.fade.is_some()
                 || metadata.sparse.is_some()
+                || metadata.frame_view.is_some()
                 || metadata.musical_repeat.is_some())
         {
             return false;
@@ -445,6 +445,7 @@ impl Clip {
                 || metadata.reversed
                 || metadata.fade.is_some()
                 || metadata.sparse.is_some()
+                || metadata.frame_view.is_some()
                 || metadata.musical_repeat.is_some())
         {
             return false;
@@ -515,7 +516,7 @@ impl Clip {
         if self
             .metadata
             .as_deref()
-            .is_some_and(|m| m.musical_repeat.is_some())
+            .is_some_and(|m| m.frame_view.is_some() || m.musical_repeat.is_some())
         {
             return false;
         }
@@ -706,13 +707,9 @@ impl Clip {
             source_length: usize::try_from(source_length)
                 .map_err(|_| Invalid("source length exceeds addressable range"))?,
             metadata: Some(Box::new(ClipMetadata {
-                gain: 1.0,
-                source_phase: 0,
-                reversed: false,
                 fade: (!fade.is_neutral()).then_some(fade),
                 streamed: Some(source),
-                sparse: None,
-                musical_repeat: None,
+                ..Default::default()
             })),
         })
     }
@@ -952,13 +949,8 @@ mod tests {
         let audio = Audio::new(48_000, vec![[0.25, -0.25]; 8]).unwrap();
         let mut clip = Clip::region(audio, 0, 8, 0, 8, true).unwrap();
         clip.metadata = Some(Box::new(ClipMetadata {
-            gain: 1.0,
-            source_phase: 0,
             reversed: true,
-            fade: None,
-            streamed: None,
-            sparse: None,
-            musical_repeat: None,
+            ..Default::default()
         }));
         let clip = clip
             .with_source_phase(0)

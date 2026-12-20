@@ -56,6 +56,7 @@ impl AudioPreparationCustody {
             fade: _,
             reserve_fade: _,
             reserved_phase: _,
+            frame_view: _,
             musical_repeat: _,
             owner,
             prepared_origin,

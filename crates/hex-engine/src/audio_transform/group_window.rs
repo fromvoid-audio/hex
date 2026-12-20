@@ -207,7 +207,7 @@ fn clip_uses_direct_streamed_path(
     {
         return false;
     }
-    if edit.is_streamed_granular_root() {
+    if edit.is_long_direct_frame_view() || edit.is_streamed_granular_root() {
         return true;
     }
     let cancel = std::sync::atomic::AtomicBool::new(false);

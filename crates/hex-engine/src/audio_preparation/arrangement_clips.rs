@@ -292,6 +292,7 @@ impl ArrangementClips {
                 || fade.is_some()
                 || s.reserve_fade
                 || s.reserved_phase.is_some()
+                || s.frame_view.is_some()
                 || s.musical_repeat.is_some()
                 || s.phase != 0
                 || matches!(&inputs.sources[s.source].1.kind, SourceKind::Streamed(_))
@@ -305,6 +306,7 @@ impl ArrangementClips {
                     fade,
                     streamed: None,
                     sparse: None,
+                    frame_view: s.frame_view,
                     musical_repeat: s.musical_repeat,
                 }));
             }
@@ -403,6 +405,7 @@ impl ArrangementClips {
                 || !s.fade.is_neutral()
                 || s.reserve_fade
                 || s.reserved_phase.is_some()
+                || s.frame_view.is_some()
                 || s.musical_repeat.is_some();
             if r.binding
                 != (Binding {
@@ -432,7 +435,7 @@ impl ArrangementClips {
                         || m.source_phase != initial_phase
                         || m.reversed != s.reversed
                         || m.fade != reserved_fade
-                        || m.musical_repeat != s.musical_repeat
+                        || m.frame_view != s.frame_view || m.musical_repeat != s.musical_repeat
                 })
                 || s.disposal != Disposal::Unstarted
                 || owner.handle != s.handle

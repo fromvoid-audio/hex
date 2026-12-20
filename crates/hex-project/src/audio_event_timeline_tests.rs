@@ -759,3 +759,53 @@ fn grouped_loop_toggle_repeats_the_view_without_looping_the_anchor_file() {
         );
     }
 }
+
+#[test]
+fn long_recording_scope_repeats_selected_frames() {
+    let frames = 19_958_400;
+    let (mut editor, clip) = imported(frames);
+    editor
+        .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: crate::AudioViewResizeOperation::ScopeRange {
+                start: 812_700,
+                end: 831_600,
+                looping: true,
+            },
+        }))
+        .unwrap();
+    let changed = editor.project().clip(clip).unwrap();
+    assert_eq!(changed.duration(), frames);
+    let view = crate::AudioViewProjection::new(changed, editor.project().tempo_map()).unwrap();
+    let repeat = view.occurrence(1).unwrap();
+    assert_eq!((repeat.root_start, repeat.root_end), (812_700, 831_600));
+}
+
+#[test]
+fn long_recording_split_range_preserves_source_and_history() {
+    let frames = 19_958_400;
+    let (mut editor, _) = imported(frames);
+    let before = editor.project().clone();
+    let track = before.tracks()[0].id();
+    let range = crate::TimeRange::new(vec![track], 812_700, 831_600).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::SplitWithAutoFade {
+            target: crate::SplitTarget::Range(range),
+            milliseconds: 5,
+        }))
+        .unwrap();
+    let clips = editor.project().track(track).unwrap().clips();
+    assert_eq!(clips.len(), 3);
+    assert_eq!(
+        (clips[1].source_offset(), clips[1].duration()),
+        (812_700, 18_900)
+    );
+    assert_eq!(clips[2].source_offset(), 831_600);
+    assert_eq!(clips[2].duration(), frames - 831_600);
+    assert_eq!(
+        (clips[1].fade().fade_in(), clips[1].fade().fade_out()),
+        (240, 240)
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), before.tracks());
+}

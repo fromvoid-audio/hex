@@ -18,6 +18,45 @@ pub(crate) struct MusicalRepeat {
     pub(crate) cycle_root_end: u64,
 }
 
+/// Direct reads into a long raw source, relative to its media offset.
+/// The first pass may begin before the loop or partway through it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FrameView {
+    first: u64,
+    end: u64,
+    period: Option<std::num::NonZeroU64>,
+}
+
+impl FrameView {
+    pub(crate) fn new(edit: &hex_project::AudioClipEdit) -> Option<Self> {
+        if !edit.is_long_direct_frame_view() {
+            return None;
+        }
+        let placement = edit.placement?;
+        let first = edit
+            .view_start
+            .checked_sub(edit.repeat_lead_in.unwrap_or(0))?
+            .checked_add(placement.cycle_phase)?;
+        let end = edit.view_end;
+        let period = (placement.mode == hex_project::AudioViewMode::Repeat)
+            .then(|| std::num::NonZeroU64::new(end.checked_sub(edit.view_start)?))
+            .flatten();
+        Some(Self { first, end, period })
+    }
+
+    /// Source index and contiguous frames before the next wrap or silence.
+    pub(crate) fn span(self, elapsed: u64) -> Option<(u64, u64)> {
+        let first_len = self.end.checked_sub(self.first)?;
+        let remaining = if elapsed < first_len {
+            first_len - elapsed
+        } else {
+            let period = self.period?.get();
+            period - (elapsed - first_len) % period
+        };
+        Some((self.end - remaining, remaining))
+    }
+}
+
 impl MusicalRepeat {
     #[inline]
     pub(crate) fn dest_start(&self, clip_start: u64, occurrence: u64) -> Option<u64> {
@@ -176,6 +215,7 @@ impl Clip {
                 fade: fade_opt,
                 streamed: None,
                 sparse: None,
+                frame_view: None,
                 musical_repeat: None,
             }))
         };
@@ -240,6 +280,7 @@ impl Clip {
                 fade: (!fade.is_neutral()).then_some(fade),
                 streamed: Some(source),
                 sparse: None,
+                frame_view: None,
                 musical_repeat: None,
             })),
         })
