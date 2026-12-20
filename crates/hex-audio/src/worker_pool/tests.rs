@@ -1876,3 +1876,40 @@ fn worker_threads_enter_realtime_callback_guard_during_dsp() {
         "at least one task must execute on a background worker thread"
     );
 }
+
+#[test]
+fn light_waves_use_one_helper_but_unknown_and_heavy_waves_keep_the_pool() {
+    let input = [[0.5, -0.25]; 128];
+    for (cost, threads) in [(1_000, 2), (0, 4), (100_000, 4)] {
+        let mut pool = AudioWorkerPool::new(3, 44_100).unwrap();
+        pool.owner_ewma_ns.fill(cost);
+        pool.prepare_clock().unwrap();
+        for owner_index in 0..8 {
+            let id = owner_index as u64 + 1;
+            pool.push_task(
+                &input,
+                hex_engine::wave_executor::WaveSlotSpec {
+                    owner_index,
+                    chain: utility_chain(id, id, 0.5),
+                    frame_offset: 0,
+                    stage_start: 0,
+                    stage_end: 1,
+                    compensated: false,
+                    stage_arrivals: &[],
+                },
+            )
+            .ok()
+            .unwrap();
+        }
+        pool.execute_staged();
+        for slot in 0..8 {
+            let mut out = [[0.; 2]; 128];
+            let (owner, _, error) = pool.reclaim_task(slot, &mut out);
+            assert_eq!(owner, slot);
+            assert!(error.is_none());
+            assert_eq!(out, [[0.25, -0.125]; 128]);
+        }
+        pool.finish_wave();
+        assert_eq!(pool.lpt_cache[0].threads, threads);
+    }
+}
