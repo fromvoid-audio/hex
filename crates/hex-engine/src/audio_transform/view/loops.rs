@@ -338,7 +338,7 @@ pub(crate) fn shared_loop_plan(
     };
     if edit.content_view.is_some()
         || edit.placement.is_none()
-        || super::instance_fade::materializes_musical_outer_fade(edit)
+        || super::instance_fade::materializes_musical_outer_fade(clip, tempo)?
     {
         return Ok(None);
     }

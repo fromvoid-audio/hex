@@ -175,9 +175,7 @@ where
                     .clamp(1, crate::audio_transform::MAX_PREPARED_PEAK_BINS);
                 1_usize << raw.ilog2()
             });
-            let bakes_musical_fade = clip
-                .audio_edit()
-                .is_some_and(materializes_musical_outer_fade);
+            let bakes_musical_fade = materializes_musical_outer_fade(clip, snapshot.tempo_map())?;
             let (mut compiled, materialized) = if let Some(events) = clip
                 .audio_edit()
                 .and_then(|edit| edit.domain.events.as_ref())

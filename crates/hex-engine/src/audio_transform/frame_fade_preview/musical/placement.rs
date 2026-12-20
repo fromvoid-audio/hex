@@ -288,7 +288,8 @@ mod tests {
             }
             let accepted = prepare(&editor, &media, &context);
             let view = &accepted.arrangement().audio_clip_views()[0];
-            assert!(view.repeat.is_none(), "outer clip fade materializes output");
+            assert_eq!(view.repeat.is_some(), looping);
+            assert!(!view.neutral_musical_peaks.is_empty());
             let project = editor.project();
             let clip = project.clip(clip).unwrap();
             let asset = project.asset(clip.asset()).unwrap();
