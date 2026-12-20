@@ -399,6 +399,7 @@ impl ModulationSourceBank {
                 }
                 SourceState::Random(random) => random.render(output),
                 SourceState::Steps(steps) => steps.render(output),
+                SourceState::Curve(curve) => curve.render(clock, output),
                 SourceState::TransportSteps(steps) => steps.render(clock, output),
             }
         }

@@ -27,6 +27,33 @@ use crate::{
 use hex_dsp::{EnvelopeFollower, LfoRate, LfoWaveform, ModulationLfo, RandomHold, StereoFrame};
 use hex_lattice_contract::{DeviceContractError as Error, ModulationOutputId, ModulationSourceId};
 
+/// One ordinate per subdivision plus the right edge before wrap.
+pub const CURVE_POINTS: usize = 65;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Curve {
+    points: [i8; CURVE_POINTS],
+    beat: u64,
+    // Q32.32 beats, divided by four for sixteenths and 64 for segments.
+    shift: u32,
+}
+
+impl Curve {
+    fn render(&mut self, clock: Option<&dyn NativeInstrumentClock>, output: &mut [f32]) {
+        let span = 1u64 << self.shift;
+        for (offset, sample) in output.iter_mut().enumerate() {
+            if let Some(beat) = clock.and_then(|c| c.arrangement_beat_at_offset(offset)) {
+                self.beat = beat;
+            }
+            let index = ((self.beat >> self.shift) & 63) as usize;
+            let fraction = (self.beat & (span - 1)) as f32 / span as f32;
+            let a = f32::from(self.points[index]);
+            let b = f32::from(self.points[index + 1]);
+            *sample = (a + (b - a) * fraction) / 127.0;
+        }
+    }
+}
+
 pub const MAX_MODULATION_SOURCE_SOURCES: usize = 32;
 pub const MAX_MODULATION_SOURCE_STORAGE_BYTES: usize = 262_144;
 pub const MAX_MODULATION_SOURCE_CHUNK_FRAMES: usize = 8192;
@@ -163,6 +190,7 @@ enum SourceState {
     Random(RandomHold),
     Steps(Steps),
     TransportSteps(TransportSteps),
+    Curve(Curve),
 }
 
 impl SourceState {
@@ -198,6 +226,7 @@ impl SourceState {
             (Self::AhdRelease(envelope), Self::AhdRelease(old)) => envelope.inherit(old),
             (Self::Random(random), Self::Random(old)) => random.inherit_history(&old),
             (Self::Steps(steps), Self::Steps(old)) => steps.inherit(old),
+            (Self::Curve(curve), Self::Curve(old)) => curve.beat = old.beat,
             (Self::TransportSteps(steps), Self::TransportSteps(old)) => steps.inherit(old),
             _ => return false,
         }
@@ -592,6 +621,33 @@ impl PreparedModulationSource {
             output: ModulationOutputId::MAIN,
             initial: SourceState::Steps(Steps::new(pattern, duration, direction)?),
             sample_rate: f64::from(sample_rate),
+        })
+    }
+
+    /// Sample a signed, piecewise linear cycle at absolute arrangement beats.
+    /// A missing position holds the last phase, initially the cycle start.
+    pub fn curve(
+        id: ModulationSourceId,
+        sample_rate: u32,
+        points: [i8; CURVE_POINTS],
+        sixteenths: u8,
+    ) -> Result<Self, Error> {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
+            || !sixteenths.is_power_of_two()
+            || sixteenths > 64
+            || points.contains(&i8::MIN)
+        {
+            return Err(Error::InvalidParameterValue);
+        }
+        Ok(Self {
+            id,
+            output: ModulationOutputId::MAIN,
+            sample_rate: f64::from(sample_rate),
+            initial: SourceState::Curve(Curve {
+                points,
+                beat: 0,
+                shift: 24 + sixteenths.trailing_zeros(),
+            }),
         })
     }
 

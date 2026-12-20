@@ -972,11 +972,19 @@ modulator banks are available on supported effects and instruments, including `v
 
 eligible devices support up to **32 modulators** and **256 modulation routes per device**. supported local routes include host input and output gain and modulation of another modulator where the routing does not form a cycle.
 
-hex ships **16 built-in modulators**.
+## draw a repeating curve
 
-- **periodic and random** — `lfo`, `random`, `audio rate`, `steps`, `ramp`
+choose **wave → + → curve** on a device such as utility. select **edit curve** and drag across the grid. the center line is zero. the upper half adds to the target and the lower half subtracts at positive mapping depths. each cycle follows the arrangement beat, including seeks and loops.
+
+choose a cycle from **1/16** to **4/1**. **flat** clears the drawing to zero, **invert** flips it vertically, **smooth** softens sharp changes and **duck** restores the starting shape. press **enter** to apply the whole drawing as one edit or **escape** to cancel. match the two endpoints for a seamless repeat.
+
+for a pumping bass line, leave the cycle at **1/4**, select **map**, then choose the bass track’s mixer gain. increase the positive depth until the downbeat dips enough. the starting curve returns to the original gain halfway through each beat.
+
+## built-in modulators
+
+- **periodic and random** — `lfo`, `random`, `audio rate`, `steps`, `curve`, `ramp`
 - **envelopes and followers** — `follower`, `adsr`, `ahd on release`
-- **performance and macros** — `macro`, `macro-4`, `button`, `buttons`, `note pressure`, `note counter`
+- **performance and macros** — `macro`, `macro-4`, `button`, `buttons`, `note pressure`, `note counter`, `note snapshots`
 - **utility and combiners** — `math`, `mix`
 
 ## what is not implemented yet

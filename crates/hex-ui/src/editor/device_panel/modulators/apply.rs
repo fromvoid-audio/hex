@@ -172,6 +172,13 @@ pub(in crate::editor) fn apply(
             }
             source.state = settings.encode().map_err(unsupported)?;
         }
+        Edit::Curve(id, settings) => {
+            let source = find_source(&mut sources, id)?;
+            if source.state.type_id() != curve::TYPE_ID {
+                return Err(Invalid("curve source changed"));
+            }
+            source.state = settings.encode().map_err(unsupported)?;
+        }
         Edit::Steps(id, edit) => {
             let source = find_source(&mut sources, id)?;
             let mut settings = steps::Settings::decode(&source.state).map_err(unsupported)?;

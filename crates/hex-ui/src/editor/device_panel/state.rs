@@ -64,6 +64,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) parameter_rows: HashMap<DeviceId, parameter_rows::RowWindow>,
     pub(in crate::editor) package_snapshots:
         HashMap<DeviceId, hex_lattice_contract::package_ui::PackagePresentationSnapshot>,
+    pub(super) curve_editor: Option<modulators::curve_editor::Draft>,
     pub(in crate::editor) mapping_source: Option<(DeviceId, modulators::MappingOutput)>,
     pub(in crate::editor) note_snapshot_mapping:
         Option<(DeviceId, hex_project::ModulationSourceId)>,

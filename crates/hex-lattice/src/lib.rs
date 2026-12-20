@@ -91,7 +91,7 @@ pub use modulation_ramp::ModulationRampCurve;
 pub use modulation_runtime::ModulationRuntime;
 pub use modulation_source_routes::{SourceModulationParameter, SourceModulationRoute};
 pub use modulation_sources::{
-    ModulationMathOperation, ModulationSourceBank, PreparedModulationSource,
+    CURVE_POINTS, ModulationMathOperation, ModulationSourceBank, PreparedModulationSource,
 };
 pub use modulation_steps::{MAX_MODULATION_STEPS, ModulationStepDirection};
 pub use modulator_registry::{

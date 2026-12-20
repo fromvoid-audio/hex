@@ -758,3 +758,41 @@ fn render_rate_route_sanitizes_nonfinite_inputs_and_matches_unmodified_rate() {
     assert_eq!(out_nan, out_zero);
     assert!(out_nan.iter().all(|s| s.is_finite()));
 }
+
+#[test]
+fn curve_lengths_and_handoff_follow_absolute_transport_position() {
+    struct Clock(u64);
+    impl NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, _: usize) -> Option<u64> {
+            None
+        }
+        fn arrangement_beat_at_offset(&self, _: usize) -> Option<u64> {
+            Some(self.0)
+        }
+    }
+    let id = ModulationSourceId::new(1).unwrap();
+    let mut points = [0; CURVE_POINTS];
+    points[0] = 127;
+    points[32] = -127;
+    for length in [1, 2, 4, 8, 16, 32, 64] {
+        let source = PreparedModulationSource::curve(id, 44_100, points, length).unwrap();
+        let mut bank = ModulationSourceBank::new(&[source], 1).unwrap();
+        let half = u64::from(length) << 29;
+        bank.begin();
+        bank.render_chunk_with_clock(1, Some(&Clock(3 * half)))
+            .unwrap();
+        assert_eq!(bank.samples(id).unwrap(), [-1.0]);
+        bank.commit().unwrap();
+        let mut next = ModulationSourceBank::new(&[source], 1).unwrap();
+        next.inherit_committed(&bank).unwrap();
+        next.begin();
+        next.render_chunk(1).unwrap();
+        assert_eq!(next.samples(id).unwrap(), [-1.0]);
+        next.render_chunk_with_clock(1, Some(&Clock(2 * half)))
+            .unwrap();
+        assert_eq!(next.samples(id).unwrap(), [1.0]);
+    }
+    for length in [0, 3, 128] {
+        assert!(PreparedModulationSource::curve(id, 44_100, points, length).is_err());
+    }
+}

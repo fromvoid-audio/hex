@@ -1,5 +1,6 @@
 //! Native modulator controls. The panel renders canonical assignments and emits
 //! revision-bound edits. A selected mapping source is view state only.
+pub(super) mod curve_editor;
 mod target_drag;
 
 pub(super) use target_drag::State as TargetDragState;
@@ -24,7 +25,7 @@ use hex_devices::modulation::note_pressure as pressure;
 use hex_devices::modulation::note_snapshots;
 use hex_devices::modulation::ramp;
 use hex_devices::modulation::random_hold as random;
-use hex_devices::modulation::steps;
+use hex_devices::modulation::{curve, steps};
 use hex_lattice_contract::{ParameterId, ParameterModulation};
 use hex_project::{
     Device, DeviceAutomationTarget, DeviceModulation, DeviceModulationRoute, Invalid,
@@ -52,11 +53,12 @@ enum SourceKind {
     Ramp,
     AhdRelease,
     Adsr,
+    Curve,
     Steps,
 }
 
 impl SourceKind {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 18] = [
         Self::Lfo,
         Self::Follower,
         Self::Macro,
@@ -73,6 +75,7 @@ impl SourceKind {
         Self::Ramp,
         Self::AhdRelease,
         Self::Adsr,
+        Self::Curve,
         Self::Steps,
     ];
 
@@ -94,6 +97,7 @@ impl SourceKind {
             ramp::TYPE_ID => Some(SourceKind::Ramp),
             ahd_release::TYPE_ID => Some(SourceKind::AhdRelease),
             adsr::TYPE_ID => Some(SourceKind::Adsr),
+            curve::TYPE_ID => Some(SourceKind::Curve),
             steps::TYPE_ID => Some(SourceKind::Steps),
             _ => None,
         }
@@ -117,6 +121,7 @@ impl SourceKind {
             Self::Ramp => "ramp",
             Self::AhdRelease => "ahd on release",
             Self::Adsr => "adsr",
+            Self::Curve => "curve",
             Self::Steps => "steps",
         }
     }
@@ -149,6 +154,7 @@ impl SourceKind {
             Self::Ramp => ramp::Settings::default().encode(),
             Self::AhdRelease => ahd_release::Settings::default().encode(),
             Self::Adsr => adsr::Settings::default().encode(),
+            Self::Curve => curve::Settings::default().encode(),
             Self::Steps => steps::Settings::default().encode(),
             Self::Macro => manual::Settings::default().encode(),
             Self::MacroFour => macro_four::Settings::default().encode(),
@@ -413,6 +419,7 @@ enum Edit {
     Ramp(ModulationSourceId, RampEdit),
     AhdRelease(ModulationSourceId, AhdEdit),
     Adsr(ModulationSourceId, AdsrEdit),
+    Curve(ModulationSourceId, curve::Settings),
     Steps(ModulationSourceId, StepsEdit),
     DuplicateSource(ModulationSourceId),
     RemoveSource(ModulationSourceId),

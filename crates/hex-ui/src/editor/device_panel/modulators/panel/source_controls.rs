@@ -229,6 +229,24 @@ pub(super) fn source_row(
             Edit::RemoveSource(source_id),
         ));
 
+    if let SourceKind::Curve = kind
+        && let Ok(settings) = curve::Settings::decode(&source.state)
+    {
+        let target = AddModulatorTarget {
+            generation: ctx.generation,
+            revision: ctx.revision,
+            device: ctx.device_id,
+            owner: view.device_panel.owner,
+        };
+        row = row.child(
+            action(&*cx, source_key("edit"), theme::text("edit curve")).on_click(cx.listener(
+                move |view, _, window, cx| {
+                    cx.stop_propagation();
+                    curve_editor::open(view, target, source_id, settings, window, cx);
+                },
+            )),
+        );
+    }
     row = append_button_and_counter_controls(ctx, cx, row, source, kind, &source_key);
     row = append_note_snapshots_controls(ctx, view, cx, row, source, kind, &source_key);
     row = append_envelope_and_step_controls(ctx, cx, row, source, kind, &source_key);

@@ -5,6 +5,7 @@ pub mod ahd_release;
 pub mod audio_rate;
 pub mod button;
 pub mod buttons;
+pub mod curve;
 pub mod envelope_follower;
 pub mod lfo;
 pub mod macro_four;

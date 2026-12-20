@@ -160,6 +160,7 @@ mod numeric_display;
 pub(super) use navigation::{bottom_bar, capture_pointer_down as capture_navigation_pointer_down};
 mod modulators;
 pub(in crate::editor) use modulators::BrowserRemap;
+pub(in crate::editor) use modulators::curve_editor::overlay as curve_overlay;
 pub(in crate::editor) use modulators::mixer_target_overlay;
 pub(super) use modulators::{AddModulatorAction, bind_keys as bind_modulator_keys};
 #[cfg(feature = "ui-test-support")]
