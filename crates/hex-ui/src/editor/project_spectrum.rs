@@ -66,6 +66,7 @@ pub(super) struct ProjectSpectrumState {
     pub(super) expanded: bool,
     height: f32,
     pub(super) detail_height: Option<f32>,
+    waveform_width: Option<f32>,
     resize: Option<Resize>,
     result: Option<PublishedProjectSpectrum>,
     awaiting_selection: bool,
@@ -127,6 +128,7 @@ impl Default for ProjectSpectrumState {
             expanded: true,
             height: 120.0,
             detail_height: None,
+            waveform_width: None,
             resize: None,
             result: None,
             awaiting_selection: false,
@@ -174,9 +176,14 @@ struct InsightCache {
     stereo: StereoMeterData,
 }
 
+enum Preference {
+    Height(f32),
+    WaveformWidth(Option<f32>),
+}
+
 struct Resize {
     gesture: SplitterGesture,
-    preferred: f32,
+    preferred: Preference,
     original: f32,
     generation: u64,
 }

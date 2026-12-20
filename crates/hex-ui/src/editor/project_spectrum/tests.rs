@@ -622,7 +622,9 @@ fn browser_and_spectrum_share_columns_in_both_workspaces(cx: &mut TestAppContext
             );
             assert_eq!(waveform.left(), spectrum.left() + px(4.0));
             assert_eq!(plot.top(), spectrum.top() + px(4.0));
-            assert_eq!(plot.left(), waveform.right() + px(1.0));
+            let split = visual.debug_bounds("project-waveform-resize").unwrap();
+            assert_eq!(split.left(), waveform.right());
+            assert_eq!(plot.left(), split.right());
             assert_eq!(stereo.top(), spectrum.top() + px(4.0));
             assert_eq!(stereo.left(), plot.right() + px(1.0));
             assert_eq!(stereo.right(), spectrum.right() - px(4.0));
@@ -1419,6 +1421,10 @@ fn spectrum_combines_adjacent_and_separated_listening_bands(cx: &mut TestAppCont
         .center();
     visual.simulate_click(low, Modifiers::default());
     visual.run_until_parked();
+    let reference = visual.debug_bounds("reference-player-mode").unwrap();
+    visual.simulate_click(reference.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("reference-player").is_some());
     fixture.editor.read_with(&visual, |view, _| {
         assert_eq!(view.spectrum_monitor_band(), Some(MonitorBand::Low.into()));
     });
