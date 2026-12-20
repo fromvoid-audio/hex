@@ -412,6 +412,17 @@ impl EditorView {
             }
             crate::diagnostics::record_key(cx, event);
             if let Some(entity) = keyboard_entity.upgrade() {
+                if entity.read(cx).project_loading() {
+                    if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                        entity.update(cx, |view, cx| {
+                            if view.cancel_project_open() {
+                                cx.notify();
+                            }
+                        });
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 entity.update(cx, |view, _| view.wake_poll());
             }
             // Record belongs to the window even when a text field or overlay

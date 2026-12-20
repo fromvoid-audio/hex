@@ -27,13 +27,21 @@ pub(in crate::editor) enum ActiveOverlayKind {
     MarkTypeEditor,
     TrackTagPicker,
     UpdatePreparing,
+    ProjectLoading,
 }
 
 impl EditorView {
+    // The relink panel owns input while the same open request waits for the user.
+    pub(super) fn project_loading(&self) -> bool {
+        self.persistence.opening_project && self.settings.missing_media.is_none()
+    }
+
     /// Single source of truth for any active modal or popover overlay covering
     /// the workspace, including `self.tracks.io.menu`.
     pub(in crate::editor) fn active_overlay_kind(&self) -> Option<ActiveOverlayKind> {
-        if self.project_search.is_some() {
+        if self.project_loading() {
+            Some(ActiveOverlayKind::ProjectLoading)
+        } else if self.project_search.is_some() {
             Some(ActiveOverlayKind::ProjectSearch)
         } else if self.command_palette.is_some() {
             Some(ActiveOverlayKind::CommandPalette)
@@ -101,7 +109,8 @@ impl EditorView {
     /// Hard modals that must be resolved before global workspace/panel actions
     /// may open sibling panels, toggle the browser, or steal focus.
     pub(in crate::editor) fn has_strict_blocking_modal(&self) -> bool {
-        self.project_search.is_some()
+        self.project_loading()
+            || self.project_search.is_some()
             || self.command_palette.is_some()
             || self.export_modal.is_some()
             || self.settings.silence_removal.preview.is_some()

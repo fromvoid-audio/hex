@@ -375,6 +375,45 @@ impl Render for EditorView {
             .children(self.silence_preview_overlay(window, cx))
             .children(self.variation_overlay(window, cx))
             .children(self.device_insert_confirmation_overlay(window, cx))
+            .when(self.project_loading(), |root| {
+                let detail = self.persistence.open_progress.map_or_else(
+                    || "editing paused".into(),
+                    super::dialogs::project_open_detail,
+                );
+                root.child(
+                    div()
+                        .modal_mouse()
+                        .debug_selector(|| "project-loading".into())
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(gpui::rgba(0x00000088))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_2()
+                                .px_6()
+                                .py_4()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+                                .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
+                                .child(theme::text("loading project"))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(
+                                            active_theme.color(theme::PaletteRole::Muted)
+                                        ))
+                                        .child(theme::text(detail)),
+                                ),
+                        ),
+                )
+            })
             .when_some(update_preparing_focus, |root, update_focus| {
                 root.child(
                     div()
@@ -422,6 +461,38 @@ impl Render for EditorView {
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests {
     use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+
+    #[gpui::test]
+    fn project_loading_blocks_editor_until_escape(cx: &mut TestAppContext) {
+        let (handle, entity, _keep_alive) = crate::editor::gain_lane::tests::native::window(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let control = visual.debug_bounds("gain-point-value-value").unwrap();
+        entity.update(&mut visual, |view, cx| {
+            view.browser.open = false;
+            view.persistence.opening_project = true;
+            view.pending_requests
+                .push_back(crate::editor::Request::Open("test.hex".into()));
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("project-loading").is_some());
+        visual.simulate_mouse_down(control.center(), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(control.center(), MouseButton::Left, Modifiers::default());
+        visual.simulate_keystrokes("cmd-f cmd-,");
+        visual.run_until_parked();
+        entity.update(&mut visual, |view, cx| {
+            assert!(!view.gain_numeric_editing(cx));
+            assert!(!view.browser.open);
+            assert!(!view.settings.theme.open);
+        });
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("project-loading").is_none());
+        entity.update(&mut visual, |view, _| {
+            assert_eq!(view.status, "project open cancelled");
+        });
+    }
 
     #[gpui::test]
     fn redo_cancels_gain_draft_without_submitting_history(cx: &mut TestAppContext) {

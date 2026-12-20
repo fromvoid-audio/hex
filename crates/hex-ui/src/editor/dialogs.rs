@@ -486,14 +486,19 @@ fn format_project_open_status(progress: hex_session::service::ProjectOpenProgres
     if progress.cancellation_requested {
         return "cancelling project open".into();
     }
+    format!("opening project · {}", project_open_detail(progress))
+}
+
+pub(super) fn project_open_detail(progress: hex_session::service::ProjectOpenProgress) -> String {
+    if progress.cancellation_requested {
+        return "cancelling…".into();
+    }
     match progress.stage {
         hex_session::service::ProjectOpenStage::Idle
-        | hex_session::service::ProjectOpenStage::Reading => {
-            "opening project · reading file · esc to cancel".into()
-        }
+        | hex_session::service::ProjectOpenStage::Reading => "reading file · esc to cancel".into(),
         hex_session::service::ProjectOpenStage::VerifyingMedia => {
             if progress.total_files == 0 {
-                "opening project · verifying media · esc to cancel".into()
+                "verifying media · esc to cancel".into()
             } else {
                 let current = progress
                     .completed_files
@@ -501,19 +506,19 @@ fn format_project_open_status(progress: hex_session::service::ProjectOpenProgres
                     .min(progress.total_files);
                 if progress.file_percent > 0 && progress.file_percent < 100 {
                     format!(
-                        "opening project · verifying {current} / {} ({}%) · esc to cancel",
+                        "verifying {current} / {} ({}%) · esc to cancel",
                         progress.total_files, progress.file_percent
                     )
                 } else {
                     format!(
-                        "opening project · verifying {current} / {} · esc to cancel",
+                        "verifying {current} / {} · esc to cancel",
                         progress.total_files
                     )
                 }
             }
         }
         hex_session::service::ProjectOpenStage::PreparingAudio => {
-            "opening project · preparing audio · esc to cancel".into()
+            "preparing audio · esc to cancel".into()
         }
     }
 }
