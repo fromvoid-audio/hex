@@ -1,5 +1,5 @@
 //! Wave eligibility analysis, parallel task staging, execution, and reclamation
-//! for steady-state compensated block routing.
+//! for compensated block routing.
 mod stage;
 
 use super::*;
@@ -40,6 +40,7 @@ impl StagedWave {
 
 pub(super) struct ParallelWaveCall<'a, P: MediaPages + ?Sized> {
     pub(super) owner_wave: crate::signal_graph::OwnerWave,
+    pub(super) history_ready: bool,
     pub(super) pages: Option<&'a mut P>,
     pub(super) inputs: RenderBlockInputs<'a>,
     pub(super) stage: ForeignRenderStage<'a>,
@@ -54,6 +55,7 @@ impl SessionPlayback {
     ) -> Result<StagedWave, SessionPlaybackError> {
         let ParallelWaveCall {
             owner_wave,
+            history_ready,
             mut pages,
             inputs,
             stage,
@@ -143,6 +145,11 @@ impl SessionPlayback {
                     crate::signal_graph::Owner::Track(index) => {
                         let is_pure = precompute.track_static_eligible(index);
                         let is_hybrid = precompute.track_hybrid_eligible(index);
+                        // Zero-delay native stages read only incoming stamps.
+                        // Keep delayed and hybrid chains on the inline transition path.
+                        if !history_ready && (!is_pure || !precompute.track_zero_delay(index)) {
+                            continue;
+                        }
                         if (!is_pure && !is_hybrid)
                             || ctx.source_input_receiver == Some(index)
                             || self.source_effects.has_chain(index)
@@ -211,6 +218,9 @@ impl SessionPlayback {
                         }
                     }
                     crate::signal_graph::Owner::Return(index) => {
+                        if !history_ready {
+                            continue;
+                        }
                         let is_pure = precompute.return_static_eligible(index);
                         let is_hybrid = precompute.return_hybrid_eligible(index);
                         if !is_pure && !is_hybrid {
