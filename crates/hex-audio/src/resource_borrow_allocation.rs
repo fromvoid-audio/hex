@@ -623,10 +623,10 @@ fn sampler_loop_crossfade_renders_through_repeated_seams_without_allocations_or_
     use hex_lattice::{
         NativeInstrumentEvent, NativeInstrumentRuntimeLimits, NativeInstrumentRuntimePair,
     };
-    for beats in [0., 0.25] {
-        check_loop_render(beats);
+    for (beats, grains) in [(0., false), (0.25, false), (0.25, true)] {
+        check_loop_render(beats, grains);
     }
-    fn check_loop_render(beats: f64) {
+    fn check_loop_render(beats: f64, grains: bool) {
         // A ramp makes the 8..32 loop seam a large step that the crossfade hides.
         let pcm: [f32; 32] = std::array::from_fn(|n| n as f32 / 32.0);
         let views = [DeviceResourceView {
@@ -648,6 +648,11 @@ fn sampler_loop_crossfade_renders_through_repeated_seams_without_allocations_or_
         // 8 source frames at 8 kHz: the whole pre-roll.
         settings.loop_crossfade_ms = 1.0;
         settings.v4.sync_beats = beats;
+        if grains {
+            settings.v4.grains.enabled = true;
+            settings.v4.grains.density = 4;
+            settings.v4.grains.spread = 0.7;
+        }
         let prepared = PreparedSamplerPlan::new(
             SampleShape::new(32, 8_000, SampleChannels::Mono).unwrap(),
             8_000,
@@ -701,6 +706,14 @@ fn sampler_loop_crossfade_renders_through_repeated_seams_without_allocations_or_
                 ),
                 (0, 0, 0, 0)
             );
+            if grains {
+                let head = runtime.committed_sample_playhead().unwrap();
+                let mut heads = [head; 4];
+                assert_eq!(runtime.committed_sample_playheads(&mut heads), (4, 1));
+                assert!(heads.iter().all(|head| head.frame < 32));
+                assert!(output.iter().flatten().any(|frame| frame[0].abs() > 0.1));
+                continue;
+            }
             // The ramp's slope is 1/32 per source frame; a hard seam would jump by
             // 24/32. At 2x the 8-frame fade spans 4 output frames.
             let frames: Vec<f32> = output.iter().flatten().map(|frame| frame[0]).collect();

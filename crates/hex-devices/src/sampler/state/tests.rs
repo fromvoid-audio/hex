@@ -689,7 +689,7 @@ fn sampler_v2_states_migrate_and_save_as_v2_until_a_crossfade_needs_v3() {
         assert_eq!(migrated.state_version(), STATE_VERSION);
         assert_eq!(
             migrated.payload().len(),
-            v2.payload().len() + 8 + v4::V4_EXTENSION_BYTES + 8
+            v2.payload().len() + 8 + v4::V4_EXTENSION_BYTES + 8 + 26
         );
         assert_eq!(migrated.asset_references(), v2.asset_references());
         assert_eq!(migrated.input_gain_millidb(), -750);
@@ -747,6 +747,19 @@ fn sampler_v2_states_migrate_and_save_as_v2_until_a_crossfade_needs_v3() {
             saved_form(&definition.migrate_state(&saved_v4).unwrap()).unwrap(),
             saved_v4
         );
+        sync.v4.grains = v4::Grains {
+            enabled: true,
+            size_ms: 120.,
+            position: 0.4,
+            density: 3,
+            spread: 0.25,
+        };
+        let grains = sync.replace_in(&v2).unwrap();
+        assert_eq!(grains.state_version(), 6);
+        assert_eq!(SamplerState::from_native(&grains).unwrap(), sync);
+        sync.v4.grains.density = 0;
+        assert!(sync.replace_in(&v2).is_err());
+        sync.v4.grains = v4::Grains::default();
         sync.v4.sync_beats = f64::NAN;
         assert!(sync.replace_in(&v2).is_err());
         // Malformed v4 payloads (bad enum or reserved byte) are explicitly refused.

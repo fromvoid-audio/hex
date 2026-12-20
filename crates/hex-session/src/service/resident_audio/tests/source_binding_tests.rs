@@ -2259,7 +2259,13 @@ fn paired_eq_automation_commits_with_resident_sampler_as_one_undo_step() {
 }
 
 #[test]
-fn sampler_sync_undo_redo_and_reopen_keep_the_original_binding() {
+fn sampler_sync_and_grains_undo_redo_and_reopen_keep_the_original_binding() {
+    use hex_engine::SamplerParameter::*;
+    for (parameter, value) in [(SyncBeats, 3.5), (GrainEnabled, 1.)] {
+        assert_playback_roundtrip(parameter, value);
+    }
+}
+fn assert_playback_roundtrip(parameter: hex_engine::SamplerParameter, value: f64) {
     use crate::service::{SamplerEdit, SamplerParameterEdit, SamplerParameterOwner};
     use sampler_export::tests::{Files, event};
     let files = Files::new(true);
@@ -2292,7 +2298,6 @@ fn sampler_sync_undo_redo_and_reopen_keep_the_original_binding() {
         e.state.project.device(device).unwrap().state().clone()
     };
     let original = state(&loaded);
-    let parameter = hex_engine::SamplerParameter::SyncBeats;
     service
         .submit(Request::SamplerEdit(SamplerEdit::Parameter(
             SamplerParameterEdit {
@@ -2302,7 +2307,7 @@ fn sampler_sync_undo_redo_and_reopen_keep_the_original_binding() {
                 owner: SamplerParameterOwner::Track(track),
                 device,
                 parameter,
-                value: 3.5,
+                value,
                 cancel: Arc::new(AtomicBool::new(false)),
             },
         )))
@@ -2310,7 +2315,7 @@ fn sampler_sync_undo_redo_and_reopen_keep_the_original_binding() {
     let synced = state(&event(&service));
     assert_eq!(
         hex_engine::sampler_parameter_value_on_control(parameter, &synced).unwrap(),
-        3.5
+        value
     );
     assert_eq!(synced.asset_references(), original.asset_references());
     service.submit(Request::Undo).unwrap();

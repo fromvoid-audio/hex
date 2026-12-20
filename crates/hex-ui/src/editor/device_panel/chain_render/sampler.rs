@@ -13,15 +13,17 @@ pub(in crate::editor::device_panel) enum SamplerTab {
     #[default]
     Main,
     Playback,
+    Grain,
     Voice,
     Filter,
     Mod,
 }
 
 impl SamplerTab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Main,
         Self::Playback,
+        Self::Grain,
         Self::Voice,
         Self::Filter,
         Self::Mod,
@@ -31,6 +33,7 @@ impl SamplerTab {
         match self {
             Self::Main => "main",
             Self::Playback => "playback",
+            Self::Grain => "grain",
             Self::Voice => "voice",
             Self::Filter => "filter",
             Self::Mod => "mod",
@@ -339,6 +342,11 @@ pub(in crate::editor::device_panel) fn controls(
             )
             .child(amp)
         }
+        SamplerTab::Grain => row
+            .justify_between()
+            .child(group().children([GrainEnabled, GrainPosition, GrainSpread].map(&mut field)))
+            .child(group().children([GrainSize, GrainDensity, SyncBeats].map(&mut field)))
+            .child(group().children([Reverse, Transpose, DetuneCents].map(field))),
         SamplerTab::Playback => row
             .justify_between()
             .child(group().children([Mode, Gate, Reverse, SyncBeats].map(&mut field)))

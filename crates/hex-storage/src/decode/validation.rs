@@ -15,6 +15,9 @@ pub(crate) fn contains_sampler_v4(project: &Project) -> bool {
 pub(crate) fn contains_sampler_v5(project: &Project) -> bool {
     contains_sampler_version(project, 5)
 }
+pub(crate) fn contains_sampler_v6(project: &Project) -> bool {
+    contains_sampler_version(project, 6)
+}
 fn contains_sampler_version(project: &Project, version: u32) -> bool {
     const SAMPLER: hex_lattice_contract::DeviceTypeId =
         hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sampler");
