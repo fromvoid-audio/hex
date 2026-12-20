@@ -633,6 +633,10 @@ impl<'a> AudioViewProjection<'a> {
     pub fn occurrence_count(&self) -> u64 {
         self.count
     }
+    /// Period in the source clock, including any silent gap in a preview.
+    pub fn repeat_period(&self) -> u64 {
+        self.cycle
+    }
     /// Whether this projection contains a silent interval in every repeat period.
     pub fn has_silent_repeat_gap(&self) -> bool {
         self.cycle != self.audible

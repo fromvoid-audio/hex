@@ -261,7 +261,7 @@ fn clip_quote(
     let shared_loop = crate::audio_transform::shared_loop_plan(clip, tempo).map_err(invalid)?;
     let frames = if let Some((_, frames, _)) = sparse {
         u64::try_from(frames).map_err(|_| AudioStorageError::Overflow)?
-    } else if let Some(plan) = shared_loop {
+    } else if let Some(plan) = &shared_loop {
         plan.root_frames
     } else if grouped.is_some() || edit.placement.is_some() || edit.content_view.is_some() {
         clip.duration()
@@ -317,7 +317,9 @@ fn clip_quote(
     if work > MAX_AUDIO_DOMAIN_FRAMES * 2 {
         return Err(AudioStorageError::Capacity);
     }
-    let layout_bytes = if let Some((_, _, spans)) = sparse {
+    let layout_bytes = if let Some(repeat) = shared_loop.as_ref().and_then(|p| p.schedule()) {
+        repeat.retained_bytes()
+    } else if let Some((_, _, spans)) = sparse {
         crate::sparse_audio::allocation_bytes(spans).ok_or(AudioStorageError::UnknownStorage)?
     } else {
         0

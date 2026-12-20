@@ -61,7 +61,7 @@ pub(crate) struct ClipMetadata {
     pub(crate) streamed: Option<Arc<StreamedSourceMetadata>>,
     pub(crate) sparse: Option<Arc<SparseFrameMap>>,
     pub(crate) frame_view: Option<FrameView>,
-    pub(crate) musical_repeat: Option<MusicalRepeat>,
+    pub(crate) musical_repeat: Option<crate::audio_transform::RepeatSchedule>,
 }
 
 impl Default for ClipMetadata {
@@ -201,14 +201,18 @@ impl Clip {
         Ok(self)
     }
 
-    /// Attach a validated constant-tempo beat-locked loop schedule on control.
-    pub(crate) fn with_musical_repeat(mut self, repeat: MusicalRepeat) -> Result<Self, Invalid> {
+    /// Attach a validated repeat schedule on control.
+    pub(crate) fn with_musical_repeat(
+        mut self,
+        repeat: impl Into<crate::audio_transform::RepeatSchedule>,
+    ) -> Result<Self, Invalid> {
         let root_len = self
             .audio
             .as_ref()
             .ok_or(Invalid("musical repeat requires resident audio"))?
             .frames()
             .len() as u64;
+        let repeat = repeat.into();
         repeat.validate(self.start, root_len)?;
         self.looping = false;
         if let Some(metadata) = self.metadata.as_mut() {
@@ -309,15 +313,24 @@ impl Clip {
     }
 
     pub(crate) fn at(&self, position: u64, source_phase: u64) -> Frame {
+        self.read_at(position, source_phase, true)
+    }
+    pub(crate) fn read_at(
+        &self,
+        position: u64,
+        source_phase: u64,
+        apply_repeat_fade: bool,
+    ) -> Frame {
         if !self.active || position < self.start || position >= self.end {
             return [0.0; 2];
         }
-        if let Some(repeat) = self.metadata.as_deref().and_then(|m| m.musical_repeat) {
+        if let Some(repeat) = self
+            .metadata
+            .as_deref()
+            .and_then(|m| m.musical_repeat.as_ref())
+        {
             return self.audio.as_ref().map_or([0.0; 2], |audio| {
-                repeat
-                    .source_index(self.start, position)
-                    .and_then(|index| audio.frames().get(index).copied())
-                    .unwrap_or([0.0; 2])
+                repeat.sample(self.start, position, audio.frames(), apply_repeat_fade)
             });
         }
         let offset = position - self.start;

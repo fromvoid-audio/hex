@@ -270,3 +270,53 @@ fn native_musical_outer_fade_quotes_placement_output_and_extra_pass() {
     );
     assert_eq!(quote_outer_fade_output(false, 12, 8, 20), Ok((8, 20)));
 }
+
+#[test]
+fn native_scheduled_repeat_survives_transfer_and_late_seek() {
+    if !super::super::session_source_tests::supported("native_scheduled_repeat") {
+        return;
+    }
+    let (project, bank, source) = phased_frame_fixture();
+    let mut snapshot = project.snapshot();
+    let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
+    row.duration = MAX_AUDIO_DOMAIN_FRAMES + 12;
+    row.fade = ClipFade::neutral(row.duration).unwrap();
+    let edit = row.edit.as_mut().unwrap();
+    edit.placement.as_mut().unwrap().outer_length = AudioDomainClock::Frames(row.duration);
+    edit.repeat_period = Some(6);
+    let project = hex_project::Project::from_snapshot(snapshot).unwrap();
+    let mut custody = AudioPreparationCustody::try_new_on_control().unwrap();
+    let token = custody
+        .begin_input_on_control(
+            AudioArrangementInput::new(&project, 11, bank).with_audio_prepared_revision(),
+        )
+        .ok()
+        .unwrap();
+    assert_eq!(
+        custody.phase(),
+        AudioPreparationPhase::ArrangementAndSessionSources,
+        "{:?}",
+        custody.reason()
+    );
+    let revision = custody.revision.owner_for_test().unwrap().as_ref();
+    let mut renderer = crate::Renderer::new(revision.arrangement());
+    let start = MAX_AUDIO_DOMAIN_FRAMES;
+    renderer.seek(start);
+    renderer.play();
+    let mut actual = [[0.0; 2]; 12];
+    renderer.render(&mut actual).unwrap();
+    for (i, sample) in actual.iter().enumerate() {
+        let phase = (start as usize + 2 + i) % 6;
+        assert_eq!(
+            *sample,
+            if phase < 4 {
+                source[1 + phase]
+            } else {
+                [0.0; 2]
+            }
+        );
+    }
+    assert!(custody.cancel(&token));
+    custody.cleanup_on_control();
+    assert!(custody.recover_on_control(&token).is_some());
+}

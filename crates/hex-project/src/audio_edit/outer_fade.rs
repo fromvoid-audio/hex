@@ -234,7 +234,7 @@ pub(super) fn validate_context(
     } else {
         if !projection.is_neutral()
             && clip.duration() > crate::MAX_AUDIO_DOMAIN_FRAMES
-            && projection.repeat_playback_envelope().is_none()
+            && !projection.has_repeat_clock()
         {
             return Err(Invalid(
                 "musical outer fade exceeds bounded preparation frames",
@@ -294,6 +294,17 @@ impl ProjectedOuterAudioFade<'_> {
         self.fade.is_neutral()
     }
 
+    /// Forward musical repeats keep the envelope in destination time.
+    pub fn has_repeat_clock(&self) -> bool {
+        self.author.is_some()
+            && self.view.clip().repeats()
+            && self
+                .view
+                .clip()
+                .audio_edit()
+                .is_some_and(|edit| edit.placement.is_some() && edit.content_view.is_none())
+    }
+
     /// A repeat resized in its current musical clock has one frame of fade
     /// age per destination frame. The inverse and forward tempo projections
     /// cancel, independently of the source cycle's fractional frame period.
@@ -301,12 +312,9 @@ impl ProjectedOuterAudioFade<'_> {
     pub fn repeat_playback_envelope(&self) -> Option<ClipFade> {
         let (tempo, origin) = self.author_clock()?;
         let clip = self.view.clip();
-        (clip.repeats()
-            && clip.audio_edit()?.placement.is_some()
-            && self.view.content_window().is_none()
+        (self.has_repeat_clock()
             && self.displacement == 0
             && origin == self.view.placement_reference()
-            && tempo.points().len() == 1
             && tempo == self.view.placement_tempo()
             && self.fade.validate_segment(clip.duration()).is_ok())
         .then_some(self.fade)

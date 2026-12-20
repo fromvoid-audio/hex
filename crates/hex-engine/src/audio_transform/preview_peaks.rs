@@ -62,6 +62,8 @@ impl PreparedEventSources {
 /// The neutral source of one materialized forward musical occurrence.
 #[derive(Debug)]
 pub struct PreparedEventOccurrence {
+    /// The shared PCM can have an earlier processing origin than this read.
+    pub(crate) processing_origin: i128,
     pub placement: AudioViewOccurrence,
     pub source: Arc<PreparedEventSourcePeaks>,
 }
@@ -98,9 +100,19 @@ impl PreparedEventOccurrences {
         placement: AudioViewOccurrence,
         source: Arc<PreparedEventSourcePeaks>,
     ) {
-        // Playback's admitted occurrence count bounds the copy loop.
-        self.reads
-            .push(PreparedEventOccurrence { placement, source });
+        self.push_at(placement, source, placement.root_origin);
+    }
+    pub(super) fn push_at(
+        &mut self,
+        placement: AudioViewOccurrence,
+        source: Arc<PreparedEventSourcePeaks>,
+        processing_origin: i128,
+    ) {
+        self.reads.push(PreparedEventOccurrence {
+            placement,
+            source,
+            processing_origin,
+        });
     }
 
     pub fn reads(&self) -> &[PreparedEventOccurrence] {
@@ -503,7 +515,10 @@ mod tests {
             &event_table,
             baked_view.event_source_occurrences.as_ref().unwrap()
         ));
-        assert_ne!(baked_view.audio.frames(), faded_view.audio.frames());
+        assert!(baked_view.audio.shares_pcm_with(&faded_view.audio));
+        let dry = crate::audio_transform::tests::render(&original, 0, 20_000, 127);
+        let wet = crate::audio_transform::tests::render(&baked, 0, 20_000, 97);
+        assert_ne!(dry, wet);
         let project = editor.project();
         let row = project.clip(clip).unwrap();
         let events = row.audio_events();
@@ -534,8 +549,8 @@ mod tests {
                 assert!(!coverage.has_silence);
                 let index = frame as usize;
                 assert_eq!(
-                    sample.unwrap().apply_to(view.audio.frames()[index]),
-                    baked_view.audio.frames()[index],
+                    sample.unwrap().apply_to(dry[index]),
+                    wet[index],
                     "destination frame {frame} in occurrence {:?}",
                     read.root_origin
                 );

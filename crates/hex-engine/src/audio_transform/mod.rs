@@ -2,15 +2,11 @@
 //! Structural relocation may freeze original tempo/root context independently of
 //! destination placement. Cache identity, mapping, fades and events all consume
 //! that retained processing law; a crop never restarts full-root analysis.
-//! Frame-clock placements that tile their root window loop the shared cached
-//! root without outer PCM. Musical roots at translation-free origins (one
-//! constant tempo, exact-frame onset) share a single render, so their copies and
-//! placements reuse it the same way. Other finite Once/Repeat placements compose the
-//! canonical projection into one resident outer buffer, shared with waveform
-//! preparation; their distinct cache identity retains geometry and tempo. Outer frames and summed
-//! musical full-root work each cap at 16777216; at most 8192 occurrences are
-//! admitted before PCM allocation. Unsupported streamed placement preparation
-//! refuses without changing project or media. Ordinary crops keep their path.
+//! Repeats use shared windows or a prepared schedule of source roots, with
+//! a destination envelope independent of the loop cursor. Finite output and
+//! distinct root work retain their 16777216-frame bounds. Only materialized
+//! placement traversal and optional preview tables are limited to 8192 reads.
+//! Unsupported streamed preparation refuses without changing project or media.
 //! Grouped frame events resolve every retained root before PCM work. Each source
 //! keeps its captured tempo, finite placement and fade/gain order. The container
 //! and distinct sibling programs share the 16777216-frame finite/full-root work
@@ -65,7 +61,7 @@ use std::{
     },
 };
 pub use view::AudioPreviewRoot;
-pub(crate) use view::shared_loop_plan;
+pub(crate) use view::{RepeatSchedule, shared_loop_plan};
 mod cache_store;
 mod compile_clip;
 mod prepare_audio;

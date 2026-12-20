@@ -272,3 +272,68 @@ fn negative_event_retains_live_cursor_and_original_pcm_on_left_extension_without
     }
     Ok(())
 }
+
+#[test]
+fn tempo_run_repeat_with_retained_fade_seeks_without_allocating() -> Result<(), Box<dyn Error>> {
+    use hex_project::{
+        AudioViewResizeOperation, BeatTime, ClipCommand, Tempo, TrackCommand, WarpMode,
+        default_audio_warp,
+    };
+    let mut editor = Editor::new(Project::new(48_000)?, 8)?;
+    let Created::Imported { clip, asset, .. } =
+        editor.execute(Command::from(ClipCommand::ImportAudioTrack {
+            name: "source".into(),
+            path: "original.wav".into(),
+            sample_rate: 48_000,
+            frames: 24_000,
+        }))?
+    else {
+        return Err("import".into());
+    };
+    let warp = default_audio_warp(
+        editor.project().clip(clip).ok_or("clip")?,
+        editor.project().tempo_map(),
+        WarpMode::RePitch,
+    )?;
+    for command in [
+        Command::from(ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(warp),
+        }),
+        Command::from(ClipCommand::SetClipFades {
+            clip,
+            fade_in: 120,
+            fade_out: 120,
+        }),
+        Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::RepeatOuterEnd {
+                project_frame: 240_000_000,
+            },
+        }),
+        Command::from(TrackCommand::SetTempoPoint {
+            beat: BeatTime::ONE,
+            tempo: Tempo::new(145_000_000)?,
+        }),
+    ] {
+        editor.execute(command)?;
+    }
+    let media = BTreeMap::from([(asset, Audio::new(48_000, (0..24_000).map(value).collect())?)]);
+    let revision =
+        PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)?;
+    let playback = Playback::try_from_prepared_with_session(Arc::new(revision))?;
+    let (mut control, mut callback) = prepared::channel(48_000)?;
+    control
+        .publish_with_policy_and_context_generation(playback, PublicationPolicy::InheritRuntime, 1)
+        .map_err(|_| "publication")?;
+    let mut output = [[0.0; 2]; 256];
+    for start in [0, 23_936, 180_000_000] {
+        control
+            .command(PlaybackCommand::PlayFrom(start))
+            .map_err(|_| "seek")?;
+        render(&mut callback, &mut output)?;
+        assert!(output.iter().any(|frame| frame[0] != 0.0));
+        control.reclaim();
+    }
+    Ok(())
+}

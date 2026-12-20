@@ -84,6 +84,7 @@ pub(super) enum EntryKey {
         sources: Vec<(Audio, u64, u32, u32)>,
     },
     View {
+        packed_roots: bool,
         edit: AudioClipEdit,
         tempo: Arc<hex_project::TempoMap>,
         start: u64,
@@ -99,7 +100,7 @@ pub(super) enum EntryKey {
         looping: bool,
         phase: u64,
         active: bool,
-        musical_repeat: Option<crate::MusicalRepeat>,
+        musical_repeat: Option<crate::audio_transform::RepeatSchedule>,
     },
 }
 impl EntryKey {
@@ -112,9 +113,10 @@ impl EntryKey {
         tempo_map: &hex_project::TempoMap,
         start: u64,
         duration: u64,
+        packed: bool,
     ) -> bool {
-        matches!(self, Self::View { edit: retained, tempo, start: at, duration: length }
-            if retained == edit && *length == duration
+        matches!(self, Self::View {packed_roots, edit: retained, tempo, start: at, duration: length }
+            if *packed_roots==packed && retained == edit && *length == duration
                 && (matches!(edit.domain.clock, hex_project::AudioDomainClock::Frames(_))
                     || (*at == start && tempo.as_ref() == tempo_map)))
     }

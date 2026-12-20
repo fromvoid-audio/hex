@@ -368,7 +368,7 @@ struct SourceSlot {
     reserved_phase: Option<std::num::NonZeroU64>,
     // Constant-tempo beat-locked loop schedule reserved for late installation.
     frame_view: Option<crate::clip::FrameView>,
-    musical_repeat: Option<crate::MusicalRepeat>,
+    musical_repeat: Option<crate::audio_transform::RepeatSchedule>,
     owner: Option<OwnedAudioSource>,
     // Fresh constructor root stays here after its distinct graph alias moves.
     prepared_origin: Option<OwnedAudioSource>,
