@@ -25,7 +25,7 @@ impl EditorView {
         {
             return;
         }
-        let Some(range) = self.normalized_time_selection() else {
+        let Some(range) = self.content_time_selection() else {
             let clips = self.selected_clip_ids();
             if !clips.is_empty() {
                 if cut {
@@ -64,9 +64,9 @@ impl EditorView {
         {
             return;
         }
-        let range = self.normalized_time_selection().or_else(|| {
+        let range = self.content_time_selection().or_else(|| {
             self.convert_arrangement_selection_to_time();
-            self.normalized_time_selection()
+            self.content_time_selection()
         });
         if let Some(range) = range {
             self.enqueue_arrangement_paste(Request::PasteTimeRangeInto(range));
@@ -287,7 +287,7 @@ impl EditorView {
                 return;
             };
             Request::InsertTimeRange { track, frame }
-        } else if let Some(range) = self.normalized_time_selection() {
+        } else if let Some(range) = self.content_time_selection() {
             Request::PasteTimeRangeInto(range)
         } else if let Some((track, frame)) = self
             .interaction
@@ -340,7 +340,7 @@ impl EditorView {
         {
             return false;
         }
-        let Some(range) = self.normalized_time_selection() else {
+        let Some(range) = self.content_time_selection() else {
             return false;
         };
         if self.enqueue(Request::Edit(

@@ -147,6 +147,7 @@ impl EditorView {
             revision: state.revision,
             grab_frame_offset,
             grab_track_offset: 0,
+            from_group_lane: false,
             copy_modifier: false,
             pointer_x: x,
             pointer_y: y,
@@ -180,7 +181,7 @@ impl EditorView {
         {
             return false;
         }
-        let Some(range) = self.normalized_time_selection() else {
+        let Some(range) = self.content_time_selection() else {
             return false;
         };
         let Some(state) = self.state.as_ref() else {
@@ -194,6 +195,10 @@ impl EditorView {
             .and_then(|zones| zones.target(y - lane.top, true, false))
             != Some(RangeSelectionTarget::Move)
         {
+            return false;
+        }
+        let group_lane = self.selected_group_lane();
+        if group_lane.is_some_and(|group| group != track) {
             return false;
         }
         let Some(track_offset) = range.tracks().iter().position(|item| *item == track) else {
@@ -223,6 +228,7 @@ impl EditorView {
             revision: state.revision,
             grab_frame_offset,
             grab_track_offset: track_offset,
+            from_group_lane: group_lane.is_some(),
             copy_modifier: false,
             pointer_x: x,
             pointer_y: y,
@@ -281,7 +287,10 @@ impl EditorView {
         gesture.pointer_y = y;
         gesture.free_modifier = free;
         let merge_bounce = self.merge_bounce_drag_active();
+        // A group block moves in time without remapping its children to
+        // unrelated lanes or creating tracks at a row divider.
         if !merge_bounce
+            && !gesture.from_group_lane
             && !self.interaction.time_selection_project_scope
             && let Some((before_track, timeline, insertion_line_y)) =
                 self.painted_track_insertion_target(x, y)
@@ -331,7 +340,7 @@ impl EditorView {
             else {
                 return true;
             };
-            if source_contiguous {
+            if source_contiguous && !gesture.from_group_lane {
                 let row_count = gesture.range.tracks().len();
                 let max_first = state.project.tracks().len().saturating_sub(row_count);
                 let first_index = pointer_index
@@ -551,7 +560,9 @@ impl EditorView {
                 else {
                     return true;
                 };
-                let destination_tracks = if source_contiguous {
+                let destination_tracks = if gesture.from_group_lane {
+                    gesture.range.tracks().to_vec()
+                } else if source_contiguous {
                     let Some(rows) = state.project.tracks().get(first..=last) else {
                         return true;
                     };
@@ -664,7 +675,7 @@ impl EditorView {
                 && self.audio.is_some()
                 && self.interaction.selection_intent_epoch == Some(pending.selection_intent_epoch)
                 && self.interaction.time_selection_project_scope == pending.project_scope
-                && self.normalized_time_selection().as_ref() == Some(&pending.source)
+                && self.content_time_selection().as_ref() == Some(&pending.source)
             {
                 keyboard.recovery_attempted = true;
                 pending.receipt = Receipt::new(self.project_generation);
@@ -712,7 +723,7 @@ impl EditorView {
                 .is_none_or(|cursor| cursor.generation != self.project_generation)
             || self.interaction.time_selection_project_scope != pending.project_scope
             || self
-                .normalized_time_selection()
+                .content_time_selection()
                 .is_none_or(|range| !range.same_selection(&pending.source))
         {
             return 0;
@@ -735,6 +746,8 @@ impl EditorView {
                         return 0;
                     };
                     (first, last)
+                } else if let Some(group) = self.selected_group_lane() {
+                    (group, group)
                 } else {
                     let Some((&first, rest)) = range.tracks().split_first() else {
                         return 0;

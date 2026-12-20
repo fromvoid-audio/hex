@@ -34,7 +34,7 @@ impl EditorView {
             .time_selection
             .is_some_and(|s| s.anchor_frame != s.end_frame)
         {
-            let Some(range) = self.normalized_time_selection() else {
+            let Some(range) = self.content_time_selection() else {
                 self.error = Some("time selection is no longer available".into());
                 cx.notify();
                 return true;

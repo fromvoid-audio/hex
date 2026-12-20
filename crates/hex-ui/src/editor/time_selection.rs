@@ -68,6 +68,7 @@ pub(super) struct TimeRangeMoveGesture {
     pub(super) revision: u64,
     grab_frame_offset: u64,
     grab_track_offset: usize,
+    from_group_lane: bool,
     pub(super) copy_modifier: bool,
     pub(super) pointer_x: f32,
     pub(super) pointer_y: f32,
@@ -166,3 +167,6 @@ mod retained_duplicate_tests;
 
 #[cfg(all(test, feature = "ui-test-support"))]
 mod shift_click_tests;
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod group_head_edits;

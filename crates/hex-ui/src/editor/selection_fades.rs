@@ -86,7 +86,7 @@ impl EditorView {
         if !self.arrangement_view_change_available(cx) || self.device_panel.has_pending_draft(cx) {
             return true;
         }
-        let Some(range) = self.normalized_time_selection() else {
+        let Some(range) = self.content_time_selection() else {
             self.error = Some("fade time selection is no longer available".into());
             return true;
         };
