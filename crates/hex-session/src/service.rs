@@ -104,6 +104,7 @@ pub use resident_seek::{
     ResidentArrangementSeekIntent, ResidentArrangementSeekResult, ResidentSeekHistory,
 };
 pub use truncated_import::{ImportTruncation, TruncatedImportRecovery};
+mod sampler_chop;
 pub(crate) mod sampler_export;
 mod sampler_parameter;
 use audio_sink::WorkerEvents;
@@ -235,9 +236,10 @@ pub use protocol::{
     ExportEvent, GainLaneEdit, HistorySummary, MidiTakeCompletion, NativeDeviceDropSource, Request,
     SamplerClearEdit, SamplerHistoryEdit, SamplerLoadCompletion, SamplerLoadSlot,
     SamplerLoadTarget, SamplerLoopRegionEdit, SamplerMidiEdit, SamplerParameterEdit,
-    SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceEditRequest, SaveCorrelation,
-    ServiceError, SourceUtilityMove, SubmitError, TrackCatalogPlacement, TrackClipboardAction,
-    TrackSwitchState, TrackSwitchViewObservation, TuningPreview, TuningPreviewIdentity, ViewState,
+    SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceAction, SamplerSliceEditRequest,
+    SaveCorrelation, ServiceError, SourceUtilityMove, SubmitError, TrackCatalogPlacement,
+    TrackClipboardAction, TrackSwitchState, TrackSwitchViewObservation, TuningPreview,
+    TuningPreviewIdentity, ViewState,
 };
 use protocol::{
     ControlledExport, EVENT_CAPACITY, EXPORT_EVENT_CAPACITY, REQUEST_CAPACITY,

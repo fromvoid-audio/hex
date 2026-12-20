@@ -197,7 +197,33 @@ pub struct SamplerParameterEdit {
     pub value: f64,
     pub cancel: Arc<AtomicBool>,
 }
-/// One completed sampler slice-marker edit, bound to its captured canonical target.
+/// A marker edit or an analysis request. Only the worker reads original PCM.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SamplerSliceAction {
+    Markers(hex_engine::SamplerSliceEdit),
+    Detect,
+}
+
+impl From<hex_engine::SamplerSliceEdit> for SamplerSliceAction {
+    fn from(edit: hex_engine::SamplerSliceEdit) -> Self {
+        Self::Markers(edit)
+    }
+}
+
+impl SamplerSliceAction {
+    pub(in crate::service) fn into_markers(
+        self,
+    ) -> Result<hex_engine::SamplerSliceEdit, crate::SessionError> {
+        match self {
+            Self::Markers(edit) => Ok(edit),
+            Self::Detect => Err(crate::SessionError::Invalid(
+                "sampler slice analysis was not prepared",
+            )),
+        }
+    }
+}
+
+/// One sampler slice-marker edit, bound to its captured canonical target.
 #[derive(Clone, Debug)]
 pub struct SamplerSliceEditRequest {
     pub request_id: u64,
@@ -205,7 +231,7 @@ pub struct SamplerSliceEditRequest {
     pub revision: u64,
     pub owner: SamplerParameterOwner,
     pub device: hex_project::DeviceId,
-    pub edit: hex_engine::SamplerSliceEdit,
+    pub edit: SamplerSliceAction,
     pub cancel: Arc<AtomicBool>,
 }
 /// Atomic Classic loop window shift (moves start and end together in one Undo step).

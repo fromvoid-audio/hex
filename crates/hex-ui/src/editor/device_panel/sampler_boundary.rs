@@ -1230,6 +1230,72 @@ pub(super) fn cursor_action(
     )
 }
 
+pub(super) fn chop_action(
+    view: &EditorView,
+    source: SourceTarget,
+    cx: &Context<EditorView>,
+) -> Option<gpui::Stateful<Div>> {
+    let Destination::Direct(owner, id) = source.destination else {
+        return None;
+    };
+    let pending = view.sampler_detection(id).map(|(serial, _)| serial);
+    let (selector, label, description) = if pending.is_some() {
+        (
+            "sampler-slice-cancel",
+            "cancel",
+            "cancel transient detection",
+        )
+    } else {
+        (
+            "sampler-slice-detect",
+            "chop",
+            "replace slice markers with detected transients in the trimmed region",
+        )
+    };
+    let enabled = pending.is_some() || !view.edit_pending();
+    Some(
+        hex_widgets::action(theme::text(label), theme::action_style(cx))
+            .id(selector)
+            .debug_selector(move || selector.into())
+            .px(px(4.))
+            .h(px(RULER_HEIGHT))
+            .when(!enabled, |b| b.opacity(0.4).cursor_default())
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::editor::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: theme::text(description),
+                })
+                .into()
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, _, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    if !enabled || !source.current(view) {
+                        return;
+                    }
+                    if let Some(serial) = pending {
+                        if let Some((_, cancel)) = view
+                            .sampler_detection(id)
+                            .filter(|(current, _)| *current == serial)
+                        {
+                            cancel.store(true, std::sync::atomic::Ordering::Release);
+                        }
+                    } else {
+                        view.submit_sampler_slice_edit(
+                            owner,
+                            id,
+                            hex_session::service::SamplerSliceAction::Detect,
+                        );
+                    }
+                    view.focus.focus(window);
+                    cx.notify();
+                }),
+            ),
+    )
+}
+
 pub(super) fn slice_add_action(
     view: &EditorView,
     source: SourceTarget,

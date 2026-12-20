@@ -945,6 +945,7 @@ fn exercise_slice_markers(
         "sampler-slice-label-1",
         "sampler-slice-base-note-control",
         "sampler-slice-count",
+        "sampler-slice-detect",
         "sampler-slice-add",
         "sampler-slice-remove",
     ] {
@@ -966,7 +967,11 @@ fn exercise_slice_markers(
     visual.run_until_parked();
 
     let move_req = submitted_slice_request(&editor, &mut visual);
-    let hex_engine::SamplerSliceEdit::Move { index, frame } = move_req.edit else {
+    let hex_session::service::SamplerSliceAction::Markers(hex_engine::SamplerSliceEdit::Move {
+        index,
+        frame,
+    }) = move_req.edit
+    else {
         panic!("expected Move slice edit, got {:?}", move_req.edit);
     };
     assert_eq!(index, 1);
@@ -1001,6 +1006,37 @@ fn exercise_slice_markers(
     let restored_frac = f32::from(restored.center().x - wave.left()) / f32::from(wave.size.width);
     assert!((restored_frac - 0.5).abs() < 0.02);
 
+    let detect = visual.debug_bounds("sampler-slice-detect").unwrap();
+    visual.simulate_click(detect.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-slice-marker-1").is_some());
+    let detection = submitted_slice_request(&editor, &mut visual);
+    assert_eq!(
+        detection.edit,
+        hex_session::service::SamplerSliceAction::Detect
+    );
+    let cancel = visual.debug_bounds("sampler-slice-cancel").unwrap();
+    visual.simulate_click(cancel.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        let old = view.state.as_ref().unwrap();
+        let mut event = crate::editor::arrangement_main_track_ui_test::completed_event(old);
+        event.state = Arc::new(copy_fixture_state(old));
+        assert!(detection.cancel.load(std::sync::atomic::Ordering::Acquire));
+        event.sampler_edit_complete = Some(detection.request_id);
+        event.error = Some("detection cancelled".into());
+        view.receive(event);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        visual
+            .debug_bounds("sampler-slice-marker-1")
+            .unwrap()
+            .center(),
+        marker.center()
+    );
+
     // Clicking `+slice` submits an Add slice edit.
     let add_btn = visual.debug_bounds("sampler-slice-add").unwrap();
     visual.simulate_click(add_btn.center(), Modifiers::default());
@@ -1008,7 +1044,7 @@ fn exercise_slice_markers(
     let add_req = submitted_slice_request(&editor, &mut visual);
     assert!(matches!(
         add_req.edit,
-        hex_engine::SamplerSliceEdit::Add { .. }
+        hex_session::service::SamplerSliceAction::Markers(hex_engine::SamplerSliceEdit::Add { .. })
     ));
 
     // Complete/clear pending and right-click slice marker 1 to remove it.
@@ -1031,7 +1067,7 @@ fn exercise_slice_markers(
     let remove_req = submitted_slice_request(&editor, &mut visual);
     assert_eq!(
         remove_req.edit,
-        hex_engine::SamplerSliceEdit::Remove { index: 1 }
+        hex_engine::SamplerSliceEdit::Remove { index: 1 }.into()
     );
 }
 

@@ -1194,7 +1194,10 @@ fn render_source(
                     ),
                 )
                 .when_some(slice_actions, |ruler, (add, remove)| {
-                    ruler.child(add).child(remove)
+                    ruler
+                        .children(target.and_then(|source| boundary::chop_action(view, source, cx)))
+                        .child(add)
+                        .child(remove)
                 })
                 .child(boundary::cursor_action(
                     view,
