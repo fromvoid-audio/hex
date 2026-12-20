@@ -465,7 +465,9 @@ impl AudioPreparationCustody {
                     })
                     .map_err(|_| AudioStorageError::Overflow)?,
                     source_length: usize::try_from(if transformed {
-                        shared_loop.map_or(clip.duration(), |plan| plan.root_frames)
+                        shared_loop
+                            .as_ref()
+                            .map_or(clip.duration(), |plan| plan.root_frames)
                     } else if let Some((_, length)) = stream_view {
                         length
                     } else {
@@ -494,9 +496,9 @@ impl AudioPreparationCustody {
                         clip.fade()
                     },
                     reserve_fade: transformed && !clip.retained_fade().is_neutral(),
-                    reserved_phase: shared_loop.and_then(|plan| plan.reserved_phase),
+                    reserved_phase: shared_loop.as_ref().and_then(|plan| plan.reserved_phase),
                     frame_view: clip.audio_edit().and_then(crate::clip::FrameView::new),
-                    musical_repeat: shared_loop.and_then(|plan| plan.musical_repeat),
+                    musical_repeat: shared_loop.and_then(|plan| plan.into_schedule()),
                     owner: None,
                     prepared_origin: None,
                     sparse_frames: crate::audio_transform::sparse_group_plan(clip)

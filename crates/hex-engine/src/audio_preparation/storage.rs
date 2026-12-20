@@ -57,7 +57,7 @@ impl AudioPreparationCustody {
             reserve_fade: _,
             reserved_phase: _,
             frame_view: _,
-            musical_repeat: _,
+            musical_repeat,
             owner,
             prepared_origin,
             sparse_frames: _,
@@ -68,6 +68,9 @@ impl AudioPreparationCustody {
                 probe: _,
         } in slots
         {
+            if let Some(repeat) = musical_repeat {
+                l.repeat_schedule(repeat)?;
+            }
             if let Some(map) = sparse {
                 l.sparse_map(map)?;
             }

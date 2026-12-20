@@ -2449,3 +2449,34 @@ fn grouped_gain_spans_sources_and_undo_restores_the_original_mix() {
         before
     );
 }
+
+#[test]
+fn long_group_repeat_reuses_the_composite_across_silent_gaps() {
+    let (mut editor, ids, media) = group_fixture();
+    let Created::Clip(clip) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let context = AudioTransformPreparation::default();
+    let original = render(&prepare(&editor, &media, &context), 0, 16_000, 127);
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 200_000_000,
+                },
+            },
+        ))
+        .unwrap();
+    let mut snapshot = editor.project().snapshot();
+    let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
+    row.edit.as_mut().unwrap().repeat_period = Some(20_000);
+    let editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 1).unwrap();
+    let prepared = prepare(&editor, &media, &context);
+    let actual = render(&prepared, 199_980_000, 20_000, 97);
+    assert_eq!(actual[..16_000], original);
+    assert!(actual[16_000..].iter().all(|frame| *frame == [0.0; 2]));
+}

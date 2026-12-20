@@ -1,7 +1,6 @@
 //! Destination-only fade finalization after the source program's last read.
-//! Clock-aligned repeats use one scalar envelope. Other musical fades use
-//! bounded PCM on control. The callback sees an ordinary
-//! resident clip and never evaluates a project tempo map.
+//! Clock-aligned repeats use one scalar envelope. Retimed repeats use the
+//! prepared schedule. Other musical fades use bounded PCM on control.
 use super::cache_store::{Entry, EntryKey};
 use super::preview_peaks::{
     PeakBins, PeakSummary, PreparedEventOccurrences, PreparedEventSourcePeaks,
@@ -24,6 +23,7 @@ pub(super) struct MusicalOuterFadeCache<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum OuterPlaybackFade<'a> {
     Frame(ClipFade),
+    Scheduled,
     Musical {
         projected: &'a ProjectedOuterAudioFade<'a>,
         cache: Option<MusicalOuterFadeCache<'a>>,
@@ -51,6 +51,9 @@ impl<'a> OuterPlaybackFade<'a> {
         }
         if let Some(envelope) = fade.repeat_playback_envelope() {
             return Ok(Some(Self::Frame(envelope)));
+        }
+        if fade.has_repeat_clock() && !fade.is_neutral() {
+            return Ok(Some(Self::Scheduled));
         }
         Ok(Some(Self::Musical {
             projected: fade,
@@ -94,7 +97,7 @@ pub(crate) fn materializes_musical_outer_fade(
         && !edit.domain.fade.is_neutral()
         && clip
             .projected_outer_fade(tempo)?
-            .is_some_and(|fade| fade.repeat_playback_envelope().is_none()))
+            .is_some_and(|fade| !fade.has_repeat_clock()))
 }
 
 /// The collecting Arrangement compile owns this slot for one destination clip.
@@ -122,7 +125,7 @@ impl AudioTransformPreparation {
         if duration > *remaining_frames || clip.audio.is_none() {
             return PeakSummary::default();
         }
-        // Clip::at reads dry PCM before the scalar playback envelope.
+        // Read dry PCM before both scalar and retimed playback envelopes.
         let phase = match resident_phase(clip) {
             Some(phase) => phase,
             None => return PeakSummary::default(),
@@ -138,7 +141,7 @@ impl AudioTransformPreparation {
             if index % 1024 == 0 && self.cancelled() {
                 return PeakSummary::default();
             }
-            peaks.observe(index, clip.at(frame, phase));
+            peaks.observe(index, clip.read_at(frame, phase, false));
         }
         peaks.into_summary()
     }
@@ -169,6 +172,14 @@ impl AudioTransformPreparation {
             Some(OuterPlaybackFade::Frame(fade)) => clip.with_fade(fade),
             Some(OuterPlaybackFade::Musical { projected, cache }) if !projected.is_neutral() => {
                 self.materialize_musical_outer_fade(clip, projected, cache)
+            }
+            Some(OuterPlaybackFade::Scheduled)
+                if clip
+                    .metadata
+                    .as_ref()
+                    .is_none_or(|m| m.musical_repeat.is_none()) =>
+            {
+                Err(Invalid("missing repeat fade schedule"))
             }
             _ => Ok(clip),
         }
@@ -225,7 +236,10 @@ impl AudioTransformPreparation {
         let bytes = length
             .checked_mul(std::mem::size_of::<crate::Frame>())
             .ok_or(Invalid("musical outer fade byte count overflow"))?;
-        let musical_repeat = clip.metadata.as_deref().and_then(|m| m.musical_repeat);
+        let musical_repeat = clip
+            .metadata
+            .as_deref()
+            .and_then(|m| m.musical_repeat.clone());
         let start = clip.start;
         let end = clip.end;
         let source_offset = clip.source_offset;

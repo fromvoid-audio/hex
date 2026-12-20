@@ -111,8 +111,9 @@ impl<'a> MusicalEventFadePreview<'a> {
         if edit.content_view.is_none() {
             validate_copy(clip, placement)?;
         }
-        let edit =
-            bind_occurrence_clock(edit, placement.root_origin, || Ok(source.shared_tempo()))?;
+        let edit = bind_occurrence_clock(edit, occurrence.processing_origin, || {
+            Ok(source.shared_tempo())
+        })?;
         if edit.projected_domain(tempo)?.1 != placement.root_frame_length {
             return Ok(None);
         }

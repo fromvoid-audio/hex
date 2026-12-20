@@ -49,15 +49,31 @@ impl<'a> AudioRootStorageLedger<'a> {
             streamed: _,
             sparse,
             frame_view: _,
-            musical_repeat: _,
+            musical_repeat,
         } = metadata;
         self.bytes(
             Owner::exclusive(metadata),
             Location("clip-metadata-box", 0),
             std::mem::size_of::<crate::ClipMetadata>(),
         )?;
+        if let Some(repeat) = musical_repeat {
+            self.repeat_schedule(repeat)?;
+        }
         if let Some(map) = sparse {
             self.sparse_map(map)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn repeat_schedule(
+        &mut self,
+        repeat: &'a crate::audio_transform::RepeatSchedule,
+    ) -> Result<(), AudioStorageError> {
+        if let crate::audio_transform::RepeatSchedule::Runs(program) = repeat {
+            self.bytes(
+                Owner::shared(program),
+                Location("repeat-program", 0),
+                repeat.retained_bytes(),
+            )?;
         }
         Ok(())
     }

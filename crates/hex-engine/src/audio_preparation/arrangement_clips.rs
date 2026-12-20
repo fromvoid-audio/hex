@@ -307,7 +307,7 @@ impl ArrangementClips {
                     streamed: None,
                     sparse: None,
                     frame_view: s.frame_view,
-                    musical_repeat: s.musical_repeat,
+                    musical_repeat: None,
                 }));
             }
         }
@@ -435,7 +435,7 @@ impl ArrangementClips {
                         || m.source_phase != initial_phase
                         || m.reversed != s.reversed
                         || m.fade != reserved_fade
-                        || m.frame_view != s.frame_view || m.musical_repeat != s.musical_repeat
+                        || m.frame_view != s.frame_view || m.musical_repeat.is_some()
                 })
                 || s.disposal != Disposal::Unstarted
                 || owner.handle != s.handle
@@ -456,7 +456,7 @@ impl ArrangementClips {
                             target.fade = (!s.fade.is_neutral()).then_some(s.fade);
                             target.source_phase = s.phase;
                             target.sparse = s.sparse.take();
-                            target.musical_repeat = s.musical_repeat;
+                            target.musical_repeat = s.musical_repeat.take();
                         }
                         r.clip = Some(Clip {
                             active: s.active,

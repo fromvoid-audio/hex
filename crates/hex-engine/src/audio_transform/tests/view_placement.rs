@@ -345,7 +345,9 @@ fn placement_bounds_and_cancellation_refuse_without_warming_or_leaking_pcm() {
     let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
     let edit = row.edit.as_mut().unwrap();
     edit.view_start = 0;
-    edit.view_end = BeatTime::ONE.raw() / 256;
+    // Thousands of distinct processing roots straddle the tempo seam.
+    // Repeated constant-tempo cycles outside it no longer count as work.
+    edit.view_end = BeatTime::ONE.raw() / 4096;
     edit.timing = AudioClipTiming::Musical(BeatTime::ZERO);
     let placement = edit.placement.as_mut().unwrap();
     placement.cycle_phase = 0;
@@ -703,8 +705,8 @@ fn uncommitted_repeat_gap_prepares_source_and_silence_without_cache_aliasing() {
             let prepared = context
                 .preview_repeat_period(editor.project(), clip_id, source, period)
                 .unwrap();
-            assert!(!prepared.looping, "a gapped placement must materialize");
-            let actual = prepared.audio.as_ref().unwrap().frames();
+            assert!(!prepared.looping, "silent gaps need the scheduled read");
+            let actual: Vec<_> = (0..5_200).map(|frame| prepared.at(frame, 0)).collect();
             let expected: Vec<_> = (0..5_200)
                 .map(|elapsed| {
                     let position = (phase + elapsed) % period;
@@ -1765,4 +1767,101 @@ fn long_warped_repeat_keeps_one_root_and_unwrapped_edge_fades() {
             }
         }
     }
+}
+
+#[test]
+fn instanced_repeat_tracks_tempo_seams_and_retained_fade_after_seek() {
+    use hex_project::{AudioViewResizeOperation, ClipCommand, TrackCommand};
+    let (mut editor, clip, media) = fixture_at(16_000, 8_000, 220, 220, false);
+    let settings = default_audio_warp(
+        editor.project().clip(clip).unwrap(),
+        editor.project().tempo_map(),
+        WarpMode::RePitch,
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(settings),
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::RepeatOuterEnd {
+                project_frame: 80_000_000,
+            },
+        }))
+        .unwrap();
+    for (quarter, bpm) in [(7, 145), (65, 120)] {
+        editor
+            .execute(Command::from(TrackCommand::SetTempoPoint {
+                beat: BeatTime::from_raw(BeatTime::ONE.raw() * quarter / 2),
+                tempo: Tempo::new(bpm * 1_000_000).unwrap(),
+            }))
+            .unwrap();
+    }
+    let project = editor.project();
+    let placed = project.clip(clip).unwrap();
+    let tempo = project.tempo_map();
+    let projection = hex_project::AudioViewProjection::new(placed, tempo).unwrap();
+    let fade = placed.projected_outer_fade(tempo).unwrap().unwrap();
+    let context = isolated(2 * 1024 * 1024, 1024 * 1024, 8);
+    let revision = prepare(&editor, &media, &context);
+    let frames = crate::audio_preparation::transformed::prepared_pcm_frames(project).unwrap();
+    assert!(frames < 50_000);
+    assert_eq!(
+        frames,
+        revision.arrangement().audio_clip_views()[0]
+            .audio
+            .frames()
+            .len() as u64
+    );
+    for index in [0, 3, 4, 32, 33, 9999] {
+        let occurrence = projection.occurrence(index).unwrap();
+        let start = occurrence.destination_start;
+        let end = occurrence.destination_end;
+        let actual = render(&revision, start, (end - start) as usize, 127);
+        assert!(actual.iter().any(|frame| frame[0] != 0.0));
+        assert_eq!(
+            render(&revision, end - 256, 256, 31),
+            actual[actual.len() - 256..]
+        );
+        if index == 0 || index == 9999 {
+            for (i, sample) in actual.iter().enumerate() {
+                let dry = media.values().next().unwrap().frames()[i];
+                assert_eq!(
+                    *sample,
+                    dry.map(|x| x * fade.gain_at(start + i as u64).unwrap())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn instanced_repeat_with_intro_does_not_expand_the_gate() {
+    use hex_project::{AudioViewResizeOperation as Resize, ClipCommand};
+    let (mut editor, clip, media) = fixture_at(16_000, 8_000, 0, 0, false);
+    let end = 80_000_000;
+    for operation in [
+        Resize::ScopeRange {
+            start: 2000,
+            end: 4000,
+            looping: true,
+        },
+        Resize::PlayStart { position: 500 },
+        Resize::RepeatOuterEnd { project_frame: end },
+    ] {
+        editor
+            .execute(Command::from(ClipCommand::ResizeAudioClipView {
+                clip,
+                operation,
+            }))
+            .unwrap();
+    }
+    let revision = prepare(&editor, &media, &isolated(200_000, 100_000, 2));
+    let source = media.values().next().unwrap().frames();
+    assert_eq!(render(&revision, 0, 64, 31), source[500..564]);
+    assert_eq!(render(&revision, end - 500, 64, 31), source[2000..2064]);
 }

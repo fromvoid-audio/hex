@@ -139,13 +139,50 @@ pub(in super::super) struct RootLoop {
     root_frames: u64,
 }
 
-/// Shared control-side reservation plan for placements that compile over one
-/// prepared processing root without materializing an outer PCM buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One reservation and playback decision for the compiler and native slots.
 pub(crate) struct SharedLoopPlan {
     pub(crate) root_frames: u64,
     pub(crate) reserved_phase: Option<std::num::NonZeroU64>,
-    pub(crate) musical_repeat: Option<crate::MusicalRepeat>,
+    playback: Playback,
+}
+
+enum Playback {
+    Window(RootLoop),
+    Scheduled(RepeatSchedule),
+}
+
+impl SharedLoopPlan {
+    pub(super) fn scheduled(root_frames: u64, repeat: RepeatSchedule) -> Self {
+        Self {
+            root_frames,
+            reserved_phase: None,
+            playback: Playback::Scheduled(repeat),
+        }
+    }
+    pub(crate) fn schedule(&self) -> Option<&RepeatSchedule> {
+        match &self.playback {
+            Playback::Window(_) => None,
+            Playback::Scheduled(s) => Some(s),
+        }
+    }
+    pub(crate) fn into_schedule(self) -> Option<RepeatSchedule> {
+        match self.playback {
+            Playback::Window(_) => None,
+            Playback::Scheduled(s) => Some(s),
+        }
+    }
+    pub(in super::super) fn attach(
+        self,
+        root: Audio,
+        clip: &hex_project::Clip,
+    ) -> Result<Clip, Invalid> {
+        match self.playback {
+            Playback::Window(shape) => looped_clip(root, clip, shape),
+            Playback::Scheduled(schedule) => {
+                musical_looped_clip(root, clip, self.root_frames, schedule)
+            }
+        }
+    }
 }
 
 /// Frame-clock occurrences read one identical processing root through the
@@ -237,7 +274,7 @@ pub(in super::super) fn constant_tempo_musical_root_loop(
 
 /// O(1) constant-tempo beat-locked loop schedule for musical repeat placements
 /// whose cycle has a fractional frame period (e.g. 140 BPM or 130 BPM at 48 kHz)
-/// when the clip exceeds bounded materialized outer-PCM preparation limits.
+/// without needing one buffer for each occurrence.
 pub(in super::super) fn constant_tempo_musical_repeat(
     tempo_map: &hex_project::TempoMap,
     clip: &hex_project::Clip,
@@ -327,8 +364,7 @@ pub(in super::super) fn constant_tempo_musical_repeat(
 }
 
 /// Shared reservation plan for native storage quoting and slot construction.
-/// Returns `Some` whenever the placement compiles over one prepared root
-/// without materializing an outer PCM buffer.
+/// Returns the exact prepared root storage and its playback schedule.
 pub(crate) fn shared_loop_plan(
     clip: &hex_project::Clip,
     tempo: &hex_project::TempoMap,
@@ -343,11 +379,22 @@ pub(crate) fn shared_loop_plan(
         return Ok(None);
     }
     let projection = AudioViewProjection::new(clip, tempo)?;
-    if let Some(shape) = root_loop(clip, edit, &projection)?.or(constant_tempo_musical_root_loop(
-        tempo,
-        clip,
-        edit,
-        &projection,
+    playback_plan(clip, edit, tempo, &projection)
+}
+pub(super) fn playback_plan(
+    clip: &hex_project::Clip,
+    edit: &AudioClipEdit,
+    tempo: &hex_project::TempoMap,
+    projection: &AudioViewProjection,
+) -> Result<Option<SharedLoopPlan>, Invalid> {
+    let retimed = clip.projected_outer_fade(tempo)?.is_some_and(|fade| {
+        fade.has_repeat_clock() && !fade.is_neutral() && fade.repeat_playback_envelope().is_none()
+    });
+    if retimed {
+        return runs::plan(clip, edit, projection, true);
+    }
+    if let Some(shape) = root_loop(clip, edit, projection)?.or(constant_tempo_musical_root_loop(
+        tempo, clip, edit, projection,
     )?) {
         let reserved_phase = (clip.duration() > shape.period - shape.phase)
             .then(|| std::num::NonZeroU64::new(shape.phase))
@@ -355,33 +402,15 @@ pub(crate) fn shared_loop_plan(
         return Ok(Some(SharedLoopPlan {
             root_frames: shape.root_frames,
             reserved_phase,
-            musical_repeat: None,
+            playback: Playback::Window(shape),
         }));
     }
-    let exceeds_materialized_bounds = clip.duration() > MAX_AUDIO_DOMAIN_FRAMES
-        || projection.occurrence_count() > MAX_VIEW_OCCURRENCES
-        || (matches!(edit.domain.clock, AudioDomainClock::Beats(_))
-            && projection.occurrence_count() > 1
-            && projection
-                .occurrence(0)
-                .ok()
-                .and_then(|first| {
-                    first
-                        .root_frame_length
-                        .checked_mul(projection.occurrence_count())
-                })
-                .is_none_or(|total| total > MAX_AUDIO_DOMAIN_FRAMES));
-    if exceeds_materialized_bounds
-        && let Some((root_frames, repeat)) =
-            constant_tempo_musical_repeat(tempo, clip, edit, &projection)?
+    if let Some((root_frames, repeat)) =
+        constant_tempo_musical_repeat(tempo, clip, edit, projection)?
     {
-        return Ok(Some(SharedLoopPlan {
-            root_frames,
-            reserved_phase: None,
-            musical_repeat: Some(repeat),
-        }));
+        return Ok(Some(SharedLoopPlan::scheduled(root_frames, repeat.into())));
     }
-    Ok(None)
+    runs::plan(clip, edit, projection, false)
 }
 
 /// O(1) verification that a periodic projection tiles `[clip.start(), clip.end())`
@@ -578,7 +607,7 @@ pub(in super::super) fn musical_looped_clip(
     root: Audio,
     clip: &hex_project::Clip,
     root_frames: u64,
-    repeat: crate::MusicalRepeat,
+    repeat: RepeatSchedule,
 ) -> Result<Clip, Invalid> {
     if root.frames().len() as u64 != root_frames {
         return Err(Invalid(

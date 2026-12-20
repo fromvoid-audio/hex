@@ -1,10 +1,8 @@
 //! Control-side realization of the canonical finite placement projection.
-//! A placement whose occurrences all read one shared root (frame clocks, or
-//! musical clocks at translation-free origins) and tile its window plays that
-//! root as a loop (or crop); split and copied pieces add no PCM. Other placements
-//! materialize one contiguous outer buffer shared with waveform preparation.
-//! Full processing roots keep their own cache/reservation; their crops never
-//! restart warp, source envelopes, events or fades. No callback scheduler changes.
+//! A contiguous window loops directly. Other repeats schedule one processed
+//! root per constant-tempo run and preserve roots spanning tempo changes.
+//! Only non-shared finite reads materialize the outer gate. Processing precedes
+//! crop and the destination envelope always advances independently of wraps.
 use super::*;
 use hex_project::{
     AudioClipTiming, AudioDomainClock, AudioProcessingProjection, AudioViewOccurrence,
@@ -16,12 +14,13 @@ use hex_project::{
 const MAX_VIEW_OCCURRENCES: u64 = 8_192;
 
 mod loops;
+mod runs;
 pub(crate) use loops::shared_loop_plan;
 pub(super) use loops::{
-    bind_occurrence_clock, constant_tempo_musical_repeat, constant_tempo_musical_root_loop,
-    looped_clip, musical_looped_clip, occurrence_edit, placed_clip, root_loop, validate_copy,
+    bind_occurrence_clock, looped_clip, occurrence_edit, placed_clip, root_loop, validate_copy,
     validate_copy_lengths,
 };
+pub(crate) use runs::RepeatSchedule;
 
 /// Control-only processing root for a finite placement's visual preview.
 /// The same transform cache/budget owns PCM; this shared query transfers no
@@ -405,60 +404,27 @@ impl AudioTransformPreparation {
         if source.sample_rate() != tempo_map.sample_rate() || !window_valid {
             return Err(Invalid("audio preview source differs from project media"));
         }
-        // Check O(1) zero-outer-PCM shared-root loops BEFORE materialized-buffer
-        // duration/occurrence bounds: playing one prepared root in a loop allocates
-        // zero outer PCM and needs only the single root to fit its frame bound.
-        if let Some(shape) = root_loop(clip, edit, &projection)? {
-            let first = projection.occurrence(0)?;
-            let root_edit = occurrence_edit(edit, first.root_origin, self, tempo_map)?;
-            let root = self.prepare_audio_at_tempo_with_window(
-                tempo_map,
-                &root_edit,
-                asset,
-                source,
-                window_offset,
-            )?;
-            return looped_clip(root, clip, shape).and_then(attach_fade);
-        }
-        if let Some(shape) = constant_tempo_musical_root_loop(tempo_map, clip, edit, &projection)? {
-            let first = projection.occurrence(0)?;
-            let root_edit = occurrence_edit(edit, first.root_origin, self, tempo_map)?;
-            let root = self.prepare_audio_at_tempo_with_window(
-                tempo_map,
-                &root_edit,
-                asset,
-                source,
-                window_offset,
-            )?;
-            return looped_clip(root, clip, shape).and_then(attach_fade);
-        }
-        let exceeds_materialized_bounds = clip.duration() > MAX_AUDIO_DOMAIN_FRAMES
-            || projection.occurrence_count() > MAX_VIEW_OCCURRENCES
-            || (matches!(edit.domain.clock, AudioDomainClock::Beats(_))
-                && projection.occurrence_count() > 1
-                && projection
-                    .occurrence(0)
-                    .ok()
-                    .and_then(|first| {
-                        first
-                            .root_frame_length
-                            .checked_mul(projection.occurrence_count())
-                    })
-                    .is_none_or(|total| total > MAX_AUDIO_DOMAIN_FRAMES));
-        if exceeds_materialized_bounds
-            && let Some((root_frames, repeat)) =
-                constant_tempo_musical_repeat(tempo_map, clip, edit, &projection)?
-        {
-            let first = projection.occurrence(0)?;
-            let root_edit = occurrence_edit(edit, first.root_origin, self, tempo_map)?;
-            let root = self.prepare_audio_at_tempo_with_window(
-                tempo_map,
-                &root_edit,
-                asset,
-                source,
-                window_offset,
-            )?;
-            return musical_looped_clip(root, clip, root_frames, repeat).and_then(attach_fade);
+        // A shared schedule charges distinct processed roots, never the outer gate.
+        if let Some(plan) = loops::playback_plan(clip, target.edit, tempo_map, &projection)? {
+            let root = if let Some(RepeatSchedule::Runs(program)) = plan.schedule() {
+                self.prepare_runs(
+                    ViewCompileTarget { edit, ..target },
+                    source,
+                    window_offset,
+                    program,
+                )?
+            } else {
+                let first = projection.occurrence(0)?;
+                let root_edit = occurrence_edit(edit, first.root_origin, self, tempo_map)?;
+                self.prepare_audio_at_tempo_with_window(
+                    tempo_map,
+                    &root_edit,
+                    asset,
+                    source,
+                    window_offset,
+                )?
+            };
+            return plan.attach(root, clip).and_then(attach_fade);
         }
         if clip.duration() > MAX_AUDIO_DOMAIN_FRAMES
             || projection.occurrence_count() > MAX_VIEW_OCCURRENCES
@@ -504,7 +470,7 @@ impl AudioTransformPreparation {
         }
         if canonical_cache
             && let Some(audio) = self.lookup_key(source, asset, |key| {
-                key.matches_view(edit, tempo_map, clip.start(), clip.duration())
+                key.matches_view(edit, tempo_map, clip.start(), clip.duration(), false)
             })?
         {
             return placed_clip(audio, clip).and_then(attach_fade);
@@ -592,6 +558,7 @@ impl AudioTransformPreparation {
             self.retain(Entry {
                 source: source.clone(),
                 key: EntryKey::View {
+                    packed_roots: false,
                     edit: edit.clone(),
                     tempo,
                     start: clip.start(),

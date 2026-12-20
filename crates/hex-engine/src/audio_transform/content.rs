@@ -99,7 +99,7 @@ impl AudioTransformPreparation {
         let edit = processing.as_ref();
         let tempo = self.shared_tempo(tempo_map)?;
         if let Some(audio) = self.lookup_key(source, asset, |key| {
-            key.matches_view(edit, tempo_map, clip.start(), clip.duration())
+            key.matches_view(edit, tempo_map, clip.start(), clip.duration(), false)
         })? {
             return finish(audio);
         }
@@ -214,6 +214,7 @@ impl AudioTransformPreparation {
         self.retain(Entry {
             source: source.clone(),
             key: EntryKey::View {
+                packed_roots: false,
                 edit: edit.clone(),
                 tempo,
                 start: clip.start(),
