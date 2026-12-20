@@ -75,6 +75,24 @@ pub(crate) fn record_audio(cx: &mut App, audio: Option<&mut crate::EditorAudio>)
         }
         return;
     };
+    // Read the callback's existing eight-slot history only on a counter
+    // change. Poll time is receipt time. Never attribute a miss to the latest edit.
+    let misses = status.deadline_misses.load(Acquire);
+    let starved = status.stream_starved_callbacks.load(Relaxed);
+    let (_, previous_misses, previous_starved) = diagnostics
+        .audio_overruns
+        .filter(|&(id, _, _)| id == output)
+        .unwrap_or_default();
+    if misses > previous_misses || starved > previous_starved {
+        let added = misses.saturating_sub(previous_misses);
+        let recent = status.cpu_meter.recent_misses(misses, added);
+        let missing_details = added.saturating_sub(recent.len() as u64);
+        let _ = handle.record_typed(Level::Warn, Category::Audio, &format!(
+            "audio_diag v=1 stage=audio_overrun output={output} deadline_misses={misses} starved_callbacks={starved} missing_details={missing_details} observed_revision={} observed_command={} recent={recent:?}",
+            snapshot.applied, snapshot.command
+        ));
+    }
+    diagnostics.audio_overruns = Some((output, misses, starved));
     for _ in 0..MAX_DRAIN_PER_POLL {
         let Some(event) = audio.control.take_audio_diagnostic() else {
             break;
