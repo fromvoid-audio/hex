@@ -77,7 +77,7 @@ fn pump(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-fn top_pane_switches_between_spectrum_recorder_and_reference_modes(cx: &mut TestAppContext) {
+fn reference_replaces_only_waveform_and_preserves_resized_split(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
     let project = Project::new(48_000).unwrap();
     let (window, editor) = editor_window(cx, project, Default::default());
@@ -92,13 +92,14 @@ fn top_pane_switches_between_spectrum_recorder_and_reference_modes(cx: &mut Test
     let stereo = visual.debug_bounds("project-insight-stereo").unwrap();
     let ref_btn = visual
         .debug_bounds("reference-player-mode")
-        .expect("reference mode button in spectrum header");
+        .expect("reference mode button in waveform");
 
     // Click reference mode -> renders reference player panel.
     visual.simulate_click(ref_btn.center(), Modifiers::default());
     visual.run_until_parked();
-    assert_eq!(visual.debug_bounds("reference-player"), Some(plot));
-    assert!(visual.debug_bounds("project-spectrum-plot").is_none());
+    assert_eq!(visual.debug_bounds("reference-player"), Some(waveform));
+    assert_eq!(visual.debug_bounds("project-spectrum-plot"), Some(plot));
+
     assert_eq!(
         visual.debug_bounds("project-insight-waveform"),
         Some(waveform)
@@ -108,24 +109,68 @@ fn top_pane_switches_between_spectrum_recorder_and_reference_modes(cx: &mut Test
     assert_eq!(visual.debug_bounds("reference-player-mode"), Some(ref_btn));
     assert!(visual.debug_bounds("reference-player-empty").is_some());
 
-    // Switch to recorder via sample-recorder-mode button.
-    let rec_btn = visual
-        .debug_bounds("sample-recorder-mode")
-        .expect("recorder button in reference header");
-    visual.simulate_click(rec_btn.center(), Modifiers::default());
+    // Switch to the recorder without losing the selected waveform mode.
+    visual.simulate_click(recorder.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("sample-recorder").is_some());
 
-    // Switch back to reference, then back to spectrum.
-    assert_eq!(visual.debug_bounds("sample-recorder-mode"), Some(recorder));
-    assert_eq!(visual.debug_bounds("reference-player-mode"), Some(ref_btn));
-    visual.simulate_click(ref_btn.center(), Modifiers::default());
+    // Returning from the recorder restores the selected waveform mode.
+    visual.simulate_click(recorder.center(), Modifiers::default());
     visual.run_until_parked();
-    assert!(visual.debug_bounds("reference-player").is_some());
-
-    visual.simulate_click(ref_btn.center(), Modifiers::default());
+    assert_eq!(visual.debug_bounds("reference-player"), Some(waveform));
+    let grip = visual
+        .debug_bounds("project-waveform-resize")
+        .unwrap()
+        .center();
+    let end = gpui::point(grip.x + px(60.0), grip.y);
+    visual.simulate_mouse_down(grip, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    assert_eq!(visual.debug_bounds("project-spectrum-plot"), Some(plot));
+    let resized = visual.debug_bounds("reference-player").unwrap();
+    assert_eq!(resized.size.width, waveform.size.width + px(60.0));
+    let switch = visual.debug_bounds("reference-player-mode").unwrap();
+    assert!(resized.contains(&switch.center()));
+    visual.simulate_click(switch.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("reference-player").is_none());
+    assert_eq!(
+        visual.debug_bounds("project-insight-waveform"),
+        Some(resized)
+    );
+    assert_eq!(
+        visual
+            .debug_bounds("project-spectrum-plot")
+            .unwrap()
+            .right(),
+        plot.right()
+    );
+    // The live waveform shares the divider and restores the committed width on Escape.
+    let grip = visual
+        .debug_bounds("project-waveform-resize")
+        .unwrap()
+        .center();
+    visual.simulate_mouse_down(grip, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        gpui::point(grip.x - px(100.0), grip.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("project-insight-waveform")
+            .unwrap()
+            .size
+            .width
+            < resized.size.width
+    );
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert_eq!(
+        visual.debug_bounds("project-insight-waveform"),
+        Some(resized)
+    );
     editor.read_with(&visual, |view, _| {
         assert!(!view.device_panel.reference_player.visible);
         assert!(!view.device_panel.sample_recorder.visible);
@@ -145,6 +190,7 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
     visual.run_until_parked();
 
     let plot = visual.debug_bounds("project-spectrum-plot").unwrap();
+    let waveform = visual.debug_bounds("project-insight-waveform").unwrap();
     let switch = visual.debug_bounds("reference-player-mode").unwrap();
     // Open reference player and import the WAV file.
     editor.update(&mut visual, |view, cx| {
@@ -167,7 +213,8 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
     }
 
     visual.run_until_parked();
-    assert_eq!(visual.debug_bounds("reference-player"), Some(plot));
+    assert_eq!(visual.debug_bounds("reference-player"), Some(waveform));
+    assert_eq!(visual.debug_bounds("project-spectrum-plot"), Some(plot));
     assert_eq!(visual.debug_bounds("reference-player-mode"), Some(switch));
     assert!(visual.debug_bounds("reference-waveform").is_some());
     assert!(visual.debug_bounds("transport-reference-ab").is_some());
@@ -269,9 +316,8 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
         );
     });
 
-    // Switch back to spectrum view and verify dual-color comparison overlay (`cmp`).
+    // Compare both spectra without leaving the player.
     editor.update(&mut visual, |view, cx| {
-        view.open_project_spectrum_mode(cx);
         view.toggle_reference_spectrum_compare(cx);
     });
     visual.run_until_parked();

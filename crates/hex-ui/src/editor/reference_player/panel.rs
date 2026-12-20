@@ -68,21 +68,29 @@ impl EditorView {
                 .px_1()
                 .bg(rgb(surface))
         };
-        let mut header = row().child(
-            button(
-                active_theme,
-                "load…",
-                "choose a reference audio track (wav, aiff, flac)",
-                ("reference-load-button", 0),
-            )
-            .w_auto()
-            .px_1()
-            .debug_selector(|| "reference-load-button".into())
-            .on_click(cx.listener(|view, _, _, cx| {
-                cx.stop_propagation();
-                view.prompt_load_reference_track(cx);
-            })),
-        );
+        let mut header = div()
+            .id("reference-transport")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(4.0))
+            .overflow_x_scroll()
+            .child(
+                button(
+                    active_theme,
+                    "load…",
+                    "choose a reference audio track (wav, aiff, flac)",
+                    ("reference-load-button", 0),
+                )
+                .w_auto()
+                .px_1()
+                .debug_selector(|| "reference-load-button".into())
+                .on_click(cx.listener(|view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.prompt_load_reference_track(cx);
+                })),
+            );
 
         let mut details = None;
         if let Some(track) = ref_track {
@@ -456,9 +464,11 @@ impl EditorView {
                     cx.stop_propagation();
                     view.prompt_load_reference_track(cx);
                 }))
-                .child(div().text_color(rgb(muted)).child(theme::text(
-                    "drop an audio file here or click load… to add a project reference track",
-                )))
+                .child(
+                    div()
+                        .text_color(rgb(muted))
+                        .child(theme::text("drop audio here or click load…")),
+                )
                 .children(
                     error_note
                         .map(|err| div().text_color(rgb(amber.accent)).child(theme::text(err))),
@@ -476,7 +486,7 @@ impl EditorView {
             .flex()
             .flex_col()
             .text_xs()
-            .child(header.child(modes))
+            .child(row().child(header).child(modes))
             .children(details)
             .child(body)
             .on_drop(cx.listener(|view, drag: &BrowserAudioDrag, _, cx| {

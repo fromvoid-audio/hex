@@ -719,7 +719,7 @@ the [rolling recorder](#rescue-a-sound-you-played-before-pressing-record) holds 
 
 the project spectrum starts at **1/24** octave so you can see nearby peaks in the highs. click **1/24** to cycle through **1/12**, **1/6**, **1/3** and **erb** for a smoother view. these settings only change the display.
 
-click **`reference`** in the top spectrum/recorder pane to open the project reference track player. loaded reference tracks, level-matching gain trim, and all four cue/loop slots are saved with the project and surface in missing media relinking if moved.
+click **`reference`** in the top waveform view to open the reference player beside the live spectrum. click **`waveform`** to switch back. drag the divider between the waveform and spectrum to change their widths in either view. loaded reference tracks, level-matching gain trim, and all four cue/loop slots are saved with the project and surface in missing media relinking if moved.
 
 - **load audio**: click **`load…`** or drag a wav, aiff, or flac file onto the reference player pane.
 - **seek and loop**: click the waveform to move the playhead, drag across the waveform to draw a loop region, drag loop edges to resize, `shift`-drag inside a loop to slide it, and scroll to zoom or pan.
