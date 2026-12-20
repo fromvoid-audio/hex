@@ -313,7 +313,11 @@ fn parse_comm(bytes: &[u8], is_aifc: bool) -> Result<(AiffFormat, u64), ImportEr
             b"alaw" | b"ALAW" => (AiffEncoding::Alaw, 8),
             b"ulaw" | b"ULAW" => (AiffEncoding::Ulaw, 8),
             _ => {
-                return Err(ImportError::Invalid("unsupported AIFC compression type"));
+                return Err(ImportError::UnsupportedAifc {
+                    codec: comp,
+                    sample_rate,
+                    frames: num_frames,
+                });
             }
         }
     };

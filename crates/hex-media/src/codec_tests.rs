@@ -280,7 +280,25 @@ fn aiff_and_aifc_encodings_stream_recover_and_reject_malformed() {
 
     // 5. Malformed AIFF: unsupported compression and NaN float refused
     let bad_comp = build_aiff(b"AIFC", 2, 48_000, 16, 2, Some(b"ima4"), &be16);
-    assert!(decode_audio(&bad_comp, Limits::new(bad_comp.len(), 16)).is_err());
+    let reason = decode_audio(&bad_comp, Limits::new(bad_comp.len(), 16))
+        .expect_err("unsupported compression must be refused")
+        .to_string();
+    assert!(
+        reason.contains("ima4") && reason.contains("696d6134"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("48000 hz") && reason.contains("2 frames"),
+        "{reason}"
+    );
+    let malformed = build_aiff(b"AIFC", 2, 48_000, 16, 2, Some(b"\n\xff\0/"), &be16);
+    let reason = decode_audio(&malformed, Limits::new(malformed.len(), 16))
+        .expect_err("binary codec must be refused")
+        .to_string();
+    assert!(
+        reason.contains("0aff002f") && !reason.contains(['\n', '/']),
+        "{reason}"
+    );
 
     let nan_fl32: Vec<u8> = [f32::NAN, 0.0]
         .into_iter()
