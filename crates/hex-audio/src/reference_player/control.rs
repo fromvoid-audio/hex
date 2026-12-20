@@ -160,11 +160,15 @@ impl Control {
 
     /// Audition a band of the current output, even without reference media.
     pub fn set_monitor_band(&self, band: MonitorBand) -> Result<(), Invalid> {
-        if band != MonitorBand::Full && !self.permitted() {
+        self.set_monitor_selection(band.into())
+    }
+
+    /// Publish the latest prepared range, coalescing rapid pointer motion.
+    pub fn set_monitor_selection(&self, selection: super::MonitorSelection) -> Result<(), Invalid> {
+        if selection.band() != MonitorBand::Full && !self.permitted() {
             return Err(Invalid("monitor output is unavailable"));
         }
-        self.shared.monitor_band.store(band as u32, Release);
-        Ok(())
+        self.shared.monitor.publish(selection, self.rate)
     }
 
     /// Switch A/B monitoring between the project mix (`false`) and reference track (`true`).
@@ -200,7 +204,7 @@ impl Control {
             loaded,
             playing,
             monitor_reference,
-            monitor_band: self.shared.monitor_band(),
+            monitor: self.shared.monitor.selection(),
             loop_enabled: self.loop_enabled,
             loop_start: self.loop_start,
             loop_end: self.loop_end,

@@ -467,6 +467,18 @@ impl Client {
             .set_monitor_band(band)
     }
 
+    /// Audition an edited listening preset on either monitor source.
+    pub fn set_monitor_selection(
+        &self,
+        selection: crate::reference_player::MonitorSelection,
+    ) -> Result<(), Invalid> {
+        self.endpoints
+            .owner_ref()
+            .ok_or(Invalid("audio client is closed"))?
+            .reference_player
+            .set_monitor_selection(selection)
+    }
+
     /// Read a lock-free snapshot of the current reference player state.
     pub fn reference_snapshot(&self) -> Option<crate::reference_player::Snapshot> {
         self.endpoints

@@ -98,6 +98,14 @@ pub(super) fn paint_response(
             }
         }
         for edge in [low, high] {
+            let grip = px(12.0).min(plot.size.height);
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(x(edge) - px(2.0), plot.center().y - grip * 0.5),
+                    size(px(4.0), grip),
+                ),
+                accent,
+            ));
             if edge > 0.0 && edge < 1.0 {
                 window.paint_quad(fill(
                     Bounds::new(
