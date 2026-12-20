@@ -439,6 +439,12 @@ impl Callback {
         if !self.source_matches(source) {
             return false;
         }
+        // Hosted resident playback normally borrows a private note monitor.
+        // Leave the original graph in charge throughout a ringing pause.
+        if matches!(&playback, Some(runtime_view::RuntimeMut::Ordinary(player)) if player.monitoring_ringing_effects())
+        {
+            return false;
+        }
         let Some(Mode::PausedSource {
             monitor,
             transport_epoch,

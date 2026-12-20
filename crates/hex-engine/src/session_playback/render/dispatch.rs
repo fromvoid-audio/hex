@@ -366,7 +366,8 @@ impl SessionPlayback {
             foreign,
             wave,
         } = host;
-        if self.live_input.defer_paused_source_monitor
+        if !self.monitoring_ringing_effects()
+            && self.live_input.defer_paused_source_monitor
             && !self.clocks.playing
             && (self.clocks.performance_frame != 0 || self.clocks.arrangement_frame != 0)
             && inputs.live_audio.is_none()
@@ -381,6 +382,7 @@ impl SessionPlayback {
             return Ok(());
         }
         if !output.is_empty()
+            && !self.monitoring_ringing_effects()
             && let Some(mut monitor) = self.live_input.paused_source_monitor.take()
         {
             if inputs.live_audio.is_none() && self.permits_resident_pause_source_monitor() {

@@ -399,7 +399,7 @@ fn retained_receiver_reopened_from_storage_renders_peer_without_callback_allocat
 }
 
 #[test]
-fn play_from_chases_vector_with_fresh_delay_without_callback_allocations() {
+fn play_from_chases_vector_with_continuous_delay_until_stop_without_callback_allocations() {
     let (mut editor, track, _) = editor_with_delay();
     let device = editor
         .project()
@@ -466,10 +466,23 @@ fn play_from_chases_vector_with_fresh_delay_without_callback_allocations() {
             expected_audible,
             "active notes keep their bounded release/delay tail; an after-song start stays silent",
         );
+        block(&mut callback, &mut output);
+        assert!(!control.status.playing.load(Acquire));
+        // Re-enter after the song while echoes are still in flight. The new
+        // location has no input, so only the live delay can produce audio.
+        control
+            .command(PlaybackCommand::PlayFrom(48_000_000))
+            .unwrap();
+        block(&mut callback, &mut output);
+        assert_eq!(
+            output.iter().flatten().any(|sample| sample.abs() > 1e-6),
+            expected_audible
+        );
+        // Hard reset isolates the next independent note-chase case.
+        control.stop();
+        block(&mut callback, &mut output);
+        assert_eq!(output, [[0.0; 2]; 127]);
     }
-    control.stop();
-    block(&mut callback, &mut output);
-    assert_eq!(output, [[0.0; 2]; 127]);
     control.request_shutdown();
     block(&mut callback, &mut output);
     control.reclaim();

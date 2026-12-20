@@ -53,7 +53,8 @@ pub enum PlaybackStartFade {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackCommand {
     Play,
-    /// Start at this absolute frame with fresh effect/voice history. Mutable
+    /// Start at this absolute frame with fresh voices. Effects still ringing
+    /// after a de-clicked Pause continue receiving input. Mutable
     /// Arrangement notes crossing the cursor retrigger with their remaining
     /// authored gate; analytic notes retain their direct authored-age law.
     /// This interactive action never replays audio before the cursor.

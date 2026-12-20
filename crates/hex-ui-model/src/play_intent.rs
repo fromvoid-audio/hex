@@ -23,7 +23,7 @@ struct Intent {
 pub struct Tracker {
     next_token: u64,
     latest: Option<Intent>,
-    priority_stop: bool,
+    awaiting_stop: bool,
 }
 
 pub fn has_ui_queue_capacity(pending: usize, capacity: usize) -> bool {
@@ -53,7 +53,7 @@ impl Default for Tracker {
         Self {
             next_token: 1,
             latest: None,
-            priority_stop: false,
+            awaiting_stop: false,
         }
     }
 }
@@ -81,7 +81,7 @@ impl Tracker {
             desired_playing,
             ticket: None,
         });
-        self.priority_stop = false;
+        self.awaiting_stop = false;
     }
 
     pub fn attach_ticket(&mut self, token: IntentToken, ticket: u64) {
@@ -99,7 +99,7 @@ impl Tracker {
     }
 
     pub fn desired_playing(&self, actual_playing: bool) -> bool {
-        if self.priority_stop {
+        if self.awaiting_stop {
             return false;
         }
         self.latest
@@ -109,12 +109,12 @@ impl Tracker {
     /// Priority Stop never needs a UI token or bounded-queue capacity.
     pub fn priority_stop(&mut self) {
         self.latest = None;
-        self.priority_stop = true;
+        self.awaiting_stop = true;
     }
 
     pub fn clear(&mut self) {
         self.latest = None;
-        self.priority_stop = false;
+        self.awaiting_stop = false;
     }
 
     /// Resolve only the latest intent. An earlier command's consumed ticket
@@ -125,33 +125,52 @@ impl Tracker {
         actual_playing: bool,
         rejected_ticket: Option<u64>,
     ) {
-        if self.priority_stop && !actual_playing {
-            self.priority_stop = false;
-        }
-        if self.latest.is_some_and(|intent| {
-            intent.ticket.is_some_and(|ticket| {
-                rejected_ticket == Some(ticket) || consumed_high_water >= ticket
-            })
-        }) {
-            self.latest = None;
+        if let Some(ticket) = self.latest.and_then(|intent| intent.ticket)
+            && (rejected_ticket == Some(ticket) || consumed_high_water >= ticket)
+        {
+            self.reconcile_receipt(ticket, actual_playing, rejected_ticket != Some(ticket));
+        } else {
+            self.reconcile_actual(actual_playing);
         }
     }
 
-    /// Resolve only the exact admitted action; later tickets cannot prove that
-    /// an earlier streamed action has terminated.
-    pub fn reconcile_receipt(&mut self, ticket: u64, actual_playing: bool) {
+    /// An applied Pause receipt precedes the audible end of the fade. Keep
+    /// the stopped intent until the callback catches up or a newer command
+    /// replaces it. A rejected Pause must leave the transport controllable.
+    pub fn reconcile_receipt(&mut self, ticket: u64, actual_playing: bool, applied: bool) {
         self.reconcile_actual(actual_playing);
-        if self
-            .latest
-            .is_some_and(|intent| intent.ticket == Some(ticket))
+        if let Some(intent) = self.latest
+            && intent.ticket == Some(ticket)
         {
+            self.awaiting_stop = applied && !intent.desired_playing && actual_playing;
             self.latest = None;
         }
     }
 
     pub fn reconcile_actual(&mut self, actual_playing: bool) {
-        if self.priority_stop && !actual_playing {
-            self.priority_stop = false;
+        if self.awaiting_stop && !actual_playing {
+            self.awaiting_stop = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_successful_current_pause_holds_intent_through_the_fade() {
+        let mut tracker = Tracker::default();
+        for rejected in [true, false] {
+            let pause = tracker.reserve_token().unwrap();
+            tracker.admit(pause, false);
+            tracker.attach_ticket(pause, 2);
+            tracker.reconcile_receipt(1, true, true);
+            assert!(!tracker.desired_playing(true));
+            tracker.reconcile(2, true, rejected.then_some(2));
+            assert_eq!(tracker.desired_playing(true), rejected);
+        }
+        tracker.reconcile_actual(false);
+        assert!(tracker.desired_playing(true));
     }
 }

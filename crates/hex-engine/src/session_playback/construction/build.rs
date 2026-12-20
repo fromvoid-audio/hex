@@ -699,6 +699,7 @@ impl SessionPlayback {
                 handoff_scratch: Some(handoff::HandoffScratch::new_boxed()),
                 transient_loop,
                 monitor_source_releases: false,
+                ringing_effects: false,
                 stopped_input: None,
                 linear_arrangement_export,
                 current_sampler_console: false,

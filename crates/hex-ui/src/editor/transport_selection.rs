@@ -259,6 +259,11 @@ impl EditorView {
             self.test_probes.last_transport_command = Some(PlaybackCommand::Pause);
         }
         self.queue_audio_command(PlaybackCommand::Pause);
+        // This graph's live VST3 history is intentional. Leave it on the
+        // callback until another Play supplies input or priority Stop resets it.
+        if !self.desired_playing(true) {
+            self.audio_pub.vst3_dsp_dirty = false;
+        }
     }
 
     /// A Stop reset supplies absolute frame zero until the next selection

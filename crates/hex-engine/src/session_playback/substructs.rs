@@ -167,6 +167,9 @@ pub(crate) struct HandoffPolicyState {
     // until Play or live activation. False therefore permits Main-tail-only
     // draining without ticking a fresh replacement processor's input clock.
     pub(super) monitor_source_releases: bool,
+    // A user pause keeps the original downstream processors live through
+    // restart. A private note monitor would replace them with fresh effects.
+    pub(super) ringing_effects: bool,
     // Present only for the independently prepared PCM monitor. A validated
     // rendered block keeps its private processor and delay history live.
     pub(super) stopped_input: Option<StoppedInputHistory>,

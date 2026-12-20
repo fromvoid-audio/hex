@@ -1090,10 +1090,7 @@ fn attach_vst3_device_to_view_state(view: &mut EditorView) {
 }
 
 #[gpui::test]
-fn vst3_first_play_starts_immediately_and_restart_after_pause_defers_for_buffer_reset(
-    cx: &mut TestAppContext,
-) {
-    use super::super::audio_admission::StoppedPlaybackRestore;
+fn vst3_space_pause_keeps_the_live_graph_on_restart(cx: &mut TestAppContext) {
     let mut fixture = open_applied_source(cx, Vec::new());
     let editor = fixture.editor.clone();
     editor.update(cx, |view, _| {
@@ -1128,7 +1125,7 @@ fn vst3_first_play_starts_immediately_and_restart_after_pause_defers_for_buffer_
             view.test_probes.last_transport_command,
             Some(PlaybackCommand::Pause)
         );
-        assert!(view.audio_pub.vst3_dsp_dirty);
+        assert!(!view.audio_pub.vst3_dsp_dirty);
     });
     for _ in 0..4 {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
@@ -1148,33 +1145,10 @@ fn vst3_first_play_starts_immediately_and_restart_after_pause_defers_for_buffer_
             pulse_color: 0xffffff,
             pulse_started: std::time::Instant::now(),
         });
-        view.test_probes.last_transport_command = None;
+        let frame = super::super::refresh::capture_audio_frame(view.audio_status().unwrap());
+        assert!(!view.tick_paused_vst3_buffer_reset(Some(&frame)));
         view.toggle_play();
-        assert_eq!(
-            view.audio_pub.stopped_playback_restore,
-            Some(StoppedPlaybackRestore::Preparing)
-        );
-        assert_eq!(
-            view.audio_pub.deferred_play,
-            Some((
-                PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
-                    frame: 48_000,
-                    note_chase: NoteChase::On,
-                    fade: hex_engine::PlaybackStartFade::Audition
-                }),
-                None,
-                view.project_generation,
-            ))
-        );
-        assert_eq!(
-            view.status,
-            "resetting vst3 buffers · playback starts when ready"
-        );
-        assert_eq!(view.test_probes.last_transport_command, None);
-        // Simulate restore settling cleanly: deferred PlayFromWithNoteChase dispatches.
-        view.audio_pub.stopped_playback_restore = None;
-        view.audio_pub.vst3_dsp_dirty = false;
-        assert!(view.tick_deferred_play());
+        assert!(view.audio_pub.stopped_playback_restore.is_none());
         assert!(view.audio_pub.deferred_play.is_none());
         assert!(view.audio_pub.vst3_dsp_dirty);
     });
@@ -1330,11 +1304,8 @@ fn vst3_pause_proactively_flushes_buffers_so_next_spacebar_play_starts_immediate
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
     }
     editor.update(cx, |view, _| {
-        view.toggle_play();
-        assert_eq!(
-            view.test_probes.last_transport_command,
-            Some(PlaybackCommand::Pause)
-        );
+        view.queue_audio_command(PlaybackCommand::Pause);
+        assert!(!view.desired_playing(true));
     });
     for _ in 0..4 {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
@@ -1398,7 +1369,7 @@ fn vst3_pause_proactive_reset_attempts_once_and_does_not_spin_on_failure(cx: &mu
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
     }
     editor.update(cx, |view, _| {
-        view.toggle_play();
+        view.queue_audio_command(PlaybackCommand::Pause);
     });
     for _ in 0..4 {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
