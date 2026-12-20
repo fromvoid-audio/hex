@@ -4,7 +4,7 @@
 //! projected through the tempo map at each boundary.
 use crate::{Session, SessionError, native_assets::NativeAssetDestination};
 use hex_devices::sampler::{
-    Envelope, GateMode, MAX_SLICES, Region,
+    Envelope, GateMode, Region,
     state::{AuthoredMode, SamplerState},
     v4::MAX_FADE_MS,
 };
@@ -109,24 +109,6 @@ fn source_delta_to_project(src_delta: usize, project_rate: u32, source_rate: u32
     }
 }
 
-/// Score an onset candidate by its local peak jump so >128 transient clips keep
-/// the strongest musical hits instead of failing.
-fn onset_strength(samples: &[[f32; 2]], rel: usize, window: usize) -> f32 {
-    let end = (rel + window).min(samples.len());
-    let pre_start = rel.saturating_sub(window / 2);
-    let mut attack_peak = 0.0_f32;
-    for &[l, r] in &samples[rel..end] {
-        attack_peak = attack_peak.max(l.abs().max(r.abs()));
-    }
-    let mut pre_peak = 0.0_f32;
-    for &[l, r] in &samples[pre_start..rel] {
-        pre_peak = pre_peak.max(l.abs().max(r.abs()));
-    }
-    (attack_peak - pre_peak * 0.5).max(attack_peak * 0.25)
-}
-
-/// Prepare a fresh device-original `DecodedAudio` and Slice-mode `NativeAssetDestination`
-/// directly from the session's resident original PCM without re-decoding from disk.
 pub(super) fn prepare_resident_slice(
     session: &Session,
     id: ClipId,
@@ -158,36 +140,7 @@ pub(super) fn prepare_resident_slice(
         .frames()
         .get(first..end)
         .ok_or(SessionError::Invalid("clip exceeds original"))?;
-    let hits = hex_engine::detect_transients(samples, source_rate, &mut stopped).map_err(|_| {
-        SessionError::Invalid("slice detection cancelled or unavailable · try a shorter clip")
-    })?;
-    // Pull slightly ahead of each spectral peak so attacks belong to their key.
-    let lead = (source_rate / 400) as usize;
-    let mut candidates = Vec::new();
-    for hit in hits {
-        let at = first + (hit as usize).saturating_sub(lead);
-        if at < end && at > first + lead && candidates.last().is_none_or(|&last| last < at) {
-            candidates.push(at);
-        }
-    }
-    if candidates.is_empty() {
-        return Err(SessionError::Invalid("no additional transients found"));
-    }
-    if candidates.len() > MAX_SLICES - 1 {
-        let attack_window = ((source_rate / 100) as usize).max(16);
-        let mut ranked: Vec<(usize, f32)> = candidates
-            .into_iter()
-            .map(|at| (at, onset_strength(samples, at - first, attack_window)))
-            .collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        ranked.truncate(MAX_SLICES - 1);
-        ranked.sort_by_key(|&(at, _)| at);
-        candidates = ranked.into_iter().map(|(at, _)| at).collect();
-    }
-    let mut starts = Vec::with_capacity(candidates.len() + 1);
-    starts.push(first);
-    starts.extend(candidates);
-
+    let starts = crate::service::sampler_chop::starts(samples, source_rate, first, &mut stopped)?;
     let base_note = 36u8.min((128 - starts.len()) as u8);
     let at = |frame: usize| -> Result<BeatTime, SessionError> {
         let rel_pb = source_delta_to_project(frame - first, project_rate, source_rate);

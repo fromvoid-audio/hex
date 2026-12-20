@@ -46,7 +46,7 @@ enum PendingTarget {
         revision: u64,
         owner: hex_session::service::SamplerParameterOwner,
         device: hex_project::DeviceId,
-        edit: hex_engine::SamplerSliceEdit,
+        edit: hex_session::service::SamplerSliceAction,
     },
     LoopRegion {
         generation: u64,
@@ -321,7 +321,7 @@ impl EditorView {
             && let PendingTarget::Slice {
                 owner: p_owner,
                 device: p_device,
-                edit,
+                edit: hex_session::service::SamplerSliceAction::Markers(edit),
                 ..
             } = &pending.target
             && *p_owner == owner
@@ -343,12 +343,30 @@ impl EditorView {
         Some((base_note, starts))
     }
 
+    pub(super) fn sampler_detection(
+        &self,
+        device_id: hex_project::DeviceId,
+    ) -> Option<(u64, &AtomicBool)> {
+        let pending = self.device_panel.sampler_parameter.pending.as_ref()?;
+        match &pending.target {
+            PendingTarget::Slice {
+                device,
+                edit: hex_session::service::SamplerSliceAction::Detect,
+                ..
+            } if *device == device_id && pending.target.current(self) => {
+                Some((pending.id, &pending.cancel))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn submit_sampler_slice_edit(
         &mut self,
         owner: hex_session::service::SamplerParameterOwner,
         device: hex_project::DeviceId,
-        edit: hex_engine::SamplerSliceEdit,
+        edit: impl Into<hex_session::service::SamplerSliceAction>,
     ) {
+        let edit = edit.into();
         let Some(revision) = self.state.as_ref().map(|s| s.revision) else {
             return;
         };
@@ -367,7 +385,9 @@ impl EditorView {
             self.error = Some("sampler slice target is unavailable".into());
             return;
         };
-        if let Err(error) = hex_engine::patch_sampler_slices_on_control(edit.clone(), current_state)
+        if let hex_session::service::SamplerSliceAction::Markers(markers) = &edit
+            && let Err(error) =
+                hex_engine::patch_sampler_slices_on_control(markers.clone(), current_state)
         {
             self.error = Some(error.to_string().into());
             return;

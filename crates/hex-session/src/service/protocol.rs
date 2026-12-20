@@ -31,7 +31,7 @@ pub(super) use request_methods::ControlledExport;
 pub use sampler::{
     SamplerClearEdit, SamplerHistoryEdit, SamplerLoadCompletion, SamplerLoadSlot,
     SamplerLoadTarget, SamplerLoopRegionEdit, SamplerMidiEdit, SamplerParameterEdit,
-    SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceEditRequest,
+    SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceAction, SamplerSliceEditRequest,
 };
 pub(super) use sampler::{new_sampler_load_destination, validate_sampler_load_target};
 pub use waveforms::{

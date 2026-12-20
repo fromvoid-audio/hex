@@ -1804,9 +1804,12 @@ fn resident_sampler_slice_edit_add_move_remove_and_undo_roundtrip() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let sample = dir.join("break.wav");
-    hex_export::write_float_wav_new(&sample, 48_000, 1024, &AtomicBool::new(false), |buf| {
+    let mut index = 0;
+    hex_export::write_float_wav_new(&sample, 48_000, 48_000, &AtomicBool::new(false), |buf| {
         for frame in buf.iter_mut() {
-            *frame = [0.25, -0.25];
+            let phase = index % 12000;
+            *frame = [(1.0 - phase as f32 / 64.).max(0.); 2];
+            index += 1;
         }
         Ok(())
     })
@@ -1830,7 +1833,7 @@ fn resident_sampler_slice_edit_add_move_remove_and_undo_roundtrip() {
                 max_retained_bytes: bytes * 2,
                 max_construction_peak_bytes: bytes * 3,
             },
-            max_scan_frames: 4096,
+            max_scan_frames: 100_000,
         },
     )
     .unwrap();
@@ -1884,7 +1887,7 @@ fn resident_sampler_slice_edit_add_move_remove_and_undo_roundtrip() {
             revision: sliced.state.revision,
             owner: SamplerParameterOwner::Track(track),
             device,
-            edit: hex_engine::SamplerSliceEdit::Add { frame: 400 },
+            edit: hex_engine::SamplerSliceEdit::Add { frame: 400 }.into(),
             cancel: Arc::new(AtomicBool::new(false)),
         },
     )));
@@ -1905,7 +1908,8 @@ fn resident_sampler_slice_edit_add_move_remove_and_undo_roundtrip() {
             edit: hex_engine::SamplerSliceEdit::Move {
                 index: 1,
                 frame: 600,
-            },
+            }
+            .into(),
             cancel: Arc::new(AtomicBool::new(false)),
         },
     )));
@@ -1931,7 +1935,7 @@ fn resident_sampler_slice_edit_add_move_remove_and_undo_roundtrip() {
             revision: undone.state.revision,
             owner: SamplerParameterOwner::Track(track),
             device,
-            edit: hex_engine::SamplerSliceEdit::Remove { index: 1 },
+            edit: hex_engine::SamplerSliceEdit::Remove { index: 1 }.into(),
             cancel: Arc::new(AtomicBool::new(false)),
         },
     )));
@@ -1943,6 +1947,48 @@ fn resident_sampler_slice_edit_add_move_remove_and_undo_roundtrip() {
         .unwrap()
         .1,
         vec![0]
+    );
+    let detect = |revision, cancelled| {
+        Request::SamplerEdit(SamplerEdit::Slice(
+            crate::service::SamplerSliceEditRequest {
+                request_id: 6,
+                project_generation: generation,
+                revision,
+                owner: SamplerParameterOwner::Track(track),
+                device,
+                edit: crate::service::SamplerSliceAction::Detect,
+                cancel: Arc::new(AtomicBool::new(cancelled)),
+            },
+        ))
+    };
+    for request in [
+        detect(removed.state.revision, true),
+        detect(sliced.state.revision, false),
+    ] {
+        service.submit(request).unwrap();
+        let refused = receive();
+        assert!(refused.error.is_some());
+        assert_eq!(removed.state.revision, refused.state.revision);
+    }
+    let chopped = run(detect(removed.state.revision, false));
+    let (_, starts) = hex_engine::sampler_slices_on_control(
+        chopped.state.project.device(device).unwrap().state(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(starts.len(), 4);
+    for (i, start) in starts.iter().enumerate() {
+        assert!(start.abs_diff(i * 12_000) < 600, "{starts:?}");
+    }
+    let restored = run(Request::Undo);
+    assert_eq!(
+        restored.state.project.device(device).unwrap().state(),
+        removed.state.project.device(device).unwrap().state()
+    );
+    let redone = run(Request::Redo);
+    assert_eq!(
+        redone.state.project.device(device).unwrap().state(),
+        chopped.state.project.device(device).unwrap().state()
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

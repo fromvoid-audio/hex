@@ -367,7 +367,10 @@ impl Session {
                     .device(edit.device)
                     .ok_or(SessionError::Invalid("sampler target is unavailable"))?
                     .state();
-                let state = hex_engine::patch_sampler_slices_on_control(edit.edit, original)?;
+                let state = hex_engine::patch_sampler_slices_on_control(
+                    edit.edit.into_markers()?,
+                    original,
+                )?;
                 self.resident_transition(
                     Transition::Command(Box::new(Command::from(
                         hex_project::DeviceCommand::ReplaceDeviceState {

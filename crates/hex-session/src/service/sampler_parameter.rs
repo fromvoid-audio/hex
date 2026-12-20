@@ -127,6 +127,68 @@ pub(super) fn clear_sampler_state(
         .map_err(|e| e.to_string())
 }
 
+impl SamplerSliceEditRequest {
+    /// Resolve once before publication. Keep the concrete edit across the audio fence.
+    fn prepare_markers(
+        &mut self,
+        session: &Session,
+        device: &hex_project::Device,
+    ) -> Result<bool, String> {
+        let state = device.state();
+        if self.edit == SamplerSliceAction::Detect {
+            use hex_engine::SamplerParameter::{EndFrame, StartFrame};
+            if hex_engine::sampler_slices_on_control(state)
+                .map_err(|e| e.to_string())?
+                .is_none()
+            {
+                return Err("select slice mode before chopping".into());
+            }
+            let [reference] = state.asset_references() else {
+                return Err("missing sampler source".into());
+            };
+            let original = session
+                .project()
+                .assets()
+                .find(|asset| asset.id().value() == reference.asset.value())
+                .filter(|asset| !session.project().asset_offline(asset.id()))
+                .and_then(|asset| session.native_source(asset.id()))
+                .ok_or("chopping needs an online resident sample")?;
+            let frame = |p| {
+                hex_engine::sampler_parameter_value_on_control(p, state)
+                    .map(|v| v as usize)
+                    .map_err(|e| e.to_string())
+            };
+            let first = frame(StartFrame)?;
+            let samples = original
+                .resident_frames()
+                .ok_or("chopping needs resident audio")?
+                .get(first..frame(EndFrame)?)
+                .ok_or("invalid sampler trim")?;
+            let mut stopped =
+                || self.cancel.load(Ordering::Acquire) || session.shutdown.load(Ordering::Acquire);
+            let starts =
+                super::sampler_chop::starts(samples, original.sample_rate(), first, &mut stopped)
+                    .map_err(|e| e.to_string())?;
+            if stopped() {
+                return Err("chopping cancelled".into());
+            }
+            self.edit = hex_engine::SamplerSliceEdit::Replace {
+                starts,
+                base_note: None,
+            }
+            .into();
+        }
+        let markers = self
+            .edit
+            .clone()
+            .into_markers()
+            .map_err(|e| e.to_string())?;
+        let patched = hex_engine::patch_sampler_slices_on_control(markers, state)
+            .map_err(|e| e.to_string())?;
+        Ok(patched != *state)
+    }
+}
+
 /// The sole pending native edit: one fence, serial and final completion.
 #[derive(Debug)]
 pub enum SamplerEdit {
@@ -211,10 +273,7 @@ impl SamplerEdit {
                 let device =
                     owned_sampler_device(session.project(), edit.owner, edit.device, false)
                         .ok_or("sampler slice target is unavailable")?;
-                let patched =
-                    hex_engine::patch_sampler_slices_on_control(edit.edit.clone(), device.state())
-                        .map_err(|e| e.to_string())?;
-                Ok(patched != *device.state())
+                edit.prepare_markers(session, device)
             }
             Self::LoopRegion(edit) => {
                 if edit.request_id == 0
@@ -322,10 +381,7 @@ impl SamplerEdit {
             Self::Slice(edit) => {
                 let device = owned_sampler_device(session.project(), edit.owner, edit.device, true)
                     .ok_or("sampler slice target is unavailable")?;
-                let patched =
-                    hex_engine::patch_sampler_slices_on_control(edit.edit.clone(), device.state())
-                        .map_err(|error| error.to_string())?;
-                Ok(patched != *device.state())
+                edit.prepare_markers(session, device)
             }
             Self::LoopRegion(edit) => {
                 let device = owned_sampler_device(session.project(), edit.owner, edit.device, true)
@@ -397,7 +453,10 @@ impl SamplerEdit {
                     .device(edit.device)
                     .ok_or(SessionError::Invalid("sampler target is unavailable"))?
                     .state();
-                let state = hex_engine::patch_sampler_slices_on_control(edit.edit, original)?;
+                let state = hex_engine::patch_sampler_slices_on_control(
+                    edit.edit.into_markers()?,
+                    original,
+                )?;
                 session.command_service_snapshot_with_native(
                     Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                         device: edit.device,
