@@ -38,15 +38,20 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
         carried_suppression_count,
         powered_off_receivers,
     } = candidate;
+    // Each track overwrites its own active prefix before reading it.
+    let mut candidate_occurrences = [None; crate::midi_template::MIDI_SPAN_BUFFER_CAPACITY];
     for (old_index, _) in previous.route_state.routes.iter().enumerate() {
         let old_route =
             effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
+        let changed = arrangement_instrument_changed
+            .get(old_index)
+            .copied()
+            .unwrap_or(false);
         if faded_instrument_track == Some(old_route.id)
-            || !arrangement_instrument_changed
-                .get(old_index)
-                .copied()
-                .unwrap_or(false)
             || old_route.owner != RouteOwner::Arrangement
+            || (!changed
+                && (!previous.clocks.playing
+                    || arrangement_cut != previous.clocks.arrangement_frame))
         {
             continue;
         }
@@ -70,6 +75,10 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
             .ok_or(SessionPlaybackError::UnknownTrack)?;
         let cut_frame = previous.clocks.arrangement_frame;
         let new_cut_frame = arrangement_cut;
+        let analytic = shared_sources::track_has_analytic_source(revision, new_index);
+        if !changed && !analytic {
+            continue;
+        }
         let wrap_frame = candidate_loop_end
             .map(|end| {
                 end.checked_sub(new_cut_frame)
@@ -78,9 +87,8 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
             })
             .transpose()?;
         let until_wrap = |frame: u64| wrap_frame.map_or(frame, |wrap| frame.min(wrap));
-        let mut candidate_occurrences = [None; crate::midi_template::MIDI_SPAN_BUFFER_CAPACITY];
         let mut candidate_occurrence_count = 0;
-        if shared_sources::track_has_analytic_source(revision, new_index) {
+        if changed && analytic {
             let mut overflow = false;
             new_track
                 .for_each_active_midi_span(new_cut_frame, None, |candidate, _| {
@@ -154,7 +162,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                 }
             }
         }
-        if shared_sources::track_has_analytic_source(&previous.revision, old_index) {
+        if changed && shared_sources::track_has_analytic_source(&previous.revision, old_index) {
             if previous.clocks.playing {
                 let mut failure = None;
                 old_track
@@ -382,7 +390,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
                     ),
                 )?;
             }
-        } else if shared_sources::track_has_analytic_source(revision, new_index) {
+        } else if analytic {
             // Re-enabling an instrument must not chase notes already in
             // progress; exact-boundary and later onsets remain eligible.
             // The loop wrap ends this pass: the next pass is a new onset
@@ -391,6 +399,23 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
             new_track
                 .for_each_active_midi_span(new_cut_frame, None, |span, _| {
                     if span.start >= new_cut_frame {
+                        return;
+                    }
+                    // A left repeat extension may introduce the release of a
+                    // previous cycle whose onset never played. Keep the held
+                    // cycle and all future onsets, suppress only the new past.
+                    if !changed
+                        && !previous
+                            .revision
+                            .midi_preview()
+                            .get(span.clip)
+                            .zip(revision.midi_preview().get(span.clip))
+                            .is_some_and(|(old, new)| {
+                                new.frame_start < old.frame_start
+                                    && new.frame_end == old.frame_end
+                                    && span.start < old.frame_start
+                            })
+                    {
                         return;
                     }
                     let end =

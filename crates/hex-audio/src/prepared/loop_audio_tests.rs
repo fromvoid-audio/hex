@@ -144,7 +144,7 @@ fn silent_audio_repeat_edit_publishes_during_playback_without_allocations_or_fre
     );
     assert_eq!(control.status.applied_revision.load(Acquire), revision);
     assert!(control.status.playing.load(Acquire));
-    for (offset, frame) in output.iter().enumerate().skip(256) {
+    for (offset, frame) in output.iter().enumerate() {
         let position = (128 + offset) % 1_200;
         assert_eq!(
             *frame,
@@ -1980,4 +1980,99 @@ fn faded_kicks_keep_inner_and_scope_wrap_samples_without_allocations() {
             control.reclaim();
         }
     }
+}
+
+#[test]
+fn live_loop_resize_across_playhead_does_not_step_or_duck_other_tracks() {
+    const RATE: u32 = 44_100;
+    let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
+    let mut media = BTreeMap::new();
+    let mut import = |name: &str, sample| {
+        let Created::Imported { asset, clip, .. } = editor
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: name.into(),
+                path: format!("{name}.wav").into(),
+                sample_rate: RATE,
+                frames: 4096,
+            }))
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        media.insert(asset, Audio::new(RATE, vec![sample; 4096]).unwrap());
+        clip
+    };
+    let clip = import("loop", [0.5, 0.]);
+    import("bed", [0., 0.25]);
+    let table = Arc::new(SineTable::new());
+    editor
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
+            clip,
+            edge: hex_project::TrimEdge::Left,
+            frame: 100,
+        }))
+        .unwrap();
+    let playback = |editor: &Editor| {
+        let rev = PreparedRevision::prepare(editor.project(), &media, table.clone(), None).unwrap();
+        Playback::try_from_prepared_with_session(Arc::new(rev)).unwrap()
+    };
+    let (mut control, mut callback) = channel(RATE).unwrap();
+    control.publish(playback(&editor)).unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    callback.begin_block();
+    let mut warm = [[0.; 2]; 512];
+    callback.render(&mut warm).unwrap();
+    assert_eq!(warm[511], [0.5, 0.25]);
+    let mut last = 0.5;
+    // Extend without disturbing the current read, then remove and restore
+    // audio at the playhead. Only the latter two transitions need a ramp.
+    for (end, expected) in [(8192, 0.5), (256, 0.), (8192, 0.5)] {
+        let uninterrupted = last == expected;
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                        project_frame: end,
+                    },
+                },
+            ))
+            .unwrap();
+        let revision = control.publish(playback(&editor)).unwrap();
+        let mut output = [[0.; 2]; 512];
+        let counts = allocation_counter::measure(|| {
+            for block in output.chunks_mut(128) {
+                callback.begin_block();
+                callback.render(block).unwrap();
+            }
+        });
+        assert_eq!(
+            (
+                counts.count_total,
+                counts.bytes_total,
+                counts.count_current,
+                counts.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+
+        assert_eq!(control.status.applied_revision.load(Acquire), revision);
+        for [sample, bed] in output {
+            assert_eq!(bed, 0.25);
+            if uninterrupted {
+                assert_eq!(sample, 0.5, "unaffected playback");
+            }
+            // A 5 ms ramp at 44.1 kHz changes this signal by about 0.0023 per frame.
+            assert!(
+                (sample - last).abs() < 0.003,
+                "step from {last} to {sample}"
+            );
+            last = sample;
+        }
+        assert_eq!(last, expected);
+        control.reclaim();
+    }
+    control.request_shutdown();
+    callback.begin_block();
+    control.reclaim();
 }

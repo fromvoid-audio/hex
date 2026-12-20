@@ -26,7 +26,31 @@ fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
         audio_placement(other, clip.end - 1).is_none_or(|peer| peer.end != clip.end)
     };
     match (audio_placement(old, frame), audio_placement(new, frame)) {
-        (Some(a), Some(b)) if a.start == b.start => a.source_offset != b.source_offset,
+        (Some(a), Some(b)) if a.start == b.start => {
+            if a.source_offset == b.source_offset {
+                return false;
+            }
+            // Enabling repeat can rebase a trimmed region onto a new PCM
+            // root. Its buffer offset then changes even though the playhead
+            // still reads the same audio. Compare the actual cut sample on
+            // resident resizes only. Never fetch stream pages during planning.
+            if a.end != b.end && a.audio.is_some() && b.audio.is_some() {
+                let at_cut = |track: &crate::Track, clip: &crate::Clip| {
+                    let mut sample = [[0.0; 2]];
+                    track.render_resident_clip(
+                        clip,
+                        frame,
+                        frame + 1,
+                        &mut sample,
+                        None,
+                        track.source_mix(),
+                    );
+                    sample[0]
+                };
+                return at_cut(old, a) != at_cut(new, b);
+            }
+            true
+        }
         (Some(a), Some(b)) => a.end != b.end,
         (None, Some(b)) => has_no_matching_end(b, old),
         (Some(a), None) => has_no_matching_end(a, new),
@@ -36,11 +60,11 @@ fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
 
 // The interval tree includes release tails. Ignore tails past the clip's
 // visible range and use only exact clip bounds, never sampled preview notes.
-fn midi_placement(
-    revision: &crate::PreparedRevision,
+fn midi_placement<'a>(
+    revision: &'a crate::PreparedRevision,
     track: &crate::Track,
     frame: u64,
-) -> Option<(hex_project::ClipId, u64)> {
+) -> Option<&'a crate::MidiClipPreview> {
     let instrument = track.instrument.as_ref()?;
     let mut placement = None;
     instrument.for_each_intersecting(frame, frame.saturating_add(1), None, |span| {
@@ -48,7 +72,7 @@ fn midi_placement(
             && let Some(clip) = revision.midi_preview().get(span.clip)
             && frame < clip.frame_end
         {
-            placement = Some((span.clip, clip.frame_start));
+            placement = Some(clip);
         }
     });
     placement
@@ -66,7 +90,15 @@ fn midi_moved(
 ) -> bool {
     let before = midi_placement(old, old_track, frame);
     let after = midi_placement(new, new_track, frame);
-    if before == after {
+    if before.is_none() && after.is_none() {
+        return false;
+    }
+    // A repeat resize keeps one edge fixed. The same sounding clip
+    // remains anchored even when extending its start to an earlier cycle.
+    if let (Some(a), Some(b)) = (before, after)
+        && a.clip_id == b.clip_id
+        && (a.frame_start == b.frame_start || a.frame_end == b.frame_end)
+    {
         return false;
     }
     // Powering down can remove the mutable descriptor itself. Its absence
@@ -74,9 +106,10 @@ fn midi_moved(
     let mutable_track = old_track
         .canonical_track_id()
         .filter(|_| old_track.has_mutable_instrument() && new_track.has_mutable_instrument());
-    let moved = |(id, start), other: &crate::PreparedRevision, added| {
+    let moved = |placement: &crate::MidiClipPreview, other: &crate::PreparedRevision, added| {
+        let id = placement.clip_id;
         other.midi_preview().get(id).map_or(added, |clip| {
-            clip.frame_start != start
+            clip.frame_start != placement.frame_start
                 || mutable_track
                     .is_some_and(|track| other.arrangement_midi_start(track, id).is_none())
         })
