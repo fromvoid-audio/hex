@@ -69,9 +69,10 @@ class DeviceLayoutGuardTests(unittest.TestCase):
 
             instrument = root / guard.TRACK_INSTRUMENT
             original = instrument.read_text()
-            instrument.write_text(original.replace("wavetable_panel::render_body", "unbound_panel"))
+            instrument.write_text(original.replace("wavetable_panel::render_body", "unbound_panel").replace("dyadra_panel::render_body", "unbound_panel"))
             errors = guard.analyze(root, gallery=False)
             self.assertTrue(any("wavetable_panel::render_body" in error for error in errors), errors)
+            self.assertTrue(any("render_instrument: missing shared call dyadra_panel::render_body" in error for error in errors), errors)
             instrument.write_text(original)
 
             rows = root / guard.PANEL / "parameter_rows.rs"
