@@ -389,7 +389,7 @@ impl Render for EditorView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(gpui::rgba(0x00000088))
+                        .bg(active_theme.modal_backdrop())
                         .child(
                             div()
                                 .flex()
