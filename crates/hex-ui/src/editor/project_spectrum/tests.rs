@@ -1236,6 +1236,7 @@ fn spectrum_listening_controls_toggle_without_freezing_and_reset_on_close(cx: &m
         ("project-spectrum-listen-low", MonitorBand::Low),
         ("project-spectrum-listen-low", MonitorBand::Full),
         ("project-spectrum-listen-sub", MonitorBand::Sub),
+        ("project-spectrum-listen-low", MonitorBand::Low),
         ("project-spectrum-listen-full", MonitorBand::Full),
         ("project-spectrum-listen-mid", MonitorBand::Mid),
         ("project-spectrum-listen-full", MonitorBand::Full),
@@ -1391,7 +1392,13 @@ fn spectrum_combines_adjacent_and_separated_listening_bands(cx: &mut TestAppCont
         ),
     ] {
         let button = visual.debug_bounds(selector).unwrap().center();
-        visual.simulate_click(button, Modifiers::default());
+        visual.simulate_click(
+            button,
+            Modifiers {
+                platform: true,
+                ..Default::default()
+            },
+        );
         visual.run_until_parked();
         fixture.editor.update(&mut visual, |view, _| {
             let response = view.project_spectrum_config(Vec::new()).response.unwrap();
@@ -1405,6 +1412,16 @@ fn spectrum_combines_adjacent_and_separated_listening_bands(cx: &mut TestAppCont
             }
         });
     }
+    // A plain click on one of several selected bands isolates it.
+    let low = visual
+        .debug_bounds("project-spectrum-listen-low")
+        .unwrap()
+        .center();
+    visual.simulate_click(low, Modifiers::default());
+    visual.run_until_parked();
+    fixture.editor.read_with(&visual, |view, _| {
+        assert_eq!(view.spectrum_monitor_band(), Some(MonitorBand::Low.into()));
+    });
     let full = visual
         .debug_bounds("project-spectrum-listen-full")
         .unwrap()

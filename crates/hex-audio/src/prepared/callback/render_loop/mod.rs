@@ -309,5 +309,18 @@ impl Callback {
             }
             offset += chunk_len;
         }
+
+        // The reference joins after main processing. Fold the listening bus after
+        // the A/B fade and filters, leaving stereo analysis and reference gain intact.
+        let mono = self
+            .custody
+            .active()
+            .and_then(ActivePublication::current)
+            .is_some_and(|active| active.playback.main_mono());
+        if mono {
+            for frame in output {
+                *frame = [(frame[0] + frame[1]) * 0.5; 2];
+            }
+        }
     }
 }

@@ -433,3 +433,37 @@ fn reference_player_and_master_spectrum_capture_concurrently_without_callback_al
     drop(reader);
     reaper.shutdown_and_join().unwrap();
 }
+
+#[test]
+fn reference_follows_installed_main_mono_while_transport_is_stopped() {
+    let rate = 48_000;
+    for (mono, expected) in [(true, [0.25, 0.25]), (false, [0.75, -0.25])] {
+        let mut snapshot = hex_project::Project::new(rate).unwrap().snapshot();
+        snapshot.main_mono = mono;
+        let revision = hex_engine::PreparedRevision::prepare(
+            &hex_project::Project::from_snapshot(snapshot).unwrap(),
+            &Default::default(),
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap();
+        let (mut control, mut callback) = channel_with_spectrum(rate, None).unwrap();
+        control
+            .publish_with_policy_and_context_generation(
+                Playback::from_prepared(Arc::new(revision)),
+                PublicationPolicy::InstallFreshRuntime,
+                1,
+            )
+            .unwrap();
+        let audio = hex_engine::Audio::new(rate, vec![[0.75, -0.25]; 4096]).unwrap();
+        control.reference_player.load(Arc::new(audio)).unwrap();
+        control.reference_player.set_playing(true).unwrap();
+        control.reference_player.set_monitor(true).unwrap();
+        let mut block = [[0.; 2]; 256];
+        for _ in 0..8 {
+            callback.begin_block();
+            callback.render(&mut block).unwrap();
+        }
+        assert_eq!(block[255], expected);
+    }
+}

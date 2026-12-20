@@ -11,13 +11,24 @@ impl EditorView {
             .map(|s| s.monitor)
     }
 
-    pub(super) fn toggle_spectrum_band(&self, band: MonitorBand, cx: &mut Context<Self>) {
+    pub(super) fn toggle_spectrum_band(
+        &self,
+        band: MonitorBand,
+        combine: bool,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(audio) = &self.audio {
             let Some(current) = self.spectrum_monitor_band() else {
                 return;
             };
             // The controls reflect the accepted audio setting on the next paint.
-            let _ = audio.control.set_monitor_selection(current.toggle(band));
+            let single = MonitorSelection::from(band);
+            let selection = if combine || current == single {
+                current.toggle(band)
+            } else {
+                single
+            };
+            let _ = audio.control.set_monitor_selection(selection);
             cx.notify();
         }
     }

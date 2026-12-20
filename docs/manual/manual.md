@@ -726,7 +726,8 @@ click **`reference`** in the top spectrum/recorder pane to open the project refe
 - **four storable cue/loop slots (`1`–`4`)**: click an empty slot to store the current playhead and loop region; click a stored slot to recall it immediately; `shift`-click to overwrite, `option`-click to toggle per-slot looping, or right-click to clear.
 - **quick a/b toggle (`shift+r`)**: click **`ref` / `mix`** in the transport bar, spectrum controls, or reference player—or press **`shift+r`** globally anywhere in hex (outside text fields)—for a click-free crossfade between monitoring your mix and the reference track. while **`ref`** is active, the top scrolling multiband waveform, stereometer/correlation/balance/level insight views, and spectrum analyzer display live reference track data instead of the project mix.
 - **lufs volume match (`match`)**: click **`match`** beside the gain trim to level-match the reference track (or its active loop region when looping) to your project mix’s short-term bs.1770-4 lufs in one undoable, saved trim edit. if your mix has not played yet, **`match…`** arms and applies automatically once playback measures your mix; recalling another cue/loop slot while matched re-matches to that section.
-- **listen** in the spectrum isolates **sub** (below 60 hz), **low** (60–250 hz), **mid** (250 hz–2 khz), **presence** (2–6 khz), or **high** (above 6 khz). press **`shift+r`** to compare the same band on your mix and reference. select **full**, click the active band again, or leave the spectrum to restore full range. this only changes what you hear. analysis, recordings, and exports stay full-range.
+- **listen** in the spectrum isolates **sub** (below 60 hz), **low** (60–250 hz), **mid** (250 hz–2 khz), **presence** (2–6 khz), or **high** (above 6 khz). click a band to switch to it. hold **command** while clicking to add or remove bands. press **`shift+r`** to compare the same bands on your mix and reference. select **full**, click the active band again, or leave the spectrum to restore full range. this only changes what you hear. analysis, recordings, and exports stay full-range.
+- **mono** beside the bands sums the left and right channels of the mix or reference. click again for stereo. mono saves with the project and also affects the main mix export.
 - **overlaid spectrum comparison (`cmp`)**: click **`cmp`** in the spectrum controls or reference player to overlay the live reference track spectrum (amber) alongside your project master spectrum in distinct colors, even while monitoring **`ref`**.
 
 **load from the browser.** drag an audio file from the browser directly onto the reference player. press `shift+r` to compare it with your mix. the main insight display stays live when you select another track or drag and release an arrangement time selection.
@@ -846,7 +847,7 @@ in arrangement, open a track’s input or output menu and hover a routing choice
 - **sidechain**: `compressor`, `gate`, `filter`, and compatible vst3 effects accept external stereo sidechain keys with dedicated sidechain gain, mix, and eq filtering.
 
 - type in a track input or output dropdown to filter routing choices by fuzzy search. soloed destinations keep their external sidechain keys active, and sidechain routing can be edited while a vst3 instrument plays.
-- use **fx** on a track or on main to bypass its processing while keeping instruments audible and individual device bypass settings intact. use **mono** on main to sum its output to mono. these controls are available in arrangement and console and save with the project.
+- use **fx** on a track or on main to bypass its processing while keeping instruments audible and individual device bypass settings intact. this setting saves with the project.
 
 - unmuting a member track or enabling its solo also unmutes its enclosing groups. solo remains assigned to the member track.
 
@@ -1533,7 +1534,7 @@ every tagged hex release records its user-visible additions, improvements, and f
 - save the current project as your default template for new projects, or reset the template to start blank again.
 - tap `l` to place a review bookmark at the play point. click to jump to it. hold `l` briefly, then drag to move it or click to remove it. use `w` to loop the selection and hold `w` while clicking a section's play button to loop that section.
 - press `shift+v` to paste the arrangement clipboard as bounced audio. hold `shift+b` while dragging clips or a time range to merge the bounce into the destination track, including its source track.
-- use `fx` to bypass processing on a track or on main while keeping instruments audible. use `mono` on main to sum its output to mono. both controls save with the project.
+- use `fx` to bypass processing on a track or on main while keeping instruments audible. use `mono` beside the spectrum filters to sum the mix or reference to mono. both controls save with the project.
 
 ### instruments and effects
 
