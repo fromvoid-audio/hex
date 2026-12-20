@@ -26,55 +26,102 @@ impl MonitorBand {
         Self::High,
     ];
 
+    fn bit(self) -> u8 {
+        if self == Self::Full {
+            0
+        } else {
+            1 << (self as u8 - 1)
+        }
+    }
+
     pub fn response_db(self, rate: u32) -> impl Fn(f64) -> f32 {
         MonitorSelection::from(self).response_db(rate)
     }
 }
 
-/// A listening preset and its actual cutoffs in whole Hz. Zero encodes an open edge.
+/// Five buttons can form at most three separated runs (sub + mid + high).
+const MAX_RUNS: usize = 3;
+const EDGES: [u16; 6] = [0, 60, 250, 2000, 6000, 0];
+
+/// Selected presets and the two draggable outside cutoffs, packed together
+/// for atomic publication. Zero denotes an open edge or an empty (bypass) mask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MonitorSelection {
-    band: MonitorBand,
+    mask: u8,
     low: u16,
     high: u16,
 }
 
 impl From<MonitorBand> for MonitorSelection {
     fn from(band: MonitorBand) -> Self {
-        let (low, high) = match band {
-            MonitorBand::Full => (0, 0),
-            MonitorBand::Sub => (0, 60),
-            MonitorBand::Low => (60, 250),
-            MonitorBand::Mid => (250, 2000),
-            MonitorBand::Presence => (2000, 6000),
-            MonitorBand::High => (6000, 0),
-        };
-        Self { band, low, high }
+        Self::presets(band.bit())
     }
 }
 
 impl MonitorSelection {
+    fn presets(mask: u8) -> Self {
+        if mask == 0 {
+            return Self::default();
+        }
+        Self {
+            mask,
+            low: EDGES[mask.trailing_zeros() as usize],
+            high: EDGES[(u8::BITS - mask.leading_zeros()) as usize],
+        }
+    }
+
+    pub fn contains(self, band: MonitorBand) -> bool {
+        if band == MonitorBand::Full {
+            self.mask == 0
+        } else {
+            self.mask & band.bit() != 0
+        }
+    }
+
+    /// Clicking a modified preset restores the selected cutoffs before bypass.
+    pub fn toggle(self, band: MonitorBand) -> Self {
+        if band == MonitorBand::Full {
+            return Self::default();
+        }
+        if self.contains(band) && self.modified() {
+            return Self::presets(self.mask);
+        }
+        Self::presets(self.mask ^ band.bit())
+    }
+
     pub fn new(band: MonitorBand, low: Option<u16>, high: Option<u16>) -> Result<Self, Invalid> {
-        if band == MonitorBand::Full
-            || low.unwrap_or(20) >= high.unwrap_or(20000)
+        Self::from(band).with_cutoffs(low, high)
+    }
+
+    pub fn with_cutoffs(self, low: Option<u16>, high: Option<u16>) -> Result<Self, Invalid> {
+        let selection = Self {
+            mask: self.mask,
+            low: low.unwrap_or_default(),
+            high: high.unwrap_or_default(),
+        };
+        if self.mask == 0
             || low.is_some_and(|hz| hz < 20)
-            || high.is_some_and(|hz| hz > 20000)
+            || high.is_some_and(|hz| !(21..=20000).contains(&hz))
+            || selection
+                .ranges()
+                .any(|(lo, hi)| lo.unwrap_or(20) >= hi.unwrap_or(20000))
         {
             return Err(Invalid("invalid listening range"));
         }
-        Ok(Self {
-            band,
-            low: low.unwrap_or_default(),
-            high: high.unwrap_or_default(),
-        })
+        Ok(selection)
     }
 
+    /// Lowest selected preset, or Full when bypassed. Use contains for button state.
     pub fn band(self) -> MonitorBand {
-        self.band
+        if self.mask == 0 {
+            MonitorBand::Full
+        } else {
+            MonitorBand::ALL[self.mask.trailing_zeros() as usize + 1]
+        }
     }
 
     pub fn modified(self) -> bool {
-        self != self.band.into()
+        self != Self::presets(self.mask)
     }
 
     pub fn cutoffs_hz(self) -> (Option<u16>, Option<u16>) {
@@ -84,22 +131,71 @@ impl MonitorSelection {
         )
     }
 
-    /// Control-side steady-state gain for the listening overlay. Reuse the
-    /// monitor's actual coefficients, including the low-rate Nyquist rules.
+    /// Ordered audible ranges. Merge neighboring bands before designing filters
+    /// so there is no crossover at a shared boundary.
+    pub fn ranges(self) -> impl Iterator<Item = (Option<u16>, Option<u16>)> {
+        let mut remaining = self.mask;
+        std::iter::from_fn(move || {
+            if remaining == 0 {
+                return None;
+            }
+            let start = remaining.trailing_zeros();
+            let end = start + (remaining >> start).trailing_ones();
+            let low = if remaining == self.mask {
+                self.low
+            } else {
+                EDGES[start as usize]
+            };
+            remaining &= u8::MAX << end;
+            let high = if remaining == 0 {
+                self.high
+            } else {
+                EDGES[end as usize]
+            };
+            Some(((low != 0).then_some(low), (high != 0).then_some(high)))
+        })
+    }
+
+    fn banks(self, rate: f64) -> impl Iterator<Item = Sections> {
+        self.ranges()
+            .map(move |(low, high)| Self::sections(low, high, rate))
+    }
+
+    /// Sum complex responses just as the monitor sums parallel sample paths.
     pub fn response_db(self, rate: u32) -> impl Fn(f64) -> f32 {
         let rate = f64::from(rate);
-        let sections = self.sections(rate);
+        let banks: Vec<_> = self.banks(rate).collect();
         move |hz| {
-            let gain = sections
-                .iter()
-                .map(|section| section.magnitude_at_hz(hz, rate).unwrap_or(0.0))
-                .product::<f64>();
-            (20.0 * gain.clamp(1e-8, 1.0).log10()) as f32
+            if banks.is_empty() {
+                return 0.;
+            }
+            if !hz.is_finite() || hz < 0. || hz > rate * 0.5 || rate == 0. {
+                return -160.;
+            }
+            let omega = std::f64::consts::TAU * hz / rate;
+            let (s, c) = omega.sin_cos();
+            let (s2, c2) = (2. * omega).sin_cos();
+            let mut sum = (0., 0.);
+            for bank in &banks {
+                let mut gain = (1., 0.);
+                for b in bank {
+                    let nr = b.b0 + b.b1 * c + b.b2 * c2;
+                    let ni = -b.b1 * s - b.b2 * s2;
+                    let dr = 1. + b.a1 * c + b.a2 * c2;
+                    let di = -b.a1 * s - b.a2 * s2;
+                    let norm = dr * dr + di * di;
+                    let re = (nr * dr + ni * di) / norm;
+                    let im = (ni * dr - nr * di) / norm;
+                    gain = (gain.0 * re - gain.1 * im, gain.0 * im + gain.1 * re);
+                }
+                sum.0 += gain.0;
+                sum.1 += gain.1;
+            }
+            (20. * sum.0.hypot(sum.1).max(1e-8).log10()) as f32
         }
     }
 
-    fn sections(self, rate: f64) -> Sections {
-        let (low, high) = self.cutoffs_hz();
+    fn sections(low: Option<u16>, high: Option<u16>, rate: f64) -> Sections {
         let (low, high) = (low.map(f64::from), high.map(f64::from));
         let mut sections = [BiquadCoefficients::IDENTITY; 4];
         // Fourth-order Butterworth at each edge. At low device rates an upper
@@ -130,12 +226,13 @@ impl MonitorSelection {
 pub(super) struct Mailbox {
     epoch: AtomicU64,
     key: AtomicU64,
-    coefficients: [[AtomicU64; 5]; 4],
+    coefficients: [[[AtomicU64; 5]; 4]; MAX_RUNS],
 }
 
 impl Mailbox {
     pub(super) fn publish(&self, selection: MonitorSelection, rate: u32) -> Result<(), Invalid> {
-        let sections = selection.sections(f64::from(rate));
+        let mut banks = selection.banks(f64::from(rate));
+        let prepared: [_; MAX_RUNS] = std::array::from_fn(|_| banks.next());
         let epoch = self.epoch.load(SeqCst);
         if epoch & 1 != 0
             || self
@@ -145,13 +242,15 @@ impl Mailbox {
         {
             return Err(Invalid("listening filter update in progress"));
         }
-        for (row, c) in self.coefficients.iter().zip(sections) {
-            for (slot, value) in row.iter().zip([c.b0, c.b1, c.b2, c.a1, c.a2]) {
-                slot.store(value.to_bits(), SeqCst);
+        for (bank, sections) in self.coefficients.iter().zip(prepared.into_iter().flatten()) {
+            for (row, c) in bank.iter().zip(sections) {
+                for (slot, value) in row.iter().zip([c.b0, c.b1, c.b2, c.a1, c.a2]) {
+                    slot.store(value.to_bits(), SeqCst);
+                }
             }
         }
         self.key.store(
-            (selection.band as u64) << 32
+            u64::from(selection.mask) << 32
                 | u64::from(selection.low) << 16
                 | u64::from(selection.high),
             SeqCst,
@@ -167,10 +266,7 @@ impl Mailbox {
     pub(super) fn selection(&self) -> MonitorSelection {
         let key = self.key.load(SeqCst);
         MonitorSelection {
-            band: MonitorBand::ALL
-                .get((key >> 32) as usize)
-                .copied()
-                .unwrap_or_default(),
+            mask: (key >> 32) as u8,
             low: (key >> 16) as u16,
             high: key as u16,
         }
@@ -182,42 +278,62 @@ impl Mailbox {
         if selection == current || epoch & 1 != 0 {
             return None;
         }
-        let sections = self.coefficients.each_ref().map(|row| {
-            let [b0, b1, b2, a1, a2] = row.each_ref().map(|slot| f64::from_bits(slot.load(SeqCst)));
-            BiquadCoefficients { b0, b1, b2, a1, a2 }
-        });
-        (self.epoch.load(SeqCst) == epoch).then_some(Path {
+        let mut path = Path {
             selection,
-            sections,
             ..Path::default()
-        })
+        };
+        for (bank, slots) in path
+            .banks
+            .iter_mut()
+            .zip(&self.coefficients)
+            .take(selection.ranges().count())
+        {
+            bank.sections = slots.each_ref().map(|row| {
+                let [b0, b1, b2, a1, a2] =
+                    row.each_ref().map(|slot| f64::from_bits(slot.load(SeqCst)));
+                BiquadCoefficients { b0, b1, b2, a1, a2 }
+            });
+            path.count += 1;
+        }
+        (self.epoch.load(SeqCst) == epoch).then_some(path)
     }
+}
+
+#[derive(Default)]
+struct Bank {
+    sections: Sections,
+    states: [[[f64; 2]; 2]; 4],
 }
 
 #[derive(Default)]
 struct Path {
     selection: MonitorSelection,
-    sections: Sections,
-    states: [[[f64; 2]; 2]; 4],
+    banks: [Bank; MAX_RUNS],
+    count: usize,
 }
 
 impl Path {
     fn filter(&mut self, input: Frame) -> Frame {
-        if self.selection.band == MonitorBand::Full {
+        if self.count == 0 {
             return input;
         }
-        let mut pair = input.map(f64::from);
-        for (coeff, states) in self.sections.iter().zip(&mut self.states) {
-            for (sample, state) in pair.iter_mut().zip(states) {
-                *sample = coeff.process_tdf2(*sample, state);
+        let mut sum = [0.; 2];
+        for bank in self.banks.iter_mut().take(self.count) {
+            let mut pair = input.map(f64::from);
+            for (coeff, states) in bank.sections.iter().zip(&mut bank.states) {
+                for (sample, state) in pair.iter_mut().zip(states) {
+                    *sample = coeff.process_tdf2(*sample, state);
+                }
             }
+            sum[0] += pair[0];
+            sum[1] += pair[1];
         }
-        pair.map(|s| s as f32)
+        sum.map(|s| s as f32)
     }
 }
 
 /// Coefficients are prepared on control. Finish each 10 ms transition
-/// before taking the latest request, bounding callback work to two stereo paths.
+/// before taking the latest request, bounding callback work to two paths of at most three stereo banks each.
 pub(super) struct Monitor {
     current: Path,
     next: Path,
@@ -253,7 +369,7 @@ impl Monitor {
                 if let Some(path) = pending.take() {
                     self.next = path;
                     self.remaining = self.duration;
-                } else if self.current.selection.band == MonitorBand::Full {
+                } else if self.current.count == 0 {
                     return;
                 }
             }

@@ -13,13 +13,11 @@ impl EditorView {
 
     pub(super) fn toggle_spectrum_band(&self, band: MonitorBand, cx: &mut Context<Self>) {
         if let Some(audio) = &self.audio {
-            let target = if self.spectrum_monitor_band() == Some(band.into()) {
-                MonitorBand::Full
-            } else {
-                band
+            let Some(current) = self.spectrum_monitor_band() else {
+                return;
             };
             // The controls reflect the accepted audio setting on the next paint.
-            let _ = audio.control.set_monitor_band(target);
+            let _ = audio.control.set_monitor_selection(current.toggle(band));
             cx.notify();
         }
     }
@@ -655,7 +653,6 @@ impl EditorView {
         {
             return Some(response.clone());
         }
-        let (low, high) = band.cutoffs_hz();
         let log_span = (max_hz / MIN_PLOT_HZ).ln();
         let position = |hz: u16| ((hz as f32 / MIN_PLOT_HZ).ln() / log_span).clamp(0.0, 1.0);
         let gain = band.response_db(rate);
@@ -667,7 +664,10 @@ impl EditorView {
             })
             .collect();
         let response = SpectrumPlotResponse {
-            passband: [low.map_or(0.0, position), high.map_or(1.0, position)],
+            passbands: band
+                .ranges()
+                .map(|(low, high)| [low.map_or(0.0, position), high.map_or(1.0, position)])
+                .collect(),
             curve_db,
         };
         *cache = Some((band, rate, max_hz, response.clone()));

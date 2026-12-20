@@ -69,24 +69,18 @@ pub(super) fn paint_response(
     style: ControlStyle,
     window: &mut Window,
 ) {
-    let [low, high] = response.passband;
+    let Some([low, high]) = response.outer_edges() else {
+        return;
+    };
     let span = config.max_dbfs - config.min_dbfs;
-    if !(0.0..=1.0).contains(&low)
-        || !(low..=1.0).contains(&high)
-        || !span.is_finite()
-        || span <= 0.0
-    {
+    if !span.is_finite() || span <= 0.0 {
         return;
     }
     let x = |fraction: f32| plot.left() + plot.size.width * fraction;
     let accent = Hsla::from(rgb(style.accent));
     let shade = Hsla::from(rgb(0x000000)).opacity(0.52);
     window.with_content_mask(Some(ContentMask { bounds: plot }), |window| {
-        for (start, end, color) in [
-            (0.0, low, shade),
-            (low, high, accent.opacity(0.075)),
-            (high, 1.0, shade),
-        ] {
+        let mut paint = |start, end, color: Hsla| {
             if end > start {
                 window.paint_quad(fill(
                     Bounds::new(
@@ -96,7 +90,17 @@ pub(super) fn paint_response(
                     color,
                 ));
             }
+        };
+        let mut previous = 0.;
+        for &[start, end] in response.passbands.iter() {
+            if !(previous..=1.).contains(&start) || !(start..=1.).contains(&end) {
+                return;
+            }
+            paint(previous, start, shade);
+            paint(start, end, accent.opacity(0.075));
+            previous = end;
         }
+        paint(previous, 1., shade);
         for edge in [low, high] {
             let grip = px(12.0).min(plot.size.height);
             window.paint_quad(fill(
