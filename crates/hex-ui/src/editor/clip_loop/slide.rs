@@ -225,9 +225,13 @@ impl EditorView {
             return false;
         };
         let viewport = self.visible_viewport(state.timeline_frames);
-        let Some(hit) =
-            self.hit_test_lane_clip(track, event.position, viewport, window.scale_factor())
-        else {
+        let Some(hit) = self.hit_test_lane_clip(
+            track,
+            event.position,
+            viewport,
+            window.scale_factor(),
+            event.modifiers.alt,
+        ) else {
             return false;
         };
         if !matches!(

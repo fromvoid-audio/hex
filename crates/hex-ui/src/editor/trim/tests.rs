@@ -194,6 +194,7 @@ pub(super) fn trim_drag(track: TrackId, clip: Clip, asset_playback_frames: u64) 
         loop_kind: None,
         repeat_available: false,
         repeat: Rc::new(Cell::new(false)),
+        group: Default::default(),
         canceled: Rc::new(Cell::new(false)),
         capture: Rc::new(Cell::new(None)),
         stretch_modifier: Rc::new(Cell::new(false)),

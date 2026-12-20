@@ -57,6 +57,8 @@ pub enum ClipEdit {
     WarpAdjust {
         adjustment: WarpAdjustment,
     },
+    /// Repeat-resize every selected audio and MIDI placement in one overwrite plan.
+    RepeatEdge(crate::RepeatEdge),
     Looping {
         looping: bool,
     },
@@ -350,7 +352,11 @@ impl ClipEdit {
     fn audio_only(&self) -> bool {
         !matches!(
             self,
-            Self::Active { .. } | Self::Flavor { .. } | Self::Rename { .. } | Self::Delete
+            Self::RepeatEdge(_)
+                | Self::Active { .. }
+                | Self::Flavor { .. }
+                | Self::Rename { .. }
+                | Self::Delete
         )
     }
     pub(crate) fn audio_command(
@@ -443,7 +449,8 @@ impl ClipEdit {
                 let fade = fade_edit.apply_to_clip(source, project.tempo_map())?;
                 Command::from(crate::ClipCommand::SetClipFadeEnvelope { clip, fade })
             }
-            Self::Active { .. }
+            Self::RepeatEdge(_)
+            | Self::Active { .. }
             | Self::Flavor { .. }
             | Self::Rename { .. }
             | Self::Delete
@@ -536,6 +543,7 @@ pub(crate) fn apply(
     }
 
     match edit {
+        ClipEdit::RepeatEdge(repeat) => return repeat.apply(project, &selected),
         ClipEdit::Gain { millidb } | ClipEdit::GainBy { millidb } => {
             // Resolve relative bounds for every placement before touching any row.
             let mut gains = Vec::new();

@@ -33,6 +33,7 @@ impl EditorView {
         // whether the accepted prospective geometry still belongs here.
         let track = state.project.track(pending.track)?;
         let current = match &pending.display {
+            PendingTrimDisplay::Group(_) => pending.revision == state.revision,
             PendingTrimDisplay::Audio {
                 original,
                 asset_frames,
@@ -54,6 +55,11 @@ impl EditorView {
         track: TrackId,
         only: Option<hex_project::ClipId>,
     ) -> Option<(Clip, Clip)> {
+        if let Some(id) = only
+            && let Some(display) = self.repeat_audio_display(track, id)
+        {
+            return Some(display);
+        }
         if let Some(drag) = self.interaction.active_trim_drag.as_ref()
             && drag.source_track == track
             && only.is_none_or(|id| id == drag.clip.id())
@@ -86,6 +92,11 @@ impl EditorView {
         track: TrackId,
         only: Option<hex_project::ClipId>,
     ) -> Option<(Rc<MidiClip>, MidiEdgePreview)> {
+        if let Some(id) = only
+            && let Some(display) = self.repeat_midi_display(track, id)
+        {
+            return Some(display);
+        }
         if let Some(drag) = self.midi_editor.active_trim_drag.as_ref()
             && drag.source_track == track
             && only.is_none_or(|id| id == drag.clip.id())
@@ -119,7 +130,7 @@ impl EditorView {
             .is_some_and(|pending| {
                 pending.generation == self.project_generation
                     && pending.remaining.is_none()
-                    && ResizeCommand::from_request(request) == Some(pending.command)
+                    && ResizeCommand::from_request(request).as_ref() == Some(&pending.command)
             })
     }
     pub(in crate::editor) fn trim_request_submitted(&mut self) {
@@ -315,6 +326,7 @@ impl EditorView {
             loop_kind,
             repeat_available,
             repeat: Rc::new(Cell::new(false)),
+            group: Default::default(),
             canceled: Rc::new(Cell::new(false)),
             capture: Rc::new(Cell::new(None)),
             project_generation: self.project_generation,

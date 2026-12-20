@@ -644,5 +644,9 @@ pub(crate) fn apply_to_new_tracks(
 #[path = "clip_group_tests.rs"]
 mod tests;
 
+#[path = "clip_group_repeat.rs"]
+mod repeat;
+pub use repeat::RepeatEdge;
+
 #[path = "clip_group_batch.rs"]
 mod batch;

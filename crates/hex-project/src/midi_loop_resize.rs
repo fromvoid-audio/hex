@@ -554,6 +554,10 @@ pub(crate) fn apply(
         return crate::clip_group::replace_midi(project, candidate);
     }
     let next = original.preview_loop_resize(operation)?;
+    crate::clip_group::replace_midi(project, materialize(original, next))
+}
+
+pub(crate) fn materialize(original: &MidiClip, next: MidiClipLoopResize) -> MidiClip {
     let mut candidate = original.clone();
     candidate.start = next.start;
     candidate.content_view = next.content_view;
@@ -568,7 +572,7 @@ pub(crate) fn apply(
     source.loop_end = next.loop_end;
     source.looping = true;
     source.one_shot_boundary = MidiOneShotBoundary::LoopEnd;
-    crate::clip_group::replace_midi(project, candidate)
+    candidate
 }
 
 #[cfg(test)]

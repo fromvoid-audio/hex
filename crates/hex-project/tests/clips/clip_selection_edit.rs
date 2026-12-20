@@ -830,3 +830,36 @@ fn relative_controls_preserve_member_offsets_and_scalar_limits_atomically() {
         assert_eq!(editor.project(), &bounded);
     }
 }
+
+#[test]
+fn repeat_edges_share_one_delta_keep_independent_cycles_and_refuse_partial_edits() {
+    use hex_project::{RepeatEdge, TrimEdge};
+    let (mut editor, [a, b, midi, untouched]) = fixture();
+    let before = editor.project().clone();
+    let repeat = |edge, frames| {
+        edit(
+            &[b, midi, a],
+            ClipEdit::RepeatEdge(RepeatEdge::frames(edge, frames)),
+        )
+    };
+    assert!(editor.execute(repeat(TrimEdge::Left, -100)).is_err());
+    assert_eq!(editor.project(), &before);
+    assert!(!editor.can_undo());
+    editor.execute(repeat(TrimEdge::Right, 6000)).unwrap();
+    let after = editor.project().clone();
+    for id in [a, b] {
+        let c = after.clip(id).unwrap();
+        assert_eq!(c.start(), before.clip(id).unwrap().start());
+        assert_eq!(c.duration(), 30000);
+        assert!(c.repeats());
+    }
+    let m = after.midi_clip(midi).unwrap();
+    assert!(m.looping());
+    assert_eq!(m.start(), before.midi_clip(midi).unwrap().start());
+    assert_eq!(m.length().raw(), BeatTime::ONE.raw() * 5 / 4);
+    assert_eq!(after.clip(untouched), before.clip(untouched));
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &after);
+}

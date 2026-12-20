@@ -26,6 +26,7 @@ impl EditorView {
         position: Point<Pixels>,
         viewport: Viewport,
         scale: f32,
+        option: bool,
     ) -> Option<LaneHit> {
         let state = self.state.as_ref()?;
         let &lane = self.timeline_caches.drag_lanes.get(&track_id)?;
@@ -111,10 +112,10 @@ impl EditorView {
             let is_midi = matches!(entry.kind, IndexedClipKind::Midi(_));
 
             // 1. Trim & loop handles in the top rail when admitted and wide enough.
-            // Trim and repeat are single-clip edits. Keep the whole selected
-            // header available to the group move/copy gesture, including its edges.
+            // Only option-repeat claims a selected group edge. Ordinary group
+            // moves can still start anywhere on the header.
             let group_member = self.selected_clip_count() > 1 && self.clip_is_selected(entry.id);
-            let hw = if trim_admitted && !group_member {
+            let hw = if trim_admitted && (!group_member || option) {
                 trim::handle_width(clip_width)
             } else {
                 0.0
@@ -137,7 +138,7 @@ impl EditorView {
                             .get(i)
                             .is_some_and(loop_handles::midi_repeat_available),
                     };
-                    let cursor = if self.interaction.option_held && repeat_available {
+                    let cursor = if option && repeat_available {
                         CursorStyle::Loop
                     } else {
                         drag::rectangle_part(Some(edge)).cursor()
@@ -161,7 +162,7 @@ impl EditorView {
             }
 
             // 1b. Loop first-repeat-boundary handle in the top rail.
-            if hw > 0.0 && local_y < edge_trim_h {
+            if !group_member && hw > 0.0 && local_y < edge_trim_h {
                 let controls = match entry.kind {
                     IndexedClipKind::Audio(i) => track.clips().get(i).and_then(|c| {
                         loop_handles::audio_controls(c, &state.project, lane, viewport)
@@ -301,7 +302,13 @@ impl EditorView {
             .child(canvas)
             .children(overlays)
             .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
-                let hit = view.hit_test_lane_clip(track_id, event.position, viewport, scale_factor);
+                let hit = view.hit_test_lane_clip(
+                    track_id,
+                    event.position,
+                    viewport,
+                    scale_factor,
+                    event.modifiers.alt,
+                );
                 let next_hover = hit.map(|h| HoveredArrangementClip {
                     generation,
                     track: track_id,
@@ -372,9 +379,13 @@ impl EditorView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                    if let Some(hit) =
-                        view.hit_test_lane_clip(track_id, event.position, viewport, scale_factor)
-                    {
+                    if let Some(hit) = view.hit_test_lane_clip(
+                        track_id,
+                        event.position,
+                        viewport,
+                        scale_factor,
+                        event.modifiers.alt,
+                    ) {
                         cx.stop_propagation();
                         view.open_clip_context_menu(
                             event.position,
@@ -389,9 +400,13 @@ impl EditorView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                    let Some(hit) =
-                        view.hit_test_lane_clip(track_id, event.position, viewport, scale_factor)
-                    else {
+                    let Some(hit) = view.hit_test_lane_clip(
+                        track_id,
+                        event.position,
+                        viewport,
+                        scale_factor,
+                        event.modifiers.alt,
+                    ) else {
                         return;
                     };
                     if view.is_clip_locked_by_bounce(hit.clip_id) {
@@ -460,9 +475,13 @@ impl EditorView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |view, event: &gpui::MouseUpEvent, _, _| {
-                    if let Some(hit) =
-                        view.hit_test_lane_clip(track_id, event.position, viewport, scale_factor)
-                    {
+                    if let Some(hit) = view.hit_test_lane_clip(
+                        track_id,
+                        event.position,
+                        viewport,
+                        scale_factor,
+                        event.modifiers.alt,
+                    ) {
                         let edge = match hit.zone {
                             LaneHitZone::TrimLeft => Some(TrimEdge::Left),
                             LaneHitZone::TrimRight | LaneHitZone::LoopHandle(_) => {
@@ -482,8 +501,13 @@ impl EditorView {
                     let Some(pos) = event.mouse_position() else {
                         return;
                     };
-                    let Some(hit) = view.hit_test_lane_clip(track_id, pos, viewport, scale_factor)
-                    else {
+                    let Some(hit) = view.hit_test_lane_clip(
+                        track_id,
+                        pos,
+                        viewport,
+                        scale_factor,
+                        event.modifiers().alt,
+                    ) else {
                         return;
                     };
                     match hit.zone {
@@ -544,8 +568,13 @@ impl EditorView {
             .child(inner)
             .on_drag_from_press(move |press, _, window, cx| {
                 audio_trim_entity.update(cx, |view, cx| {
-                    let hit =
-                        view.hit_test_lane_clip(track_id, press.position, viewport, scale_factor)?;
+                    let hit = view.hit_test_lane_clip(
+                        track_id,
+                        press.position,
+                        viewport,
+                        scale_factor,
+                        window.modifiers().alt,
+                    )?;
                     if hit.is_midi {
                         return None;
                     }
@@ -582,8 +611,13 @@ impl EditorView {
             .child(with_audio_trim)
             .on_drag_from_press(move |press, _, window, cx| {
                 midi_trim_entity.update(cx, |view, cx| {
-                    let hit =
-                        view.hit_test_lane_clip(track_id, press.position, viewport, scale_factor)?;
+                    let hit = view.hit_test_lane_clip(
+                        track_id,
+                        press.position,
+                        viewport,
+                        scale_factor,
+                        window.modifiers().alt,
+                    )?;
                     if !hit.is_midi {
                         return None;
                     }
@@ -623,8 +657,13 @@ impl EditorView {
             }))
             .on_drag_from_press(move |press, _, window, cx| {
                 move_entity.update(cx, |view, cx| {
-                    let hit =
-                        view.hit_test_lane_clip(track_id, press.position, viewport, scale_factor)?;
+                    let hit = view.hit_test_lane_clip(
+                        track_id,
+                        press.position,
+                        viewport,
+                        scale_factor,
+                        window.modifiers().alt,
+                    )?;
                     if !matches!(
                         hit.zone,
                         LaneHitZone::Header | LaneHitZone::MoveSurface | LaneHitZone::GainHandle

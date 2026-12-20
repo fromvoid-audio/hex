@@ -53,6 +53,9 @@ pub(super) fn clip_edit(value: &hex_project::ClipEdit) -> Description {
         hex_project::ClipEdit::WarpAdjust { .. } => {
             describe!("warp_adjust"; []; omitted="adjustment")
         }
+        hex_project::ClipEdit::RepeatEdge(repeat) => {
+            describe!("repeat_edge"; ["repeat" => repeat]; omitted="")
+        }
         hex_project::ClipEdit::Looping { looping } => {
             describe!("looping"; ["looping" => looping]; omitted="")
         }
