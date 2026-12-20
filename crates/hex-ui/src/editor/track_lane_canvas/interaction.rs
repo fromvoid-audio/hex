@@ -111,7 +111,10 @@ impl EditorView {
             let is_midi = matches!(entry.kind, IndexedClipKind::Midi(_));
 
             // 1. Trim & loop handles in the top rail when admitted and wide enough.
-            let hw = if trim_admitted {
+            // Trim and repeat are single-clip edits. Keep the whole selected
+            // header available to the group move/copy gesture, including its edges.
+            let group_member = self.selected_clip_count() > 1 && self.clip_is_selected(entry.id);
+            let hw = if trim_admitted && !group_member {
                 trim::handle_width(clip_width)
             } else {
                 0.0
