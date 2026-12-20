@@ -52,6 +52,16 @@ pub(super) fn prepare_arrangement_midi(
             }
         }
 
+        // Instrument state is unchanged by this delta. Reuse the full compiler's
+        // authored limits, even when the live factory is armed for longer releases.
+        let built_in_limits = if compiled.has_mutable_instrument() {
+            let Some(limits) = session.authored_instrument_limits(track.id()) else {
+                return Ok(None);
+            };
+            Some(limits)
+        } else {
+            None
+        };
         let foreign_limits = compiled
             .foreign_instrument
             .as_ref()
@@ -74,16 +84,11 @@ pub(super) fn prepare_arrangement_midi(
             ) {
                 (None, foreign_limits)
             } else if !device.state().asset_references().is_empty() {
-                // Resource-backed Sampler: reuse the existing mutable runtime factory from
-                // `PreparedSessionInventory` with ZERO PCM scans!
-                if !compiled.has_mutable_instrument() {
+                // Reuse authored admission without scanning resource-backed samples.
+                if built_in_limits.is_none() {
                     return Ok(None);
                 }
-                let Some(factory) = session.mutable_instrument_factory(track.id()) else {
-                    return Ok(None);
-                };
-                let limits = crate::midi_compile::MutableInstrumentLimits::from_factory(factory)?;
-                (None, Some(limits))
+                (None, built_in_limits)
             } else {
                 // Built-in non-resource instrument (Sine, Operator, FM4): lightweight single-track
                 // preparation ensures exact `validate_event_note` semantics (e.g., custom tuning).
@@ -101,17 +106,7 @@ pub(super) fn prepare_arrangement_midi(
                         &context,
                         None,
                     )?);
-                let limits = if compiled.has_mutable_instrument() {
-                    let Some(factory) = session.mutable_instrument_factory(track.id()) else {
-                        return Ok(None);
-                    };
-                    Some(crate::midi_compile::MutableInstrumentLimits::from_factory(
-                        factory,
-                    )?)
-                } else {
-                    None
-                };
-                if limits.is_some() {
+                if built_in_limits.is_some() {
                     for clip in midi_source.midi_clips().iter().filter(|c| c.active()) {
                         for note in clip.source().notes().iter().filter(|n| n.active()) {
                             config
@@ -120,7 +115,7 @@ pub(super) fn prepare_arrangement_midi(
                         }
                     }
                 }
-                (Some(config), limits)
+                (Some(config), built_in_limits)
             }
         } else {
             (None, None)

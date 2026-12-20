@@ -544,6 +544,17 @@ impl PreparedSessionInventory {
         self.midi_note_bank_reference_count
     }
 
+    /// Reuse only across edits that preserve the source, tuning and instrument state.
+    pub(crate) fn authored_instrument_limits(
+        &self,
+        track: TrackId,
+    ) -> Option<crate::midi_compile::MutableInstrumentLimits> {
+        self.mutable_instruments
+            .iter()
+            .find(|instrument| instrument.track == track)
+            .map(|instrument| instrument.authored_limits)
+    }
+
     pub(crate) fn mutable_instrument_factory(
         &self,
         track: TrackId,

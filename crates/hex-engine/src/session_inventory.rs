@@ -74,6 +74,9 @@ impl PreparedTrackInstrumentConfig {
 }
 
 struct PreparedMutableTrackInstrument {
+    // Capture the same limits used by the full Arrangement compiler. Arming
+    // live controls can subsequently widen the factory's release bound.
+    authored_limits: crate::midi_compile::MutableInstrumentLimits,
     automation: Option<instrument_automation::Program>,
     track: TrackId,
     factory: Box<dyn PreparedMutableInstrumentRuntime>,

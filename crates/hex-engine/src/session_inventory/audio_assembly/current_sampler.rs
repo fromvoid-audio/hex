@@ -36,6 +36,10 @@ impl SessionAssembly {
             .map_err(|_| AudioStorageError::Allocation)?;
         for config in metadata.configurations() {
             self.unused_mutable.push(PreparedMutableTrackInstrument {
+                authored_limits: crate::midi_compile::MutableInstrumentLimits::from_factory(
+                    &config.prepared,
+                )
+                .map_err(|_| AudioStorageError::SourceMismatch)?,
                 automation: None,
                 resource_factory_inline_bound: None,
                 track: config.track,

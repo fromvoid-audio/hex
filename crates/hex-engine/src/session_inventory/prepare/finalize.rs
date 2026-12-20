@@ -382,6 +382,9 @@ impl PreparedSessionInventory {
                     })?);
                 }
                 mutable_instruments.push(PreparedMutableTrackInstrument {
+                    authored_limits: config
+                        .mutable_limits
+                        .ok_or(crate::Invalid("mutable instrument limits are missing"))?,
                     automation: config.automation.take(),
                     track: config.track,
                     factory,
