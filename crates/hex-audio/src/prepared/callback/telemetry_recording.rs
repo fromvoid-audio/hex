@@ -378,7 +378,7 @@ impl Callback {
             let unsupported_output = self.plugins.output_transport().is_some();
             self.plugins
                 .native_parameter_input_mut()
-                .try_coordinated_flush(|target| {
+                .try_coordinated_flush(|target, origin| {
                     if status.render_fault.load(Acquire)
                         || target.transport_epoch <= status.last_output_fault_epoch.load(Acquire)
                     {
@@ -398,11 +398,10 @@ impl Callback {
                     if transport_epoch != target.transport_epoch || !active.playback.playing() {
                         return Err(AbortReason::TransportChanged);
                     }
-                    Ok((
-                        active.playback.position(),
-                        0,
-                        active.playback.performance_frame(),
-                    ))
+                    active
+                        .playback
+                        .native_release_clock(origin)
+                        .ok_or(AbortReason::ClockExhausted)
                 })
         };
         if let Some(mut active) = active {

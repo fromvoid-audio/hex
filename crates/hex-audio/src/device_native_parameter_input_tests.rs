@@ -169,6 +169,17 @@ fn live_utility_curve_replacement_keeps_callback_pcm_continuous() {
     shutdown(&mut control, &mut callback);
 }
 
+fn lookahead_limiter() -> hex_lattice_contract::NativeDeviceState {
+    let limiter = &hex_devices::limiter::DEFINITION;
+    limiter
+        .patch_parameter(
+            &limiter.default_state().unwrap(),
+            hex_devices::limiter::parameter::LOOKAHEAD,
+            ParameterValue::Choice(2),
+        )
+        .unwrap()
+}
+
 fn fixture_with_target(
     limiter: bool,
     input: DeviceAutomationTarget,
@@ -185,14 +196,7 @@ fn fixture_with_target(
             .unwrap();
     }
     if limiter {
-        let definition = &hex_devices::limiter::DEFINITION;
-        let state = definition
-            .patch_parameter(
-                &definition.default_state().unwrap(),
-                hex_devices::limiter::parameter::LOOKAHEAD,
-                ParameterValue::Choice(2),
-            )
-            .unwrap();
+        let state = lookahead_limiter();
         editor
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertMainDevice {
@@ -996,14 +1000,7 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
     let instrument = editor.project().track(track).unwrap().instrument().unwrap();
     assert!(instrument.automation().is_empty());
     let device = instrument.id();
-    let definition = &hex_devices::limiter::DEFINITION;
-    let state = definition
-        .patch_parameter(
-            &definition.default_state().unwrap(),
-            hex_devices::limiter::parameter::LOOKAHEAD,
-            ParameterValue::Choice(2),
-        )
-        .unwrap();
+    let state = lookahead_limiter();
     editor
         .execute(Command::from(
             hex_project::DeviceCommand::InsertMainDevice {
@@ -1465,4 +1462,86 @@ fn multi_slot_latch_flush_owner_and_coordinated_stop_allocate_zero_on_callback()
     ));
     assert!(control.status.publication_reserve_for_test());
     shutdown(&mut control, &mut callback);
+}
+
+#[test]
+fn coordinated_stop_keeps_the_delayed_device_clock_across_loop_wraps() {
+    for looping in [false, true] {
+        let (mut editor, device, media) = utility_project();
+        let track = editor.project().tracks()[0].id();
+        let state = lookahead_limiter();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: Some(device),
+                state,
+            }))
+            .unwrap();
+        if looping {
+            editor
+                .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+                    start: 32,
+                    end: 160,
+                    enabled: true,
+                }))
+                .unwrap();
+        }
+        let revision = PreparedRevision::prepare_for_native_parameter_input(
+            editor.project(),
+            &media,
+            Arc::new(SineTable::new()),
+            None,
+            device,
+            DeviceAutomationTarget::Parameter(parameter::GAIN),
+        )
+        .unwrap();
+        let (mut control, mut callback, target) =
+            publish_armed_revision(Arc::new(revision), |_| {});
+        let mut pcm = [[0.0; 2]; 64];
+        let mut block = |callback: &mut prepared::Callback| {
+            let rendered = render(callback, &mut pcm);
+            assert!(rendered.is_ok());
+            assert!(write(callback, &mut pcm, &rendered, 2));
+        };
+        for _ in 0..5 {
+            block(&mut callback);
+        }
+        control
+            .native_parameter_input
+            .begin(target, value(0.5))
+            .unwrap();
+        block(&mut callback);
+        let Some(Receipt::Applied { application, .. }) =
+            control.native_parameter_input.try_receipt()
+        else {
+            panic!("missing device point")
+        };
+        // At 48 kHz the upstream limiter delays this stage by 288 frames.
+        assert_eq!(
+            (
+                application.performance_frame,
+                application.arrangement_frame,
+                application.loop_pass
+            ),
+            (336, 48, 0)
+        );
+        block(&mut callback);
+        control.native_parameter_input.flush_all().unwrap();
+        control.command(hex_engine::PlaybackCommand::Stop).unwrap();
+        block(&mut callback);
+        let Some(Receipt::Finished { application, .. }) =
+            control.native_parameter_input.try_receipt()
+        else {
+            panic!("missing release")
+        };
+        assert_eq!(
+            (
+                application.performance_frame,
+                application.arrangement_frame,
+                application.loop_pass
+            ),
+            if looping { (464, 48, 1) } else { (464, 176, 0) }
+        );
+        shutdown(&mut control, &mut callback);
+    }
 }

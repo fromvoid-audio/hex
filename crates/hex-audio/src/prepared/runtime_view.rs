@@ -474,6 +474,35 @@ impl RuntimeMut<'_> {
             .status()
             .map(|status| status.main_output_latency_frames)
     }
+    /// Advance the last applied device origin to the pre-stop performance
+    /// boundary. A gesture that has yet to render has no device origin.
+    pub(super) fn native_release_clock(
+        &self,
+        origin: Option<crate::native_parameter_input::ApplicationClock>,
+    ) -> Option<(u64, u64, u64)> {
+        let performance = self.performance_frame();
+        let Some(origin) = origin else {
+            let pass = match self {
+                Self::Ordinary(p) => p.arrangement_loop_pass(),
+                Self::Eligible(p) => p.arrangement_loop_pass(),
+            };
+            return Some((self.position(), pass, performance));
+        };
+        // A seek beyond the loop on the first pass advances linearly.
+        let region = self
+            .read()
+            .audible_timing()
+            .1
+            .filter(|&(_, end)| origin.loop_pass > 0 || origin.arrangement_frame < end);
+        let (frame, pass) = hex_engine::midi_capture::advance_midi_capture_clock(
+            origin.arrangement_frame,
+            origin.loop_pass,
+            performance.checked_sub(origin.performance_frame)?,
+            region,
+        )?;
+        Some((frame, pass, performance))
+    }
+
     pub(super) fn midi_capture_clock(
         &self,
         route: hex_engine::midi_capture::MidiCaptureRoute,
