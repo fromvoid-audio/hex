@@ -23,6 +23,7 @@ fn short_piece(start: u64, end: u64, cuts: [u64; 2], short: impl Fn(u64, u64) ->
 }
 
 fn split_too_short(
+    cx: &gpui::App,
     project: &hex_project::Project,
     tracks: &[TrackId],
     only: Option<ClipId>,
@@ -32,13 +33,20 @@ fn split_too_short(
     let [Ok(left), Ok(right)] = cuts.map(|frame| tempo.frame_to_beat(frame)) else {
         return true;
     };
-    let short_audio = |start, end| {
-        let minimum_end = tempo.frame_to_beat(start).and_then(|beat| {
-            tempo.beat_to_frame(BeatTime::from_raw(
-                beat.raw().saturating_add(MIN_CLIP_BEATS),
-            ))
-        });
-        !minimum_end.is_ok_and(|limit| end >= limit)
+    // A cut is addressed in whole frames. A legal 1/64 can round down by
+    // part of a frame when converted back to beats. Compare at cursor resolution.
+    let short = |clip: ClipId, start: BeatTime, end: u64| {
+        let minimum = BeatTime::from_raw(start.raw().saturating_add(MIN_CLIP_BEATS));
+        let Ok(limit) = tempo.beat_to_frame(minimum) else {
+            return true;
+        };
+        if end >= limit {
+            return false;
+        }
+        if let Ok(frame) = tempo.beat_to_frame(start) {
+            crate::diagnostics::record_short_split(cx, clip, cuts, frame, end, limit);
+        }
+        true
     };
     tracks
         .iter()
@@ -50,7 +58,11 @@ fn split_too_short(
                         clip.start(),
                         clip.start().saturating_add(clip.duration()),
                         cuts,
-                        short_audio,
+                        |a, b| {
+                            tempo
+                                .frame_to_beat(a)
+                                .map_or(true, |start| short(clip.id(), start, b))
+                        },
                     )
             }) || track.midi_clips().iter().any(|clip| {
                 only.is_none_or(|id| id == clip.id())
@@ -58,7 +70,14 @@ fn split_too_short(
                         clip.start().raw(),
                         clip.start().raw().saturating_add(clip.length().raw()),
                         [left.raw(), right.raw()],
-                        |a, b| b - a < MIN_CLIP_BEATS,
+                        |a, b| {
+                            b - a < MIN_CLIP_BEATS
+                                && tempo
+                                    .beat_to_frame(BeatTime::from_raw(b))
+                                    .map_or(true, |end| {
+                                        short(clip.id(), BeatTime::from_raw(a), end)
+                                    })
+                        },
                     )
             })
         })
@@ -133,6 +152,7 @@ impl EditorView {
             };
             let Some(state) = &self.state else { return };
             if split_too_short(
+                cx,
                 &state.project,
                 range.tracks(),
                 None,
@@ -193,7 +213,7 @@ impl EditorView {
                 self.error = Some("edit cursor must be inside a clip to split".into());
                 return;
             }
-            if split_too_short(&state.project, &tracks, None, [cursor.frame; 2]) {
+            if split_too_short(cx, &state.project, &tracks, None, [cursor.frame; 2]) {
                 self.error = Some(SHORT_SPLIT.into());
                 return;
             }
@@ -266,6 +286,7 @@ impl EditorView {
         }
         let (clip, command) = commands.swap_remove(selected);
         if split_too_short(
+            cx,
             &state.project,
             &[cursor_track],
             Some(clip),
