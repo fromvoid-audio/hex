@@ -129,7 +129,16 @@ pub struct Control {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) struct ApplicationClock {
+    pub arrangement_frame: u64,
+    pub loop_pass: u64,
+    pub performance_frame: u64,
+}
+
+#[derive(Clone, Copy)]
 struct CallbackSlot {
+    // The device stage can trail transport by a different amount for each target.
+    last_application: Option<ApplicationClock>,
     target: Target,
     release: ReleaseMode,
     value: Option<NativeTransientOperation>,
@@ -831,6 +840,7 @@ impl Callback {
                             continue;
                         };
                         self.slots[empty_idx] = Some(CallbackSlot {
+                            last_application: None,
                             target: command.target,
                             release,
                             value: Some(NativeTransientOperation::Set(value)),
@@ -901,7 +911,10 @@ impl Callback {
     /// touching the command ring for uncoordinated transport changes.
     pub(crate) fn try_coordinated_flush(
         &mut self,
-        mut clock_for_target: impl FnMut(Target) -> Result<(u64, u64, u64), AbortReason>,
+        mut clock_for_target: impl FnMut(
+            Target,
+            Option<ApplicationClock>,
+        ) -> Result<(u64, u64, u64), AbortReason>,
     ) -> bool {
         let queued = self.commands.slots().min(CAPACITY);
         let flush_pos = if queued > 0 {
@@ -946,6 +959,7 @@ impl Callback {
                         } else if let Some(empty_idx) = self.slots.iter().position(Option::is_none)
                         {
                             self.slots[empty_idx] = Some(CallbackSlot {
+                                last_application: None,
                                 target: command.target,
                                 release,
                                 value: Some(NativeTransientOperation::Set(value)),
@@ -1004,7 +1018,7 @@ impl Callback {
                 }
                 self.emit(receipt);
             }
-            let clock = clock_for_target(target);
+            let clock = clock_for_target(target, slot.last_application);
             if let Some(cmd) = slot.staged
                 && cmd.sequence != 0
             {
@@ -1121,6 +1135,11 @@ impl Callback {
                 continue;
             }
             if let Some(slot_mut) = &mut self.slots[slot_idx] {
+                slot_mut.last_application = Some(ApplicationClock {
+                    arrangement_frame: application.arrangement_frame,
+                    loop_pass: application.loop_pass,
+                    performance_frame: application.performance_frame,
+                });
                 slot_mut.staged = None;
             }
         }
