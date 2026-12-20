@@ -77,6 +77,24 @@ impl AudioWorkerPool {
         self.lpt_last_hit = Some(slot);
     }
 
+    // Waking seven workers can cost more than a short wave's DSP. Keep
+    // one helper for measured light loads so task timing continues to
+    // adapt. Unknown owners and heavier waves retain full parallelism.
+    fn light_wave(&self) -> bool {
+        const LIGHT_WAVE_NS: u64 = 100_000;
+        let mut total = 0_u64;
+        for &owner in &self.slot_owners[..self.staged] {
+            let Some(&cost) = self.owner_ewma_ns.get(owner) else {
+                return false;
+            };
+            total += u64::from(cost);
+            if cost == 0 || total > LIGHT_WAVE_NS {
+                return false;
+            }
+        }
+        true
+    }
+
     fn build_lpt_plans(&mut self, total: usize, threads: usize) {
         let mut order = [0u8; MAX_WAVE_TASKS];
         for (i, slot) in order.iter_mut().enumerate().take(total) {
@@ -378,7 +396,11 @@ impl WaveExecutor for AudioWorkerPool {
             self.waves_executed = self.waves_executed.saturating_add(1);
         }
 
-        let active_workers = eligible_count.min(total.saturating_sub(1));
+        let active_workers = if eligible_count > 1 && self.light_wave() {
+            1
+        } else {
+            eligible_count.min(total.saturating_sub(1))
+        };
         let threads = active_workers + 1;
         self.apply_plan_for_wave(total, threads);
 
