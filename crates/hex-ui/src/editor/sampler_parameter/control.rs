@@ -531,7 +531,28 @@ pub(in crate::editor) fn sampler_config(
         }
     })
     .map(|spec| {
-        if env_time {
+        if parameter == SamplerParameter::SyncBeats {
+            spec.with_codec(
+                |v| {
+                    if v == 0. {
+                        theme::text("off").to_string()
+                    } else {
+                        format!("{v:.4}")
+                            .trim_end_matches('0')
+                            .trim_end_matches('.')
+                            .to_owned()
+                    }
+                },
+                |text| {
+                    if text.trim().eq_ignore_ascii_case("off") {
+                        Some(0.)
+                    } else {
+                        text.trim().parse().ok()
+                    }
+                },
+            )
+            .with_keyboard_stepper(|current, delta| Some((current + delta * 0.25).clamp(0., 64.)))
+        } else if env_time {
             let log_span = (max + 1.0).ln();
             spec.with_contextual_codec(format_envelope_ms, parse_envelope_ms)
                 .with_keyboard_stepper(move |current, delta| {

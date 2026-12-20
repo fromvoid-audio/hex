@@ -37,6 +37,7 @@ pub enum SamplerSliceEdit {
 /// or grants resource/runtime admission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SamplerParameter {
+    SyncBeats,
     Gain,
     Pan,
     Transpose,
@@ -153,6 +154,7 @@ impl SamplerParameter {
     }
     pub const fn control_id(self) -> &'static str {
         match self {
+            Self::SyncBeats => "sampler-sync-control",
             Self::AttackMs => "sampler-attack-control",
             Self::AmpHoldMs => "sampler-amp-hold-control",
             Self::DecayMs => "sampler-decay-control",
@@ -225,6 +227,7 @@ impl SamplerParameter {
             Self::RootNote => "root-note",
             Self::VelocityAmount => "velocity",
             Self::SliceBaseNote => "slice-base-note",
+            Self::SyncBeats => "sync",
             Self::AmpHoldMs => "amp-hold",
             Self::AmpCurve => "amp-curve",
             Self::FadeInMs => "fade-in",
@@ -282,6 +285,7 @@ impl SamplerParameter {
             Self::PitchBendRange => "bend",
             Self::SliceBaseNote => "base note",
             Self::AttackMs => "attack",
+            Self::SyncBeats => "sync beats",
             Self::AmpHoldMs => "hold",
             Self::DecayMs => "decay",
             Self::SustainPercent => "sustain",
@@ -316,6 +320,7 @@ impl SamplerParameter {
     }
     pub const fn bounds(self) -> (f64, f64) {
         match self {
+            Self::SyncBeats => (0., 64.),
             Self::AttackMs
             | Self::AmpHoldMs
             | Self::DecayMs
@@ -371,6 +376,7 @@ impl SamplerParameter {
     }
     pub const fn default_value(self) -> f64 {
         match self {
+            Self::SyncBeats => 0.,
             Self::AttackMs
             | Self::AmpHoldMs
             | Self::DecayMs
@@ -425,6 +431,7 @@ impl SamplerParameter {
     }
     pub const fn unit(self) -> Option<&'static str> {
         match self {
+            Self::SyncBeats => None,
             Self::AttackMs
             | Self::AmpHoldMs
             | Self::DecayMs
@@ -490,6 +497,7 @@ pub fn sampler_parameter_value_on_control(
     use super::state::AuthoredMode::{Classic, OneShot, Slice};
     use SamplerParameter::*;
     Ok(match (parameter, &authored.mode) {
+        (SyncBeats, _) => authored.v4.sync_beats,
         (AttackMs, _) => authored.envelope.attack_seconds * 1000.0,
         (AmpHoldMs, _) => authored.v4.amp_hold_seconds * 1000.0,
         (DecayMs, _) => authored.envelope.decay_seconds * 1000.0,
@@ -640,6 +648,7 @@ pub fn patch_sampler_parameter_on_control(
     use super::state::AuthoredMode::{Classic, OneShot, Slice};
     use SamplerParameter::*;
     match (parameter, &mut authored.mode) {
+        (SyncBeats, _) => authored.v4.sync_beats = value,
         (AttackMs, _) => authored.envelope.attack_seconds = value / 1000.0,
         (AmpHoldMs, _) => authored.v4.amp_hold_seconds = value / 1000.0,
         (DecayMs, _) => authored.envelope.decay_seconds = value / 1000.0,

@@ -163,6 +163,8 @@ impl LfoShape {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SamplerV4Config {
+    /// Quarter notes per loop or selected region. Zero selects classic repitch.
+    pub sync_beats: f64,
     /// Original total PCM frame count when trimmed via normalized catalog parameters.
     /// `0` means unspecified (extent equals `region.end`).
     pub source_frames: usize,
@@ -202,6 +204,7 @@ pub struct SamplerV4Config {
 impl Default for SamplerV4Config {
     fn default() -> Self {
         Self {
+            sync_beats: 0.,
             source_frames: 0,
             loop_mode: LoopMode::Forward,
             crossfade_law: CrossfadeLaw::Linear,
@@ -255,7 +258,8 @@ impl SamplerV4Config {
         {
             return Err(Error::InvalidParameterValue);
         }
-        if !(1..=48).contains(&self.pitch_bend_range)
+        if !(self.sync_beats == 0. || finite_range(self.sync_beats, 0.0625, 64.))
+            || !(1..=48).contains(&self.pitch_bend_range)
             || !finite_range(self.amp_hold_seconds, 0.0, 60.0)
             || !finite_range(self.amp_curve, -1.0, 1.0)
             || !finite_range(self.fade_in_ms, 0.0, MAX_FADE_MS)
@@ -364,6 +368,7 @@ impl SamplerV4Config {
             *slot = f64::from_le_bytes(raw);
         }
         Ok(Self {
+            sync_beats: 0.,
             source_frames,
             loop_mode,
             crossfade_law,
@@ -408,6 +413,7 @@ impl SamplerV4Config {
 /// Compact inline prepared v4 DSP configuration stored on `PreparedSamplerRuntime`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PreparedV4 {
+    pub(super) sync_beats: f64,
     pub(super) loop_mode: LoopMode,
     pub(super) crossfade_law: CrossfadeLaw,
     pub(super) down_pitch_interp: DownPitchInterpolation,
@@ -461,6 +467,7 @@ impl PreparedV4 {
         };
         let filter_env = v4.filter_env.prepare(output_rate)?;
         Ok(Self {
+            sync_beats: v4.sync_beats,
             loop_mode: v4.loop_mode,
             crossfade_law: v4.crossfade_law,
             down_pitch_interp: v4.down_pitch_interp,
@@ -505,7 +512,8 @@ impl PreparedV4 {
     /// release-tail loop exit, fade-in/out, or mod wheel) is active.
     #[inline]
     pub(super) fn needs_per_sample_v4(&self) -> bool {
-        self.filter_mode != FilterMode::Off
+        self.sync_beats > 0.
+            || self.filter_mode != FilterMode::Off
             || self.pitch_env_semitones != 0.0
             || self.glide_coeff > 0.0
             || self.lfo_pitch_semitones != 0.0

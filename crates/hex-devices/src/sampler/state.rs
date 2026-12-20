@@ -22,11 +22,15 @@ pub const TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.samp
 /// Saved form: [`SamplerState::to_native`] and [`empty_state`] write the
 /// oldest version that represents the state: [`COMPATIBLE_STATE_VERSION`] (v2)
 /// when crossfade is off and all v4 settings are default, [`V3_STATE_VERSION`]
-/// (v3) when crossfade is on and v4 settings are default, and [`STATE_VERSION`]
+/// (v3) when crossfade is on and v4 settings are default, and [`V4_STATE_VERSION`]
 /// (v4) only when any v4 setting is non-default. The project storage codec
 /// gates fresh schemas (67 for v3, 158 for v4) on saved states. The registry
 /// still migrates every saved version to [`STATE_VERSION`] in memory.
-pub const STATE_VERSION: u32 = 4;
+/// v5 appends one little-endian f64 (quarter notes) before slice offsets.
+/// Earlier states migrate with sync off. Only synced states require schema 171.
+pub const STATE_VERSION: u32 = 5;
+pub const V4_STATE_VERSION: u32 = 4;
+const PREFIX_V5: usize = PREFIX_V4 + 8;
 /// Saved version for states with a loop crossfade and default v4 settings.
 pub const V3_STATE_VERSION: u32 = 3;
 /// Saved version for every state without a loop crossfade or v4 settings.
@@ -64,7 +68,7 @@ pub fn is_empty_state(state: &NativeDeviceState) -> bool {
     state.type_id() == TYPE_ID
         && matches!(
             state.state_version(),
-            COMPATIBLE_STATE_VERSION | V3_STATE_VERSION | STATE_VERSION
+            COMPATIBLE_STATE_VERSION | V3_STATE_VERSION | V4_STATE_VERSION | STATE_VERSION
         )
         && state.payload() == EMPTY
         && state.asset_references().is_empty()
@@ -244,10 +248,12 @@ impl SamplerState {
         Ok(())
     }
     /// Saved form: v2 while crossfade is off and v4 settings are default, v3
-    /// while crossfade is on and v4 settings are default, v4 otherwise.
+    /// while crossfade is on and v4 settings are default, v4 for extended sound design and v5 for tempo sync.
     pub fn to_native(&self) -> Result<NativeDeviceState, Error> {
-        if !self.v4.is_legacy_compatible() {
+        if self.v4.sync_beats != 0. {
             self.encode(STATE_VERSION)
+        } else if !self.v4.is_legacy_compatible() {
+            self.encode(V4_STATE_VERSION)
         } else if self.loop_crossfade_ms != 0.0 {
             self.encode(V3_STATE_VERSION)
         } else {
@@ -263,7 +269,8 @@ impl SamplerState {
         let prefix = match version {
             COMPATIBLE_STATE_VERSION => PREFIX_V2,
             V3_STATE_VERSION => PREFIX_V3,
-            STATE_VERSION => PREFIX_V4,
+            V4_STATE_VERSION => PREFIX_V4,
+            STATE_VERSION => PREFIX_V5,
             _ => return Err(Error::InvalidStateVersion),
         };
         let (mode, gate, loop_region, starts, base) = match &self.mode {
@@ -322,8 +329,11 @@ impl SamplerState {
         if version >= V3_STATE_VERSION {
             bytes.extend_from_slice(&self.loop_crossfade_ms.to_le_bytes());
         }
-        if version == STATE_VERSION {
+        if version >= V4_STATE_VERSION {
             self.v4.encode(&mut bytes);
+        }
+        if version >= STATE_VERSION {
+            bytes.extend_from_slice(&self.v4.sync_beats.to_le_bytes());
         }
         for &start in starts {
             bytes.extend_from_slice(&(start as u32).to_le_bytes());
@@ -345,7 +355,8 @@ impl SamplerState {
             1 => (true, PREFIX_V2),
             COMPATIBLE_STATE_VERSION => (false, PREFIX_V2),
             V3_STATE_VERSION => (false, PREFIX_V3),
-            STATE_VERSION => (false, PREFIX_V4),
+            V4_STATE_VERSION => (false, PREFIX_V4),
+            STATE_VERSION => (false, PREFIX_V5),
             _ => return Err(Error::InvalidStateVersion),
         };
         if state.asset_references().len() > 1
@@ -430,11 +441,18 @@ impl SamplerState {
                 .map_err(|_| Error::MalformedState)?;
             *value = f64::from_le_bytes(array);
         }
-        let v4 = if version == STATE_VERSION {
+        let mut v4 = if version >= V4_STATE_VERSION {
             v4::SamplerV4Config::decode(&bytes[PREFIX_V3..PREFIX_V4])?
         } else {
             v4::SamplerV4Config::default()
         };
+        if version >= STATE_VERSION {
+            v4.sync_beats = f64::from_le_bytes(
+                bytes[PREFIX_V4..PREFIX_V5]
+                    .try_into()
+                    .map_err(|_| Error::MalformedState)?,
+            );
+        }
         let result = Self {
             region,
             mode,

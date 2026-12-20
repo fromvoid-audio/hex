@@ -341,7 +341,7 @@ pub(in crate::editor::device_panel) fn controls(
         }
         SamplerTab::Playback => row
             .justify_between()
-            .child(group().children([Mode, Gate, Reverse].map(&mut field)))
+            .child(group().children([Mode, Gate, Reverse, SyncBeats].map(&mut field)))
             .child(group().children([RootNote, DetuneCents, Pan, VelocityAmount].map(&mut field)))
             .child(group().children([FadeInMs, FadeOutMs].map(&mut field)))
             .child(group().children([LoopMode, CrossfadeLaw].map(field))),

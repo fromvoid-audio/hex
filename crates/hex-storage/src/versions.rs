@@ -39,7 +39,9 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = SCENE_TIMELINE_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = SAMPLER_V5_SCHEMA_VERSION;
+/// Older device payloads default to clock-independent repitch in memory.
+pub const SAMPLER_V5_SCHEMA_VERSION: u32 = 171;
 /// Older scenes migrate with no timeline and keep their original cell playback.
 pub const SCENE_TIMELINE_SCHEMA_VERSION: u32 = 170;
 /// Schema 169 uses the existing gain points on a composite's frame clock.

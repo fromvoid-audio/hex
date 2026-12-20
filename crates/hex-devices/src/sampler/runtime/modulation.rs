@@ -22,6 +22,7 @@ pub(super) struct RegionModulation {
 /// than once per voice per frame.
 #[derive(Clone, Copy, Default)]
 pub(super) struct FrameModulation {
+    pub(super) sync_increment: f64,
     pub(super) gain_pan: Option<[f64; 2]>,
     pub(super) pitch_factor: Option<f64>,
     pub(super) region: Option<RegionModulation>,
@@ -159,6 +160,7 @@ impl FrameModulation {
         };
 
         Self {
+            sync_increment: 0.,
             gain_pan,
             pitch_factor,
             region,
@@ -572,6 +574,11 @@ impl SamplerRuntime {
                 cursor.pitch_offset_cents,
                 self.prepared.v4.pitch_bend_range,
             );
+            let step = if fm.sync_increment > 0. {
+                note.sync_step(fm.sync_increment)
+            } else {
+                step
+            };
             cursor.position = cursor.position.saturating_add(u128::from(step));
             *entry = (!Self::voice_retired(&cursor, &note, max_tail)).then_some(cursor);
         }
@@ -599,6 +606,11 @@ impl SamplerRuntime {
                 item.voice.pitch_offset_cents,
                 self.prepared.v4.pitch_bend_range,
             );
+            let step = if fm.sync_increment > 0. {
+                note.sync_step(fm.sync_increment)
+            } else {
+                step
+            };
             item.voice.position = item.voice.position.saturating_add(u128::from(step));
             *entry = (!Self::voice_retired(&item.voice, &note, max_tail)
                 && item.voice.age.saturating_sub(item.start) < fade)
@@ -659,13 +671,21 @@ impl SamplerRuntime {
         let gate = cursor.gate.unwrap_or(u64::MAX);
         let filter_active = v4.filter_mode != v4::FilterMode::Off;
         let midi_gain = midi.gain_multiplier(cursor.timbre, cursor.pressure, filter_active);
-        let mut sample = note.sample_f64_at_position_with_release(
-            pcm,
-            cursor.age,
-            gate,
-            cursor.released_level,
-            cursor.position,
-        );
+        let read = |position| {
+            note.sample_f64_at_position_with_release(
+                pcm,
+                cursor.age,
+                gate,
+                cursor.released_level,
+                position,
+            )
+        };
+        let (mut sample, step) = if fm.sync_increment > 0. {
+            let advance = note.sync_step(fm.sync_increment);
+            (cursor.stretch(step, advance, v4.output_rate, read), advance)
+        } else {
+            (read(cursor.position), step)
+        };
         if filter_active {
             sample = v4.process_filter(
                 sample,
@@ -707,6 +727,7 @@ impl SamplerRuntime {
         step
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn process_with_gains<const MODULATED: bool>(
         &mut self,
         events: &[NativeInstrumentEvent],
@@ -715,6 +736,7 @@ impl SamplerRuntime {
         resources: &dyn DeviceResources,
         values: Option<&dyn NativeParameterAutomation>,
         mask: u32,
+        clock: Option<&dyn NativeInstrumentClock>,
     ) {
         let pcm = (0..resources
             .len()
@@ -752,13 +774,16 @@ impl SamplerRuntime {
                 FrameModulation::constant(&self.prepared, values, mask, frames.len())
             });
             for (offset, frame) in frames.iter_mut().enumerate() {
-                let fm = if MODULATED {
+                let mut fm = if MODULATED {
                     constant.unwrap_or_else(|| {
                         FrameModulation::sample(&self.prepared, values, mask, offset)
                     })
                 } else {
                     FrameModulation::default()
                 };
+                if self.prepared.v4.sync_beats > 0. {
+                    fm.sync_increment = self.prepared.v4.sync_increment(clock, offset);
+                }
                 last_region = fm.region;
                 let lfo_inc = fm
                     .lfo_rate_hz

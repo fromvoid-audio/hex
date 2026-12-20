@@ -1778,7 +1778,7 @@ fn event_spans_match_frame_major_pcm_and_voice_state() {
             actual.preflight_occurrence_gains(events, &gains).unwrap();
             let mut out = vec![[-0.0, 0.125]; length];
             let mut oracle = out.clone();
-            actual.process_with_gains::<false>(events, &mut out, &gains, &resources, None, 0);
+            actual.process_with_gains::<false>(events, &mut out, &gains, &resources, None, 0, None);
             frame_major_oracle(&mut expected, events, &mut oracle, &gains, &resources);
             assert_eq!(
                 out.iter().map(|f| f.map(f32::to_bits)).collect::<Vec<_>>(),
@@ -2034,6 +2034,7 @@ fn modulated_transpose_down_release_bound_fading_cursor_and_partial_region_targe
         &one_shot_res,
         Some(&transpose_down),
         1 << 2,
+        None,
     );
     assert!(direct_out[10..14].iter().any(|f| f[0] > 0.0));
     assert_eq!(
@@ -2904,4 +2905,74 @@ fn sampler_per_note_mpe_pressure_modulates_targeted_voice_only() {
     assert_eq!(base, other);
     assert!((base[4][0] - 0.4).abs() < 1e-6);
     assert!((with_pressure[4][0] - 0.5).abs() < 1e-6);
+}
+
+struct BeatClock(usize);
+impl NativeInstrumentClock for BeatClock {
+    fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+        Some(((offset as u64) << 32) / self.0 as u64)
+    }
+    fn tempo_micro_bpm_at_offset(&self, _: usize) -> Option<u32> {
+        Some((480_000_000_000_u64 / self.0 as u64) as u32)
+    }
+}
+
+#[test]
+fn sync_follows_host_beats_without_changing_note_pitch() {
+    let pcm: Vec<_> = (0..4000)
+        .map(|i| (std::f32::consts::TAU * i as f32 / 40.).sin())
+        .collect();
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let mut settings = Settings::new(Region {
+        start: 0,
+        end: pcm.len(),
+    });
+    settings.v4.sync_beats = 1.;
+    let prepared = prepare_retarget_settings(
+        views[0],
+        settings,
+        4,
+        259,
+        &hex_lattice::TuningTable::default(),
+    );
+    for duration in [4000, 8000] {
+        for pitch in [60, 72] {
+            let render = |block| {
+                let mut rt = pair(&prepared);
+                let mut out = vec![[0.; 2]; duration + 80];
+                let notes = [on(0, 1, pitch)];
+                for (i, chunk) in out.chunks_mut(block).enumerate() {
+                    rt.begin_block();
+                    rt.process_block_with_clock_and_occurrence_gains(
+                        if i == 0 { &notes } else { &[] },
+                        chunk,
+                        Some(&BeatClock(duration)),
+                        &[],
+                        &resources,
+                    )
+                    .unwrap();
+                    rt.commit_block();
+                }
+                out
+            };
+            let out = render(127);
+            assert_eq!(out, render(256));
+            assert!(
+                out[duration - 160..duration]
+                    .iter()
+                    .any(|f| f[0].abs() > 0.2)
+            );
+            assert!(out[duration..].iter().all(|f| *f == [0.; 2]));
+            let crossings = out[400..duration - 400]
+                .windows(2)
+                .filter(|p| p[0][0] <= 0. && p[1][0] > 0.)
+                .count();
+            let expected = (duration - 800) / if pitch == 60 { 40 } else { 20 };
+            assert!(
+                crossings.abs_diff(expected) <= 2,
+                "{crossings} vs {expected}"
+            );
+        }
+    }
 }
