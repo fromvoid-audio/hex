@@ -113,7 +113,7 @@ impl Clip {
         let Some(source) = metadata.streamed.as_deref() else {
             return;
         };
-        let span_end = if self.looping {
+        let span_end = if self.looping || metadata.frame_view.is_some() {
             end.min(self.end)
         } else {
             end.min(self.end)
@@ -121,29 +121,37 @@ impl Clip {
         };
         let mut position = start.max(self.start);
         while position < span_end {
-            let relative = if self.looping {
-                (position - self.start) % self.source_length as u64
+            let (source_phase, until_wrap) = if let Some(view) = metadata.frame_view {
+                let Some(span) = view.span(position - self.start) else {
+                    break;
+                };
+                span
             } else {
-                position - self.start
-            };
-            let until_phase_wrap = self.source_length as u64 - metadata.source_phase;
-            let phase = if relative >= until_phase_wrap {
-                relative - until_phase_wrap
-            } else {
-                relative + metadata.source_phase
-            };
-            let source_phase = if metadata.reversed {
-                self.source_length as u64 - 1 - phase
-            } else {
-                phase
+                let relative = if self.looping {
+                    (position - self.start) % self.source_length as u64
+                } else {
+                    position - self.start
+                };
+                let until_phase_wrap = self.source_length as u64 - metadata.source_phase;
+                let phase = if relative >= until_phase_wrap {
+                    relative - until_phase_wrap
+                } else {
+                    relative + metadata.source_phase
+                };
+                let source_phase = if metadata.reversed {
+                    self.source_length as u64 - 1 - phase
+                } else {
+                    phase
+                };
+                let until_wrap = if self.looping || metadata.reversed {
+                    self.source_length as u64 - phase
+                } else {
+                    u64::MAX
+                };
+                (source_phase, until_wrap)
             };
             let Some(source_frame) = (self.source_offset as u64).checked_add(source_phase) else {
                 break;
-            };
-            let until_wrap = if self.looping || metadata.reversed {
-                self.source_length as u64 - phase
-            } else {
-                u64::MAX
             };
             let page_remaining = if metadata.reversed {
                 source_frame % STREAM_PAGE_FRAMES as u64 + 1

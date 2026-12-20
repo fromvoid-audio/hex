@@ -1198,3 +1198,75 @@ fn sparse_native_arrangement_retains_only_event_pcm_and_recovers_source_bank() {
 }
 
 mod granular;
+
+#[test]
+fn long_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
+    use hex_project::{ClipCommand, Command, Created, Editor, Project};
+    const FRAMES: u64 = 19_958_400;
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { clip, asset, .. } = editor
+        .execute(Command::from(ClipCommand::ImportAudioTrack {
+            name: "long".into(),
+            path: "long.wav".into(),
+            sample_rate: 48_000,
+            frames: FRAMES,
+        }))
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    editor
+        .execute(Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: hex_project::AudioViewResizeOperation::ScopeRange {
+                start: 812_700,
+                end: 831_600,
+                looping: true,
+            },
+        }))
+        .unwrap();
+    let project = editor.project();
+    let raw = crate::StreamedSourceMetadata::new(
+        crate::StreamSourceKey::new(11, asset),
+        48_000,
+        48_000,
+        FRAMES,
+        FRAMES,
+        hex_project::IDENTITY_CONVERSION,
+        [7; 32],
+    )
+    .unwrap();
+    let sources = std::collections::BTreeMap::from([(
+        asset,
+        crate::compile::PreparedAudioSource::Streamed(Arc::new(raw.clone())),
+    )]);
+    let compiled =
+        crate::compile::project_with_prepared_audio_sources(project, &sources, 11).unwrap();
+    assert!(compiled.contains_streamed_sources());
+    let quote = crate::AudioCandidateReservationQuote::for_project(project, 1).unwrap();
+    assert_eq!(quote.prepared_pcm_frames, 0);
+    let bank = OwnedAudioInputs::try_new(
+        vec![(asset, OwnedAudioSource::try_streamed(raw).ok().unwrap())],
+        quote.storage_reservation(4096).unwrap(),
+    )
+    .ok()
+    .unwrap();
+    let mut custody = AudioPreparationCustody::try_new_on_control().unwrap();
+    let token = begin(&mut custody, project, bank).ok().unwrap();
+    let prepared = custody.arrangement_clips.clips().next().unwrap();
+    for (at, expected) in [
+        (0, [0, 1, 2, 3]),
+        (831_598, [831_598, 831_599, 812_700, 812_701]),
+        (850_498, [831_598, 831_599, 812_700, 812_701]),
+    ] {
+        let mut frames = Vec::new();
+        prepared.visit_streamed_spans(at, at + 4, |_, span| {
+            frames.extend(span.source_frame..span.source_frame + span.count as u64);
+            span.count
+        });
+        assert_eq!(frames, expected);
+    }
+    assert!(custody.cancel(&token));
+    custody.cleanup_on_control();
+    assert!(custody.recover_on_control(&token).is_some());
+}

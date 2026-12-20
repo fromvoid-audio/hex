@@ -158,6 +158,9 @@ pub(in super::super) fn edit_requires_resident_source(
     clip: &hex_project::Clip,
     edit: &AudioClipEdit,
 ) -> bool {
+    if edit.is_long_direct_frame_view() {
+        return false;
+    }
     (edit.content_view.is_some() && edit.plain_reversed_source(clip).is_none())
         || edit.placement.is_some()
         || (edit.domain.events.is_some() && uniform_events(edit).is_none())

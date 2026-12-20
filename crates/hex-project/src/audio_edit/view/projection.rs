@@ -771,10 +771,12 @@ impl<'a> AudioViewProjection<'a> {
         )?;
         let root_frame_length = u64::try_from(root_last - root_frame_origin)
             .map_err(|_| Invalid("audio root frame span is invalid"))?;
+        // Raw clips only project source coordinates, including when previewing
+        // a split or a new loop. Only retained edits can require a PCM render.
         if root_frame_length == 0
             || (root_frame_length > MAX_AUDIO_DOMAIN_FRAMES
-                && !self.clip.audio_edit().is_some_and(|edit| {
-                    edit.accepts_projected_extent(root_frame_length, self.clip)
+                && self.clip.audio_edit().is_some_and(|edit| {
+                    !edit.accepts_projected_extent(root_frame_length, self.clip)
                 }))
         {
             return Err(Invalid(

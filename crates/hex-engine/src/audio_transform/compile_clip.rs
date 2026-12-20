@@ -302,6 +302,11 @@ impl AudioTransformPreparation {
             ));
         }
         let is_resident = matches!(&source, PreparedAudioSourceRef::Resident(_));
+        if let Some(view) = crate::clip::FrameView::new(edit) {
+            let mut compiled = direct_clip(clip, source)?;
+            compiled.metadata.get_or_insert_default().frame_view = Some(view);
+            return self.finish_outer_fade(compiled, fade).map(Some);
+        }
         if edit.is_long_inactive_warp_root(clip.duration()) {
             if let Some(fade) = fade {
                 fade.admit(clip.duration(), is_resident)?;

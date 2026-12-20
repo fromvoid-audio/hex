@@ -500,7 +500,11 @@ impl Track {
         }
         let metadata = clip.metadata.as_deref();
         let mut span_end = end_frame.min(clip.end);
-        if !clip.looping && metadata.is_none_or(|metadata| metadata.musical_repeat.is_none()) {
+        if !clip.looping
+            && metadata.is_none_or(|metadata| {
+                metadata.frame_view.is_none() && metadata.musical_repeat.is_none()
+            })
+        {
             span_end = span_end.min(clip.start.saturating_add(clip.source_length as u64));
         }
         let span_start = start_frame.max(clip.start);
