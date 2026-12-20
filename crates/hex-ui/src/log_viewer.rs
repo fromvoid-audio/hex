@@ -49,9 +49,7 @@ mod presentation;
 mod render;
 mod scrollbar;
 
-#[cfg(all(test, feature = "ui-test-support"))]
-use presentation::COPY_LIMIT;
-use presentation::{COPY_CLIPPED, format_time, make_excerpt};
+use presentation::{COPY_CLIPPED, COPY_LIMIT, excerpt_header, format_time, make_excerpt};
 
 mod filter;
 use filter::ViewerFilter;
@@ -432,7 +430,7 @@ impl Viewer {
 }
 
 fn make_filtered_copy(path: &Path, request: &ViewerFilter) -> Result<FilteredCopy, String> {
-    let result = hex_diagnostics::reader::read_session_filtered(path, &request.borrowed())
+    let mut result = hex_diagnostics::reader::read_session_filtered(path, &request.borrowed())
         .map_err(|error| error.to_string())?;
     let since = request
         .since
@@ -444,16 +442,34 @@ fn make_filtered_copy(path: &Path, request: &ViewerFilter) -> Result<FilteredCop
         "{}; inclusive unix_nanos {since}..{until}\nmatching event records: {}; entries omitted by reader: {}\nall retained pages; context/loss lines are kept regardless of event filters",
         request.window, result.matching_events, result.omitted_lines
     );
-    let rows: Vec<_> = (0..result.snapshot.lines.len()).collect();
-    let text = make_excerpt(
+    let mut text = excerpt_header(
         &result.snapshot,
-        &rows,
         path,
         request.category,
         &time,
         &request.query,
-        (0, rows.len().saturating_sub(1)),
     );
+    if !text.ends_with(COPY_CLIPPED) {
+        // The preamble already includes the session header.
+        if let Some(header) = &result.snapshot.header
+            && let Some(index) = result
+                .snapshot
+                .lines
+                .iter()
+                .position(|line| &line.text == header)
+        {
+            result.snapshot.lines.remove(index);
+        }
+        let remaining = (COPY_LIMIT - COPY_CLIPPED.len()).saturating_sub(text.len());
+        let omitted = result.fit_excerpt(remaining);
+        for line in &result.snapshot.lines {
+            text.push_str(&line.text);
+            text.push('\n');
+        }
+        if omitted > 0 {
+            text.push_str(COPY_CLIPPED);
+        }
+    }
     let clipped = result.omitted_lines > 0 || text.ends_with(COPY_CLIPPED);
     Ok(FilteredCopy {
         text,

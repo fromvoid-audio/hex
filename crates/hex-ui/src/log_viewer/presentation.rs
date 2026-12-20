@@ -5,14 +5,12 @@ use std::path::Path;
 pub(super) const COPY_LIMIT: usize = 1024 * 1024;
 pub(super) const COPY_CLIPPED: &str = "[excerpt clipped at 1 mib]\n";
 
-pub(super) fn make_excerpt(
+pub(super) fn excerpt_header(
     snapshot: &LogSnapshot,
-    rows: &[usize],
     path: &Path,
     category: &str,
     time: &str,
     query: &str,
-    selection: (usize, usize),
 ) -> String {
     let mut result = format!(
         "hex log excerpt\nsession: {}\ncategory: {category}; time: {time}; search: {query}\n",
@@ -35,8 +33,24 @@ pub(super) fn make_excerpt(
         }
         result.truncate(end);
         result.push_str(COPY_CLIPPED);
+    }
+    result
+}
+
+pub(super) fn make_excerpt(
+    snapshot: &LogSnapshot,
+    rows: &[usize],
+    path: &Path,
+    category: &str,
+    time: &str,
+    query: &str,
+    selection: (usize, usize),
+) -> String {
+    let mut result = excerpt_header(snapshot, path, category, time, query);
+    if result.ends_with(COPY_CLIPPED) {
         return result;
     }
+    let content_limit = COPY_LIMIT - COPY_CLIPPED.len();
     let mut prefixed_header = snapshot.header.as_deref();
     let (start, end) = selection;
     for index in start.min(end)..=start.max(end) {

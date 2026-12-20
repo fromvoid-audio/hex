@@ -219,7 +219,10 @@ pub struct LogPage {
     pub has_newer: bool,
 }
 
-/// Oldest matching entries across the entire retained session, not one page.
+mod export;
+
+/// Matching entries in retained order across all pages. At capacity, favor
+/// errors and their preceding matched actions, then warnings and recent activity.
 /// Non-event context/loss lines remain present regardless of event filters.
 #[derive(Debug)]
 pub struct FilteredLog {
@@ -232,7 +235,7 @@ pub struct FilteredLog {
 
 /// Read/filter the same bounded segment snapshot as the paged reader. Retain
 /// at most 100,000 lines and 1 MiB of original line text/newlines; keep scanning
-/// to count omissions and detect warnings after the retained prefix. Queries
+/// to count omissions and detect warnings throughout the session. Queries
 /// are limited to 4096 bytes and folded once per scan. Time bounds are inclusive
 /// absolute Unix nanoseconds; callers resolve a relative window once, before
 /// dispatch. Missing/unreadable active files or archives other than absent
@@ -468,8 +471,7 @@ fn read_selected(
 
     let mut compiled = filter.compile();
     let mut matching_events = 0;
-    let mut omitted_lines = 0;
-    let mut retained_bytes = 0_usize;
+    let mut export = export::ExportLines::default();
     let mut position = 0usize;
     let mut previous_sequence: Option<u64> = None;
     let mut previous_segment: Option<u64> = None;
@@ -543,19 +545,14 @@ fn read_selected(
                 )
             {
                 matching_events += usize::from(event.is_some());
-                let size = retained_bytes.saturating_add(line.len()).saturating_add(1);
-                if requested_page.is_none()
-                    && (omitted_lines > 0
-                        || snapshot.lines.len() >= MAX_LINES
-                        || size > FILTERED_TEXT_LIMIT)
-                {
-                    omitted_lines += 1;
+                let row = LogLine {
+                    text: line.to_owned(),
+                    event: event.map(ParsedEvent::into_log_event),
+                };
+                if requested_page.is_none() {
+                    export.push(row, FILTERED_TEXT_LIMIT);
                 } else {
-                    retained_bytes = size;
-                    snapshot.lines.push(LogLine {
-                        text: line.to_owned(),
-                        event: event.map(ParsedEvent::into_log_event),
-                    });
+                    snapshot.lines.push(row);
                 }
             }
             position += 1;
@@ -589,9 +586,13 @@ fn read_selected(
             .warnings
             .push("one or more event messages were truncated by the logger".into());
     }
+    let mut omitted_lines = 0;
+    if requested_page.is_none() {
+        (snapshot.lines, omitted_lines) = export.finish();
+    }
     if omitted_lines > 0 {
         snapshot.warnings.push(format!(
-            "{omitted_lines} matching/context lines omitted at export limit (1 mib or 100000 lines)"
+            "{omitted_lines} matching/context lines omitted at export limit (1 mib or 100000 lines). prioritized errors with up to 12 preceding matches, warnings and recent activity"
         ));
     }
     Ok((
