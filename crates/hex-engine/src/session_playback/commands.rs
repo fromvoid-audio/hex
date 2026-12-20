@@ -87,6 +87,37 @@ impl SessionPlayback {
         }
     }
 
+    /// The interactive transport keeps feeding silence to effects. Internal
+    /// pauses for isolated monitors and graph preparation still freeze history.
+    pub(crate) fn monitor_paused_effects(&mut self) {
+        self.handoff_policy.ringing_effects = self.has_active_effect_tail();
+        if self.handoff_policy.ringing_effects {
+            self.handoff_policy.monitor_source_releases = true;
+        }
+    }
+
+    pub(crate) fn monitoring_ringing_effects(&self) -> bool {
+        !self.clocks.playing && self.handoff_policy.ringing_effects
+    }
+
+    /// Audio clips can leave a ringing chain even without an instrument to
+    /// release. Drain it on the zero-input monitor clock. Latency alone may
+    /// hold future clip PCM and must not start monitoring.
+    fn has_active_effect_tail(&self) -> bool {
+        self.source_effects.has_monitor_tail()
+            || self
+                .device_chains
+                .iter()
+                .chain(&self.return_chains)
+                .chain(std::iter::once(&self.main_chain))
+                .any(|chain| {
+                    let range = 0..chain.len();
+                    !chain.committed_range_is_quiescent(range.clone())
+                        && chain.output_tail_for_range(range)
+                            != Some(hex_lattice::OutputTail::Finite { max_tail_frames: 0 })
+                })
+    }
+
     fn apply_admitted(
         &mut self,
         command: SessionPlaybackCommand,
@@ -105,6 +136,7 @@ impl SessionPlayback {
                 {
                     keyboard.clear_committed_muted_source_onsets();
                 }
+                self.handoff_policy.ringing_effects = false;
                 self.clocks.playing = true;
             }
             SessionPlaybackCommand::Pause => {

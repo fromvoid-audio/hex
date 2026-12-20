@@ -135,7 +135,11 @@ fn paused_notes_use_original_generator_and_private_effect_after_host_acceptance(
     for _ in 0..12 {
         render(&mut f, None);
     }
-    f.control.command(PlaybackCommand::Pause).unwrap();
+    // A Session pause explicitly requests the isolated monitor. The user
+    // transport case below must keep the original effect running instead.
+    f.control
+        .session_command_with_ticket(hex_engine::SessionPlaybackCommand::Pause)
+        .unwrap();
     for _ in 0..4 {
         render(&mut f, None);
     }
@@ -266,6 +270,15 @@ fn paused_notes_use_original_generator_and_private_effect_after_host_acceptance(
                 .any(|frame| frame[0] != frame[1])
         }));
         assert!(committed(&mut f, original) > frozen_effect);
+        f.control.command(PlaybackCommand::Pause).unwrap();
+        for _ in 0..4 {
+            render(&mut f, Some(private));
+        }
+        let stopped_at = f.control.status.position.load(Acquire);
+        let before = committed(&mut f, original);
+        render(&mut f, Some(private));
+        assert_eq!(f.control.status.position.load(Acquire), stopped_at);
+        assert_eq!(committed(&mut f, original), before + Q as u64);
     }
     physical_block::<Q>(&mut f);
     f.control.reclaim();

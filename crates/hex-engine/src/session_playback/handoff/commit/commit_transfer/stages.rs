@@ -496,6 +496,7 @@ impl SessionPlayback {
         // well as existing release intent when a later edit removes the input.
         self.handoff_policy.monitor_source_releases |=
             previous.handoff_policy.monitor_source_releases;
+        self.handoff_policy.ringing_effects = previous.monitoring_ringing_effects();
         if previous.stopped_input_has_history() {
             self.handoff_policy.stopped_input = previous.handoff_policy.stopped_input;
         }

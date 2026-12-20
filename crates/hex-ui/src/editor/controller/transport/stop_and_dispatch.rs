@@ -236,6 +236,23 @@ impl EditorView {
         self.stop();
     }
 
+    /// A user stop cuts the source first. A repeat, including one before
+    /// callback feedback, takes the priority reset path. Internal stops keep
+    /// their unconditional reset for recovery and document changes.
+    pub(in crate::editor) fn stop_from_transport(&mut self) {
+        let playing = self
+            .audio_status()
+            .is_some_and(|status| status.playing.load(Acquire));
+        if playing && self.desired_playing(playing) && !self.has_output_fault_requiring_recovery() {
+            self.pause_from_play_toggle();
+            // Fall back to the priority path if the pause was refused.
+            if !self.desired_playing(playing) {
+                return;
+            }
+        }
+        self.stop();
+    }
+
     /// Only an Escape that reaches the transport arms the next keyboard stop.
     /// Use desired state so the second stop can reset before callback feedback.
     pub(in crate::editor) fn stop_from_escape(&mut self) {
@@ -245,7 +262,7 @@ impl EditorView {
         if self.interaction.escape_stop_armed && !self.desired_playing(playing) {
             self.stop_at_beginning();
         } else {
-            self.stop();
+            self.stop_from_transport();
         }
         self.interaction.escape_stop_armed = true;
     }

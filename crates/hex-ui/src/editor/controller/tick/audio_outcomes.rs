@@ -115,9 +115,11 @@ impl EditorView {
         if reliable_outcomes {
             self.audio_pub.play_intent.reconcile_actual(actual_playing);
             for receipt in outcome_batch.into_iter().flatten() {
-                self.audio_pub
-                    .play_intent
-                    .reconcile_receipt(receipt.ticket, actual_playing);
+                self.audio_pub.play_intent.reconcile_receipt(
+                    receipt.ticket,
+                    actual_playing,
+                    matches!(receipt.outcome, hex_audio::prepared::ActionOutcome::Applied),
+                );
                 self.audio_pub.recovery.observe_receipt(receipt);
                 if matches!(
                     self.audio_pub.latency_rebuild,

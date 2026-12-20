@@ -271,6 +271,12 @@ impl Playback {
         };
         let audible_end_frame = self.position();
         let result = self.apply_now(action);
+        if result.is_ok()
+            && matches!(action, PlaybackAction::Transport(PlaybackCommand::Pause))
+            && let Some(runtime) = self.runtime.session_mut()
+        {
+            runtime.monitor_paused_effects();
+        }
         self.transport_fade
             .record_completion(TransportFadeCompletion {
                 action,

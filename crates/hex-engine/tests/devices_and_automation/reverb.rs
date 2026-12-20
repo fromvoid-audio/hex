@@ -89,6 +89,76 @@ fn render(playback: &mut Playback, n: usize) -> Vec<[f32; 2]> {
     result
 }
 #[test]
+fn pause_and_restart_continue_reverb_until_hard_stop() {
+    for on_return in [false, true] {
+        let (editor, asset, _) = fixture(on_return);
+        let mut host = playback(editor.project(), asset);
+        host.apply(PlaybackCommand::Play);
+        render(&mut host, 6000);
+        let mut reference = playback(editor.project(), asset);
+        reference.apply(PlaybackCommand::Play);
+        render(&mut reference, 6000);
+        host.try_apply_declicked_action(hex_engine::PlaybackAction::Transport(
+            PlaybackCommand::Pause,
+        ))
+        .unwrap();
+        let fade = host.transport_fade_frames() as usize;
+        render(&mut host, fade * 2);
+        render(&mut reference, fade * 2);
+        let cursor = host.position();
+        let tail = render(&mut host, 4096);
+        assert_eq!(host.position(), cursor);
+        assert!(
+            energy_for_stop(&tail) > 0.0,
+            "paused reverb froze, return={on_return}"
+        );
+        assert_eq!(tail, render(&mut reference, 4096));
+        host.apply(PlaybackCommand::PlayFrom(96_000));
+        let continued = render(&mut host, 4096);
+        assert!(energy_for_stop(&continued) > 0.0, "restart cut the tail");
+        assert_eq!(continued, render(&mut reference, 4096));
+        host.apply(PlaybackCommand::Pause);
+        host.apply(PlaybackCommand::Stop);
+        host.apply(PlaybackCommand::PlayFrom(96_000));
+        assert_eq!(energy_for_stop(&render(&mut host, 4096)), 0.0);
+    }
+}
+#[test]
+fn compensated_instrument_monitor_does_not_freeze_a_ringing_audio_track() {
+    let (mut editor, asset, _) = fixture(false);
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
+            },
+        ))
+        .unwrap();
+    let mut host = playback(editor.project(), asset);
+    host.prepare_resident_paused_source_monitor(None).unwrap();
+    host.apply(PlaybackCommand::Play);
+    assert!(energy_for_stop(&render(&mut host, 6000)) > 0.0);
+    host.try_apply_declicked_action(hex_engine::PlaybackAction::Transport(
+        PlaybackCommand::Pause,
+    ))
+    .unwrap();
+    render(&mut host, 512);
+    assert!(
+        energy_for_stop(&render(&mut host, 4096)) > 0.0,
+        "private monitor hid the tail"
+    );
+}
+#[test]
 fn reverb_track_and_return_edits_bypass_reorder_removal_and_history() {
     for on_return in [false, true] {
         let (mut editor, asset, device) = fixture(on_return);
@@ -291,6 +361,14 @@ fn frozen_track_and_return_removal_retains_bounded_history_until_stop() {
         let mut held = playback(editor.project(), asset);
         held.try_inherit_runtime_from(&mut initial).unwrap();
         render(&mut held, 4000);
+        held.try_apply_declicked_action(hex_engine::PlaybackAction::Transport(
+            PlaybackCommand::Pause,
+        ))
+        .unwrap();
+        render(&mut held, 48_000);
+        assert!(energy_for_stop(&render(&mut held, 4096)) > 0.0);
+        held.apply(PlaybackCommand::PlayFrom(96_000));
+        assert!(energy_for_stop(&render(&mut held, 4096)) > 0.0);
         editor
             .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
                 device,

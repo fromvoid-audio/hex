@@ -240,7 +240,10 @@ impl EditorView {
                 frame
             })
         });
-        if frame.as_ref().is_some_and(|frame| frame.playing) && self.has_live_vst3_for_restore() {
+        if frame.as_ref().is_some_and(|frame| frame.playing)
+            && self.desired_playing(true)
+            && self.has_live_vst3_for_restore()
+        {
             self.audio_pub.vst3_dsp_dirty = true;
             self.audio_pub.vst3_pause_reset_attempted = false;
         }

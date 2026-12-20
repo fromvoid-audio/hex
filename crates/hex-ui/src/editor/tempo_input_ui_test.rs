@@ -505,6 +505,10 @@ fn playback_vector_controls_follow_actual_transport_status(cx: &mut TestAppConte
         assert_eq!(visual.debug_bounds(PLAY_BUTTON), Some(play));
         assert_eq!(visual.debug_bounds("stop · escape"), Some(stop));
     }
+    assert!(fixture.backend.status().unwrap().position.load(Acquire) > 0);
+    visual.simulate_click(stop.center(), Modifiers::default());
+    fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    assert_eq!(fixture.backend.status().unwrap().position.load(Acquire), 0);
     fixture.finish(cx);
 }
 

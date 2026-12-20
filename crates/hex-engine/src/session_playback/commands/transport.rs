@@ -17,6 +17,7 @@ impl SessionPlayback {
         let mut changed = self.clocks.performance_frame != 0;
         self.clocks.playing = false;
         self.handoff_policy.monitor_source_releases = false;
+        self.handoff_policy.ringing_effects = false;
         if let Some(input) = &mut self.handoff_policy.stopped_input {
             input.rendered = false;
         }
@@ -126,8 +127,8 @@ impl SessionPlayback {
         Ok(())
     }
 
-    /// Interactive discontinuity: reset old voices/effect tails, retrigger gate-active
-    /// Arrangement notes at the destination, and retain their authored note-offs.
+    /// Interactive starts replace voices and keep ringing effects after Pause.
+    /// Retrigger gate-active notes and retain their authored note-offs.
     /// No song-prefix replay, runtime construction or allocation occurs here.
     /// Strict Seek and control-side exact-history preroll retain their own laws.
     pub(crate) fn play_from(&mut self, frame: u64) -> Result<(), SessionPlaybackError> {
@@ -158,7 +159,8 @@ impl SessionPlayback {
         // old frames into one candidate frame, but cannot change this admission.
         let interactive_onset_floor = self.interactive_floor_for(frame, note_chase)?;
         let generation = self.route_state.generation;
-        self.install_seek(frame, beat);
+        let continue_effects = self.monitoring_ringing_effects();
+        self.relocate(frame, beat, continue_effects);
         for route in &mut self.route_state.routes {
             if let RouteOwner::Session {
                 note_chase: policy, ..
@@ -237,9 +239,14 @@ impl SessionPlayback {
     }
 
     pub(in crate::session_playback) fn install_seek(&mut self, frame: u64, beat: BeatTime) {
+        self.relocate(frame, beat, false);
+    }
+
+    fn relocate(&mut self, frame: u64, beat: BeatTime, continue_effects: bool) {
         self.end_paused_source_interval();
         self.aux_routers.browser_audition.voices = Default::default();
         self.handoff_policy.monitor_source_releases = false;
+        self.handoff_policy.ringing_effects = false;
         if let Some(input) = &mut self.handoff_policy.stopped_input {
             input.rendered = false;
         }
@@ -264,7 +271,7 @@ impl SessionPlayback {
         self.route_state.pending_shared_live = None;
         self.clocks.historical_floor = None;
         self.clocks.route_historical_floors.fill(None);
-        self.restart_audio_history(&[false; MAX_TRACKS]);
+        self.restart_sources(&[false; MAX_TRACKS], continue_effects);
         for route in &mut self.route_state.routes {
             route.midi_paste = None;
             route.pending = None;
@@ -295,6 +302,14 @@ impl SessionPlayback {
         &mut self,
         retained_instruments: &[bool; MAX_TRACKS],
     ) {
+        self.restart_sources(retained_instruments, false);
+    }
+
+    fn restart_sources(
+        &mut self,
+        retained_instruments: &[bool; MAX_TRACKS],
+        continue_effects: bool,
+    ) {
         if let Some(delay) = self.device_transitions.main_pass_delay.as_mut() {
             delay.reset();
         }
@@ -316,15 +331,19 @@ impl SessionPlayback {
         self.route_state.releases.clear();
         self.route_state.suppressions.clear();
         self.route_state.release_order = 0;
-        self.main_chain.reset();
-        for chain in self.source_effects.chains_mut() {
-            chain.reset();
-        }
-        for chain in &mut self.device_chains {
-            chain.reset();
-        }
-        for chain in &mut self.return_chains {
-            chain.reset();
+        // A new play location replaces voices and queued timeline PCM.
+        // Leave the live insert, send and main processors on their own clocks.
+        if !continue_effects {
+            self.main_chain.reset();
+            for chain in self.source_effects.chains_mut() {
+                chain.reset();
+            }
+            for chain in &mut self.device_chains {
+                chain.reset();
+            }
+            for chain in &mut self.return_chains {
+                chain.reset();
+            }
         }
         self.return_effect_tails.reset();
         if let Some(compensation) = self.compensation.as_mut() {

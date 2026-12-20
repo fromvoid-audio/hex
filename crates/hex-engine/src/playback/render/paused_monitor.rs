@@ -160,6 +160,14 @@ impl Playback {
         result
     }
 
+    /// Keep a hosted resident graph on its original endpoints while a user
+    /// pause drains effects. Private note monitors have independent history.
+    pub fn monitoring_ringing_effects(&self) -> bool {
+        self.runtime
+            .session()
+            .is_some_and(crate::SessionPlayback::monitoring_ringing_effects)
+    }
+
     /// Opt this resident graph into the output-owned paused source route.
     /// Ordinary pause blocks (including the suffix of a transport fade) hold
     /// the Arrangement until a private monitor can render the loaned notes.

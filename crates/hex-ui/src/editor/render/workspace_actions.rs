@@ -336,7 +336,7 @@ impl EditorView {
             if stop.return_to_beginning {
                 view.stop_at_beginning();
             } else {
-                view.stop();
+                view.stop_from_transport();
             }
             cx.notify();
         }))

@@ -236,8 +236,16 @@ fn two_effective_escape_stops_reset_the_start_until_the_next_placement(cx: &mut 
     render(&mut fixture, &mut visual);
     play(&mut fixture, &mut visual, placed);
     visual.simulate_keystrokes("escape");
-    render(&mut fixture, &mut visual);
+    for _ in 0..3 {
+        render(&mut fixture, &mut visual);
+    }
     editor.read_with(&visual, |view, _| {
+        let status = view.audio_status().unwrap();
+        assert!(!status.playing.load(Acquire));
+        assert!(
+            status.position.load(Acquire) > placed,
+            "first Escape must leave effects running"
+        );
         assert_eq!(
             view.playback_start_frame(),
             placed,
@@ -246,6 +254,9 @@ fn two_effective_escape_stops_reset_the_start_until_the_next_placement(cx: &mut 
     });
     visual.simulate_keystrokes("escape");
     render(&mut fixture, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.audio_status().unwrap().position.load(Acquire), 0);
+    });
     play(&mut fixture, &mut visual, 0);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.valid_locked_play_start().unwrap().frame, placed);

@@ -360,9 +360,8 @@ pub(in crate::editor) struct AudioPublicationState {
     pub(in crate::editor) recovery: super::RecoveryState,
     pub(in crate::editor) stopped_playback_restore:
         Option<super::audio_admission::StoppedPlaybackRestore>,
-    /// Whether live VST3 plugins have processed playback since the last fresh
-    /// graph/stopped restore, so their DSP buffers need flushing via
-    /// `RestoreStoppedPlayback` (Pulse #14936).
+    /// A suspended graph needs a VST3 reset unless the user deliberately
+    /// left its effects ringing. An explicit hard Stop restores independently.
     pub(in crate::editor) vst3_dsp_dirty: bool,
     /// Guards proactive pause-time VST3 buffer reset to a single attempt per
     /// playback run so a failed restore never spin-loops on every tick.
