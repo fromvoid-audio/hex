@@ -367,13 +367,19 @@ fn render_source(
             parameter(hex_engine::SamplerParameter::LoopEndFrame),
             parameter(hex_engine::SamplerParameter::LoopCrossfadeMs).unwrap_or_default(),
         );
-        let envelope_values = [
-            hex_engine::SamplerParameter::AttackMs,
-            hex_engine::SamplerParameter::DecayMs,
-            hex_engine::SamplerParameter::SustainPercent,
-            hex_engine::SamplerParameter::ReleaseMs,
-        ]
-        .map(parameter);
+        let envelope_values = target.and_then(|source| {
+            let id = match source.destination {
+                Destination::Direct(_, id) => id,
+                Destination::Pad(pad) => pad.device,
+            };
+            let tab = view
+                .device_panel
+                .sampler_tabs
+                .get(&id)
+                .copied()
+                .unwrap_or_default();
+            envelope::Graph::read(tab, device, parameter)
+        });
         (
             start,
             end,
@@ -426,7 +432,7 @@ fn render_source(
         envelope::overlay(
             view,
             source,
-            (device, envelope_values),
+            envelope_values?,
             vis_span,
             reverse,
             Rc::clone(&hit_bounds),

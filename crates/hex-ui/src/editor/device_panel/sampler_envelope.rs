@@ -1,11 +1,10 @@
-//! Logarithmic stage lengths keep short attacks editable. The hold is illustrative:
-//! note-off is unknown. Reserve a gap even for zero times and full sustain.
+//! Authored contours on a logarithmic stage axis, independent of source time.
+use super::chain_render::sampler::SamplerTab;
 use super::*;
 use gpui::{PathBuilder, Point, point, relative};
-use hex_engine::SamplerParameter::{self, AttackMs, DecayMs, ReleaseMs, SustainPercent};
+use hex_engine::SamplerParameter::{self, AttackMs, SustainPercent};
 
-const TIME_SPAN: f64 = 0.26;
-const GAP: f64 = 0.04;
+const TIME_SPAN: f64 = 0.18;
 // Keep the loop readout and edge lane clear of the node hit areas.
 const TOP: f32 = 25.;
 const BOTTOM: f32 = LOOP_LANE + 9.;
@@ -42,7 +41,12 @@ impl Drag {
     }
 
     pub(super) fn vertical(&self) -> bool {
-        self.parameter == SustainPercent
+        matches!(
+            self.parameter,
+            SustainPercent
+                | SamplerParameter::FilterSustainPercent
+                | SamplerParameter::PitchEnvSemitones
+        )
     }
 
     #[cfg(all(test, feature = "ui-test-support"))]
@@ -81,7 +85,7 @@ impl Drag {
         let offset = self.accumulated_px / self.extent;
         let (min, max) = self.parameter.bounds();
         let value = if self.vertical() {
-            self.original - offset * 100.
+            self.original - offset * (max - min)
         } else {
             ((time(self.original) + offset).clamp(0., 1.) * max.ln_1p()).exp_m1()
         };
@@ -89,39 +93,211 @@ impl Drag {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Contour {
+    Amp {
+        hold: f64,
+        curve: f64,
+    },
+    Filter,
+    Pitch {
+        depth: f64,
+        shape: hex_devices::sampler::LfoShape,
+        hz: f64,
+    },
+}
+
+pub(super) struct Graph {
+    contour: Contour,
+    attack: f64,
+    decay: f64,
+    sustain: f64,
+    release: Option<f64>,
+}
+
+impl Graph {
+    pub(super) fn read(
+        tab: SamplerTab,
+        device: &NativeDeviceState,
+        read: impl Fn(SamplerParameter) -> Option<f64>,
+    ) -> Option<Self> {
+        use SamplerParameter::*;
+        let gated = hex_engine::sampler_parameter_active_on_control(ReleaseMs, device).ok()?;
+        let (contour, [a, d, s, r]) = match tab {
+            SamplerTab::Playback => return None,
+            SamplerTab::Main | SamplerTab::Voice => (
+                Contour::Amp {
+                    hold: read(AmpHoldMs)?,
+                    curve: read(AmpCurve)?,
+                },
+                [AttackMs, DecayMs, SustainPercent, ReleaseMs],
+            ),
+            SamplerTab::Filter => {
+                if read(FilterMode)? == 0. {
+                    return None;
+                }
+                (
+                    Contour::Filter,
+                    [
+                        FilterAttackMs,
+                        FilterDecayMs,
+                        FilterSustainPercent,
+                        FilterReleaseMs,
+                    ],
+                )
+            }
+            SamplerTab::Mod => {
+                return Some(Self {
+                    contour: Contour::Pitch {
+                        depth: read(PitchEnvSemitones)?,
+                        shape: hex_devices::sampler::LfoShape::from_u8(read(LfoShape)? as u8)?,
+                        hz: read(LfoRateHz)?,
+                    },
+                    attack: read(PitchEnvAttackMs)?,
+                    decay: read(PitchEnvDecayMs)?,
+                    sustain: 0.,
+                    release: None,
+                });
+            }
+        };
+        Some(Self {
+            contour,
+            attack: read(a)?,
+            decay: read(d)?,
+            sustain: read(s)?,
+            release: if gated { Some(read(r)?) } else { None },
+        })
+    }
+}
+
+// Stage lengths are logarithmic. Sustain fills the unknown time to note-off.
+// Only the handles get a pixel offset, so coincident stages remain editable.
+fn stages(a: f64, h: f64, d: f64, r: Option<f64>) -> [f64; 4] {
+    let attack = TIME_SPAN * time(a);
+    let hold = attack + TIME_SPAN * time(h);
+    let decay = hold + TIME_SPAN * time(d);
+    [
+        attack,
+        hold,
+        decay,
+        1. - TIME_SPAN * time(r.unwrap_or_default()),
+    ]
+}
+
+fn contour_points<T>(
+    [attack, hold, decay, release]: [f64; 4],
+    [base, peak, level]: [f64; 3],
+    curve: f64,
+    pitch: bool,
+    gated: bool,
+    position: impl Fn(f64, f64) -> T,
+) -> Vec<T> {
+    let mut points = Vec::with_capacity(8);
+    points.push(position(0., base));
+    // Match PreparedEnvelope::held and the quadratic pitch decay.
+    let mut segment = |from: f64, to: f64, start: f64, end: f64, power: f64, rising: bool| {
+        let steps = if from == to || power == 1. { 1 } else { 40 };
+        for i in 1..=steps {
+            let t = f64::from(i) / f64::from(steps);
+            let amount = if rising {
+                t.powf(power)
+            } else {
+                1. - (1. - t).powf(power)
+            };
+            points.push(position(
+                from + (to - from) * t,
+                start + (end - start) * amount,
+            ));
+        }
+    };
+    segment(0., attack, base, peak, 2f64.powf(-curve * 2.), true);
+    segment(attack, hold, peak, peak, 1., true);
+    let fall = if pitch { 2. } else { 2f64.powf(curve * 2.) };
+    segment(hold, decay, peak, level, fall, false);
+    segment(decay, release, level, level, 1., false);
+    if gated {
+        segment(release, 1., level, base, fall, false);
+    }
+
+    points
+}
+
+#[test]
+fn plotted_contours_follow_authored_levels_and_curvature() {
+    let line = contour_points(
+        stages(0., 0., 0., Some(0.)),
+        [1., 0., 0.75],
+        0.,
+        false,
+        true,
+        |x, y| (x, y),
+    );
+    assert_eq!(
+        line,
+        [
+            (0., 1.),
+            (0., 0.),
+            (0., 0.),
+            (0., 0.75),
+            (1., 0.75),
+            (1., 1.)
+        ]
+    );
+    let line = contour_points(
+        [0.2, 0.3, 0.5, 0.8],
+        [1., 0., 1.],
+        0.5,
+        false,
+        true,
+        |x, y| (x, y),
+    );
+    assert!((line[20].1 - (1. - 0.5f64.sqrt())).abs() < 1e-10);
+    assert!((line[61].1 - 0.75).abs() < 1e-10);
+}
+
+#[test]
+fn instantaneous_stages_have_no_horizontal_run() {
+    assert_eq!(stages(0., 0., 0., Some(0.)), [0., 0., 0., 1.]);
+    let [a, h, d, r] = stages(10., 100., 0., None);
+    assert!(a > 0. && h > a && h == d && r == 1.);
+}
+
 pub(super) fn overlay(
     view: &EditorView,
     source: SourceTarget,
-    (device, values): (&NativeDeviceState, [Option<f64>; 4]),
+    graph: Graph,
     span: hex_widgets::RegionSpan,
     reverse: bool,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     cx: &Context<EditorView>,
 ) -> Option<Div> {
-    let [Some(a), Some(d), Some(s), Some(r)] = values else {
-        return None;
+    use SamplerParameter::*;
+    let Graph {
+        contour,
+        attack: a,
+        decay: d,
+        sustain: s,
+        release: r,
+    } = graph;
+    let (h, curve, role) = match contour {
+        Contour::Amp { hold, curve } => (hold, curve, theme::PaletteRole::Primary),
+        Contour::Filter => (0., 0., theme::PaletteRole::WarmAccent),
+        Contour::Pitch { .. } => (0., 0., theme::PaletteRole::Secondary),
     };
-    let gated = hex_engine::sampler_parameter_active_on_control(ReleaseMs, device).ok()?;
-    // Expand very narrow trims just enough to separate the four hit targets.
-    let width = span.width().max(0.45);
-    let left = ((span.start() + span.end() - width) * 0.5).clamp(0., 1. - width);
-    let x = |v: f64| (left + width * if reverse { 1. - v } else { v }) as f32;
-    let attack = GAP + TIME_SPAN * time(a);
-    let decay = attack + GAP + TIME_SPAN * time(d);
-    let release = if gated {
-        1. - GAP - TIME_SPAN * time(r)
+    let pitch = matches!(contour, Contour::Pitch { .. });
+    let width = if pitch { 0.54 } else { span.width().max(0.45) };
+    let left = if pitch {
+        0.
     } else {
-        1.
+        ((span.start() + span.end() - width) * 0.5).clamp(0., 1. - width)
     };
-    let level = 1. - s as f32 / 100.;
-    let points = [
-        (x(0.), 1.),
-        (x(attack), 0.),
-        (x(decay), level),
-        (x(release), level),
-        (x(1.), if gated { 1. } else { level }),
-    ];
-    let accent = theme::color_in(&**cx, theme::PaletteRole::Primary);
+    let x = move |v: f64| (left + width * if reverse { 1. - v } else { v }) as f32;
+    let [attack, hold, decay, release] = stages(a, h, d, r);
+    let (base, peak, level) = match contour {
+        Contour::Pitch { depth, .. } => (0.5, 0.5 - depth / 96., 0.5),
+        _ => (1., 0., 1. - s / 100.),
+    };
+    let accent = theme::color_in(&**cx, role);
     let ink = rgb(accent);
     let bg = rgb(theme::color_in(&**cx, theme::PaletteRole::WaveBackground));
     let disabled = view.edit_pending();
@@ -131,58 +307,169 @@ pub(super) fn overlay(
         .right_0()
         .top(px(TOP))
         .bottom(px(RULER_HEIGHT + BOTTOM))
+        .when(!matches!(contour, Contour::Amp { .. }), |panel| {
+            panel.bg(gpui::Hsla::from(bg).opacity(0.72))
+        })
         .debug_selector(|| "sampler-envelope".into())
         .child(
             canvas(
                 |_, _, _| (),
                 move |area, _, window, _| {
-                    let positions = points.map(|(x, y)| {
+                    let pos = |u: f32, v: f64| {
                         point(
-                            area.left() + area.size.width * x,
-                            area.top() + area.size.height * y,
+                            area.left() + area.size.width * u,
+                            area.top() + area.size.height * v as f32,
                         )
-                    });
-                    let mut fill = PathBuilder::fill();
-                    fill.move_to(positions[0]);
-                    for pos in &positions[1..] {
-                        fill.line_to(*pos);
+                    };
+                    let mut guides = PathBuilder::stroke(px(1.));
+                    for y in [0.25, 0.5, 0.75] {
+                        guides.move_to(pos(x(0.), y));
+                        guides.line_to(pos(x(1.), y));
                     }
-                    fill.line_to(point(positions[4].x, positions[0].y));
-                    fill.close();
-                    if let Ok(path) = fill.build() {
-                        window.paint_path(path, gpui::Hsla::from(ink).opacity(0.14));
+                    if pitch {
+                        guides.move_to(pos(0.59, 0.5));
+                        guides.line_to(pos(0.98, 0.5));
                     }
-                    for (weight, color) in [(3.5, bg), (1.5, ink)] {
-                        let mut line = PathBuilder::stroke(px(weight));
-                        line.move_to(positions[0]);
-                        for pos in &positions[1..] {
-                            line.line_to(*pos);
+                    if let Ok(path) = guides.build() {
+                        window.paint_path(path, gpui::Hsla::from(ink).opacity(0.22));
+                    }
+                    let mut draw = |points: &[Point<Pixels>], fill: bool| {
+                        if fill {
+                            let mut path = PathBuilder::fill();
+                            path.move_to(points[0]);
+                            for p in &points[1..] {
+                                path.line_to(*p);
+                            }
+                            path.line_to(pos(x(1.), base));
+                            path.close();
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, gpui::Hsla::from(ink).opacity(0.14));
+                            }
                         }
-                        if let Ok(path) = line.build() {
-                            window.paint_path(path, color);
+                        for (weight, color) in [(3.5, bg), (1.5, ink)] {
+                            let mut line = PathBuilder::stroke(px(weight));
+                            line.move_to(points[0]);
+                            for p in &points[1..] {
+                                line.line_to(*p);
+                            }
+                            if let Ok(path) = line.build() {
+                                window.paint_path(path, color);
+                            }
                         }
+                    };
+                    let points: Vec<_> = contour_points(
+                        [attack, hold, decay, release],
+                        [base, peak, level],
+                        curve,
+                        pitch,
+                        r.is_some(),
+                        |u, v| pos(x(u), v),
+                    );
+                    draw(&points, true);
+                    if let Contour::Pitch { shape, .. } = contour {
+                        let wave: [_; 193] = std::array::from_fn(|i| {
+                            let phase = i as f64 / 96.;
+                            pos(
+                                (0.59 + phase * 0.195) as f32,
+                                0.5 - 0.4 * shape.sample(phase),
+                            )
+                        });
+                        draw(&wave, false);
                     }
                 },
             )
             .size_full(),
         );
-    for (parameter, original, label, (x, y)) in [
-        (AttackMs, a, "a", points[1]),
-        (DecayMs, d, "d", points[2]),
-        (SustainPercent, s, "s", (x((decay + release) * 0.5), level)),
-        (ReleaseMs, r, "r", points[3]),
+    if let Contour::Pitch { hz, .. } = contour {
+        surface = surface.child(
+            div()
+                .absolute()
+                .left(relative(0.59))
+                .top_0()
+                .text_size(px(10.))
+                .bg(bg)
+                .text_color(ink)
+                .child(theme::text(format!(
+                    "lfo · {:.2} hz · {:.1} ms/cycle",
+                    hz,
+                    1000. / hz
+                ))),
+        );
+    }
+    let (atk, dec, sus, rel) = match contour {
+        Contour::Amp { .. } => (AttackMs, DecayMs, SustainPercent, ReleaseMs),
+        Contour::Filter => (
+            FilterAttackMs,
+            FilterDecayMs,
+            FilterSustainPercent,
+            FilterReleaseMs,
+        ),
+        Contour::Pitch { .. } => (
+            PitchEnvAttackMs,
+            PitchEnvDecayMs,
+            PitchEnvSemitones,
+            ReleaseMs,
+        ),
+    };
+    let sustain_node = match contour {
+        Contour::Pitch { depth, .. } => (sus, depth, "p", attack, peak, 29.),
+        _ => (sus, s, "s", (decay + release) * 0.5, level, 0.),
+    };
+    let sign: f32 = if reverse { -1. } else { 1. };
+    let amp = matches!(contour, Contour::Amp { .. });
+    for (parameter, original, label, u, y, offset) in [
+        (atk, a, "a", attack, peak, 10.),
+        (AmpHoldMs, h, "h", hold, peak, 29.),
+        (
+            dec,
+            d,
+            "d",
+            decay,
+            level,
+            if amp || pitch { 48. } else { 29. },
+        ),
+        sustain_node,
+        (rel, r.unwrap_or_default(), "r", release, level, -10.),
     ] {
-        if parameter == ReleaseMs && !gated {
+        if (parameter == rel && r.is_none()) || (parameter == AmpHoldMs && !amp) {
             continue;
         }
+        let x = x(u);
+        let y = y as f32;
         let bounds = Rc::clone(&bounds);
-        let vertical = parameter == SustainPercent;
+        let vertical = parameter == sus;
+        // The small tick marks the exact breakpoint even when handles coincide.
+        let shift = sign * offset;
+        if shift != 0. {
+            surface = surface
+                .child(
+                    div()
+                        .absolute()
+                        .left(relative(x))
+                        .top(relative(y))
+                        .ml(px(shift.min(0.)))
+                        .w(px(shift.abs()))
+                        .h(px(1.))
+                        .bg(gpui::Hsla::from(ink).opacity(0.65)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(relative(x))
+                        .top(relative(y))
+                        .ml(px(-1.))
+                        .mt(px(-3.))
+                        .w(px(2.))
+                        .h(px(6.))
+                        .bg(ink),
+                );
+        }
         surface = surface.child(
             div()
                 .absolute()
                 .left(relative(x))
                 .top(relative(y))
-                .ml(px(-8.))
+                .ml(px(shift - 8.))
                 .mt(px(-8.))
                 .size(px(16.))
                 .flex()
@@ -213,7 +500,7 @@ pub(super) fn overlay(
                         let extent = if vertical {
                             f64::from(f32::from(bounds.size.height)) - f64::from(TOP + BOTTOM)
                         } else {
-                            let sign = if reverse == (parameter == ReleaseMs) {
+                            let sign = if reverse == (parameter == rel) {
                                 1.
                             } else {
                                 -1.
