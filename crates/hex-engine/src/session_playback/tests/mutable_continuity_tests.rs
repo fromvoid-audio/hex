@@ -2050,21 +2050,20 @@ fn mutable_runtime_host_storage_budget_is_checked_and_reported() {
         2 * MAX_SIMULTANEOUS_VOICES_PER_TRACK
             * std::mem::size_of::<crate::mutable_instrument::MutableOccurrence>()
     );
+    let max_ledger_bytes = 2
+        * crate::mutable_instrument::MAX_AUTHORED_PROOFS
+        * std::mem::size_of::<crate::mutable_instrument::MutableOccurrence>();
     assert_eq!(
         graph_host_bytes,
         hex_project::MAX_TRACKS
             * std::mem::size_of::<Option<crate::mutable_instrument::MutableInstrumentTrackRuntime>>(
             )
             + hex_project::MAX_TRACKS
-                * 2
-                * MAX_SIMULTANEOUS_VOICES_PER_TRACK
-                * std::mem::size_of::<crate::mutable_instrument::MutableOccurrence>()
+                * max_ledger_bytes
             + hex_lattice::MAX_STATEFUL_PROCESSORS
                 * std::mem::size_of::<Option<crate::mutable_instrument::MutableInstrumentTail>>()
             + hex_lattice::MAX_STATEFUL_PROCESSORS
-                * 2
-                * MAX_SIMULTANEOUS_VOICES_PER_TRACK
-                * std::mem::size_of::<crate::mutable_instrument::MutableOccurrence>()
+                * max_ledger_bytes
             + (hex_project::MAX_TRACKS + hex_lattice::MAX_STATEFUL_PROCESSORS)
                 * frozen_parameter_bytes_per_owner
             + std::mem::size_of::<crate::mutable_instrument::MutableOnsetBuffer>()
@@ -2083,7 +2082,7 @@ fn mutable_runtime_host_storage_budget_is_checked_and_reported() {
     );
     let one_track_increment = std::mem::size_of::<
         Option<crate::mutable_instrument::MutableInstrumentTrackRuntime>,
-    >() + ledger_bytes
+    >() + max_ledger_bytes
         + frozen_parameter_bytes_per_owner
         + crate::mutable_instrument::MutableInstrumentTrackRuntime::source_live_storage_upper_bound(
         );

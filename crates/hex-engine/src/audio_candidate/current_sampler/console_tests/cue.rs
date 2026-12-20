@@ -10,6 +10,19 @@ pub(super) fn looping_source(
     hex_project::TrackId,
     hex_project::ClipId,
 ) {
+    looping_source_with_release(notes, voices, 2.0 / 16000.0)
+}
+
+pub(super) fn looping_source_with_release(
+    notes: &[(BeatTime, BeatTime, u8, u8)],
+    voices: u8,
+    release_seconds: f64,
+) -> (
+    Editor,
+    hex_project::AssetId,
+    hex_project::TrackId,
+    hex_project::ClipId,
+) {
     let (project, asset) = fixture();
     let track = project.tracks()[0].id();
     let device = project.tracks()[0].instrument().unwrap();
@@ -23,7 +36,7 @@ pub(super) fn looping_source(
         attack_seconds: 0.0,
         decay_seconds: 0.0,
         sustain: 1.0,
-        release_seconds: 2.0 / 16000.0,
+        release_seconds,
     };
     let native = state
         .to_native()

@@ -102,3 +102,40 @@ fn one_voice_overlapping_held_notes_still_refuse_at_prepare() {
         "a held overlap still exceeds one voice"
     );
 }
+
+#[test]
+fn arrangement_retriggers_play_past_64_retained_sampler_releases() {
+    let (mut editor, asset, track, _) = super::cue::looping_source_with_release(&[], 1, 1.0);
+    let Created::Clip(clip) = editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: QUARTER,
+            length: BeatTime::from_quarters(2).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    // 125 frames per note. The first note in the fixture ends at beat one.
+    let step = QUARTER.raw() / 64;
+    for i in 0..65 {
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_raw(i * step),
+                duration: BeatTime::from_raw(step),
+                pitch: if i == 64 { 63 } else { 60 },
+                channel: 0,
+                velocity: 100,
+            }))
+            .unwrap();
+    }
+    let mut cell = prepare(editor.project(), vec![(asset, source())]);
+    let owner = cell.owner_on_control().unwrap();
+    owner
+        .test_apply_action(PlaybackAction::Transport(crate::PlaybackCommand::Play))
+        .unwrap();
+    let pcm = render(owner, 16_128);
+    assert!(pcm[16_064..].iter().flatten().any(|v| v.abs() > 1e-5));
+    cell.cleanup_on_control().unwrap();
+}

@@ -1,9 +1,7 @@
 //! Same-runtime CURRENT route cuts. Admission never mutates DSP or committed notes.
 use super::*;
 use crate::MidiTiming;
-use crate::mutable_instrument::{
-    MAX_MUTABLE_OCCURRENCE_PROOFS as PROOFS, MutableOccurrenceKey as Key,
-};
+use crate::mutable_instrument::{MAX_AUTHORED_PROOFS as PROOFS, MutableOccurrenceKey as Key};
 
 struct Keys {
     values: [Option<Key>; PROOFS],

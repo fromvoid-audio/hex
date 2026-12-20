@@ -861,21 +861,24 @@ mod declared_capacity_tests {
             ))
         );
 
-        // 65 short gates whose releases all overlap exceed the proof ledger.
-        let releases = (0..65)
+        // One held gate at a time, with long overlapping release records.
+        let releases = (0..129)
             .map(|index| Span {
-                start: index,
-                gate_end: index + 1,
-                end: 1000,
+                start: index * 100,
+                gate_end: index * 100 + 1,
+                end: 20_000,
             })
             .collect::<Vec<_>>();
         assert_eq!(
+            validate_density(&releases[..128], Some(stealing(1))),
+            Ok(())
+        );
+        assert_eq!(
             validate_density(&releases, Some(stealing(1))),
             Err(Invalid(
-                "midi voice density exceeds 64 simultaneous voices per track",
+                "midi release history exceeds 128 occurrences per track",
             ))
         );
-        assert_eq!(validate_density(&releases[..64], Some(stealing(1))), Ok(()));
     }
 }
 
