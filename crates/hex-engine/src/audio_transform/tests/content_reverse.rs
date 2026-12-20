@@ -1602,7 +1602,65 @@ fn long_directed_repeat_keeps_outer_fade_and_reverse_phase() {
                 );
             }
         }
+        // A migrated envelope runs forwards on each cycle, independently
+        // of the reflected audio. Test a late seam without expanding the clip.
+        let mut snapshot = editor.project().snapshot();
+        let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
+        let domain = Arc::make_mut(&mut row.edit.as_mut().unwrap().domain);
+        let legacy = ClipFade::new(8_000, 0, 3_000, 1_000).unwrap();
+        domain.fade = legacy;
+        domain.fade_start = 0;
+        domain.fade_clock = hex_project::AudioClipFadeClock::LegacyRoot;
+        domain.fade_projection = warped.then(|| hex_project::AudioFadeProjection {
+            tempo: hex_project::TempoMap::constant(16_000, Tempo::DEFAULT).unwrap(),
+            origin_beat_raw: 0,
+            local_start_raw: 0,
+        });
+        let mut migrated = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
+        let reversed = prepare(&migrated, &media, &context);
+        for start in [0, end / 2 - 128, end - 256] {
+            for (i, sample) in render(&reversed, start, 256, 31).iter().enumerate() {
+                let frame = start + i as u64;
+                assert_eq!(
+                    *sample,
+                    source[((end - frame - 1) % 8000) as usize]
+                        .map(|v| v * legacy.gain_at(frame % 8000))
+                );
+            }
+        }
         if warped {
+            migrated
+                .execute(Command::from(TrackCommand::SetTempoPoint {
+                    beat: BeatTime::from_quarters(4).unwrap(),
+                    tempo: Tempo::new(60_000_000).unwrap(),
+                }))
+                .unwrap();
+            let mut dry = migrated.project().snapshot();
+            let row = &mut dry.tracks[0].audio_clips_mut().unwrap()[0];
+            Arc::make_mut(&mut row.edit.as_mut().unwrap().domain).fade =
+                ClipFade::neutral(8000).unwrap();
+            let dry = Editor::new(Project::from_snapshot(dry).unwrap(), 8).unwrap();
+            let context = AudioTransformPreparation::default();
+            let wet = prepare(&migrated, &media, &context);
+            let dry = prepare(&dry, &media, &context);
+            let seam = 32_000 + 9_980 * 16_000;
+            let source = render(&dry, seam - 128, 256, 31);
+            let result = render(&wet, seam - 128, 256, 127);
+            // Project through the authored clock. Odd samples can land on
+            // either side of a half-frame after Q32 beat quantization.
+            let author = hex_project::TempoMap::constant(16_000, Tempo::DEFAULT).unwrap();
+            for (i, sample) in result.iter().enumerate() {
+                let beat = migrated
+                    .project()
+                    .tempo_map()
+                    .frame_to_beat(seam - 128 + i as u64)
+                    .unwrap();
+                let age = author
+                    .beat_to_frame(BeatTime::from_raw(beat.raw() % BeatTime::ONE.raw()))
+                    .unwrap();
+                assert_eq!(*sample, source[i].map(|v| v * legacy.gain_at(age)));
+            }
+
             editor
                 .execute(Command::from(TrackCommand::SetTempoPoint {
                     beat: BeatTime::from_quarters(4).unwrap(),

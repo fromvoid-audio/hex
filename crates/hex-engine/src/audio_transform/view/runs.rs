@@ -13,6 +13,7 @@ pub(crate) enum RepeatSchedule {
         source: u64,
         period: u64,
         phase: u64,
+        fade: Option<Arc<directed::FrameFade>>,
     },
     Runs(Arc<Program>),
 }
@@ -215,34 +216,47 @@ impl RepeatSchedule {
         frames: &[crate::Frame],
         apply_fade: bool,
     ) -> crate::Frame {
-        let (index, fade) = match self {
+        let age = position - start;
+        let (index, gain) = match self {
             Self::Constant(repeat) => (repeat.source_index(start, position), None),
             Self::DirectedFrames {
                 window,
                 source,
                 period,
                 phase,
+                fade,
             } => {
                 let index = window
-                    .read_position(position - start)
+                    .read_position(age)
                     .ok()
                     .map(|pos| (*source + ((pos % period) + phase) % period) as usize);
-                (index, None)
+                let gain = fade
+                    .as_ref()
+                    .map(|fade| fade.gain(age, *source, *phase, *period));
+                (index, gain)
             }
             Self::Runs(program) => {
-                let position = program.read_origin + (position - start);
-                let i = program.roots.partition_point(|run| run.start <= position);
+                let read_position = program.read_origin + age;
+                let i = program
+                    .roots
+                    .partition_point(|run| run.start <= read_position);
                 let index = i
                     .checked_sub(1)
-                    .and_then(|i| program.roots[i].index(position));
-                (index, program.fade.as_ref())
+                    .and_then(|i| program.roots[i].index(read_position));
+                (
+                    index,
+                    program
+                        .fade
+                        .as_ref()
+                        .filter(|_| apply_fade)
+                        .map(|fade| fade.gain(start, position)),
+                )
             }
         };
         let sample = index
             .and_then(|i| frames.get(i).copied())
             .unwrap_or_default();
-        if let Some(fade) = fade.filter(|_| apply_fade) {
-            let gain = fade.gain(start, position);
+        if let Some(gain) = gain {
             sample.map(|x| x * gain)
         } else {
             sample
@@ -250,7 +264,10 @@ impl RepeatSchedule {
     }
     pub(crate) fn retained_bytes(&self) -> usize {
         match self {
-            Self::Constant(_) | Self::DirectedFrames { .. } => 0,
+            Self::Constant(_) => 0,
+            Self::DirectedFrames { fade, .. } => fade.as_ref().map_or(0, |f| {
+                std::mem::size_of_val(&**f) + 2 * std::mem::size_of::<usize>()
+            }),
             Self::Runs(program) => {
                 std::mem::size_of::<Program>()
                     + 2 * std::mem::size_of::<usize>()

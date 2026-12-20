@@ -1,6 +1,7 @@
 //! A directed musical clip keeps its envelope in forward destination time.
 use super::*;
 use hex_project::{AudioViewOccurrence, DirectedFadeClock};
+use std::sync::Arc;
 
 /// Read the clip envelope separately from reflected event reads. Legacy
 /// envelopes follow the same forward occurrences and fade clock as playback.
@@ -14,7 +15,7 @@ struct LegacyFade<'a> {
     clock: DirectedFadeClock,
     edit: &'a AudioClipEdit,
     tempo: &'a TempoMap,
-    source: &'a PreparedMusicalEventSourceClock,
+    processing_tempo: Arc<TempoMap>,
     current: Option<(Range<u64>, AudioViewOccurrence, AudioClipEdit)>,
 }
 
@@ -23,6 +24,14 @@ impl<'a> DirectedMusicalDestinationFade<'a> {
         clip: &'a Clip,
         tempo: &'a TempoMap,
         source: &'a PreparedMusicalEventSourceClock,
+    ) -> Result<Self, Invalid> {
+        Self::with_processing_tempo(clip, tempo, source.shared_tempo())
+    }
+
+    pub(in crate::audio_transform) fn with_processing_tempo(
+        clip: &'a Clip,
+        tempo: &'a TempoMap,
+        processing_tempo: Arc<TempoMap>,
     ) -> Result<Self, Invalid> {
         let outer = clip.projected_outer_fade(tempo)?;
         let legacy = match clip.audio_edit() {
@@ -34,7 +43,7 @@ impl<'a> DirectedMusicalDestinationFade<'a> {
                     clock,
                     edit,
                     tempo,
-                    source,
+                    processing_tempo,
                     current: None,
                 })
             }
@@ -80,7 +89,7 @@ impl LegacyFade<'_> {
                 return Ok(0.0);
             }
             let root = bind_occurrence_clock(self.edit, occurrence.root_origin, || {
-                Ok(self.source.shared_tempo())
+                Ok(Arc::clone(&self.processing_tempo))
             })?;
             self.current = Some((range, occurrence, root));
         }
