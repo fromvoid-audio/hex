@@ -57,6 +57,7 @@ struct BuiltinPreference {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BrowserPlaces {
     projects_folder: Option<PathBuf>,
+    omit_project_bpm: bool,
     additional: Vec<PathBuf>,
     project_stages: BTreeMap<PathBuf, ProjectStage>,
     icons: BTreeMap<PathBuf, String>,
@@ -137,6 +138,7 @@ impl BrowserPlaces {
         }
         Ok(Self {
             projects_folder: None,
+            omit_project_bpm: false,
             additional,
             project_stages: BTreeMap::new(),
             icons: BTreeMap::new(),
@@ -149,6 +151,15 @@ impl BrowserPlaces {
             tags_visible: None,
             vst3_scan_sources: Vst3ScanSources::default(),
         })
+    }
+
+    /// Older preferences and new installations include the project tempo.
+    pub fn include_project_bpm(&self) -> bool {
+        !self.omit_project_bpm
+    }
+
+    pub fn set_include_project_bpm(&mut self, enabled: bool) {
+        self.omit_project_bpm = !enabled;
     }
 
     /// Independent of bookmarked sample folders and the last save dialog.
@@ -301,6 +312,8 @@ struct Document {
     additional_places: Vec<StoredPath>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     projects_folder: Option<StoredPath>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    omit_project_bpm: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     place_icons: Vec<StoredPlaceIcon>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -354,6 +367,7 @@ pub fn load(path: &Path) -> Result<BrowserPlaces, PreferencesError> {
             .map(StoredPath::into_path)
             .collect::<Result<Vec<_>, _>>()?;
         let mut places = BrowserPlaces::new(paths)?;
+        places.omit_project_bpm = document.omit_project_bpm;
         places.set_projects_folder(
             document
                 .projects_folder
@@ -480,6 +494,7 @@ pub fn save(path: &Path, places: &BrowserPlaces) -> Result<(), PreferencesError>
     let vst3_scan_sources = encode_vst3_scan_sources(&places.vst3_scan_sources)?;
     let document = Document {
         version: DOCUMENT_VERSION,
+        omit_project_bpm: places.omit_project_bpm,
         projects_folder: places
             .projects_folder()
             .map(StoredPath::from_path)

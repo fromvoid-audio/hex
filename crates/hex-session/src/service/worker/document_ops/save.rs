@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 pub(crate) struct DocumentHandle {
     pub(crate) path: PathBuf,
     pub(crate) token: FileToken,
+    pub(crate) build_bpm: Option<hex_project::Tempo>,
     pub(crate) build_start: Option<std::time::SystemTime>,
     pub(crate) saved_quality: hex_engine::SavedOperatorQuality,
     saved_media: Vec<PathBuf>,
@@ -34,6 +35,7 @@ impl DocumentHandle {
                 .flatten(),
             collected: Default::default(),
             relocated_media: Default::default(),
+            build_bpm: hex_storage::project_name::build_bpm(&path),
             build_start: hex_storage::project_name::build_start(&path),
             path,
             token,
@@ -185,6 +187,7 @@ pub(crate) fn apply_current_save_outcome(
 ) -> SaveCurrentCommit {
     let (mut bound, commit) = bind_replaced_save(outcome, project);
     bound.build_start = document.build_start;
+    bound.build_bpm = document.build_bpm;
     bound.collected = std::mem::take(&mut document.collected);
     bound.relocated_media = std::mem::take(&mut document.relocated_media);
     *document = bound;
@@ -230,8 +233,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         ctx.worker.doc.document_intent.load(Ordering::Acquire),
     );
     let mut request = request;
-    if matches!(request, Request::SaveVersion(None))
-        && let Some(handle) = ctx.worker.doc.document.as_ref()
+    if matches!(
+        request,
+        Request::SaveVersion(crate::service::BuildTarget { chosen: None, .. })
+    ) && let Some(handle) = ctx.worker.doc.document.as_ref()
     {
         match project_save::reuse_build(handle, std::time::SystemTime::now(), &save_cancellation) {
             Ok(true) => request = Request::SaveCurrent,
@@ -285,7 +290,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     let result = match request {
                         // A stale UI compatibility flag must still surface the
                         // existing older-format decision before saving.
-                        Request::SaveVersion(None)
+                        Request::SaveVersion(crate::service::BuildTarget { chosen: None, .. })
                             if source.is_some_and(|handle| handle.token.requires_format_upgrade()) =>
                         {
                             ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
@@ -301,8 +306,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 if source.is_some_and(|handle| is_open_document(handle, &path)) {
                                     return Err("save as chose the open project · use save or choose a new name".into());
                                 }
-                                if let Request::SaveProjectAs { extension_added, .. } = request {
-                                    project_save::save_as(path, extension_added, project, source, recovery, &save_cancellation)
+                                if let Request::SaveProjectAs { extension_added, include_bpm, .. } = request {
+                                    project_save::save_as(path, extension_added, include_bpm, project, source, recovery, &save_cancellation)
                                 } else {
                                     save_document_as(path, &project)
                                 }

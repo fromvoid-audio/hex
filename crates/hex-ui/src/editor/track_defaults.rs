@@ -160,7 +160,10 @@ impl EditorView {
                     Err(error) => {
                         state.writable = false;
                         state.error = Some(format!("could not load default track · {error}"));
-                        view.error = state.error.clone().map(Into::into);
+                        // A late startup result must not hide an operation failure.
+                        if view.error.is_none() {
+                            view.error = state.error.clone().map(Into::into);
+                        }
                     }
                 }
                 match result {

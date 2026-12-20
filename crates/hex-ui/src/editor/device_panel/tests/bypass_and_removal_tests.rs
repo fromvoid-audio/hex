@@ -396,7 +396,10 @@ fn same_update_typed_value_finishes_before_save_barrier(cx: &mut TestAppContext)
         assert!(view.device_panel.gesture.has_pending_terminal());
         assert!(matches!(
             view.device_panel.gesture_barriers.front(),
-            Some(Request::SaveVersion(None))
+            Some(Request::SaveVersion(hex_session::service::BuildTarget {
+                chosen: None,
+                ..
+            }))
         ));
         assert!(view.persistence.saving_project);
     });
@@ -836,7 +839,10 @@ fn full_device_barrier_refusal_keeps_numeric_draft_and_retry_commits_once(cx: &m
         );
         assert!(matches!(
             view.device_panel.gesture_barriers.front(),
-            Some(Request::SaveVersion(None))
+            Some(Request::SaveVersion(hex_session::service::BuildTarget {
+                chosen: None,
+                ..
+            }))
         ));
         assert!(view.persistence.saving_project);
     });

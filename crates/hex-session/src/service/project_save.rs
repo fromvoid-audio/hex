@@ -16,6 +16,7 @@ pub(super) use version::{reuse_build, save_version};
 pub(super) fn save_as(
     path: PathBuf,
     extension_added: bool,
+    include_bpm: bool,
     project: Arc<Project>,
     source_document: Option<&DocumentHandle>,
     recovery_path: Option<&Path>,
@@ -36,14 +37,23 @@ pub(super) fn save_as(
             hex_storage::text::verbatim(name)
         ));
     }
-    let (mut handle, commit) = publish_as(
-        path,
+    let bpm = (include_bpm && !exists).then(|| version::project_bpm(&project));
+    let destination = if let Some(tempo) = bpm {
+        let (folder, document) = version::named_destination(&path, tempo)?;
+        Destination::prepare_version(folder, &document).map_err(display)?
+    } else {
+        Destination::prepare(path, exists).map_err(display)?
+    };
+    let (mut handle, commit) = publish_destination(
+        destination,
         exists,
         project,
         source_document,
         recovery_path,
         cancellation,
+        false,
     )?;
+    version::remember_bpm(&mut handle, bpm);
     version::start_build(&mut handle);
     Ok((handle, commit))
 }

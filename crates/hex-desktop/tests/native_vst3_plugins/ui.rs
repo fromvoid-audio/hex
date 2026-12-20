@@ -480,7 +480,7 @@ fn save_and_install_with_pending_eq(
     edited: &hex_devices::eq::EqState,
 ) {
     let selected = fixture.files.0.join("pending-eq.hex");
-    let path = fixture.files.0.join("pending-eq/pending-eq_b1.hex");
+    let path = fixture.files.0.join("pending-eq_120/pending-eq_120_b1.hex");
     let baseline = fixture.view(cx).state.unwrap();
     fixture.visual.simulate_keystrokes("cmd-s");
     until("Save As picker while hosted Facts remain pending", || {
@@ -2885,7 +2885,7 @@ fn rendered_staged_effect_saves_the_confirmed_chain_before_and_after_install(
     );
     let ((prepared, enqueue, _busy), (submitted, resume)) = gates.unwrap();
     let chosen = fixture.files.0.join("staged.hex");
-    let saved = fixture.files.0.join("staged/staged_b1.hex");
+    let saved = fixture.files.0.join("staged_120/staged_120_b1.hex");
     click(&mut fixture.visual, "main-track-header");
     fixture.visual.simulate_keystrokes("cmd-s");
     let picker_deadline = Instant::now() + Duration::from_secs(2);

@@ -1873,6 +1873,7 @@ fn save_requests_defer_during_pending_device_insert_while_a_gesture_is_active() 
         Request::SaveCurrent,
         Request::SaveNew(std::path::PathBuf::from("new.hex")),
         Request::SaveProjectAs {
+            include_bpm: false,
             path: std::path::PathBuf::from("as.hex"),
             extension_added: false,
         },

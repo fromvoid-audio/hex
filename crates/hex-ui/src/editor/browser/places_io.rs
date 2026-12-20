@@ -118,6 +118,7 @@ impl EditorView {
             .cloned();
         let places = BrowserPlaces::new(additional).and_then(|mut places| {
             places.copy_project_stages_from(&self.browser.source_preferences);
+            places.set_include_project_bpm(self.include_project_bpm());
             places.set_projects_folder(self.projects_folder().map(PathBuf::from))?;
             places.set_vst3_scan_sources(
                 self.browser.source_preferences.vst3_scan_sources().clone(),
@@ -240,6 +241,22 @@ impl EditorView {
             // An ordinary success must not overwrite a newer navigation or error notice.
             (None, None) => return,
         });
+    }
+
+    pub(in crate::editor) fn include_project_bpm(&self) -> bool {
+        self.browser.source_preferences.include_project_bpm()
+    }
+
+    pub(in crate::editor) fn toggle_project_bpm(&mut self, cx: &mut Context<Self>) {
+        if self.browser.preferences_loading || !self.browser.preferences_writable {
+            self.error = Some("project naming settings unavailable".into());
+        } else {
+            self.browser
+                .source_preferences
+                .set_include_project_bpm(!self.include_project_bpm());
+            self.queue_browser_places_save(cx);
+        }
+        cx.notify();
     }
 
     pub(in crate::editor) fn projects_folder(&self) -> Option<&std::path::Path> {
