@@ -68,21 +68,15 @@ pub(in crate::editor::browser) fn selection_ink(
     }
 }
 
-/// One visual row contract for files, native devices, plugins and virtual groups.
-pub(in crate::editor::browser) fn result_row(
-    active_theme: theme::ActiveTheme,
-    selected: bool,
-) -> Div {
+/// Keep the selected fill while the pointer is over a source or result.
+fn browser_row(active_theme: theme::ActiveTheme, selected: bool) -> Div {
     div()
-        .h(px(ROW_HEIGHT))
         .w_full()
         .min_w_0()
         .overflow_hidden()
-        .px_1()
         .flex()
         .items_center()
         .gap_1()
-        .cursor_pointer()
         .bg(rgb(active_theme.color(if selected {
             theme::PaletteRole::Secondary
         } else {
@@ -91,6 +85,17 @@ pub(in crate::editor::browser) fn result_row(
         .when(!selected, |row| {
             row.hover(move |style| style.bg(rgb(active_theme.color(theme::PaletteRole::Hover))))
         })
+}
+
+/// One visual row contract for files, native devices, plugins and virtual groups.
+pub(in crate::editor::browser) fn result_row(
+    active_theme: theme::ActiveTheme,
+    selected: bool,
+) -> Div {
+    browser_row(active_theme, selected)
+        .h(px(ROW_HEIGHT))
+        .px_1()
+        .cursor_pointer()
         .text_size(px(10.0))
         .line_height(px(ROW_HEIGHT))
         .text_color(rgb(selection_ink(
@@ -120,20 +125,9 @@ pub(in crate::editor::browser) fn result_label(
 }
 
 pub(super) fn picker_row(active_theme: theme::ActiveTheme, active: bool, missing: bool) -> Div {
-    div()
+    browser_row(active_theme, active)
         .h(px(PICKER_ROW_HEIGHT))
-        .w_full()
-        .min_w_0()
         .flex_shrink_0()
-        .overflow_hidden()
-        .flex()
-        .items_center()
-        .gap_1()
-        .bg(rgb(active_theme.color(if active {
-            theme::PaletteRole::Secondary
-        } else {
-            theme::PaletteRole::Surface
-        })))
         .text_color(rgb(picker_ink(active_theme, active, missing)))
 }
 
