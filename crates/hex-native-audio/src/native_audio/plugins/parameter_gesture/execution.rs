@@ -17,6 +17,24 @@ pub(super) struct GestureApplyContext<'a> {
     pub(super) cancellation: Option<&'a RequestCancellation>,
 }
 
+// Contention is not evidence that the worker stopped. Use the same bounded
+// control-side retry as capture admission before selecting either path.
+fn endpoint_live(control: &mut PublicationControl, binding: Binding) -> Result<bool, Error> {
+    admit(control, |control| {
+        control
+            .try_native_source_endpoint_status(binding)
+            .map(|(_, live)| live)
+    })
+}
+
+fn allows_unsequenced_replacement(
+    playing: bool,
+    has_input: bool,
+    endpoint_live: Option<bool>,
+) -> bool {
+    !playing && (!has_input || endpoint_live == Some(false))
+}
+
 impl Gesture {
     pub(in crate::native_audio::plugins) fn allows_read_only_format(
         &self,
@@ -108,9 +126,18 @@ impl Gesture {
             return Ok(false);
         }
         let Some(fact) = self.sequenced_capture.as_ref() else {
-            // Idle points use the existing quiescent SDK flush, which has no
-            // processed-quantum capture fact. Keep its existing replacement path.
-            return if self.last_input.is_none() && !control.status.playing.load(Acquire) {
+            // Stop can revoke transport after a point was processed. The worker
+            // then returns a full state without a sequence fact. Use that state
+            // for a fresh worker, never as authority to reuse the old binding.
+            let live = self
+                .last_input
+                .as_ref()
+                .and_then(|_| endpoint_live(control, binding).ok());
+            return if allows_unsequenced_replacement(
+                control.status.playing.load(Acquire),
+                self.last_input.is_some(),
+                live,
+            ) {
                 Ok(false)
             } else {
                 Err("vst3 continuation capture is unavailable".into())
@@ -503,11 +530,8 @@ impl Gesture {
     ) -> Result<NativeDeviceState, Error> {
         if self.capture.is_none() {
             self.sequenced_capture = None;
-            self.capture_sequenced = after_input
-                && self.last_input.is_some()
-                && control
-                    .native_source_endpoint_status(self.binding)
-                    .is_some_and(|(_, live)| live);
+            self.capture_sequenced =
+                after_input && self.last_input.is_some() && endpoint_live(control, self.binding)?;
             self.capture = Some(if self.capture_sequenced {
                 let input = self.last_input.as_ref().ok_or_else(lost)?;
                 admit(control, |control| {
@@ -700,6 +724,19 @@ pub(super) fn observed_row_matches_origin(
 mod tests {
     use super::*;
     use hex_session::service::PluginParameterRow;
+
+    #[test]
+    fn stopped_commit_after_input_can_replace_only_a_quiescent_worker() {
+        let after_input = |playing, live| allows_unsequenced_replacement(playing, true, live);
+        assert!(after_input(false, Some(false)));
+        assert!(!after_input(false, Some(true)));
+        assert!(!after_input(false, None));
+        assert!(!after_input(true, Some(false)));
+
+        // No point was submitted, so a stopped commit needs no endpoint proof.
+        assert!(allows_unsequenced_replacement(false, false, None));
+        assert!(!allows_unsequenced_replacement(true, false, None));
+    }
 
     #[test]
     fn observed_row_matches_origin_allows_monotonic_playback_revision_advance() {
