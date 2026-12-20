@@ -90,6 +90,7 @@ impl EditorView {
             loop_kind: None,
             repeat_available: loop_handles::midi_repeat_available(clip),
             repeat: Rc::new(Cell::new(false)),
+            group: Default::default(),
             canceled: Rc::new(Cell::new(false)),
             capture: Rc::new(Cell::new(None)),
             project_generation: self.project_generation,
@@ -478,6 +479,9 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn begin_trim_drag(&mut self, drag: &TrimDrag) {
+        if drag.repeat.get() {
+            self.capture_repeat(&drag.group, drag.clip.id());
+        }
         self.interaction.active_trim_drag = Some(drag.clone());
     }
 
@@ -549,6 +553,12 @@ impl EditorView {
                 cx.notify();
                 return false;
             }
+        }
+        if let Some(group) = drag.group.get() {
+            group.repeat.set(
+                next.as_ref()
+                    .and_then(|p| drag.repeat_edge(p.command_frame)),
+            );
         }
         let changed = replace_audio_trim_preview(&drag.preview, next);
         self.interaction.active_trim_drag = Some(drag.clone());

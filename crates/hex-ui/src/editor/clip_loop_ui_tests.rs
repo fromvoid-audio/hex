@@ -1394,3 +1394,64 @@ fn option_left_header_extends_backwards_without_moving_the_original_cycle(cx: &m
         });
     }
 }
+
+#[gpui::test]
+fn option_repeat_resizes_the_whole_mixed_selection_through_ack(cx: &mut TestAppContext) {
+    for (midi_anchor, kind, dx) in [(true, "outer", 70.), (false, "left", -30.)] {
+        let mut f = fixture(cx, true);
+        let midi = f.clip;
+        let (audio, a_track, m_track, before) = f.editor.update(&mut f.visual, |v, cx| {
+            let project = &v.state.as_ref().unwrap().project;
+            let audio = project.tracks()[0].clips()[0].id();
+            let result = (
+                audio,
+                project.tracks()[0].id(),
+                project.tracks().last().unwrap().id(),
+                project.snapshot(),
+            );
+            assert!(v.select_copied_group(audio, midi, 2));
+            cx.notify();
+            result
+        });
+        if !midi_anchor {
+            f.clip = audio;
+            f.midi = false;
+        }
+        f.visual.run_until_parked();
+        let target = drag(&mut f, kind, dx, Modifiers::default());
+        let displayed = |v: &EditorView| {
+            let (_, a) = v
+                .audio_trim_display(a_track, Some(audio))
+                .expect("selected audio preview");
+            let (_, m) = v
+                .midi_trim_display(m_track, Some(midi))
+                .expect("selected midi preview");
+            (a.start(), a.duration(), m.start(), m.length())
+        };
+        let held = f.editor.read_with(&f.visual, |v, _| displayed(v));
+        f.visual.simulate_mouse_up(
+            target,
+            MouseButton::Left,
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        );
+        f.visual.run_until_parked();
+        f.editor
+            .read_with(&f.visual, |v, _| assert_eq!(displayed(v), held));
+        pump(&f.editor, &mut f.visual);
+        f.editor.update(&mut f.visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            let a = p.clip(audio).unwrap();
+            let m = p.midi_clip(midi).unwrap();
+            assert_eq!((a.start(), a.duration(), m.start(), m.length()), held);
+            assert!(a.duration() > 96000 && m.length().raw() > 4 * BeatTime::ONE.raw());
+            assert!(v.enqueue(Request::Undo));
+        });
+        pump(&f.editor, &mut f.visual);
+        f.editor.read_with(&f.visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
+        });
+    }
+}

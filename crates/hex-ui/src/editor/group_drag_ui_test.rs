@@ -2337,29 +2337,48 @@ fn multi_clip_copy_and_alias_drag_to_seam_create_new_tracks_and_select_births(
 }
 
 #[gpui::test]
-fn option_drag_selected_header_edge_copies_entire_group(cx: &mut TestAppContext) {
-    let (_files, handle, editor, clips) = fixture(cx);
-    let mut visual = VisualTestContext::from_window(handle, cx);
-    click(&mut visual, clips[0], false);
-    click(&mut visual, clips[1], true);
-    let edge = Box::leak(format!("clip-trim-right-{}", clips[1].value()).into_boxed_str());
-    let down = visual.debug_bounds(edge).unwrap().center();
-    let mods = Modifiers {
-        alt: true,
-        ..Modifiers::default()
-    };
-    visual.simulate_mouse_down(down, MouseButton::Left, mods);
-    let target = point(down.x + px(63.0), down.y);
-    for position in [point(down.x + px(12.0), down.y), target] {
-        visual.simulate_mouse_move(position, MouseButton::Left, mods);
-        visual.run_until_parked();
+fn option_drag_selected_header_repeats_at_edge_and_copies_interior(cx: &mut TestAppContext) {
+    for repeat in [true, false] {
+        let (_files, handle, editor, clips) = fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        click(&mut visual, clips[0], false);
+        click(&mut visual, clips[1], true);
+        let header = Box::leak(format!("clip-name-{}", clips[1].value()).into_boxed_str());
+        let center = visual.debug_bounds(header).unwrap().center();
+        let (down, target) = if repeat {
+            let edge = Box::leak(format!("clip-trim-right-{}", clips[1].value()).into_boxed_str());
+            let down = visual.debug_bounds(edge).unwrap().center();
+            (down, point(down.x + (down.x - center.x), down.y))
+        } else {
+            (center, point(center.x + px(63.0), center.y))
+        };
+        let mods = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        visual.simulate_mouse_down(down, MouseButton::Left, mods);
+        for position in [point(down.x + px(12.0), down.y), target] {
+            visual.simulate_mouse_move(position, MouseButton::Left, mods);
+            visual.run_until_parked();
+        }
+        visual.simulate_mouse_up(target, MouseButton::Left, mods);
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.error, None);
+            let selected = v.selected_clip_ids();
+            assert_eq!(selected.len(), 2);
+            if repeat {
+                assert_eq!(selected, clips[..2]);
+                let project = &v.state.as_ref().unwrap().project;
+                let first = project.clip(clips[0]).unwrap();
+                let second = project.clip(clips[1]).unwrap();
+                assert!(first.repeats() && second.repeats());
+                assert!(first.duration() > 24_000);
+                assert_eq!(first.duration(), second.duration());
+                assert_eq!(project.clip(clips[2]).unwrap().duration(), 24_000);
+            } else {
+                assert!(selected.iter().all(|id| !clips.contains(id)));
+            }
+        });
     }
-    visual.simulate_mouse_up(target, MouseButton::Left, mods);
-    pump(&editor, &mut visual);
-    editor.read_with(&visual, |v, _| {
-        assert_eq!(v.error, None);
-        let selected = v.selected_clip_ids();
-        assert_eq!(selected.len(), 2);
-        assert!(selected.iter().all(|id| !clips.contains(id)));
-    });
 }

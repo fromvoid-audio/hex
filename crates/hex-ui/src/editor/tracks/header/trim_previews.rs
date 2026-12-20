@@ -6,6 +6,7 @@ impl EditorView {
         &self,
         state: &ViewState,
         track: &Track,
+        only: Option<hex_project::ClipId>,
         timeline: super::RowOverlayTimeline<'_>,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -16,7 +17,7 @@ impl EditorView {
             scale_factor,
         } = timeline;
         let track_id = track.id();
-        let (clip, preview) = self.midi_trim_display(track_id, None)?;
+        let (clip, preview) = self.midi_trim_display(track_id, only)?;
         let start_beat = preview.start();
         let end_beat = start_beat
             .raw()
@@ -188,6 +189,7 @@ impl EditorView {
         &self,
         state: &ViewState,
         track: &Track,
+        only: Option<hex_project::ClipId>,
         timeline: super::RowOverlayTimeline<'_>,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -198,7 +200,7 @@ impl EditorView {
             scale_factor,
         } = timeline;
         let track_id = track.id();
-        let (original_clip, preview_clip) = self.audio_trim_display(track_id, None)?;
+        let (original_clip, preview_clip) = self.audio_trim_display(track_id, only)?;
         let preview_start = preview_clip.start();
         let preview_end = preview_start.checked_add(preview_clip.duration())?;
         let visible_start = preview_start.max(viewport.start);

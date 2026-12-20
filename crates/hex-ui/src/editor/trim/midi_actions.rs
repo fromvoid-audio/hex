@@ -3,6 +3,9 @@ use super::*;
 
 impl EditorView {
     pub(in crate::editor) fn begin_midi_trim_drag(&mut self, drag: &MidiTrimDrag) {
+        if drag.repeat.get() {
+            self.capture_repeat(&drag.group, drag.clip.id());
+        }
         self.midi_editor.active_trim_drag = Some(drag.clone());
     }
 
@@ -64,6 +67,23 @@ impl EditorView {
         let next = midi_preview_for_pointer(drag, &state.project, pointer_x, lane, viewport);
         if next.is_some() {
             drag.valid_pointer_x.set(Some(pointer_x));
+        }
+        if let Some(group) = drag.group.get() {
+            group.repeat.set(next.and_then(|preview| {
+                let beat = match drag.edge {
+                    TrimEdge::Left => preview.start(),
+                    TrimEdge::Right => BeatTime::from_raw(
+                        preview.start().raw().checked_add(preview.length().raw())?,
+                    ),
+                };
+                hex_project::RepeatEdge::from_midi(
+                    &drag.clip,
+                    drag.edge,
+                    beat,
+                    state.project.tempo_map(),
+                )
+                .ok()
+            }));
         }
         let changed = replace_midi_trim_preview(&drag.preview, next);
         self.midi_editor.active_trim_drag = Some(drag.clone());
@@ -160,24 +180,36 @@ impl EditorView {
             return;
         }
         let stretch = drag.stretch_modifier.get();
-        let request = Request::Edit(if let Some(kind) = midi_loop_kind(drag) {
-            Command::from(hex_project::MidiCommand::ResizeMidiClipView {
-                clip: drag.clip.id(),
-                operation: kind.midi_operation(drag.edge, beat),
-            })
-        } else if stretch {
-            Command::from(hex_project::MidiCommand::StretchMidiClipEdge {
-                clip: drag.clip.id(),
-                edge: drag.edge,
+        let request = if let Some(group) = drag.group.get() {
+            let Ok(repeat) = hex_project::RepeatEdge::from_midi(
+                &drag.clip,
+                drag.edge,
                 beat,
-            })
+                state.project.tempo_map(),
+            ) else {
+                return;
+            };
+            group.request(repeat)
         } else {
-            Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
-                clip: drag.clip.id(),
-                edge: drag.edge,
-                beat,
+            Request::Edit(if let Some(kind) = midi_loop_kind(drag) {
+                Command::from(hex_project::MidiCommand::ResizeMidiClipView {
+                    clip: drag.clip.id(),
+                    operation: kind.midi_operation(drag.edge, beat),
+                })
+            } else if stretch {
+                Command::from(hex_project::MidiCommand::StretchMidiClipEdge {
+                    clip: drag.clip.id(),
+                    edge: drag.edge,
+                    beat,
+                })
+            } else {
+                Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
+                    clip: drag.clip.id(),
+                    edge: drag.edge,
+                    beat,
+                })
             })
-        });
+        };
         let Some(command) = ResizeCommand::from_request(&request) else {
             return;
         };
@@ -189,9 +221,13 @@ impl EditorView {
             command,
             remaining: None,
             scroll_viewport: drag.scroll.get().viewport,
-            display: PendingTrimDisplay::Midi {
-                original: Rc::clone(&drag.clip),
-                prospective: preview,
+            display: if drag.group.get().is_some() {
+                PendingTrimDisplay::Group(drag.group.clone())
+            } else {
+                PendingTrimDisplay::Midi {
+                    original: Rc::clone(&drag.clip),
+                    prospective: preview,
+                }
             },
         });
         let accepted = self.enqueue(request);
@@ -463,24 +499,31 @@ impl EditorView {
             return;
         }
         let stretch = drag.stretch_modifier.get();
-        let request = Request::Edit(if let Some(kind) = effective_loop_kind(drag) {
-            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
-                clip: drag.clip.id(),
-                operation: kind.audio_operation(drag.edge, frame),
-            })
-        } else if stretch {
-            Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
-                clip: drag.clip.id(),
-                edge: drag.edge,
-                frame,
-            })
+        let request = if let Some(group) = drag.group.get() {
+            let Some(repeat) = drag.repeat_edge(frame) else {
+                return;
+            };
+            group.request(repeat)
         } else {
-            Command::from(hex_project::ClipCommand::TrimClipEdge {
-                clip: drag.clip.id(),
-                edge: drag.edge,
-                frame,
+            Request::Edit(if let Some(kind) = effective_loop_kind(drag) {
+                Command::from(hex_project::ClipCommand::ResizeAudioClipView {
+                    clip: drag.clip.id(),
+                    operation: kind.audio_operation(drag.edge, frame),
+                })
+            } else if stretch {
+                Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
+                    clip: drag.clip.id(),
+                    edge: drag.edge,
+                    frame,
+                })
+            } else {
+                Command::from(hex_project::ClipCommand::TrimClipEdge {
+                    clip: drag.clip.id(),
+                    edge: drag.edge,
+                    frame,
+                })
             })
-        });
+        };
         let Some(command) = ResizeCommand::from_request(&request) else {
             return;
         };
@@ -492,10 +535,14 @@ impl EditorView {
             command,
             remaining: None,
             scroll_viewport: drag.scroll.get().viewport,
-            display: PendingTrimDisplay::Audio {
-                original: drag.clip.clone(),
-                prospective: Box::new(preview),
-                asset_frames: drag.asset_playback_frames,
+            display: if drag.group.get().is_some() {
+                PendingTrimDisplay::Group(drag.group.clone())
+            } else {
+                PendingTrimDisplay::Audio {
+                    original: drag.clip.clone(),
+                    prospective: Box::new(preview),
+                    asset_frames: drag.asset_playback_frames,
+                }
             },
         });
         self.service.finish_arrangement_stretch_audition();

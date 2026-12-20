@@ -232,10 +232,15 @@ impl EditorView {
             grid,
             scale_factor,
         };
-        if let Some(overlay) = self.midi_trim_preview_overlay(state, track, overlay_timeline, cx) {
-            clip_area = clip_area.child(overlay);
-        }
-        if let Some(overlay) = self.audio_trim_preview_overlay(state, track, overlay_timeline, cx) {
+        let mut trim_overlays = |only| {
+            self.midi_trim_preview_overlay(state, track, only, overlay_timeline, cx)
+                .or_else(|| {
+                    self.audio_trim_preview_overlay(state, track, only, overlay_timeline, cx)
+                })
+        };
+        if let Some(members) = self.repeat_members(track.id()) {
+            clip_area = clip_area.children(members.filter_map(|id| trim_overlays(Some(id))));
+        } else if let Some(overlay) = trim_overlays(None) {
             clip_area = clip_area.child(overlay);
         }
         clip_area = clip_area.children(self.group_clip_drag_overlays(

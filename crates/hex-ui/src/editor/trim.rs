@@ -76,6 +76,7 @@ pub(super) struct TrimDrag {
     /// Option was held when this gesture started: repeat-extend for its whole
     /// duration, whatever modifiers change afterwards.
     repeat: Rc<Cell<bool>>,
+    group: group_repeat::Capture,
     canceled: Rc<Cell<bool>>,
     capture: Rc<Cell<Option<super::drag::PointerDown>>>,
     pub(super) stretch_modifier: Rc<Cell<bool>>,
@@ -121,6 +122,7 @@ impl AudioTrimSource {
             loop_kind: self.loop_kind,
             repeat_available: self.repeat_available,
             repeat: Rc::new(Cell::new(false)),
+            group: Default::default(),
             canceled: Rc::new(Cell::new(false)),
             capture: Rc::new(Cell::new(None)),
             stretch_modifier: Rc::new(Cell::new(false)),
@@ -154,6 +156,7 @@ pub(super) struct MidiTrimDrag {
     repeat_available: bool,
     /// See [`TrimDrag::repeat`].
     repeat: Rc<Cell<bool>>,
+    group: group_repeat::Capture,
     canceled: Rc<Cell<bool>>,
     capture: Rc<Cell<Option<super::drag::PointerDown>>>,
     pub(super) project_generation: u64,
@@ -212,6 +215,7 @@ impl LoopHandleKind {
 }
 
 enum PendingTrimDisplay {
+    Group(group_repeat::Capture),
     Audio {
         original: Clip,
         prospective: Box<Clip>,
@@ -239,8 +243,12 @@ pub(super) struct RetiredTrimViewport {
     generation: u64,
     viewport: Option<Viewport>,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum ResizeCommand {
+    Group {
+        clips: Vec<hex_project::ClipId>,
+        repeat: hex_project::RepeatEdge,
+    },
     AudioLoop {
         clip: hex_project::ClipId,
         operation: hex_project::AudioViewResizeOperation,
@@ -270,6 +278,13 @@ impl ResizeCommand {
         };
         match command {
             Command::Clip(cmd) => match cmd.as_ref() {
+                ClipCommand::EditClips {
+                    clips,
+                    edit: hex_project::ClipEdit::RepeatEdge(repeat),
+                } => Some(Self::Group {
+                    clips: clips.clone(),
+                    repeat: *repeat,
+                }),
                 ClipCommand::ResizeAudioClipView { clip, operation } => Some(Self::AudioLoop {
                     clip: *clip,
                     operation: *operation,
@@ -359,6 +374,7 @@ impl MidiTrimDrag {
 }
 
 mod audio_actions;
+mod group_repeat;
 mod handles;
 pub(super) use audio_actions::TrimHandleLayout;
 mod midi_actions;
