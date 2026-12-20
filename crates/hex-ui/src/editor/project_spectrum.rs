@@ -148,6 +148,7 @@ impl Default for ProjectSpectrumState {
 }
 
 struct PlotCache {
+    legend_ids: Vec<u64>,
     tracks_match: bool,
     generation: u64,
     revision: u64,

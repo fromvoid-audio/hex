@@ -1077,7 +1077,7 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         assert_eq!(waveform.columns[0].peak_l, 0.25);
         assert_eq!(stereo.correlation, 0.5);
 
-        let layers = view.project_spectrum_layers(later, &*cx);
+        let (layers, original) = view.project_spectrum_layers_and_legend(later, &*cx);
         assert_eq!(layers.len(), 2);
         assert!(view.finish_time_selection_gesture());
         assert_eq!(view.project_spectrum_ids(), [source.value()]);
@@ -1111,7 +1111,15 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         assert_eq!(waveform.columns[0].selected_peak_l, 0.0);
         assert_eq!(waveform.columns[0].selected_rms, 0.0);
         assert_eq!(stereo.correlation, 0.5);
-        assert_eq!(view.project_spectrum_layers(later, &*cx).len(), 1);
+        let (layers, pending) = view.project_spectrum_layers_and_legend(later, &*cx);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(
+            pending
+                .iter()
+                .map(|item| item.label.as_ref())
+                .collect::<Vec<&str>>(),
+            ["master", "target"]
+        );
         assert!(view.project_spectrum_layers(stale, &*cx).is_empty());
         assert!(view.project_insight_data(stale).0.columns.is_empty());
 
@@ -1119,7 +1127,9 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         view.tracks.selection.select(&project, source, false, false);
         view.selected_track = Some(source);
         view.device_panel.project_spectrum.awaiting_selection = true;
-        assert_eq!(view.project_spectrum_layers(later, &*cx).len(), 1);
+        let (layers, returning) = view.project_spectrum_layers_and_legend(later, &*cx);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(returning, original);
         let (waveform, _) = view.project_insight_data(later);
         assert_eq!(waveform.columns[0].peak_l, 0.25);
         assert_eq!(waveform.columns[0].selected_peak_l, 0.0);
@@ -1127,7 +1137,9 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         view.tracks.selection.select(&project, target, false, false);
         view.selected_track = Some(target);
         view.device_panel.project_spectrum.result = Some(result(view, later));
-        assert_eq!(view.project_spectrum_layers(later, &*cx).len(), 2);
+        let (layers, ready) = view.project_spectrum_layers_and_legend(later, &*cx);
+        assert_eq!(layers.len(), 2);
+        assert_eq!(ready, pending);
     });
     visual.run_until_parked();
 }
