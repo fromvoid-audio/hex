@@ -2866,3 +2866,61 @@ fn live_loop_toggle_preserves_compensated_audio_and_instrument_mix() {
         active = candidate;
     }
 }
+
+#[test]
+fn live_edits_keep_delayed_group_audio_with_retained_main_latency() {
+    use crate::signal_graph::tests::{fixture_at_rate, prepare};
+    use hex_project::{ClipCommand, Command, TrackCommand};
+    let mut f = fixture_at_rate(&[&[], &[256], &[128]], 4096, 44_100);
+    let clip = &f.editor.project().track(f.tracks[0]).unwrap().clips()[0];
+    let id = clip.id();
+    let signal = [0.125, -0.125];
+    f.media.insert(
+        clip.asset(),
+        crate::Audio::new(44_100, vec![signal; 4096]).unwrap(),
+    );
+    f.editor
+        .execute(Command::from(TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&f.tracks[..2]).unwrap(),
+            name: "group".into(),
+        }))
+        .unwrap();
+    let mut active = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
+    active.apply(SessionPlaybackCommand::Play).unwrap();
+    // Model the extra output delay retained after removing a device mid-pass.
+    assert!(hex_lattice::MainPassDelay::zeroed_into(
+        &mut active.device_transitions.main_pass_delay,
+        64
+    ));
+    let mut output = [[0.; 2]; 128];
+    for _ in 0..5 {
+        active.render(&mut output).unwrap();
+    }
+    assert_eq!(output, [signal; 128]);
+    for edit in [
+        Command::from(ClipCommand::SplitClip {
+            clip: id,
+            frame: 2800,
+        }),
+        Command::from(TrackCommand::Gain {
+            track: f.tracks[2],
+            gain: 0.9,
+        }),
+        Command::from(TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 3200,
+            enabled: true,
+        }),
+        Command::from(TrackCommand::ToggleLoopRegion),
+    ] {
+        f.editor.execute(edit).unwrap();
+        let mut next = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
+        next.try_inherit_state_live_from(&mut active).unwrap();
+        assert_eq!(next.main_output_latency_frames(), 320);
+        for _ in 0..3 {
+            next.render(&mut output).unwrap();
+            assert_eq!(output, [signal; 128]);
+        }
+        active = next;
+    }
+}
