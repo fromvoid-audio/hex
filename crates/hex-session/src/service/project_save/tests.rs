@@ -41,6 +41,7 @@ fn cancelled_folder_save_reports_the_retained_staging_path() {
     let error = super::save_as(
         parent.join("Song.hex"),
         false,
+        false,
         Arc::new(hex_project::Project::new(48_000).unwrap()),
         None,
         None,
@@ -82,6 +83,7 @@ fn save_as(service: &Service, path: &Path) -> Event {
     run(
         service,
         Request::SaveProjectAs {
+            include_bpm: false,
             path: path.to_path_buf(),
             extension_added: false,
         },
@@ -132,7 +134,9 @@ fn collect_samples_keeps_same_named_sources_portable_across_saves() {
     let root = previous.parent().unwrap();
     let missing = &originals[1].0;
     fs::remove_file(missing).unwrap();
-    service.submit(Request::CollectSamples(None)).unwrap();
+    service
+        .submit(Request::CollectSamples(Default::default()))
+        .unwrap();
     let failed = next(&service);
     assert!(failed.error.is_some());
     assert_eq!(
@@ -142,7 +146,7 @@ fn collect_samples_keeps_same_named_sources_portable_across_saves() {
     assert_eq!(fs::read(&previous).unwrap(), prior);
     assert!(!root.join("Song_b1.hex").exists());
     fs::write(missing, &originals[1].1).unwrap();
-    let collected = run(&service, Request::CollectSamples(None))
+    let collected = run(&service, Request::CollectSamples(Default::default()))
         .state
         .document_path
         .clone()
@@ -158,7 +162,7 @@ fn collect_samples_keeps_same_named_sources_portable_across_saves() {
         fs::remove_file(original).unwrap();
     }
     run(&service, Request::SaveCurrent);
-    let again = run(&service, Request::CollectSamples(None))
+    let again = run(&service, Request::CollectSamples(Default::default()))
         .state
         .document_path
         .clone()
@@ -390,6 +394,7 @@ fn extension_added_collision_refuses_in_worker_and_preserves_verbatim_filename()
     // Simulate OS Save dialog returning `MySong` without extension so UI appended `.hex`.
     service
         .submit(Request::SaveProjectAs {
+            include_bpm: false,
             path: target.clone(),
             extension_added: true,
         })
@@ -543,7 +548,10 @@ fn numbered_save_rebinds_preserves_history_and_advances_past_newer_siblings() {
     let first = root.join("Mix.v2_b1.hex");
     let saved = run(
         &service,
-        Request::SaveVersion(Some(files.0.join("Mix.v2.hex"))),
+        Request::SaveVersion(crate::service::BuildTarget {
+            chosen: Some(files.0.join("Mix.v2.hex")),
+            ..Default::default()
+        }),
     );
     assert_eq!(saved.state.document_path.as_ref(), Some(&first));
     let bytes = fs::read(&first).unwrap();
@@ -556,7 +564,7 @@ fn numbered_save_rebinds_preserves_history_and_advances_past_newer_siblings() {
             },
         )),
     );
-    let second = run(&service, Request::SaveVersion(None));
+    let second = run(&service, Request::SaveVersion(Default::default()));
     assert_eq!(second.state.document_path.as_ref(), Some(&first));
     assert!(second.state.can_undo && !second.state.unsaved);
     assert_ne!(fs::read(&first).unwrap(), bytes);
@@ -569,14 +577,14 @@ fn numbered_save_rebinds_preserves_history_and_advances_past_newer_siblings() {
     #[cfg(target_os = "macos")]
     assert!(start.is_some(), "local macOS build stamp was lost");
     if let Some(start) = start {
-        let reopened = run(&service, Request::SaveVersion(None));
+        let reopened = run(&service, Request::SaveVersion(Default::default()));
         assert_eq!(reopened.state.document_path.as_ref(), Some(&first));
         hex_storage::project_name::record_build_start(
             &first,
             start - std::time::Duration::from_secs(7200),
         );
         run(&service, Request::Open(first.clone()));
-        let advanced = run(&service, Request::SaveVersion(None));
+        let advanced = run(&service, Request::SaveVersion(Default::default()));
         assert_eq!(
             advanced.state.document_path,
             Some(root.join("Mix.v2_b2.hex"))
@@ -586,14 +594,16 @@ fn numbered_save_rebinds_preserves_history_and_advances_past_newer_siblings() {
     let bytes = fs::read(&first).unwrap();
     fs::write(root.join("Mix.v2_b10.hex"), b"reserved").unwrap();
     fs::write(root.join("Mix.v2_b99.wav"), b"unrelated").unwrap();
-    let latest = run(&service, Request::SaveVersion(None));
+    let latest = run(&service, Request::SaveVersion(Default::default()));
     assert_eq!(
         latest.state.document_path.as_ref(),
         Some(&root.join("Mix.v2_b11.hex"))
     );
     assert_eq!(fs::read(root.join("Mix.v2_b10.hex")).unwrap(), b"reserved");
     fs::write(root.join("Mix.v2_b18446744073709551615.hex"), b"limit").unwrap();
-    service.submit(Request::SaveVersion(None)).unwrap();
+    service
+        .submit(Request::SaveVersion(Default::default()))
+        .unwrap();
     let refused = next(&service);
     assert!(refused.error.is_some());
     assert_eq!(refused.state.document_path, latest.state.document_path);
@@ -635,13 +645,16 @@ fn save_as_with_a_manual_build_number_starts_a_fresh_hour() {
     next(&service);
     let initial = run(
         &service,
-        Request::SaveVersion(Some(files.0.join("Song.hex"))),
+        Request::SaveVersion(crate::service::BuildTarget {
+            chosen: Some(files.0.join("Song.hex")),
+            ..Default::default()
+        }),
     );
     let first = initial.state.document_path.as_ref().unwrap();
     let original = fs::read(first).unwrap();
     let manual = first.with_file_name("Song_b42.hex");
     save_as(&service, &manual);
-    let saved = run(&service, Request::SaveVersion(None));
+    let saved = run(&service, Request::SaveVersion(Default::default()));
     assert_eq!(saved.state.document_path.as_ref(), Some(&manual));
     assert_eq!(fs::read(first).unwrap(), original);
     assert!(!first.with_file_name("Song_b43.hex").exists());
@@ -653,7 +666,90 @@ fn save_as_with_a_manual_build_number_starts_a_fresh_hour() {
         hex_storage::project_name::record_build_start(&manual, std::time::UNIX_EPOCH);
         save_as(&service, &manual);
         run(&service, Request::Open(manual.clone()));
-        let reopened = run(&service, Request::SaveVersion(None));
+        let reopened = run(&service, Request::SaveVersion(Default::default()));
         assert_eq!(reopened.state.document_path.as_ref(), Some(&manual));
     }
+}
+
+#[test]
+fn tempo_builds_keep_the_folder_title_and_sequence_across_tempo_changes() {
+    use crate::service::BuildTarget;
+    let files = Files::new();
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    next(&service);
+    let set_tempo = |micro_bpm| {
+        run(
+            &service,
+            Request::Edit(
+                hex_project::TrackCommand::SetTempoPoint {
+                    beat: hex_project::BeatTime::ZERO,
+                    tempo: hex_project::Tempo::new(micro_bpm).unwrap(),
+                }
+                .into(),
+            ),
+        );
+    };
+    set_tempo(138_500_000);
+    let initial = BuildTarget {
+        chosen: Some(files.0.join("Studio_54.hex")),
+        include_bpm: true,
+    };
+    let root = files.0.join("Studio_54_138_5");
+    let first = root.join("Studio_54_138_5_b1.hex");
+    let target = BuildTarget {
+        chosen: None,
+        include_bpm: true,
+    };
+    assert_eq!(
+        run(&service, Request::SaveVersion(initial))
+            .state
+            .document_path
+            .as_ref(),
+        Some(&first)
+    );
+    let marker = hex_storage::project_name::build_bpm(&first);
+    let original = std::fs::read(&first).unwrap();
+    service
+        .submit(Request::SaveProjectAs {
+            path: root.join("Studio_54_b1.hex"),
+            extension_added: false,
+            include_bpm: true,
+        })
+        .unwrap();
+    assert!(next(&service).error.is_some());
+    assert_eq!(std::fs::read(&first).unwrap(), original);
+    set_tempo(140_000_000);
+    assert_eq!(
+        run(&service, Request::SaveVersion(target.clone()))
+            .state
+            .document_path
+            .as_ref(),
+        Some(&first)
+    );
+    let second = root.join("Studio_54_140_b2.hex");
+    assert_eq!(
+        run(&service, Request::CollectSamples(target.clone()))
+            .state
+            .document_path
+            .as_ref(),
+        Some(&second)
+    );
+    assert_eq!(hex_storage::project_name::build_bpm(&first), marker);
+    let next_number = if marker.is_some() {
+        run(&service, Request::Open(first.clone()));
+        let third = run(&service, Request::SaveVersion(target));
+        assert_eq!(
+            third.state.document_path.as_ref(),
+            Some(&root.join("Studio_54_140_b3.hex"))
+        );
+        4
+    } else {
+        3
+    };
+    assert!(first.is_file() && second.is_file());
+    let plain = run(&service, Request::CollectSamples(BuildTarget::default()));
+    assert_eq!(
+        plain.state.document_path.as_ref(),
+        Some(&root.join(format!("Studio_54_b{next_number}.hex")))
+    );
 }

@@ -822,16 +822,17 @@ pub(in super::super) fn request(value: &Request) -> Description {
             describe!("save_new"; ["value0_redacted_bytes" => value0.as_os_str().len()]; omitted="")
         }
         Request::CollectSamples(path) => {
-            describe!("collect_samples"; ["first" => path.is_some()]; omitted="path")
+            describe!("collect_samples"; ["first" => path.chosen.is_some(), "include_bpm" => path.include_bpm]; omitted="path")
         }
         Request::SaveVersion(path) => {
-            describe!("save_version"; ["first" => path.is_some()]; omitted="path")
+            describe!("save_version"; ["first" => path.chosen.is_some(), "include_bpm" => path.include_bpm]; omitted="path")
         }
         Request::SaveProjectAs {
             path,
             extension_added,
+            include_bpm,
         } => {
-            describe!("save_project_as"; ["path_redacted_bytes" => path.as_os_str().len(), "extension_added" => extension_added]; omitted="")
+            describe!("save_project_as"; ["path_redacted_bytes" => path.as_os_str().len(), "extension_added" => extension_added, "include_bpm" => include_bpm]; omitted="")
         }
         Request::SaveCommittedParameterCopy {
             path,

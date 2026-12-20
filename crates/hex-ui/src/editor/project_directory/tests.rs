@@ -188,14 +188,38 @@ fn collect_samples_chooses_a_folder_once_and_advances_the_build(cx: &mut TestApp
     let owned = Directory::new();
     let folder = owned.folder("Collections");
     let (mut visual, editor) = owned.window(cx);
-    editor.update_in(&mut visual, |view, window, _| view.focus.focus(window));
+    editor.update_in(&mut visual, |view, window, _| {
+        view.focus.focus(window);
+        assert!(
+            view.enqueue(Request::Edit(
+                hex_project::TrackCommand::SetTempoPoint {
+                    beat: hex_project::BeatTime::ZERO,
+                    tempo: hex_project::Tempo::new(138_000_000).unwrap(),
+                }
+                .into()
+            ))
+        );
+    });
+    pump(&editor, &mut visual, settled);
     visual.dispatch_action(crate::editor::CollectSamples);
     wait_for_save_picker(&mut visual, &editor);
     cx.simulate_new_path_selection(|_| Some(folder.join("Beat")));
-    saved(&mut visual, &editor, &folder.join("Beat/Beat_b1.hex"));
+    pump(&editor, &mut visual, |view| {
+        settled(view) && !view.persistence.save_dialog_open && !view.persistence.saving_project
+    });
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.state.as_ref().unwrap().document_path,
+            Some(folder.join("Beat_138/Beat_138_b1.hex"))
+        );
+    });
     visual.dispatch_action(crate::editor::CollectSamples);
-    saved(&mut visual, &editor, &folder.join("Beat/Beat_b2.hex"));
-    assert!(folder.join("Beat/Beat_b1.hex").is_file());
+    saved(
+        &mut visual,
+        &editor,
+        &folder.join("Beat_138/Beat_138_b2.hex"),
+    );
+    assert!(folder.join("Beat_138/Beat_138_b1.hex").is_file());
     flush(&editor, &mut visual);
 }
 
@@ -212,7 +236,7 @@ fn project_directory_successful_save_open_and_restart_share_one_native_folder(
         cx.pending_save_options(),
         Some((PathBuf::from("."), Some("untitled.hex".into())))
     );
-    let first = save_folder.join("First Take/First Take_b1.hex");
+    let first = save_folder.join("First Take_120/First Take_120_b1.hex");
     let project_folder = first.parent().unwrap().to_path_buf();
     cx.simulate_new_path_selection(|_| Some(save_folder.join("First Take")));
     saved(&mut visual, &editor, &first);
@@ -220,9 +244,10 @@ fn project_directory_successful_save_open_and_restart_share_one_native_folder(
     let version = project_folder.join("Version 2.hex");
     save_as(&mut visual, &editor, false);
     cx.simulate_new_path_selection(|_| Some(version.clone()));
+    let version = project_folder.join("Version 2_120.hex");
     saved(&mut visual, &editor, &version);
     assert!(first.is_file() && version.is_file());
-    assert!(!project_folder.join("Version 2").exists());
+    assert!(!project_folder.join("Version 2_120").exists());
     flush(&editor, &mut visual);
     assert_eq!(
         hex_preferences::load_project_directory(&owned.preferences()).unwrap(),
@@ -454,7 +479,7 @@ fn project_directory_invalid_preferences_still_open_default_and_preserve_bytes(
     let destination = owned.folder("Actual Successful Save").join("Take.hex");
     save_as(&mut visual, &editor, true);
     cx.simulate_new_path_selection(|_| Some(destination.clone()));
-    let project = destination.with_extension("").join("Take_b1.hex");
+    let project = destination.with_file_name("Take_120/Take_120_b1.hex");
     saved(&mut visual, &editor, &project);
     flush(&editor, &mut visual);
     assert_eq!(
@@ -523,14 +548,14 @@ fn project_directory_owned_writer_persists_latest_success_after_view_drop(cx: &m
     saved(
         &mut visual,
         &editor,
-        &first.with_extension("").join("One_b1.hex"),
+        &first.with_file_name("One_120/One_120_b1.hex"),
     );
     pump(&editor, &mut visual, |_| {
         gate.reached.load(Ordering::Acquire)
     });
     save_as(&mut visual, &editor, false);
     cx.simulate_new_path_selection(|_| Some(latest.clone()));
-    let latest = latest.with_extension("").join("Two.hex");
+    let latest = latest.with_file_name("Two_120/Two_120.hex");
     saved(&mut visual, &editor, &latest);
     let writes = editor.read_with(&visual, |view, _| {
         Arc::clone(&view.settings.project_directory.writes)
@@ -625,7 +650,7 @@ fn project_directory_named_save_uses_actual_document_path_without_a_chooser(
     editor.update_in(&mut visual, |view, window, _| view.focus.focus(window));
     visual.run_until_parked();
     visual.dispatch_action(SaveProject);
-    let version = current.with_file_name("Named Take_b1.hex");
+    let version = current.with_file_name("Named Take_120_b1.hex");
     saved(&mut visual, &editor, &version);
     pump(&editor, &mut visual, |view| {
         settled(view) && !view.persistence.saving_project && !view.state.as_ref().unwrap().unsaved
@@ -877,7 +902,7 @@ fn named_startup_success(
     );
     assert_eq!(std::fs::read(current).unwrap(), before);
     assert_ne!(
-        std::fs::read(current.with_file_name("Current_b1.hex")).unwrap(),
+        std::fs::read(current.with_file_name("Current_120_b1.hex")).unwrap(),
         before,
         "canonical named Save changed actual project bytes"
     );

@@ -654,6 +654,8 @@ fn projects_folder_is_optional_validated_and_separate_from_places() {
     fs::write(&config, br#"{"version":1,"additional_places":[]}"#).unwrap();
     let mut places = load(&config).unwrap();
     assert!(places.projects_folder().is_none());
+    assert!(places.include_project_bpm());
+    places.set_include_project_bpm(false);
     places
         .set_projects_folder(Some(directory.0.clone()))
         .unwrap();
@@ -661,6 +663,7 @@ fn projects_folder_is_optional_validated_and_separate_from_places() {
     save(&config, &places).unwrap();
     let mut restored = load(&config).unwrap();
     assert_eq!(restored.projects_folder(), Some(directory.0.as_path()));
+    assert!(!restored.include_project_bpm());
     assert!(restored.additional().is_empty());
     restored.set_projects_folder(None).unwrap();
     save(&config, &restored).unwrap();

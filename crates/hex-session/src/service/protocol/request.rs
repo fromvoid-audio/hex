@@ -1,6 +1,13 @@
 //! Bounded control-worker `Request` enum.
 use super::*;
 
+/// The worker resolves tempo against the same snapshot it publishes.
+#[derive(Clone, Debug, Default)]
+pub struct BuildTarget {
+    pub chosen: Option<PathBuf>,
+    pub include_bpm: bool,
+}
+
 /// Bounded requests accepted by the control worker.
 #[derive(Debug)]
 pub enum Request {
@@ -752,13 +759,14 @@ pub enum Request {
     SaveNew(PathBuf),
     /// Ordinary desktop Save. Supply the chosen base only for an untitled
     /// document. Reuse the latest build for one hour, then advance once.
-    SaveVersion(Option<PathBuf>),
+    SaveVersion(BuildTarget),
     /// Save a fresh numbered build with all used sample files in the project.
     /// Only untitled projects supply a chosen path.
-    CollectSamples(Option<PathBuf>),
+    CollectSamples(BuildTarget),
     /// Desktop Save As with project-folder placement and managed samples.
     SaveProjectAs {
         path: PathBuf,
+        include_bpm: bool,
         extension_added: bool,
     },
     /// Save the canonical project to a new destination with the matching built-in

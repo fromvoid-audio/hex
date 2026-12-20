@@ -1012,3 +1012,20 @@ fn balance_palette_previews_preserved_hues_and_supports_cancel_and_save(cx: &mut
         balanced
     );
 }
+
+#[gpui::test]
+fn project_bpm_setting_defaults_on_and_persists(cx: &mut TestAppContext) {
+    let directory = TestDirectory::new();
+    let (handle, editor) = editor_fixture(cx, &directory);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    assert!(editor.read_with(cx, |view, _| view.include_project_bpm()));
+    visual.simulate_keystrokes("cmd-,");
+    click_tab(&mut visual, "settings-tab-editing");
+    click_bounds(&mut visual, "include project bpm");
+    visual.run_until_parked();
+    assert!(!editor.read_with(cx, |view, _| view.include_project_bpm()));
+    let (_, reopened) = editor_fixture(cx, &directory);
+    cx.run_until_parked();
+    assert!(!reopened.read_with(cx, |view, _| view.include_project_bpm()));
+}

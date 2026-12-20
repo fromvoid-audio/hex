@@ -47,6 +47,7 @@ fn stopped_save_overflow_recovers(variant: &str, child_env: &str) {
 
     h.service
         .submit(Request::SaveProjectAs {
+            include_bpm: false,
             path: destination.clone(),
             extension_added: false,
         })

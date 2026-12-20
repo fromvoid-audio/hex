@@ -237,6 +237,7 @@ impl EditorView {
                 self.audio_import_settings_row(cx),
                 self.track_defaults_row(cx),
                 self.projects_folder_settings_row(cx),
+                self.project_bpm_settings_row(cx),
                 self.default_template_settings_row(cx),
             ]),
             SettingsTab::Midi => {
@@ -385,6 +386,39 @@ impl EditorView {
                 .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                 .child(card),
         )
+    }
+
+    fn project_bpm_settings_row(&self, cx: &mut Context<Self>) -> Div {
+        let enabled = self.include_project_bpm();
+        let style = theme::control_style(theme::ActiveTheme::get(cx));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .text_xs()
+                    .child(theme::text("include bpm in project names"))
+                    .child(
+                        div()
+                            .text_color(rgb(style.muted))
+                            .child(theme::text(if enabled {
+                                "song_138/song_138_b1.hex"
+                            } else {
+                                "song/song_b1.hex"
+                            })),
+                    ),
+            )
+            .child(self.theme_button(
+                if enabled { "on" } else { "off" },
+                "include project bpm",
+                |view, _, cx| view.toggle_project_bpm(cx),
+                cx,
+            ))
     }
 
     fn projects_folder_settings_row(&self, cx: &mut Context<Self>) -> Div {

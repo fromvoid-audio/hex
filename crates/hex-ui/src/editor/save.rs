@@ -3,7 +3,7 @@ use super::EditorView;
 use crate::theme;
 pub(super) use committed_copy::CommittedCopy;
 use gpui::{AppContext, Context, PromptButton, PromptLevel, Window};
-use hex_session::service::Request;
+use hex_session::service::{BuildTarget, Request};
 use std::path::{Path, PathBuf};
 
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -73,6 +73,13 @@ enum SavePicker {
 }
 
 impl EditorView {
+    fn build_target(&self, chosen: Option<PathBuf>) -> BuildTarget {
+        BuildTarget {
+            chosen,
+            include_bpm: self.include_project_bpm(),
+        }
+    }
+
     pub(super) fn save_project(&mut self, cx: &mut Context<Self>) {
         if self.offer_committed_copy() {
             cx.notify();
@@ -91,7 +98,7 @@ impl EditorView {
                 cx.notify();
             }
             SaveAdmission::Current => {
-                if self.submit_project_save(Request::SaveVersion(None)) {
+                if self.submit_project_save(Request::SaveVersion(self.build_target(None))) {
                     self.persistence.saving_project = true;
                     self.status = "saving project".into();
                     self.error = None;
@@ -122,7 +129,7 @@ impl EditorView {
     }
 
     fn start_collection(&mut self, path: Option<PathBuf>) {
-        if self.submit_project_save(Request::CollectSamples(path)) {
+        if self.submit_project_save(Request::CollectSamples(self.build_target(path))) {
             self.persistence.saving_project = true;
             self.status = "collecting samples".into();
             self.error = None;
@@ -423,11 +430,12 @@ impl EditorView {
             return self.start_collection(Some(path));
         }
         let request = if matches!(picker, SavePicker::Version) {
-            Request::SaveVersion(Some(path))
+            Request::SaveVersion(self.build_target(Some(path)))
         } else {
             Request::SaveProjectAs {
                 path,
                 extension_added,
+                include_bpm: self.include_project_bpm(),
             }
         };
         if self.submit_project_save(request) {

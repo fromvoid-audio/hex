@@ -244,7 +244,9 @@ impl EditorView {
             Request::SaveProjectAs {
                 path,
                 extension_added,
+                include_bpm,
             } => Request::SaveProjectAs {
+                include_bpm: *include_bpm,
                 path: path.clone(),
                 extension_added: *extension_added,
             },

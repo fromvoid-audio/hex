@@ -307,6 +307,7 @@ mod tests {
         run(Request::SaveCurrent);
         assert_eq!(hex_storage::load(&song).unwrap().assets().count(), 0);
         let copy = run(Request::SaveProjectAs {
+            include_bpm: false,
             path: root.path().join("copy.hex"),
             extension_added: false,
         });

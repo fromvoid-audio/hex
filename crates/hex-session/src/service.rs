@@ -231,7 +231,7 @@ pub use protocol::{
     ArrangementDeviceDestination, ArrangementEditViewKind, ArrangementEditViewObservation,
     AudioBatchMemberFailure, AudioClipWaveform, AudioEventOccurrenceWaveforms,
     AudioEventSourceWaveform, AudioEventSourceWaveforms, AudioMusicalWaveform,
-    AudioPreviewWaveform, BusyReason, DeviceClipboardAction, DeviceInsertCompletion,
+    AudioPreviewWaveform, BuildTarget, BusyReason, DeviceClipboardAction, DeviceInsertCompletion,
     DeviceInsertOutcome, DevicePreview, DevicePreviewIdentity, EffectBusDestination, Event,
     ExportEvent, GainLaneEdit, HistorySummary, MidiTakeCompletion, NativeDeviceDropSource, Request,
     SamplerClearEdit, SamplerHistoryEdit, SamplerLoadCompletion, SamplerLoadSlot,

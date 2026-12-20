@@ -338,7 +338,7 @@ fn saved_track_import_reads_relative_media_preserves_document_and_rejects_stale_
         redone.state.project.tracks(),
         imported.state.project.tracks()
     );
-    let saved = run(&service, Request::SaveVersion(None));
+    let saved = run(&service, Request::SaveVersion(Default::default()));
     let opened = run(
         &service,
         Request::Open(saved.state.document_path.clone().unwrap()),
