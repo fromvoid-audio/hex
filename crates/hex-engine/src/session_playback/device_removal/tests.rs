@@ -427,7 +427,7 @@ fn held_clip_only_needs_a_placement_fade_when_moved() {
     let Created::Clip(clip) = editor
         .execute(Command::from(MidiCommand::PlaceMidiClipWithNotes {
             track,
-            start: BeatTime::ZERO,
+            start: beat,
             length: beat,
             notes: vec![MidiNoteInsert {
                 active: true,
@@ -454,9 +454,43 @@ fn held_clip_only_needs_a_placement_fade_when_moved() {
     };
     let mut old = prepare(project);
     old.apply(SessionPlaybackCommand::Play).unwrap();
-    let mut block = [[0.0; 2]; 128];
-    old.render(&mut block).unwrap();
-    assert!(block.iter().flatten().any(|sample| sample.abs() > 0.001));
+    let onset = project.tempo_map().beat_to_frame(beat).unwrap() as usize;
+    let mut warm = vec![[0.0; 2]; onset + 128];
+    old.render(&mut warm).unwrap();
+    assert!(
+        warm[onset..]
+            .iter()
+            .flatten()
+            .any(|sample| sample.abs() > 0.001)
+    );
+
+    let mut resized = Editor::new(project.clone(), 1).unwrap();
+    resized
+        .execute(Command::from(MidiCommand::ResizeMidiClipView {
+            clip,
+            operation: hex_project::MidiViewResizeOperation::RepeatOuterStart {
+                beat: BeatTime::ZERO,
+            },
+        }))
+        .unwrap();
+    let mut next = prepare(resized.project());
+    assert_eq!(
+        next.advance_mute_fade_from(&mut old).unwrap(),
+        NativeRemovalProgress::NotApplicable
+    );
+    let mut donor = prepare(project);
+    donor.apply(SessionPlaybackCommand::Play).unwrap();
+    donor.render(&mut warm).unwrap();
+    next.try_inherit_state_live_from(&mut donor).unwrap();
+    let mut expected = [[0.; 2]; 128];
+    let mut actual = [[0.; 2]; 128];
+    old.render(&mut expected).unwrap();
+    next.render(&mut actual).unwrap();
+    assert_eq!(
+        actual, expected,
+        "held note continues across left repeat resize"
+    );
+
     for (edit, expected) in [
         (
             Command::from(DeviceCommand::SetDeviceBypass {
@@ -481,7 +515,7 @@ fn held_clip_only_needs_a_placement_fade_when_moved() {
             Command::from(MidiCommand::MoveMidiClipWithOverwrite {
                 clip,
                 track,
-                start: beat,
+                start: BeatTime::from_quarters(2).unwrap(),
             }),
             NativeRemovalProgress::Fading,
         ),
