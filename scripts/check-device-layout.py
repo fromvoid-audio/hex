@@ -381,7 +381,7 @@ def analyze(root: Path, *, gallery: bool = True) -> list[str]:
         if "device_composition::" not in code:
             errors.append(f"{body_path}::render_body: use the shared production composition seam")
         # Every effect consumer must be reachable through both owner dispatches.
-        if module in {"operator_panel", "drum_panel", "wavetable_panel"}:
+        if module in {"operator_panel", "drum_panel", "dyadra_panel", "wavetable_panel"}:
             owner = TRACK_INSTRUMENT
             body = functions(read(owner)).get("render_instrument", [])
             errors.extend(require_calls(body, (f"{module}::render_body",), f"{owner}::render_instrument"))

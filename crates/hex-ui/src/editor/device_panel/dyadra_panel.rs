@@ -45,29 +45,14 @@ fn tab(
     active: bool,
     next: Selection,
 ) -> Stateful<Div> {
-    let theme = theme::ActiveTheme::get(cx);
-    let color = theme::color_in(
-        theme,
-        if active {
-            PaletteRole::Text
-        } else {
-            PaletteRole::Muted
-        },
-    );
-    div()
+    hex_widgets::panel_tab(theme::text(label), active, device_layout_style(&*cx))
         .id(ElementId::Name(
             format!("dyadra-{}-{label}", id.value()).into(),
         ))
         .debug_selector(move || format!("dyadra-{label}"))
         .cursor_pointer()
         .px(px(6.))
-        .py(px(2.))
         .text_size(px(11.))
-        .text_color(rgb(color))
-        .when(active, |d| {
-            d.bg(rgb(theme::color_in(theme, PaletteRole::Raised)))
-        })
-        .child(theme::text(label))
         .on_click(cx.listener(move |v, _, _, cx| {
             v.device_panel.dyadra = Some((id, next));
             cx.notify();
@@ -259,9 +244,15 @@ pub(super) fn render_body(
             .w_full()
             .h(px(66.))
             .justify_between()
-            .border_l_2()
-            .border_color(rgb(color))
-            .pl(px(4.))
+            .relative()
+            .pl(px(6.))
+            .child(
+                hex_widgets::device_identity_marker(color)
+                    .absolute()
+                    .left_0()
+                    .w(px(2.))
+                    .h_full(),
+            )
             .child(
                 column()
                     .child(
