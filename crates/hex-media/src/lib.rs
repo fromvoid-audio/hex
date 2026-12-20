@@ -200,6 +200,12 @@ pub struct WavTruncation {
 pub enum ImportError {
     Io(io::Error),
     Invalid(&'static str),
+    /// Fixed COMM fields only. Never include a path or the free-form compression name.
+    UnsupportedAifc {
+        codec: [u8; 4],
+        sample_rate: u32,
+        frames: u64,
+    },
     /// Audio data is truncated or ends in a partial frame; readable frames remain.
     Truncated(WavTruncation),
     LimitExceeded(&'static str),
@@ -213,6 +219,24 @@ impl fmt::Display for ImportError {
         match self {
             Self::Io(error) => write!(f, "could not read media file: {error}"),
             Self::Invalid(reason) => write!(f, "invalid or unsupported media: {reason}"),
+            Self::UnsupportedAifc {
+                codec,
+                sample_rate,
+                frames,
+            } => {
+                f.write_str("unsupported aifc compression ")?;
+                if codec.iter().all(u8::is_ascii_alphanumeric) {
+                    for &byte in codec {
+                        write!(f, "{}", char::from(byte))?;
+                    }
+                    f.write_str(" ")?;
+                }
+                write!(
+                    f,
+                    "(0x{:08x}, {sample_rate} hz, {frames} frames) · convert a copy to pcm wav",
+                    u32::from_be_bytes(*codec)
+                )
+            }
             Self::Truncated(truncation) => write!(
                 f,
                 "wav audio data is incomplete ({} bytes missing, {} bytes of a partial frame); \
@@ -234,6 +258,7 @@ impl std::error::Error for ImportError {
         match self {
             Self::Io(error) => Some(error),
             Self::Invalid(_)
+            | Self::UnsupportedAifc { .. }
             | Self::Truncated(_)
             | Self::LimitExceeded(_)
             | Self::AllocationFailed

@@ -781,3 +781,23 @@ fn cancel_and_wake_unblocks_waiting_preview_thread_promptly() {
     assert!(matches!(result, Err(PreviewFailure::Cancelled)));
     sources.lock().loading.retain(|entry| entry != &path);
 }
+
+#[test]
+fn unsupported_aifc_preview_identifies_codec_without_source_name() {
+    let directory = TestDir::new();
+    let path = directory.0.join("private-recording.aifc");
+    let mut bytes = aiff_mono_16bit(44_100, &[0; 8]);
+    // Replace AIFF COMM with a 24-byte AIFC COMM and an empty Pascal name.
+    bytes[8..12].copy_from_slice(b"AIFC");
+    bytes[16..20].copy_from_slice(&24_u32.to_be_bytes());
+    bytes.splice(38..38, *b"ima4\0\0");
+    let size = (bytes.len() - 8) as u32;
+    bytes[4..8].copy_from_slice(&size.to_be_bytes());
+    fs::write(&path, bytes).unwrap();
+    let error = playback(&path, 44_100).expect_err("unsupported encoding");
+    assert!(
+        error.contains("ima4") && error.contains("696d6134"),
+        "{error}"
+    );
+    assert!(error.contains("pcm wav") && !error.contains("private-recording"));
+}
