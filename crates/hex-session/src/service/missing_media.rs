@@ -124,12 +124,16 @@ impl CandidateFit {
     }
 }
 
-/// Lists every asset whose file is absent, with its uses. An existing path that
-/// is not a regular file, or one that cannot be inspected, is an error so the
-/// caller does not offer to replace media that may still be reachable.
+/// Lists missing media referenced by the project, using the same reachability
+/// rules as an explicit save. Recovery journals can retain unused assets after
+/// track removal. Only this preflight projection drops them. Opening still keeps
+/// their metadata available for explicit offline relinking.
+///
+/// If a referenced path exists but cannot be inspected or is not a regular
+/// file, return an error to avoid offering to replace reachable media.
 pub fn missing_media_report(source: &ProjectSource) -> Result<Vec<MissingMedia>, String> {
     let (project, base, _) = read_source(source)?;
-    report_for(&project, &base)
+    report_for(&project.without_unused_assets(), &base)
 }
 
 /// A missing component or a non-directory ancestor both rule out the saved file.
