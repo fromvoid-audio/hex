@@ -4128,6 +4128,7 @@ fn partial_domain_readiness_case(replace_while_stalled: bool) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GatedPageAction {
     PlayNearBoundary,
+    AuditionNearBoundary,
     Resume,
     Retire,
     ScopePause,
@@ -4140,6 +4141,7 @@ enum GatedPageAction {
 #[test]
 fn short_play_waits_for_the_next_page_and_stop_cancels_preroll() {
     prepared_audio_domain_gate(GatedPageAction::PlayNearBoundary);
+    prepared_audio_domain_gate(GatedPageAction::AuditionNearBoundary);
 }
 
 #[cfg(feature = "stream-test-support")]
@@ -4306,21 +4308,34 @@ fn prepared_audio_domain_gate_with_hold(action: GatedPageAction, settled: bool) 
             std::thread::yield_now();
         }
     }
-    if action == GatedPageAction::PlayNearBoundary {
+    let near_boundary = matches!(
+        action,
+        GatedPageAction::PlayNearBoundary | GatedPageAction::AuditionNearBoundary
+    );
+    if near_boundary {
         while control.status.applied_revision.load(Acquire) != revision {
             measured_render(&mut data, &mut output);
             assert!(Instant::now() < deadline);
         }
         let start = hex_engine::STREAM_PAGE_FRAMES as u64 - 128;
+        let play = if action == GatedPageAction::AuditionNearBoundary {
+            PlaybackCommand::PlayFromWithNoteChase {
+                frame: start,
+                note_chase: hex_engine::NoteChase::On,
+                fade: hex_engine::PlaybackStartFade::Audition,
+            }
+        } else {
+            PlaybackCommand::Play
+        };
         control.command(PlaybackCommand::Seek(start)).unwrap();
         while control.status.position.load(Acquire) != start {
             measured_render(&mut data, &mut output[..128]);
             assert!(Instant::now() < deadline);
         }
-        control.command(PlaybackCommand::Play).unwrap();
+        control.command(play).unwrap();
         measured_render(&mut data, &mut output[..128]);
         entered
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .recv_timeout(LIFECYCLE_BOUND)
             .expect("Play should request the next page before releasing the first block");
         measured_render(&mut data, &mut output[..128]);
         assert_eq!(control.status.position.load(Acquire), start);
@@ -4340,7 +4355,7 @@ fn prepared_audio_domain_gate_with_hold(action: GatedPageAction, settled: bool) 
             measured_render(&mut data, &mut output[..128]);
             assert!(Instant::now() < deadline);
         }
-        control.command(PlaybackCommand::Play).unwrap();
+        control.command(play).unwrap();
         for _ in 0..9 {
             measured_render(&mut data, &mut output[128..]);
             if control.status.playing.load(Acquire) {
@@ -4352,8 +4367,7 @@ fn prepared_audio_domain_gate_with_hold(action: GatedPageAction, settled: bool) 
     } else {
         control.command(PlaybackCommand::Play).unwrap();
     }
-    let mut heard =
-        action == GatedPageAction::PlayNearBoundary && output[128..].contains(&[0.25; 2]);
+    let mut heard = near_boundary && output[128..].contains(&[0.25; 2]);
     while control.status.position.load(Acquire) < hex_engine::STREAM_PAGE_FRAMES as u64 {
         measured_render(&mut data, &mut output);
         heard |= output.contains(&[0.25; 2]);
@@ -4385,7 +4399,7 @@ fn prepared_audio_domain_gate_with_hold(action: GatedPageAction, settled: bool) 
         measured_render(&mut data, &mut output);
         assert!(control.status.stream_starved_callbacks.load(Relaxed) > starved);
     }
-    if action != GatedPageAction::PlayNearBoundary {
+    if !near_boundary {
         entered
             .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
             .expect("later page was requested");

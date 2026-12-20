@@ -33,6 +33,7 @@ struct PendingAction {
     prepared: hex_engine::PreparedStreamAction,
     ticket: u64,
     fade_in: bool,
+    stopped_play_from: bool,
 }
 #[derive(Clone, Copy)]
 struct PendingSeekFade {

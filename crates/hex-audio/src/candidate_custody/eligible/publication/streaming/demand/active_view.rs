@@ -109,26 +109,48 @@ impl ActiveView<'_> {
     /// immediately after the first block need not interrupt audible playback.
     /// Keep the existing 256-frame transaction limit and fall back to required
     /// demand after eight callbacks (about 23 ms at 128 frames and 44.1 kHz).
-    fn play_readiness_frames(&mut self, frames: usize) -> usize {
+    pub(in super::super) fn prepare_render_transition(
+        &mut self,
+        request: &mut StreamInstall<'_>,
+    ) -> Result<Option<hex_engine::StreamChunkWindow>, hex_engine::Invalid> {
         const MAX_PREROLL_ATTEMPTS: u8 = 8;
-        if frames > 128
-            || self
+        let frames = request.frames;
+        let stopped_play = request.pending_play
+            && self
                 .state
                 .runtime
                 .as_ref()
                 .and_then(|runtime| runtime.status())
-                .is_none_or(|status| status.playing)
+                .is_some_and(|status| !status.playing);
+        if (1..=128).contains(&frames)
+            && let Some(workspace) = self.state.streaming.as_mut()
+            && workspace.play_preroll_attempts < MAX_PREROLL_ATTEMPTS
+            && (stopped_play
+                || workspace
+                    .pending_action
+                    .as_ref()
+                    .is_some_and(|action| action.stopped_play_from))
         {
-            return frames;
+            workspace.play_preroll_attempts += 1;
+            request.frames = frames * 2;
+            let result =
+                self.state
+                    .prepare_stream_window(None, request, ProtectionRole::Transition);
+            request.frames = frames;
+            if result.is_ok()
+                || !self
+                    .state
+                    .streaming
+                    .as_ref()
+                    .is_some_and(|w| w.capacity_conflict)
+            {
+                return result;
+            }
+            // Optional lookahead must never refuse an otherwise valid start.
+            self.state.cancel_stream_pending(request.domains);
         }
-        let Some(workspace) = self.state.streaming.as_mut() else {
-            return frames;
-        };
-        if workspace.play_preroll_attempts >= MAX_PREROLL_ATTEMPTS {
-            return frames;
-        }
-        workspace.play_preroll_attempts += 1;
-        frames * 2
+        self.state
+            .prepare_stream_window(None, request, ProtectionRole::Transition)
     }
 
     #[cfg(all(test, feature = "allocation-probe"))]
@@ -169,7 +191,7 @@ impl ActiveView<'_> {
         } = lanes;
         if let Some(workspace) = self.state.streaming.as_mut() {
             workspace.capacity_conflict = false;
-            if !pending_play {
+            if !pending_play && workspace.pending_action.is_none() {
                 workspace.play_preroll_attempts = 0;
             }
             if pending_play || workspace.pending_action.is_some() {
@@ -229,25 +251,17 @@ impl ActiveView<'_> {
                 Some(remaining) => (output.len() - committed).min(remaining.max(1)),
                 None => output.len() - committed,
             };
-            let starting = pending_play && !play_applied;
-            let readiness_frames = if starting && seek_fade_remaining.is_none() {
-                self.play_readiness_frames(chunk_frames)
-            } else {
-                chunk_frames
-            };
             let mut request = StreamInstall {
                 domains,
-                pending_play: starting,
+                pending_play: pending_play && !play_applied,
                 command_prefix,
-                frames: readiness_frames,
+                frames: chunk_frames,
                 fenced_restart: false,
                 foreign_continuation: false,
                 confirmed_fade: None,
                 tempo_cut: None,
             };
-            let mut planned =
-                self.state
-                    .prepare_stream_window(None, &mut request, ProtectionRole::Transition);
+            let mut planned = self.prepare_render_transition(&mut request);
             let mut source_changed = self
                 .state
                 .streaming
@@ -354,7 +368,7 @@ impl ActiveView<'_> {
                     };
                 }
             };
-            if starting {
+            if pending_play && !play_applied {
                 let play = self
                     .state
                     .runtime
