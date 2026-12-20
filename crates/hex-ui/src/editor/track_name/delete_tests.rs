@@ -172,9 +172,22 @@ fn header_backspace_removes_tracks(cx: &mut TestAppContext, multiple: bool, key:
             "header Backspace removes the selected track"
         );
         assert_eq!(p.track(midi).is_none(), multiple);
-        assert!(view.selected_track_ids().is_empty());
+        if multiple {
+            assert!(view.selected_track_ids().is_empty());
+        } else {
+            assert_eq!(view.selected_track_ids(), [midi]);
+            assert_eq!(view.selected_track, Some(midi));
+        }
         p.snapshot()
     });
+    if !multiple {
+        visual.update(|window, cx| {
+            assert_eq!(
+                editor.read(cx).focused_header_target(window),
+                Some(Target::Track(midi))
+            );
+        });
+    }
     visual.simulate_keystrokes("cmd-z");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
@@ -452,6 +465,11 @@ fn header_forward_delete_removes_track_and_keeps_previously_selected_clip(cx: &m
     let after = editor.read_with(&visual, |view, _| {
         let p = &view.state.as_ref().unwrap().project;
         assert!(p.track(target).is_none(), "header Delete removes the track");
+        assert_eq!(
+            view.selected_track_ids(),
+            [audio],
+            "last header falls back to the previous visible track"
+        );
         assert!(
             p.track(audio)
                 .is_some_and(|t| t.clips().iter().any(|c| c.id() == clip)),
@@ -738,5 +756,81 @@ fn track_cleanup_confirms_all_views_and_undo_restores_every_track(cx: &mut TestA
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before)
+    });
+}
+
+#[gpui::test]
+fn header_deletion_preserves_a_newer_selection_before_worker_completion(cx: &mut TestAppContext) {
+    let (mut visual, editor, tracks) =
+        crate::editor::track_reorder_ui_test::live_tracks(cx, 3, false);
+    header(&mut visual, tracks[0], Modifiers::default());
+    visual.simulate_keystrokes("backspace");
+    header(&mut visual, tracks[2], Modifiers::default());
+    pump(&editor, &mut visual);
+    visual.update(|window, cx| {
+        let view = editor.read(cx);
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(tracks[0])
+                .is_none()
+        );
+        assert_eq!(view.selected_track_ids(), [tracks[2]]);
+        assert_eq!(
+            view.focused_header_target(window),
+            Some(Target::Track(tracks[2]))
+        );
+    });
+}
+
+#[gpui::test]
+fn deleting_headers_follows_the_filtered_scene_until_no_visible_track_remains(
+    cx: &mut TestAppContext,
+) {
+    use hex_project::{BeatTime, MidiCommand};
+    let (mut visual, editor, tracks) =
+        crate::editor::track_reorder_ui_test::live_tracks(cx, 4, false);
+    for track in [tracks[1], tracks[3]] {
+        editor.update(&mut visual, |view, _| {
+            assert!(
+                view.enqueue(Request::Edit(Command::from(MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::ONE,
+                })))
+            );
+        });
+        pump(&editor, &mut visual);
+    }
+    editor.update(&mut visual, |view, cx| {
+        let section = view.state.as_ref().unwrap().project.arrangement_sections()[0].id();
+        view.timeline_nav.sections.select_single(section);
+        view.toggle_arrangement_focus();
+        assert_eq!(view.arrangement_track_indices(), &[1, 3]);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    header(&mut visual, tracks[1], Modifiers::default());
+    visual.simulate_keystrokes("backspace");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.arrangement_track_indices(), &[2]);
+        assert_eq!(view.selected_track_ids(), [tracks[3]]);
+        assert_eq!(view.selected_track, Some(tracks[3]));
+    });
+    visual.simulate_keystrokes("backspace");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(
+            project.tracks().iter().map(Track::id).collect::<Vec<_>>(),
+            [tracks[0], tracks[2]]
+        );
+        // The automatic scene vanished. Neither previously hidden track is a delete target.
+        assert!(project.arrangement_sections().is_empty());
+        assert!(view.selected_track_ids().is_empty());
+        assert_eq!(view.selected_track, None);
     });
 }
