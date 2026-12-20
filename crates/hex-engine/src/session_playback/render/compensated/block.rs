@@ -87,9 +87,9 @@ impl SessionPlayback {
     ///
     /// Stage clocks partition any pre-roll or transport-state transition into
     /// exact uniform sub-runs without falling back to per-sample graph
-    /// traversal. Parallel wave execution remains gated on a warm uniform stamp
-    /// streak (`>= horizon`). Track-owned MIDI releases are summed into their
-    /// generators before source effects.
+    /// traversal. Until stamp history is uniform, only native tracks with
+    /// zero arrival delay can use workers during playback. Track-owned MIDI
+    /// releases are summed into their generators before source effects.
     pub(in super::super) fn can_block_compensated_route(&self, count: usize) -> bool {
         if count <= 1
             || count > 256
@@ -526,8 +526,7 @@ impl SessionPlayback {
         // Paused parallel staging handles live audio only. Keep release
         // voices on the inline block path until their envelopes have ended.
         let parallel_wave_allowed = daw.is_none()
-            && (ctx.playing || self.scratch.releases.is_empty())
-            && stamps_uniform_for_wave
+            && (ctx.playing || (self.scratch.releases.is_empty() && stamps_uniform_for_wave))
             && !self.jump_crossfade_active(ctx.performance_frame)
             && wave_io
                 .wave
@@ -561,6 +560,7 @@ impl SessionPlayback {
                         ctx,
                         parallel_wave::ParallelWaveCall {
                             owner_wave,
+                            history_ready: stamps_uniform_for_wave,
                             pages: pages.as_deref_mut(),
                             inputs,
                             stage: ForeignRenderStage {

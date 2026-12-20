@@ -250,10 +250,20 @@ fn compensated_wave_reclaims_all_chains_and_finishes_wave_when_inline_track_fail
     playback.apply(SessionPlaybackCommand::Play).unwrap();
     serial.apply(SessionPlaybackCommand::Play).unwrap();
 
-    // Warm up past compensation horizon so `can_block_compensated_route` is active.
-    let mut warmup = [[0.0; 2]; 256];
-    playback.render(&mut warmup).unwrap();
-    serial.render(&mut warmup).unwrap();
+    // The five tracks need only current stamps, even while the bus warms up.
+    let mut first = [[0.0; 2]; 128];
+    let mut reference = first;
+    let mut startup = CountingWaveExecutor::new(2);
+    playback
+        .render_with_wave_executor(&mut first, &mut startup)
+        .unwrap();
+    serial.render(&mut reference).unwrap();
+    assert_eq!(
+        first.map(|f| f.map(f32::to_bits)),
+        reference.map(|f| f.map(f32::to_bits))
+    );
+    assert_eq!(startup.tasks_pushed, 5);
+    assert_eq!(startup.tasks_reclaimed, 5);
     assert!(playback.can_block_compensated_route(128));
 
     let fail_track = tracks[2];
