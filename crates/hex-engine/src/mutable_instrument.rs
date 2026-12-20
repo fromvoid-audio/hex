@@ -141,12 +141,23 @@ pub(crate) fn stable_sort_native_events(events: &mut [NativeInstrumentEvent]) {
         start = end;
     }
 }
-/// The MIDI compiler admits at most 64 overlapping source intervals per
-/// instrument, including the declared release tail. This fixed proof capacity
-/// therefore covers every dispatched occurrence whose old-law tail can still
-/// be audible. The runtime's `max_active_occurrences` declaration is
-/// implementation-defined and does not specify how released voices count.
-pub(crate) const MAX_MUTABLE_OCCURRENCE_PROOFS: usize = 64;
+
+/// Live voices and non-stealing instruments retain one record per voice.
+pub(crate) const MAX_MUTABLE_OCCURRENCE_PROOFS: usize = MAX_SIMULTANEOUS_VOICES_PER_TRACK;
+
+/// Stealing instruments can reuse a slot before an authored release's
+/// conservative quiet deadline. Allow one extra bank of records without
+/// increasing held polyphony, live input capacity or event throughput.
+pub(crate) const MAX_AUTHORED_PROOFS: usize = 2 * MAX_MUTABLE_OCCURRENCE_PROOFS;
+
+fn authored_proof_capacity(steals_releasing: bool) -> usize {
+    if steals_releasing {
+        MAX_AUTHORED_PROOFS
+    } else {
+        MAX_MUTABLE_OCCURRENCE_PROOFS
+    }
+}
+
 /// Finite duration admission only: voice/query/storage/replay ceilings remain
 /// independent and may refuse dense sources or long prerolls at this horizon.
 // Vector's global time routing can slow its bounded 140-second companion

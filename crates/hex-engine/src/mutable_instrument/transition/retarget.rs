@@ -18,7 +18,7 @@ impl MutableInstrumentTrackRuntime {
     ///   take `target_tail` on future release; released voices recompute
     ///   `quiet_age = release_origin.quiet_age(target_tail)`.
     /// - Capacity, voice/event density (`max_active_occurrences`,
-    ///   `steals_releasing_voices`, `max_events_per_block`, `MAX_MUTABLE_OCCURRENCE_PROOFS`),
+    ///   `steals_releasing_voices`, `max_events_per_block`, `transition_proof_capacity`),
     ///   matching `sample_rate`, target tail bound (`<= max_mutable_tail_frames(sample_rate)`),
     ///   and checked `u64` deadline arithmetic are all verified before any
     ///   mutation so invalid, overflowing, or over-capacity retargets refuse
@@ -79,7 +79,7 @@ impl MutableInstrumentTrackRuntime {
         };
         let total_proofs = total_authored.checked_add(live_total);
         let held_total = held_authored.checked_add(live_held);
-        if total_proofs.is_none_or(|n| n > MAX_MUTABLE_OCCURRENCE_PROOFS)
+        if total_proofs.is_none_or(|n| n > self.transition_proof_capacity())
             || occupied.is_none_or(|n| n > max_active)
             || held_total.is_none_or(|n| n > self.max_events_per_block())
         {

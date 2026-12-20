@@ -74,7 +74,7 @@ impl VolumeSlice {
 }
 
 pub(super) struct GainBatch {
-    values: [NativeInstrumentOccurrenceGain; MAX_MUTABLE_OCCURRENCE_PROOFS],
+    values: [NativeInstrumentOccurrenceGain; MAX_AUTHORED_PROOFS],
     len: usize,
 }
 impl GainBatch {
@@ -123,8 +123,7 @@ pub(super) fn gains_for_segment(
     if !needs_gains(frames, lookup.is_some(), proofs, live) {
         return Ok(None);
     }
-    if proofs.len() > MAX_MUTABLE_OCCURRENCE_PROOFS || proofs.windows(2).any(|p| p[0].id >= p[1].id)
-    {
+    if proofs.len() > MAX_AUTHORED_PROOFS || proofs.windows(2).any(|p| p[0].id >= p[1].id) {
         return Err(MutableInstrumentRuntimeError::DuplicateOccurrence);
     }
     // Provider truth, not a conservative quiet deadline: naturally finished
@@ -133,7 +132,7 @@ pub(super) fn gains_for_segment(
     let count = pair
         .active_occurrence_ids(&mut ids)
         .map_err(map_runtime_error)?;
-    let mut included = [false; MAX_MUTABLE_OCCURRENCE_PROOFS];
+    let mut included = [false; MAX_AUTHORED_PROOFS];
     let mut included_live = [false; MAX_MUTABLE_OCCURRENCE_PROOFS];
     let mut mark = |id| -> Result<(), MutableInstrumentRuntimeError> {
         match proofs.binary_search_by_key(&id, |p| p.id) {
@@ -171,7 +170,7 @@ pub(super) fn gains_for_segment(
     let unity = NativeInstrumentOccurrenceGain::new(1, 1.0, 1.0, frames as u64, 0)
         .map_err(map_runtime_error)?;
     let mut result = GainBatch {
-        values: [unity; MAX_MUTABLE_OCCURRENCE_PROOFS],
+        values: [unity; MAX_AUTHORED_PROOFS],
         len: 0,
     };
     for (proof, included) in proofs.iter_mut().zip(included) {

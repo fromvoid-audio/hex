@@ -101,7 +101,7 @@ impl MutableInstrumentTrackRuntime {
         {
             return None;
         }
-        let ledger_bytes = MAX_MUTABLE_OCCURRENCE_PROOFS
+        let ledger_bytes = super::authored_proof_capacity(prepared.steals_releasing_voices())
             .checked_mul(std::mem::size_of::<MutableOccurrence>())?
             .checked_mul(2)?;
         pair_bytes.checked_add(ledger_bytes)?.checked_add(
@@ -151,17 +151,16 @@ impl MutableInstrumentTrackRuntime {
         }
         let frozen_parameters =
             frozen_parameters::FrozenParameters::new(prepared.parameter_automation_descriptors())?;
+        let capacity = super::authored_proof_capacity(prepared.steals_releasing_voices());
         let mut primary = Vec::new();
         primary
-            .try_reserve_exact(MAX_MUTABLE_OCCURRENCE_PROOFS)
+            .try_reserve_exact(capacity)
             .map_err(|_| MutableInstrumentRuntimeError::Allocation)?;
         let mut scratch = Vec::new();
         scratch
-            .try_reserve_exact(MAX_MUTABLE_OCCURRENCE_PROOFS)
+            .try_reserve_exact(capacity)
             .map_err(|_| MutableInstrumentRuntimeError::Allocation)?;
-        if primary.capacity() > MAX_MUTABLE_OCCURRENCE_PROOFS
-            || scratch.capacity() > MAX_MUTABLE_OCCURRENCE_PROOFS
-        {
+        if primary.capacity() > capacity || scratch.capacity() > capacity {
             return Err(MutableInstrumentRuntimeError::Budget);
         }
         Ok(Self {

@@ -1,6 +1,7 @@
 //! Control-side source-span voice-density proof.
 use super::super::MidiTemplateError;
 use super::VoiceSpan;
+use crate::midi_compile::MAX_SIMULTANEOUS_VOICES_PER_TRACK;
 
 #[derive(Clone, Copy)]
 pub(crate) struct DensitySpan {
@@ -46,7 +47,14 @@ pub(super) fn admit_voice_density(
     period: Option<u64>,
     release_raw: u64,
 ) -> Result<usize, MidiTemplateError> {
-    admit_density(intro, repeats, first_pass, period, release_raw)
+    admit_density(
+        intro,
+        repeats,
+        first_pass,
+        period,
+        release_raw,
+        MAX_SIMULTANEOUS_VOICES_PER_TRACK,
+    )
 }
 
 pub(super) fn admit_transport_loop_density(
@@ -56,7 +64,15 @@ pub(super) fn admit_transport_loop_density(
     period: u64,
     release_raw: u64,
 ) -> Result<usize, MidiTemplateError> {
-    admit_density(intro, repeats, first_pass, Some(period), release_raw)
+    // Arrangement checks held slots separately after measuring this envelope.
+    admit_density(
+        intro,
+        repeats,
+        first_pass,
+        Some(period),
+        release_raw,
+        crate::mutable_instrument::MAX_AUTHORED_PROOFS,
+    )
 }
 
 /// Held-only density of the same sources: every voice ends at its gate.
@@ -98,7 +114,14 @@ fn admit_held_density<S: DensityView>(
         }));
         Ok(held)
     };
-    admit_density(&held(intro)?, &held(repeats)?, first_pass, period, 0)
+    admit_density(
+        &held(intro)?,
+        &held(repeats)?,
+        first_pass,
+        period,
+        0,
+        MAX_SIMULTANEOUS_VOICES_PER_TRACK,
+    )
 }
 
 fn admit_density<S: DensityView>(
@@ -107,6 +130,7 @@ fn admit_density<S: DensityView>(
     first_pass: u64,
     period: Option<u64>,
     release_raw: u64,
+    capacity: usize,
 ) -> Result<usize, MidiTemplateError> {
     let intro_max = maximum_linear_overlap(intro)?;
     let repeat_max = if let Some(period) = period {
@@ -114,15 +138,15 @@ fn admit_density<S: DensityView>(
     } else {
         0
     };
-    if intro_max > 64 || repeat_max > 64 {
+    if intro_max > capacity || repeat_max > capacity {
         return Err(MidiTemplateError::TooManyVoices);
     }
     let first_tail_max = if let Some(period) = period {
-        maximum_first_tail_overlap(intro, repeats, first_pass, period, release_raw)?
+        maximum_first_tail_overlap(intro, repeats, first_pass, period, release_raw, capacity)?
     } else {
         0
     };
-    if first_tail_max > 64 {
+    if first_tail_max > capacity {
         return Err(MidiTemplateError::TooManyVoices);
     }
     Ok(intro_max.max(repeat_max).max(first_tail_max))
@@ -142,6 +166,7 @@ fn maximum_first_tail_overlap<S: DensityView>(
     first_pass: u64,
     period: u64,
     release_raw: u64,
+    capacity: usize,
 ) -> Result<usize, MidiTemplateError> {
     let first_pass = u128::from(first_pass);
     let release_raw = u128::from(release_raw);
@@ -175,16 +200,16 @@ fn maximum_first_tail_overlap<S: DensityView>(
     let full_cycles = release_raw / period;
     // Every repeated voice lasts at least release_raw. If that spans one or
     // more periods, each source note contributes at least full_cycles to the
-    // steady-state baseline, which is already capped at 64. Therefore the
-    // finite tail has at most N*(full_cycles+1) starts, bounded by 128. When
-    // release_raw < period, each note starts at most once and N is capped by
-    // the canonical 65,536-note source limit.
+    // steady-state baseline, bounded by the admitted capacity. The
+    // finite tail has at most N*(full_cycles+1) starts, bounded by twice that
+    // capacity. For shorter releases each note starts at most once and N is
+    // capped by the canonical 65,536-note source limit.
     let occurrence_limit = if full_cycles == 0 {
         repeats.len()
     } else {
         let cycles = usize::try_from(full_cycles)
             .map_err(|_| MidiTemplateError::SpanAdmissionWorkBoundExceeded)?;
-        let max_notes = 64 / cycles;
+        let max_notes = capacity / cycles;
         repeats
             .len()
             .min(max_notes)
@@ -387,7 +412,7 @@ fn maximum_cyclic_arc_overlap(
 
 // Upper bound for the existing linear, periodic and first-tail temporary arrays.
 // If the tail is shorter than a period, reserve two edges per repeat plus
-// every intro. Longer tails admit at most128 repeat occurrences (256 edges).
+// every intro. Longer tails admit at most 128 repeat occurrences (256 edges).
 pub(super) fn current_sampler_workspace_quote(
     notes: usize,
 ) -> Result<usize, crate::AudioStorageError> {
@@ -570,7 +595,7 @@ mod tests {
                             .unwrap_or(0);
                         assert_eq!(
                             maximum_first_tail_overlap(
-                                &intro, &repeats, first_pass, period, release,
+                                &intro, &repeats, first_pass, period, release, 64,
                             )
                             .unwrap(),
                             expected,
@@ -588,7 +613,7 @@ mod tests {
         let intro = [span(0, 1, 100, note, voice)];
         let repeats = [span(0, 1, 100, note, voice)];
         assert_eq!(
-            maximum_first_tail_overlap(&intro, &repeats, 1, 1, 100),
+            maximum_first_tail_overlap(&intro, &repeats, 1, 1, 100, 64),
             Err(crate::midi_template::MidiTemplateError::SpanAdmissionWorkBoundExceeded)
         );
     }

@@ -156,9 +156,10 @@ pub(super) fn validate_density<S: DensitySpan>(
         if maximum_overlap(spans, DensitySpan::gate_end) > max_voices {
             return Err(Invalid(message));
         }
-        if maximum_overlap(spans, DensitySpan::end) > MAX_SIMULTANEOUS_VOICES_PER_TRACK {
+        if maximum_overlap(spans, DensitySpan::end) > crate::mutable_instrument::MAX_AUTHORED_PROOFS
+        {
             return Err(Invalid(
-                "midi voice density exceeds 64 simultaneous voices per track",
+                "midi release history exceeds 128 occurrences per track",
             ));
         }
     } else if maximum_overlap(spans, DensitySpan::end) > max_voices {

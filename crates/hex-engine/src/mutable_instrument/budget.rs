@@ -2,12 +2,11 @@
 //! bounded event/suppression helpers for mutable instrument graphs.
 
 use super::{
-    MAX_GRAPH_RUNTIME_PAIR_BYTES, MAX_INSTRUMENT_RETARGET_PROOF_BYTES,
+    MAX_AUTHORED_PROOFS, MAX_GRAPH_RUNTIME_PAIR_BYTES, MAX_INSTRUMENT_RETARGET_PROOF_BYTES,
     MAX_MUTABLE_EVENTS_PER_QUERY, MAX_MUTABLE_NOTE_EVENTS_PER_QUERY, MutableInstrumentRuntimeError,
     MutableInstrumentTail, MutableInstrumentTrackRuntime, MutableOccurrence,
     MutableOccurrenceSignature, MutableOnsetBuffer, frozen_parameters, live,
 };
-use crate::midi_compile::MAX_SIMULTANEOUS_VOICES_PER_TRACK;
 use crate::midi_template::MidiOccurrenceSuppression;
 use hex_lattice::{NativeInstrumentEvent, NativeInstrumentRuntimeError};
 
@@ -23,14 +22,14 @@ pub(crate) fn host_storage_upper_bound(track_count: usize) -> Option<usize> {
         track_count.checked_mul(std::mem::size_of::<Option<MutableInstrumentTrackRuntime>>())?;
     let active_ledger_entries = track_count
         .checked_mul(2)?
-        .checked_mul(MAX_SIMULTANEOUS_VOICES_PER_TRACK)?
+        .checked_mul(MAX_AUTHORED_PROOFS)?
         .checked_mul(std::mem::size_of::<MutableOccurrence>())?;
     let tail_slots = hex_lattice::MAX_STATEFUL_PROCESSORS;
     let tail_owner_slots =
         tail_slots.checked_mul(std::mem::size_of::<Option<MutableInstrumentTail>>())?;
     let tail_ledger_entries = tail_slots
         .checked_mul(2)?
-        .checked_mul(MAX_SIMULTANEOUS_VOICES_PER_TRACK)?
+        .checked_mul(MAX_AUTHORED_PROOFS)?
         .checked_mul(std::mem::size_of::<MutableOccurrence>())?;
     let events =
         MAX_MUTABLE_EVENTS_PER_QUERY.checked_mul(std::mem::size_of::<NativeInstrumentEvent>())?;

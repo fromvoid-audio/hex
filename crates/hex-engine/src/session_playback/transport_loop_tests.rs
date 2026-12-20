@@ -1903,6 +1903,15 @@ fn stealing_transport_loop_admission_bounds_held_voices_not_seam_releases() {
         Ok(2),
         "only one voice is ever held; the envelope keeps the release"
     );
+    let period = region.end() - region.start();
+    assert_eq!(
+        super::transport_loop_admission::admit_track(track, region, 64 * period, 256, 1, true),
+        Ok(65)
+    );
+    assert_eq!(
+        super::transport_loop_admission::admit_track(track, region, 128 * period, 256, 1, true),
+        Err(SessionPlaybackError::MutableInstrumentLoopDensity)
+    );
 }
 
 #[test]

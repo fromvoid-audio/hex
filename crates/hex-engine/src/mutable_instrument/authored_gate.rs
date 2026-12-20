@@ -322,8 +322,7 @@ pub(crate) fn stage_authored_gates(
             scratch.len()
         };
         if occupied + live >= max_active.min(MAX_MUTABLE_OCCURRENCE_PROOFS)
-            || scratch.len() + live >= MAX_MUTABLE_OCCURRENCE_PROOFS
-            || scratch.len() == scratch.capacity()
+            || scratch.len() + live >= scratch.capacity().min(MAX_AUTHORED_PROOFS)
         {
             return Err(MutableInstrumentRuntimeError::OccurrenceCapacity);
         }
