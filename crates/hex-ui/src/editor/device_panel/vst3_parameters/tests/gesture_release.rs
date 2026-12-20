@@ -1750,3 +1750,123 @@ fn vst3_toggle_burst_30hz_clicks_stay_live_and_commit_once_after_settle(
 
     output.publication.close();
 }
+
+#[gpui::test]
+fn escape_recovers_a_refused_vst3_edit_away_from_its_knob(cx: &mut gpui::TestAppContext) {
+    use hex_session::service::Request;
+    cx.update(crate::editor::bind_editor_keys);
+    let (project, _, device) = parameter_project();
+    let (handle, editor) =
+        crate::editor::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let (snapshot, commit) = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.focus.focus(window);
+            let gesture = &mut view.device_panel.gesture;
+            let key = gesture
+                .begin_plugin(PluginParameterOrigin {
+                    context: AudioSourceContext {
+                        project_generation: view.project_generation,
+                        editor_revision: 0,
+                    },
+                    device,
+                    parameter: 48,
+                    page_first: 0,
+                    metadata_revision: 1,
+                    initial: PluginParameterValue::new(0.33).unwrap(),
+                })
+                .unwrap();
+            gesture.next_request().unwrap();
+            gesture.mark_submitted();
+            let begin = GestureAck {
+                key,
+                phase: GesturePhase::Begin,
+                sequence: 0,
+                accepted: true,
+                preview_retained: false,
+                source_lost: false,
+                reason: None,
+            };
+            assert!(gesture.acknowledge(&begin));
+            gesture
+                .finish_plugin(PluginParameterValue::new(0.28).unwrap())
+                .unwrap();
+            let request = gesture.next_request().unwrap();
+            gesture.mark_submitted();
+            let snapshot = gesture.snapshot().unwrap();
+            view.persistence.saving_project = true;
+            view.device_panel
+                .gesture_barriers
+                .push_back(Request::SaveCurrent);
+            let commit = GestureAck {
+                phase: GesturePhase::Commit,
+                sequence: request.sequence(),
+                accepted: false,
+                preview_retained: true,
+                reason: Some("vst3 continuation capture is unavailable".into()),
+                ..begin
+            };
+            assert!(view.acknowledge_device_gesture_with_snapshot(&commit, Some(snapshot)));
+            assert!(!view.persistence.saving_project);
+            assert!(view.device_gesture_pending());
+            assert!(!view.request_window_close(window, cx));
+            assert!(!view.persistence.automation_close_preflight.frozen());
+            assert!(!view.device_panel.gesture.has_pending_requests());
+            cx.notify();
+            (snapshot, commit)
+        })
+    });
+    visual.simulate_keystrokes("escape");
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            assert!(view.refused_vst3_preview().is_none());
+            assert!(!view.request_window_close(window, cx));
+            assert!(view.persistence.automation_close_preflight.frozen());
+        });
+    });
+    editor.update(&mut visual, |view, cx| {
+        let (phase, sequence) = view
+            .device_panel
+            .gesture
+            .terminal()
+            .expect("escape must request restoration of the retained preview");
+        assert_eq!(phase, GesturePhase::Cancel);
+        assert!(view.device_gesture_pending());
+        let refused = GestureAck {
+            phase,
+            sequence,
+            reason: Some("restore busy".into()),
+            ..commit.clone()
+        };
+        assert!(view.acknowledge_device_gesture_with_snapshot(&refused, Some(snapshot)));
+        assert!(view.device_gesture_pending());
+        assert!(view.tick_automation_close(cx));
+        assert!(!view.persistence.automation_close_preflight.frozen());
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let cancel = visual
+        .debug_bounds("cancel-refused-vst3")
+        .expect("refused restore must stay actionable");
+    visual.simulate_click(cancel.center(), Modifiers::default());
+    editor.update(&mut visual, |view, _| {
+        let (phase, sequence) = view.device_panel.gesture.terminal().unwrap();
+        assert_eq!(phase, GesturePhase::Cancel);
+        assert!(view.acknowledge_device_gesture(&GestureAck {
+            phase,
+            sequence,
+            accepted: true,
+            preview_retained: false,
+            reason: None,
+            ..commit
+        }));
+        assert!(!view.device_gesture_pending());
+        assert!(
+            !view
+                .pending_requests
+                .iter()
+                .any(|r| matches!(r, Request::SaveCurrent))
+        );
+    });
+}

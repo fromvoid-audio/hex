@@ -120,6 +120,10 @@ impl EditorView {
             }
             return;
         }
+        if self.refused_vst3_preview().is_some() {
+            self.refuse_close_for_vst3_preview(quit, cx);
+            return;
+        }
         if !self.prepare_theme_window_close(window, cx) {
             if quit {
                 quit_refused(cx);
@@ -303,7 +307,25 @@ impl EditorView {
         );
     }
 
+    fn refuse_close_for_vst3_preview(&mut self, quit: bool, cx: &mut Context<Self>) {
+        self.error = Some(
+            "close cancelled · press esc to cancel the refused vst3 edit, then save again".into(),
+        );
+        if quit {
+            quit_refused(cx);
+        }
+        cx.notify();
+    }
+
     pub(in crate::editor) fn tick_automation_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if let PreflightState::Draining { quit, .. } =
+            self.persistence.automation_close_preflight.state
+            && self.refused_vst3_preview().is_some()
+        {
+            self.release_automation_close(cx);
+            self.refuse_close_for_vst3_preview(quit, cx);
+            return true;
+        }
         if let PreflightState::Draining { quit, deadline }
         | PreflightState::Waiting { quit, deadline, .. } =
             self.persistence.automation_close_preflight.state
