@@ -56,6 +56,7 @@ fn browser_picker_compact_rows_share_blue_selection_and_readable_ink(cx: &mut Te
         "browser-collection-1",
         "browser-collection-2",
     ];
+    let hover = theme::color_in(&*visual, theme::PaletteRole::Hover);
     let fill = theme::color_in(&*visual, theme::PaletteRole::Secondary);
     let ink = theme::readable_text(
         fill,
@@ -84,6 +85,13 @@ fn browser_picker_compact_rows_share_blue_selection_and_readable_ink(cx: &mut Te
             ),
         ] {
             let bounds = visual.debug_bounds(row).unwrap();
+            visual.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(
+                visual.rendered_background(row),
+                Some(gpui::Background::from(gpui::rgb(hover))),
+                "{row} at {width} px should hover like browser results"
+            );
             visual.simulate_click(bounds.center(), Modifiers::default());
             visual.run_until_parked();
             assert_eq!(
