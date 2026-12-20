@@ -18,43 +18,39 @@ fn audio_placement(track: &crate::Track, frame: u64) -> Option<&crate::Clip> {
     placement
 }
 
-// A left trim can expose a silent prefix across the cursor while keeping
-// the original material anchored. Check the later edge in both revisions.
+// Compare the audible cut, including fades and repeat phase. Moving identical
+// material should not duck the track. A fixed end alone cannot prove that a
+// left trim kept the sample at the cursor. Never fetch stream pages here.
 fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
-    let has_no_matching_end = |clip: &crate::Clip, other: &crate::Track| {
-        // An intersecting clip always has a nonzero exclusive end.
-        audio_placement(other, clip.end - 1).is_none_or(|peer| peer.end != clip.end)
-    };
-    match (audio_placement(old, frame), audio_placement(new, frame)) {
-        (Some(a), Some(b)) if a.start == b.start => {
-            if a.source_offset == b.source_offset {
-                return false;
-            }
-            // Enabling repeat can rebase a trimmed region onto a new PCM
-            // root. Its buffer offset then changes even though the playhead
-            // still reads the same audio. Compare the actual cut sample on
-            // resident resizes only. Never fetch stream pages during planning.
-            if a.end != b.end && a.audio.is_some() && b.audio.is_some() {
-                let at_cut = |track: &crate::Track, clip: &crate::Clip| {
-                    let mut sample = [[0.0; 2]];
-                    track.render_resident_clip(
-                        clip,
-                        frame,
-                        frame + 1,
-                        &mut sample,
-                        None,
-                        track.source_mix(),
-                    );
-                    sample[0]
-                };
-                return at_cut(old, a) != at_cut(new, b);
-            }
-            true
+    let before = audio_placement(old, frame);
+    let after = audio_placement(new, frame);
+    match (before, after) {
+        (None, None) => return false,
+        (Some(a), Some(b)) if a.start == b.start && a.source_offset == b.source_offset => {
+            return false;
         }
-        (Some(a), Some(b)) => a.end != b.end,
-        (None, Some(b)) => has_no_matching_end(b, old),
-        (Some(a), None) => has_no_matching_end(a, new),
-        (None, None) => false,
+        _ => {}
+    }
+    let at_cut = |track: &crate::Track, placement: Option<&crate::Clip>| {
+        let mut sample = [[0.0; 2]];
+        if let Some(clip) = placement {
+            clip.audio.as_ref()?;
+            track.render_resident_clip(
+                clip,
+                frame,
+                frame + 1,
+                &mut sample,
+                None,
+                track.source_mix(),
+            );
+        }
+        Some(sample[0])
+    };
+    match (at_cut(old, before), at_cut(new, after)) {
+        (Some(a), Some(b)) => a != b,
+        // Plain streamed left trims keep the same read position while both
+        // placements cover the cut. Entering or leaving the clip needs a ramp.
+        _ => !matches!((before, after), (Some(a), Some(b)) if a.start != b.start && a.end == b.end),
     }
 }
 

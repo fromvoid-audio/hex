@@ -1983,35 +1983,36 @@ fn faded_kicks_keep_inner_and_scope_wrap_samples_without_allocations() {
 }
 
 #[test]
-fn live_loop_resize_across_playhead_does_not_step_or_duck_other_tracks() {
+fn live_clip_move_and_resize_across_playhead_does_not_step_or_duck_other_tracks() {
+    use hex_project::{AudioViewResizeOperation, ClipCommand, TrimEdge};
+
     const RATE: u32 = 44_100;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let mut media = BTreeMap::new();
     let mut import = |name: &str, sample| {
-        let Created::Imported { asset, clip, .. } = editor
-            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+        let Created::Imported { asset, clip, track } = editor
+            .execute(Command::from(ClipCommand::ImportAudioTrack {
                 name: name.into(),
                 path: format!("{name}.wav").into(),
                 sample_rate: RATE,
-                frames: 4096,
+                frames: 8192,
             }))
             .unwrap()
         else {
             panic!("import")
         };
-        media.insert(asset, Audio::new(RATE, vec![sample; 4096]).unwrap());
-        clip
+        media.insert(asset, Audio::new(RATE, vec![sample; 8192]).unwrap());
+        (clip, track)
     };
-    let clip = import("loop", [0.5, 0.]);
+    let (clip, track) = import("loop", [0.5, 0.]);
     import("bed", [0., 0.25]);
     let table = Arc::new(SineTable::new());
-    editor
-        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
-            clip,
-            edge: hex_project::TrimEdge::Left,
-            frame: 100,
-        }))
-        .unwrap();
+    let trim = |frame| ClipCommand::TrimClipEdge {
+        clip,
+        edge: TrimEdge::Left,
+        frame,
+    };
+    editor.execute(Command::from(trim(100))).unwrap();
     let playback = |editor: &Editor| {
         let rev = PreparedRevision::prepare(editor.project(), &media, table.clone(), None).unwrap();
         Playback::try_from_prepared_with_session(Arc::new(rev)).unwrap()
@@ -2024,20 +2025,24 @@ fn live_loop_resize_across_playhead_does_not_step_or_duck_other_tracks() {
     callback.render(&mut warm).unwrap();
     assert_eq!(warm[511], [0.5, 0.25]);
     let mut last = 0.5;
-    // Extend without disturbing the current read, then remove and restore
-    // audio at the playhead. Only the latter two transitions need a ramp.
-    for (end, expected) in [(8192, 0.5), (256, 0.), (8192, 0.5)] {
+    let relocate = |start| ClipCommand::MoveClip { clip, track, start };
+    let repeat = |project_frame| ClipCommand::ResizeAudioClipView {
+        clip,
+        operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame },
+    };
+    // Trimming across the cursor must ramp in both directions. Moving a
+    // steady signal under it should not repeatedly silence the track.
+    for (edit, expected) in [
+        (relocate(200), 0.5),
+        (relocate(100), 0.5),
+        (trim(3000), 0.),
+        (trim(100), 0.5),
+        (repeat(16384), 0.5),
+        (repeat(256), 0.),
+        (repeat(16384), 0.5),
+    ] {
         let uninterrupted = last == expected;
-        editor
-            .execute(Command::from(
-                hex_project::ClipCommand::ResizeAudioClipView {
-                    clip,
-                    operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                        project_frame: end,
-                    },
-                },
-            ))
-            .unwrap();
+        editor.execute(Command::from(edit)).unwrap();
         let revision = control.publish(playback(&editor)).unwrap();
         let mut output = [[0.; 2]; 512];
         let counts = allocation_counter::measure(|| {
