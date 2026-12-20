@@ -1,15 +1,15 @@
-//! Fractional control-prepared read maps. Each occurrence retains its complete
-//! finite outer PCM as filter context; tempo and occurrence seams never create
+//! Fractional control-prepared read maps. Each occurrence reads surrounding
+//! samples from the finite base; tempo and occurrence seams never create
 //! new isolated inputs. Only the actual finite base edges are zero padded.
 use super::*;
 use hex_project::{AudioClipEdit, AudioViewOccurrence, AudioViewProjection};
 const Q32: i128 = 1_i128 << 32;
-pub(super) struct Span {
-    pub(super) first: u64,
-    pub(super) last: u64,
-    pub(super) map: hex_warp::TimeMap,
+pub(in crate::audio_transform) struct Span {
+    pub(in crate::audio_transform) first: u64,
+    pub(in crate::audio_transform) last: u64,
+    pub(in crate::audio_transform) map: hex_warp::TimeMap,
 }
-pub(super) fn prepare(
+pub(in crate::audio_transform) fn prepare(
     projection: &AudioViewProjection<'_>,
     edit: &AudioClipEdit,
     occurrence: AudioViewOccurrence,
@@ -134,7 +134,7 @@ pub(super) fn prepare(
 
 /// The retained finite base is admitted independently of the current crop. This
 /// bounds filter context even when a small directed view reads a huge loop.
-pub(super) fn base_bounds(
+pub(in crate::audio_transform) fn base_bounds(
     projection: &AudioViewProjection<'_>,
     edit: &AudioClipEdit,
 ) -> Result<(u64, u64), Invalid> {
@@ -150,9 +150,38 @@ pub(super) fn base_bounds(
     let start = projection.base_frame_at_elapsed(0)?;
     let end = projection.base_frame_at_elapsed(length)?;
     end.checked_sub(start)
-        .filter(|n| *n > 0 && *n <= MAX_AUDIO_DOMAIN_FRAMES)
+        .filter(|n| *n > 0 && (*n <= MAX_AUDIO_DOMAIN_FRAMES || projection.needs_indexed_repeat()))
         .ok_or(Invalid(
             "directed filter context exceeds bounded base frames",
         ))?;
     Ok((start, end))
+}
+
+/// Aggregate only the spans that will actually be resampled.
+#[derive(Default)]
+pub(in crate::audio_transform) struct FilterBudget {
+    segments: usize,
+    work: u64,
+}
+impl FilterBudget {
+    pub(in crate::audio_transform) fn admit(&mut self, span: &Span) -> Result<(), Invalid> {
+        self.segments = self
+            .segments
+            .checked_add(span.map.segments().len())
+            .filter(|n| *n <= hex_warp::MAX_MAP_SEGMENTS)
+            .ok_or(Invalid(
+                "directed audio exceeds 8192 aggregate tempo segments",
+            ))?;
+        let render = (span.last - span.first)
+            .div_ceil(1024)
+            .checked_mul(1024 * 64)
+            .and_then(|n| n.checked_add((span.map.segments().len() as u64).checked_mul(64 * 256)?))
+            .ok_or(Invalid("directed filter work overflow"))?;
+        self.work = self
+            .work
+            .checked_add(render)
+            .filter(|n| *n <= hex_warp::MAX_WORK_UNITS)
+            .ok_or(Invalid("directed audio exceeds bounded filter work"))?;
+        Ok(())
+    }
 }

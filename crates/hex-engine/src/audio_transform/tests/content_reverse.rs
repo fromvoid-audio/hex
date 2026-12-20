@@ -1542,3 +1542,91 @@ fn musical_repeat_outer_fade_clears_repeat_metadata_on_miss_and_hit() {
         );
     }
 }
+
+#[test]
+fn long_directed_repeat_keeps_outer_fade_and_reverse_phase() {
+    use hex_project::{AudioViewResizeOperation, ClipCommand, TrackCommand};
+    for warped in [false, true] {
+        let (mut editor, clip, media) = fixture_at(16_000, 8_000, 220, 220, false);
+        if warped {
+            let settings = default_audio_warp(
+                editor.project().clip(clip).unwrap(),
+                editor.project().tempo_map(),
+                WarpMode::RePitch,
+            )
+            .unwrap();
+            editor
+                .execute(Command::from(ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: Some(settings),
+                }))
+                .unwrap();
+        }
+        let end = 80_000_000;
+        editor
+            .execute(Command::from(ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: end },
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(ClipCommand::ReverseClips(vec![clip])))
+            .unwrap();
+        let context = isolated(2 * 1024 * 1024, 1024 * 1024, 8);
+        let prepared = prepare(&editor, &media, &context);
+        let frames =
+            crate::audio_preparation::transformed::prepared_pcm_frames(editor.project()).unwrap();
+        assert!(frames < 100_000);
+        assert_eq!(
+            frames,
+            prepared.arrangement().audio_clip_views()[0]
+                .audio
+                .frames()
+                .len() as u64
+        );
+        let fade = editor
+            .project()
+            .clip(clip)
+            .unwrap()
+            .projected_outer_fade(editor.project().tempo_map())
+            .unwrap()
+            .unwrap();
+        let source = media.values().next().unwrap().frames();
+        for start in [0, 39_999_872, end - 256] {
+            for (i, sample) in render(&prepared, start, 256, 31).iter().enumerate() {
+                let frame = start + i as u64;
+                assert_eq!(
+                    *sample,
+                    source[((end - frame - 1) % 8000) as usize]
+                        .map(|v| v * fade.gain_at(frame).unwrap())
+                );
+            }
+        }
+        if warped {
+            editor
+                .execute(Command::from(TrackCommand::SetTempoPoint {
+                    beat: BeatTime::from_quarters(4).unwrap(),
+                    tempo: Tempo::new(145_000_000).unwrap(),
+                }))
+                .unwrap();
+            let retimed = prepare(&editor, &media, &AudioTransformPreparation::default());
+            let frames =
+                crate::audio_preparation::transformed::prepared_pcm_frames(editor.project())
+                    .unwrap();
+            assert!(frames < 100_000);
+            assert_eq!(
+                frames,
+                retimed.arrangement().audio_clip_views()[0]
+                    .audio
+                    .frames()
+                    .len() as u64
+            );
+            let end = editor.project().clip(clip).unwrap().duration();
+            for start in [0, 31_900, end / 2, end - 256] {
+                let samples = render(&retimed, start, 256, 127);
+                assert!(samples.iter().any(|frame| frame[0] != 0.0));
+                assert_eq!(samples, render(&retimed, start, 256, 1));
+            }
+        }
+    }
+}

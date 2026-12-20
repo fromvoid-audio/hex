@@ -275,6 +275,13 @@ fn negative_event_retains_live_cursor_and_original_pcm_on_left_extension_without
 
 #[test]
 fn tempo_run_repeat_with_retained_fade_seeks_without_allocating() -> Result<(), Box<dyn Error>> {
+    for reversed in [false, true] {
+        check_tempo_repeat(reversed)?;
+    }
+    Ok(())
+}
+
+fn check_tempo_repeat(reversed: bool) -> Result<(), Box<dyn Error>> {
     use hex_project::{
         AudioViewResizeOperation, BeatTime, ClipCommand, Tempo, TrackCommand, WarpMode,
         default_audio_warp,
@@ -317,6 +324,9 @@ fn tempo_run_repeat_with_retained_fade_seeks_without_allocating() -> Result<(), 
         }),
     ] {
         editor.execute(command)?;
+    }
+    if reversed {
+        editor.execute(Command::from(ClipCommand::ReverseClips(vec![clip])))?;
     }
     let media = BTreeMap::from([(asset, Audio::new(48_000, (0..24_000).map(value).collect())?)]);
     let revision =

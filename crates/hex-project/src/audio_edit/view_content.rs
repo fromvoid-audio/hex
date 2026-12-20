@@ -3,6 +3,26 @@
 use super::*;
 
 impl AudioViewProjection<'_> {
+    /// Whether a directed repeat needs indexed playback instead of a finite
+    /// output. Include the hidden base of a crop and repeated processing work.
+    pub fn needs_indexed_repeat(&self) -> bool {
+        let Some(edit) = self.clip().audio_edit() else {
+            return false;
+        };
+        let Some(view) = edit.content_view else {
+            return false;
+        };
+        if !view
+            .base_placement
+            .is_some_and(|p| p.mode == AudioViewMode::Repeat)
+            || (edit.domain.fade_clock == AudioClipFadeClock::LegacyRoot
+                && !edit.domain.fade.is_neutral())
+        {
+            return false;
+        }
+        self.occurrence_count() > 1 || self.clip().duration() > MAX_AUDIO_DOMAIN_FRAMES
+    }
+
     /// Full directed output and its exact integer-frame crop. Filtering the
     /// complete immutable map before cropping preserves interpolation phase at
     /// arbitrary section fences. Virtual pre-zero context is translated only.
@@ -46,7 +66,7 @@ impl AudioViewProjection<'_> {
                 .ok_or(Invalid("audio full span overflow"))?,
         )
         .map_err(|_| Invalid("audio full span invalid"))?;
-        if size == 0 || size > MAX_AUDIO_DOMAIN_FRAMES {
+        if size == 0 || (size > MAX_AUDIO_DOMAIN_FRAMES && !self.needs_indexed_repeat()) {
             return Err(Invalid("audio full directed output exceeds frame limit"));
         }
         let shift = first

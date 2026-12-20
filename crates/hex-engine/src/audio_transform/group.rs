@@ -110,9 +110,7 @@ impl AudioTransformPreparation {
         }
         // A loop-shaped frame placement plays the shared composite root, so
         // split or duplicated copies of the group add no outer PCM.
-        if edit.content_view.is_none()
-            && let Some(plan) = super::view::shared_loop_plan(clip, tempo)?
-        {
+        if let Some(plan) = super::view::shared_loop_plan(clip, tempo)? {
             let root = match shared_root {
                 Some(root) => root,
                 None => self.prepare_group_audio(clip, sources, edit, true, None)?,

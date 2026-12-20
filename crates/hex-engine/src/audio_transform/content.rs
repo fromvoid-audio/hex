@@ -4,7 +4,7 @@
 use super::*;
 use hex_project::{AudioDomainClock, AudioViewProjection, MAX_AUDIO_DOMAIN_FRAMES};
 #[path = "content_map.rs"]
-mod read_map;
+pub(super) mod read_map;
 const MAX_CONTENT_OCCURRENCES: u64 = 8_192;
 impl AudioTransformPreparation {
     pub(super) fn compile_content_with_window(
@@ -79,6 +79,34 @@ impl AudioTransformPreparation {
         if self.cancelled() {
             return Err(Invalid("audio preparation cancelled"));
         }
+        let PreparedAudioSourceRef::Resident(source) = source else {
+            return Err(Invalid(
+                "directed audio preparation currently requires resident media; source changes were not committed",
+            ));
+        };
+        let musical = matches!(edit.domain.clock, AudioDomainClock::Beats(_));
+        let map_bytes = (2 * hex_project::MAX_TEMPO_POINTS + 2)
+            .checked_mul(std::mem::size_of::<u64>() + std::mem::size_of::<hex_warp::MapSegment>())
+            .ok_or(Invalid("directed map metadata byte overflow"))?;
+        let _map_admission = if musical {
+            Some(self.reserve_with_eviction(map_bytes)?)
+        } else {
+            None
+        };
+        if let Some(plan) = super::view::runs::directed::plan(clip, edit, &projection, tempo_map)? {
+            let processing = super::processing_root::unfaded_outer_edit(edit, tempo_map)?;
+            let audio = self.prepare_directed_repeat(
+                super::view::ViewCompileTarget {
+                    edit: processing.as_ref(),
+                    ..target
+                },
+                source,
+                window_offset,
+                &projection,
+                &plan,
+            )?;
+            return self.finish_outer_fade(plan.attach(audio, clip)?, fade);
+        }
         if clip.duration() > MAX_AUDIO_DOMAIN_FRAMES
             || projection.occurrence_count() > MAX_CONTENT_OCCURRENCES
         {
@@ -86,11 +114,6 @@ impl AudioTransformPreparation {
                 "directed audio exceeds bounded preparation frames or occurrences",
             ));
         }
-        let PreparedAudioSourceRef::Resident(source) = source else {
-            return Err(Invalid(
-                "directed audio preparation currently requires resident media; source changes were not committed",
-            ));
-        };
         let finish = |audio: Audio| {
             let compiled = super::view::placed_clip(audio, clip)?;
             self.finish_outer_fade(compiled, fade)
@@ -103,15 +126,6 @@ impl AudioTransformPreparation {
         })? {
             return finish(audio);
         }
-        let musical = matches!(edit.domain.clock, AudioDomainClock::Beats(_));
-        let map_bytes = (2 * hex_project::MAX_TEMPO_POINTS + 2)
-            .checked_mul(std::mem::size_of::<u64>() + std::mem::size_of::<hex_warp::MapSegment>())
-            .ok_or(Invalid("directed map metadata byte overflow"))?;
-        let _map_admission = if musical {
-            Some(self.reserve_with_eviction(map_bytes)?)
-        } else {
-            None
-        };
         if musical {
             read_map::base_bounds(&projection, edit)?;
         }
@@ -120,31 +134,14 @@ impl AudioTransformPreparation {
         } else {
             projection
         };
-        let mut segments = 0usize;
-        let mut filter_work = 0u64;
+        let mut budget = read_map::FilterBudget::default();
         let mut work = 0_u64;
         for i in 0..admitted_projection.occurrence_count() {
             let occurrence = admitted_projection.occurrence(i)?;
             if musical
                 && let Some(span) = read_map::prepare(&admitted_projection, edit, occurrence)?
             {
-                segments = segments
-                    .checked_add(span.map.segments().len())
-                    .filter(|n| *n <= hex_warp::MAX_MAP_SEGMENTS)
-                    .ok_or(Invalid(
-                        "directed audio exceeds 8192 aggregate tempo segments",
-                    ))?;
-                let render = (span.last - span.first)
-                    .div_ceil(1024)
-                    .checked_mul(1024 * 64)
-                    .and_then(|n| {
-                        n.checked_add((span.map.segments().len() as u64).checked_mul(64 * 256)?)
-                    })
-                    .ok_or(Invalid("directed filter work overflow"))?;
-                filter_work = filter_work
-                    .checked_add(render)
-                    .filter(|n| *n <= hex_warp::MAX_WORK_UNITS)
-                    .ok_or(Invalid("directed audio exceeds bounded filter work"))?;
+                budget.admit(&span)?;
             }
             if i == 0 || matches!(edit.domain.clock, AudioDomainClock::Beats(_)) {
                 work = work
@@ -542,7 +539,7 @@ impl AudioTransformPreparation {
         }
         Ok(event_sources)
     }
-    fn render_content_span(
+    pub(super) fn render_content_span(
         &self,
         root: &Audio,
         map: &hex_warp::TimeMap,
