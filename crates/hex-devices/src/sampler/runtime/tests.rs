@@ -2976,3 +2976,100 @@ fn sync_follows_host_beats_without_changing_note_pitch() {
         }
     }
 }
+
+#[test]
+fn grain_position_density_and_spread_drive_audio_and_active_readout() {
+    let pcm: Vec<_> = (0..800).map(|i| (i as f32 + 1.) / 800.).collect();
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let render = |position, density, spread, block| {
+        let mut settings = Settings::new(Region { start: 0, end: 800 });
+        settings.v4.grains = v4::Grains {
+            enabled: true,
+            size_ms: 10.,
+            position,
+            density,
+            spread,
+        };
+        let prepared = prepare_retarget_settings(
+            views[0],
+            settings,
+            2,
+            259,
+            &hex_lattice::TuningTable::default(),
+        );
+        let mut rt = pair(&prepared);
+        let mut out = vec![[0.; 2]; 1600];
+        let notes = [on(0, 1, 60)];
+        for (i, chunk) in out.chunks_mut(block).enumerate() {
+            process(
+                &mut rt,
+                if i == 0 { &notes } else { &[] },
+                chunk,
+                &resources,
+            );
+        }
+        let head = rt
+            .committed_sample_playhead()
+            .expect("held grain sustains past the source");
+        process(&mut rt, &[off(0, 1)], &mut [[0.; 2]; 512], &resources);
+        assert!(rt.committed_sample_playhead().is_none());
+        (out, head.frame)
+    };
+    let (a, frame) = render(0.5, 2, 0., 127);
+    assert!((360..=440).contains(&frame), "{frame}");
+    assert!(a[800..].iter().all(|pair| (0.44..0.56).contains(&pair[0])));
+    assert!(render(0.25, 2, 0., 128).0[900][0] < 0.32);
+    assert_ne!(a, render(0.5, 4, 0., 128).0);
+    let scattered = render(0.5, 4, 0.6, 64);
+    assert_ne!(a, scattered.0);
+    assert_eq!(scattered, render(0.5, 4, 0.6, 129));
+}
+
+#[test]
+fn grain_scrub_keeps_the_held_note_and_crossfades_into_new_reads() {
+    let pcm: Vec<_> = (0..800)
+        .map(|i| if i < 400 { 0.25 } else { 0.75 })
+        .collect();
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let at = |position| {
+        let mut settings = Settings::new(Region { start: 0, end: 800 });
+        settings.v4.grains = v4::Grains {
+            enabled: true,
+            size_ms: 10.,
+            position,
+            density: 2,
+            spread: 0.,
+        };
+        prepare_retarget_settings(
+            views[0],
+            settings,
+            2,
+            259,
+            &hex_lattice::TuningTable::default(),
+        )
+    };
+    let mut source = pair(&at(0.25));
+    process(
+        &mut source,
+        &[on(0, 7, 60)],
+        &mut [[0.; 2]; 100],
+        &resources,
+    );
+    let target = at(0.75);
+    let mut candidate = pair(&target);
+    candidate
+        .retarget_from(&source, target_proof(&target).as_ref())
+        .unwrap();
+    let mut out = [[0.; 2]; 100];
+    process(&mut candidate, &[], &mut out, &resources);
+    assert_eq!(out[0], [0.25; 2]);
+    assert_eq!(out[99], [0.75; 2]);
+    assert!(out.windows(2).all(|p| (p[0][0] - p[1][0]).abs() < 0.03));
+    let head = candidate.committed_sample_playhead().unwrap();
+    assert_eq!(head.age, 200);
+    let mut heads = [head; 4];
+    assert_eq!(candidate.committed_sample_playheads(&mut heads), (2, 1));
+    assert_ne!(heads[0].frame, heads[1].frame);
+}

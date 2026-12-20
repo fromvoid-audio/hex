@@ -3535,6 +3535,13 @@ fn schema158_preserves_sampler_v4_and_keeps_v2_v3_on_older_schemas() {
     let mut older: Value = serde_json::from_slice(&bytes).unwrap();
     older["version"] = serde_json::json!(170);
     assert!(crate::decode(&serde_json::to_vec(&older).unwrap()).is_err());
+    let p_v6 = make_project_with_sampler_version(6);
+    assert_eq!(crate::schema_version_for(&p_v6), 172);
+    let bytes = crate::encode(&p_v6).unwrap();
+    assert_eq!(crate::decode(&bytes).unwrap(), p_v6);
+    let mut older: Value = serde_json::from_slice(&bytes).unwrap();
+    older["version"] = serde_json::json!(171);
+    assert!(crate::decode(&serde_json::to_vec(&older).unwrap()).is_err());
     // Downgrading schema 158 to 157 while carrying a v4 sampler state is refused.
     let mut downgraded = json;
     downgraded["version"] = serde_json::json!(crate::DRUM_PAD_EFFECTS_SCHEMA_VERSION);

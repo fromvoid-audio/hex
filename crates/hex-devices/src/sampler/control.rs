@@ -37,6 +37,11 @@ pub enum SamplerSliceEdit {
 /// or grants resource/runtime admission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SamplerParameter {
+    GrainSpread,
+    GrainDensity,
+    GrainSize,
+    GrainPosition,
+    GrainEnabled,
     SyncBeats,
     Gain,
     Pan,
@@ -122,7 +127,9 @@ impl SamplerParameter {
         self.is_source_frame()
             || matches!(
                 self,
-                Self::LoopEnabled
+                Self::GrainEnabled
+                    | Self::GrainDensity
+                    | Self::LoopEnabled
                     | Self::Mode
                     | Self::Gate
                     | Self::Reverse
@@ -155,6 +162,11 @@ impl SamplerParameter {
     pub const fn control_id(self) -> &'static str {
         match self {
             Self::SyncBeats => "sampler-sync-control",
+            Self::GrainEnabled => "sampler-grain-control",
+            Self::GrainPosition => "sampler-position-control",
+            Self::GrainSize => "sampler-size-control",
+            Self::GrainDensity => "sampler-density-control",
+            Self::GrainSpread => "sampler-spread-control",
             Self::AttackMs => "sampler-attack-control",
             Self::AmpHoldMs => "sampler-amp-hold-control",
             Self::DecayMs => "sampler-decay-control",
@@ -228,6 +240,11 @@ impl SamplerParameter {
             Self::VelocityAmount => "velocity",
             Self::SliceBaseNote => "slice-base-note",
             Self::SyncBeats => "sync",
+            Self::GrainEnabled => "grain",
+            Self::GrainPosition => "position",
+            Self::GrainSize => "size",
+            Self::GrainDensity => "density",
+            Self::GrainSpread => "spread",
             Self::AmpHoldMs => "amp-hold",
             Self::AmpCurve => "amp-curve",
             Self::FadeInMs => "fade-in",
@@ -286,6 +303,11 @@ impl SamplerParameter {
             Self::SliceBaseNote => "base note",
             Self::AttackMs => "attack",
             Self::SyncBeats => "sync beats",
+            Self::GrainEnabled => "grains",
+            Self::GrainPosition => "position",
+            Self::GrainSize => "size",
+            Self::GrainDensity => "density",
+            Self::GrainSpread => "spread",
             Self::AmpHoldMs => "hold",
             Self::DecayMs => "decay",
             Self::SustainPercent => "sustain",
@@ -320,6 +342,11 @@ impl SamplerParameter {
     }
     pub const fn bounds(self) -> (f64, f64) {
         match self {
+            Self::GrainSpread => (0., 100.),
+            Self::GrainDensity => (1., 4.),
+            Self::GrainSize => (5., 500.),
+            Self::GrainPosition => (0., 100.),
+            Self::GrainEnabled => (0., 1.),
             Self::SyncBeats => (0., 64.),
             Self::AttackMs
             | Self::AmpHoldMs
@@ -376,6 +403,11 @@ impl SamplerParameter {
     }
     pub const fn default_value(self) -> f64 {
         match self {
+            Self::GrainSpread => 0.,
+            Self::GrainDensity => 2.,
+            Self::GrainSize => 80.,
+            Self::GrainPosition => 0.,
+            Self::GrainEnabled => 0.,
             Self::SyncBeats => 0.,
             Self::AttackMs
             | Self::AmpHoldMs
@@ -431,6 +463,11 @@ impl SamplerParameter {
     }
     pub const fn unit(self) -> Option<&'static str> {
         match self {
+            Self::GrainSpread => Some("%"),
+            Self::GrainDensity => None,
+            Self::GrainSize => Some("ms"),
+            Self::GrainPosition => Some("%"),
+            Self::GrainEnabled => None,
             Self::SyncBeats => None,
             Self::AttackMs
             | Self::AmpHoldMs
@@ -498,6 +535,11 @@ pub fn sampler_parameter_value_on_control(
     use SamplerParameter::*;
     Ok(match (parameter, &authored.mode) {
         (SyncBeats, _) => authored.v4.sync_beats,
+        (GrainEnabled, _) => authored.v4.grains.enabled as u8 as f64,
+        (GrainPosition, _) => authored.v4.grains.position * 100.,
+        (GrainSize, _) => authored.v4.grains.size_ms,
+        (GrainDensity, _) => authored.v4.grains.density as f64,
+        (GrainSpread, _) => authored.v4.grains.spread * 100.,
         (AttackMs, _) => authored.envelope.attack_seconds * 1000.0,
         (AmpHoldMs, _) => authored.v4.amp_hold_seconds * 1000.0,
         (DecayMs, _) => authored.envelope.decay_seconds * 1000.0,
@@ -588,6 +630,10 @@ pub fn sampler_parameter_active_on_control(
     let authored = super::state::SamplerState::from_native(state).map_err(ControlError::State)?;
     use super::{GateMode, state::AuthoredMode};
     Ok(match parameter {
+        SamplerParameter::GrainPosition
+        | SamplerParameter::GrainSize
+        | SamplerParameter::GrainSpread
+        | SamplerParameter::GrainDensity => authored.v4.grains.enabled,
         SamplerParameter::LoopEnabled
         | SamplerParameter::LoopStartFrame
         | SamplerParameter::LoopEndFrame
@@ -649,6 +695,11 @@ pub fn patch_sampler_parameter_on_control(
     use SamplerParameter::*;
     match (parameter, &mut authored.mode) {
         (SyncBeats, _) => authored.v4.sync_beats = value,
+        (GrainEnabled, _) => authored.v4.grains.enabled = value == 1.,
+        (GrainPosition, _) => authored.v4.grains.position = value / 100.,
+        (GrainSize, _) => authored.v4.grains.size_ms = value,
+        (GrainDensity, _) => authored.v4.grains.density = value as u8,
+        (GrainSpread, _) => authored.v4.grains.spread = value / 100.,
         (AttackMs, _) => authored.envelope.attack_seconds = value / 1000.0,
         (AmpHoldMs, _) => authored.v4.amp_hold_seconds = value / 1000.0,
         (DecayMs, _) => authored.envelope.decay_seconds = value / 1000.0,

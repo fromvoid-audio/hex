@@ -521,6 +521,7 @@ impl SamplerRuntime {
                     pedal_held: false,
                     loop_released: false,
                     dsp: v4::VoiceDspState {
+                        grain_reads: Default::default(),
                         filter_s1: [0.0; 2],
                         filter_s2: [0.0; 2],
                         filter_released_level: None,
@@ -574,11 +575,10 @@ impl SamplerRuntime {
                 cursor.pitch_offset_cents,
                 self.prepared.v4.pitch_bend_range,
             );
-            let step = if fm.sync_increment > 0. {
-                note.sync_step(fm.sync_increment)
-            } else {
-                step
-            };
+            let step = self
+                .prepared
+                .v4
+                .transport_step(&note, step, fm.sync_increment);
             cursor.position = cursor.position.saturating_add(u128::from(step));
             *entry = (!Self::voice_retired(&cursor, &note, max_tail)).then_some(cursor);
         }
@@ -606,11 +606,10 @@ impl SamplerRuntime {
                 item.voice.pitch_offset_cents,
                 self.prepared.v4.pitch_bend_range,
             );
-            let step = if fm.sync_increment > 0. {
-                note.sync_step(fm.sync_increment)
-            } else {
-                step
-            };
+            let step = self
+                .prepared
+                .v4
+                .transport_step(&note, step, fm.sync_increment);
             item.voice.position = item.voice.position.saturating_add(u128::from(step));
             *entry = (!Self::voice_retired(&item.voice, &note, max_tail)
                 && item.voice.age.saturating_sub(item.start) < fade)
@@ -680,11 +679,15 @@ impl SamplerRuntime {
                 position,
             )
         };
-        let (mut sample, step) = if fm.sync_increment > 0. {
-            let advance = note.sync_step(fm.sync_increment);
-            (cursor.stretch(step, advance, v4.output_rate, read), advance)
+        let advance = v4.transport_step(note, step, fm.sync_increment);
+        let mut sample = if v4.grains.enabled {
+            let (sample, reads) = v4.grain_mix(cursor, note, step, advance, read);
+            cursor.dsp.grain_reads = reads;
+            sample
+        } else if fm.sync_increment > 0. {
+            cursor.stretch(step, advance, v4.output_rate, read)
         } else {
-            (read(cursor.position), step)
+            read(cursor.position)
         };
         if filter_active {
             sample = v4.process_filter(
@@ -724,7 +727,7 @@ impl SamplerRuntime {
             cursor.dsp.lfo_phase =
                 ((f64::from(cursor.dsp.lfo_phase) + lfo_inc).rem_euclid(1.0)) as f32;
         }
-        step
+        advance
     }
 
     #[allow(clippy::too_many_arguments)]

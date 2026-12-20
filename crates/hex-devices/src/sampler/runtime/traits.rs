@@ -118,7 +118,7 @@ impl SamplerRuntime {
             .ok_or(Error::InvalidEventBatch)?;
         // Event-only preflight lacks the clock. Never promise a free slot
         // based on repitched exhaustion when transport may run more slowly.
-        if self.prepared.v4.sync_beats == 0. {
+        if self.prepared.v4.sync_beats == 0. && !self.prepared.v4.grains.enabled {
             voice.position = voice
                 .position
                 .checked_add(distance)
@@ -369,7 +369,11 @@ impl SamplerRuntime {
             note.loop_offsets = None;
         }
         Some(hex_lattice::SamplePlayhead {
-            frame: note.source_frame(voice.position)?,
+            frame: if self.prepared.v4.grains.enabled {
+                u64::from(voice.dsp.grain_reads.heads[0])
+            } else {
+                note.source_frame(voice.position)?
+            },
             age: voice.age,
             pad_note: None,
         })
@@ -391,6 +395,26 @@ impl MutableInstrumentRuntime for SamplerRuntime {
             total_voices = total_voices.saturating_add(1);
             if let Some(head) = self.voice_playhead(voice) {
                 hex_lattice::insert_playhead_youngest(out, &mut written, head);
+                let grains = self.prepared.v4.grains;
+                if grains.enabled {
+                    for &frame in voice
+                        .dsp
+                        .grain_reads
+                        .heads
+                        .iter()
+                        .take(usize::from(grains.density))
+                        .skip(1)
+                    {
+                        hex_lattice::insert_playhead_youngest(
+                            out,
+                            &mut written,
+                            hex_lattice::SamplePlayhead {
+                                frame: u64::from(frame),
+                                ..head
+                            },
+                        );
+                    }
+                }
             }
         }
         (written, total_voices)

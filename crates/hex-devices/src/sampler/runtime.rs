@@ -283,7 +283,11 @@ impl PreparedSamplerRuntime {
             && *is_slice_mode == previous.is_slice_mode
             && *expected_frames == previous.expected_frames
             && *max_events == previous.max_events
-            && *v4 == previous.v4
+            && v4.grains.enabled == previous.v4.grains.enabled
+            && v4::PreparedV4 {
+                grains: previous.v4.grains,
+                ..*v4
+            } == previous.v4
             && shared_retarget_coordinates_match(shared, &previous.shared)
             && notes
                 .iter()
@@ -699,6 +703,7 @@ impl PreparedSamplerRuntime {
     }
 }
 
+pub(super) mod grains;
 mod modulation;
 mod stretch;
 mod traits;

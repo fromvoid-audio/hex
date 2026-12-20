@@ -162,9 +162,29 @@ impl LfoShape {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grains {
+    pub enabled: bool,
+    pub position: f64,
+    pub size_ms: f64,
+    pub density: u8,
+    pub spread: f64,
+}
+impl Default for Grains {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            position: 0.,
+            size_ms: 80.,
+            density: 2,
+            spread: 0.,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SamplerV4Config {
     /// Quarter notes per loop or selected region. Zero selects classic repitch.
     pub sync_beats: f64,
+    pub grains: Grains,
     /// Original total PCM frame count when trimmed via normalized catalog parameters.
     /// `0` means unspecified (extent equals `region.end`).
     pub source_frames: usize,
@@ -205,6 +225,7 @@ impl Default for SamplerV4Config {
     fn default() -> Self {
         Self {
             sync_beats: 0.,
+            grains: Grains::default(),
             source_frames: 0,
             loop_mode: LoopMode::Forward,
             crossfade_law: CrossfadeLaw::Linear,
@@ -255,6 +276,14 @@ impl SamplerV4Config {
     pub fn validate(&self, region_end: usize) -> Result<(), Error> {
         if self.source_frames != 0
             && (self.source_frames < region_end || self.source_frames > MAX_SAMPLE_FRAMES)
+        {
+            return Err(Error::InvalidParameterValue);
+        }
+        let grains = self.grains;
+        if !finite_range(grains.position, 0., 1.)
+            || !finite_range(grains.spread, 0., 1.)
+            || !finite_range(grains.size_ms, 5., 500.)
+            || !(1..=4).contains(&grains.density)
         {
             return Err(Error::InvalidParameterValue);
         }
@@ -369,6 +398,7 @@ impl SamplerV4Config {
         }
         Ok(Self {
             sync_beats: 0.,
+            grains: Grains::default(),
             source_frames,
             loop_mode,
             crossfade_law,
@@ -414,6 +444,7 @@ impl SamplerV4Config {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PreparedV4 {
     pub(super) sync_beats: f64,
+    pub(super) grains: Grains,
     pub(super) loop_mode: LoopMode,
     pub(super) crossfade_law: CrossfadeLaw,
     pub(super) down_pitch_interp: DownPitchInterpolation,
@@ -468,6 +499,7 @@ impl PreparedV4 {
         let filter_env = v4.filter_env.prepare(output_rate)?;
         Ok(Self {
             sync_beats: v4.sync_beats,
+            grains: v4.grains,
             loop_mode: v4.loop_mode,
             crossfade_law: v4.crossfade_law,
             down_pitch_interp: v4.down_pitch_interp,
@@ -512,7 +544,8 @@ impl PreparedV4 {
     /// release-tail loop exit, fade-in/out, or mod wheel) is active.
     #[inline]
     pub(super) fn needs_per_sample_v4(&self) -> bool {
-        self.sync_beats > 0.
+        self.grains.enabled
+            || self.sync_beats > 0.
             || self.filter_mode != FilterMode::Off
             || self.pitch_env_semitones != 0.0
             || self.glide_coeff > 0.0
@@ -633,6 +666,7 @@ impl PreparedV4 {
 /// Inline per-voice v4 DSP state stored inside `ActiveVoice` (zero heap allocation).
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct VoiceDspState {
+    pub(super) grain_reads: super::runtime::grains::GrainReads,
     pub(super) filter_s1: [f64; 2],
     pub(super) filter_s2: [f64; 2],
     pub(super) filter_released_level: Option<f64>,

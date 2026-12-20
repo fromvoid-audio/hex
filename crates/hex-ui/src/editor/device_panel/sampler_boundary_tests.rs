@@ -1487,7 +1487,21 @@ fn sampler_tabs_edit_the_selected_contour(cx: &mut TestAppContext) {
     visual.run_until_parked();
     assert!(visual.debug_bounds("sampler-envelope").is_none());
     assert!(visual.debug_bounds("sampler-sync-control").is_some());
+    let grain = visual.debug_bounds("sampler-tab-grain").unwrap();
+    visual.simulate_click(grain.center(), Modifiers::default());
+    visual.run_until_parked();
+    let controls = visual.debug_bounds("sampler-controls").unwrap();
     use SamplerParameter::*;
+    for parameter in [
+        GrainEnabled,
+        GrainPosition,
+        GrainSize,
+        GrainDensity,
+        GrainSpread,
+    ] {
+        let bounds = visual.debug_bounds(parameter.control_id()).unwrap();
+        assert!(bounds.left() >= controls.left() && bounds.right() <= controls.right());
+    }
     for (tab, node, parameter, dx, dy) in [
         ("sampler-tab-voice", "sampler-node-h", AmpHoldMs, 18., 0.),
         (

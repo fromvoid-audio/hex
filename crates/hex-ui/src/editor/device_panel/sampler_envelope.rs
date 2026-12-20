@@ -124,7 +124,7 @@ impl Graph {
         use SamplerParameter::*;
         let gated = hex_engine::sampler_parameter_active_on_control(ReleaseMs, device).ok()?;
         let (contour, [a, d, s, r]) = match tab {
-            SamplerTab::Playback => return None,
+            SamplerTab::Playback | SamplerTab::Grain => return None,
             SamplerTab::Main | SamplerTab::Voice => (
                 Contour::Amp {
                     hold: read(AmpHoldMs)?,

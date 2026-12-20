@@ -120,6 +120,11 @@ fn sampler_control_error(error: crate::sampler::control::ControlError) -> Device
     DeviceViewError(match error {
         ControlError::State(error) => return sampler_state_error(error),
         ControlError::InvalidValue(parameter) => match parameter {
+            SamplerParameter::GrainSpread => "grain spread must be within 0 to 100 percent",
+            SamplerParameter::GrainDensity => "choose one to four overlapping grains",
+            SamplerParameter::GrainSize => "grain size must be within 5 to 500 ms",
+            SamplerParameter::GrainPosition => "grain position must be within 0 to 100 percent",
+            SamplerParameter::GrainEnabled => "choose grains on or off",
             SamplerParameter::SyncBeats => "use zero for off or 0.0625 to 64 beats",
             SamplerParameter::AttackMs
             | SamplerParameter::AmpHoldMs

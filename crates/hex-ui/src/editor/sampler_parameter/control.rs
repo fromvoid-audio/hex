@@ -5,6 +5,7 @@ pub(in crate::editor) fn discrete_options(
     parameter: SamplerParameter,
 ) -> Option<&'static [&'static str]> {
     Some(match parameter {
+        SamplerParameter::GrainEnabled => &["off", "on"],
         SamplerParameter::LoopEnabled => &["loop off", "loop on"],
         SamplerParameter::Mode => &["classic", "one-shot", "slice"],
         SamplerParameter::Gate => &["gate", "trigger"],
@@ -24,7 +25,8 @@ pub(in crate::editor) fn discrete_options(
 
 pub(in crate::editor) fn discrete_highlighted(parameter: SamplerParameter, index: usize) -> bool {
     match parameter {
-        SamplerParameter::LoopEnabled
+        SamplerParameter::GrainEnabled
+        | SamplerParameter::LoopEnabled
         | SamplerParameter::Reverse
         | SamplerParameter::ChokeSelf
         | SamplerParameter::SustainLoopReleaseTail
