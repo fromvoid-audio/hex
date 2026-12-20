@@ -280,10 +280,8 @@ fn clip_quote(
         for root in clip.retained_audio_roots() {
             let duration = root.clip.duration();
             let source = root_work(&root.clip, &root.tempo)?;
-            let materialized = root
-                .clip
-                .audio_edit()
-                .is_some_and(materializes_musical_outer_fade);
+            let materialized =
+                materializes_musical_outer_fade(&root.clip, &root.tempo).map_err(invalid)?;
             work = work
                 .checked_add(source)
                 .and_then(|n| n.checked_add(duration))
@@ -310,7 +308,12 @@ fn clip_quote(
             )
             .ok_or(AudioStorageError::Overflow)?
     };
-    let (frames, work) = quote_outer_fade_output(edit, clip.duration(), frames, work)?;
+    let (frames, work) = quote_outer_fade_output(
+        materializes_musical_outer_fade(clip, tempo).map_err(invalid)?,
+        clip.duration(),
+        frames,
+        work,
+    )?;
     if work > MAX_AUDIO_DOMAIN_FRAMES * 2 {
         return Err(AudioStorageError::Capacity);
     }
@@ -323,12 +326,12 @@ fn clip_quote(
 }
 
 fn quote_outer_fade_output(
-    edit: &hex_project::AudioClipEdit,
+    materialized: bool,
     duration: u64,
     frames: u64,
     work: u64,
 ) -> Result<(u64, u64), AudioStorageError> {
-    if !materializes_musical_outer_fade(edit) {
+    if !materialized {
         return Ok((frames, work));
     }
     if duration == 0 || duration > MAX_AUDIO_DOMAIN_FRAMES {

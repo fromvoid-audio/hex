@@ -406,34 +406,33 @@ fn directed_legacy_once_envelope_intersects_both_silence_gates() {
     reversed_once_columns(true);
 }
 
+// Current repeat gestures move a full-length fade to the outer edges.
+// Load the legacy root envelope directly to exercise older saved clips.
+fn with_legacy_root_fade(editor: Editor, fade: ClipFade) -> Editor {
+    let mut snapshot = editor.project().snapshot();
+    let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
+    let domain = Arc::make_mut(&mut row.edit.as_mut().unwrap().domain);
+    domain.fade_clock = AudioClipFadeClock::LegacyRoot;
+    domain.fade = fade;
+    Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap()
+}
+
 fn reversed_once_columns(legacy_fade: bool) {
     let (mut editor, clip, media) = fixture(1_024, false);
-    if legacy_fade {
-        editor
-            .execute(Command::from(
-                hex_project::ClipCommand::ResizeAudioClipView {
-                    clip,
-                    operation: AudioViewResizeOperation::RepeatOuterEnd {
-                        project_frame: 1_024,
-                    },
-                },
-            ))
-            .unwrap();
-        editor
-            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
-                fade_in: 491,
-                fade_out: 93,
-            }))
-            .unwrap();
+                operation: AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 1_424,
+                },
+            },
+        ))
+        .unwrap();
+    if legacy_fade {
+        editor = with_legacy_root_fade(editor, ClipFade::new(1_024, 0, 491, 93).unwrap());
     }
     for command in [
-        Command::from(hex_project::ClipCommand::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::RepeatOuterEnd {
-                project_frame: 1_424,
-            },
-        }),
         Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: false,
@@ -828,11 +827,6 @@ fn unsupported_processing_is_separate_from_supported_silence() {
 fn directed_legacy_repeat_keeps_forward_phase_and_reflects_the_event() {
     let (mut editor, clip, media) = fixture(1_024, false);
     for command in [
-        Command::from(hex_project::ClipCommand::SetClipFades {
-            clip,
-            fade_in: 157,
-            fade_out: 205,
-        }),
         Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::SetFade {
@@ -848,6 +842,11 @@ fn directed_legacy_repeat_keeps_forward_phase_and_reflects_the_event() {
                 project_frame: 2_317,
             },
         }),
+    ] {
+        editor.execute(command).unwrap();
+    }
+    editor = with_legacy_root_fade(editor, ClipFade::new(1_024, 0, 157, 205).unwrap());
+    for command in [
         Command::from(hex_project::ClipCommand::ResizeAudioClipView {
             clip,
             operation: AudioViewResizeOperation::PlayStart { position: 139 },
