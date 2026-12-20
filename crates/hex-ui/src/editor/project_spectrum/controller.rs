@@ -803,7 +803,6 @@ impl EditorView {
         {
             return (SpectrumPlotLayers::default(), Vec::new());
         }
-        let ids = if tracks_match { ids.as_slice() } else { &[] };
         let source = (
             result.captured_at,
             result.processed_at,
@@ -817,6 +816,7 @@ impl EditorView {
         let max_peak_epoch = self.device_panel.project_spectrum.max_peak_epoch;
         if let Some(cache) = self.device_panel.project_spectrum.plot_cache.as_ref()
             && cache.generation == self.project_generation
+            && cache.legend_ids == ids
             && cache.tracks_match == tracks_match
             && cache.source == source
             && cache.revision == state.revision
@@ -847,6 +847,7 @@ impl EditorView {
                 SpectrumPlotLayers::default()
             };
             self.device_panel.project_spectrum.plot_cache = Some(PlotCache {
+                legend_ids: ids,
                 tracks_match,
                 generation: self.project_generation,
                 revision: state.revision,
@@ -876,7 +877,14 @@ impl EditorView {
         };
         let master_color = theme::device_analyzer_style(active_theme).output;
         let show_reference_layer = options.compare_reference && result.reference_frame.is_some();
-        let mut colors: Vec<u32> = track_meta.iter().map(|(c, _)| *c).collect();
+        // Labels follow selection immediately. Only draw track curves once the
+        // analyzer has supplied samples for this selection token.
+        let layer_tracks = if tracks_match {
+            track_meta.as_slice()
+        } else {
+            &[]
+        };
+        let mut colors: Vec<u32> = layer_tracks.iter().map(|(c, _)| *c).collect();
         if show_reference_layer {
             colors.push(reference_color);
         }
@@ -911,6 +919,7 @@ impl EditorView {
         // Unrelated edits update the lookup key without converting points again.
         if let Some(cache) = self.device_panel.project_spectrum.plot_cache.as_mut()
             && cache.generation == self.project_generation
+            && cache.legend_ids == ids
             && cache.tracks_match == tracks_match
             && cache.source == source
             && cache.options == options
@@ -929,9 +938,8 @@ impl EditorView {
         }
 
         let rate = result.selection.sample_rate_hz;
-        let mut layers =
-            Vec::with_capacity(result.selection.layer_count() + usize::from(show_reference_layer));
-        for (index, &(color, _)) in track_meta.iter().enumerate() {
+        let mut layers = Vec::with_capacity(colors.len());
+        for (index, &(color, _)) in layer_tracks.iter().enumerate() {
             let frame = &result.frames()[index + 1];
             let bands =
                 process_display_bands(&frame.bins_dbfs, rate, options.slope, options.smoothing);
@@ -961,6 +969,7 @@ impl EditorView {
         ));
         let layers = SpectrumPlotLayers::new(layers).unwrap_or_default();
         self.device_panel.project_spectrum.plot_cache = Some(PlotCache {
+            legend_ids: ids,
             tracks_match,
             generation: self.project_generation,
             revision: state.revision,
