@@ -108,6 +108,16 @@ fn inactive_subframe_note_does_not_prevent_midi_preparation() {
     compile::project(editor.project(), &BTreeMap::new()).unwrap();
 }
 fn setup_at_rate(sample_rate: u32) -> (Editor, hex_project::TrackId) {
+    setup_with_instrument(
+        sample_rate,
+        hex_project::default_instrument_state().unwrap(),
+    )
+}
+
+fn setup_with_instrument(
+    sample_rate: u32,
+    state: hex_lattice_contract::NativeDeviceState,
+) -> (Editor, hex_project::TrackId) {
     let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
     let track = match editor
         .execute(Command::from(
@@ -115,7 +125,7 @@ fn setup_at_rate(sample_rate: u32) -> (Editor, hex_project::TrackId) {
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state,
             },
         ))
         .unwrap()
@@ -2071,4 +2081,138 @@ fn subframe_carry_fallback_keeps_other_crossing_gates_balanced() {
     assert_eq!(edges[2], (frame, MidiEventKind::NoteOn));
     assert_eq!(edges[3].1, MidiEventKind::NoteOff);
     assert!(edges[0].0 < frame && edges[3].0 > frame);
+}
+
+#[test]
+fn transpose_repeated_operator_notes_in_long_arrangement() {
+    let (mut editor, track) = setup_with_instrument(
+        44_100,
+        hex_devices::operator_state::OPERATOR_METADATA
+            .default_state()
+            .unwrap(),
+    );
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+            beat: BeatTime::ZERO,
+            tempo: Tempo::new(145_000_000).unwrap(),
+        }))
+        .unwrap();
+    let clip = add_clip(&mut editor, track, BeatTime::ZERO, beat(4, 1));
+    let mut notes = Vec::new();
+    for i in 0..4 {
+        let start = beat(i, 1);
+        let duration = beat(1, 1);
+        let Created::Note(note) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start,
+                duration,
+                pitch: 55,
+                channel: 0,
+                velocity: 100,
+            }))
+            .unwrap()
+        else {
+            panic!("note")
+        };
+        notes.push(hex_project::MidiNoteUpdate {
+            note,
+            start,
+            duration,
+            pitch: 56,
+            channel: 0,
+            velocity: 100,
+        });
+    }
+    editor
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
+            clip,
+            source_length: beat(4, 1),
+            source_start: BeatTime::ZERO,
+            loop_start: BeatTime::ZERO,
+            loop_end: beat(4, 1),
+            looping: true,
+            length: beat(648, 1),
+        }))
+        .unwrap();
+    let before = editor.project().clone();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let resources =
+        hex_engine::native_device_resources::PreparedDeviceResources::prepare_on_control(
+            &Default::default(),
+            &before,
+            20_000_000,
+            &cancel,
+        )
+        .unwrap();
+    // Desktop playback arms every live control, including Operator release.
+    // The saved patch uses a short release even on this long looping clip.
+    let prepare = |project: &Project| {
+        let targets = hex_engine::global_native_parameter_targets(project).unwrap();
+        PreparedRevision::prepare_with_device_resources_and_effect_registry_and_inputs(
+            project,
+            &BTreeMap::new(),
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                transforms: &Default::default(),
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancel,
+            },
+            &hex_devices::native_registry().unwrap(),
+            None,
+            &targets,
+        )
+        .unwrap()
+    };
+    let previous = prepare(&before);
+    editor
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
+            clip,
+            notes,
+        }))
+        .unwrap();
+    let next =
+        PreparedRevision::try_prepare_resident_incremental(&before, editor.project(), &previous)
+            .unwrap()
+            .expect("note edits stay incremental");
+    let preview = next.midi_preview().get(clip).unwrap();
+    assert_eq!(preview.occurrence_count, 648);
+    assert!(preview.samples.iter().all(|sample| sample.pitch == 56));
+    let full = prepare(editor.project());
+    assert_eq!(next.midi_preview(), full.midi_preview());
+    assert_eq!(
+        next.arrangement().audible_end_frame(),
+        full.arrangement().audible_end_frame()
+    );
+
+    let edited = editor.project().clone();
+    assert!(editor.undo());
+    let undone =
+        PreparedRevision::try_prepare_resident_incremental(&edited, editor.project(), &next)
+            .unwrap()
+            .expect("undo stays incremental");
+    assert_eq!(undone.midi_preview(), previous.midi_preview());
+    assert!(editor.redo());
+    let redone =
+        PreparedRevision::try_prepare_resident_incremental(&before, editor.project(), &undone)
+            .unwrap()
+            .expect("redo stays incremental");
+    assert_eq!(redone.midi_preview(), next.midi_preview());
+
+    let render = |revision| {
+        let mut playback =
+            hex_engine::SessionPlayback::new_with_device_resources(Arc::new(revision), &resources)
+                .unwrap();
+        playback
+            .apply(hex_engine::SessionPlaybackCommand::Play)
+            .unwrap();
+        let mut frames = [[0.0; 2]; 256];
+        playback.render(&mut frames).unwrap();
+        frames
+    };
+    let moved = render(next);
+    assert_ne!(moved, render(previous));
+    assert_eq!(moved, render(full));
 }
