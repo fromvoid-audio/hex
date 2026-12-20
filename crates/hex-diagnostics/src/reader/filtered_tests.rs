@@ -144,13 +144,29 @@ fn export_limits_report_omissions_and_still_scan_later_loss_and_truncation() {
     let dir = crate::tests::fixture();
     let path = dir.join("session.log");
     let mut text = "session_started log_schema=3 segment=0\n".to_owned();
-    for sequence in 1..=300 {
-        text.push_str(&event(sequence, "audio", 1, &"x".repeat(4096)));
+    for sequence in 1..=600 {
+        match sequence {
+            270 => text.push_str(&event(sequence, "ui", 1, "option drag")),
+            271 => text.push_str(
+                &event(sequence, "ui", 1, "refused").replace("level=info", "level=error"),
+            ),
+            _ => text.push_str(&event(sequence, "audio", 1, &"x".repeat(4096))),
+        }
     }
-    text.push_str("event level=warn category=audio unix_nanos=2 elapsed_nanos=1 sequence=302 truncated=true message=\"late truncation\"\npartial final line");
+    text.push_str("event level=warn category=audio unix_nanos=2 elapsed_nanos=1 sequence=602 truncated=true message=\"late truncation\"\npartial final line");
     fs::write(&path, &text).unwrap();
     let result = read_session_filtered(&path, &LogFilter::default()).unwrap();
-    assert_eq!(result.matching_events, 301);
+    assert_eq!(result.matching_events, 601);
+    let retained: Vec<_> = result
+        .snapshot
+        .lines
+        .iter()
+        .filter_map(|line| line.event.as_ref().map(|event| event.sequence))
+        .collect();
+    assert!(retained.windows(2).any(|pair| pair == [270, 271]));
+    assert_eq!(retained.last(), Some(&602));
+    assert!(retained.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(result.snapshot.lines.len() + result.omitted_lines, 602);
     assert!(result.omitted_lines > 0);
     assert!(
         result

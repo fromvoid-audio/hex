@@ -45,6 +45,13 @@ fn filtered_excerpt_reports_empty_limits_and_failed_clipboard_confirmation() {
     assert!(clipped.clipped && clipped.text.ends_with(COPY_CLIPPED));
     assert!(clipped.text.contains("entries omitted by reader: 0"));
     assert!(!clipped.text.contains(&last));
+    let failure = "event level=error category=audio unix_nanos=20000000000 elapsed_nanos=1 sequence=1 truncated=false message=\"keep failure\"\n";
+    let filler = "x".repeat(COPY_LIMIT - header.len() - failure.len() - 1);
+    std::fs::write(&path, format!("{header}{filler}\n{failure}")).unwrap();
+    let latest = make_filtered_copy(&path, &request).unwrap();
+    assert!(latest.clipped && latest.text.ends_with(COPY_CLIPPED));
+    assert!(latest.text.contains(failure));
+    assert!(latest.text.len() <= COPY_LIMIT);
     std::fs::write(
         &path,
         format!(
