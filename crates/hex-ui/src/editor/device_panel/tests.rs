@@ -1188,6 +1188,7 @@ fn exercise_fm4_provider(
             "ramp",
             "ahd on release",
             "adsr",
+            "curve",
             "steps",
         ],
     );
@@ -1691,6 +1692,7 @@ fn add_modulator_from_menu(visual: &mut VisualTestContext, device: DeviceId, kin
             "math",
             "buttons",
             "mix",
+            "curve",
             "steps",
         ]
         .iter()

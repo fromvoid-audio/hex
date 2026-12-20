@@ -1,11 +1,11 @@
-//! Immutable built-in modulator registry covering all 17 native modulator codecs.
+//! Immutable built-in modulator registry covering all 18 native modulator codecs.
 //!
 //! `hex-engine` resolves modulator validation, output preparation, identity-range
 //! rules, and source-to-source target parameters through `native_modulator_registry()`
 //! instead of hardcoded `hex.modulator.*` type-ID match tables.
 
 use super::{
-    adsr, ahd_release, audio_rate, button, buttons, envelope_follower, lfo, macro_four,
+    adsr, ahd_release, audio_rate, button, buttons, curve, envelope_follower, lfo, macro_four,
     macro_value, math, mix, note_counter, note_pressure, note_snapshots, ramp, random_hold, steps,
 };
 use hex_lattice::{
@@ -594,6 +594,42 @@ impl NativeModulatorDefinition for RandomHoldModulator {
     }
 }
 
+struct CurveModulator;
+impl NativeModulatorDefinition for CurveModulator {
+    fn type_id(&self) -> DeviceTypeId {
+        curve::TYPE_ID
+    }
+    fn display_name(&self) -> &'static str {
+        "curve"
+    }
+    fn default_state(&self) -> Result<NativeDeviceState, Error> {
+        curve::Settings::default().encode()
+    }
+    fn validate_state(&self, state: &NativeDeviceState) -> Result<(), Error> {
+        curve::Settings::decode(state).map(|_| ())
+    }
+    fn prepare_outputs(
+        &self,
+        id: ModulationSourceId,
+        state: &NativeDeviceState,
+        context: ModulatorPreparationContext,
+        out: &mut Vec<ModulatorPreparedOutput>,
+    ) -> Result<(), Error> {
+        let settings = curve::Settings::decode(state)?;
+        let source = hex_lattice::PreparedModulationSource::curve(
+            id,
+            context.sample_rate,
+            settings.points,
+            settings.sixteenths,
+        )?;
+        out.push(ModulatorPreparedOutput {
+            output: ModulationOutputId::MAIN,
+            source,
+        });
+        Ok(())
+    }
+}
+
 struct StepsModulator;
 impl NativeModulatorDefinition for StepsModulator {
     fn type_id(&self) -> DeviceTypeId {
@@ -629,7 +665,7 @@ impl NativeModulatorDefinition for StepsModulator {
     }
 }
 
-static BUILTIN_MODULATORS: [&dyn NativeModulatorDefinition; 17] = [
+static BUILTIN_MODULATORS: [&dyn NativeModulatorDefinition; 18] = [
     &AdsrModulator,
     &AhdReleaseModulator,
     &AudioRateModulator,
@@ -646,10 +682,11 @@ static BUILTIN_MODULATORS: [&dyn NativeModulatorDefinition; 17] = [
     &NoteSnapshotsModulator,
     &RampModulator,
     &RandomHoldModulator,
+    &CurveModulator,
     &StepsModulator,
 ];
 
-/// The immutable catalog of all 17 built-in native modulators.
+/// The immutable catalog of all 18 built-in native modulators.
 pub fn native_modulator_registry() -> Result<NativeModulatorRegistry<'static>, Error> {
     NativeModulatorRegistry::new(&BUILTIN_MODULATORS)
 }
@@ -660,7 +697,46 @@ mod tests {
     use hex_lattice_contract::modulator::BUILTIN_MODULATOR_TYPES;
 
     #[test]
-    fn registry_covers_all_sixteen_canonical_modulators_and_prepares_default_states() {
+    fn curve_default_ducks_on_beats_and_recovers_between_them() {
+        struct Clock;
+        impl hex_lattice::NativeInstrumentClock for Clock {
+            fn beat_at_offset(&self, _: usize) -> Option<u64> {
+                None
+            }
+            fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+                [Some(0), Some(1 << 31), None, Some(1 << 32), Some(0)]
+                    .get(offset)
+                    .copied()
+                    .flatten()
+            }
+        }
+        let registry = native_modulator_registry().unwrap();
+        let state = registry
+            .default_state(DeviceTypeId::from_static("hex.modulator.curve"))
+            .unwrap();
+        let id = ModulationSourceId::new(1).unwrap();
+        let mut outputs = Vec::new();
+        registry
+            .prepare_outputs(
+                id,
+                &state,
+                ModulatorPreparationContext {
+                    sample_rate: 48000,
+                    fallback_bpm: 120.0,
+                    maximum_bpm: 180.0,
+                    instrument_events: false,
+                },
+                &mut outputs,
+            )
+            .unwrap();
+        let mut bank = hex_lattice::ModulationSourceBank::new(&[outputs[0].source], 5).unwrap();
+        bank.begin();
+        bank.render_chunk_with_clock(5, Some(&Clock)).unwrap();
+        assert_eq!(bank.samples(id).unwrap(), [-1.0, 0.0, 0.0, -1.0, -1.0]);
+    }
+
+    #[test]
+    fn registry_covers_all_canonical_modulators_and_prepares_default_states() {
         let registry = native_modulator_registry().expect("built-in modulator registry valid");
         assert_eq!(registry.definitions().len(), BUILTIN_MODULATOR_TYPES.len());
         let id = ModulationSourceId::new(1).unwrap();

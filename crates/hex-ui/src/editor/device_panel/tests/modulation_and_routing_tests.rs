@@ -1560,3 +1560,50 @@ fn browser_modulators_follow_selection_scale_and_remap_in_one_edit(cx: &mut Test
     visual.run_until_parked();
     assert!(visual.debug_bounds(key).is_none());
 }
+
+#[gpui::test]
+fn modulation_panel_paints_curve_and_discards_cancelled_strokes(cx: &mut TestAppContext) {
+    let (service, state, track, device, _, _) = actor_utility_fixture();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let click = click_modulator_control;
+    click(&mut visual, "device-modulator-toggle".into(), false);
+    add_modulator_from_menu(&mut visual, device, "curve");
+    let bank = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .clone()
+    };
+    pump_until(&editor, cx, |view| bank(view).sources().len() == 1);
+    visual.run_until_parked();
+    let original = editor.read_with(cx, |view, _| bank(view));
+    let edit = format!("curve-{}-edit", original.sources()[0].id.value());
+    for apply in [false, true] {
+        click(&mut visual, edit.clone(), true);
+        let area = visual.debug_bounds("curve-paint").unwrap();
+        visual.simulate_click(
+            point(area.center().x, area.top() + px(10.)),
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        assert_eq!(editor.read_with(cx, |view, _| bank(view)), original);
+        if apply {
+            click(&mut visual, "curve-apply".into(), false);
+        } else {
+            visual.simulate_keystrokes("escape");
+            visual.run_until_parked();
+            assert!(visual.debug_bounds("curve-paint").is_none());
+        }
+    }
+    pump_until(&editor, cx, |view| bank(view) != original);
+    let edited = editor.read_with(cx, |view, _| bank(view));
+    let settings =
+        hex_devices::modulation::curve::Settings::decode(&edited.sources()[0].state).unwrap();
+    assert!(settings.points[32] > 100);
+}

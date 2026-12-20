@@ -367,6 +367,7 @@ impl Render for EditorView {
                 picker
             })
             .children(super::device_panel::source_name_overlay(self, cx))
+            .children(super::device_panel::curve_overlay(self, window, cx))
             .children(self.project_search_overlay(cx))
             .children(self.command_palette_overlay(cx))
             .children(self.export_dialog_overlay(cx))

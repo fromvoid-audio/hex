@@ -1347,6 +1347,55 @@ mod tests {
     }
 
     #[test]
+    fn curve_ducks_track_gain_then_recovers_in_playback() {
+        let frames = 16000;
+        let (mut editor, track, assets) = constant_audio_project(frames, 0.5);
+        let Created::Device(host) = editor
+            .execute(Command::from(DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: utility_state(),
+            }))
+            .unwrap()
+        else {
+            panic!("host")
+        };
+        let baseline = render_project(editor.project(), &assets, frames);
+        let next = editor.project().next_identity();
+        let source = ModulationSourceId::new(next).unwrap();
+        let modulation = DeviceModulation::new(
+            vec![Modulator {
+                id: source,
+                color: ElementColor::default(),
+                enabled: true,
+                state: hex_devices::modulation::curve::Settings::default()
+                    .encode()
+                    .unwrap(),
+            }],
+            vec![DeviceModulationRoute {
+                id: ModulationRouteId::new(next + 1).unwrap(),
+                source,
+                output: ModulationOutputId::MAIN,
+                destination: ModulationDestination::Mixer(MixerModulationTarget::TrackGain(track)),
+                amount: ModulationAmount::new(1.0).unwrap(),
+                range: ModulationRange::default(),
+                enabled: true,
+            }],
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+                device: host,
+                modulation,
+            }))
+            .unwrap();
+        let ducked = render_project(editor.project(), &assets, frames);
+        assert!(ducked[128][0].abs() < baseline[128][0].abs() * 0.5);
+        assert!(baseline[15000][0].abs() > 0.1);
+        assert!((ducked[15000][0] - baseline[15000][0]).abs() < 1e-5);
+    }
+
+    #[test]
     fn mixer_modulation_covers_all_six_targets_and_renders_audibly() {
         let frames = 1_024;
         let (mut editor, track, assets) = constant_audio_project(frames, 0.5);

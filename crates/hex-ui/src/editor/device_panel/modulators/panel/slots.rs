@@ -74,6 +74,14 @@ pub(super) fn slot_preview_and_value(
             kind.label().to_owned(),
             0.5,
         ),
+        SourceKind::Curve => (
+            hex_widgets::HostSlotPreview::Waveform(hex_widgets::HostSlotWaveform::Envelope),
+            curve::Settings::decode(&source.state).map_or_else(
+                |_| "unavailable".into(),
+                |s| curve_editor::length_label(s.sixteenths).into(),
+            ),
+            0.5,
+        ),
         SourceKind::Steps => (
             hex_widgets::HostSlotPreview::Waveform(hex_widgets::HostSlotWaveform::Steps),
             "steps".into(),

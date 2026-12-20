@@ -622,3 +622,55 @@ fn cross_device_and_mixer_mapping_enforces_acyclicity_source_class_and_undo_redo
         7
     );
 }
+
+#[test]
+fn curve_edit_keeps_gain_mapping_through_history_and_reopen() {
+    let (mut editor, device) = utility_fixture();
+    let replace = |editor: &mut Editor, edit| {
+        let modulation = apply(editor.project(), device, edit).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+            ))
+            .unwrap();
+    };
+    replace(
+        &mut editor,
+        Edit::Add(SourceChoice::builtin(SourceKind::Curve)),
+    );
+    let bank = |editor: &Editor| {
+        editor
+            .project()
+            .device(device)
+            .unwrap()
+            .modulation()
+            .clone()
+    };
+    let source = bank(&editor).sources()[0].id;
+    replace(
+        &mut editor,
+        Edit::Map(
+            MappingOutput::main(source),
+            MappingTarget::Mixer(MixerModulationTarget::MainGain),
+            0.5,
+        ),
+    );
+    let before = bank(&editor);
+    let mut settings = curve::Settings {
+        sixteenths: 8,
+        ..Default::default()
+    };
+    settings.points[21] = 97;
+    replace(&mut editor, Edit::Curve(source, settings));
+    let after = bank(&editor);
+    assert_eq!(after.routes(), before.routes());
+    assert_eq!(
+        curve::Settings::decode(&after.sources()[0].state).unwrap(),
+        settings
+    );
+    assert!(editor.undo());
+    assert_eq!(bank(&editor), before);
+    assert!(editor.redo());
+    let reopened = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
+    assert_eq!(reopened.device(device).unwrap().modulation(), &after);
+}

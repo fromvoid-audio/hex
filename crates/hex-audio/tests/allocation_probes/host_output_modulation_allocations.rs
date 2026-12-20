@@ -125,3 +125,44 @@ fn probe_host_gain(include_input: bool) {
         );
     }
 }
+
+#[test]
+fn curve_interpolation_and_rollback_are_allocation_free() {
+    struct Clock;
+    impl hex_lattice::NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, _: usize) -> Option<u64> {
+            None
+        }
+        fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+            Some((offset as u64) << 25)
+        }
+    }
+    let id = ModulationSourceId::new(1).unwrap();
+    let mut points = [0; hex_lattice::CURVE_POINTS];
+    points[0] = -127;
+    points[1] = 127;
+    let source = PreparedModulationSource::curve(id, 48000, points, 4).unwrap();
+    let mut bank = hex_lattice::ModulationSourceBank::new(&[source], 129).unwrap();
+    let counts = allocation_counter::measure(|| {
+        bank.begin();
+        bank.render_chunk_with_clock(129, Some(&Clock)).unwrap();
+        black_box(bank.samples(id));
+        bank.rollback();
+        bank.begin();
+        bank.render_chunk_with_clock(129, Some(&Clock)).unwrap();
+        black_box(bank.samples(id));
+    });
+    assert_eq!(
+        (
+            counts.count_total,
+            counts.count_current,
+            counts.bytes_total,
+            counts.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    let values = bank.samples(id).unwrap();
+    assert_eq!(&values[..3], &[-1., 0., 1.]);
+    assert_eq!(values[128], -1.);
+    bank.commit().unwrap();
+}
