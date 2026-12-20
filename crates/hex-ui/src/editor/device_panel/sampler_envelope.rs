@@ -262,12 +262,17 @@ fn instantaneous_stages_have_no_horizontal_run() {
     assert!(a > 0. && h > a && h == d && r == 1.);
 }
 
+pub(super) struct Layout {
+    pub(super) reverse: bool,
+    pub(super) slices: bool,
+}
+
 pub(super) fn overlay(
     view: &EditorView,
     source: SourceTarget,
     graph: Graph,
     span: hex_widgets::RegionSpan,
-    reverse: bool,
+    Layout { reverse, slices }: Layout,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     cx: &Context<EditorView>,
 ) -> Option<Div> {
@@ -301,12 +306,15 @@ pub(super) fn overlay(
     let ink = rgb(accent);
     let bg = rgb(theme::color_in(&**cx, theme::PaletteRole::WaveBackground));
     let disabled = view.edit_pending();
+    // Slice mode has no lower loop lane. Use that space above the graph
+    // instead, keeping the marker strip clear even at full sustain.
+    let marker_lane = if slices { LOOP_LANE } else { 0. };
     let mut surface = div()
         .absolute()
         .left_0()
         .right_0()
-        .top(px(TOP))
-        .bottom(px(RULER_HEIGHT + BOTTOM))
+        .top(px(TOP + marker_lane))
+        .bottom(px(RULER_HEIGHT + BOTTOM - marker_lane))
         .when(!matches!(contour, Contour::Amp { .. }), |panel| {
             panel.bg(gpui::Hsla::from(bg).opacity(0.72))
         })

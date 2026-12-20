@@ -936,6 +936,7 @@ fn exercise_slice_markers(
 
     // Slice regions, marker, handle, labels, SliceBaseNote, and +slice/-slice actions render.
     for selector in [
+        "sampler-node-d",
         "sampler-slice-region-0",
         "sampler-slice-region-1",
         "sampler-slice-marker-1",

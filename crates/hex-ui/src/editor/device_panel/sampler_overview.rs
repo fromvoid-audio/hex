@@ -378,11 +378,6 @@ fn render_source(
                 .get(&id)
                 .copied()
                 .unwrap_or_default();
-            // Slice markers need the full waveform hit area. Voice retains the
-            // complete amplitude graph while Main keeps its numeric controls.
-            if slices.is_some() && tab == chain_render::sampler::SamplerTab::Main {
-                return None;
-            }
             envelope::Graph::read(tab, device, parameter)
         });
         (
@@ -439,7 +434,10 @@ fn render_source(
             source,
             envelope_values?,
             vis_span,
-            reverse,
+            envelope::Layout {
+                reverse,
+                slices: slices.is_some(),
+            },
             Rc::clone(&hit_bounds),
             cx,
         )
