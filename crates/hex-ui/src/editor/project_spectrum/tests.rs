@@ -1224,7 +1224,9 @@ fn spectrum_listening_controls_toggle_without_freezing_and_reset_on_close(cx: &m
         ("project-spectrum-listen-low", MonitorBand::Low),
         ("project-spectrum-listen-low", MonitorBand::Full),
         ("project-spectrum-listen-sub", MonitorBand::Sub),
+        ("project-spectrum-listen-full", MonitorBand::Full),
         ("project-spectrum-listen-mid", MonitorBand::Mid),
+        ("project-spectrum-listen-full", MonitorBand::Full),
         ("project-spectrum-listen-presence", MonitorBand::Presence),
         ("project-spectrum-listen-full", MonitorBand::Full),
         ("project-spectrum-listen-high", MonitorBand::High),
@@ -1252,9 +1254,9 @@ fn spectrum_listening_controls_toggle_without_freezing_and_reset_on_close(cx: &m
                 assert_eq!(config.badge, Some(SharedString::from("frozen")));
                 let response = config.response.unwrap();
                 let hz = |x: f32| config.min_hz * (config.max_hz / config.min_hz).powf(x);
-                let [low, high] = response.passband.map(hz);
+                let [low, high] = response.passbands[0].map(hz);
                 assert!((low - 250.0).abs() < 0.1 && (high - 2000.0).abs() < 0.1);
-                for edge in response.passband {
+                for edge in response.passbands[0] {
                     assert!(
                         (sample_normalized_curve(&response.curve_db, edge) + 3.01).abs() < 0.05
                     );
@@ -1336,11 +1338,7 @@ fn spectrum_listening_edges_drag_and_reset_before_bypass(cx: &mut TestAppContext
         fixture.editor.update(&mut visual, |view, _| {
             let config = view.project_spectrum_config(Vec::new());
             assert_eq!(view.spectrum_monitor_band().unwrap().modified(), modified);
-            let actual = config
-                .response
-                .unwrap()
-                .passband
-                .map(|x| 20.0 * 1000_f32.powf(x));
+            let actual = config.response.unwrap().passbands[0].map(|x| 20.0 * 1000_f32.powf(x));
             for (hz, target) in actual.into_iter().zip(expected) {
                 assert!((hz - target).abs() < 1.0, "expected {target} hz, got {hz}");
             }
@@ -1358,6 +1356,52 @@ fn spectrum_listening_edges_drag_and_reset_before_bypass(cx: &mut TestAppContext
             .debug_bounds("project-spectrum-listening-range")
             .is_none()
     );
+    drop(visual);
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn spectrum_combines_adjacent_and_separated_listening_bands(cx: &mut TestAppContext) {
+    let fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.simulate_resize(size(px(1280.0), px(800.0)));
+    visual.run_until_parked();
+    for (selector, probes) in [
+        (
+            "project-spectrum-listen-presence",
+            [false, false, true, false],
+        ),
+        ("project-spectrum-listen-high", [false, false, true, true]),
+        ("project-spectrum-listen-low", [true, false, true, true]),
+        (
+            "project-spectrum-listen-presence",
+            [true, false, false, true],
+        ),
+    ] {
+        let button = visual.debug_bounds(selector).unwrap().center();
+        visual.simulate_click(button, Modifiers::default());
+        visual.run_until_parked();
+        fixture.editor.update(&mut visual, |view, _| {
+            let response = view.project_spectrum_config(Vec::new()).response.unwrap();
+            assert_eq!(response.passbands.len(), if probes[0] { 2 } else { 1 });
+            for (hz, passes) in [120_f32, 800., 3000., 12000.].into_iter().zip(probes) {
+                let db = sample_normalized_curve(&response.curve_db, (hz / 20.).log10() / 3.);
+                assert!(
+                    if passes { db > -1. } else { db < -18. },
+                    "{selector}: {hz} Hz, {db} dB"
+                );
+            }
+        });
+    }
+    let full = visual
+        .debug_bounds("project-spectrum-listen-full")
+        .unwrap()
+        .center();
+    visual.simulate_click(full, Modifiers::default());
+    visual.run_until_parked();
+    fixture.editor.update(&mut visual, |view, _| {
+        assert!(view.project_spectrum_config(Vec::new()).response.is_none())
+    });
     drop(visual);
     fixture.finish(cx);
 }

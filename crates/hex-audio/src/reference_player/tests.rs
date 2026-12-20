@@ -206,6 +206,15 @@ fn spectrum_listening_filters_both_sources_and_preserves_analysis() {
     callback.render_and_mix(&mut output, &mut scratch);
     assert!(peak(&output, 0) < 0.01 && peak(&output, 1) > 0.9);
     assert_eq!(scratch[2400..], reference[2400..]);
+    let both = MonitorSelection::from(MonitorBand::Low).toggle(MonitorBand::High);
+    control.set_monitor_selection(both).unwrap();
+    control.seek(0).unwrap();
+    control.set_playing(true).unwrap();
+    output.copy_from_slice(&tones);
+    callback.begin_block(false);
+    callback.render_and_mix(&mut output, &mut scratch);
+    assert!(peak(&output, 0) > 0.8 && peak(&output, 1) > 0.9);
+    assert_eq!(scratch[2400..], reference[2400..]);
     control.set_monitor(false).unwrap();
     control.set_monitor_band(MonitorBand::Full).unwrap();
     output.copy_from_slice(&tones);
@@ -223,7 +232,7 @@ fn listening_edges_preserve_preset_identity_and_reject_invalid_ranges() {
         let (low, high) = MonitorSelection::from(band).cutoffs_hz();
         assert!(!MonitorSelection::new(band, low, high).unwrap().modified());
     }
-    for (low, high) in [(19, 60), (200, 200), (901, 900), (500, 20_001)] {
+    for (low, high) in [(19, 60), (40, 0), (200, 200), (901, 900), (500, 20_001)] {
         assert!(MonitorSelection::new(MonitorBand::Low, Some(low), Some(high)).is_err());
     }
 }
@@ -280,8 +289,19 @@ fn spectrum_listening_switches_without_callback_allocation_or_release() {
                 .set_monitor_selection(MonitorSelection::new(band, Some(90), Some(700)).unwrap())
                 .unwrap();
         }
+        if band == MonitorBand::High {
+            control
+                .set_monitor_selection(
+                    MonitorSelection::from(MonitorBand::Sub)
+                        .toggle(MonitorBand::Mid)
+                        .toggle(MonitorBand::High),
+                )
+                .unwrap();
+        }
         let usage = allocation_counter::measure(|| {
-            callback.render_and_mix(&mut frames, &mut scratch);
+            for _ in 0..5 {
+                callback.render_and_mix(&mut frames, &mut scratch);
+            }
         });
         assert_eq!(
             (
@@ -291,6 +311,51 @@ fn spectrum_listening_switches_without_callback_allocation_or_release() {
                 usage.bytes_current
             ),
             (0, 0, 0, 0)
+        );
+    }
+}
+
+#[test]
+fn combined_monitor_bands_merge_neighbors_and_match_the_rendered_sum() {
+    use MonitorBand::*;
+    let rate = 48_000;
+    let (control, mut callback) = channel(rate);
+    let adjacent = MonitorSelection::from(Presence).toggle(High);
+    assert!(adjacent.contains(Presence) && adjacent.contains(High));
+    assert_eq!(adjacent.cutoffs_hz(), (Some(2000), None));
+    assert!(adjacent.response_db(rate)(6000.) > -0.01);
+    assert_eq!(adjacent.toggle(Presence), High.into());
+    assert_eq!(adjacent.toggle(Full), Full.into());
+    let edited = adjacent.with_cutoffs(Some(1500), Some(15000)).unwrap();
+    assert!(edited.modified());
+    assert_eq!(edited.toggle(High), adjacent);
+    let split = MonitorSelection::from(Sub).toggle(Mid).toggle(High);
+    control.set_monitor_selection(split).unwrap();
+    assert_eq!(control.snapshot().monitor, split);
+    let response = split.response_db(rate);
+    for (hz, pass) in [
+        (30., true),
+        (120., false),
+        (800., true),
+        (3500., false),
+        (10000., true),
+    ] {
+        let mut frames: Vec<Frame> = (0..9600)
+            .map(|i| {
+                let t = std::f64::consts::TAU * hz * i as f64 / rate as f64;
+                [t.sin() as f32; 2]
+            })
+            .collect();
+        for block in frames.chunks_mut(128) {
+            callback.render_and_mix(block, &mut [[0.; 2]; 128]);
+        }
+        let power = frames[4800..].iter().map(|f| f[0].powi(2)).sum::<f32>() / 2400.;
+        let db = 10. * power.log10();
+        assert!(if pass { db > -1. } else { db < -14. }, "{hz}: {db}");
+        assert!(
+            (response(hz) - db).abs() < 0.05,
+            "{hz}: {db} vs {}",
+            response(hz)
         );
     }
 }

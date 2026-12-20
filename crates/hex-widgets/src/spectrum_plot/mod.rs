@@ -124,8 +124,15 @@ pub struct SpectrumPlotConfig {
 /// A control-side filter curve in normalized log-frequency x and relative dB.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpectrumPlotResponse {
-    pub passband: [f32; 2],
+    /// Ordered, non-overlapping intervals normalized to the log-frequency axis.
+    pub passbands: Arc<[[f32; 2]]>,
     pub curve_db: Arc<[[f32; 2]]>,
+}
+
+impl SpectrumPlotResponse {
+    pub fn outer_edges(&self) -> Option<[f32; 2]> {
+        Some([self.passbands.first()?[0], self.passbands.last()?[1]])
+    }
 }
 
 impl Default for SpectrumPlotConfig {

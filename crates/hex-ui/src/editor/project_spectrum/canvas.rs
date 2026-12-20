@@ -191,7 +191,7 @@ impl Edge {
                 high = (value < max).then_some(value);
             }
         }
-        MonitorSelection::new(current.band(), low, high).ok()
+        current.with_cutoffs(low, high).ok()
     }
 }
 
@@ -204,7 +204,10 @@ pub(super) fn interactive_plot(
 ) -> gpui::Div {
     let axes = config.show_axes;
     let max = config.max_hz;
-    let edges = config.response.as_ref().map(|response| response.passband);
+    let edges = config
+        .response
+        .as_ref()
+        .and_then(|response| response.outer_edges());
     let plot = layered_spectrum_plot_with_config(layers, config, style);
     let Some(edges) = edges else {
         drag.0.set(None);
@@ -712,20 +715,23 @@ impl ProjectSpectrumControlsCanvas {
             .child(if active.band() == MonitorBand::Full {
                 div().child(theme::text("listen"))
             } else {
-                let (low, high) = active.cutoffs_hz();
-                let range = match (low, high) {
-                    (Some(lo), Some(hi)) => format!("{lo}–{hi} hz"),
-                    (Some(lo), None) => format!(">{lo} hz"),
-                    (None, Some(hi)) => format!("<{hi} hz"),
-                    _ => "full range".to_string(),
-                };
+                let range = active
+                    .ranges()
+                    .map(|(low, high)| match (low, high) {
+                        (Some(lo), Some(hi)) => format!("{lo}–{hi} hz"),
+                        (Some(lo), None) => format!(">{lo} hz"),
+                        (None, Some(hi)) => format!("<{hi} hz"),
+                        _ => "full range".to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" + ");
                 div()
                     .debug_selector(|| "project-spectrum-listening-range".into())
                     .text_color(rgb(style.accent))
                     .child(theme::text(range))
             })
             .children(buttons.into_iter().map(|(band, id, label, tooltip)| {
-                let modified = active.band() == band && active.modified();
+                let modified = active.contains(band) && active.modified();
                 let mut style = style;
                 if modified {
                     // Keep the edited preset distinct even with a warm theme accent.
@@ -745,7 +751,7 @@ impl ProjectSpectrumControlsCanvas {
                     } else {
                         tooltip
                     },
-                    active.band() == band,
+                    active.contains(band),
                     style,
                     editor.clone(),
                     move |view, cx| view.toggle_spectrum_band(band, cx),
