@@ -605,6 +605,12 @@ impl Render for ProjectStereoCanvas {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct ListeningControls {
+    pub(super) band: Option<MonitorSelection>,
+    pub(super) mono: bool,
+}
+
 /// Isolated floating spectrum controls strip hosted above `ProjectSpectrumCanvas`
 /// in the sibling playback overlay so live spectrum frames never invalidate
 /// `EditorView` while controls stay clickable above the plot.
@@ -613,7 +619,7 @@ pub(in crate::editor) struct ProjectSpectrumControlsCanvas {
     expanded: bool,
     show_analyzer_pills: bool,
     options: DisplayOptions,
-    monitor_band: Option<MonitorSelection>,
+    listening: ListeningControls,
     monitor_reference: Option<bool>,
     style: ControlStyle,
 }
@@ -625,7 +631,7 @@ impl ProjectSpectrumControlsCanvas {
             expanded: true,
             show_analyzer_pills: false,
             options: DisplayOptions::default(),
-            monitor_band: None,
+            listening: ListeningControls::default(),
             monitor_reference: None,
             style,
         }
@@ -636,14 +642,14 @@ impl ProjectSpectrumControlsCanvas {
         expanded: bool,
         show_analyzer_pills: bool,
         options: DisplayOptions,
-        monitor_band: Option<MonitorSelection>,
+        listening: ListeningControls,
         monitor_reference: Option<bool>,
         style: ControlStyle,
     ) -> bool {
         if self.expanded == expanded
             && self.show_analyzer_pills == show_analyzer_pills
             && self.options == options
-            && self.monitor_band == monitor_band
+            && self.listening == listening
             && self.monitor_reference == monitor_reference
             && self.style == style
         {
@@ -652,7 +658,7 @@ impl ProjectSpectrumControlsCanvas {
         self.expanded = expanded;
         self.show_analyzer_pills = show_analyzer_pills;
         self.options = options;
-        self.monitor_band = monitor_band;
+        self.listening = listening;
         self.monitor_reference = monitor_reference;
         self.style = style;
         true
@@ -660,9 +666,39 @@ impl ProjectSpectrumControlsCanvas {
 
     pub(super) fn listening_controls(
         editor: WeakEntity<EditorView>,
-        active: MonitorSelection,
+        listening: ListeningControls,
         style: ControlStyle,
     ) -> gpui::Div {
+        let mono = Self::pill_button(
+            "project-spectrum-mono",
+            "mono",
+            "sum mix and reference to mono (saved with project)",
+            listening.mono,
+            style,
+            editor.clone(),
+            |view, _, cx| {
+                view.toggle_main_mono();
+                cx.notify();
+            },
+        );
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .px_1()
+            .h(px(20.0))
+            .bg(Hsla::from(rgb(style.background)).opacity(0.78))
+            .rounded_bl(px(3.0))
+            .text_color(rgb(style.muted))
+            .text_size(px(8.5))
+            .whitespace_nowrap()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
+        let Some(active) = listening.band else {
+            return row.child(mono);
+        };
         let buttons = [
             (
                 MonitorBand::Full,
@@ -674,93 +710,79 @@ impl ProjectSpectrumControlsCanvas {
                 MonitorBand::Sub,
                 "project-spectrum-listen-sub",
                 "sub",
-                "listen below 60 hz",
+                "listen below 60 hz · cmd-click to combine bands",
             ),
             (
                 MonitorBand::Low,
                 "project-spectrum-listen-low",
                 "low",
-                "listen from 60 to 250 hz",
+                "listen from 60 to 250 hz · cmd-click to combine bands",
             ),
             (
                 MonitorBand::Mid,
                 "project-spectrum-listen-mid",
                 "mid",
-                "listen from 250 hz to 2 khz",
+                "listen from 250 hz to 2 khz · cmd-click to combine bands",
             ),
             (
                 MonitorBand::Presence,
                 "project-spectrum-listen-presence",
                 "presence",
-                "listen from 2 to 6 khz",
+                "listen from 2 to 6 khz · cmd-click to combine bands",
             ),
             (
                 MonitorBand::High,
                 "project-spectrum-listen-high",
                 "high",
-                "listen above 6 khz",
+                "listen above 6 khz · cmd-click to combine bands",
             ),
         ];
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .px_1()
-            .h(px(20.0))
-            .bg(Hsla::from(rgb(style.background)).opacity(0.78))
-            .rounded_bl(px(3.0))
-            .text_color(rgb(style.muted))
-            .text_size(px(8.5))
-            .whitespace_nowrap()
-            .child(if active.band() == MonitorBand::Full {
-                div().child(theme::text("listen"))
-            } else {
-                let range = active
-                    .ranges()
-                    .map(|(low, high)| match (low, high) {
-                        (Some(lo), Some(hi)) => format!("{lo}–{hi} hz"),
-                        (Some(lo), None) => format!(">{lo} hz"),
-                        (None, Some(hi)) => format!("<{hi} hz"),
-                        _ => "full range".to_string(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" + ");
-                div()
-                    .debug_selector(|| "project-spectrum-listening-range".into())
-                    .text_color(rgb(style.accent))
-                    .child(theme::text(range))
-            })
-            .children(buttons.into_iter().map(|(band, id, label, tooltip)| {
-                let modified = active.contains(band) && active.modified();
-                let mut style = style;
+        row.child(if active.band() == MonitorBand::Full {
+            div().child(theme::text("listen"))
+        } else {
+            let range = active
+                .ranges()
+                .map(|(low, high)| match (low, high) {
+                    (Some(lo), Some(hi)) => format!("{lo}–{hi} hz"),
+                    (Some(lo), None) => format!(">{lo} hz"),
+                    (None, Some(hi)) => format!("<{hi} hz"),
+                    _ => "full range".to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(" + ");
+            div()
+                .debug_selector(|| "project-spectrum-listening-range".into())
+                .text_color(rgb(style.accent))
+                .child(theme::text(range))
+        })
+        .children(buttons.into_iter().map(|(band, id, label, tooltip)| {
+            let modified = active.contains(band) && active.modified();
+            let mut style = style;
+            if modified {
+                // Keep the edited preset distinct even with a warm theme accent.
+                let amber = 0xffb65c;
+                style.accent = if theme::contrast_ratio(style.accent, amber) > 1.4 {
+                    amber
+                } else {
+                    0x9567df
+                };
+                style.accent_text = theme::readable_text(style.accent, style.accent_text);
+            }
+            Self::pill_button(
+                id,
+                label,
                 if modified {
-                    // Keep the edited preset distinct even with a warm theme accent.
-                    let amber = 0xffb65c;
-                    style.accent = if theme::contrast_ratio(style.accent, amber) > 1.4 {
-                        amber
-                    } else {
-                        0x9567df
-                    };
-                    style.accent_text = theme::readable_text(style.accent, style.accent_text);
-                }
-                Self::pill_button(
-                    id,
-                    label,
-                    if modified {
-                        "restore preset cutoffs"
-                    } else {
-                        tooltip
-                    },
-                    active.contains(band),
-                    style,
-                    editor.clone(),
-                    move |view, cx| view.toggle_spectrum_band(band, cx),
-                )
-            }))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                    "restore preset cutoffs"
+                } else {
+                    tooltip
+                },
+                active.contains(band),
+                style,
+                editor.clone(),
+                move |view, combine, cx| view.toggle_spectrum_band(band, combine, cx),
+            )
+        }))
+        .child(mono)
     }
 
     fn pill_button(
@@ -770,7 +792,7 @@ impl ProjectSpectrumControlsCanvas {
         active: bool,
         style: ControlStyle,
         editor: WeakEntity<EditorView>,
-        on_click: impl Fn(&mut EditorView, &mut Context<EditorView>) + 'static,
+        on_click: impl Fn(&mut EditorView, bool, &mut Context<EditorView>) + 'static,
     ) -> gpui::Stateful<gpui::Div> {
         let bg: Hsla = if active {
             rgb(style.accent).into()
@@ -811,9 +833,11 @@ impl ProjectSpectrumControlsCanvas {
                 })
                 .into()
             })
-            .on_click(move |_, _, cx| {
+            .on_click(move |event, _, cx| {
                 cx.stop_propagation();
-                let _ = editor.update(cx, |view, cx| on_click(view, cx));
+                let _ = editor.update(cx, |view, cx| {
+                    on_click(view, event.modifiers().platform, cx)
+                });
             })
     }
 }
@@ -843,7 +867,7 @@ impl Render for ProjectSpectrumControlsCanvas {
                 false,
                 style,
                 self.editor.clone(),
-                |view, cx| view.cycle_project_spectrum_slope(cx),
+                |view, _, cx| view.cycle_project_spectrum_slope(cx),
             );
             let smooth_btn = Self::pill_button(
                 "project-spectrum-smoothing",
@@ -852,7 +876,7 @@ impl Render for ProjectSpectrumControlsCanvas {
                 false,
                 style,
                 self.editor.clone(),
-                |view, cx| view.cycle_project_spectrum_smoothing(cx),
+                |view, _, cx| view.cycle_project_spectrum_smoothing(cx),
             );
             let range_btn = Self::pill_button(
                 "project-spectrum-range",
@@ -861,7 +885,7 @@ impl Render for ProjectSpectrumControlsCanvas {
                 false,
                 style,
                 self.editor.clone(),
-                |view, cx| view.cycle_project_spectrum_range(cx),
+                |view, _, cx| view.cycle_project_spectrum_range(cx),
             );
             let peak_btn = Self::pill_button(
                 "project-spectrum-peak",
@@ -870,7 +894,7 @@ impl Render for ProjectSpectrumControlsCanvas {
                 options.peak_mode == PeakMode::Hold,
                 style,
                 self.editor.clone(),
-                |view, cx| view.cycle_project_spectrum_peak_mode(cx),
+                |view, _, cx| view.cycle_project_spectrum_peak_mode(cx),
             );
             let freeze_btn = Self::pill_button(
                 "project-spectrum-freeze",
@@ -879,7 +903,7 @@ impl Render for ProjectSpectrumControlsCanvas {
                 options.frozen,
                 style,
                 self.editor.clone(),
-                |view, cx| view.toggle_project_spectrum_freeze(cx),
+                |view, _, cx| view.toggle_project_spectrum_freeze(cx),
             );
             let mut controls = div()
                 .flex()
@@ -894,7 +918,7 @@ impl Render for ProjectSpectrumControlsCanvas {
                     options.compare_reference,
                     style,
                     self.editor.clone(),
-                    |view, cx| view.toggle_reference_spectrum_compare(cx),
+                    |view, _, cx| view.toggle_reference_spectrum_compare(cx),
                 );
                 let ab_btn = Self::pill_button(
                     "project-spectrum-ab",
@@ -903,7 +927,7 @@ impl Render for ProjectSpectrumControlsCanvas {
                     monitor_reference,
                     style,
                     self.editor.clone(),
-                    |view, cx| view.toggle_reference_audition(cx),
+                    |view, _, cx| view.toggle_reference_audition(cx),
                 );
                 controls = controls.children([compare_btn, ab_btn]);
             }
@@ -957,18 +981,12 @@ impl Render for ProjectSpectrumControlsCanvas {
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
 
-        div()
-            .relative()
-            .size_full()
-            .child(header)
-            .when_some(self.monitor_band, |root, active| {
-                root.child(
-                    Self::listening_controls(self.editor.clone(), active, style)
-                        .absolute()
-                        .top(px(22.0))
-                        .right_0(),
-                )
-            })
+        div().relative().size_full().child(header).child(
+            Self::listening_controls(self.editor.clone(), self.listening, style)
+                .absolute()
+                .top(px(22.0))
+                .right_0(),
+        )
     }
 }
 

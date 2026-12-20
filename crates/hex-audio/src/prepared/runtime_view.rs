@@ -71,6 +71,13 @@ impl ActivePublication {
     }
 }
 impl RuntimeRef<'_> {
+    pub(super) fn main_mono(&self) -> bool {
+        match self {
+            Self::Ordinary(p) => p.main_mono(),
+            Self::Eligible(p) => p.main_mono(),
+        }
+    }
+
     pub(super) fn priority_stop_fade_frames(&self) -> u32 {
         match self {
             Self::Ordinary(p) => p.priority_stop_fade_frames(),

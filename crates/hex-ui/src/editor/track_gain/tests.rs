@@ -423,6 +423,11 @@ fn degraded_group_volume_recovery(cx: &mut TestAppContext, released: bool, faile
             mode: hex_session::DocumentAudioMode::Resident,
         });
         view.device_panel.degraded_plugins = Default::default();
+        // The fixture installs the fresh endpoint in place of the matched Opened event.
+        assert_eq!(
+            view.audio_pub.pending_restart_request.take(),
+            Some((generation, view.audio_pub.restart_request_id))
+        );
         view.audio_pub.applied_project_revision = Some(revision);
         assert!(view.audio_pub.recovery.opened(recovery));
         assert!(view.audio_pub.recovery.restored(recovery));
@@ -657,6 +662,11 @@ fn degraded_plugin_track_pan_and_main_volume_recover_automatically(cx: &mut Test
             mode: hex_session::DocumentAudioMode::Resident,
         });
         view.device_panel.degraded_plugins = Default::default();
+        // The fixture installs the fresh endpoint in place of the matched Opened event.
+        assert_eq!(
+            view.audio_pub.pending_restart_request.take(),
+            Some((generation, view.audio_pub.restart_request_id))
+        );
         view.audio_pub.applied_project_revision = Some(revision);
         assert!(view.audio_pub.recovery.opened(recovery));
         assert!(view.audio_pub.recovery.restored(recovery));

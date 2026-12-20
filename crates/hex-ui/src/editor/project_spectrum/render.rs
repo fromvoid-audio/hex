@@ -96,6 +96,13 @@ impl EditorView {
         let height = self.project_spectrum_height(window, chrome);
         let active_theme = theme::ActiveTheme::get(cx);
         let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
+        let listening = super::canvas::ListeningControls {
+            band: self.spectrum_monitor_band(),
+            mono: self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.project.main_mono()),
+        };
         let full_plot = self.project_spectrum_full_plot_visible(window, chrome);
         let options = self.device_panel.project_spectrum.options;
         let inner_w =
@@ -171,13 +178,12 @@ impl EditorView {
                     };
                 let has_reference = self.has_reference_track();
                 let monitor_reference = self.device_panel.reference_player.monitor_reference;
-                let monitor_band = self.spectrum_monitor_band();
                 controls_entity.update(cx, |view, cx| {
                     if view.sync(
                         expanded,
                         show_analyzer_pills,
                         options,
-                        monitor_band,
+                        listening,
                         has_reference.then_some(monitor_reference),
                         style,
                     ) {
@@ -289,13 +295,11 @@ impl EditorView {
                 );
 
             if expanded {
-                if let Some(active) = self.spectrum_monitor_band() {
-                    header = header.child(ProjectSpectrumControlsCanvas::listening_controls(
-                        editor.clone(),
-                        active,
-                        style,
-                    ));
-                }
+                header = header.child(ProjectSpectrumControlsCanvas::listening_controls(
+                    editor.clone(),
+                    listening,
+                    style,
+                ));
                 let (layers, _) = self
                     .project_spectrum_layers_and_legend(std::time::Instant::now(), active_theme);
                 let mut config = self.project_spectrum_config(Vec::new());

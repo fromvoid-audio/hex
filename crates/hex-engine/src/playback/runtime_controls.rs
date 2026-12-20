@@ -2,6 +2,11 @@
 use super::*;
 
 impl Playback {
+    /// Whether the installed main mix folds stereo to mono, independent of gain.
+    pub fn main_mono(&self) -> bool {
+        self.project.master_mix().mono()
+    }
+
     pub fn prepared_revision(&self) -> Option<&Arc<PreparedRevision>> {
         self.prepared_revision.as_ref()
     }

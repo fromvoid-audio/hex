@@ -123,6 +123,11 @@ impl ClaimedAudioCandidateRuntime {
         self.current_playback()
             .map(Playback::device_insert_fade_frames)
     }
+    /// Mirror the installed main mix for downstream reference monitoring.
+    pub fn main_mono(&self) -> bool {
+        self.current_playback().is_some_and(Playback::main_mono)
+    }
+
     /// Output bridge length for a priority Stop on the installed graph.
     pub fn priority_stop_fade_frames(&self) -> u32 {
         self.current_playback()
