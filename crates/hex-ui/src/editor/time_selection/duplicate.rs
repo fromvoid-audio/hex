@@ -58,7 +58,7 @@ impl EditorView {
         {
             return false;
         }
-        let Some(range) = self.normalized_time_selection() else {
+        let Some(range) = self.content_time_selection() else {
             self.error = Some("time selection no longer belongs to current tracks".into());
             return true;
         };
@@ -176,7 +176,7 @@ impl EditorView {
             && self.mode == EditorMode::Arrangement
             && !self.edit_pending()
             && !self.time_duplicate_input_blocked()
-            && let Some(range) = self.normalized_time_selection()
+            && let Some(range) = self.content_time_selection()
         {
             self.start_time_duplicate(range, remaining);
         }
@@ -305,7 +305,7 @@ impl EditorView {
                     && self.interaction.selection_intent_epoch
                         == Some(pending.selection_intent_epoch)
                     && self.interaction.time_selection_project_scope == pending.project_scope
-                    && self.normalized_time_selection().as_ref() == Some(&pending.source)
+                    && self.content_time_selection().as_ref() == Some(&pending.source)
             })
     }
 
@@ -421,7 +421,7 @@ impl EditorView {
         if pending.source_revision.checked_add(1) != Some(view.revision)
             || self.interaction.selection_intent_epoch != Some(pending.selection_intent_epoch)
             || self.interaction.time_selection_project_scope != pending.project_scope
-            || self.normalized_time_selection().as_ref() != Some(&pending.source)
+            || self.content_time_selection().as_ref() != Some(&pending.source)
             || self.mode != EditorMode::Arrangement
         {
             return;

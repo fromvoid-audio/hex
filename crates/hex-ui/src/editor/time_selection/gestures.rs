@@ -73,6 +73,45 @@ impl EditorView {
         .ok()
     }
 
+    /// Only a selection confined to a group lane represents its whole subtree.
+    /// Rectangles spanning several lanes retain their visible-row semantics.
+    pub(in crate::editor) fn selected_group_lane(&self) -> Option<TrackId> {
+        let selection = self.interaction.time_selection?;
+        let id = selection.anchor_track?;
+        if self.interaction.time_selection_project_scope || selection.end_track != Some(id) {
+            return None;
+        }
+        self.state
+            .as_ref()?
+            .project
+            .track(id)?
+            .is_group()
+            .then_some(id)
+    }
+
+    pub(in crate::editor) fn group_edit_tracks(&self, group: TrackId) -> Option<Vec<TrackId>> {
+        let project = &self.state.as_ref()?.project;
+        let span = project.track_hierarchy().ok()?.row(group)?.subtree_range();
+        Some(
+            project
+                .tracks()
+                .get(span)?
+                .iter()
+                .map(|track| track.id())
+                .collect(),
+        )
+    }
+
+    /// Keep the group row as the transfer anchor, including when descendants
+    /// are folded. Output mute and visual selection still use the lane alone.
+    pub(in crate::editor) fn content_time_selection(&self) -> Option<hex_project::TimeRange> {
+        let range = self.normalized_time_selection()?;
+        let Some(group) = self.selected_group_lane() else {
+            return Some(range);
+        };
+        hex_project::TimeRange::new(self.group_edit_tracks(group)?, range.start(), range.end()).ok()
+    }
+
     /// A Shift-click can extend only a live cursor in the current document.
     pub(super) fn time_selection_cursor_anchor(&self, extend: bool) -> Option<EditCursor> {
         if !extend {
