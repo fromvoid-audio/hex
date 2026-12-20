@@ -5266,3 +5266,55 @@ fn split_guards_both_outer_pieces_and_the_selected_middle(cx: &mut TestAppContex
         }
     }
 }
+
+#[gpui::test]
+fn midi_split_accepts_rounded_sixty_fourth_and_logs_one_frame_short(cx: &mut TestAppContext) {
+    cx.update(super::bind_editor_keys);
+    let (project, source, _, _) = midi_project();
+    let mut model = Editor::new(project, 8).unwrap();
+    model
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+            beat: BeatTime::from_raw(0),
+            tempo: hex_project::Tempo::new(128_000_000).unwrap(),
+        }))
+        .unwrap();
+    let dir = crate::test_temp::TestTempDir::uncreated("hex-split-diagnostics");
+    let mut log = hex_diagnostics::SessionLog::start(dir.path().to_path_buf()).unwrap();
+    cx.update(|cx| {
+        crate::diagnostics::install_session_log(cx, Ok(log.handle()));
+        crate::diagnostics::install_action_diagnostics(cx, true);
+    });
+    let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    // At 48 kHz and 128 bpm this MIDI clip starts at 22500. A 1/64
+    // spans 1406.25 frames, so its nearest representable cut is 23906.
+    for frame in [23905, 23906] {
+        editor.update(cx, |view, cx| {
+            view.interaction.edit_cursor = Some(super::edit_cursor::EditCursor::new(
+                Some(source),
+                frame,
+                view.project_generation,
+            ));
+            cx.notify();
+        });
+        visual.simulate_keystrokes("e");
+        editor.read_with(cx, |view, _| {
+            assert_eq!(
+                view.test_probes.last_enqueued_edit.is_some(),
+                frame == 23906,
+                "frame {frame}"
+            );
+        });
+    }
+    log.shutdown().unwrap();
+    let text = std::fs::read_to_string(log.path()).unwrap();
+    let refusal = text
+        .lines()
+        .find(|line| line.contains("stage=split_refused"))
+        .unwrap();
+    assert!(
+        refusal.contains("start_frame=22500 end_frame=23905 minimum_end_frame=23906"),
+        "{refusal}"
+    );
+}
