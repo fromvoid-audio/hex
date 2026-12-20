@@ -293,6 +293,38 @@ impl EditorView {
         Ok(())
     }
 
+    /// Only a released, refused VST3 preview can be cancelled away from its
+    /// control. Recording and output recovery have their own terminal owners.
+    pub(super) fn refused_vst3_preview(&self) -> Option<GestureKey> {
+        let gesture = &self.device_panel.gesture;
+        if !gesture.is_recovery_pending() || gesture.has_pending_requests() {
+            return None;
+        }
+        let snapshot = gesture.snapshot()?;
+        (matches!(snapshot.target, GestureTarget::PluginParameter { .. })
+            && snapshot.key.generation == self.project_generation
+            && !self.owns_vst3_recording(snapshot.key)
+            && !self
+                .audio_pub
+                .recovery
+                .holds_stranded_gesture_for(snapshot.key))
+        .then_some(snapshot.key)
+    }
+
+    pub(super) fn cancel_refused_vst3_preview(&mut self) -> bool {
+        if self.refused_vst3_preview().is_none() {
+            return false;
+        }
+        // Keep the worker's preview and edit barriers until the keyed Cancel
+        // is acknowledged. A second refusal can be retried through this path.
+        if let Err(reason) = self.cancel_device_gesture() {
+            self.error = Some(reason.into());
+        } else {
+            self.wake_poll();
+        }
+        true
+    }
+
     pub fn cancel_device_gesture(&mut self) -> Result<(), &'static str> {
         self.device_panel.gesture.cancel()?;
         self.recording.console_automation.graph_pair = None;

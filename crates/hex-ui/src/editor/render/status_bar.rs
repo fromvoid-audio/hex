@@ -100,6 +100,29 @@ impl EditorView {
                     .child(unsaved_slot),
             )
             .child(status_divider(active_theme));
+        if let Some(key) = self.refused_vst3_preview() {
+            bar = bar.child(
+                div()
+                    .id("cancel-refused-vst3")
+                    .debug_selector(|| "cancel-refused-vst3".into())
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .px_1()
+                    .rounded(px(2.0))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Warning)))
+                    .hover(move |style| {
+                        style.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
+                    })
+                    .child(theme::text("esc · cancel vst3 edit"))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        cx.stop_propagation();
+                        if view.refused_vst3_preview() == Some(key) {
+                            view.cancel_refused_vst3_preview();
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
         let node_value = self.automation_value_control(cx);
         let scan_status = self.plugin_scan_status();
         let plugin_status = self
