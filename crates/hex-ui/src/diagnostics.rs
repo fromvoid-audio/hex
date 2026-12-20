@@ -49,6 +49,7 @@ struct SessionDiagnostics {
     audio_flags: AudioDiagnosticsFlags,
     action_observer: Option<Arc<DiagnosticObserver>>,
     audio_snapshot: Option<AudioSnapshot>,
+    audio_overruns: Option<(u64, u64, u64)>,
     audio_losses: Option<(u64, u64, u64)>,
     last_native_latency_restart: Option<hex_audio::prepared::AppliedAudioSource>,
     handle: Result<DiagnosticsHandle, String>,
@@ -67,6 +68,7 @@ pub fn install_session_log(cx: &mut App, handle: Result<DiagnosticsHandle, Strin
         audio_flags: AudioDiagnosticsFlags::OFF,
         action_observer: None,
         audio_snapshot: None,
+        audio_overruns: None,
         audio_losses: None,
         last_native_latency_restart: None,
         handle,
@@ -1063,5 +1065,53 @@ mod tests {
             3,
             "expected 1 log for source_a, 1 for source_b, and 1 after OutputRebound; got:\n{contents}"
         );
+    }
+
+    #[gpui::test]
+    fn audio_poll_reports_new_misses_and_starvation_once_per_output(cx: &mut gpui::TestAppContext) {
+        let dir = crate::test_temp::TestTempDir::uncreated("hex-audio-overrun-log");
+        let mut log = hex_diagnostics::SessionLog::start(dir.path().to_path_buf()).unwrap();
+        let _serial = hex_audio::worker_fixture::serial_output();
+        let (mut output, _backend) =
+            hex_audio::worker_fixture::open_after_retirement(48_000, true).unwrap();
+        let mut audio = crate::EditorAudio {
+            control: output.take_client().unwrap(),
+            sample_rate: 48_000,
+            label: "private device".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        };
+        cx.update(|cx| {
+            install_session_log(cx, Ok(log.handle()));
+            install_audio_diagnostics(cx, AudioDiagnosticsFlags::PUBLICATION);
+            record_audio(cx, Some(&mut audio));
+            let status = audio.status().unwrap();
+            status.deadline_misses.store(9, Relaxed);
+            status.stream_starved_callbacks.store(1, Relaxed);
+            record_audio(cx, Some(&mut audio));
+            record_audio(cx, Some(&mut audio));
+            audio
+                .status()
+                .unwrap()
+                .stream_starved_callbacks
+                .store(2, Relaxed);
+            record_audio(cx, Some(&mut audio));
+            install_audio_diagnostics(cx, AudioDiagnosticsFlags::OFF);
+            audio.status().unwrap().deadline_misses.store(10, Relaxed);
+            record_audio(cx, Some(&mut audio));
+        });
+        log.shutdown().unwrap();
+        let text = std::fs::read_to_string(log.path()).unwrap();
+        let incidents = text
+            .lines()
+            .filter(|line| line.contains("stage=audio_overrun"))
+            .collect::<Vec<_>>();
+        assert_eq!(incidents.len(), 2);
+        assert!(incidents[0].contains("level=warn category=audio"));
+        assert!(incidents[0].contains("deadline_misses=9 starved_callbacks=1"));
+        assert!(incidents[0].contains("missing_details=9"));
+        assert!(incidents[1].contains("deadline_misses=9 starved_callbacks=2"));
+        assert!(incidents[1].contains("missing_details=0"));
+        assert!(!text.contains("private device"));
     }
 }
