@@ -2257,3 +2257,68 @@ fn paired_eq_automation_commits_with_resident_sampler_as_one_undo_step() {
     assert_eq!(lane_count(&run(Request::Undo).state.project), 0);
     assert_eq!(lane_count(&run(Request::Redo).state.project), 2);
 }
+
+#[test]
+fn sampler_sync_undo_redo_and_reopen_keep_the_original_binding() {
+    use crate::service::{SamplerEdit, SamplerParameterEdit, SamplerParameterOwner};
+    use sampler_export::tests::{Files, event};
+    let files = Files::new(true);
+    let saved = files.source().with_file_name("sync.hex");
+    let service = sample_service();
+    let initial = event(&service);
+    let project_generation = initial
+        .state
+        .canonical_audio_source
+        .as_ref()
+        .unwrap()
+        .context()
+        .project_generation;
+    service
+        .submit(Request::LoadFirstSampler {
+            request_id: 9,
+            project_generation,
+            revision: initial.state.revision,
+            target: crate::service::SamplerLoadTarget::NewTrack { before_track: None },
+            path: files.source().to_owned(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        })
+        .unwrap();
+    let loaded = event(&service);
+    assert!(loaded.error.is_none(), "{:?}", loaded.error);
+    let track = loaded.state.project.tracks()[0].id();
+    let device = loaded.state.project.tracks()[0].instrument().unwrap().id();
+    let state = |e: &Event| {
+        assert!(e.error.is_none(), "{:?}", e.error);
+        e.state.project.device(device).unwrap().state().clone()
+    };
+    let original = state(&loaded);
+    let parameter = hex_engine::SamplerParameter::SyncBeats;
+    service
+        .submit(Request::SamplerEdit(SamplerEdit::Parameter(
+            SamplerParameterEdit {
+                request_id: 10,
+                project_generation,
+                revision: loaded.state.revision,
+                owner: SamplerParameterOwner::Track(track),
+                device,
+                parameter,
+                value: 3.5,
+                cancel: Arc::new(AtomicBool::new(false)),
+            },
+        )))
+        .unwrap();
+    let synced = state(&event(&service));
+    assert_eq!(
+        hex_engine::sampler_parameter_value_on_control(parameter, &synced).unwrap(),
+        3.5
+    );
+    assert_eq!(synced.asset_references(), original.asset_references());
+    service.submit(Request::Undo).unwrap();
+    assert_eq!(state(&event(&service)), original);
+    service.submit(Request::Redo).unwrap();
+    assert_eq!(state(&event(&service)), synced);
+    service.submit(Request::SaveNew(saved.clone())).unwrap();
+    assert!(event(&service).error.is_none());
+    service.submit(Request::Open(saved)).unwrap();
+    assert_eq!(state(&event(&service)), synced);
+}
