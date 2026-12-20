@@ -276,12 +276,12 @@ fn negative_event_retains_live_cursor_and_original_pcm_on_left_extension_without
 #[test]
 fn tempo_run_repeat_with_retained_fade_seeks_without_allocating() -> Result<(), Box<dyn Error>> {
     for reversed in [false, true] {
-        check_tempo_repeat(reversed)?;
+        check_tempo_repeat(reversed, false)?;
     }
-    Ok(())
+    check_tempo_repeat(true, true)
 }
 
-fn check_tempo_repeat(reversed: bool) -> Result<(), Box<dyn Error>> {
+fn check_tempo_repeat(reversed: bool, legacy_frame: bool) -> Result<(), Box<dyn Error>> {
     use hex_project::{
         AudioViewResizeOperation, BeatTime, ClipCommand, Tempo, TrackCommand, WarpMode,
         default_audio_warp,
@@ -297,16 +297,18 @@ fn check_tempo_repeat(reversed: bool) -> Result<(), Box<dyn Error>> {
     else {
         return Err("import".into());
     };
-    let warp = default_audio_warp(
-        editor.project().clip(clip).ok_or("clip")?,
-        editor.project().tempo_map(),
-        WarpMode::RePitch,
-    )?;
-    for command in [
-        Command::from(ClipCommand::SetAudioClipWarp {
+    if !legacy_frame {
+        let warp = default_audio_warp(
+            editor.project().clip(clip).ok_or("clip")?,
+            editor.project().tempo_map(),
+            WarpMode::RePitch,
+        )?;
+        editor.execute(Command::from(ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        }),
+        }))?;
+    }
+    for command in [
         Command::from(ClipCommand::SetClipFades {
             clip,
             fade_in: 120,
@@ -327,6 +329,14 @@ fn check_tempo_repeat(reversed: bool) -> Result<(), Box<dyn Error>> {
     }
     if reversed {
         editor.execute(Command::from(ClipCommand::ReverseClips(vec![clip])))?;
+    }
+    if legacy_frame {
+        let mut snapshot = editor.project().snapshot();
+        let row = &mut snapshot.tracks[0].audio_clips_mut()?[0];
+        let domain = Arc::make_mut(&mut row.edit.as_mut().ok_or("audio edit")?.domain);
+        domain.fade_clock = hex_project::AudioClipFadeClock::LegacyRoot;
+        domain.fade = hex_project::ClipFade::new(24000, 0, 120, 120)?;
+        editor = Editor::new(Project::from_snapshot(snapshot)?, 8)?;
     }
     let media = BTreeMap::from([(asset, Audio::new(48_000, (0..24_000).map(value).collect())?)]);
     let revision =

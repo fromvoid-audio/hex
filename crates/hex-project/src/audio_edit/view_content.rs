@@ -15,8 +15,6 @@ impl AudioViewProjection<'_> {
         if !view
             .base_placement
             .is_some_and(|p| p.mode == AudioViewMode::Repeat)
-            || (edit.domain.fade_clock == AudioClipFadeClock::LegacyRoot
-                && !edit.domain.fade.is_neutral())
         {
             return false;
         }

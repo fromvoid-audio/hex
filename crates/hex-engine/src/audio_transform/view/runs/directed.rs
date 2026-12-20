@@ -4,6 +4,30 @@
 use super::*;
 use crate::audio_transform::content::read_map;
 
+/// A migrated envelope follows the forward base, even for reflected PCM.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct FrameFade {
+    shape: hex_project::ClipFade,
+    start: u64,
+    delta: i128,
+    length: u64,
+}
+impl FrameFade {
+    pub(super) fn gain(&self, elapsed: u64, source: u64, phase: u64, period: u64) -> f32 {
+        let age = i128::from(elapsed) - self.delta;
+        if !(0..i128::from(self.length)).contains(&age) {
+            return 0.0;
+        }
+        let root = source + ((age as u64 % period) + phase) % period;
+        root.checked_sub(self.start)
+            .map_or(0.0, |age| self.shape.gain_at(age))
+    }
+}
+fn legacy(edit: &AudioClipEdit) -> bool {
+    edit.domain.fade_clock == hex_project::AudioClipFadeClock::LegacyRoot
+        && !edit.domain.fade.is_neutral()
+}
+
 pub(in crate::audio_transform) fn plan(
     clip: &hex_project::Clip,
     edit: &AudioClipEdit,
@@ -26,6 +50,16 @@ pub(in crate::audio_transform) fn plan(
             source: view.base_view_start,
             period,
             phase: placement.cycle_phase,
+            fade: if legacy(edit) {
+                Some(Arc::new(FrameFade {
+                    shape: edit.domain.fade,
+                    start: edit.domain.fade_start,
+                    delta: view.base_start_delta,
+                    length: view.base_length()?,
+                }))
+            } else {
+                None
+            },
         };
         return Ok(Some(loops::SharedLoopPlan::scheduled(
             edit.domain.clock.length(),
@@ -50,6 +84,16 @@ pub(in crate::audio_transform) fn plan(
     };
     split(&mut cuts, 1);
     split(&mut cuts, i128::from(count) - 1);
+    if legacy(edit) {
+        // A visible crop can begin in the middle of a representative run.
+        // Isolate both crop boundaries before baking its forward gain.
+        for edge in [view.window.start, view.window.end] {
+            split(
+                &mut cuts,
+                (i128::from(edge) - i128::from(first.elapsed_end)).div_euclid(period_raw) + 1,
+            );
+        }
+    }
     for point in tempo.points() {
         let beat = i128::from(point.beat().raw());
         let next = beat - first.root_origin;
@@ -192,8 +236,13 @@ impl AudioTransformPreparation {
             tempo_map,
             ..
         } = target;
+        let mut processing = std::borrow::Cow::Borrowed(edit);
+        if legacy(edit) {
+            Arc::make_mut(&mut processing.to_mut().domain).fade =
+                hex_project::ClipFade::neutral(edit.domain.fade.span())?;
+        }
         let root_at = |origin| {
-            let root = occurrence_edit(edit, origin, self, tempo_map)?;
+            let root = occurrence_edit(&processing, origin, self, tempo_map)?;
             self.prepare_audio_at_tempo_with_window(tempo_map, &root, asset, source, window_offset)
         };
         let Some(RepeatSchedule::Runs(program)) = plan.schedule() else {
@@ -238,6 +287,17 @@ impl AudioTransformPreparation {
             } else {
                 None
             };
+        let mut envelope = if legacy(edit) {
+            Some(
+                crate::audio_transform::DirectedMusicalDestinationFade::with_processing_tempo(
+                    target.clip,
+                    tempo_map,
+                    self.shared_tempo(edit.processing_tempo(tempo_map))?,
+                )?,
+            )
+        } else {
+            None
+        };
         let output_start = full.outer_frame_bounds().0;
         let reservation = self.reserve_with_eviction(bytes)?;
         let mut output = Vec::new();
@@ -348,6 +408,17 @@ impl AudioTransformPreparation {
                 crate::audio_transform::warp_law(view.read_resampler),
                 out,
             )?;
+            if let Some(envelope) = &mut envelope {
+                for (i, sample) in out.iter_mut().enumerate() {
+                    if let Some(age) = (span.first + i as u64)
+                        .checked_sub(program.read_origin)
+                        .filter(|age| *age < target.clip.duration())
+                    {
+                        let gain = envelope.gain_at(target.clip.start() + age)?;
+                        *sample = sample.map(|v| v * gain);
+                    }
+                }
+            }
         }
         if let Some(directed) = events.as_mut().and_then(|table| table.directed.as_mut()) {
             for i in 0..count {
