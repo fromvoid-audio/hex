@@ -94,6 +94,18 @@ impl SessionPlayback {
         }
         let old_output_latency = previous.main_output_latency_frames();
         let new_main_latency = self.revision.arrangement().main_latency_frames();
+        let compensation_pair = self
+            .compensation
+            .as_ref()
+            .zip(previous.compensation.as_ref());
+        // A loop toggle changes future wraps, not the queued Main samples.
+        // Keep the retained output delay and the upstream rings together
+        // when an ordinary edit leaves the signal graph intact.
+        let same_retained_graph = previous.device_transitions.main_pass_delay.is_some()
+            && same_base_timing
+            && !force_restart
+            && !continuous_insert
+            && compensation_pair.is_some_and(|(new, old)| new.graph == old.graph);
         let fits_retained_floor = previous.device_transitions.main_pass_delay.is_some()
             && !force_restart
             && mapped_main_clock
@@ -120,7 +132,7 @@ impl SessionPlayback {
                     confirmed_insert,
                     force_restart,
                     continuous_insert,
-                    mapped_main_clock,
+                    mapped_main_clock: mapped_main_clock || same_retained_graph,
                     demand_is_none: demand.is_none(),
                     old_output_latency,
                     new_main_latency,
@@ -267,10 +279,6 @@ impl SessionPlayback {
         } else {
             None
         };
-        let compensation_pair = self
-            .compensation
-            .as_ref()
-            .zip(previous.compensation.as_ref());
         let removed_return = compensation_pair
             .and_then(|(candidate, old)| old.graph.added_isolated_return_from(&candidate.graph));
         // A retained Return tail owns audible output outside the current graph,
@@ -461,7 +469,9 @@ impl SessionPlayback {
             });
         let planned_transfer = match (&self.compensation, &previous.compensation) {
             (None, Some(_)) | (Some(_), Some(_)) | (Some(_), None) if keeps_pass_clock => Some(0),
-            (Some(_), None) | (Some(_), Some(_)) if fits_retained_floor => Some(0),
+            (Some(_), None) | (Some(_), Some(_)) if fits_retained_floor && !same_retained_graph => {
+                Some(0)
+            }
             (Some(_), Some(_)) if hosted_move.is_some() || hosted_effect_move.is_some() => {
                 Some(HOSTED_MOVE_HISTORY_TRANSFER)
             }
