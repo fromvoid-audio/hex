@@ -477,6 +477,32 @@ fn reopening_saved_project_preserves_leftover_journal_on_first_edit() {
 }
 
 #[test]
+fn journal_open_skips_missing_media_from_removed_tracks_but_preserves_metadata() {
+    let directory = Temp::new();
+    let media = directory.0.join("removed.wav");
+    wav(&media, 8);
+    let service = directory.service();
+    wait(&service);
+    let imported = request(&service, Request::Import(media.clone()));
+    let track = imported.state.project.tracks()[0].id();
+    let asset = imported.state.project.tracks()[0].clips()[0].asset();
+    let removed = edit(
+        &service,
+        hex_project::TrackCommand::RemoveTrack(track).into(),
+    );
+    wait_for_checkpoint(&directory.slot(), &removed.state.project);
+    drop(service);
+    fs::remove_file(media).unwrap();
+
+    let source = ProjectSource::Journal(directory.slot());
+    assert!(missing_media_report(&source).unwrap().is_empty());
+    let restarted = directory.service();
+    wait(&restarted);
+    let opened = open(&restarted, source, BTreeMap::new());
+    assert!(opened.state.project.asset_offline(asset));
+}
+
+#[test]
 fn mixed_project_relink_recovery_save_as_current_and_session_round_trip() {
     let directory = Temp::new();
     let media = directory.0.join("OriginalCase.wav");
