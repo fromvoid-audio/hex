@@ -81,7 +81,6 @@ impl super::EditorView {
                 format!("{}/{}", meter.numerator(), meter.denominator())
             },
         );
-        let enabled = self.time_edit_admitted() && beat.is_some();
         div()
             .w(px(self.track_header_width()))
             .h_full()
@@ -94,7 +93,8 @@ impl super::EditorView {
             .child(self.time_button(
                 &meter_label,
                 "cycle meter at cursor snapped quarter · 4/4, 3/4, 6/8, 5/4",
-                enabled,
+                // Device gestures repeatedly queue edits. Only check admission on click.
+                beat.is_some(),
                 |view, _, _| view.cycle_meter(),
                 cx,
             ))
@@ -105,7 +105,7 @@ impl super::EditorView {
         &self,
         label: &str,
         description: &'static str,
-        enabled: bool,
+        meter_available: bool,
         handler: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
@@ -116,7 +116,7 @@ impl super::EditorView {
             .whitespace_nowrap()
             .h(px(super::arrangement::ARRANGEMENT_RULER_CONTROL_HEIGHT))
             .text_xs()
-            .opacity(if enabled { 1.0 } else { 0.45 })
+            .opacity(if meter_available { 1.0 } else { 0.45 })
             .tooltip(move |_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::control("cycle meter at cursor"),

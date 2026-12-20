@@ -466,3 +466,24 @@ fn scope_bars_light_up_on_hover_in_arrangement_midi_and_audio_editors(cx: &mut T
         }
     }
 }
+
+#[gpui::test]
+fn arrangement_meter_stays_steady_during_pending_edits(cx: &mut TestAppContext) {
+    let (handle, editor) = clip_drag_ui_test::editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1280.0), px(800.0)));
+    visual.run_until_parked();
+    let idle = visual.rendered_background("arrangement-meter").unwrap();
+    for pending in [1, 0] {
+        editor.update(&mut visual, |view, cx| {
+            view.worker_requests_pending = pending;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert_eq!(visual.rendered_background("arrangement-meter"), Some(idle));
+    }
+}
