@@ -95,6 +95,14 @@ pub(super) struct TrackNameState {
     focuses: BTreeMap<Target, FocusHandle>,
     edit: Option<NameEdit>,
     scope: Option<(u64, u64)>,
+    pending_delete: Option<HeaderDelete>,
+}
+
+struct HeaderDelete {
+    focused: TrackId,
+    visible: Vec<TrackId>,
+    mode: super::EditorMode,
+    selection_epoch: u64,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HeaderEditMode {
@@ -216,10 +224,22 @@ impl EditorView {
             return false;
         };
         let tracks = self.selected_track_ids();
-        if tracks.is_empty() || !tracks.contains(&focused) {
+        if !tracks.contains(&focused) {
             return true;
         }
-        self.remove_ordinary_tracks(tracks, cx);
+        if self.remove_ordinary_tracks(tracks, cx)
+            && let Some(selection_epoch) = self.interaction.selection_intent_epoch
+        {
+            // Deleting the last clip can also remove its automatic scene.
+            // Never hand repeat-delete to a newly exposed, formerly hidden row.
+            let visible = self.visible_header_tracks().collect();
+            self.tracks.name.pending_delete = Some(HeaderDelete {
+                focused,
+                visible,
+                mode: self.mode,
+                selection_epoch,
+            });
+        }
         true
     }
 
@@ -323,9 +343,9 @@ impl EditorView {
         .detach();
     }
 
-    fn remove_ordinary_tracks(&mut self, tracks: Vec<TrackId>, cx: &mut Context<Self>) {
+    fn remove_ordinary_tracks(&mut self, tracks: Vec<TrackId>, cx: &mut Context<Self>) -> bool {
         if self.selection_delete_blocked() {
-            return;
+            return false;
         }
         if self.edit_pending()
             || self.tracks.name.is_editing()
@@ -338,7 +358,7 @@ impl EditorView {
             || self.interaction.active_fade_drag.is_some()
         {
             self.error = Some("finish the current edit before removing tracks".into());
-            return;
+            return false;
         }
         if super::device_panel::finalize_controls(self, cx)
             && self.enqueue_device_barrier(Request::Edit(Command::from(
@@ -346,6 +366,9 @@ impl EditorView {
             )))
         {
             self.interaction.duplicate_intent.cancel_chain();
+            true
+        } else {
+            false
         }
     }
 
@@ -431,6 +454,59 @@ impl EditorView {
             .unwrap_or(&self.focus)
             .focus(window);
     }
+    /// Follow the same folded, tagged and scene-filtered rows as the current view.
+    fn visible_header_tracks(&self) -> impl Iterator<Item = TrackId> + '_ {
+        let projection = &self.timeline_nav.arrangement_focus.projection;
+        let indices = match self.mode {
+            super::EditorMode::Arrangement => &projection.indices,
+            super::EditorMode::Session => &projection.console_indices,
+        };
+        indices.iter().filter_map(|index| {
+            self.state
+                .as_ref()?
+                .project
+                .tracks()
+                .get(*index)
+                .map(Track::id)
+        })
+    }
+
+    fn select_after_header_delete(
+        &mut self,
+        deletion: HeaderDelete,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let survivors: BTreeSet<_> = self.visible_header_tracks().collect();
+        let next = deletion
+            .visible
+            .iter()
+            .position(|id| *id == deletion.focused)
+            .and_then(|row| {
+                let (before, after) = deletion.visible.split_at(row);
+                after
+                    .iter()
+                    .chain(before.iter().rev())
+                    .copied()
+                    .find(|id| survivors.contains(id))
+            });
+        let Some(track) = next else {
+            // Generic clip reconciliation may have picked a hidden first track.
+            self.selected_track = None;
+            self.selected_clip = None;
+            return;
+        };
+        self.select_track(track, window);
+        if self.selected_track != Some(track) {
+            return;
+        }
+        self.track_header_focus(track, cx).focus(window);
+        match self.mode {
+            super::EditorMode::Arrangement => self.tracks.layout.pending_reveal_track = Some(track),
+            super::EditorMode::Session => self.reveal_session_track_into_view(track),
+        }
+    }
+
     pub(super) fn reconcile_track_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(edit) = &self.tracks.name.edit {
             super::browser_input::restyle(&edit.input, cx);
@@ -462,8 +538,19 @@ impl EditorView {
             }
             if old_focus.is_some_and(|id| !self.tracks.name.focuses.contains_key(&id)) {
                 self.focus.focus(window);
+                if let Some(deletion) = self.tracks.name.pending_delete.take()
+                    && !generation_changed
+                    && old_focus == Some(Target::Track(deletion.focused))
+                    && self.mode == deletion.mode
+                    && self.interaction.selection_intent_epoch == Some(deletion.selection_epoch)
+                {
+                    self.select_after_header_delete(deletion, window, cx);
+                }
             }
             self.tracks.name.scope = current;
+        }
+        if self.tracks.name.pending_delete.is_some() && !self.edit_pending() {
+            self.tracks.name.pending_delete = None;
         }
         if self.mode == super::EditorMode::Arrangement
             && let Some(Target::Track(track_id)) = self.focused_header_target(window)
