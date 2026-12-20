@@ -3,16 +3,12 @@ use super::*;
 
 pub(super) enum Mode {
     Spectrum,
-    Reference,
     Recorder,
+    Waveform,
+    Reference,
 }
 
-// Keep the same two hit targets when either label changes to “spectrum”.
-pub(super) fn mode_buttons(
-    editor: WeakEntity<EditorView>,
-    mode: Mode,
-    cx: &gpui::App,
-) -> gpui::Div {
+pub(super) fn mode_button(editor: WeakEntity<EditorView>, mode: Mode, cx: &gpui::App) -> gpui::Div {
     let button = |id: &'static str, label, tooltip| {
         super::super::waveform::button(cx, label, tooltip, (id, 0))
             .w(px(76.0))
@@ -20,41 +16,36 @@ pub(super) fn mode_buttons(
             .whitespace_nowrap()
             .debug_selector(move || id.into())
     };
-    let recorder = editor.clone();
     let in_recorder = matches!(mode, Mode::Recorder);
     let in_reference = matches!(mode, Mode::Reference);
     div()
         .flex()
         .flex_shrink_0()
         .items_center()
-        .gap(px(2.0))
         .h(px(22.0))
-        .child(
-            button(
+        .child(match mode {
+            Mode::Spectrum | Mode::Recorder => button(
                 "sample-recorder-mode",
                 if in_recorder { "spectrum" } else { "recorder" },
                 "switch spectrum and recorder",
             )
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                let _ = recorder.update(cx, |view, cx| {
-                    view.device_panel.reference_player.visible = false;
+                let _ = editor.update(cx, |view, cx| {
                     view.device_panel.sample_recorder.visible = !in_recorder;
                     view.tick_project_spectrum(cx);
                     cx.notify();
                 });
             }),
-        )
-        .child(
-            button(
+            Mode::Waveform | Mode::Reference => button(
                 "reference-player-mode",
                 if in_reference {
-                    "spectrum"
+                    "waveform"
                 } else {
                     "reference"
                 },
                 if in_reference {
-                    "switch back to spectrum analyzer"
+                    "show live waveform"
                 } else {
                     "open reference track player"
                 },
@@ -63,13 +54,13 @@ pub(super) fn mode_buttons(
                 cx.stop_propagation();
                 let _ = editor.update(cx, |view, cx| {
                     if in_reference {
-                        view.open_project_spectrum_mode(cx);
+                        view.open_live_waveform(cx);
                     } else {
                         view.open_reference_player(cx);
                     }
                 });
             }),
-        )
+        })
 }
 
 impl EditorView {
@@ -105,22 +96,19 @@ impl EditorView {
         };
         let full_plot = self.project_spectrum_full_plot_visible(window, chrome);
         let options = self.device_panel.project_spectrum.options;
-        let inner_w =
-            (f32::from(window.bounds().size.width) - 2.0 * hex_widgets::PANEL_FRAME_INSET).max(0.0);
-        let inner_h = (height - 2.0 * hex_widgets::PANEL_FRAME_INSET).max(0.0);
-        let stereo_w = (inner_h + 18.0).clamp(104.0, 176.0).min(inner_w * 0.22);
+        let (remaining_w, stereo_w) = layout::panel_widths(window, height);
         let editor = cx.entity().downgrade();
         let right_inset = stereo_w + 1.0;
         if self.device_panel.sample_recorder.visible {
-            let modes = mode_buttons(editor, Mode::Recorder, cx)
+            let modes = mode_button(editor, Mode::Recorder, cx)
                 .mr(px(right_inset + hex_widgets::PANEL_FRAME_INSET));
             return self.sample_recorder_panel(height, modes, cx);
         }
-        let remaining_w = (inner_w - stereo_w - 2.0).max(0.0);
-        let waveform_w = (remaining_w * 0.36)
-            .clamp(160.0, 560.0)
-            .min(remaining_w * 0.45);
-        let spectrum_w = (remaining_w - waveform_w).max(0.0);
+        let waveform_w = layout::waveform_width(
+            remaining_w,
+            self.device_panel.project_spectrum.waveform_width,
+        );
+        let spectrum_w = remaining_w - waveform_w;
         let show_analyzer_pills = full_plot && spectrum_w >= 420.0;
 
         let mut panel = div()
@@ -133,14 +121,25 @@ impl EditorView {
             .text_xs();
         if full_plot {
             let now = std::time::Instant::now();
-            let waveform_entity = match self.device_panel.project_spectrum.waveform_canvas.clone() {
-                Some(existing) => existing,
-                None => {
-                    let palette = theme::multiband_waveform_palette(active_theme);
-                    let created = cx.new(|_| ProjectWaveformCanvas::new(palette, style));
-                    self.device_panel.project_spectrum.waveform_canvas = Some(created.clone());
-                    created
-                }
+            let waveform_view = if self.device_panel.reference_player.visible {
+                // Unmount the hidden canvas so it no longer schedules scroll repaints.
+                self.device_panel.project_spectrum.waveform_canvas = None;
+                self.reference_player_panel(mode_button(editor, Mode::Reference, cx), cx)
+                    .into_any_element()
+            } else {
+                let waveform_entity =
+                    match self.device_panel.project_spectrum.waveform_canvas.clone() {
+                        Some(existing) => existing,
+                        None => {
+                            let palette = theme::multiband_waveform_palette(active_theme);
+                            let created =
+                                cx.new(|_| ProjectWaveformCanvas::new(editor, palette, style));
+                            self.device_panel.project_spectrum.waveform_canvas =
+                                Some(created.clone());
+                            created
+                        }
+                    };
+                self.device_overlay_slot_or_inline(waveform_entity)
             };
             let stereo_entity = match self.device_panel.project_spectrum.stereo_canvas.clone() {
                 Some(existing) => existing,
@@ -151,10 +150,7 @@ impl EditorView {
                     created
                 }
             };
-            let center = if self.device_panel.reference_player.visible {
-                self.reference_player_panel(mode_buttons(editor, Mode::Reference, cx), cx)
-                    .into_any_element()
-            } else {
+            let center = {
                 let entity = match self.device_panel.project_spectrum.canvas.clone() {
                     Some(existing) => existing,
                     None => {
@@ -215,7 +211,6 @@ impl EditorView {
             // Host all live insight canvases (waveform, spectrum, floating controls,
             // stereo meter) in the sibling `PlaybackOverlayView` so 60–120 Hz updates
             // and crosshair hover never mark `EditorView` dirty or break its scene cache.
-            let waveform_view = self.device_overlay_slot_or_inline(waveform_entity);
             let stereo_view = self.device_overlay_slot_or_inline(stereo_entity);
             panel = panel.child(
                 div()
@@ -227,17 +222,26 @@ impl EditorView {
                         div()
                             .id("project-insight-waveform")
                             .debug_selector(|| "project-insight-waveform".into())
+                            .flex()
+                            .overflow_hidden()
                             .w(px(waveform_w))
                             .h_full()
                             .flex_shrink_0()
                             .children([waveform_view]),
                     )
                     .child(
-                        div()
-                            .w(px(1.0))
-                            .h_full()
-                            .flex_shrink_0()
-                            .bg(rgb(divider_color)),
+                        self.waveform_splitter_input(cx)
+                            .handle(
+                                "project-waveform-resize".into(),
+                                hex_widgets::SplitterHandleConfig::thin(
+                                    hex_widgets::SplitterAxis::Horizontal,
+                                    divider_color,
+                                ),
+                            )
+                            .w(px(layout::WAVEFORM_DIVIDER))
+                            .hover(move |style| {
+                                style.bg(rgb(active_theme.color(theme::PaletteRole::Primary)))
+                            }),
                     )
                     .child(center)
                     .child(
@@ -295,6 +299,8 @@ impl EditorView {
                 );
 
             if expanded {
+                // Compact layout has no waveform canvas to host the switch.
+                header = header.child(mode_button(editor.clone(), Mode::Waveform, cx));
                 header = header.child(ProjectSpectrumControlsCanvas::listening_controls(
                     editor.clone(),
                     listening,
@@ -322,7 +328,7 @@ impl EditorView {
             }
             panel = panel.child(
                 header.child(
-                    mode_buttons(editor, Mode::Spectrum, cx)
+                    mode_button(editor, Mode::Spectrum, cx)
                         .ml_auto()
                         .mr(px(right_inset)),
                 ),

@@ -470,6 +470,7 @@ impl WaveformScrollPll {
 /// Isolated live multiband scrolling waveform canvas entity so 60–120 Hz updates
 /// repaint only this sub-pane without invalidating `EditorView` or the spectrum.
 pub(in crate::editor) struct ProjectWaveformCanvas {
+    editor: WeakEntity<EditorView>,
     data: MultibandWaveformData,
     palette: MultibandWaveformPalette,
     style: ControlStyle,
@@ -478,8 +479,13 @@ pub(in crate::editor) struct ProjectWaveformCanvas {
 }
 
 impl ProjectWaveformCanvas {
-    pub(super) fn new(palette: MultibandWaveformPalette, style: ControlStyle) -> Self {
+    pub(super) fn new(
+        editor: WeakEntity<EditorView>,
+        palette: MultibandWaveformPalette,
+        style: ControlStyle,
+    ) -> Self {
         Self {
+            editor,
             data: MultibandWaveformData {
                 columns: Arc::from([]),
                 capacity: MAIN_WAVEFORM_COLUMNS,
@@ -554,8 +560,14 @@ impl ProjectWaveformCanvas {
 }
 
 impl Render for ProjectWaveformCanvas {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        multiband_waveform(self.data.clone(), self.palette, self.style)
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        multiband_waveform(self.data.clone(), self.palette, self.style).child(
+            super::render::mode_button(self.editor.clone(), super::render::Mode::Waveform, cx)
+                .absolute()
+                .top_0()
+                .right(px(4.0))
+                .text_xs(),
+        )
     }
 }
 
@@ -968,7 +980,7 @@ impl Render for ProjectSpectrumControlsCanvas {
                         });
                     }),
             )
-            .child(super::render::mode_buttons(
+            .child(super::render::mode_button(
                 self.editor.clone(),
                 super::render::Mode::Spectrum,
                 cx,

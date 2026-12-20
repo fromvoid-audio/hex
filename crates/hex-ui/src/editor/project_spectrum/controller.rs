@@ -141,7 +141,7 @@ impl EditorView {
             && self.device_panel.project_spectrum.expanded
             && !self.persistence.opening_project
             && !self.device_panel.sample_recorder.visible;
-        if (!spectrum_visible || self.device_panel.reference_player.visible)
+        if !spectrum_visible
             && let Some(audio) = &self.audio
             && audio
                 .control
@@ -288,7 +288,7 @@ impl EditorView {
             // avoiding full-window EditorView::render() at 60–120 Hz. Only mark
             // vsync activity when at least one canvas actually changed so silent
             // stopped frames still disarm cleanly.
-            if self.device_panel.project_spectrum.waveform_canvas.is_some() {
+            if self.device_panel.project_spectrum.canvas.is_some() {
                 if self.sync_project_spectrum_canvas(std::time::Instant::now(), cx) {
                     self.device_panel.project_spectrum.tick_activity = true;
                 }
@@ -357,9 +357,7 @@ impl EditorView {
         let active_theme = theme::ActiveTheme::get(cx);
         let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
         let mut any_changed = false;
-        if !self.device_panel.reference_player.visible
-            && let Some(canvas) = self.device_panel.project_spectrum.canvas.clone()
-        {
+        if let Some(canvas) = self.device_panel.project_spectrum.canvas.clone() {
             let (layers, legend) = self.project_spectrum_layers_and_legend(now, active_theme);
             let config = self.project_spectrum_config(legend);
             any_changed |= canvas.update(cx, |view, cx| {

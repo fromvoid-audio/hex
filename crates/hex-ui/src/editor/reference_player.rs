@@ -1,5 +1,4 @@
-//! Full-featured reference track media player hosted in the top spectrum/recorder
-//! pane alongside the project spectrum analyzer and sample recorder.
+//! Reference track player sharing the live waveform pane beside the spectrum.
 //!
 //! Canonical track identity, gain trim, and 4 storable cue/loop slots live in
 //! `hex-project::ReferenceTrack`; real-time playback, click-free A/B monitor
@@ -226,7 +225,7 @@ impl EditorView {
         self.state.as_ref()?.project.reference_track()
     }
 
-    /// Switch the top spectrum/recorder slot to Reference Player mode.
+    /// Show the reference player in the waveform pane.
     pub(in crate::editor) fn open_reference_player(&mut self, cx: &mut Context<Self>) {
         self.device_panel.project_spectrum.visible = true;
         self.device_panel.sample_recorder.visible = false;
@@ -236,8 +235,8 @@ impl EditorView {
         cx.notify();
     }
 
-    /// Switch the top spectrum/recorder slot back to Spectrum Analyzer mode.
-    pub(in crate::editor) fn open_project_spectrum_mode(&mut self, cx: &mut Context<Self>) {
+    /// Restore the live waveform without changing reference playback.
+    pub(in crate::editor) fn open_live_waveform(&mut self, cx: &mut Context<Self>) {
         self.device_panel.project_spectrum.visible = true;
         self.device_panel.sample_recorder.visible = false;
         self.device_panel.reference_player.visible = false;

@@ -1,5 +1,26 @@
-//! Responsive layout sizing and vertical splitter resize handling for the project spectrum panel.
+//! Responsive layout sizing and horizontal and vertical splitter resize handling for the project spectrum panel.
 use super::*;
+
+pub(super) const WAVEFORM_DIVIDER: f32 = 5.0;
+
+pub(super) fn panel_widths(window: &Window, height: f32) -> (f32, f32) {
+    let inner_w =
+        (f32::from(window.bounds().size.width) - 2.0 * hex_widgets::PANEL_FRAME_INSET).max(0.0);
+    let inner_h = (height - 2.0 * hex_widgets::PANEL_FRAME_INSET).max(0.0);
+    let stereo_w = (inner_h + 18.0).clamp(104.0, 176.0).min(inner_w * 0.22);
+    (
+        (inner_w - stereo_w - WAVEFORM_DIVIDER - 1.0).max(0.0),
+        stereo_w,
+    )
+}
+
+pub(super) fn waveform_width(available: f32, preferred: Option<f32>) -> f32 {
+    // Preserve the automatic split until the first drag. Reserve room for listening controls.
+    let max = (available - 320.0).max(available * 0.4);
+    preferred
+        .unwrap_or((available * 0.36).min(560.0))
+        .clamp(200.0_f32.min(max), max)
+}
 
 pub(super) fn bounded_height(requested: f32, viewport: gpui::Size<Pixels>) -> f32 {
     // Supported minimum editor is 540px. Reserve toolbar/status, detail/mixer/
@@ -129,7 +150,12 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> bool {
         if let Some(resize) = self.device_panel.project_spectrum.resize.take() {
-            self.device_panel.project_spectrum.height = resize.preferred;
+            match resize.preferred {
+                Preference::Height(height) => self.device_panel.project_spectrum.height = height,
+                Preference::WaveformWidth(width) => {
+                    self.device_panel.project_spectrum.waveform_width = width
+                }
+            }
             cx.notify();
             true
         } else {
@@ -152,8 +178,18 @@ impl EditorView {
         {
             return self.cancel_project_spectrum_resize(cx);
         }
-        self.device_panel.project_spectrum.height =
-            bounded_height(resize.original + delta, window.viewport_size());
+        let requested = resize.original + delta;
+        match resize.preferred {
+            Preference::Height(_) => {
+                self.device_panel.project_spectrum.height =
+                    bounded_height(requested, window.viewport_size())
+            }
+            Preference::WaveformWidth(_) => {
+                let available = self.waveform_available_width(window, cx);
+                self.device_panel.project_spectrum.waveform_width =
+                    Some(waveform_width(available, Some(requested)));
+            }
+        }
         cx.notify();
         true
     }
@@ -164,14 +200,67 @@ impl EditorView {
     ) -> SplitterInput<Self> {
         SplitterInput::new(
             cx.entity(),
-            |view| {
-                view.device_panel
-                    .project_spectrum
-                    .resize
-                    .as_ref()
-                    .map(|r| r.gesture)
-            },
+            Self::spectrum_resize_gesture,
             Self::project_spectrum_splitter_event,
+        )
+    }
+
+    fn spectrum_resize_gesture(&self) -> Option<SplitterGesture> {
+        self.device_panel
+            .project_spectrum
+            .resize
+            .as_ref()
+            .map(|r| r.gesture)
+    }
+
+    fn waveform_available_width(&self, window: &Window, cx: &gpui::App) -> f32 {
+        let height = self.project_spectrum_height(window, self.project_spectrum_chrome(window, cx));
+        panel_widths(window, height).0
+    }
+
+    fn begin_spectrum_resize(
+        &mut self,
+        gesture: SplitterGesture,
+        preferred: Preference,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.cancel_clip_detail_resize(cx);
+        window.focus(&self.focus);
+        let original = match preferred {
+            Preference::Height(height) => bounded_height(height, window.viewport_size()),
+            Preference::WaveformWidth(width) => {
+                waveform_width(self.waveform_available_width(window, cx), width)
+            }
+        };
+        self.device_panel.project_spectrum.resize = Some(Resize {
+            gesture,
+            preferred,
+            original,
+            generation: self.project_generation,
+        });
+        cx.notify();
+        true
+    }
+
+    pub(super) fn waveform_splitter_input(&self, cx: &Context<Self>) -> SplitterInput<Self> {
+        SplitterInput::new(
+            cx.entity(),
+            Self::spectrum_resize_gesture,
+            |view, event, window, cx| {
+                if let SplitterEvent::Begin(gesture) = event {
+                    view.begin_spectrum_resize(
+                        gesture,
+                        Preference::WaveformWidth(
+                            view.device_panel.project_spectrum.waveform_width,
+                        ),
+                        window,
+                        cx,
+                    )
+                } else {
+                    view.project_spectrum_splitter_event(event, window, cx)
+                }
+            },
         )
     }
 
@@ -182,22 +271,12 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> bool {
         match event {
-            SplitterEvent::Begin(gesture) => {
-                self.cancel_clip_detail_resize(cx);
-                window.focus(&self.focus);
-                self.device_panel.project_spectrum.resize = Some(Resize {
-                    gesture,
-                    // Restore the preference even when responsive layout clamps paint.
-                    preferred: self.device_panel.project_spectrum.height,
-                    original: bounded_height(
-                        self.device_panel.project_spectrum.height,
-                        window.viewport_size(),
-                    ),
-                    generation: self.project_generation,
-                });
-                cx.notify();
-                true
-            }
+            SplitterEvent::Begin(gesture) => self.begin_spectrum_resize(
+                gesture,
+                Preference::Height(self.device_panel.project_spectrum.height),
+                window,
+                cx,
+            ),
             SplitterEvent::Change(delta) | SplitterEvent::Commit(delta) => {
                 if self.device_panel.project_spectrum.resize.is_none() {
                     return false;
