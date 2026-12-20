@@ -495,7 +495,7 @@ fn audition_fixture_editor() -> Editor {
 }
 
 #[gpui::test]
-fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppContext) {
+fn held_midi_move_keeps_one_silent_preview_until_drop(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering::Acquire;
     use std::time::{Duration, Instant};
 
@@ -588,148 +588,39 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
         );
         assert!(view.audio_pub.applied_project_revision.is_none());
     });
-    // Change the prospective position while withholding callbacks. The
-    // marker remains at the actual anchor and on its actual track.
+    let first = editor.read_with(&visual, |view, _| {
+        view.interaction
+            .active_clip_drag
+            .as_ref()
+            .unwrap()
+            .preview
+            .get()
+            .unwrap()
+    });
     visual.simulate_mouse_move(
         point(destination.x + px(50.0), destination.y - px(44.0)),
         MouseButton::Left,
         Modifiers::default(),
     );
     visual.run_until_parked();
-    let next_identity = editor.update(&mut visual, |view, cx| {
-        let expected = view.interaction.expected_clip_preview.unwrap();
-        assert_ne!(expected.position, identity.position);
-        assert_ne!(expected.destination, identity.destination);
-        let (track, _frame) = view
-            .audible_clip_move_anchor()
-            .expect("actual A while B prepares");
-        assert_eq!(Some(track), identity.destination.existing_track());
-        let saved = view.interaction.applied_clip_preview;
-        view.interaction.applied_clip_preview =
-            saved.map(|(revision, actual)| (revision + 1, actual));
-        assert!(
-            view.audible_clip_move_anchor().is_none(),
-            "another output revision is not audible evidence"
-        );
-        view.interaction.applied_clip_preview = saved.map(|(revision, mut actual)| {
-            actual.context.project_generation += 1;
-            (revision, actual)
-        });
-        assert!(
-            view.audible_clip_move_anchor().is_none(),
-            "another project cannot be displayed"
-        );
-        view.interaction.applied_clip_preview = saved;
-        cx.notify();
-        expected
-    });
-    visual.run_until_parked();
-    assert!(
-        visual
-            .debug_bounds("clip-audition-audible-marker")
-            .is_none(),
-        "clip drag must not paint the removed orange audible bar on the clip's left edge"
-    );
-    assert!(
-        visual.debug_bounds("clip-audition-audible-label").is_none(),
-        "clip drag must not paint the removed audible badge"
-    );
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
-        let applied = editor.update(&mut visual, |view, cx| {
-            let changed = view.tick(cx);
-            if changed {
-                cx.notify();
-            }
-            view.interaction
-                .applied_clip_preview
-                .is_some_and(|(_, actual)| actual == next_identity)
-        });
-        if applied {
-            break;
-        }
-        if Instant::now() >= deadline {
-            editor.read_with(&visual, |view, _| {
-                panic!("new placement did not reach callback: desired={:?}, expected={:?}, actual={:?}, status={:?}, error={:?}", next_identity, view.interaction.expected_clip_preview, view.interaction.applied_clip_preview, view.audio_status().map(|status| (status.applied_revision.load(Acquire), status.rejected_revision())), view.error);
-            });
-        }
-        std::thread::yield_now();
-    }
-    visual.run_until_parked();
-    assert!(
-        visual
-            .debug_bounds("clip-audition-audible-marker")
-            .is_none()
-    );
-    editor.read_with(&visual, |view, _| {
-        let (track, _frame) = view.audible_clip_move_anchor().unwrap();
-        assert_eq!(Some(track), next_identity.destination.existing_track());
-    });
-    let identity = next_identity;
+    fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
     editor.update(&mut visual, |view, cx| {
-        let drag = view.interaction.active_clip_drag.as_ref().unwrap().clone();
-        drag.copy_modifier.set(true);
-        view.sync_held_clip_move_audition();
-        let copy = view.interaction.expected_clip_preview.unwrap();
+        view.tick(cx);
+        let drag = view.interaction.active_clip_drag.as_ref().unwrap();
+        let next = drag.preview.get().unwrap();
+        assert_ne!(next.target_track, first.target_track);
+        assert_ne!(next.position, first.position);
         assert_eq!(
-            view.interaction
-                .applied_clip_preview
-                .map(|(_, applied)| applied),
-            Some(identity),
-            "the prior callback remains audible while the copy prepares"
+            view.state.as_ref().unwrap().project.as_ref(),
+            original.as_ref()
         );
-        assert_eq!(copy.gesture, identity.gesture);
-        assert!(copy.sequence > identity.sequence);
+        assert_eq!(view.interaction.expected_clip_preview, Some(identity));
         assert_eq!(
-            view.interaction
-                .clip_move_audition
-                .as_ref()
-                .unwrap()
-                .target
-                .as_ref()
-                .unwrap()
-                .mode,
-            hex_session::service::ArrangementMoveMode::Copy
+            identity.destination,
+            hex_session::service::ClipMovePreviewDestination::Lifted
         );
-        view.sync_held_clip_move_audition();
-        assert_eq!(
-            view.interaction.expected_clip_preview,
-            Some(copy),
-            "unchanged target coalesces"
-        );
-        drag.snap_modifier.set(true);
-        view.sync_held_clip_move_audition();
-        let alias = view.interaction.expected_clip_preview.unwrap();
-        assert!(alias.sequence > copy.sequence);
-        assert_eq!(
-            view.interaction
-                .clip_move_audition
-                .as_ref()
-                .unwrap()
-                .target
-                .as_ref()
-                .unwrap()
-                .mode,
-            hex_session::service::ArrangementMoveMode::AliasCopy
-        );
-        drag.destination.set(None);
-        assert!(
-            view.sync_held_clip_move_audition(),
-            "cancellation requests a repaint"
-        );
-        assert!(view.interaction.expected_clip_preview.is_none());
-        assert!(view.interaction.applied_clip_preview.is_none());
-        cx.notify();
+        assert!(view.audio_status().unwrap().playing.load(Acquire));
     });
-    visual.run_until_parked();
-    assert!(
-        visual
-            .debug_bounds("clip-audition-audible-marker")
-            .is_none()
-    );
-    // Restore the real pointer location before releasing; the synthetic
-    // destination cancellation above only changed the drag payload.
     visual.simulate_mouse_move(destination, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     visual.simulate_mouse_up(destination, MouseButton::Left, Modifiers::default());
@@ -853,6 +744,9 @@ fn held_group_audition_reuses_all_selected_members(cx: &mut TestAppContext) {
         let drag = view.interaction.active_clip_drag.as_ref().unwrap().clone();
         drag.copy_modifier.set(true);
         view.sync_held_clip_move_audition();
+        assert!(view.interaction.expected_clip_preview.is_none());
+        drag.copy_modifier.set(false);
+        assert!(view.sync_held_clip_move_audition());
         let next = view
             .interaction
             .clip_move_audition
@@ -863,7 +757,10 @@ fn held_group_audition_reuses_all_selected_members(cx: &mut TestAppContext) {
             .unwrap();
         assert!(Arc::ptr_eq(&previous.clips, &next.clips));
         assert!(next.sequence > previous.sequence);
-        assert_eq!(next.mode, hex_session::service::ArrangementMoveMode::Copy);
+        assert_eq!(
+            next.destination,
+            hex_session::service::ArrangementMoveDestination::Lifted
+        );
         assert!(view.retire_active_clip_drag());
         assert!(view.interaction.expected_clip_preview.is_none());
     });
@@ -871,7 +768,7 @@ fn held_group_audition_reuses_all_selected_members(cx: &mut TestAppContext) {
     fixture.finish(cx);
 }
 
-/// Opt-in headless measurement of the real pointer-to-worker-to-callback path.
+/// Opt-in headless measurement of the copy-to-move transition through the worker and callback.
 /// Callback buffers are pumped by the test, not by a physical audio device.
 #[gpui::test]
 #[ignore = "opt-in optimized held clip audition admission latency probe"]
@@ -941,7 +838,16 @@ fn held_clip_audition_admission_latency(cx: &mut TestAppContext) {
     });
     for iteration in 0..16 {
         let x = destination.x + px(if iteration % 2 == 0 { 50.0 } else { 110.0 });
+        visual.simulate_modifiers_change(Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        });
+        visual.run_until_parked();
+        assert!(editor.read_with(&visual, |view, _| {
+            view.interaction.expected_clip_preview.is_none()
+        }));
         let started = Instant::now();
+        visual.simulate_modifiers_change(Modifiers::default());
         visual.simulate_mouse_move(
             point(x, destination.y),
             MouseButton::Left,
@@ -953,7 +859,7 @@ fn held_clip_audition_admission_latency(cx: &mut TestAppContext) {
         assert_eq!(target.gesture, prior.gesture);
         assert!(
             target.sequence > prior.sequence,
-            "each pointer position must change the target"
+            "resuming a move must request a fresh silent selection"
         );
         let deadline = started + Duration::from_secs(3);
         loop {
@@ -1104,99 +1010,17 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
         visual.simulate_mouse_move(target, MouseButton::Left, modifiers);
         visual.run_until_parked();
         let identity = editor.update(&mut visual, |view, _| {
-            view.sync_held_clip_move_audition();
-            let identity = view
-                .interaction
-                .expected_clip_preview
-                .expect("new-track target");
-            assert!(matches!(
-                identity.destination,
-                hex_session::service::ClipMovePreviewDestination::NewTrack { before_track: None }
-            ));
-            let expected_mode = match (alt, platform) {
-                (true, true) => hex_session::service::ArrangementMoveMode::AliasCopy,
-                (true, false) => hex_session::service::ArrangementMoveMode::Copy,
-                _ => hex_session::service::ArrangementMoveMode::Move,
-            };
-            assert_eq!(identity.mode, expected_mode);
             assert_eq!(
                 view.state.as_ref().unwrap().project.as_ref(),
                 original.as_ref()
             );
-            let drag = view.interaction.active_clip_drag.as_ref().unwrap().clone();
-            let destination = drag.destination.get();
-            drag.destination.set(None);
-            assert!(view.sync_held_clip_move_audition());
-            assert!(view.interaction.expected_clip_preview.is_none());
-            drag.destination.set(destination);
-            assert!(view.sync_held_clip_move_audition());
-            let identity = view.interaction.expected_clip_preview.unwrap();
+            let identity = view.interaction.expected_clip_preview;
+            assert_eq!(identity.is_some(), !alt);
             view.settings
                 .track_defaults
                 .set_test_state(0.25, false, true);
             identity
         });
-        visual.run_until_parked();
-        assert!(
-            visual
-                .debug_bounds("new-track-audition-audible-marker")
-                .is_none()
-        );
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
-            if editor.update(&mut visual, |view, cx| {
-                if view.tick(cx) {
-                    cx.notify();
-                }
-                view.interaction
-                    .applied_clip_preview
-                    .is_some_and(|(_, actual)| actual == identity)
-            }) {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "new-track preview did not reach callback"
-            );
-            std::thread::yield_now();
-        }
-        visual.run_until_parked();
-        assert!(
-            visual
-                .debug_bounds("new-track-audition-audible-marker")
-                .is_none(),
-            "new-track drag must not paint the removed orange audible marker"
-        );
-        let actual_a = editor.read_with(&visual, |view, _| {
-            view.audible_clip_move_position()
-                .expect("callback-applied new-track audition")
-        });
-        let saved = editor.update(&mut visual, |view, cx| {
-            let saved = view.interaction.applied_clip_preview.unwrap();
-            view.interaction.applied_clip_preview = Some((saved.0 + 1, saved.1));
-            cx.notify();
-            saved
-        });
-        visual.run_until_parked();
-        editor.read_with(&visual, |view, _| {
-            assert!(view.audible_clip_move_position().is_none());
-        });
-        editor.update(&mut visual, |view, cx| {
-            let mut wrong_source = saved.1;
-            wrong_source.context.project_generation += 1;
-            view.interaction.applied_clip_preview = Some((saved.0, wrong_source));
-            cx.notify();
-        });
-        visual.run_until_parked();
-        editor.read_with(&visual, |view, _| {
-            assert!(view.audible_clip_move_position().is_none());
-        });
-        editor.update(&mut visual, |view, cx| {
-            view.interaction.applied_clip_preview = Some(saved);
-            cx.notify();
-        });
-        visual.run_until_parked();
         let second_lane = visual
             .debug_bounds(Box::leak(
                 format!("arrangement-lane-{}", second.value()).into_boxed_str(),
@@ -1205,72 +1029,10 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
         target = point(target.x + px(40.0), second_lane.origin.y);
         visual.simulate_mouse_move(target, MouseButton::Left, modifiers);
         visual.run_until_parked();
-        let next = editor.update(&mut visual, |view, cx| {
-            view.sync_held_clip_move_audition();
-            let next = view.interaction.expected_clip_preview.unwrap();
-            assert_ne!(next, identity);
-            assert!(matches!(next.destination, hex_session::service::ClipMovePreviewDestination::NewTrack { before_track: Some(track) } if track == second));
-            cx.notify();
-            next
-        });
-        visual.run_until_parked();
-        assert_eq!(
-            editor.read_with(&visual, |view, _| view.audible_clip_move_position()),
-            Some(actual_a)
-        );
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
-            if editor.update(&mut visual, |view, cx| {
-                if view.tick(cx) {
-                    cx.notify();
-                }
-                view.interaction
-                    .applied_clip_preview
-                    .is_some_and(|(_, actual)| actual == next)
-            }) {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "second new-track preview did not reach callback"
-            );
-            std::thread::yield_now();
-        }
-        visual.run_until_parked();
-        let actual_b = editor.read_with(&visual, |view, _| {
-            view.audible_clip_move_position()
-                .expect("updated callback-applied audition")
-        });
-        assert_ne!(actual_a, actual_b);
-        assert!(
-            visual
-                .debug_bounds("new-track-audition-audible-marker")
-                .is_none()
-        );
-        let destination = editor.update(&mut visual, |view, cx| {
-            let drag = view.interaction.active_clip_drag.as_ref().unwrap().clone();
-            let destination = drag.destination.get();
-            drag.destination.set(None);
-            assert!(view.sync_held_clip_move_audition());
-            cx.notify();
-            destination
-        });
-        visual.run_until_parked();
-        assert!(
-            visual
-                .debug_bounds("new-track-audition-audible-marker")
-                .is_none()
-        );
-        editor.update(&mut visual, |view, cx| {
-            view.interaction
-                .active_clip_drag
-                .as_ref()
-                .unwrap()
-                .destination
-                .set(destination);
-            assert!(view.sync_held_clip_move_audition());
-            cx.notify();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.interaction.expected_clip_preview, identity);
+            let drag = view.interaction.active_clip_drag.as_ref().unwrap();
+            assert!(matches!(drag.destination.get(), Some(crate::editor::drag::ClipDropDestination::NewTrack { before_track: Some(track), .. }) if track == second));
         });
         visual.simulate_mouse_up(target, MouseButton::Left, modifiers);
         let deadline = Instant::now() + Duration::from_secs(3);

@@ -338,8 +338,8 @@ impl EditorView {
         self.browser.active_audio_drag = None;
     }
 
-    /// Submit only changed, valid targets. The worker owns preparation and
-    /// publication; this control state never treats submission as application.
+    /// Publish one source-only preview for the held move. Pointer motion
+    /// updates the ghost independently. Copies leave the source playing.
     pub(in crate::editor) fn sync_held_clip_move_audition(&mut self) -> bool {
         let Some(drag) = self.interaction.active_clip_drag.as_ref() else {
             return false;
@@ -350,112 +350,59 @@ impl EditorView {
                 .audio_status()
                 .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire))
             && self.drag_start_is_current(drag);
-        let mode = if drag.alias_copy() {
-            hex_session::service::ArrangementMoveMode::AliasCopy
-        } else if drag.copy_modifier.get() {
-            hex_session::service::ArrangementMoveMode::Copy
-        } else {
-            hex_session::service::ArrangementMoveMode::Move
-        };
-        let target = if eligible {
-            match (drag.destination.get(), drag.preview.get()) {
-                (Some(ClipDropDestination::ExistingTrack(track)), Some(preview))
-                    if preview.target_track == track
-                        && !(drag.source_track == track && drag.position == preview.position) =>
-                {
-                    Some((
-                        hex_session::service::ArrangementMoveDestination::Existing(track),
-                        group_position(preview.position),
-                        mode,
-                    ))
-                }
-                (
-                    Some(ClipDropDestination::NewTrack {
-                        before_track,
-                        position,
-                        ..
-                    }),
-                    _,
-                ) => {
-                    if let Some(audition) = self.interaction.clip_move_audition.as_mut() {
-                        if audition.new_track_defaults.is_none()
-                            && let (Ok(gain), Some(state)) = (
-                                self.settings.track_defaults.captured_gain(),
-                                self.state.as_ref(),
-                            )
-                        {
-                            audition.new_track_defaults = Some((
-                                format!("track {}", state.project.tracks().len() + 1).into(),
-                                gain,
-                            ));
-                        }
-                        audition
-                            .new_track_defaults
-                            .as_ref()
-                            .and_then(|(name, gain)| {
-                                hex_session::service::NewTrackMoveDestination::new(
-                                    std::sync::Arc::clone(name),
-                                    before_track,
-                                    *gain,
-                                )
-                                .map(|destination| {
-                                    (
-                                        hex_session::service::ArrangementMoveDestination::NewTrack(
-                                            destination,
-                                        ),
-                                        group_position(position),
-                                        mode,
-                                    )
-                                })
-                            })
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
         let Some(audition) = self.interaction.clip_move_audition.as_mut() else {
             return false;
         };
-        if target
-            .as_ref()
-            .is_some_and(|(destination, position, mode)| {
-                audition.target.as_ref().is_some_and(|last| {
-                    &last.destination == destination
-                        && (last.position, last.mode) == (*position, *mode)
-                })
-            })
-            || target.is_none() && audition.target.is_none()
+        if eligible
+            && matches!(
+                drag.destination.get(),
+                Some(ClipDropDestination::NewTrack { .. })
+            )
+            && audition.new_track_defaults.is_none()
+            && let (Ok(gain), Some(state)) = (
+                self.settings.track_defaults.captured_gain(),
+                self.state.as_ref(),
+            )
         {
-            return false;
+            audition.new_track_defaults = Some((
+                format!("track {}", state.project.tracks().len() + 1).into(),
+                gain,
+            ));
         }
-        let Some((destination, position, mode)) = target else {
-            audition.target = None;
+        let context = hex_engine::AudioSourceContext {
+            project_generation: drag.project_generation,
+            editor_revision: drag.effective_revision(),
+        };
+        if !eligible || drag.copy_modifier.get() {
+            if audition.target.take().is_none() {
+                return false;
+            }
             self.interaction.expected_clip_preview = None;
             self.interaction.applied_clip_preview = None;
             self.service.audition_arrangement_move(None);
             return true;
-        };
+        }
+        if audition
+            .target
+            .as_ref()
+            .is_some_and(|last| last.context == context)
+        {
+            return false;
+        }
         let Some(sequence) = audition.sequence.checked_add(1) else {
             self.cancel_held_clip_move_audition();
             return true;
         };
         audition.sequence = sequence;
         let target = hex_session::service::ArrangementMoveAudition {
-            context: hex_engine::AudioSourceContext {
-                project_generation: drag.project_generation,
-                editor_revision: drag.effective_revision(),
-            },
+            context,
             gesture: audition.gesture,
             sequence,
             clips: std::sync::Arc::clone(&audition.clips),
             anchor: drag.clip,
-            destination,
-            position,
-            mode,
+            destination: hex_session::service::ArrangementMoveDestination::Lifted,
+            position: group_position(drag.position),
+            mode: hex_session::service::ArrangementMoveMode::Move,
         };
         self.interaction.expected_clip_preview = Some(target.identity());
         self.pending_edits.clip_preview_may_apply = true;

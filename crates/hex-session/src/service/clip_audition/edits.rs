@@ -396,6 +396,8 @@ pub struct ArrangementMoveAudition {
 /// Destination data is captured once on the control side, before preparation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArrangementMoveDestination {
+    /// Silence the frozen selection without auditioning a prospective drop.
+    Lifted,
     Existing(hex_project::TrackId),
     NewTrack(NewTrackMoveDestination),
 }
@@ -435,6 +437,8 @@ impl NewTrackMoveDestination {
 /// Scalar destination sufficient to correlate callback-applied placement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipMovePreviewDestination {
+    /// The selection is temporarily absent from playback.
+    Lifted,
     Existing(hex_project::TrackId),
     NewTrack {
         before_track: Option<hex_project::TrackId>,
@@ -445,7 +449,7 @@ impl ClipMovePreviewDestination {
     pub fn existing_track(self) -> Option<hex_project::TrackId> {
         match self {
             Self::Existing(track) => Some(track),
-            Self::NewTrack { .. } => None,
+            Self::Lifted | Self::NewTrack { .. } => None,
         }
     }
 }
@@ -494,6 +498,7 @@ impl ArrangementMoveAudition {
             gesture: self.gesture,
             sequence: self.sequence,
             destination: match &self.destination {
+                ArrangementMoveDestination::Lifted => ClipMovePreviewDestination::Lifted,
                 ArrangementMoveDestination::Existing(track) => {
                     ClipMovePreviewDestination::Existing(*track)
                 }
@@ -508,7 +513,9 @@ impl ArrangementMoveAudition {
         }
     }
     pub(in crate::service) fn valid(&self) -> bool {
-        !self.clips.is_empty()
+        (!matches!(self.destination, ArrangementMoveDestination::Lifted)
+            || self.mode == ArrangementMoveMode::Move)
+            && !self.clips.is_empty()
             && self.clips.len() <= hex_project::MAX_CLIPS
             && self.clips.contains(&self.anchor)
             && (!matches!(self.destination, ArrangementMoveDestination::NewTrack(_))

@@ -133,8 +133,9 @@ impl Target {
             };
             return *project_generation == target.context.project_generation
                 && *revision == target.context.editor_revision
-                && new_track_command
-                    == matches!(target.destination, ArrangementMoveDestination::NewTrack(_))
+                && (matches!(target.destination, ArrangementMoveDestination::Lifted)
+                    || new_track_command
+                        == matches!(target.destination, ArrangementMoveDestination::NewTrack(_)))
                 && match command {
                     Command::Clip(cmd) => match cmd.as_ref() {
                         ClipCommand::MoveClipsWithOverwrite { clips, anchor, .. }
@@ -226,7 +227,8 @@ impl Target {
                         .name
                         .len()
                         .saturating_add(2 * std::mem::size_of::<usize>()),
-                    ArrangementMoveDestination::Existing(_) => 0,
+                    ArrangementMoveDestination::Lifted
+                    | ArrangementMoveDestination::Existing(_) => 0,
                 }),
             _ => 0,
         }
@@ -236,6 +238,12 @@ impl Target {
 impl ArrangementMoveAudition {
     pub(in crate::service) fn command(&self) -> Command {
         match &self.destination {
+            ArrangementMoveDestination::Lifted => {
+                Command::from(hex_project::ClipCommand::EditClips {
+                    clips: self.clips.to_vec(),
+                    edit: hex_project::ClipEdit::Active { active: false },
+                })
+            }
             ArrangementMoveDestination::Existing(track) => {
                 match (self.clips.len(), self.mode, self.position) {
                     (_, ArrangementMoveMode::AliasCopy, position) => {
