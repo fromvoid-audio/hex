@@ -7,7 +7,7 @@ use super::control::{
     sampler_parameter_value_on_control,
 };
 use super::state::{
-    AuthoredMode, COMPATIBLE_STATE_VERSION, SOURCE_SLOT, STATE_VERSION, SamplerState,
+    AuthoredMode, COMPATIBLE_STATE_VERSION, SOURCE_SLOT, SamplerState, V4_STATE_VERSION,
 };
 use super::*;
 use hex_lattice::{
@@ -409,7 +409,7 @@ fn sample_end_catalog_roundtrip_and_v4_controls_preserve_extent_and_history() {
     let trimmed = DEFINITION
         .patch_parameter(&base, SAMPLE_END, ParameterValue::Float(0.5))
         .unwrap();
-    assert_eq!(trimmed.state_version(), STATE_VERSION);
+    assert_eq!(trimmed.state_version(), V4_STATE_VERSION);
     assert_eq!(
         DEFINITION.read_parameter(&trimmed, SAMPLE_END).unwrap(),
         ParameterValue::Float(0.5)

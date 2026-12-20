@@ -643,7 +643,7 @@ impl PreparedMutableInstrumentRuntime for PreparedSamplerRuntime {
         self.tail
     }
     fn bind_fixed_pitch(&mut self, pitch: u8) {
-        if pitch > 127 || self.shared.gate != GateMode::Trigger {
+        if self.v4.sync_beats > 0. || pitch > 127 || self.shared.gate != GateMode::Trigger {
             return;
         }
         // A rack pad never plays the rest of the keyboard. Reserve at least
@@ -700,6 +700,7 @@ impl PreparedSamplerRuntime {
 }
 
 mod modulation;
+mod stretch;
 mod traits;
 use modulation::{DYNAMIC_CURSOR_MASK, FrameModulation};
 

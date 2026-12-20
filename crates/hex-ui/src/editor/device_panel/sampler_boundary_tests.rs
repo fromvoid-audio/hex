@@ -1486,6 +1486,7 @@ fn sampler_tabs_edit_the_selected_contour(cx: &mut TestAppContext) {
     visual.simulate_click(playback.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("sampler-envelope").is_none());
+    assert!(visual.debug_bounds("sampler-sync-control").is_some());
     use SamplerParameter::*;
     for (tab, node, parameter, dx, dy) in [
         ("sampler-tab-voice", "sampler-node-h", AmpHoldMs, 18., 0.),

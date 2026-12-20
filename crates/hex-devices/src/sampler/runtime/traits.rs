@@ -116,10 +116,14 @@ impl SamplerRuntime {
         let distance = u128::from(effective_step)
             .checked_mul(u128::from(frames))
             .ok_or(Error::InvalidEventBatch)?;
-        voice.position = voice
-            .position
-            .checked_add(distance)
-            .ok_or(Error::InvalidEventBatch)?;
+        // Event-only preflight lacks the clock. Never promise a free slot
+        // based on repitched exhaustion when transport may run more slowly.
+        if self.prepared.v4.sync_beats == 0. {
+            voice.position = voice
+                .position
+                .checked_add(distance)
+                .ok_or(Error::InvalidEventBatch)?;
+        }
         let looping = note.loop_offsets.is_some() && !voice.loop_released;
         let source_ended =
             !looping && voice.position >= (note.region.end - note.region.start) as u128 * ONE;
@@ -452,15 +456,24 @@ impl MutableInstrumentRuntime for SamplerRuntime {
         }
         Ok(())
     }
+    fn process_block_with_clock(
+        &mut self,
+        events: &[NativeInstrumentEvent],
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        resources: &dyn DeviceResources,
+    ) {
+        self.process_block_with_clock_and_occurrence_gains(events, frames, clock, &[], resources);
+    }
     fn process_block_with_clock_and_occurrence_gains(
         &mut self,
         events: &[NativeInstrumentEvent],
         frames: &mut [StereoFrame],
-        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        clock: Option<&dyn NativeInstrumentClock>,
         gains: &[NativeInstrumentOccurrenceGain],
         resources: &dyn DeviceResources,
     ) {
-        self.process_with_gains::<false>(events, frames, gains, resources, None, 0);
+        self.process_with_gains::<false>(events, frames, gains, resources, None, 0, clock);
     }
     fn preflight_events(
         &self,
@@ -525,7 +538,7 @@ impl MutableInstrumentRuntime for SamplerRuntime {
         frames: &mut [StereoFrame],
         resources: &dyn DeviceResources,
     ) {
-        self.process_with_gains::<false>(events, frames, &[], resources, None, 0);
+        self.process_with_gains::<false>(events, frames, &[], resources, None, 0, None);
     }
     fn reset(&mut self) {
         self.active.fill(None);
@@ -627,7 +640,7 @@ impl InstrumentParameterRuntime for SamplerRuntime {
         &self,
         events: &[NativeInstrumentEvent],
         frames: usize,
-        _: Option<&dyn NativeInstrumentClock>,
+        clock: Option<&dyn NativeInstrumentClock>,
         _: &[NativeInstrumentOccurrenceGain],
         values: &dyn NativeParameterAutomation,
         _: &dyn DeviceResources,
@@ -654,9 +667,12 @@ impl InstrumentParameterRuntime for SamplerRuntime {
         let mut next = 0;
         let constant = FrameModulation::constant(&self.prepared, values, mask, frames);
         for offset in 0..frames {
-            let fm = constant.unwrap_or_else(|| {
+            let mut fm = constant.unwrap_or_else(|| {
                 FrameModulation::sample(&self.prepared, Some(values), mask, offset)
             });
+            if self.prepared.v4.sync_beats > 0. {
+                fm.sync_increment = self.prepared.v4.sync_increment(clock, offset);
+            }
             while events
                 .get(next)
                 .is_some_and(|event| event.frame_offset() == offset)
@@ -681,14 +697,14 @@ impl InstrumentParameterRuntime for SamplerRuntime {
         &mut self,
         events: &[NativeInstrumentEvent],
         frames: &mut [StereoFrame],
-        _: Option<&dyn NativeInstrumentClock>,
+        clock: Option<&dyn NativeInstrumentClock>,
         gains: &[NativeInstrumentOccurrenceGain],
         values: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) {
         let present_mask = Self::present_mask(values);
         if present_mask == 0 {
-            self.process_with_gains::<false>(events, frames, gains, resources, None, 0);
+            self.process_with_gains::<false>(events, frames, gains, resources, None, 0, clock);
             return;
         }
         if frames.len() > MAX_INSTRUMENT_AUTOMATION_FRAMES {
@@ -701,6 +717,7 @@ impl InstrumentParameterRuntime for SamplerRuntime {
             resources,
             Some(values),
             present_mask,
+            clock,
         );
     }
 }

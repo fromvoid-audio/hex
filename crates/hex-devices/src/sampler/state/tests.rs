@@ -689,7 +689,7 @@ fn sampler_v2_states_migrate_and_save_as_v2_until_a_crossfade_needs_v3() {
         assert_eq!(migrated.state_version(), STATE_VERSION);
         assert_eq!(
             migrated.payload().len(),
-            v2.payload().len() + 8 + v4::V4_EXTENSION_BYTES
+            v2.payload().len() + 8 + v4::V4_EXTENSION_BYTES + 8
         );
         assert_eq!(migrated.asset_references(), v2.asset_references());
         assert_eq!(migrated.input_gain_millidb(), -750);
@@ -731,21 +731,32 @@ fn sampler_v2_states_migrate_and_save_as_v2_until_a_crossfade_needs_v3() {
         v4_edited.v4.lfo_rate_hz = 4.5;
         v4_edited.v4.mod_wheel_depth = 0.75;
         let saved_v4 = v4_edited.replace_in(&v2).unwrap();
-        assert_eq!(saved_v4.state_version(), STATE_VERSION);
+        assert_eq!(saved_v4.state_version(), V4_STATE_VERSION);
         assert_eq!(
             saved_v4.payload().len(),
             v2.payload().len() + 8 + v4::V4_EXTENSION_BYTES
         );
         assert_eq!(saved_form(&saved_v4).unwrap(), saved_v4);
         assert_eq!(SamplerState::from_native(&saved_v4).unwrap(), v4_edited);
+        let mut sync = v4_edited.clone();
+        sync.v4.sync_beats = 3.5;
+        let saved_sync = sync.replace_in(&v2).unwrap();
+        assert_eq!(saved_sync.state_version(), 5);
+        assert_eq!(SamplerState::from_native(&saved_sync).unwrap(), sync);
+        assert_eq!(
+            saved_form(&definition.migrate_state(&saved_v4).unwrap()).unwrap(),
+            saved_v4
+        );
+        sync.v4.sync_beats = f64::NAN;
+        assert!(sync.replace_in(&v2).is_err());
         // Malformed v4 payloads (bad enum or reserved byte) are explicitly refused.
         let mut bad_enum = saved_v4.payload().to_vec();
         bad_enum[PREFIX_V3 + 4] = 99;
-        let bad_state = NativeDeviceState::new(TYPE_ID, STATE_VERSION, bad_enum).unwrap();
+        let bad_state = NativeDeviceState::new(TYPE_ID, V4_STATE_VERSION, bad_enum).unwrap();
         assert!(SamplerState::from_native(&bad_state).is_err());
         let mut bad_reserved = saved_v4.payload().to_vec();
         bad_reserved[PREFIX_V3 + 14] = 1;
-        let bad_state = NativeDeviceState::new(TYPE_ID, STATE_VERSION, bad_reserved).unwrap();
+        let bad_state = NativeDeviceState::new(TYPE_ID, V4_STATE_VERSION, bad_reserved).unwrap();
         assert!(SamplerState::from_native(&bad_state).is_err());
     }
     let empty = NativeDeviceState::new(TYPE_ID, 2, b"empty".to_vec())

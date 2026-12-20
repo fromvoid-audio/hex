@@ -120,6 +120,7 @@ fn sampler_control_error(error: crate::sampler::control::ControlError) -> Device
     DeviceViewError(match error {
         ControlError::State(error) => return sampler_state_error(error),
         ControlError::InvalidValue(parameter) => match parameter {
+            SamplerParameter::SyncBeats => "use zero for off or 0.0625 to 64 beats",
             SamplerParameter::AttackMs
             | SamplerParameter::AmpHoldMs
             | SamplerParameter::DecayMs

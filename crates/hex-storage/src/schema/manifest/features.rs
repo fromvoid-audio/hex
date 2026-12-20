@@ -794,6 +794,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "sampler_v5",
+        crate::SAMPLER_V5_SCHEMA_VERSION,
+        "older schema cannot save sampler tempo sync",
+        crate::decode::validation::contains_sampler_v5,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 171 cannot carry sampler v5",
+        },
+    ),
+    SchemaFeature::manifest(
         "scene_timeline",
         crate::SCENE_TIMELINE_SCHEMA_VERSION,
         "older schema cannot save timed console scenes",

@@ -285,6 +285,12 @@ impl<'a> PreparedSamplerPlan<'a> {
             });
             *entry = Some(note_entry);
         }
+        // Trigger note-off must not cut a slowed region short. Reserve down to
+        // one bpm, subject to the host’s ten-minute trigger release ceiling.
+        if gate == GateMode::Trigger && settings.v4.sync_beats > 0. {
+            tail = ((settings.v4.sync_beats * 60.).min(600.) * f64::from(self.output_rate)).ceil()
+                as u64;
+        }
         Ok((shared, notes, tail))
     }
 

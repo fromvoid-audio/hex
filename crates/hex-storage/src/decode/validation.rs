@@ -10,10 +10,16 @@ pub(crate) fn contains_locator_review(p: &Project) -> bool {
         .any(|l| l.review().is_some())
 }
 pub(crate) fn contains_sampler_v4(project: &Project) -> bool {
+    contains_sampler_version(project, 4)
+}
+pub(crate) fn contains_sampler_v5(project: &Project) -> bool {
+    contains_sampler_version(project, 5)
+}
+fn contains_sampler_version(project: &Project, version: u32) -> bool {
     const SAMPLER: hex_lattice_contract::DeviceTypeId =
         hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sampler");
     schema::device_assets::authored_states(project)
-        .any(|s| s.type_id() == SAMPLER && s.state_version() >= 4)
+        .any(|s| s.type_id() == SAMPLER && s.state_version() >= version)
 }
 
 pub(crate) fn contains_drum_pad_effects(project: &Project) -> bool {
