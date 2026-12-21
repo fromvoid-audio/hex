@@ -286,7 +286,7 @@ pub(crate) fn verify_vst3_unchanged(
 ) -> Result<(), String> {
     verify_vst3_unchanged_with(bundle, executable, || {
         bundle
-            .executable_unchanged(executable)
+            .verify_catalog_executable(executable)
             .map_err(|error| error.to_string())
     })
 }

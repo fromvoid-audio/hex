@@ -488,7 +488,7 @@ pub(super) fn discover_inner(
     let pre_snapshot = crate::fingerprint::capture_vst3_snapshot(&initial, verified_executable);
     if let Err(error) = initial
         .unchanged()
-        .and_then(|()| initial.executable_unchanged(verified_executable))
+        .and_then(|()| initial.verify_catalog_executable(verified_executable))
     {
         crate::fingerprint::invalidate(&initial.supplied_path);
         return Err(error.into());

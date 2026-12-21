@@ -35,12 +35,17 @@ impl FileStatFingerprint {
     /// Capture metadata for a regular, non-symlink file via `symlink_metadata`.
     #[cfg(unix)]
     pub fn capture_regular_no_symlink(path: &Path) -> Option<Self> {
-        use std::os::unix::fs::MetadataExt;
         let meta = fs::symlink_metadata(path).ok()?;
         if meta.file_type().is_symlink() || !meta.is_file() {
             return None;
         }
-        Some(Self {
+        Some(Self::from_metadata(&meta))
+    }
+
+    #[cfg(unix)]
+    fn from_metadata(meta: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
             dev: meta.dev(),
             ino: meta.ino(),
             len: meta.len(),
@@ -48,7 +53,7 @@ impl FileStatFingerprint {
             mtime_nsec: meta.mtime_nsec(),
             ctime: meta.ctime(),
             ctime_nsec: meta.ctime_nsec(),
-        })
+        }
     }
 
     #[cfg(not(unix))]
@@ -318,9 +323,62 @@ fn digest_matches(digest: [u8; 32], expected: &str) -> bool {
     expected.as_bytes() == actual
 }
 
-/// Check a regular executable's Mach-O framing and hash the complete file using
-/// fixed scratch. Stop at the opened length even if a writer keeps appending.
-fn module_identity(path: &Path) -> Result<(Image, [u8; 32]), ValidationError> {
+// Catalog verification and host inspection run on separate workers in one process.
+// Cache only a digest read from an opened executable, never supplied metadata.
+// Full revalidation and the isolated child always read the file independently.
+#[derive(Clone, Copy)]
+enum Inspection {
+    Full,
+    Catalog,
+    Host,
+}
+
+#[cfg(unix)]
+mod catalog_reads {
+    use super::*;
+    use std::{collections::VecDeque, sync::Mutex};
+
+    struct Entry {
+        path: PathBuf,
+        fingerprint: FileStatFingerprint,
+        digest: [u8; 32],
+    }
+
+    static ENTRIES: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
+
+    pub(super) fn lookup(path: &Path, metadata: &fs::Metadata) -> Option<[u8; 32]> {
+        let fingerprint = FileStatFingerprint::from_metadata(metadata);
+        ENTRIES
+            .lock()
+            .ok()?
+            .iter()
+            .rev()
+            .find(|e| e.path == path && e.fingerprint == fingerprint)
+            .map(|e| e.digest)
+    }
+
+    pub(super) fn record(path: &Path, metadata: &fs::Metadata, digest: [u8; 32]) {
+        let Ok(mut entries) = ENTRIES.lock() else {
+            return;
+        };
+        entries.retain(|e| e.path != path);
+        if entries.len() >= 512 {
+            entries.pop_front();
+        }
+        entries.push_back(Entry {
+            path: path.to_owned(),
+            fingerprint: FileStatFingerprint::from_metadata(metadata),
+            digest,
+        });
+    }
+}
+
+/// Inspect the opened Mach-O and identify its bytes. Only host inspection can
+/// reuse a catalog digest. Full reads stop at the opened length even during append.
+fn module_identity(
+    path: &Path,
+    inspection: Inspection,
+) -> Result<(Image, [u8; 32], fs::Metadata), ValidationError> {
     let path_metadata = || {
         fs::symlink_metadata(path).map_err(|source| ValidationError::Io {
             context: "executable metadata failed",
@@ -355,13 +413,24 @@ fn module_identity(path: &Path) -> Result<(Image, [u8; 32]), ValidationError> {
                 source,
             })?;
     }
-    let digest = hash_executable(&mut file, before.len())?;
+    let cached = match inspection {
+        #[cfg(unix)]
+        Inspection::Host => catalog_reads::lookup(path, &before),
+        _ => None,
+    };
+    let digest = if let Some(digest) = cached {
+        digest
+    } else {
+        #[cfg(test)]
+        FULL_READS.set(FULL_READS.get() + 1);
+        hash_executable(&mut file, before.len())?
+    };
     if !same_executable(&before, &opened_metadata(&file)?)
         || !same_executable(&before, &path_metadata()?)
     {
         return Err("executable changed during validation".into());
     }
-    Ok((image, digest))
+    Ok((image, digest, before))
 }
 
 #[cfg(unix)]
@@ -392,6 +461,9 @@ fn same_executable(before: &fs::Metadata, current: &fs::Metadata) -> bool {
     let same_windows_metadata = true;
     current.is_file() && before.len() == current.len() && same_modified && same_windows_metadata
 }
+
+#[cfg(test)]
+thread_local! { static FULL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 fn hash_executable(mut file: impl Read, mut remaining: u64) -> Result<[u8; 32], ValidationError> {
     let mut digest = Sha256::new();
@@ -447,13 +519,31 @@ impl Bundle {
         Ok(())
     }
 
+    /// Fully verify the catalog entry and retain the observed binary digest for host inspection.
+    pub fn verify_catalog_executable(&self, expected: &Executable) -> Result<(), ValidationError> {
+        self.verify_executable(expected, Inspection::Catalog)
+    }
+
+    /// Reopen the selected files and inspect the image, reusing only an unchanged catalog read.
+    pub fn admit_for_host(&self, executable: &str) -> Result<Executable, String> {
+        self.inspect_executable(executable, Inspection::Host)
+    }
+
     pub fn admit(&self, executable: &str) -> Result<Executable, String> {
+        self.inspect_executable(executable, Inspection::Full)
+    }
+
+    fn inspect_executable(
+        &self,
+        executable: &str,
+        inspection: Inspection,
+    ) -> Result<Executable, String> {
         self.unchanged()?;
         if !executable.starts_with("Contents/MacOS/") {
             return Err("native bundle executable location refused".into());
         }
         let path = relative_file(&self.canonical_path, executable)?;
-        let (image, digest) = module_identity(&path)?;
+        let (image, digest, _) = module_identity(&path, inspection)?;
         Ok(Executable {
             relative_path: executable.to_owned(),
             sha256: digest_hex(digest),
@@ -462,14 +552,28 @@ impl Bundle {
     }
 
     pub fn executable_unchanged(&self, expected: &Executable) -> Result<(), ValidationError> {
+        self.verify_executable(expected, Inspection::Full)
+    }
+
+    fn verify_executable(
+        &self,
+        expected: &Executable,
+        inspection: Inspection,
+    ) -> Result<(), ValidationError> {
         self.unchanged()?;
         if !expected.relative_path.starts_with("Contents/MacOS/") {
             return Err("native bundle executable location refused".into());
         }
         let path = relative_file(&self.canonical_path, &expected.relative_path)?;
-        let (image, digest) = module_identity(&path)?;
+        let (image, digest, metadata) = module_identity(&path, inspection)?;
         if image != expected.image || !digest_matches(digest, &expected.sha256) {
             return Err("selected executable changed".into());
+        }
+        if matches!(inspection, Inspection::Catalog) {
+            #[cfg(unix)]
+            catalog_reads::record(&path, &metadata, digest);
+            #[cfg(not(unix))]
+            let _ = metadata;
         }
         Ok(())
     }
@@ -648,6 +752,46 @@ mod tests {
         ] {
             assert!(relative_file(Path::new("."), path).is_err());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn host_reuses_catalog_read_only_for_an_unchanged_file() {
+        let directory = Directory::new();
+        let root = directory.0.join("verified.vst3");
+        fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        fs::write(root.join("Contents/Info.plist"), b"info").unwrap();
+        let relative = "Contents/MacOS/fixture";
+        let path = root.join(relative);
+        let mut bytes: Vec<u8> = [0xfeed_facf_u32, 0x0100_000c, 0, 8, 1, 8, 0, 0, 0, 8]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        bytes.resize(4096, 0);
+        fs::write(&path, &bytes).unwrap();
+        let bundle = Bundle::inspect(&root).unwrap();
+        let expected = bundle.admit_for_host(relative).unwrap();
+        let mut wrong = expected.clone();
+        wrong.sha256.clear();
+        assert!(bundle.verify_catalog_executable(&wrong).is_err());
+        let cold = FULL_READS.get();
+        assert_eq!(bundle.admit_for_host(relative).unwrap(), expected);
+        assert_eq!(FULL_READS.get(), cold + 1);
+        bundle.verify_catalog_executable(&expected).unwrap();
+        let reads = FULL_READS.get();
+        assert_eq!(bundle.admit_for_host(relative).unwrap(), expected);
+        assert_eq!(FULL_READS.get(), reads);
+        bundle.executable_unchanged(&expected).unwrap();
+        assert_eq!(FULL_READS.get(), reads + 1);
+        bytes[2048] = 1;
+        let replacement = root.join("replacement");
+        fs::write(&replacement, &bytes).unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        assert_ne!(bundle.admit_for_host(relative).unwrap(), expected);
+        assert_eq!(FULL_READS.get(), reads + 2);
+        fs::rename(&path, &replacement).unwrap();
+        std::os::unix::fs::symlink(&replacement, &path).unwrap();
+        assert!(bundle.admit_for_host(relative).is_err());
     }
 
     #[test]
