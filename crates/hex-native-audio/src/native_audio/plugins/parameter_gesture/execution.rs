@@ -69,6 +69,7 @@ impl Gesture {
             last_input: None,
             last_input_idle: false,
             sequenced_capture: None,
+            prepared_previous: None,
             before: None,
             commit,
             next_program: None,

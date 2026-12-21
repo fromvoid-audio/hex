@@ -61,6 +61,7 @@ pub(super) struct Gesture {
     last_input: Option<NativeWorkerParameterChange>,
     last_input_idle: bool,
     sequenced_capture: Option<NativeWorkerStateAfterParameter>,
+    prepared_previous: Option<NativeDeviceState>,
     before: Option<NativeDeviceState>,
     pub(super) commit: Option<(AudioSourceContext, u64)>,
     pub(super) next_program: Option<std::num::NonZeroU64>,
@@ -210,6 +211,11 @@ impl Plugins {
                 Ok(())
             })?;
         let previous = previous.ok_or("vst3 continuation predecessor differs")?;
+        let previous = match gesture.prepared_previous.as_ref() {
+            Some(prepared) if prepared == previous => prepared,
+            Some(_) => return Err("vst3 continuation predecessor changed".into()),
+            None => previous,
+        };
         let control = control.ok_or("vst3 continuation output unavailable")?;
         let playing = control.status.playing.load(Acquire);
         let (source, transport_epoch) = control
@@ -376,9 +382,9 @@ impl Plugins {
                 return Err(refused("vst3 parameter is owned by its modulation lane"));
             }
             let binding = source.binding;
-            if !edits::original_state(control, binding, cancellation)
-                .map_err(refused)?
-                .processing_eq(input.canonical_state())
+            let original =
+                edits::original_state(control, binding, cancellation).map_err(refused)?;
+            if !original.processing_eq(input.canonical_state())
                 && !edits::captured_state_approved(
                     control,
                     binding,
@@ -389,6 +395,13 @@ impl Plugins {
             {
                 return Err(lost());
             }
+            let cached = self
+                .cached_canonical_bases
+                .iter()
+                .find(|entry| entry.binding() == binding)
+                .map(|entry| entry.facts().canonical_state());
+            let prepared_previous =
+                prepared_predecessor(input.canonical_state(), original, cached)?;
             let steps = row.steps;
             let automation_class = row.automation_class;
             let output = inventory.query.output_identity;
@@ -491,6 +504,9 @@ impl Plugins {
                 last_input: None,
                 last_input_idle: false,
                 sequenced_capture: None,
+                prepared_previous: (!prepared_previous
+                    .shares_payload_storage_with(input.canonical_state()))
+                .then_some(prepared_previous),
                 before: None,
                 commit: None,
                 next_program: None,
@@ -626,5 +642,55 @@ impl Plugins {
                 gesture.next_program = None;
             }
         }
+    }
+}
+
+/// Match NativeEffectDefinition::prepare_instance_state before the next
+/// compile replaces the cached bases. The callback compares payload identity,
+/// so a new capture of the same bytes cannot stand in for the installed state.
+/// This is comparison data only. Undo still uses the worker's live capture.
+fn prepared_predecessor(
+    canonical: &NativeDeviceState,
+    original: NativeDeviceState,
+    cached: Option<&NativeDeviceState>,
+) -> Result<NativeDeviceState, Error> {
+    let prepared = if original.processing_eq(canonical) {
+        original
+    } else if let Some(state) = cached.filter(|state| state.processing_eq(canonical)) {
+        state.clone()
+    } else {
+        return Ok(canonical.clone());
+    };
+    prepared
+        .with_host_metadata_from(canonical)
+        .map_err(|_| refused("vst3 predecessor metadata differs"))
+}
+
+#[cfg(test)]
+mod predecessor_tests {
+    use super::*;
+
+    #[test]
+    fn revisiting_a_value_keeps_the_prepared_payload_for_the_next_edit() {
+        let state = |value| {
+            NativeDeviceState::new(
+                hex_engine::DeviceTypeId::from_static("hex.vst3"),
+                1,
+                vec![value],
+            )
+            .unwrap()
+        };
+        let original = state(0);
+        let cached = state(127);
+        for (value, installed) in [(0, &original), (127, &cached)] {
+            let capture = state(value).with_input_gain_db(-3.0).unwrap();
+            assert!(!capture.shares_payload_storage_with(installed));
+            let previous = prepared_predecessor(&capture, original.clone(), Some(&cached)).unwrap();
+            assert_eq!(previous, capture);
+            assert!(previous.shares_payload_storage_with(installed));
+        }
+        let other = state(33);
+        let previous = prepared_predecessor(&other, original, Some(&cached)).unwrap();
+        assert!(previous.shares_payload_storage_with(&other));
     }
 }
