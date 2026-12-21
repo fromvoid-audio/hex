@@ -1,4 +1,5 @@
 mod catalog_barrier;
+mod latch_edit;
 use super::EditorView;
 pub(super) use catalog_barrier::CatalogBarrierState;
 use hex_session::device_gesture::{
@@ -6,6 +7,7 @@ use hex_session::device_gesture::{
     ParameterPairValue, ParameterValue,
 };
 use hex_session::service::{Request, SubmitError};
+pub(super) use latch_edit::LatchEdit;
 use std::collections::VecDeque;
 
 fn defer_request(
@@ -544,6 +546,9 @@ impl EditorView {
             return admitted;
         }
         if self.device_panel.gesture.snapshot().is_none() {
+            if self.can_queue_latch_edit() {
+                return self.queue_latch_edit(request);
+            }
             return self.enqueue(request);
         }
         if !self.admit_independent_edit_with_local_draft(&request) {

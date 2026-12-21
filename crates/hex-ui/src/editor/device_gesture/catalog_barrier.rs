@@ -295,6 +295,64 @@ fn valid_intent(project: &hex_project::Project, request: &Request) -> bool {
     }
 }
 
+pub(super) fn adopt_revision(request: &mut Request, adopted: u64) {
+    match request {
+        Request::InsertEffectBusDevice { revision, .. }
+        | Request::InsertNestedCatalogDevice { revision, .. }
+        | Request::LoadTrackCatalogDevice { revision, .. }
+        | Request::InsertBrowserInstrumentTrack { revision, .. }
+        | Request::DropBrowserDeviceOnArrangement { revision, .. }
+        | Request::DropNativeDevice { revision, .. }
+        | Request::MoveTrackDevices { revision, .. }
+        | Request::ReorderDevices { revision, .. }
+        | Request::ReorderDevicesInSection { revision, .. }
+        | Request::DeviceClipboard { revision, .. } => {
+            *revision = adopted;
+        }
+        Request::InsertPluginEffect(insertion) => {
+            insertion.context.editor_revision = adopted;
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn latch_edit_matches(
+    request: &Request,
+    project: &hex_project::Project,
+    generation: u64,
+    revision: u64,
+) -> bool {
+    use hex_project::DeviceCommand as Device;
+    match request {
+        Request::Edit(command) => matches!(
+            command.as_device(),
+            Some(
+                Device::InsertMainDevice { .. }
+                    | Device::InsertDevice { .. }
+                    | Device::InsertReturnDevice { .. }
+                    | Device::InsertDeviceInSection { .. }
+                    | Device::InsertNestedDevice { .. }
+                    | Device::InsertInstrument { .. }
+                    | Device::InsertMidiProcessor { .. }
+                    | Device::RemoveDevice(_)
+                    | Device::RemoveDevices { .. }
+                    | Device::RemoveInstrument { .. }
+                    | Device::RemoveMidiProcessor { .. }
+            )
+        ),
+        Request::InsertPluginEffect(_)
+        | Request::InsertEffectBusDevice { .. }
+        | Request::InsertNestedCatalogDevice { .. }
+        | Request::LoadTrackCatalogDevice { .. }
+        | Request::InsertBrowserInstrumentTrack { .. }
+        | Request::DropBrowserDeviceOnArrangement { .. }
+        | Request::DropNativeDevice { .. } => {
+            stamps(request) == Some((generation, revision)) && valid_intent(project, request)
+        }
+        _ => false,
+    }
+}
+
 fn registered(
     class: hex_engine::NativeDeviceClass,
     type_id: hex_lattice_contract::DeviceTypeId,
@@ -448,24 +506,7 @@ impl EditorView {
         }
         if let Some(adopted) = proof.adopted_commit {
             for request in &mut self.device_panel.gesture_barriers {
-                match request {
-                    Request::InsertEffectBusDevice { revision, .. }
-                    | Request::InsertNestedCatalogDevice { revision, .. }
-                    | Request::LoadTrackCatalogDevice { revision, .. }
-                    | Request::InsertBrowserInstrumentTrack { revision, .. }
-                    | Request::DropBrowserDeviceOnArrangement { revision, .. }
-                    | Request::DropNativeDevice { revision, .. }
-                    | Request::MoveTrackDevices { revision, .. }
-                    | Request::ReorderDevices { revision, .. }
-                    | Request::ReorderDevicesInSection { revision, .. }
-                    | Request::DeviceClipboard { revision, .. } => {
-                        *revision = adopted;
-                    }
-                    Request::InsertPluginEffect(insertion) => {
-                        insertion.context.editor_revision = adopted;
-                    }
-                    _ => {}
-                }
+                adopt_revision(request, adopted);
             }
             self.device_panel
                 .rebase_pending_duplicate(proof.generation, proof.revision, adopted);
