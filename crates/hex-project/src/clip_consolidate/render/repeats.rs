@@ -167,7 +167,6 @@ fn sections(
     use crate::{AudioClipEdit, AudioEvent, AudioEvents, ClipGain, RetainedAudioRoot};
     let first = clips[0];
     if clips.len() < 2
-        || clips.len() > crate::MAX_AUDIO_EVENTS
         || clips.iter().any(|clip| {
             clip.source_offset() != first.source_offset()
                 || clip.source_length() != first.source_length()

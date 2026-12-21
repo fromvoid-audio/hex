@@ -11,6 +11,8 @@ mod processing;
 mod tests;
 
 pub(crate) use apply::apply;
+/// Ordinary event editor capacity. A full, ordered consolidation can
+/// retain one section per selected Arrangement clip up to `MAX_CLIPS`.
 pub const MAX_AUDIO_EVENTS: usize = 1_024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -316,9 +318,18 @@ impl AudioEvents {
         }
     }
     pub fn validate(&self, length: u64) -> Result<(), Invalid> {
-        if self.events.len() > MAX_AUDIO_EVENTS
-            || self.sources.len() > MAX_AUDIO_EVENTS
-            || self.warp_sources.len() > MAX_AUDIO_EVENTS
+        // A dense source table keeps lookup constant time during validation.
+        if self.events.len() > MAX_AUDIO_EVENTS || self.sources.len() > MAX_AUDIO_EVENTS {
+            if self.events.len() > crate::MAX_CLIPS || self.events.len() != self.sources.len() {
+                return Err(Invalid("invalid audio section count"));
+            }
+            for (index, (event, source)) in self.events.iter().zip(&self.sources).enumerate() {
+                if source.id != index as u64 + 1 || event.source != source.id {
+                    return Err(Invalid("audio sections require ordered sources"));
+                }
+            }
+        }
+        if self.warp_sources.len() > MAX_AUDIO_EVENTS
             || (!self.sources.is_empty() && !self.warp_sources.is_empty())
             || self.next_id == 0
         {
