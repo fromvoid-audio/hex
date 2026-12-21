@@ -565,24 +565,46 @@ struct FingerprintRead {
     reply: mpsc::SyncSender<(u64, Option<AssetFingerprint>)>,
 }
 
+// Private to the existing reader. No paths, project owners or PCM are retained.
+type SaveFingerprints = std::collections::HashMap<hex_media::SourceFileIdentity, AssetFingerprint>;
+
 impl FingerprintRead {
-    fn run(self) {
+    fn run(self, cache: &mut SaveFingerprints) {
         if self.cancellation.is_cancelled() {
             return;
         }
-        let bytes = std::fs::metadata(&self.path)
-            .ok()
+        // Only Unix observations include device, inode and change time.
+        // Relinking still verifies the actual bytes independently.
+        let metadata = std::fs::metadata(&self.path).ok();
+        if let Some(identity) = metadata
+            .as_ref()
+            .and_then(hex_media::SourceFileIdentity::save_cache_key)
+            && let Some(&digest) = cache.get(&identity)
+        {
+            let _ = self.reply.try_send((0, Some(digest)));
+            return;
+        }
+        let bytes = metadata
             .filter(|metadata| metadata.is_file() && metadata.len() <= self.limit)
             .map_or(0, |metadata| metadata.len());
         let fingerprint = if bytes == 0 {
             None
         } else {
-            hex_media::source_file_fingerprint(&self.path, bytes, || {
+            hex_media::source_file_fingerprint_with_identity(&self.path, bytes, || {
                 self.cancellation.is_cancelled()
             })
             .ok()
         };
-        let _ = self.reply.try_send((bytes, fingerprint));
+        let digest = fingerprint.map(|(digest, _)| digest);
+        if self.reply.try_send((bytes, digest)).is_ok()
+            && cfg!(unix)
+            && let Some((digest, Some(identity))) = fingerprint
+        {
+            if cache.len() >= 2048 {
+                cache.clear();
+            }
+            cache.insert(identity, digest);
+        }
     }
 }
 
@@ -594,8 +616,9 @@ fn fingerprint_worker() -> Option<mpsc::SyncSender<FingerprintRead>> {
             std::thread::Builder::new()
                 .name("hex-save-fingerprint".into())
                 .spawn(move || {
+                    let mut cache = SaveFingerprints::new();
                     for job in jobs {
-                        job.run();
+                        job.run(&mut cache);
                     }
                 })
                 .ok()?;
