@@ -209,12 +209,7 @@ pub(crate) fn contains_reference_track(project: &Project) -> bool {
     project.reference_track().is_some()
 }
 
-pub(crate) fn contains_audio_loop_sections(project: &Project) -> bool {
-    fn large(clip: &hex_project::Clip) -> bool {
-        clip.audio_edit()
-            .and_then(|edit| edit.domain.events.as_deref())
-            .is_some_and(|events| events.events.len() > hex_project::MAX_AUDIO_EVENTS)
-    }
+fn audio_clips(project: &Project) -> impl Iterator<Item = &hex_project::Clip> {
     let scenes = project
         .scenes()
         .iter()
@@ -226,6 +221,23 @@ pub(crate) fn contains_audio_loop_sections(project: &Project) -> bool {
         .iter()
         .flat_map(|track| track.clips())
         .chain(scenes)
+}
+
+/// Older readers count every child, including ordinary nested groups.
+pub(crate) fn requires_audio_loop_capacity(project: &Project) -> bool {
+    audio_clips(project)
+        .flat_map(hex_project::Clip::retained_audio_roots)
+        .nth(hex_project::MAX_CLIPS)
+        .is_some()
+}
+
+pub(crate) fn contains_audio_loop_sections(project: &Project) -> bool {
+    fn large(clip: &hex_project::Clip) -> bool {
+        clip.audio_edit()
+            .and_then(|edit| edit.domain.events.as_deref())
+            .is_some_and(|events| events.events.len() > hex_project::MAX_AUDIO_EVENTS)
+    }
+    audio_clips(project)
         .any(|clip| large(clip) || clip.retained_audio_roots().any(|root| large(&root.clip)))
 }
 
