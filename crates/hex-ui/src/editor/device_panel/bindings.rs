@@ -660,8 +660,27 @@ pub(super) fn render_parameter(
         descriptor,
         package_sha256: current_package_sha256,
     };
-    super::automation_tint::mark(active_theme, rendered, automation_state).capture_any_mouse_down(
-        cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+    parameter_pointer_target(
+        super::automation_tint::mark(active_theme, rendered, automation_state),
+        pointer_binding,
+        revision,
+        enabled,
+        None,
+        cx,
+    )
+}
+
+pub(super) fn parameter_pointer_target(
+    element: Div,
+    pointer_binding: CapturedBinding,
+    revision: u64,
+    enabled: bool,
+    label_focus: Option<gpui::FocusHandle>,
+    cx: &mut Context<EditorView>,
+) -> Div {
+    let key = pointer_binding.key;
+    element.capture_any_mouse_down(cx.listener(
+        move |view, event: &gpui::MouseDownEvent, window, cx| {
             let left = event.button == gpui::MouseButton::Left;
             if (!left && event.button != gpui::MouseButton::Right)
                 || (left && !enabled)
@@ -675,6 +694,10 @@ pub(super) fn render_parameter(
             }
             let target = automation_target(key.parameter);
             if left {
+                if let Some(focus) = &label_focus {
+                    focus.focus(window);
+                    cx.stop_propagation();
+                }
                 view.map_native_knob(match view.device_panel.controls.get(&key) {
                     Some(ParameterControl::Float { entity, .. }) => Some(entity.downgrade()),
                     _ => None,
@@ -696,6 +719,6 @@ pub(super) fn render_parameter(
             ) {
                 cx.stop_propagation();
             }
-        }),
-    )
+        },
+    ))
 }

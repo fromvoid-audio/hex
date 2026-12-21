@@ -2673,3 +2673,68 @@ fn eq_node_drag_records_changed_axes_as_one_undoable_pass(cx: &mut TestAppContex
     }
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn eq_node_labels_focus_the_value_and_select_automation_without_an_edit(cx: &mut TestAppContext) {
+    use hex_devices::eq::NodeParameter;
+    use hex_lattice_contract::DeviceAutomationTarget;
+
+    let (handle, editor, _root, device) = node_window(cx, 0.5);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let (node, revision) = editor.read_with(cx, |view, _| {
+        (
+            read(view, device).nodes[0],
+            view.state.as_ref().unwrap().revision,
+        )
+    });
+    let mut previous = None;
+    for field in [
+        NodeParameter::Q,
+        NodeParameter::Frequency,
+        NodeParameter::Gain,
+    ] {
+        let id = node.id.parameter(field).unwrap();
+        let row = visual
+            .debug_bounds(Box::leak(
+                format!("eq-control-{}-{}", device.value(), id.value()).into_boxed_str(),
+            ))
+            .unwrap();
+        visual.simulate_click(
+            point(row.left() + px(4.), row.center().y),
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let target = view
+                .tracks
+                .automation_view
+                .devices
+                .main_target_for_test()
+                .expect("label selects an automation lane");
+            assert_eq!(target.device, device);
+            assert_eq!(target.kind, DeviceAutomationTarget::Parameter(id));
+            assert_eq!(view.state.as_ref().unwrap().revision, revision);
+            assert_eq!(read(view, device).nodes[0], node);
+            assert!(view.device_panel.gesture.snapshot().is_none());
+        });
+        let corner: &'static str = Box::leak(
+            format!(
+                "device-{}-parameter-{}-focus-top-left-horizontal",
+                device.value(),
+                id.value()
+            )
+            .into_boxed_str(),
+        );
+        assert!(visual.debug_bounds(corner).is_some(), "missing {corner}");
+        if let Some(old) = previous.replace(corner) {
+            assert!(visual.debug_bounds(old).is_none());
+        } else {
+            editor.update(&mut visual, |view, cx| {
+                assert!(!view.tracks.automation_view.enabled);
+                view.set_mode(crate::editor::EditorMode::Arrangement);
+                assert!(view.toggle_automation_view(cx));
+            });
+            visual.run_until_parked();
+        }
+    }
+}
