@@ -19,6 +19,7 @@
 //! roots and outer pitch/warp/source processing refuse before history commit.
 mod budget;
 mod content;
+mod dry_peaks;
 mod events;
 mod frame_fade_preview;
 pub use frame_fade_preview::{
@@ -93,6 +94,7 @@ pub const MAX_RETAINED_DERIVED_BYTES: usize = budget::RETAINED_LIMIT;
 /// this owner in the audio callback. Derived buffers retain their own budget token.
 pub struct AudioTransformPreparation {
     cache: RefCell<Cache>,
+    dry_peaks: RefCell<dry_peaks::DryPeaks>,
     section_previews: RefCell<std::collections::VecDeque<group::SectionPreview>>,
     pending: RefCell<Option<Vec<Entry>>>,
     tempo: RefCell<Option<Arc<hex_project::TempoMap>>>,
@@ -127,6 +129,7 @@ impl AudioTransformPreparation {
     pub fn new(shutdown: Arc<AtomicBool>) -> Self {
         Self {
             cache: RefCell::new(Cache::default()),
+            dry_peaks: RefCell::default(),
             section_previews: RefCell::default(),
             pending: RefCell::new(None),
             tempo: RefCell::new(None),

@@ -3959,3 +3959,64 @@ fn shared_source_cache_batch_preserves_owners_on_commit_and_rollback() {
         }
     }
 }
+
+#[test]
+fn unchanged_dry_reads_skip_peak_scan_and_preserve_admission() {
+    let context = AudioTransformPreparation::default();
+    let audio = Audio::new(48000, vec![[1., -1.], [0.25, 0.5], [0., 0.]]).unwrap();
+    let mut clip = Clip::region(audio, 0, 4096, 0, 3, true).unwrap();
+    let mut budget = 8192;
+    let first = context.capture_unbaked_musical_peaks(&clip, 64, &mut budget);
+    assert_eq!(first.peaks.len(), 64);
+    // Allow the entry check, but interrupt a scan at its next cancellation poll.
+    context.cancel_after_polls.set(Some(1));
+    let reused = context.capture_unbaked_musical_peaks(&clip, 64, &mut budget);
+    assert_eq!(reused.peaks.len(), 64);
+    assert_eq!(reused.peaks, first.peaks);
+    assert_eq!(reused.mean_squares, first.mean_squares);
+    assert_eq!(budget, 0);
+    context.cancel_after_polls.set(None);
+    assert!(
+        context
+            .capture_unbaked_musical_peaks(&clip, 64, &mut budget)
+            .peaks
+            .is_empty()
+    );
+    let mut budget = 100_000;
+    context.cancel_after_polls.set(Some(0));
+    assert!(
+        context
+            .capture_unbaked_musical_peaks(&clip, 64, &mut budget)
+            .peaks
+            .is_empty()
+    );
+    context.cancel_after_polls.set(None);
+    let pcm = clip.audio.as_ref().unwrap().downgrade_data();
+    clip.metadata
+        .get_or_insert_with(Default::default)
+        .source_phase = 1;
+    let shifted = context.capture_unbaked_musical_peaks(&clip, 64, &mut budget);
+    assert_ne!(shifted.mean_squares, first.mean_squares);
+    clip.audio = Some(Audio::new(48000, vec![[0., 0.]; 3]).unwrap());
+    assert!(
+        pcm.upgrade().is_none(),
+        "peak cache pinned replaced samples"
+    );
+    let replaced = context.capture_unbaked_musical_peaks(&clip, 64, &mut budget);
+    assert_eq!(replaced.mean_squares, vec![[0., 0.]; 64]);
+    assert_eq!(
+        context
+            .capture_unbaked_musical_peaks(&clip, 32, &mut budget)
+            .peaks
+            .len(),
+        32
+    );
+    clip.end = 11;
+    assert_eq!(
+        context
+            .capture_unbaked_musical_peaks(&clip, 32, &mut budget)
+            .peaks
+            .len(),
+        11
+    );
+}
