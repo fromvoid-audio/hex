@@ -9,6 +9,7 @@ mod audition_geometry;
 mod random_rank;
 
 mod audition;
+mod content;
 mod file_move;
 mod file_name;
 mod folder_places;
@@ -281,6 +282,7 @@ struct ProjectSampleCache {
     generation: u64,
     revision: u64,
     query: String,
+    allows_sample: bool,
     project: std::sync::Weak<hex_project::Project>,
     rows: Vec<ProjectSample>,
 }

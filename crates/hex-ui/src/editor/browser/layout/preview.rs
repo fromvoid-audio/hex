@@ -66,7 +66,7 @@ impl EditorView {
                 assigned_set.extend(tags.iter().cloned());
             }
         }
-        let assigned_tags: Vec<String> = assigned_set.into_iter().collect();
+
         let mini_height = self.browser.layout.mini_tags_height;
         let resize_entity = cx.entity();
         let resize_handle = div()
@@ -116,7 +116,20 @@ impl EditorView {
             .flex_wrap()
             .items_center()
             .gap_1();
-        for (idx, tag) in assigned_tags.into_iter().enumerate() {
+        if let Some(tag) = self.selected_content_tag(cx)
+            && !assigned_set.contains(tag)
+        {
+            chips = chips.child(
+                div()
+                    .id("browser-auto-content")
+                    .debug_selector(move || format!("browser-auto-content-{tag}"))
+                    .px_1()
+                    .text_xs()
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Secondary)))
+                    .child(theme::text(tag)),
+            );
+        }
+        for (idx, tag) in assigned_set.into_iter().enumerate() {
             let targets_for_remove = targets.clone();
             let tag_remove = tag.clone();
             let selector_tag = tag.clone();

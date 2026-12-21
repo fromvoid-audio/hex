@@ -484,6 +484,17 @@ impl EditorView {
             .collect()
     }
 
+    pub(super) fn selected_content_tag(&self, cx: &App) -> Option<&'static str> {
+        if self.browser.random_context_sample.is_some() {
+            return Some("sample");
+        }
+        if self.browser.selected_indices.len() > 1 {
+            return None;
+        }
+        self.browser_selected_item(cx)
+            .map(|item| item.content_tag())
+    }
+
     pub(super) fn browser_selected_item(&self, cx: &App) -> Option<BrowserItemKey> {
         if !self.browser.results_focused {
             return None;
@@ -744,10 +755,14 @@ impl EditorView {
             return None;
         };
         let text = self.browser.search.read(cx).text();
+        let filter = self.browser.samples.filter(text);
+        let allows_sample = filter.groups("sample", None).is_some();
+        let text = filter.text.as_ref();
         let mut cache = self.browser.project_samples.borrow_mut();
-        let current = cache
-            .as_ref()
-            .filter(|cached| cached.is_current(self.project_generation, state));
+        let current = cache.as_ref().filter(|cached| {
+            cached.allows_sample == allows_sample
+                && cached.is_current(self.project_generation, state)
+        });
         if let Some(cached) = current
             && (cached.query == text
                 || (text.is_ascii() && cached.query.eq_ignore_ascii_case(text)))
@@ -763,6 +778,7 @@ impl EditorView {
         let mut rows: Vec<_> = state
             .project
             .importable_assets()
+            .take_while(|_| allows_sample)
             .filter_map(|asset| {
                 let name = asset.path().file_name()?.to_string_lossy();
                 let folded = name.to_lowercase();
@@ -778,6 +794,7 @@ impl EditorView {
             revision: state.revision,
             project: Arc::downgrade(&state.project),
             query,
+            allows_sample,
             rows: rows
                 .into_iter()
                 .map(|(_, asset, name)| ProjectSample {
@@ -806,10 +823,10 @@ impl EditorView {
         let mode = self.browser.samples.results_mode(&query);
         let base = match &self.browser.section {
             BrowserSection::Loved | BrowserSection::Trash => {
-                return self
-                    .browser
-                    .ratings
-                    .source(self.browser.section == BrowserSection::Loved, &query);
+                return self.browser.ratings.source(
+                    self.browser.section == BrowserSection::Loved,
+                    &self.browser.samples.filter(&query),
+                );
             }
             BrowserSection::Samples if mode == samples::ResultsMode::Hierarchy => {
                 self.browser.tree.roots(self.sample_roots())
@@ -841,6 +858,10 @@ impl EditorView {
             | BrowserSection::Modulators
             | BrowserSection::ProjectSamples => Arc::new(Vec::new()),
         };
+        // A flat content result must not inherit unfiltered children from an expanded folder.
+        if self.browser.samples.has_content_filter(&query) {
+            return self.browser.ratings.visible(base);
+        }
         self.browser.ratings.visible(self.browser.tree.visible(
             base,
             &query,
@@ -873,7 +894,7 @@ impl EditorView {
             _ => return Vec::new(),
         };
         let query = self.browser.search.read(cx).text();
-        let tag_groups = self.browser.samples.tag_groups_for_query();
+        let filter = self.browser.samples.filter(query);
         let active_tag = self.browser.samples.tag_filter.as_deref();
         self.browser
             .device_catalog
@@ -897,15 +918,19 @@ impl EditorView {
                 if !collection_ok {
                     return false;
                 }
+                let Some(groups) = filter.groups("device", Some(content::device_role(*class)))
+                else {
+                    return false;
+                };
                 let Some(tag_key) = device_tag_key(*class, entry.type_id) else {
                     return false;
                 };
                 self.browser.samples.catalog.item_matches_query(
                     &tag_key,
                     &entry.name,
-                    query,
+                    &filter.text,
                     active_tag,
-                    &tag_groups,
+                    groups,
                 )
             })
             .cloned()

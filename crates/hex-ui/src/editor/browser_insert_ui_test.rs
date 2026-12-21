@@ -354,6 +354,8 @@ fn project_sample_search_keeps_case_insensitive_results_across_cached_repaints(
     let (_, editor) = editor_window(cx, model.project().clone(), Arc::default());
     editor.update(cx, |view, cx| {
         for (query, expected) in [
+            ("tag:sample KIT", Some("ΟΣ Kit.WAV")),
+            ("tag:preset KIT", None),
             ("KIT", Some("ΟΣ Kit.WAV")),
             ("kIt", Some("ΟΣ Kit.WAV")),
             ("ΟΣ", Some("ΟΣ Kit.WAV")),

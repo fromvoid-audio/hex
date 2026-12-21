@@ -370,11 +370,26 @@ fn universal_item_tagging_multi_selection_bulk_and_taxonomy_crud_ui(cx: &mut Tes
     );
     editor.read_with(&visual, |view, _| {
         assert!(
+            !view
+                .browser
+                .samples
+                .catalog
+                .tags_for(&preset)
+                .is_some_and(|tags| tags.contains("preset"))
+        );
+    });
+    click_selector(
+        &mut visual,
+        "browser-tag-editor-toggle-3-kick",
+        Modifiers::default(),
+    );
+    editor.read_with(&visual, |view, _| {
+        assert!(
             view.browser
                 .samples
                 .catalog
                 .tags_for(&preset)
-                .is_some_and(|tags| tags.contains("preset")),
+                .is_some_and(|tags| tags.contains("kick")),
             "device preset must accept tags"
         );
     });

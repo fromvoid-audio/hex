@@ -31,8 +31,16 @@ pub(super) struct State {
     dirty: bool,
     trash: bool,
     filtered: RefCell<Option<(Entries, Entries)>>,
-    source: RefCell<Option<(i8, String, Entries)>>,
+    source: RefCell<Option<RatedSource>>,
     undo: Option<(Kind, PathBuf, Option<Rating>)>,
+}
+
+struct RatedSource {
+    score: i8,
+    text: String,
+    samples: bool,
+    presets: bool,
+    rows: Entries,
 }
 
 impl State {
@@ -75,14 +83,19 @@ impl State {
         rows
     }
 
-    pub(super) fn source(&self, loved: bool, query: &str) -> Entries {
+    pub(super) fn source(&self, loved: bool, filter: &content::Filter<'_>) -> Entries {
+        let query = filter.text.as_ref();
+        let samples = filter.groups("sample", None).is_some();
+        let presets = filter.groups("preset", None).is_some();
         let target = if loved { LOVED } else { TRASHED };
         let mut cache = self.source.borrow_mut();
-        if let Some((score, text, rows)) = cache.as_ref()
-            && *score == target
-            && text == query
+        if let Some(previous) = cache.as_ref()
+            && previous.score == target
+            && previous.text == query
+            && previous.samples == samples
+            && previous.presets == presets
         {
-            return rows.clone();
+            return previous.rows.clone();
         }
         let time = now();
         let mut rows = Vec::new();
@@ -90,6 +103,11 @@ impl State {
             if rating.effective(time) != target {
                 continue;
             }
+            let kind = match kind {
+                Kind::Sample if samples => EntryKind::WaveAudio,
+                Kind::Preset if presets => EntryKind::DevicePreset,
+                _ => continue,
+            };
             let Some(name) = path.file_name() else {
                 continue;
             };
@@ -97,10 +115,6 @@ impl State {
             if !name.to_lowercase().contains(query) {
                 continue;
             }
-            let kind = match kind {
-                Kind::Sample => EntryKind::WaveAudio,
-                Kind::Preset => EntryKind::DevicePreset,
-            };
             rows.push(LibraryEntry {
                 name,
                 path: path.to_owned(),
@@ -109,7 +123,13 @@ impl State {
         }
         rows.sort_by_cached_key(|e| e.name.to_lowercase());
         let rows = Arc::new(rows);
-        *cache = Some((target, query.to_owned(), rows.clone()));
+        *cache = Some(RatedSource {
+            score: target,
+            text: query.to_owned(),
+            samples,
+            presets,
+            rows: rows.clone(),
+        });
         rows
     }
 

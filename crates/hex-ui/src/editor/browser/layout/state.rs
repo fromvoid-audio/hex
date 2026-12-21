@@ -166,7 +166,7 @@ pub(super) const ICONS: [&str; 7] = [
     "icons/browser-place/search.svg",
 ];
 pub(super) const TAG_GROUPS: [(&str, &[&str]); 6] = [
-    ("content", &["audio clip", "midi clip", "preset", "sample"]),
+    ("content", content::CONTENT_TAGS),
     ("type", &["loop", "one shot", "impulse response"]),
     ("sounds", &["bass", "keys", "lead", "pad", "texture"]),
     ("drums", &["kick", "snare", "clap", "hat", "percussion"]),
