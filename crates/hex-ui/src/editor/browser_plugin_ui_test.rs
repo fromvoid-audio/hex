@@ -407,6 +407,9 @@ fn vst3_groups_are_visible_without_becoming_keyboard_items(cx: &mut TestAppConte
     let instruments = visual
         .debug_bounds("browser-vst3-group-instruments")
         .unwrap();
+    let scan = visual.debug_bounds("browser-vst3-scan").unwrap();
+    let gap = instruments.top() - scan.bottom();
+    assert!(gap < scan.size.height, "unexpected scanner row: {gap:?}");
     let effects = visual.debug_bounds("browser-vst3-group-effects").unwrap();
     let first = visual.debug_bounds("browser-vst3-row-0").unwrap();
     let second = visual.debug_bounds("browser-vst3-row-1").unwrap();
@@ -2399,6 +2402,8 @@ fn browser_vst3_scan_button_live_updates_label_when_option_is_held(cx: &mut Test
 #[gpui::test]
 fn browser_vst3_quick_scan_without_helper_refreshes_deleted_plugins(cx: &mut TestAppContext) {
     let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let mut log = hex_diagnostics::SessionLog::start(directory.0.join("scan-log")).unwrap();
+    cx.update(|cx| crate::diagnostics::install_session_log(cx, Ok(log.handle())));
     let root = directory.0.canonicalize().unwrap();
     let path = root.join("plugin-catalog.json");
     let catalog = original_plugin_catalog(root.join("Deleted.vst3"));
@@ -2432,6 +2437,11 @@ fn browser_vst3_quick_scan_without_helper_refreshes_deleted_plugins(cx: &mut Tes
         );
         assert!(view.browser.plugins.diagnostics.is_none());
     });
+    log.shutdown().unwrap();
+    let trace = std::fs::read_to_string(log.path()).unwrap();
+    assert!(trace.lines().any(|line| line.contains("category=plugin")
+        && line.contains("1 removed")
+        && line.contains("discovery unavailable")));
     assert!(
         hex_plugin_catalog::Catalog::load(&path)
             .unwrap()

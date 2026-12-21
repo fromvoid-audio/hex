@@ -2,8 +2,8 @@
 //!
 //! One browser owner selects a trusted bundle or explicitly scans standard user/system
 //! folders through the bounded catalog worker. Cancellation discards pending folder
-//! results; skipped links and per-module failures remain visible. Startup restores
-//! metadata without executing plugin code. Source bytes remain unchanged; display
+//! results. Scan reports go to the session log and live progress to the status bar.
+//! Startup restores metadata without executing plugin code. Source bytes remain unchanged; display
 //! passes through `theme::text`. Rows retain foreign UID/module identities and support
 //! search/history in vst3/all. Explicit effect activation copies exact metadata
 //! into Session's insertion request; discovery itself never admits a source.
@@ -46,6 +46,7 @@ pub(super) struct Plugins {
     catalog: Catalog,
     projection: RefCell<Option<PluginProjection>>,
     collection_classes: OnceCell<HashSet<BrowserCollectionPlugin>>,
+    #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) status: String,
     pub(super) loading: bool,
     pub(super) busy: bool,
@@ -162,6 +163,14 @@ impl PluginGroups {
     }
 }
 impl Plugins {
+    fn report(&mut self, status: String, cx: &App) {
+        crate::diagnostics::record_plugin_scan(cx, &status);
+        #[cfg(all(test, feature = "ui-test-support"))]
+        {
+            self.status = status;
+        }
+    }
+
     #[cfg(all(
         test,
         feature = "ui-test-support",
@@ -327,8 +336,10 @@ impl EditorView {
         }
         let Some(path) = self.plugin_catalog_path() else {
             self.browser.plugins.writable = false;
-            self.browser.plugins.status =
-                "plugin catalog unavailable · home directory is unset".into();
+            self.browser.plugins.report(
+                "plugin catalog unavailable · home directory is unset".into(),
+                cx,
+            );
             return;
         };
         self.browser.plugins.loading = true;
@@ -355,26 +366,25 @@ impl EditorView {
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.browser.plugins.loading = false;
-                match loaded {
+                let mut status = match loaded {
                     Ok(catalog) => {
                         view.apply_plugin_catalog(catalog, cx);
                         view.browser.plugins.writable = true;
-                        view.browser.plugins.status = "plugin catalog restored".into();
+                        "plugin catalog restored".to_owned()
                     }
                     Err(error) => {
                         view.browser.plugins.writable = false;
-                        view.browser.plugins.status =
-                            format!("plugin catalog unavailable · {error}");
+                        format!("plugin catalog unavailable · {error}")
                     }
-                }
+                };
                 match app {
                     Ok(path) => view.browser.plugins.app = Some(path),
                     Err(error) => {
                         view.browser.plugins.app = None;
-                        view.browser.plugins.status =
-                            format!("{} · {error}", view.browser.plugins.status);
+                        status = format!("{status} · {error}");
                     }
                 }
+                view.browser.plugins.report(status, cx);
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 if let Some(request) = view.browser.plugins.queued_scan.take()
                     && view.browser.plugins.writable
@@ -521,15 +531,15 @@ impl EditorView {
             .debug_selector(|| "browser-vst3-scan".into())
             .text_xs()
             .cursor_pointer()
-            .tooltip(move |_, cx| {
-                let hint = if cancelling {
-                    "cancel scan"
-                } else if cleanup_only {
-                    "remove missing vst3 entries · start hex with ./launch to discover plugins"
-                } else {
-                    "scan for new or changed vst3 · option-click to rescan all · executes trusted plugin code"
-                };
-                layout::browser_label_tooltip(hint, cx)
+            .when(!cleanup_only || cancelling, |button| {
+                button.tooltip(move |_, cx| {
+                    let hint = if cancelling {
+                        "cancel scan"
+                    } else {
+                        "scan for new or changed vst3 · option-click to rescan all · executes trusted plugin code"
+                    };
+                    layout::browser_label_tooltip(hint, cx)
+                })
             })
             .text_color(rgb(active_theme.color(if can_scan || cancelling {
                 theme::PaletteRole::Text
@@ -547,11 +557,12 @@ impl EditorView {
                     if view.browser.plugins.busy {
                         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                         if let Some(cancel) = &view.browser.plugins.cancellation {
-                            view.browser.plugins.status = if cancel.cancel() {
+                            let status = if cancel.cancel() {
                                 "cancel requested · waiting for scanner cleanup".into()
                             } else {
                                 "finishing catalog update".into()
                             };
+                            view.browser.plugins.report(status, cx);
                             cx.notify();
                         }
                     } else if can_scan {
@@ -563,47 +574,24 @@ impl EditorView {
         div()
             .flex_shrink_0()
             .flex()
-            .flex_col()
-            .gap_1()
+            .items_center()
+            .gap_2()
             .px_1()
             .py_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children([scan_button])
-                    .when(state.busy, |row| {
-                        row.children([div()
-                            .debug_selector(|| "browser-vst3-scan-activity".into())
-                            .text_xs()
-                            .child(theme::text("●"))
-                            .with_animation(
-                                "vst3-scan-pulse",
-                                gpui::Animation::new(std::time::Duration::from_millis(900))
-                                    .repeat(),
-                                |dot, progress| {
-                                    dot.opacity(0.35 + 0.65 * (1.0 - (2.0 * progress - 1.0).abs()))
-                                },
-                            )])
-                    }),
-            )
-            .child(
-                div()
+            .child(scan_button)
+            .when(state.busy, |row| {
+                row.children([div()
+                    .debug_selector(|| "browser-vst3-scan-activity".into())
                     .text_xs()
-                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
-                    .child(theme::text(if queued {
-                        "vst3 scan queued · loading catalog…"
-                    } else if state.loading || self.browser.preferences_loading {
-                        "loading plugin catalog…"
-                    } else if !self.browser.preferences_writable {
-                        "browser preferences unavailable · check browser settings"
-                    } else if !has_source && !state.busy {
-                        "enable a vst3 scan source in browser settings"
-                    } else {
-                        &state.status
-                    })),
-            )
+                    .child(theme::text("●"))
+                    .with_animation(
+                        "vst3-scan-pulse",
+                        gpui::Animation::new(std::time::Duration::from_millis(900)).repeat(),
+                        |dot, progress| {
+                            dot.opacity(0.35 + 0.65 * (1.0 - (2.0 * progress - 1.0).abs()))
+                        },
+                    )])
+            })
     }
 }
 

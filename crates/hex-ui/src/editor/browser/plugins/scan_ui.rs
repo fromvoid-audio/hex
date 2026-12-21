@@ -118,7 +118,7 @@ impl EditorView {
                             .source_preferences
                             .set_vst3_scan_custom_folder(paths.into_iter().next())
                         {
-                            view.browser.plugins.status = err.to_string();
+                            view.browser.plugins.report(err.to_string(), cx);
                         } else {
                             view.browser
                                 .source_preferences
@@ -127,7 +127,10 @@ impl EditorView {
                         }
                     }
                     Ok(Ok(_)) => {}
-                    _ => view.browser.plugins.status = "plugin selection failed".into(),
+                    _ => view
+                        .browser
+                        .plugins
+                        .report("plugin selection failed".into(), cx),
                 }
                 cx.notify();
             });
@@ -186,15 +189,19 @@ impl EditorView {
             }
             let app = self.browser.plugins.app.clone();
             if request.is_full() && app.is_none() {
-                self.browser.plugins.status =
-                    "full discovery unavailable · start hex with ./launch".into();
+                self.browser.plugins.report(
+                    "full discovery unavailable · start hex with ./launch".into(),
+                    cx,
+                );
                 cx.notify();
                 return;
             }
             let Some(catalog) = self.plugin_catalog_path() else {
                 self.browser.plugins.writable = false;
-                self.browser.plugins.status =
-                    "plugin catalog unavailable · home directory is unset".into();
+                self.browser.plugins.report(
+                    "plugin catalog unavailable · home directory is unset".into(),
+                    cx,
+                );
                 return;
             };
             let cancellation = Cancellation::default();
@@ -226,11 +233,12 @@ impl EditorView {
             }));
             self.browser.plugins.busy = true;
             self.browser.plugins.diagnostics = None;
-            self.browser.plugins.status = if request.is_full() {
+            let status = if request.is_full() {
                 "rescanning all vst3…".into()
             } else {
                 "scanning vst3…".into()
             };
+            self.browser.plugins.report(status, cx);
             let this = cx.entity().downgrade();
             cx.spawn(async move |_, cx| {
                 let result = cx
@@ -294,7 +302,7 @@ impl EditorView {
                     if let Some(catalog) = result.catalog {
                         view.apply_plugin_catalog(catalog, cx);
                     }
-                    view.browser.plugins.status = result.status;
+                    view.browser.plugins.report(result.status, cx);
                     cx.notify();
                 });
             })
