@@ -23,7 +23,7 @@ enum PlaybackProfile {
     Paced,
     Stages,
     Resume,
-    Contended,
+    Contended { stages: bool },
     TrackSwitch { paired: bool },
 }
 
@@ -66,7 +66,13 @@ fn dense_sixteen_vst3_stage_profile() {
 #[test]
 #[ignore = "opt-in optimized timing reproduction with sixteen original SDK instances under CPU contention"]
 fn dense_sixteen_vst3_contended_deadline_profile() {
-    profile(16, 44_100, PlaybackProfile::Contended);
+    profile(16, 44_100, PlaybackProfile::Contended { stages: false });
+}
+
+#[test]
+#[ignore = "opt-in callback CPU and wall time under CPU contention"]
+fn dense_sixteen_vst3_contended_stage_profile() {
+    profile(16, 44_100, PlaybackProfile::Contended { stages: true });
 }
 
 fn fixture(files: &Files, rate: u32, profile: PlaybackProfile) -> PathBuf {
@@ -159,7 +165,7 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
         PlaybackProfile::Paced
             | PlaybackProfile::Stages
             | PlaybackProfile::Resume
-            | PlaybackProfile::Contended
+            | PlaybackProfile::Contended { .. }
     );
     let _native = native_fixture();
     require_release();
@@ -302,14 +308,21 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
     let output_carrier = Arc::clone(&harness.callback);
     let mut slot = output_carrier.lock().unwrap();
     let callback = slot.as_mut().unwrap();
-    let stop_load = Arc::new(AtomicBool::new(false));
-    let load_threads: Vec<_> = if profile == PlaybackProfile::Contended {
+    // A failed render or allocation assertion must also stop the load generators.
+    struct StopLoad(Arc<AtomicBool>);
+    impl Drop for StopLoad {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+    let stop_load = StopLoad(Arc::new(AtomicBool::new(false)));
+    let load_threads: Vec<_> = if matches!(profile, PlaybackProfile::Contended { .. }) {
         let workers = std::thread::available_parallelism()
             .map(std::num::NonZeroUsize::get)
             .unwrap_or(8);
         (0..workers)
             .map(|seed| {
-                let stop = Arc::clone(&stop_load);
+                let stop = Arc::clone(&stop_load.0);
                 std::thread::spawn(move || {
                     let mut state = (seed as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
                     while !stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -326,8 +339,11 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
     } else {
         Vec::new()
     };
-    let mut stage_samples = (profile == PlaybackProfile::Stages)
-        .then(|| Vec::with_capacity((WARMUP + SAMPLES) as usize));
+    let mut stage_samples = matches!(
+        profile,
+        PlaybackProfile::Stages | PlaybackProfile::Contended { stages: true }
+    )
+    .then(|| Vec::with_capacity((WARMUP + SAMPLES) as usize));
     let mut target = Instant::now();
     for index in 0..WARMUP + SAMPLES {
         if let Some(until) = target.checked_duration_since(Instant::now()) {
@@ -380,7 +396,7 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
             target = target.max(begin + budget);
         }
     }
-    stop_load.store(true, std::sync::atomic::Ordering::Release);
+    drop(stop_load);
     for thread in load_threads {
         thread.join().unwrap();
     }
