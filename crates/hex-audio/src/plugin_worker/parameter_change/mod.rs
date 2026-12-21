@@ -57,7 +57,9 @@ pub(in super::super) struct Work {
     ordinal: Option<u64>,
     point: ParameterPoint,
     input: Option<(u64, u64)>,
-    hold: Option<Hold>,
+    // One serialized mailbox operation can update any of the independently
+    // owned lanes. Keep masking all other holds through publication.
+    holds: [Option<Hold>; hex_engine::MAX_CONCURRENT_NATIVE_OVERRIDES],
     releasing: Option<u32>,
     result: Option<Terminal>,
 }

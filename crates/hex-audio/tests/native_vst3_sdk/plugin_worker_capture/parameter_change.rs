@@ -1293,6 +1293,7 @@ fn actual_manual_input_coexists_with_another_authored_parameter() {
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
 fn actual_parameter_hold_replaces_one_lane_until_matching_release() {
+    use crate::plugin_worker::NativeParameterHold;
     const NAME: &str = "plugin_worker::capture::tests::parameter_change::actual_parameter_hold_replaces_one_lane_until_matching_release";
     if fixture_child(144, NAME) {
         return;
@@ -1404,6 +1405,10 @@ fn actual_parameter_hold_replaces_one_lane_until_matching_release() {
             3 => Some((1, Some(0.75))),
             5 => Some((2, Some(0.5))),
             7 => Some((4, None)),
+            11 => Some((7, Some(0.75))),
+            12 => Some((8, Some(0.25))),
+            13 => Some((9, None)),
+            15 => Some((10, None)),
             _ => None,
         };
         assert_eq!(
@@ -1413,7 +1418,10 @@ fn actual_parameter_hold_replaces_one_lane_until_matching_release() {
                 assert_eq!(receipt.first_frame, (sequence - 2) * 8);
                 assert_eq!(receipt.callback_offset, 0);
                 assert_eq!(receipt.origin, None);
-                assert_eq!(receipt.input.parameter(), 7);
+                assert_eq!(
+                    receipt.input.parameter(),
+                    if matches!(sequence, 12 | 15) { 11 } else { 7 }
+                );
                 let value = receipt.input.point().map(|point| {
                     assert_eq!(point.frame, 0);
                     point.normalized
@@ -1506,6 +1514,45 @@ fn actual_parameter_hold_replaces_one_lane_until_matching_release() {
         NativeWorkerParameterProgress::Refused
     );
     render(&owner, 8, 1.0);
+
+    // Two independent holds on one processor. Each release restores
+    // just its own authored lane, witnessed two quanta later in PCM.
+    let first = admit_hold(
+        &mut owner,
+        NativeParameterHold::Begin {
+            id: 7,
+            normalized: 0.75,
+        },
+    );
+    render(&owner, 9, 1.0);
+    processed(&mut owner, &first, 9, 0.75);
+    let second = admit_hold(
+        &mut owner,
+        NativeParameterHold::Begin {
+            id: 11,
+            normalized: 0.25,
+        },
+    );
+    render(&owner, 10, 1.0);
+    assert!(matches!(
+        terminal(&mut owner, &second),
+        NativeWorkerParameterProgress::Processed(_)
+    ));
+    let release = admit_hold(&mut owner, NativeParameterHold::Release { hold: &first });
+    render(&owner, 11, 3.0);
+    assert!(matches!(
+        terminal(&mut owner, &release),
+        NativeWorkerParameterProgress::Released { .. }
+    ));
+    render(&owner, 12, 1.5);
+    let release = admit_hold(&mut owner, NativeParameterHold::Release { hold: &second });
+    render(&owner, 13, 0.5);
+    assert!(matches!(
+        terminal(&mut owner, &release),
+        NativeWorkerParameterProgress::Released { .. }
+    ));
+    render(&owner, 14, 0.5);
+    render(&owner, 15, 1.0);
 
     let stopped = admit_hold(
         &mut owner,
