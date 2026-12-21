@@ -65,6 +65,7 @@ enum ArmTarget {
 pub(super) struct Recorder {
     arm: Option<Arm>,
     touch: Option<Touch>,
+    held: Vec<Touch>,
     next: Option<NextTouch>,
     pub(super) edit: Option<Box<super::device_gesture::LatchEdit>>,
     deferred_takes: std::collections::VecDeque<DeferredTake>,
@@ -88,6 +89,7 @@ impl Recorder {
             || self.editor_take.is_some();
         self.arm = None;
         self.touch = None;
+        self.held.clear();
         self.next = None;
         self.edit = None;
         self.deferred_takes.clear();
@@ -123,7 +125,7 @@ enum End {
     Cancel,
 }
 
-/// Session owns one writer. While it seals, retain the new control's latest
+/// While the preceding lane drains its final batch, retain the new control's latest
 /// intent and lease. Only callback receipts become recorded automation.
 struct NextTouch {
     gesture: GestureTarget,
@@ -191,7 +193,11 @@ impl Touch {
 
     /// Drain one bounded source window. Return true only if the source had
     /// no further receipt before the current work or storage limit.
-    fn drain_receipts(&mut self, mut next: impl FnMut() -> Option<ScalarReceipt>) -> bool {
+    fn drain_receipts(
+        &mut self,
+        held: &mut [Touch],
+        mut next: impl FnMut() -> Option<ScalarReceipt>,
+    ) -> bool {
         let (capacity, steps) = if self.phase == Phase::Orphaned {
             (RETAINED_BATCH_CAPACITY, MAX_PENDING_RECEIPTS)
         } else {
@@ -202,7 +208,13 @@ impl Touch {
                 break;
             }
             match next() {
-                Some(ScalarReceipt::NativeParameter(receipt)) => self.receipt(receipt),
+                Some(ScalarReceipt::NativeParameter(receipt)) => {
+                    if let Some(lane) = held.iter_mut().find(|t| t.audio == receipt.target()) {
+                        lane.receipt(receipt);
+                    } else {
+                        self.receipt(receipt);
+                    }
+                }
                 Some(ScalarReceipt::Gain(_)) => {}
                 None => return true,
             }
@@ -210,7 +222,7 @@ impl Touch {
         false
     }
 
-    fn drain(&mut self, client: Option<&mut Client>) {
+    fn drain(&mut self, client: Option<&mut Client>, held: &mut [Touch]) {
         if self.terminal.is_some()
             || self
                 .in_flight
@@ -219,7 +231,7 @@ impl Touch {
             return;
         }
         if let Some(client) = client {
-            self.drain_receipts(|| {
+            self.drain_receipts(held, || {
                 client
                     .native_parameter_receipt()
                     .map(ScalarReceipt::NativeParameter)
@@ -242,7 +254,7 @@ impl Touch {
             let mut read = 0;
             let exhausted = {
                 let mut receipts = batch.receipts().skip(self.retired_read);
-                self.drain_receipts(|| {
+                self.drain_receipts(held, || {
                     let receipt = receipts.next()?;
                     read += 1;
                     Some(receipt)
@@ -307,13 +319,13 @@ impl Touch {
         }
         if self.end == Some(End::Cancel) {
             if self.end_sent != Some(End::Cancel) {
-                client.native_parameter_cancel()?;
+                client.native_parameter_cancel_for(self.audio)?;
                 self.end_sent = Some(End::Cancel);
             }
             return Ok(());
         }
         if let Some(value) = self.pending {
-            match client.native_parameter_change(value) {
+            match client.native_parameter_change_for(self.audio, value) {
                 Ok(()) => {
                     self.issued_sequence = self
                         .issued_sequence
@@ -334,10 +346,10 @@ impl Touch {
             && self.delivered_sequence == self.issued_sequence
             && self.pending.is_none()
         {
-            client.native_parameter_flush_owner(self.audio.input.identity().owner())?;
+            client.native_parameter_flush_all()?;
             self.end_sent = Some(End::Release);
         } else if self.release_ready() {
-            client.native_parameter_release()?;
+            client.native_parameter_release_for(self.audio)?;
             self.end_sent = Some(End::Release);
         }
         Ok(())
@@ -407,6 +419,7 @@ impl Recorder {
 
     pub(super) fn busy(&self) -> bool {
         self.touch.is_some()
+            || !self.held.is_empty()
             || self.next.is_some()
             || self.edit.is_some()
             || self.editor_take.is_some()
@@ -501,8 +514,9 @@ impl Recorder {
             return Some(next.latest);
         }
         self.touch
-            .as_ref()
-            .filter(|touch| {
+            .iter()
+            .chain(&self.held)
+            .find(|touch| {
                 touch.gesture == target && touch.phase != Phase::Sealing && touch.terminal.is_none()
             })
             .map(|touch| touch.latest)

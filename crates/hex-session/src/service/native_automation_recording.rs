@@ -1,4 +1,4 @@
-//! Single control-owned device touch take. The audio client supplies delivery
+//! Held native lanes keep their original writers. The audio client supplies delivery
 //! receipts and retains a batch until Session acknowledges its admission.
 //! The disk worker seals the file independently of callback and UI lifetimes.
 use super::Session;
@@ -61,6 +61,7 @@ struct DeferredCommit {
 #[derive(Default)]
 pub(super) struct Lane {
     active: Option<Active>,
+    held: Vec<Active>,
     deferred: std::collections::VecDeque<DeferredCommit>,
     // Failed writers own unsynced batches; explicitly interrupted native
     // writers keep their prefix while the caller retains its continuation.
@@ -93,6 +94,9 @@ struct VerifiedPluginCopy {
 }
 
 struct Active {
+    latch: bool,
+    resume_pending: bool,
+    resumes: std::collections::BTreeSet<u64>,
     scope: DeviceAutomationTakeScope,
     source: DeviceAutomationSource,
     input: DeviceDraftInput,
@@ -123,6 +127,61 @@ impl Lane {
 
     pub(super) fn has_failed_custody(&self) -> bool {
         self.failed.is_some()
+    }
+
+    pub(super) fn begin_latch(
+        &mut self,
+        session: &Session,
+        document_base: Option<&Path>,
+        scope: DeviceAutomationTakeScope,
+        source: DeviceAutomationSource,
+        directory: &Path,
+    ) -> Result<Step, String> {
+        let target = scope
+            .target
+            .native()
+            .ok_or("latch requires a native parameter")?;
+        let mut lanes = self.active.iter().chain(&self.held);
+        if lanes
+            .clone()
+            .filter(|lane| {
+                lane.scope
+                    .target
+                    .native()
+                    .is_some_and(|input| input.device() == target.device())
+            })
+            .count()
+            >= hex_engine::MAX_TRANSIENT_BATCH
+            || self.held.len() + usize::from(self.active.is_some())
+                >= hex_engine::MAX_CONCURRENT_NATIVE_OVERRIDES
+            || lanes.any(|lane| {
+                !lane.latch
+                    || lane.preparing_native_recovery
+                    || lane.scope.target == scope.target
+                    || lane.scope.context() != scope.context()
+                    || lane.source
+                        != DeviceAutomationSource {
+                            target: lane.source.target,
+                            ..source
+                        }
+            })
+        {
+            return Err("cannot join this automation latch pass".into());
+        }
+        let previous = self.active.take();
+        match self.begin(session, document_base, scope, source, directory) {
+            Ok(step) => {
+                self.held.extend(previous);
+                if let Some(active) = &mut self.active {
+                    active.latch = true;
+                }
+                Ok(step)
+            }
+            Err(error) => {
+                self.active = previous;
+                Err(error)
+            }
+        }
     }
 
     pub(super) fn begin(
@@ -176,6 +235,9 @@ impl Lane {
             }
         }?;
         self.active = Some(Active {
+            latch: false,
+            resume_pending: false,
+            resumes: Default::default(),
             scope,
             source,
             input,
@@ -304,6 +366,12 @@ impl Lane {
             .active
             .as_mut()
             .ok_or("device automation take is no longer active")?;
+        // The editor drains the previous lane before changing focus.
+        // Mark only the first accepted batch after returning to a held lane.
+        if let Some(index) = self.held.iter().position(|lane| lane.scope == scope) {
+            std::mem::swap(active, &mut self.held[index]);
+            active.resume_pending = true;
+        }
         if active.scope != scope {
             return Err("device automation receipt belongs to another take".into());
         }
@@ -336,13 +404,19 @@ impl Lane {
             | DeviceAutomationTakeAction::KeepNativeRecoveryCopy { .. } => {
                 return Err("invalid active automation recovery action".into());
             }
-            DeviceAutomationTakeAction::Begin => {
+            DeviceAutomationTakeAction::Begin | DeviceAutomationTakeAction::BeginLatch => {
                 return Err("device automation take is already active".into());
             }
             DeviceAutomationTakeAction::PluginObservation(_) => {
                 return Err("nested plugin observation is unavailable".into());
             }
             DeviceAutomationTakeAction::Append(batch) => {
+                if active.resume_pending
+                    && active.resumes.len()
+                        >= hex_project::MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE
+                {
+                    return Err("automation latch resume limit reached".into());
+                }
                 if active
                     .input
                     .append_delivered(
@@ -355,6 +429,12 @@ impl Lane {
                     )?
                     .is_some()
                 {
+                    if active.resume_pending
+                        && let Some((_, application)) = batch.first()
+                    {
+                        active.resumes.insert(application.arrangement_frame);
+                        active.resume_pending = false;
+                    }
                     Progress::Appended
                 } else {
                     Progress::Backpressured
@@ -453,9 +533,18 @@ impl Lane {
                     return Ok(Step::Progress(Progress::Pending));
                 };
                 let source = active.source;
-                self.active = None;
-                let step = self.resolve(session, document_base, current, scope, source, outcome)?;
-                if matches!(action, DeviceAutomationTakeAction::PollDeferred)
+                let resumes = std::mem::take(&mut active.resumes);
+                self.active = self.held.pop();
+                let step = self.resolve(
+                    session,
+                    document_base,
+                    current,
+                    (scope, source),
+                    outcome,
+                    &resumes,
+                )?;
+                if (matches!(action, DeviceAutomationTakeAction::PollDeferred)
+                    || self.active.is_some())
                     && let Step::Commit(command, path) = step
                 {
                     if self.deferred.len() < MAX_DEFERRED_AUTOMATION_TAKES {
@@ -529,9 +618,10 @@ impl Lane {
         &mut self,
         current: AudioSourceContext,
     ) -> Vec<DeviceAutomationTakeCompletion> {
-        if let Some(active) = self
+        for active in self
             .active
-            .as_ref()
+            .iter()
+            .chain(&self.held)
             .filter(|active| active.scope.context() != current)
         {
             let _ = active.worker.request_interruption_on_control();
@@ -564,9 +654,9 @@ impl Lane {
         session: &Session,
         document_base: Option<&Path>,
         current: AudioSourceContext,
-        scope: DeviceAutomationTakeScope,
-        source: DeviceAutomationSource,
+        (scope, source): (DeviceAutomationTakeScope, DeviceAutomationSource),
         outcome: DraftWorkerOutcome,
+        resumes: &std::collections::BTreeSet<u64>,
     ) -> Result<Step, String> {
         if let Some(reason) = outcome.failure.as_deref() {
             let path = outcome.path.clone();
@@ -621,9 +711,14 @@ impl Lane {
             },
         )
         .map_err(|error| retained_error(&outcome.path, &error.to_string()))?;
-        let command =
-            prepare_device_take_adoption_on_control(session, document_base, &mut take, scope.stamp)
-                .map_err(|error| retained_error(&outcome.path, &error))?;
+        let command = super::automation_take::prepare_latched_take(
+            session,
+            document_base,
+            &mut take,
+            scope.stamp,
+            resumes,
+        )
+        .map_err(|error| retained_error(&outcome.path, &error))?;
         Ok(Step::Commit(Box::new(command), outcome.path))
     }
 }

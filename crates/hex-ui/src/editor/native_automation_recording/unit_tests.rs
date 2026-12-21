@@ -186,12 +186,12 @@ fn full_refused_batch_retains_entire_endpoint_window_and_restoration() {
         }))
         .map(ScalarReceipt::NativeParameter);
 
-    touch.drain_receipts(|| waiting.next());
+    touch.drain_receipts(&mut [], || waiting.next());
     assert_eq!(touch.batch.len(), EVENTS_PER_BATCH);
     assert!(touch.terminal.is_none());
     touch.in_flight = Some((2, Submission::Append));
     touch.retain_after_refusal();
-    touch.drain_receipts(|| waiting.next());
+    touch.drain_receipts(&mut [], || waiting.next());
     assert_eq!(touch.batch.len(), end as usize);
     assert_eq!(
         touch.batch,

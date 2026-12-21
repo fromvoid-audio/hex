@@ -360,7 +360,10 @@ impl WorkerLoop {
                 let gesture_active = pending_sampler_parameter.is_some()
                     || device_gesture.snapshot().is_some()
                     || tuning_gesture.snapshot().is_some();
-                let result = if matches!(action, DeviceAutomationTakeAction::Begin) {
+                let result = if matches!(
+                    action,
+                    DeviceAutomationTakeAction::Begin | DeviceAutomationTakeAction::BeginLatch
+                ) {
                     (|| {
                         if scope.context() != current
                             || gesture_active
@@ -396,7 +399,13 @@ impl WorkerLoop {
                             Some(directory) => directory.join("automation-drafts"),
                             None => automation_draft::default_directory()?,
                         };
-                        native_automation_take.begin(
+                        let begin = if matches!(action, DeviceAutomationTakeAction::BeginLatch) {
+                            native_automation_recording::Lane::begin_latch
+                        } else {
+                            native_automation_recording::Lane::begin
+                        };
+                        begin(
+                            native_automation_take,
                             session,
                             document_base,
                             *scope,

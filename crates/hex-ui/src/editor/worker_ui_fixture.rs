@@ -199,7 +199,7 @@ pub(super) fn open_feedback(
     fixture
 }
 
-fn open_with_setup(
+pub(super) fn open_with_setup(
     cx: &mut TestAppContext,
     audition_ready: bool,
     section_fixture: bool,

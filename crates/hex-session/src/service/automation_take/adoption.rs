@@ -27,6 +27,16 @@ pub fn prepare_device_take_adoption_on_control(
     take: &mut CompletedAutomationTake,
     expected: hex_storage::automation_draft::DraftProvenance,
 ) -> Result<hex_project::Command, String> {
+    prepare_latched_take(session, document_base, take, expected, &Default::default())
+}
+
+pub(in crate::service) fn prepare_latched_take(
+    session: &crate::Session,
+    document_base: Option<&std::path::Path>,
+    take: &mut CompletedAutomationTake,
+    expected: hex_storage::automation_draft::DraftProvenance,
+    resumes: &std::collections::BTreeSet<u64>,
+) -> Result<hex_project::Command, String> {
     let DraftTarget::Device { device, target } = take.target() else {
         return Err("sealed take does not target a device".into());
     };
@@ -57,7 +67,7 @@ pub fn prepare_device_take_adoption_on_control(
     let map = Arc::new(project.tempo_map().clone());
     let range = adoption_extent(take.projected_coverage(&map)?)?;
     let mut cursor = take.begin_projected_spans_on_control(Arc::clone(&map), range)?;
-    let spans = collect_spans(&map, |output| {
+    let mut spans = collect_spans(&map, |output| {
         take.read_projected_spans_on_control(&map, &mut cursor, MAX_APPEND_EVENTS, output)
     })?;
     let lane = project
@@ -68,6 +78,30 @@ pub fn prepare_device_take_adoption_on_control(
         && lane.is_none_or(|lane| lane.touch.is_empty())
         && let Some(base) = crate::capture_automation::continuous_base(&project, device, target)?
     {
+        // A return to a different knob is a new movement. Keep the prior
+        // value through the preceding sample without creating a Step node.
+        if !resumes.is_empty() {
+            for span in &mut spans {
+                let mut guarded = Vec::<DeviceAutomationTouchStep>::with_capacity(span.steps.len());
+                for step in &span.steps {
+                    let frame = map.beat_to_frame(step.beat).map_err(|error| error.0)?;
+                    if resumes.contains(&frame)
+                        && let Some(previous) = guarded.last()
+                        && let Some(before) = frame.checked_sub(1)
+                    {
+                        let beat = map.frame_to_beat(before).map_err(|error| error.0)?;
+                        if previous.beat < beat {
+                            guarded.push(DeviceAutomationTouchStep {
+                                beat,
+                                value: previous.value,
+                            });
+                        }
+                    }
+                    guarded.push(*step);
+                }
+                span.steps = guarded;
+            }
+        }
         let points = crate::capture_automation::recorded_curve(
             &map,
             lane.map_or(&[], |lane| lane.points.as_slice()),

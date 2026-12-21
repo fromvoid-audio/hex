@@ -303,7 +303,7 @@ impl EditorView {
             return Err("close is pending · automation recording is unavailable");
         }
         let latch = self.automation_write_mode() == Some(hex_project::AutomationMode::Latch);
-        if self.recording.native_automation.busy() {
+        if reserved.is_none() && self.recording.native_automation.busy() {
             if latch && end.is_none() && matches!(gesture, GestureTarget::DeviceParameter { .. }) {
                 return self.resume_native_latch(gesture, value).map(Some);
             }
@@ -440,7 +440,11 @@ impl EditorView {
         if !self.enqueue(Request::DeviceAutomationTake {
             request_id: request,
             scope,
-            action: Action::Begin,
+            action: if latch {
+                Action::BeginLatch
+            } else {
+                Action::Begin
+            },
         }) {
             return Err("automation take could not start");
         }
@@ -497,6 +501,7 @@ impl EditorView {
         &mut self,
         client: &mut Client,
     ) -> bool {
+        let held = &self.recording.native_automation.held;
         let Some(touch) = self
             .recording
             .native_automation
@@ -504,7 +509,9 @@ impl EditorView {
             .as_mut()
             .filter(|touch| {
                 matches!(touch.phase, Phase::Delivering | Phase::Orphaned)
-                    && client.native_parameter_target() == Some(touch.audio)
+                    && client.native_parameter_target().is_some_and(|target| {
+                        target == touch.audio || held.iter().any(|t| t.audio == target)
+                    })
             })
         else {
             return false;
@@ -523,7 +530,25 @@ impl EditorView {
         if self.recording.native_automation.deferred_in_flight == Some(completion.request_id) {
             self.recording.native_automation.deferred_in_flight = None;
             if completion.progress != Progress::Pending {
-                self.recording.native_automation.deferred_takes.pop_front();
+                let rec = &mut self.recording.native_automation;
+                if let Some(take) = rec.deferred_takes.pop_front()
+                    && let Some(edit) = &mut rec.edit
+                {
+                    edit.committed_revision = edit
+                        .committed_revision
+                        .and_then(|revision| revision.checked_add(1))
+                        .filter(|&revision| {
+                            completion.progress == Progress::Committed
+                                && event.error.is_none()
+                                && !event.project_replaced
+                                && revision == event.state.revision
+                                && take.scope.stamp
+                                    == DraftProvenance {
+                                        gesture_serial: take.scope.stamp.gesture_serial,
+                                        ..edit.stamp
+                                    }
+                        });
+                }
             }
             if let Progress::Retained(path) = &completion.progress
                 && event.error.is_none()
@@ -612,10 +637,15 @@ impl EditorView {
             }
             (Submission::Poll, Progress::Committed) => {
                 if let Some(edit) = &mut self.recording.native_automation.edit {
-                    edit.committed = event.error.is_none()
+                    edit.committed_revision = (event.error.is_none()
                         && !event.project_replaced
-                        && edit.stamp == touch.scope.stamp
-                        && edit.stamp.editor_revision.checked_add(1) == Some(event.state.revision);
+                        && touch.scope.stamp
+                            == DraftProvenance {
+                                gesture_serial: touch.scope.stamp.gesture_serial,
+                                ..edit.stamp
+                            }
+                        && edit.stamp.editor_revision.checked_add(1) == Some(event.state.revision))
+                    .then_some(event.state.revision);
                 }
                 if let Some(next) = &mut self.recording.native_automation.next {
                     next.stamp.editor_revision = event.state.revision;
@@ -721,7 +751,12 @@ impl EditorView {
             .native_automation
             .deferred_takes
             .retain(|take| take.scope.stamp.project_generation == self.project_generation);
+        let rec = &mut self.recording.native_automation;
+        if rec.touch.is_none() && rec.next.is_none() {
+            rec.touch = rec.held.pop();
+        }
         if self.recording.native_automation.edit.is_some()
+            && !self.recording.native_automation.has_deferred()
             && self
                 .recording
                 .native_automation
@@ -784,7 +819,7 @@ impl EditorView {
                         && client.status().is_some()
                 });
             if let Some(client) = client {
-                touch.drain(Some(client));
+                touch.drain(Some(client), &mut self.recording.native_automation.held);
                 if let Err(error) = touch.drive_audio(client) {
                     self.error = Some(error.into());
                     if client.native_parameter_target() == Some(touch.audio) {
@@ -795,9 +830,23 @@ impl EditorView {
                     changed = true;
                 }
             } else {
-                touch.drain(None);
+                touch.drain(None, &mut self.recording.native_automation.held);
             }
             changed |= self.tick_latch_preview(&mut touch);
+            // Park only a delivered, acknowledged lane. Its live audio slot
+            // and disk writer keep the same identity until the pass ends.
+            let rec = &mut self.recording.native_automation;
+            if rec.next.is_some()
+                && touch.end_sent == Some(End::Release)
+                && touch.terminal.is_none()
+                && !touch.switching
+                && touch.batch.is_empty()
+                && touch.in_flight.is_none()
+                && touch.phase == Phase::Delivering
+            {
+                rec.held.push(touch);
+                return self.start_next_latch() || changed;
+            }
             changed |= before != (touch.delivered_sequence, touch.terminal.is_some());
         }
         if touch.phase == Phase::Orphaned && touch.terminal.is_some() {
@@ -805,7 +854,9 @@ impl EditorView {
             changed = true;
         }
         let proposal = touch.next_submission().map(|(kind, action)| {
-            if kind == Submission::Poll && defer_commit {
+            if kind == Submission::Poll
+                && (defer_commit || !self.recording.native_automation.held.is_empty())
+            {
                 (kind, Action::PollDeferred)
             } else {
                 (kind, action)

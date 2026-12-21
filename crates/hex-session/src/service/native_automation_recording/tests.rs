@@ -151,8 +151,15 @@ pub(in crate::service) fn failed_lane_for_test(
     let outcome = injected_failed_writer_with_terminal(writer, event, terminal);
     let mut lane = Lane::default();
     assert!(
-        lane.resolve(session, None, scope.context(), scope, source, outcome)
-            .is_err()
+        lane.resolve(
+            session,
+            None,
+            scope.context(),
+            (scope, source),
+            outcome,
+            &Default::default()
+        )
+        .is_err()
     );
     lane
 }
@@ -218,8 +225,15 @@ fn failed_lane_retains_original_custody_through_copy_refusal_and_retry() {
     let original = std::fs::read(&path).unwrap();
     let mut lane = Lane::default();
     assert!(
-        lane.resolve(&session, None, scope.context(), scope, source, outcome)
-            .is_err()
+        lane.resolve(
+            &session,
+            None,
+            scope.context(),
+            (scope, source),
+            outcome,
+            &Default::default()
+        )
+        .is_err()
     );
     let retained_source = lane.failed.as_ref().unwrap().source;
     assert!(retained_source.matches(scope));

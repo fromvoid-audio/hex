@@ -8,7 +8,7 @@ use hex_engine::{AudioSourceContext, NativeParameterApplication, NativeParameter
 use hex_storage::automation_draft::{CaptureClock, DraftAbortReason, DraftClock};
 use std::{path::PathBuf, sync::Arc};
 
-/// Closed capture kinds share one exclusive draft/worker and adoption owner.
+/// Each captured target owns its draft and writer through adoption.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceCaptureTarget {
     Native(NativeParameterInputTarget),
@@ -124,6 +124,9 @@ impl DeviceAutomationSource {
 #[derive(Debug)]
 pub enum DeviceAutomationTakeAction {
     Begin,
+    /// Join distinct native lanes on the same live transport. Seal each
+    /// with PollDeferred before publishing a revision for any sibling.
+    BeginLatch,
     /// Per-take deterministic writer refusal, available only in explicit fixtures.
     #[cfg(feature = "recording-fault-test-support")]
     InjectWriterFailure,
