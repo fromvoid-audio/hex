@@ -106,20 +106,24 @@ impl SessionPlayback {
                     .filter_map(|keyboard| keyboard.resources.as_ref()),
             )
     }
+    // Box at the construction boundary so callers never need additional
+    // stack-sized copies of the complete runtime while propagating errors.
     pub(crate) fn new_audio_candidate(
         revision: Arc<PreparedRevision>,
-    ) -> Result<Self, crate::AudioStorageError> {
+    ) -> Result<Box<Self>, crate::AudioStorageError> {
         let bytes = preroll::arrangement_runtime_storage_preflight_bytes(&revision)
             .ok_or(crate::AudioStorageError::UnknownStorage)?;
         if bytes > MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES {
             return Err(crate::AudioStorageError::ReservationExceeded);
         }
-        Self::new(revision).map_err(|_| crate::AudioStorageError::UnsupportedGraph)
+        Self::new(revision)
+            .map(Box::new)
+            .map_err(|_| crate::AudioStorageError::UnsupportedGraph)
     }
     pub(crate) fn new_current_sampler_candidate(
         revision: Arc<PreparedRevision>,
         sources: &crate::native_device_resources::current_sampler::CurrentSamplerSources,
-    ) -> Result<Self, crate::AudioStorageError> {
+    ) -> Result<Box<Self>, crate::AudioStorageError> {
         use crate::{
             AudioStorageError as Error, live_keyboard_runtime::ComputerKeyboardRuntime as Keyboard,
         };
@@ -132,6 +136,7 @@ impl SessionPlayback {
             return Err(Error::ReservationExceeded);
         }
         let mut playback = Self::new_with_policy_scoped(revision, false, None)
+            .map(Box::new)
             .map_err(|_| Error::UnsupportedGraph)?;
         playback
             .live_input
