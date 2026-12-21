@@ -3,7 +3,7 @@ use super::*;
 
 impl Work {
     pub(in super::super) fn has_hold(&self) -> bool {
-        self.hold.is_some()
+        self.holds.iter().any(Option::is_some)
     }
 
     pub(in super::super) fn has_result(&self) -> bool {
@@ -109,9 +109,12 @@ pub(super) fn merge_parameter_input(
     }
     Ok(Some(merged))
 }
-fn without_parameter(points: &Parameters, id: u32) -> Result<Parameters, Fault> {
+fn without_parameters(
+    points: &Parameters,
+    mut held: impl FnMut(u32) -> bool,
+) -> Result<Parameters, Fault> {
     let mut filtered = Parameters::default();
-    for point in points.as_slice().iter().filter(|point| point.id != id) {
+    for point in points.as_slice().iter().filter(|point| !held(point.id)) {
         filtered.push(*point)?;
     }
     Ok(filtered)
@@ -171,12 +174,14 @@ impl State {
     ) -> Result<Option<ParameterPoint>, Fault> {
         let work = &mut self.parameter_change;
         let pending = work.ordinal.is_none() && signal.parameter_change_requested.load(Acquire);
-        if !pending && (!authored || work.hold.is_none()) {
+        if !pending && (!authored || !work.has_hold()) {
             return Ok(None);
         }
         let original = block.parameters;
-        if authored && let Some(hold) = work.hold {
-            block.parameters = without_parameter(&original, hold.id)?;
+        if authored && work.has_hold() {
+            block.parameters = without_parameters(&original, |id| {
+                work.holds.iter().flatten().any(|h| h.id == id)
+            })?;
         }
         if !pending {
             return Ok(None);
@@ -204,28 +209,36 @@ impl State {
         signal.parameter_change_requested.store(false, Release);
         drop(mailbox);
 
-        let holds = |ordinal| {
-            work.hold
-                .is_some_and(|hold| hold.ordinal == ordinal && hold.id == point.id)
+        let current = work
+            .holds
+            .iter()
+            .position(|slot| slot.is_some_and(|h| h.id == point.id));
+        let owns = |ordinal| {
+            current
+                .and_then(|i| work.holds[i])
+                .is_some_and(|h| h.ordinal == ordinal)
         };
         let start = match intent {
-            Intent::Point if work.hold.is_none_or(|hold| hold.id != point.id) => None,
+            Intent::Point if current.is_none() => None,
             Intent::Hold
-                if work.hold.is_none()
+                if current.is_none()
                     && matches!(&self.processor, Some(Processor::Native(instance))
                     if instance.has_armed_authored_parameter(point.id)) =>
             {
-                Some(Hold {
-                    ordinal,
-                    id: point.id,
-                })
+                let Some(index) = work.holds.iter().position(Option::is_none) else {
+                    work.result = Some(Terminal::Refused);
+                    return Ok(None);
+                };
+                Some(index)
             }
-            Intent::Update(lease) | Intent::RestoreAndRelease(lease) if holds(lease) => None,
-            Intent::Release(lease) if holds(lease) => {
-                work.hold = None;
+            Intent::Update(lease) | Intent::RestoreAndRelease(lease) if owns(lease) => None,
+            Intent::Release(lease) if owns(lease) => {
+                work.holds[current.ok_or(Fault::Protocol)?] = None;
                 work.releasing = Some(point.id);
                 work.input = Some((block.sequence, block.first_frame));
-                block.parameters = original;
+                block.parameters = without_parameters(&original, |id| {
+                    work.holds.iter().flatten().any(|h| h.id == id)
+                })?;
                 return Ok(None);
             }
             _ => {
@@ -239,7 +252,7 @@ impl State {
             return Ok(None);
         }
         let parameters = match start {
-            Some(hold) => without_parameter(&original, hold.id)?,
+            Some(_) => without_parameters(&block.parameters, |id| id == point.id)?,
             None => block.parameters,
         };
         // Removed points were counted by this physical callback. Reclaim those
@@ -249,13 +262,16 @@ impl State {
             work.result = Some(Terminal::Refused);
             return Ok(None);
         };
-        if let Some(hold) = start {
-            work.hold = Some(hold);
+        if let Some(index) = start {
+            work.holds[index] = Some(Hold {
+                ordinal,
+                id: point.id,
+            });
         }
         if matches!(intent, Intent::RestoreAndRelease(_)) {
             // Do not lose the hold if the restored point could not fit.
             // The exact reply yields Released, not a recordable point.
-            work.hold = None;
+            work.holds[current.ok_or(Fault::Protocol)?] = None;
             work.releasing = Some(point.id);
         }
         block.parameters = merged;
@@ -319,7 +335,7 @@ impl State {
         slot.result = Some(result);
         slot.phase = Phase::Complete;
         self.parameter_change = Work {
-            hold: self.parameter_change.hold,
+            holds: self.parameter_change.holds,
             ..Work::default()
         };
         Ok(())
