@@ -24,15 +24,17 @@ impl Default for Mapping {
 impl Mapping {
     pub(super) fn cycle_format(&mut self) {
         self.format = match self.format {
+            KnobMode::Auto => KnobMode::Relative,
             KnobMode::Relative => KnobMode::Offset,
             KnobMode::Offset => KnobMode::Signed,
             KnobMode::Signed => KnobMode::Absolute,
-            KnobMode::Absolute => KnobMode::Relative,
+            KnobMode::Absolute => KnobMode::Auto,
         };
     }
 
     pub(super) fn format_label(&self) -> &'static str {
         match self.format {
+            KnobMode::Auto => "knobs · auto",
             KnobMode::Relative => "relative 1 / 127",
             KnobMode::Offset => "relative 65 / 63",
             KnobMode::Signed => "relative 1 / 65",
