@@ -313,6 +313,14 @@ impl Pending {
             .arg("--supervised")
             .env("HEX_VST3_SHM_RING", "1")
             .env(
+                "HEX_VST3_PREPARE_PANEL",
+                if source.prepare_editor_panel {
+                    "1"
+                } else {
+                    "0"
+                },
+            )
+            .env(
                 "HEX_VST3_TRANSPORT_SPACE",
                 if source.transport_space { "1" } else { "0" },
             )

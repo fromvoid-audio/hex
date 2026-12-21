@@ -32,6 +32,8 @@ int main(int argc, char** argv) {
     const bool editor_groups = argc == 3 && !std::strcmp(argv[2], "--test-grouped-editor");
     const bool supervised = (argc == 2 || offline || editor_groups) && !std::strcmp(argv[1], "--supervised");
     if (argc != 1 && !supervised) return Configuration;
+    const auto* prepare_panel = std::getenv("HEX_VST3_PREPARE_PANEL");
+    const bool interactive_insert = supervised && !offline && prepare_panel && !std::strcmp(prepare_panel, "1");
     const auto* transport_space = std::getenv("HEX_VST3_TRANSPORT_SPACE");
     const bool reserve_space = supervised && !offline && transport_space && !std::strcmp(transport_space, "1");
     const auto* shm_ring_env = std::getenv("HEX_VST3_SHM_RING");
@@ -269,6 +271,11 @@ int main(int argc, char** argv) {
             if (accepted && control_channel >= 0) {
                 threads.control_thread = std::thread([&] { state.run_control_lane(); });
             }
+            // The audio lane is already released. Overlap main-thread AppKit
+            // setup with graph preparation without creating a plug-in view.
+            if (accepted && interactive_insert) {
+                @autoreleasepool { editor.prepare_panel(); }
+            }
             run_main_lane(state);
             threads.worker.join();
             if (control_channel >= 0) ::shutdown(control_channel, SHUT_RDWR);
@@ -299,6 +306,7 @@ int main(int argc, char** argv) {
             ::close(channel);
             std::_Exit(sent ? 0 : ProtocolFailure);
         }
+        editor.discard_prepared_panel();
         try { if (editor.close()) closing = instance.close_for_retirement(normal_stop && !failure); } catch (...) {}
         instance.set_main_wake(nullptr, nullptr);
     }

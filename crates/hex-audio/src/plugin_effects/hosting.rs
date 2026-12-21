@@ -421,6 +421,27 @@ impl Hosting {
         request: BeginEffectRequest<'_>,
         canonical_state: Option<NativeDeviceState>,
     ) -> Result<Binding, crate::prepared::NativeControlError> {
+        self.begin_source(output, request, canonical_state, false)
+    }
+
+    /// Interactive inserts may initialize AppKit after processor startup.
+    /// The graph receipt still gates the actual editor request.
+    pub fn begin_insert_on_control(
+        &self,
+        output: &mut PublicationControl,
+        request: BeginEffectRequest<'_>,
+        opens_editor: bool,
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
+        self.begin_source(output, request, None, opens_editor)
+    }
+
+    fn begin_source(
+        &self,
+        output: &mut PublicationControl,
+        request: BeginEffectRequest<'_>,
+        canonical_state: Option<NativeDeviceState>,
+        opens_editor: bool,
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
         let BeginEffectRequest {
             selection,
             owner,
@@ -446,6 +467,11 @@ impl Hosting {
             timings.selection_inspection = started.elapsed();
         }
         let source = source.map_err(NativeControlError::failed)?;
+        let source = if opens_editor && restore.is_none() {
+            source.with_editor_panel_preparation()
+        } else {
+            source
+        };
         let source = if self.grouped_editor_callbacks {
             source.with_grouped_editor_callbacks()
         } else {

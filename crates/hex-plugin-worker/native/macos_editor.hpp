@@ -6,6 +6,7 @@ namespace hex_instance {
 // Owns the window and one SDK reference. Explicit teardown precedes controller
 // release. On a refused detach the isolated process retains foreign resources.
 class EditorWindow {
+    HexVSTEditorPanel* prepared_panel=nil;
     HexVSTEditorPanel* window=nil;
     IPlugView* view=nullptr;
     EditorFrame* frame=nullptr;
@@ -25,6 +26,7 @@ public:
     EditorWindow(const EditorWindow&)=delete;
     EditorWindow& operator=(const EditorWindow&)=delete;
     ~EditorWindow() {
+        discard_prepared_panel();
         detach_application_panel();
         uninstall_transport_space_interception();
         remove_focus_observer();
@@ -37,6 +39,23 @@ public:
             if(reserve_transport_space) install_transport_space_interception();
             else uninstall_transport_space_interception();
         }
+    }
+    // Only a fresh interactive insertion opts in. Keep this panel completely
+    // separate from visibility, focus and SDK ownership until the open request.
+    void prepare_panel() {
+        if(prepared_panel || window || view || quarantined) return;
+        initialize_application();
+        prepared_panel=[[HexVSTEditorPanel alloc] initWithContentRect:NSMakeRect(0,0,640,480)
+            styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable
+            backing:NSBackingStoreBuffered defer:NO];
+        if(prepared_panel) {
+            prepared_panel->suppress_activation=YES;
+            [prepared_panel setReleasedWhenClosed:NO];
+        }
+    }
+    void discard_prepared_panel() {
+        [prepared_panel release];
+        prepared_panel=nil;
     }
     void quarantine() { quarantined=true; }
     bool close() {
@@ -86,7 +105,10 @@ public:
     std::optional<EditorState> open(IPlugView* editor,bool activate,
                                     std::optional<EditorPosition> placement=std::nullopt) {
         view=editor;
-        if(!view) return EditorState::Unavailable;
+        if(!view) {
+            discard_prepared_panel();
+            return EditorState::Unavailable;
+        }
         if(view->isPlatformTypeSupported(kPlatformTypeNSView)!=kResultOk) return unavailable();
         ViewRect rect{};
         const auto size_result=view->getSize(&rect);
@@ -99,16 +121,17 @@ public:
 
         const bool restore_owner=!activate && owner_is_frontmost_application(owner);
         nonactivating_focus_guard_until.reset();
-        if(!app_initialized) {
-            [HexVSTEditorApplication sharedApplication];
-            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-            [NSApp finishLaunching];
-            app_initialized=true;
-        }
+        initialize_application();
         const auto style=EditorFrame::window_style(*view);
-        window=[[HexVSTEditorPanel alloc] initWithContentRect:NSMakeRect(0,0,size.width,size.height)
-            styleMask:style
-            backing:NSBackingStoreBuffered defer:NO];
+        if(prepared_panel) {
+            window=prepared_panel;
+            prepared_panel=nil;
+            if([window styleMask]!=style) [window setStyleMask:style];
+            [window setContentSize:size];
+        } else {
+            window=[[HexVSTEditorPanel alloc] initWithContentRect:NSMakeRect(0,0,size.width,size.height)
+                styleMask:style backing:NSBackingStoreBuffered defer:NO];
+        }
         if(!window) return unavailable();
         window->suppress_activation=!activate;
         EditorPanelVisibility::configure(window);
@@ -224,6 +247,13 @@ public:
         return is_open() || close();
     }
 private:
+    void initialize_application() {
+        if(app_initialized) return;
+        [HexVSTEditorApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [NSApp finishLaunching];
+        app_initialized=true;
+    }
     void attach_application_panel() {
         if(window && [NSApp isKindOfClass:[HexVSTEditorApplication class]]) {
             auto* app=static_cast<HexVSTEditorApplication*>(NSApp);
