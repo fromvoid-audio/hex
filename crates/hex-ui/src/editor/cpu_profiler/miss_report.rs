@@ -13,22 +13,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(status) = self.audio_status() else {
+        let Some(text) = self.miss_report_text() else {
             return;
         };
-        let source = self
-            .audio
-            .as_ref()
-            .map(|a| a.control.output_identity().unwrap_or_default());
-        let total = status.deadline_misses.load(Acquire);
-        let count = self.diagnostics.cpu_meter.misses_since_reset(source, total);
-        let text = report_text(
-            status,
-            total,
-            count,
-            self.device_panel.degraded_plugins.entries().len(),
-            &status.cpu_meter.recent_misses(total, count),
-        );
         self.open_profiler_dialog(
             Some(Report {
                 text,
@@ -38,6 +25,33 @@ impl EditorView {
             cx,
         );
     }
+
+    pub(super) fn miss_report_text(&self) -> Option<String> {
+        let status = self.audio_status()?;
+        let source = self
+            .audio
+            .as_ref()
+            .map(|a| a.control.output_identity().unwrap_or_default());
+        let total = status.deadline_misses.load(Acquire);
+        let count = self.diagnostics.cpu_meter.misses_since_reset(source, total);
+        Some(report_text(
+            status,
+            total,
+            count,
+            self.device_panel.degraded_plugins.entries().len(),
+            &status.cpu_meter.recent_misses(total, count),
+        ))
+    }
+}
+
+pub(super) fn build_header() -> String {
+    format!(
+        "hex {} · {} {}\nsource {}",
+        crate::build_info::label_text(),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        crate::build_info::current_identity().diagnostic_source
+    )
 }
 
 pub(super) fn report_text(
@@ -50,16 +64,7 @@ pub(super) fn report_text(
     let sample = status.cpu_meter.snapshot();
 
     let mut lines = vec![
-        format!(
-            "hex {} · {} {}",
-            crate::build_info::label_text(),
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        ),
-        format!(
-            "source {}",
-            crate::build_info::current_identity().diagnostic_source
-        ),
+        build_header(),
         format!("deadline misses since reset {count} · output total {total}"),
         format!(
             "callback peak {} ns · clock unavailable {}",

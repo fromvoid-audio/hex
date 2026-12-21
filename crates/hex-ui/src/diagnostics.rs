@@ -16,6 +16,7 @@
 //! apply to every category; handlers never wait for file I/O.
 use gpui::{App, BorrowAppContext, Global, PromptLevel, Window};
 mod audio;
+mod performance;
 pub(crate) use audio::{
     TransportTrace, log_path, logger_overflow_count, open_session_log, record_audio,
     record_audio_backend_event, record_state,
@@ -23,6 +24,7 @@ pub(crate) use audio::{
 use hex_audio::audio_diagnostics::{AudioDiagnosticsFlags, MAX_DRAIN_PER_POLL};
 use hex_diagnostics::{Category, DiagnosticsHandle, Level};
 use hex_session::service::diagnostics::DiagnosticObserver;
+pub(crate) use performance::performance_summary;
 use std::sync::{
     Arc,
     atomic::{
@@ -46,6 +48,7 @@ struct AudioSnapshot {
 }
 
 struct SessionDiagnostics {
+    performance: performance::History,
     audio_flags: AudioDiagnosticsFlags,
     action_observer: Option<Arc<DiagnosticObserver>>,
     audio_snapshot: Option<AudioSnapshot>,
@@ -65,6 +68,7 @@ impl Global for SessionDiagnostics {}
 /// Inject the desktop-owned session logger without making views own its worker.
 pub fn install_session_log(cx: &mut App, handle: Result<DiagnosticsHandle, String>) {
     cx.set_global(SessionDiagnostics {
+        performance: performance::History::default(),
         audio_flags: AudioDiagnosticsFlags::OFF,
         action_observer: None,
         audio_snapshot: None,

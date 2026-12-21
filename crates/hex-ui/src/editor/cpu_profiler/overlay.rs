@@ -72,8 +72,9 @@ impl EditorView {
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(px(8.0))
+                    .flex_col()
+                    .items_start()
+                    .gap(px(2.0))
                     .child(theme::text("performance profiler"))
                     .child(
                         div()
@@ -93,6 +94,24 @@ impl EditorView {
                     .flex()
                     .items_center()
                     .gap(px(4.0))
+                    .child(
+                        hex_widgets::action(
+                            theme::text(if self.diagnostics.cpu_profiler.copied_at.is_some() {
+                                "copied"
+                            } else {
+                                "copy report"
+                            }),
+                            theme::action_style(active_theme),
+                        )
+                        .id("cpu-profiler-copy")
+                        .debug_selector(|| "cpu-profiler-copy".into())
+                        .h(px(22.0))
+                        .px(px(7.0))
+                        .border_1()
+                        .border_color(rgb(border))
+                        .text_xs()
+                        .on_click(cx.listener(|view, _, _, cx| view.copy_performance_report(cx))),
+                    )
                     .child(
                         hex_widgets::action(
                             theme::text("reset"),
