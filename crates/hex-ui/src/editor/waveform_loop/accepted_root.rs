@@ -136,15 +136,13 @@ mod tests {
         (editor, clip, waveform)
     }
 
-    #[test]
-    fn raw_slide_projects_asset_peaks_without_a_prepared_copy() {
+    fn direct_projection(
+        operation: AudioViewResizeOperation,
+    ) -> (LoopProjection, Arc<CachedWaveform>) {
         let (mut editor, clip, asset) = directed_fixture();
         editor
             .execute(Command::from(
-                hex_project::ClipCommand::ResizeAudioClipView {
-                    clip,
-                    operation: AudioViewResizeOperation::Slide { ticks: 1 },
-                },
+                hex_project::ClipCommand::ResizeAudioClipView { clip, operation },
             ))
             .unwrap();
         let original = editor.project().clip(clip).unwrap();
@@ -167,11 +165,28 @@ mod tests {
             gain_override: None,
             retimed: false,
         };
-        assert_eq!(
-            projection.peaks(&chosen.waveform, 2..3).unwrap()[0].max,
-            0.3
-        );
-        assert!(projection.peaks(&chosen.waveform, 7..8).is_none());
+        (projection, chosen.waveform)
+    }
+
+    #[test]
+    fn raw_loop_projects_the_intro_and_wrapped_asset_peaks() {
+        let (projection, waveform) = direct_projection(AudioViewResizeOperation::ScopeRange {
+            start: 4,
+            end: 5,
+            looping: true,
+        });
+        assert_eq!(projection.peaks(&waveform, 2..3).unwrap()[0].min, 0.2);
+        assert_eq!(projection.peaks(&waveform, 5..6).unwrap()[0].min, 0.4);
+        assert_eq!(projection.peaks(&waveform, 2..8).unwrap()[0].min, 0.2);
+        assert_eq!(projection.peaks(&waveform, 3..8).unwrap()[0].min, 0.3);
+    }
+
+    #[test]
+    fn raw_slide_projects_asset_peaks_without_a_prepared_copy() {
+        let (projection, waveform) =
+            direct_projection(AudioViewResizeOperation::Slide { ticks: 1 });
+        assert_eq!(projection.peaks(&waveform, 2..3).unwrap()[0].max, 0.3);
+        assert!(projection.peaks(&waveform, 7..8).is_none());
     }
 
     #[test]

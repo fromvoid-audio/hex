@@ -2961,3 +2961,50 @@ fn raw_slides_leave_source_windows_for_event_edits() {
         }
     }
 }
+
+#[test]
+fn raw_loop_intro_stays_streamed_across_undo_and_redo() {
+    use hex_project::{AudioViewResizeOperation, ClipCommand};
+    let files = Files::new();
+    let service = Service::new(48_000, 16, 16).unwrap();
+    next(&service);
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::VerifiedStreaming,
+            reservation: Some(reservation(4)),
+        },
+    );
+    let imported = run(
+        &service,
+        Request::Import(files.wav("intro.wav", 48_000, 8_000, 4_096)),
+    );
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+    let looped = run(
+        &service,
+        Request::Edit(Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::ScopeRange {
+                start: 2_000,
+                end: 4_000,
+                looping: true,
+            },
+        })),
+    );
+    assert_eq!(
+        looped
+            .state
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_edit()
+            .unwrap()
+            .repeat_lead_in,
+        Some(2_000)
+    );
+    assert!(!looped.state.audio_clip_waveforms.contains_key(&clip));
+    let undo = run(&service, Request::Undo);
+    assert_eq!(undo.state.project, imported.state.project);
+    let redo = run(&service, Request::Redo);
+    assert_eq!(redo.state.project, looped.state.project);
+}

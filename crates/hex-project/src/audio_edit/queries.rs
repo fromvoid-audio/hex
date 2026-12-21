@@ -677,14 +677,14 @@ impl AudioClipEdit {
         self.domain.clock.length() > MAX_AUDIO_DOMAIN_FRAMES && self.is_direct_frame_view()
     }
 
-    /// Plain one-shot placements need only a source cursor and a silent tail.
-    /// Keep bounded repeats on the shared loop path and retain the existing
-    /// sparse playback rules for recordings longer than a processing domain.
+    /// A raw cursor can play the intro once before wrapping to the loop.
+    /// Bounded repeats without an intro keep their shared loop root.
     pub fn is_direct_frame_view(&self) -> bool {
         let domain = &self.domain;
         self.has_direct_frame_source()
             && self.placement.is_some_and(|p| {
-                if domain.clock.length() > MAX_AUDIO_DOMAIN_FRAMES {
+                if domain.clock.length() > MAX_AUDIO_DOMAIN_FRAMES || self.repeat_lead_in.is_some()
+                {
                     matches!(p.mode, AudioViewMode::Once | AudioViewMode::Repeat)
                 } else {
                     p.mode == AudioViewMode::Once
