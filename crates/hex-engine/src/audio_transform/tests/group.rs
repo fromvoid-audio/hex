@@ -2489,3 +2489,43 @@ fn long_group_repeat_reuses_the_composite_across_silent_gaps() {
     assert_eq!(actual[..16_000], original);
     assert!(actual[16_000..].iter().all(|frame| *frame == [0.0; 2]));
 }
+
+#[test]
+fn raw_cycle_uses_coordinates_relative_to_the_group_source_window() {
+    let (mut editor, clip, media) = fixture_at(16_000, 8_000, 0, 0, false);
+    let Created::Clip(slice) = editor
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 4_000,
+        }))
+        .unwrap()
+    else {
+        panic!("split")
+    };
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: slice,
+                operation: hex_project::AudioViewResizeOperation::CycleRange {
+                    start: 500,
+                    end: 1_500,
+                    looping: true,
+                },
+            },
+        ))
+        .unwrap();
+    let clip = editor.project().clip(slice).unwrap();
+    let asset = editor.project().asset(clip.asset()).unwrap();
+    let frames = media[&clip.asset()].frames();
+    let window = Audio::new(16_000, frames[3_900..].to_vec()).unwrap();
+    let prepared = isolated(0, 0, 0)
+        .compile_group_leaf_clip(editor.project().tempo_map(), clip, asset, &window, 3_900)
+        .unwrap()
+        .unwrap();
+    for elapsed in [0, 999, 1_000, 3_999] {
+        assert_eq!(
+            prepared.at(4_000 + elapsed, 0),
+            frames[4_500 + elapsed as usize % 1_000]
+        );
+    }
+}

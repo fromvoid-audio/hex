@@ -678,18 +678,15 @@ impl AudioClipEdit {
     }
 
     /// A raw cursor can play the intro once before wrapping to the loop.
-    /// Bounded repeats without an intro keep their shared loop root.
+    /// An independent repeat period or processing still needs a prepared root.
     pub fn is_direct_frame_view(&self) -> bool {
         let domain = &self.domain;
         self.has_direct_frame_source()
             && self.placement.is_some_and(|p| {
-                if domain.clock.length() > MAX_AUDIO_DOMAIN_FRAMES || self.repeat_lead_in.is_some()
-                {
-                    matches!(p.mode, AudioViewMode::Once | AudioViewMode::Repeat)
-                } else {
-                    p.mode == AudioViewMode::Once
-                        && p.outer_length.length() <= MAX_AUDIO_DOMAIN_FRAMES
-                }
+                p.mode == AudioViewMode::Repeat
+                    || (p.mode == AudioViewMode::Once
+                        && (domain.clock.length() > MAX_AUDIO_DOMAIN_FRAMES
+                            || p.outer_length.length() <= MAX_AUDIO_DOMAIN_FRAMES))
             })
             && domain.events.as_ref().is_none_or(|events| {
                 domain.clock.length() <= MAX_AUDIO_DOMAIN_FRAMES

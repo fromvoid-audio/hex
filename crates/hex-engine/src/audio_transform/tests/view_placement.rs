@@ -49,6 +49,27 @@ fn placed(
     )
 }
 
+// A source envelope forces a real processing root for cache and cancellation tests.
+fn processed_repeat() -> (
+    Editor,
+    hex_project::ClipId,
+    BTreeMap<hex_project::AssetId, Audio>,
+) {
+    let (mut editor, clip, media) = placed(AudioViewMode::Repeat, 500);
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![SourceGainPoint {
+                    frame: 0,
+                    gain_q16: 32_768,
+                }],
+            },
+        ))
+        .unwrap();
+    (editor, clip, media)
+}
+
 fn musical_placement(
     mode: WarpMode,
 ) -> (
@@ -208,7 +229,7 @@ fn row_start(editor: &Editor, clip: hex_project::ClipId) -> u64 {
 /// revision still held its own, exhausting the resident frame budget.
 #[test]
 fn split_and_copied_frame_repeat_pieces_share_one_root_without_outer_pcm() {
-    let (mut editor, clip, media) = placed(AudioViewMode::Repeat, 500);
+    let (mut editor, clip, media) = processed_repeat();
     let context = isolated(1024 * 1024, 512 * 1024, 16);
     let canonical = editor.project().clip(clip).unwrap().clone();
     let (start, length) = (canonical.start(), canonical.duration());
@@ -265,7 +286,7 @@ fn split_and_copied_frame_repeat_pieces_share_one_root_without_outer_pcm() {
 
 #[test]
 fn repeat_phase_shares_one_root_and_retains_audible_pcm_after_cache_eviction() {
-    let (editor, _, media) = placed(AudioViewMode::Repeat, 500);
+    let (editor, _, media) = processed_repeat();
     let context = isolated(200_000, 64_000, 1);
     let budget = Arc::clone(&context.budget);
     let first = prepare(&editor, &media, &context);
@@ -339,7 +360,7 @@ fn placement_bounds_and_cancellation_refuse_without_warming_or_leaking_pcm() {
             (0, 0)
         );
     }
-    let (editor, _, _) = placed(AudioViewMode::Repeat, 500);
+    let (editor, _, _) = processed_repeat();
     let (musical, _, _) = musical_placement(WarpMode::RePitch);
     let mut snapshot = musical.project().snapshot();
     let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
@@ -405,46 +426,58 @@ fn placement_bounds_and_cancellation_refuse_without_warming_or_leaking_pcm() {
 #[test]
 fn unbounded_frame_and_constant_tempo_musical_loops_prepare_without_outer_pcm() {
     // 1. Frame-clock loops past MAX_AUDIO_DOMAIN_FRAMES and past 8,192 repeats.
-    let (editor, _, media) = placed(AudioViewMode::Repeat, 500);
-    let source = media.values().next().unwrap().frames();
-    for (length, cycle, phase) in [
-        (hex_project::MAX_AUDIO_DOMAIN_FRAMES * 4 + 321, 2_000, 500),
-        (20_000, 1, 0),
+    for (processed, (editor, _, media)) in [
+        (false, placed(AudioViewMode::Repeat, 500)),
+        (true, processed_repeat()),
     ] {
-        let mut snapshot = editor.project().snapshot();
-        let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
-        let edit = row.edit.as_mut().unwrap();
-        edit.view_end = edit.view_start + cycle;
-        let placement = edit.placement.as_mut().unwrap();
-        placement.cycle_phase = phase;
-        placement.outer_length = AudioDomainClock::Frames(length);
-        row.duration = length;
-        row.fade = ClipFade::neutral(length).unwrap();
-        let project = Project::from_snapshot(snapshot).unwrap();
-        let context = isolated(512 * 1024, 256 * 1024, 4);
-        let prepared = crate::PreparedRevision::prepare_with_audio_transforms(
-            &project,
-            &media,
-            Arc::new(crate::SineTable::new()),
-            None,
-            &context,
-        )
-        .expect("frame-clock loop must not hit bounded outer PCM limits");
-        assert_eq!(
-            context.retained_pcm_bytes(),
-            std::mem::size_of_val(source),
-            "only the single root buffer should be retained"
-        );
-        // Verify exact looped samples near the far end (past MAX_AUDIO_DOMAIN_FRAMES).
-        let probe_start = length - 64;
-        let actual = render(&prepared, probe_start, 64, 31);
-        for (i, sample) in actual.iter().enumerate() {
-            let elapsed = probe_start + i as u64;
-            let expected = source[(1_000 + (phase + elapsed) % cycle) as usize];
-            assert_eq!(*sample, expected, "length={length} cycle={cycle} i={i}");
+        let source = media.values().next().unwrap().frames();
+        for (length, cycle, phase) in [
+            (hex_project::MAX_AUDIO_DOMAIN_FRAMES * 4 + 321, 2_000, 500),
+            (20_000, 1, 0),
+        ] {
+            let mut snapshot = editor.project().snapshot();
+            let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
+            let edit = row.edit.as_mut().unwrap();
+            edit.view_end = edit.view_start + cycle;
+            let placement = edit.placement.as_mut().unwrap();
+            placement.cycle_phase = phase;
+            placement.outer_length = AudioDomainClock::Frames(length);
+            row.duration = length;
+            row.fade = ClipFade::neutral(length).unwrap();
+            let project = Project::from_snapshot(snapshot).unwrap();
+            let context = isolated(512 * 1024, 256 * 1024, 4);
+            let prepared = crate::PreparedRevision::prepare_with_audio_transforms(
+                &project,
+                &media,
+                Arc::new(crate::SineTable::new()),
+                None,
+                &context,
+            )
+            .expect("frame-clock loop must not hit bounded outer PCM limits");
+            assert_eq!(
+                context.retained_pcm_bytes(),
+                if processed {
+                    std::mem::size_of_val(source)
+                } else {
+                    0
+                },
+                "only processed loops need a root buffer"
+            );
+            // Verify exact looped samples near the far end (past MAX_AUDIO_DOMAIN_FRAMES).
+            let probe_start = length - 64;
+            let actual = render(&prepared, probe_start, 64, 31);
+            for (i, sample) in actual.iter().enumerate() {
+                let elapsed = probe_start + i as u64;
+                let expected = source[(1_000 + (phase + elapsed) % cycle) as usize];
+                let expected = if processed {
+                    expected.map(|v| v * 0.5)
+                } else {
+                    expected
+                };
+                assert_eq!(*sample, expected, "length={length} cycle={cycle} i={i}");
+            }
         }
     }
-
     // 2. Constant-tempo exact-period warped musical loop past MAX_AUDIO_DOMAIN_FRAMES.
     let (mut exact_editor, exact_clip, exact_media) = fixture_at(48_000, 96_000, 499, 801, false);
     exact_editor
@@ -649,7 +682,7 @@ fn finite_audio_placement_renders_repeat_phase_partial_cycle_and_once_silence() 
                 }
             })
             .collect::<Vec<_>>();
-        let context = AudioTransformPreparation::default();
+        let context = isolated(0, 0, 0);
         let prepared = prepare(&editor, &media, &context);
         for block in [1, 127, 257] {
             let actual = render(&prepared, 0, expected.len(), block);
@@ -1232,7 +1265,7 @@ fn section_repeat_seam_keeps_global_tempo_editable_and_undo_restores_exact_pcm()
 #[test]
 fn pasted_frame_placements_and_reverse_views_reuse_pcm_across_onsets_and_tempo() {
     for reversed in [false, true] {
-        let (mut editor, clip, media) = placed(AudioViewMode::Repeat, 500);
+        let (mut editor, clip, media) = processed_repeat();
         if reversed {
             editor
                 .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![

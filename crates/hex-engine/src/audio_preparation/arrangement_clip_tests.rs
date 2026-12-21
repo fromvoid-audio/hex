@@ -1223,6 +1223,27 @@ fn raw_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
 }
 
 #[test]
+fn raw_cycle_streams_from_loop_start_without_pcm() {
+    check_raw_stream(
+        1_000_000,
+        hex_project::ClipGain::UNITY,
+        |clip| hex_project::ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: hex_project::AudioViewResizeOperation::CycleRange {
+                start: 20_000,
+                end: 25_000,
+                looping: true,
+            },
+        },
+        &[
+            (0, &[20_000, 20_001, 20_002, 20_003]),
+            (4_998, &[24_998, 24_999, 20_000, 20_001]),
+            (994_998, &[24_998, 24_999, 20_000, 20_001]),
+        ],
+    );
+}
+
+#[test]
 fn raw_slide_streams_a_five_minute_stem_until_the_silent_tail() {
     check_raw_stream(
         13_305_600,

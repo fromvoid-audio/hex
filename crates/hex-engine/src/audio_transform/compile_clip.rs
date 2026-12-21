@@ -33,7 +33,7 @@ impl AudioTransformPreparation {
         source: PreparedAudioSourceRef<'_>,
     ) -> Result<Option<Clip>, Invalid> {
         let Some(edit) = clip.audio_edit() else {
-            return direct_clip(clip, source).map(Some);
+            return direct_clip(clip, 0, source).map(Some);
         };
         edit.validate(clip, tempo_map, asset.playback_frames())?;
         let projection = clip.projected_outer_fade(tempo_map)?;
@@ -303,7 +303,7 @@ impl AudioTransformPreparation {
         }
         let is_resident = matches!(&source, PreparedAudioSourceRef::Resident(_));
         if let Some(view) = crate::clip::FrameView::new(edit) {
-            let mut compiled = direct_clip(clip, source)?;
+            let mut compiled = direct_clip(clip, window_offset, source)?;
             compiled.metadata.get_or_insert_default().frame_view = Some(view);
             return self.finish_outer_fade(compiled, fade).map(Some);
         }
@@ -311,7 +311,7 @@ impl AudioTransformPreparation {
             if let Some(fade) = fade {
                 fade.admit(clip.duration(), is_resident)?;
             }
-            return direct_clip(clip, source).map(Some);
+            return direct_clip(clip, window_offset, source).map(Some);
         }
         let finish = |prepared: Clip| {
             self.finish_outer_fade(prepared.with_gain(clip.gain()), fade)
