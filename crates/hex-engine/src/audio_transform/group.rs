@@ -13,6 +13,33 @@ pub(crate) struct GroupSource<'a> {
     pub window_offset: u64,
 }
 
+/// Semantic preparation, native storage quotes and native construction must
+/// enumerate exactly the same placements. Retained IDs are never live clip IDs.
+pub(crate) fn arrangement_parts<'a>(
+    track: &'a hex_project::Track,
+    tempo: &'a hex_project::TempoMap,
+) -> impl Iterator<
+    Item = (
+        &'a hex_project::Clip,
+        &'a hex_project::Clip,
+        &'a hex_project::TempoMap,
+    ),
+> {
+    track.clips().iter().flat_map(move |parent| {
+        let sections = parent.audio_sections();
+        sections
+            .is_none()
+            .then_some((parent, parent, tempo))
+            .into_iter()
+            .chain(
+                sections
+                    .unwrap_or_default()
+                    .iter()
+                    .map(move |part| (parent, &part.clip, part.tempo.as_ref())),
+            )
+    })
+}
+
 /// Shared selection law for semantic compilation and native storage quoting.
 pub(crate) fn sparse_group_plan(
     clip: &hex_project::Clip,
@@ -45,6 +72,64 @@ pub(crate) fn sparse_group_plan(
 }
 
 impl AudioTransformPreparation {
+    /// Reuse the bounded group summary budget without materializing group PCM.
+    /// Each frame is read once for both the event and destination overview.
+    pub(crate) fn section_preview(
+        &self,
+        parent: &hex_project::Clip,
+        sections: &[hex_project::RetainedAudioRoot],
+        clips: &[Clip],
+    ) -> Option<crate::PreparedAudioClipView> {
+        if self.entry_limit == 0
+            || sections.len() != clips.len()
+            || parent.duration() > MAX_AUDIO_DOMAIN_FRAMES
+            || clips.iter().any(|clip| clip.audio.is_none())
+        {
+            return None;
+        }
+        let budget = preview_peaks::event_source_budget();
+        let mut table = PreparedEventSources::admit(sections.len(), budget)?;
+        let mut overview = preview_peaks::PeakBins::new(
+            usize::try_from(parent.duration()).ok()?,
+            MAX_PREPARED_PEAK_BINS,
+        )?;
+        for (root, compiled) in sections.iter().zip(clips) {
+            let offset = usize::try_from(compiled.start.checked_sub(parent.start())?).ok()?;
+            let peaks = PreparedEventSourcePeaks::capture_with(
+                usize::try_from(root.clip.duration()).ok()?,
+                None,
+                budget,
+                |i| {
+                    let frame = child_sample(compiled, i as u64).ok()?;
+                    overview.observe(
+                        offset + i,
+                        if root.clip.active() { frame } else { [0.0; 2] },
+                    );
+                    Some(frame)
+                },
+                || self.cancelled(),
+            )?;
+            table.push(root.id, peaks);
+        }
+        let summary = overview.into_summary();
+        Some(crate::PreparedAudioClipView {
+            clip: parent.id(),
+            audio: clips.first()?.audio.clone()?,
+            offset: 0,
+            length: parent.duration(),
+            section_peaks: Some(summary),
+            repeat: None,
+            sparse: None,
+            neutral_musical_peaks: Vec::new(),
+            neutral_musical_mean_squares: Vec::new(),
+            neutral_musical_identical_channels: false,
+            event_source_peaks: None,
+            event_source_repeat: None,
+            event_source_occurrences: None,
+            event_sources: Some(table.finish()),
+        })
+    }
+
     /// Arrangement playback and worker peaks share the sparse frame law.
     pub(crate) fn compile_arrangement_group(
         &self,

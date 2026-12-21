@@ -1270,3 +1270,77 @@ fn long_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
     custody.cleanup_on_control();
     assert!(custody.recover_on_control(&token).is_some());
 }
+
+#[test]
+fn consolidated_instances_keep_native_audio_shared_across_long_faded_sections() {
+    use hex_project::{BounceAdoption, BounceTarget, ClipCommand, Command, Editor};
+    if !super::session_source_tests::supported("consolidated_instances") {
+        return;
+    }
+    let (project, mut bank, original) = fixture(false, false, 2);
+    bank.reservation.handle_obligations = 64;
+    let length = hex_project::MAX_ARRANGEMENT_BOUNCE_FRAMES + 8;
+    let mut snapshot = project.snapshot();
+    for (index, c) in snapshot.tracks[0]
+        .audio_clips_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        c.start = index as u64 * length;
+        c.duration = length;
+        c.looping = true;
+        c.fade = hex_project::ClipFade::new(length, 0, index as u64 * 3, 2 - index as u64).unwrap();
+    }
+    let project = hex_project::Project::from_snapshot(snapshot).unwrap();
+    let clips = project.tracks()[0].clips().iter().map(|c| c.id()).collect();
+    let mut editor = Editor::new(project, 8).unwrap();
+    editor
+        .execute(Command::from(ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Consolidate { clips, range: None },
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![],
+        }))
+        .unwrap();
+    let project = editor.project();
+    assert_eq!(project.tracks()[0].clips().len(), 1);
+    assert_eq!(transformed_audio_quote(project).unwrap().0, 0);
+    let mut custody = AudioPreparationCustody::try_new_on_control().unwrap();
+    let token = custody
+        .begin_input_on_control(
+            AudioArrangementInput::new(project, 11, bank).with_audio_prepared_revision(),
+        )
+        .ok()
+        .unwrap();
+    let revision = custody.revision.owner_for_test().unwrap().as_ref();
+    let parts = &revision.arrangement().tracks()[0].clips;
+    assert_eq!(parts.len(), 2);
+    assert!(
+        parts[0]
+            .audio
+            .as_ref()
+            .unwrap()
+            .shares_pcm_with(parts[1].audio.as_ref().unwrap())
+    );
+    let mut renderer = crate::Renderer::new(revision.arrangement());
+    renderer.seek(length - 4);
+    renderer.play();
+    let mut actual = [[0.0; 2]; 9];
+    renderer.render(&mut actual).unwrap();
+    for (i, sample) in actual.iter().enumerate() {
+        let t = length - 4 + i as u64;
+        let root =
+            &project.tracks()[0].clips()[0].audio_events().sources[(t / length) as usize].clip;
+        assert_eq!(*sample, [0.25 * root.fade().gain_at(t % length); 2]);
+    }
+    assert!(custody.cancel(&token));
+    custody.cleanup_on_control();
+    assert!(
+        custody
+            .recover_on_control(&token)
+            .unwrap()
+            .source_view(&original)
+            .is_ok()
+    );
+}

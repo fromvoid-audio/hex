@@ -7,7 +7,9 @@
 //! distinct root work retain their 16777216-frame bounds. Only materialized
 //! placement traversal and optional preview tables are limited to 8192 reads.
 //! Unsupported streamed preparation refuses without changing project or media.
-//! Grouped frame events resolve every retained root before PCM work. Each source
+//! Adjacent unmodified reads of one source retain one playback placement per
+//! authored section and bypass composite PCM for fades and tempo changes.
+//! Other grouped events resolve every root before PCM work. Each source
 //! keeps its captured tempo, finite placement and fade/gain order. The container
 //! and distinct sibling programs share the 16777216-frame finite/full-root work
 //! cap. Identical retained edits, tempos and resident media share preparation
@@ -27,7 +29,7 @@ mod granular_requirements;
 mod group;
 mod group_window;
 pub use granular_requirements::{StreamedGranularRequirement, StreamedGranularRequirements};
-pub(crate) use group::{GroupSource, sparse_group_plan};
+pub(crate) use group::{GroupSource, arrangement_parts, sparse_group_plan};
 pub(crate) use group_window::ResolvedGroupAudio;
 pub use group_window::{
     PreparedAudioWindow, asset_clips_use_bounded_source_windows,
@@ -40,7 +42,7 @@ use instance_fade::{MusicalPeakCapture, OuterPlaybackFade};
 mod mapping;
 mod preview_peaks;
 pub use preview_peaks::{
-    MAX_PREPARED_PEAK_BINS, PreparedDirectedEventRead, PreparedDirectedEventSpan,
+    MAX_PREPARED_PEAK_BINS, PeakSummary, PreparedDirectedEventRead, PreparedDirectedEventSpan,
     PreparedEventOccurrence, PreparedEventOccurrences, PreparedEventSourcePeaks,
     PreparedEventSources, PreparedMusicalEventSourceClock,
 };

@@ -216,7 +216,11 @@ impl AudioPreparationCustody {
         let count = project
             .tracks()
             .iter()
-            .try_fold(0_usize, |n, t| n.checked_add(t.clips().len()))
+            .try_fold(0_usize, |n, t| {
+                n.checked_add(
+                    crate::audio_transform::arrangement_parts(t, project.tempo_map()).count(),
+                )
+            })
             .ok_or(AudioStorageError::Overflow)?;
         if inputs
             .owning_handle_count()
@@ -363,7 +367,9 @@ impl AudioPreparationCustody {
             }
         }
         for track in project.tracks() {
-            for clip in track.clips() {
+            for (parent, clip, tempo) in
+                crate::audio_transform::arrangement_parts(track, project.tempo_map())
+            {
                 let source = inputs
                     .sources
                     .iter()
@@ -407,7 +413,7 @@ impl AudioPreparationCustody {
                 let stream_view = if repitch_source.is_some() || granular_source.is_some() {
                     let edit = clip.audio_edit().ok_or(AudioStorageError::SourceMismatch)?;
                     let (_, _, start, end) = edit
-                        .projected_domain(project.tempo_map())
+                        .projected_domain(tempo)
                         .map_err(|_| AudioStorageError::SourceMismatch)?;
                     let derived_frames = inputs.sources[source].1.frames();
                     if start >= end || end > derived_frames {
@@ -439,19 +445,19 @@ impl AudioPreparationCustody {
                 let direct_fade = if transformed {
                     None
                 } else {
-                    crate::audio_transform::checked_frame_outer_fade(clip, project.tempo_map())
+                    crate::audio_transform::checked_frame_outer_fade(clip, tempo)
                         .map_err(|_| AudioStorageError::UnsupportedGraph)?
                 };
                 let shared_loop = if transformed {
-                    crate::audio_transform::shared_loop_plan(clip, project.tempo_map())
+                    crate::audio_transform::shared_loop_plan(clip, tempo)
                         .map_err(|_| AudioStorageError::UnsupportedGraph)?
                 } else {
                     None
                 };
                 slots.push(SourceSlot {
-                    active: clip.active(),
+                    active: parent.active() && clip.active(),
                     track: track.id(),
-                    clip: clip.id(),
+                    clip: parent.id(),
                     source,
                     handle: handle()?,
                     start: clip.start(),

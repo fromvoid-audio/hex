@@ -573,6 +573,87 @@ fn consolidate_repeated_audio_keeps_its_source_fade_and_history() {
 }
 
 #[test]
+fn consolidate_distinct_fades_across_tempo_keeps_instances_and_pcm() {
+    use hex_project::{ClipCommand, Tempo, TrackCommand};
+    let (folder, mut s, _, _, clip, _) = audio_fixture(48_000);
+    let settings = hex_project::default_audio_warp(
+        s.project().clip(clip).unwrap(),
+        s.project().tempo_map(),
+        hex_project::WarpMode::RePitch,
+    )
+    .unwrap();
+    s.command(Command::from(ClipCommand::SetAudioClipWarp {
+        clip,
+        settings: Some(settings),
+    }))
+    .unwrap();
+    let Created::Clip(copy) = s
+        .command(Command::from(ClipCommand::DuplicateClip(clip)))
+        .unwrap()
+    else {
+        panic!("copy")
+    };
+    s.command(Command::from(TrackCommand::SetTempoPoint {
+        beat: BeatTime::from_ratio(1, 60).unwrap(),
+        tempo: Tempo::new(90_000_000).unwrap(),
+    }))
+    .unwrap();
+    let end = s.project().clip(copy).unwrap().start() + s.project().clip(copy).unwrap().duration();
+    assert!(end > 429);
+    for (id, fade_in, fade_out) in [(clip, 3, 11), (copy, 13, 2)] {
+        s.command(Command::from(ClipCommand::SetClipFades {
+            clip: id,
+            fade_in,
+            fade_out,
+        }))
+        .unwrap();
+    }
+    let previous = s.compile_prepared_revision(None).unwrap();
+    let expected = pcm(previous.clone(), 440);
+    let count = s.project().assets().count();
+    let target = BounceTarget::Consolidate {
+        clips: vec![clip, copy],
+        range: None,
+    };
+    let (Created::Clip(id), prepared) = s
+        .bounce_arrangement(
+            target,
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            Some(&previous),
+        )
+        .unwrap()
+    else {
+        panic!("consolidated")
+    };
+    assert_eq!(s.project().assets().count(), count);
+    let result = s.project().clip(id).unwrap();
+    assert_eq!(result.duration(), end - 355);
+    assert_eq!(result.audio_events().sources.len(), 2);
+    let waveforms = s.audio_clip_waveforms.borrow();
+    let preview = waveforms.get(&id).expect("consolidated waveform");
+    assert_eq!(preview.waveform.source_frames() as u64, result.duration());
+    for source in &result.audio_events().sources {
+        let waveform = preview
+            .event_sources
+            .as_ref()
+            .unwrap()
+            .waveform(source.id)
+            .unwrap();
+        assert_eq!(waveform.source_frames() as u64, source.clip.duration());
+    }
+    drop(waveforms);
+    close(&pcm(prepared, 440), &expected);
+    assert_eq!(
+        hex_storage::decode(&hex_storage::encode(s.project()).unwrap())
+            .unwrap()
+            .snapshot(),
+        s.project().snapshot()
+    );
+}
+
+#[test]
 fn consolidate_identical_faded_copies_renders_only_one_cycle() {
     let (folder, mut s, _, _, clip, _) = audio_fixture(48_000);
     s.command(Command::from(hex_project::ClipCommand::SetClipFades {

@@ -695,6 +695,9 @@ impl AudioClipEdit {
         if length <= MAX_AUDIO_DOMAIN_FRAMES {
             return true;
         }
+        if self.sections(clip).is_some() {
+            return true;
+        }
         length <= MAX_SPARSE_AUDIO_TIMELINE_FRAMES
             && (self.is_long_direct_frame_view()
                 || self.is_plain_reversed_capture(clip)

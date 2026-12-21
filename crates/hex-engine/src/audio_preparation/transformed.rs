@@ -194,8 +194,8 @@ pub(crate) fn transformed_count(project: &hex_project::Project) -> usize {
     project
         .tracks()
         .iter()
-        .flat_map(|track| track.clips())
-        .filter(|clip| requires_transformed_origin(clip))
+        .flat_map(|track| crate::audio_transform::arrangement_parts(track, project.tempo_map()))
+        .filter(|(_, clip, _)| requires_transformed_origin(clip))
         .count()
 }
 
@@ -359,12 +359,12 @@ pub(crate) fn prepared_pcm_frames_for(
     project
         .tracks()
         .iter()
-        .flat_map(|track| track.clips())
-        .try_fold(0u64, |n, clip| {
+        .flat_map(|track| crate::audio_transform::arrangement_parts(track, project.tempo_map()))
+        .try_fold(0u64, |n, (_, clip, tempo)| {
             let frames = if streamed_origin(clip) {
                 0
             } else {
-                clip_quote(clip, project.tempo_map())?.0
+                clip_quote(clip, tempo)?.0
             };
             n.checked_add(frames)
                 .filter(|frames| {
@@ -394,7 +394,11 @@ pub(crate) fn transformed_audio_quote_for(
     prepared_pcm_frames_for(project, streamed_origin)?;
     let mut retained = 0usize;
     let mut workspace = 0usize;
-    for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+    for (_, clip, tempo) in project
+        .tracks()
+        .iter()
+        .flat_map(|track| crate::audio_transform::arrangement_parts(track, project.tempo_map()))
+    {
         if streamed_origin(clip) {
             if clip
                 .audio_edit()
@@ -407,7 +411,7 @@ pub(crate) fn transformed_audio_quote_for(
             }
             continue;
         }
-        let (frames, work, layout_bytes) = clip_quote(clip, project.tempo_map())?;
+        let (frames, work, layout_bytes) = clip_quote(clip, tempo)?;
         if frames == 0 {
             continue;
         }
@@ -533,9 +537,12 @@ pub(super) fn construct_origin(
     if slot.prepared_origin.is_some() {
         return Err(AudioStorageError::SourceMismatch);
     }
-    let clip = project
+    let (_, clip, tempo) = project
         .track(slot.track)
-        .and_then(|track| track.clips().iter().find(|clip| clip.id() == slot.clip))
+        .and_then(|track| {
+            crate::audio_transform::arrangement_parts(track, project.tempo_map())
+                .find(|(parent, clip, _)| parent.id() == slot.clip && clip.start() == slot.start)
+        })
         .ok_or(AudioStorageError::SourceMismatch)?;
     let transforms = crate::audio_transform::AudioTransformPreparation::new_uncached_on_control();
     let compiled = if let Some(events) = clip
@@ -582,12 +589,7 @@ pub(super) fn construct_origin(
             return Err(AudioStorageError::UnsupportedGraph);
         };
         transforms
-            .compile_clip(
-                project,
-                clip,
-                asset,
-                PreparedAudioSourceRef::Resident(audio),
-            )
+            .compile_clip_at_tempo(tempo, clip, asset, PreparedAudioSourceRef::Resident(audio))
             .map_err(invalid)?
     };
     install_compiled_origin(project, clip, slot, compiled)

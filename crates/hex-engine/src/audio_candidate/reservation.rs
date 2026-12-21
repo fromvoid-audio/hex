@@ -100,7 +100,10 @@ impl AudioCandidateReservationQuote {
         counts.add(Kind::Point, project.meter_map().points().len())?;
         for track in project.tracks() {
             counts.add(Kind::Track, 1)?;
-            counts.add(Kind::Clip, track.clips().len())?;
+            counts.add(
+                Kind::Clip,
+                crate::audio_transform::arrangement_parts(track, project.tempo_map()).count(),
+            )?;
             counts.add(Kind::Clip, track.midi_clips().len())?;
             if track.instrument().is_some() {
                 counts.add(Kind::Sampler, 1)?;
