@@ -1,4 +1,5 @@
 //! In-memory sample browsing and catalog publication state.
+use super::super::content;
 use hex_library::{
     DirectoryListing, EntryKind, LibraryEntry,
     catalog::{AudioCodec, CatalogQuery, CatalogSort, SampleCatalog},
@@ -340,12 +341,12 @@ impl SampleBrowser {
         *self.folder_visible.borrow_mut() = None;
     }
 
-    pub(in crate::editor::browser) fn tag_groups_for_query(&self) -> Vec<Vec<String>> {
-        self.active_tag_groups
-            .iter()
-            .filter(|g| !g.is_empty())
-            .map(|g| g.iter().cloned().collect())
-            .collect()
+    pub(in crate::editor::browser) fn has_content_filter(&self, query: &str) -> bool {
+        content::has_content(&self.active_tag_groups[0], query)
+    }
+
+    pub(in crate::editor::browser) fn filter<'a>(&'a self, query: &'a str) -> content::Filter<'a> {
+        content::Filter::new(&self.active_tag_groups, query)
     }
 
     pub(in crate::editor::browser) fn history_loading(&self) -> bool {
@@ -379,19 +380,26 @@ impl SampleBrowser {
         let (min_duration_ms, max_duration_ms) = self
             .duration_filter
             .map_or((None, None), DurationFilter::bounds_ms);
-        let entries = Arc::new(self.catalog.query(&CatalogQuery {
-            text: query,
-            source: None,
-            tag: self.tag_filter.as_deref(),
-            tag_groups: &self.tag_groups_for_query(),
-            collection: Some(collection),
-            codec: self.codec_filter,
-            sample_rate: self.sample_rate_filter,
-            channels: self.channels_filter,
-            min_duration_ms,
-            max_duration_ms,
-            sort: self.sort,
-        }));
+        let filter = self.filter(query);
+        let entries = Arc::new(
+            filter
+                .groups("sample", None)
+                .map_or_else(Vec::new, |groups| {
+                    self.catalog.query(&CatalogQuery {
+                        text: &filter.text,
+                        source: None,
+                        tag: self.tag_filter.as_deref(),
+                        tag_groups: groups,
+                        collection: Some(collection),
+                        codec: self.codec_filter,
+                        sample_rate: self.sample_rate_filter,
+                        channels: self.channels_filter,
+                        min_duration_ms,
+                        max_duration_ms,
+                        sort: self.sort,
+                    })
+                }),
+        );
         *cache = Some(VisibleCache {
             query: query.to_owned(),
             source: None,
@@ -453,51 +461,61 @@ impl SampleBrowser {
         {
             return previous.entries.clone();
         }
-        let has_metadata_filters = self.has_active_filters() || self.collection_filter.is_some();
-        let entries = Arc::new(if listing.is_some() && !has_metadata_filters {
+        let filter = self.filter(query);
+        let has_content = filter.has_content();
+        let filtered = self.has_active_filters() || self.collection_filter.is_some() || has_content;
+        let entries = Arc::new(if listing.is_some() && !filtered {
             self.catalog.search_with_listing_in(query, source, listing)
         } else {
-            let tag_groups = self.tag_groups_for_query();
             let (min_duration_ms, max_duration_ms) = self
                 .duration_filter
                 .map_or((None, None), DurationFilter::bounds_ms);
-            let mut matches = self.catalog.query(&CatalogQuery {
-                text: query,
-                source,
-                tag: self.tag_filter.as_deref(),
-                tag_groups: &tag_groups,
-                collection: self.collection_filter.as_deref(),
-                codec: self.codec_filter,
-                sample_rate: self.sample_rate_filter,
-                channels: self.channels_filter,
-                min_duration_ms,
-                max_duration_ms,
-                sort: self.sort,
-            });
-            // When browsing a folder or All with active tags (and no audio-only
-            // metadata filters), also include tagged non-audio entries (folders,
-            // presets, packages, projects) from the current bounded folder listing.
+            let mut matches = filter
+                .groups("sample", None)
+                .map_or_else(Vec::new, |groups| {
+                    self.catalog.query(&CatalogQuery {
+                        text: &filter.text,
+                        source,
+                        tag: self.tag_filter.as_deref(),
+                        tag_groups: groups,
+                        collection: self.collection_filter.as_deref(),
+                        codec: self.codec_filter,
+                        sample_rate: self.sample_rate_filter,
+                        channels: self.channels_filter,
+                        min_duration_ms,
+                        max_duration_ms,
+                        sort: self.sort,
+                    })
+                });
+            // A Place listing can precede indexing, or be outside indexed roots.
+            // Only indexed records can satisfy metadata and collection constraints.
             if self.collection_filter.is_none()
                 && !self.has_active_metadata_filters()
+                && !query.split_whitespace().any(|token| {
+                    ["col:", "codec:", "ch:", "rate:"]
+                        .iter()
+                        .any(|key| token.starts_with(key))
+                })
                 && let Some(listing) = listing
             {
                 let mut seen: HashSet<&std::path::Path> =
                     matches.iter().map(|entry| entry.path.as_path()).collect();
                 let mut extra = Vec::new();
                 for entry in &listing.entries {
-                    if entry.kind == EntryKind::WaveAudio {
+                    if entry.kind == EntryKind::WaveAudio && !has_content {
                         continue;
                     }
-                    if !source.is_none_or(|root| entry.path.starts_with(root)) {
+                    if source.is_some_and(|root| !entry.path.starts_with(root)) {
                         continue;
                     }
                     if !seen.contains(entry.path.as_path())
+                        && let Some(groups) = filter.groups(content::file(entry.kind), None)
                         && self.catalog.path_matches_query(
                             &entry.path,
                             &entry.name,
-                            query,
+                            &filter.text,
                             self.tag_filter.as_deref(),
-                            &tag_groups,
+                            groups,
                         )
                     {
                         seen.insert(entry.path.as_path());
@@ -541,7 +559,7 @@ impl SampleBrowser {
         {
             return previous.entries.clone();
         }
-        let tag_groups = self.tag_groups_for_query();
+        let filter = self.filter(query);
         let has_tags = self.has_active_tags();
         let entries = Arc::new(
             listing
@@ -553,12 +571,15 @@ impl SampleBrowser {
                 })
                 .filter(|entry| {
                     if has_tags || query.contains("tag:") {
+                        let Some(groups) = filter.groups(content::file(entry.kind), None) else {
+                            return false;
+                        };
                         self.catalog.path_matches_query(
                             &entry.path,
                             &entry.name,
-                            query,
+                            &filter.text,
                             self.tag_filter.as_deref(),
-                            &tag_groups,
+                            groups,
                         )
                     } else {
                         query.is_empty()

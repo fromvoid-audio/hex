@@ -2089,6 +2089,11 @@ fn browser_rating_keys_focus_sticky_views_and_recovery(cx: &mut TestAppContext) 
     visual.simulate_keystrokes("cmd-a backspace");
     click(visual, "browser-trash");
     visual.run_until_parked();
+    editor.update(visual, |view, cx| {
+        view.browser.samples.toggle_group_tag(0, "sample");
+        assert!(view.browser_visible_entries(cx).is_empty());
+        view.browser.samples.clear_active_tags();
+    });
     let bounds = visual.debug_bounds("browser-entry-0").unwrap();
     visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
     visual.simulate_mouse_up(bounds.center(), MouseButton::Right, Modifiers::default());

@@ -54,11 +54,11 @@ fn top_tag_selector_combines_within_group_or_across_group_and_descendants_query_
 
     // Seed catalog with hierarchical taxonomy + assigned tags.
     let mut catalog = scan_samples(std::slice::from_ref(&samples)).catalog;
-    catalog.define_tag("sample", None).unwrap();
-    catalog.define_tag("kick", Some("sample")).unwrap();
+    catalog.define_tag("audio clip", None).unwrap();
+    catalog.define_tag("kick", Some("audio clip")).unwrap();
     catalog.add_tag(&kick_loop, "kick").unwrap();
     catalog.add_tag(&kick_loop, "loop").unwrap();
-    catalog.add_tag(&snare_oneshot, "sample").unwrap();
+    catalog.add_tag(&snare_oneshot, "audio clip").unwrap();
     catalog.add_tag(&snare_oneshot, "one shot").unwrap();
     catalog.add_tag(&pad_loop, "loop").unwrap();
     catalog.add_to_collection("favorites", &kick_loop).unwrap();
@@ -73,15 +73,22 @@ fn top_tag_selector_combines_within_group_or_across_group_and_descendants_query_
     });
     visual.run_until_parked();
 
-    // 1. Click "sample" chip in group 0 (content): matches kick_loop (descendant "kick"!) AND snare_oneshot.
-    let sample_chip = visual
-        .debug_bounds("browser-tag-chip-0-sample")
-        .expect("sample tag chip");
-    visual.simulate_mouse_down(
-        sample_chip.center(),
-        MouseButton::Left,
-        Modifiers::default(),
-    );
+    for active in [true, false] {
+        let chip = visual.debug_bounds("browser-tag-chip-0-sample").unwrap();
+        visual.simulate_mouse_down(chip.center(), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, cx| {
+            assert_eq!(view.browser.samples.has_active_tags(), active);
+            if active {
+                assert_eq!(view.browser_visible_entries(cx).len(), 3);
+            }
+        });
+    }
+    // 1. Click "audio clip" chip in group 0 (content): matches kick_loop (descendant "kick"!) AND snare_oneshot.
+    let clip_chip = visual
+        .debug_bounds("browser-tag-chip-0-audio clip")
+        .expect("audio clip tag chip");
+    visual.simulate_mouse_down(clip_chip.center(), MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |view, cx| {
         let entries = view.browser_visible_entries(cx);
@@ -141,6 +148,13 @@ fn top_tag_selector_combines_within_group_or_across_group_and_descendants_query_
     editor.update(&mut visual, |view, _| {
         let samples = &mut view.browser.samples;
         assert_eq!(samples.visible_collection("", "favorites").len(), 2);
+        samples.toggle_group_tag(0, "sample");
+        assert_eq!(samples.visible_collection("", "favorites").len(), 2);
+        assert!(
+            samples
+                .visible_collection("tag:preset", "favorites")
+                .is_empty()
+        );
         samples.toggle_group_tag(1, "loop");
         let filtered = samples.visible_collection("", "favorites");
         assert_eq!(filtered.len(), 1);
@@ -218,7 +232,14 @@ fn custom_top_tag_selector_filters_samples_devices_plugins_folders_and_presets(
         )
         .unwrap();
 
-    let mut catalog = scan_samples(std::slice::from_ref(&samples)).catalog;
+    let other = dir.0.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let outside = other.join("outside.wav");
+    let nested = untagged_dir.join("nested.wav");
+    for path in [&outside, &nested] {
+        std::fs::write(path, minimal_wav()).unwrap();
+    }
+    let mut catalog = scan_samples(&[samples.clone(), other.clone()]).catalog;
     catalog.define_tag("synths", None).unwrap();
     catalog.define_tag("vintage", Some("synths")).unwrap();
     catalog.add_tag(&tagged_wav, "vintage").unwrap();
@@ -231,6 +252,14 @@ fn custom_top_tag_selector_filters_samples_devices_plugins_folders_and_presets(
         super::super::plugin_tag_key(&plugin_a, &hex_plugin_catalog::RowClass::Vst3([1u8; 16]));
     catalog.add_item_tag(&plugin_a_key, "vintage").unwrap();
 
+    // A folder listing can arrive before the background sample index.
+    let project = samples.join("song.hex");
+    let package = samples.join("voice.hexdevice");
+    for path in [&project, &package] {
+        std::fs::write(path, b"{}").unwrap();
+    }
+    let fresh = samples.join("fresh.wav");
+    std::fs::write(&fresh, minimal_wav()).unwrap();
     let listing = hex_library::scan_directory(&samples).unwrap();
     editor.update(&mut visual, |view, cx| {
         view.browser.directory = samples.clone();
@@ -328,6 +357,57 @@ fn custom_top_tag_selector_filters_samples_devices_plugins_folders_and_presets(
     editor.read_with(&visual, |view, cx| {
         assert!(!view.browser.samples.has_active_tags());
         assert!(view.browser_visible_entries(cx).len() >= 6);
+    });
+    editor.update(&mut visual, |view, cx| {
+        view.browser.samples.toggle_group_tag(0, "sample");
+        let files = view.browser_visible_entries(cx);
+        assert_eq!(files.len(), 4, "{files:?}");
+        for path in [&tagged_wav, &untagged_wav, &fresh, &nested] {
+            assert!(files.iter().any(|entry| &entry.path == path));
+        }
+        view.browser.section = BrowserSection::Place(other);
+        let entries = view.browser_visible_entries(cx);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, outside);
+        view.browser.section = BrowserSection::Place(samples.clone());
+        view.browser.samples.toggle_group_tag(0, "preset");
+        assert_eq!(view.browser_visible_entries(cx).len(), 6);
+        view.browser.samples.toggle_group_tag(0, "sample");
+        let presets = view.browser_visible_entries(cx);
+        assert_eq!(presets.len(), 2);
+        assert!(
+            presets
+                .iter()
+                .all(|e| e.kind == hex_library::EntryKind::DevicePreset)
+        );
+        for (tag, path) in [("project", &project), ("package", &package)] {
+            view.browser.samples.clear_active_tags();
+            view.browser.samples.toggle_group_tag(0, tag);
+            let entries = view.browser_visible_entries(cx);
+            assert_eq!(entries.len(), 1);
+            assert_eq!(&entries[0].path, path);
+        }
+        view.browser.samples.clear_active_tags();
+        view.browser.samples.toggle_group_tag(0, "folder");
+        let folders = view.browser_visible_entries(cx);
+        assert_eq!(folders.len(), 2);
+        assert!(
+            folders
+                .iter()
+                .all(|e| e.kind == hex_library::EntryKind::Directory)
+        );
+        view.browser.section = BrowserSection::All;
+        assert!(view.browser_visible_plugins(cx).is_empty());
+        assert!(view.browser_visible_devices(cx).is_empty());
+        view.browser.samples.clear_active_tags();
+        view.browser.samples.toggle_group_tag(0, "vst3");
+        assert_eq!(view.browser_visible_plugins(cx).len(), 2);
+        assert!(view.browser_visible_devices(cx).is_empty());
+        assert!(view.browser_visible_entries(cx).is_empty());
+        view.browser.samples.clear_active_tags();
+        view.browser.samples.toggle_group_tag(0, "device");
+        assert!(!view.browser_visible_devices(cx).is_empty());
+        assert!(view.browser_visible_plugins(cx).is_empty());
     });
 }
 

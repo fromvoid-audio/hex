@@ -422,9 +422,11 @@ impl EditorView {
     }
     pub(super) fn browser_visible_plugins(&self, cx: &App) -> Arc<Vec<Row>> {
         let query = self.browser.search.read(cx).text();
-        let tag_groups = self.browser.samples.tag_groups_for_query();
+        let filter = self.browser.samples.filter(query);
         let active_tag = self.browser.samples.tag_filter.as_deref();
-        let has_tag_filter = self.browser.samples.has_active_tags() || query.contains("tag:");
+        let has_tag_filter = self.browser.samples.has_active_tags()
+            || filter.has_content()
+            || query.contains("tag:");
         // When tag filters or tag search are active, query all plugin rows and
         // let `item_matches_query` match both plugin names and assigned tags.
         let catalog_query =
@@ -458,13 +460,19 @@ impl EditorView {
         Arc::new(
             base.iter()
                 .filter(|row| {
+                    let Some(groups) = filter.groups(
+                        content::plugin(&row.class, &row.module),
+                        row.reported_role.map(content::plugin_role),
+                    ) else {
+                        return false;
+                    };
                     let key = plugin_tag_key(&row.module, &row.class);
                     self.browser.samples.catalog.item_matches_query(
                         &key,
                         &row.name,
-                        query,
+                        &filter.text,
                         active_tag,
-                        &tag_groups,
+                        groups,
                     )
                 })
                 .cloned()

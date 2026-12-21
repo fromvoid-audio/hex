@@ -655,6 +655,7 @@ impl EditorView {
                 cx,
             ));
         }
+        let automatic = self.selected_content_tag(cx);
         for (group_idx, (name, values)) in TAG_GROUPS.into_iter().enumerate() {
             let open = self.browser.layout.editor_group_open[group_idx];
             let mut section = browser_divider(active_theme).child(
@@ -680,9 +681,20 @@ impl EditorView {
             if open {
                 for (val_idx, &value) in values.iter().enumerate() {
                     let state = self.tag_assign_state(&targets, value);
+                    let inferred = group_idx == 0 && automatic == Some(value);
+                    if !inferred
+                        && content::AUTOMATIC.contains(&value)
+                        && matches!(state, TagAssignState::None)
+                    {
+                        continue;
+                    }
                     let targets_for_click = Rc::clone(&targets);
-                    let label = format!("{} {value}", state.glyph());
-                    let enabled = !targets_for_click.is_empty();
+                    let label = if inferred {
+                        format!("☑ {value} · auto")
+                    } else {
+                        format!("{} {value}", state.glyph())
+                    };
+                    let enabled = !targets_for_click.is_empty() && !inferred;
                     section = section.child(
                         div()
                             .id(("browser-tag-editor-row", group_idx * 32 + val_idx))
@@ -708,7 +720,7 @@ impl EditorView {
                                 cx.listener(move |view, _, window, cx| {
                                     window.prevent_default();
                                     cx.stop_propagation();
-                                    if !targets_for_click.is_empty()
+                                    if enabled
                                         && view.browser_selected_tag_targets(cx)
                                             == *targets_for_click
                                         && let Err(err) = view.bulk_toggle_browser_targets_tag(
@@ -1033,7 +1045,7 @@ impl EditorView {
                                 cx.listener(move |view, _, window, cx| {
                                     window.prevent_default();
                                     cx.stop_propagation();
-                                    if !targets_for_click.is_empty()
+                                    if enabled
                                         && view.browser_selected_tag_targets(cx)
                                             == *targets_for_click
                                         && let Err(err) = view.bulk_toggle_browser_targets_tag(
