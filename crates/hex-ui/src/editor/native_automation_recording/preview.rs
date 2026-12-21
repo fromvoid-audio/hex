@@ -120,6 +120,28 @@ impl History {
         self.points.push_back((position, value));
     }
 
+    // Keep both ends of a pause so the next movement cannot redraw it as
+    // a long ramp. Only the moving endpoint consumes a display sample.
+    fn push_preview(&mut self, position: Position, value: f32) -> bool {
+        if let Some(&(last, previous)) = self.points.back() {
+            if last == position && previous == value {
+                return false;
+            }
+            if previous == value
+                && self
+                    .points
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .is_some_and(|p| p.1 == value)
+            {
+                self.points.pop_back();
+            }
+        }
+        self.push(position, value);
+        true
+    }
+
     fn visit(
         &self,
         loop_region: Option<LoopRegion>,
@@ -164,6 +186,35 @@ impl History {
 }
 
 impl EditorView {
+    pub(super) fn tick_latch_preview(&self, touch: &mut Touch) -> bool {
+        if !touch.latch
+            || touch.switching
+            || touch.phase != Phase::Delivering
+            || touch.end_sent != Some(End::Release)
+            || touch.end != Some(End::Release)
+            || touch.terminal.is_some()
+            || touch.trace.history.end.is_some()
+            || touch.key().generation != self.project_generation
+            || self.audio_status().is_none_or(|status| {
+                status.recording_source() != Some(touch.audio.source)
+                    || status.transport_epoch.load(Acquire) != touch.audio.transport_epoch
+            })
+        {
+            return false;
+        }
+        let Some(clock) = self.current_pass_clock() else {
+            return false;
+        };
+        let history = &mut touch.trace.history;
+        let Some(&(last, value)) = history.points.back() else {
+            return false;
+        };
+        if (clock.loop_pass, clock.content_frame) <= (last.pass, last.frame) {
+            return false;
+        }
+        history.push_preview(clock.into(), value) && self.tracks.automation_view.enabled
+    }
+
     pub(super) fn tick_plugin_preview(&mut self) -> bool {
         let Some((key, _)) = self.recording.native_automation.plugin_take else {
             return false;
@@ -200,22 +251,7 @@ impl EditorView {
         };
         let history = &mut self.recording.native_automation.plugin_history;
         let value = value.normalized() as f32;
-        let changed = history.points.back() != Some(&(position, value));
-        if changed {
-            // Extend a stationary hold without evicting earlier movement.
-            if history
-                .points
-                .iter()
-                .rev()
-                .take(2)
-                .filter(|(_, v)| *v == value)
-                .count()
-                == 2
-            {
-                history.points.pop_back();
-            }
-            history.push(position, value);
-        }
+        let changed = history.push_preview(position, value);
         if self.device_panel.gesture.has_pending_terminal() {
             history.end = Some(position);
         }
@@ -308,4 +344,40 @@ impl EditorView {
         });
         deferred.chain(active.map(|touch| &touch.trace))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn long_hold_preserves_the_previous_motion_and_resumes_after_wrap() {
+    let mut history = History::default();
+    history.push(Position { frame: 10, pass: 0 }, 0.1);
+    history.push(Position { frame: 15, pass: 0 }, 0.5);
+    for pass in 1..=1025 {
+        history.push_preview(Position { frame: 12, pass }, 0.5);
+    }
+    history.push(
+        Position {
+            frame: 14,
+            pass: 1025,
+        },
+        0.8,
+    );
+    let mut segments = Vec::new();
+    let tip = history.visit(
+        Some(LoopRegion::new(10, 20, true).unwrap()),
+        None,
+        false,
+        &mut |a, b| segments.push((a, b)),
+    );
+    assert_eq!(tip, Some((14, 0.8)));
+    assert_eq!(
+        segments,
+        [
+            ((10, 0.1), (15, 0.5)),
+            ((15, 0.5), (20, 0.5)),
+            ((10, 0.5), (20, 0.5)),
+            ((10, 0.5), (12, 0.5)),
+            ((12, 0.5), (14, 0.8))
+        ]
+    );
 }

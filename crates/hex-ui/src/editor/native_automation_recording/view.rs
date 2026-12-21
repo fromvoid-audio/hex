@@ -797,6 +797,7 @@ impl EditorView {
             } else {
                 touch.drain(None);
             }
+            changed |= self.tick_latch_preview(&mut touch);
             changed |= before != (touch.delivered_sequence, touch.terminal.is_some());
         }
         if touch.phase == Phase::Orphaned && touch.terminal.is_some() {
