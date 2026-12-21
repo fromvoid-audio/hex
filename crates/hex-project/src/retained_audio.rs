@@ -1,7 +1,8 @@
 //! Bounded retained audio dependencies. Child clip identities are provenance,
 //! not new Arrangement objects. Children retain their complete source, finite
-//! placement and immutable processing tempo. Nesting and total roots are bounded
-//! before a project is admitted or installed into history.
+//! placement and immutable processing tempo. Each consolidated loop uses one
+//! retained slot. Its flat section inventory is validated separately. Other
+//! groups charge every root, including descendants, against the project limit.
 use crate::{AssetId, Clip, ClipSnapshot, Invalid, Project, RetainedAudioRoot, TempoMap};
 use std::sync::Arc;
 
@@ -248,14 +249,25 @@ impl Project {
             self.scene_lanes()
                 .flat_map(crate::TrackContent::audio_clips),
         ) {
-            if let Some(events) = clip
-                .audio_edit()
-                .and_then(|edit| edit.domain.events.as_ref())
-            {
-                for root in &events.sources {
-                    self.validate_retained_audio_root(root, 1, &mut count)?;
-                }
+            let roots = clip.retained_children();
+            if roots.is_empty() {
+                continue;
             }
+            // Only a complete, flat loop qualifies. Check every source against
+            // the catalog and its captured clock even when it shares a slot.
+            let mut local = 0;
+            for root in roots {
+                self.validate_retained_audio_root(root, 1, &mut local)?;
+            }
+            let slots = if clip.audio_sections().is_some() {
+                1
+            } else {
+                local
+            };
+            count = count
+                .checked_add(slots)
+                .filter(|n| *n <= crate::MAX_CLIPS)
+                .ok_or(Invalid("project retained audio root limit reached"))?;
         }
         Ok(())
     }

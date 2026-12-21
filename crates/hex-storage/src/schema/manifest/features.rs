@@ -234,6 +234,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "audio_loop_capacity",
+        crate::AUDIO_LOOP_CAPACITY_SCHEMA_VERSION,
+        "older schema cannot save this many retained audio loop sections",
+        super::capabilities::requires_audio_loop_capacity,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 174 cannot carry audio_loop_capacity",
+        },
+    ),
+    SchemaFeature::manifest(
         "audio_loop_sections",
         crate::AUDIO_LOOP_SECTIONS_SCHEMA_VERSION,
         "older schema cannot save large consolidated audio loops",
