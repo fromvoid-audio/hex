@@ -453,7 +453,7 @@ fn browser_place_icon_grid_uses_clicked_row_reset_and_reopens(cx: &mut TestAppCo
     visual.simulate_keystrokes("cmd-f");
     for (row_index, choice, expected, width) in [
         (2, 2, Some("samples"), 124.0),
-        (3, 6, Some("waveform"), 23.0),
+        (3, 42, Some("ghost"), 23.0),
         (2, 0, None, 23.0),
     ] {
         let sidebar = visual.debug_bounds("browser-sidebar").unwrap();
@@ -483,11 +483,11 @@ fn browser_place_icon_grid_uses_clicked_row_reset_and_reopens(cx: &mut TestAppCo
                 .expect("actual row context menu must contain a compact icon grid");
             let first_cell = visual.debug_bounds("context-menu-choice-1").unwrap();
             let second_cell = visual.debug_bounds("context-menu-choice-2").unwrap();
-            let next_row = visual.debug_bounds("context-menu-choice-5").unwrap();
+            let next_row = visual.debug_bounds("context-menu-choice-9").unwrap();
             assert_eq!(first_cell.top(), second_cell.top());
             assert_eq!(first_cell.left(), next_row.left());
             assert!(next_row.top() > first_cell.top());
-            assert!(grid.size.width <= px(120.0));
+            assert!(grid.size.width <= px(232.0));
             let panel = visual.debug_bounds("context-menu-panel").unwrap();
             assert_eq!(panel.left(), row.left().max(px(4.0)));
             assert_eq!(panel.top(), row.bottom());
@@ -519,7 +519,7 @@ fn browser_place_icon_grid_uses_clicked_row_reset_and_reopens(cx: &mut TestAppCo
             ))
             .unwrap();
         if row_index == 3 {
-            visual.simulate_keystrokes("right right down enter");
+            visual.simulate_keystrokes("right right down down down down down enter");
         } else {
             visual.simulate_click(cell.center(), Modifiers::default());
         }
@@ -567,7 +567,7 @@ fn browser_place_icon_grid_uses_clicked_row_reset_and_reopens(cx: &mut TestAppCo
     });
     assert_eq!(
         hex_preferences::load(&config).unwrap().icon(&second),
-        Some("waveform")
+        Some("ghost")
     );
     let (handle, reopened) = place_icon_preferences_window(cx, &directory, &config, &recent);
     let visual = &mut VisualTestContext::from_window(handle, cx);
@@ -579,7 +579,7 @@ fn browser_place_icon_grid_uses_clicked_row_reset_and_reopens(cx: &mut TestAppCo
         );
         assert_eq!(
             view.browser_place_icon_path(&second),
-            "icons/browser-place/waveform.svg"
+            "icons/browser-place/ghost.svg"
         );
     });
 }

@@ -8,7 +8,7 @@ use gpui::{
 const WIDTH: f32 = 210.0;
 const ROW_HEIGHT: f32 = 24.0;
 const EDGE: f32 = 4.0;
-const ICON_COLUMNS: usize = 4;
+const ICON_COLUMNS: usize = 8;
 const ICON_CELL: f32 = 28.0;
 const ICON_WIDTH: f32 = ICON_COLUMNS as f32 * ICON_CELL + 8.0;
 

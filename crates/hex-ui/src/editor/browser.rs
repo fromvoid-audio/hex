@@ -24,6 +24,8 @@ mod random;
 mod ratings;
 mod replacement;
 mod resize;
+mod result_icons;
+use result_icons::{file_icon, result_icon};
 mod samples;
 mod scrollbar;
 mod tree;
