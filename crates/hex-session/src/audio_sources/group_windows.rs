@@ -10,7 +10,7 @@ use super::{DocumentAudioMode, MediaBank, VerifiedAudioFile};
 use hex_engine::{
     Audio, Frame, Invalid,
     audio_transform::{
-        AudioTransformPreparation, PreparedAudioWindow, group_leaf_source_window,
+        AudioTransformPreparation, PreparedAudioWindow, SourceWindows, group_leaf_source_window,
         merge_source_windows, source_window_staging_frames,
     },
 };
@@ -119,8 +119,6 @@ impl GroupWindowCache {
     }
 }
 
-pub(crate) type GroupWindowTable = BTreeMap<AssetId, Vec<PreparedAudioWindow>>;
-
 /// Decode (or reuse cached) bounded playback-rate windows for streamed retained
 /// grouped audio roots and — in `DocumentAudioMode::Resident` — non-grouped
 /// file-backed clips requiring resident transform preparation (audio events,
@@ -129,8 +127,16 @@ pub(crate) type GroupWindowTable = BTreeMap<AssetId, Vec<PreparedAudioWindow>>;
 pub(crate) fn prepare_group_source_windows(
     project: &Project,
     media: &MediaBank,
-    cancel: &AtomicBool,
-) -> Result<Option<Arc<GroupWindowTable>>, Invalid> {
+) -> Result<Option<SourceWindows>, Invalid> {
+    prepare_with_limit(project, media, source_window_staging_frames())
+}
+
+fn prepare_with_limit(
+    project: &Project,
+    media: &MediaBank,
+    staging: u64,
+) -> Result<Option<SourceWindows>, Invalid> {
+    let cancel = &media.shutdown;
     if media.verified.is_empty() {
         return Ok(None);
     }
@@ -242,7 +248,58 @@ pub(crate) fn prepare_group_source_windows(
         return Ok(None);
     }
 
-    coalesce_group_ranges(&mut ranges, source_window_staging_frames())?;
+    if !coalesce_group_ranges(&mut ranges, staging)? {
+        // Keep only verified bindings and ranges until the compiler actually
+        // needs each source. Do not retain newly charged PCM in the media cache.
+        let files = ranges
+            .keys()
+            .map(|&id| (id, media.verified[&id].clone()))
+            .collect::<BTreeMap<_, _>>();
+        let shutdown = Arc::clone(&media.shutdown);
+        let cache = Arc::clone(&media.group_windows);
+        let recent = std::sync::Mutex::new(GroupWindowCache {
+            limit: usize::try_from(staging / 2)
+                .unwrap_or(usize::MAX)
+                .saturating_mul(std::mem::size_of::<Frame>()),
+            ..GroupWindowCache::default()
+        });
+        return Ok(Some(SourceWindows::Deferred(Box::new(
+            move |transforms, id, needed| {
+                let Some(list) = ranges.get(&id) else {
+                    return Ok(None);
+                };
+                if shutdown.load(Ordering::Acquire) {
+                    return Err(Invalid("audio preparation cancelled"));
+                }
+                let file = &files[&id];
+                let &(start, end) = list
+                    .iter()
+                    .find(|&&(a, b)| needed.is_none_or(|(x, y)| a <= x && y <= b))
+                    .ok_or(Invalid("grouped audio source window does not cover clip"))?;
+                for store in [&*cache, &recent] {
+                    if let Some(window) = store
+                        .lock()
+                        .map_err(|_| Invalid("grouped audio window cache unavailable"))?
+                        .find_covering(id, file, start, end)
+                    {
+                        return Ok(Some(window));
+                    }
+                }
+                let mut reader = open_verified_reader(file, &shutdown)?;
+                let len = usize::try_from(end - start)
+                    .map_err(|_| Invalid("grouped audio window size overflow"))?;
+                let window =
+                    transforms.load_source_window(file.project_rate(), start, len, || {
+                        decode_verified_window(&mut reader, file, start, end, &shutdown)
+                    })?;
+                recent
+                    .lock()
+                    .map_err(|_| Invalid("grouped audio window cache unavailable"))?
+                    .insert(id, file.clone(), window.clone());
+                Ok(Some(window))
+            },
+        ))));
+    }
 
     // A miss must not evict later hits in this pass. Stage only cacheable
     // references to the decoded windows, without holding the lock during I/O.
@@ -281,7 +338,8 @@ pub(crate) fn prepare_group_source_windows(
                     reader.insert(opened)
                 }
             };
-            let window = decode_verified_window(active_reader, file, start, end, cancel)?;
+            let frames = decode_verified_window(active_reader, file, start, end, cancel)?;
+            let window = PreparedAudioWindow::new(start, Audio::new(file.project_rate(), frames)?)?;
             pending.insert(asset_id, file.clone(), window.clone());
             asset_windows.push(window);
         }
@@ -297,21 +355,23 @@ pub(crate) fn prepare_group_source_windows(
             cache.insert(entry.asset, entry.file, entry.window);
         }
     }
-    Ok(Some(Arc::new(prepared_map)))
+    Ok(Some(SourceWindows::Prepared(Arc::new(prepared_map))))
 }
 
 type WindowRanges = BTreeMap<AssetId, Vec<(u64, u64)>>;
 
-fn coalesce_group_ranges(ranges: &mut WindowRanges, staging_frames: u64) -> Result<(), Invalid> {
+/// Return false when valid ranges need on-demand decoding instead of eager staging.
+fn coalesce_group_ranges(ranges: &mut WindowRanges, staging_frames: u64) -> Result<bool, Invalid> {
     // Charge the union of required reads across all files before spending any
     // spare frames on gaps. Optional read-ahead must never make a valid group fail.
-    let mut spare = staging_frames;
+    let mut spare = Some(staging_frames);
     for list in ranges.values_mut() {
         let required = merge_source_windows(list, staging_frames)?;
-        spare = spare.checked_sub(required).ok_or(Invalid(
-            "grouped audio source window exceeds bounded preparation length",
-        ))?;
+        spare = spare.and_then(|left| left.checked_sub(required));
     }
+    let Some(mut spare) = spare else {
+        return Ok(false);
+    };
     for list in ranges.values_mut() {
         // Required intervals were validated and charged in the first pass.
         let mut available =
@@ -328,7 +388,7 @@ fn coalesce_group_ranges(ranges: &mut WindowRanges, staging_frames: u64) -> Resu
             }
         });
     }
-    Ok(())
+    Ok(true)
 }
 
 fn open_verified_reader(
@@ -357,7 +417,7 @@ fn decode_verified_window(
     start: u64,
     end: u64,
     cancel: &AtomicBool,
-) -> Result<PreparedAudioWindow, Invalid> {
+) -> Result<Vec<Frame>, Invalid> {
     let count_u64 = end
         .checked_sub(start)
         .filter(|&len| len > 0)
@@ -478,8 +538,7 @@ fn decode_verified_window(
         }
     }
 
-    let audio = Audio::new(file.project_rate(), output)?;
-    PreparedAudioWindow::new(start, audio)
+    Ok(output)
 }
 
 fn map_import_error(error: ImportError) -> Invalid {
@@ -507,18 +566,43 @@ mod tests {
     #[test]
     fn early_miss_keeps_later_verified_windows_reusable() {
         use super::super::granular_tests::Fixture;
-        use hex_project::{AudioEventEdit, ClipCommand, WarpMode};
-        let files = [
-            Fixture::new(WarpMode::Complex, false),
-            Fixture::new(WarpMode::Complex, false),
-        ];
+        use hex_project::WarpMode;
+        let files = std::array::from_fn::<_, 2, _>(|_| Fixture::new(WarpMode::Complex, false));
+        let (editor, bank) = edited_files(&files);
+        let prepare = || {
+            prepare_group_source_windows(editor.project(), &bank)
+                .unwrap()
+                .unwrap()
+        };
+        let SourceWindows::Prepared(first) = prepare() else {
+            panic!("expected eager windows")
+        };
+        let SourceWindows::Prepared(second) = prepare() else {
+            panic!("expected eager windows")
+        };
+        assert_eq!(first.len(), 2);
+        let mut shared = 0;
+        for (asset, windows) in first.iter() {
+            let a = windows[0].audio();
+            let b = second[asset][0].audio();
+            assert_eq!(a.frames(), b.frames());
+            shared += usize::from(a.shares_pcm_with(b));
+        }
+        assert_eq!(
+            shared, 1,
+            "the second file was cached at the start of this edit"
+        );
+    }
+
+    fn edited_files(files: &[super::super::granular_tests::Fixture]) -> (Editor, MediaBank) {
+        use hex_project::{AudioEventEdit, ClipCommand};
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let mut bank = files[0].bank();
         bank.audio_mode = DocumentAudioMode::Resident;
         bank.verified.clear();
         bank.group_windows.lock().unwrap().limit = 8192 * std::mem::size_of::<Frame>();
         let mut clips = Vec::new();
-        for file in &files {
+        for file in files {
             let Created::Imported { clip, asset, .. } = editor
                 .execute(Command::from(ClipCommand::ImportAudioTrack {
                     name: "stem".into(),
@@ -539,9 +623,8 @@ mod tests {
                 .unwrap();
             clips.push(clip);
         }
-        let cancel = AtomicBool::new(false);
         assert!(
-            prepare_group_source_windows(editor.project(), &bank, &cancel)
+            prepare_group_source_windows(editor.project(), &bank)
                 .unwrap()
                 .is_none()
         );
@@ -557,25 +640,62 @@ mod tests {
                 }))
                 .unwrap();
         }
-        let prepare = || {
-            prepare_group_source_windows(editor.project(), &bank, &cancel)
-                .unwrap()
-                .unwrap()
+        (editor, bank)
+    }
+    #[test]
+    fn oversized_project_reads_verified_windows_as_needed() {
+        use super::super::granular_tests::Fixture;
+        let files =
+            std::array::from_fn::<_, 3, _>(|_| Fixture::new(hex_project::WarpMode::Complex, false));
+        let (editor, bank) = edited_files(&files);
+        let prepare = |staging| {
+            let transforms = AudioTransformPreparation::default();
+            let windows = prepare_with_limit(editor.project(), &bank, staging)
+                .expect("independent windows should fit")
+                .unwrap();
+            let prepared = transforms
+                .with_group_source_windows(windows, || {
+                    bank.prepare_with_effects(
+                        editor.project(),
+                        Arc::new(hex_devices::SineTable::new()),
+                        None,
+                        None,
+                        Some(&transforms),
+                    )
+                })
+                .unwrap();
+            let mut playback = hex_engine::SessionPlayback::new(Arc::new(prepared)).unwrap();
+            playback
+                .apply(hex_engine::SessionPlaybackCommand::Play)
+                .unwrap();
+            let mut output = vec![[0.0; 2]; 8192];
+            for chunk in output.chunks_mut(128) {
+                playback.render(chunk).unwrap();
+            }
+            output
         };
-        let first = prepare();
-        let second = prepare();
-        assert_eq!(first.len(), 2);
-        let mut shared = 0;
-        for (asset, windows) in first.iter() {
-            let a = windows[0].audio();
-            let b = second[asset][0].audio();
-            assert_eq!(a.frames(), b.frames());
-            shared += usize::from(a.shares_pcm_with(b));
-        }
-        assert_eq!(
-            shared, 1,
-            "the second file was cached at the start of this edit"
+        let expected = prepare(4 * 8192);
+        assert!(expected.iter().any(|f| f[0] != 0.0));
+        bank.group_windows.lock().unwrap().clear();
+        assert_eq!(prepare(2 * 8192), expected);
+        let SourceWindows::Deferred(load) = prepare_with_limit(editor.project(), &bank, 2 * 8192)
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected incremental reads")
+        };
+        let transforms = AudioTransformPreparation::default();
+        let asset = *bank.verified.keys().next().unwrap();
+        let read = || load(&transforms, asset, Some((0, 8192)));
+        let first = read().unwrap().unwrap();
+        assert!(
+            first
+                .audio()
+                .shares_pcm_with(read().unwrap().unwrap().audio())
         );
+        assert!(load(&transforms, asset, Some((0, 8193))).is_err());
+        bank.shutdown.store(true, Ordering::Release);
+        assert_eq!(read().unwrap_err().0, "audio preparation cancelled");
     }
 
     #[test]
@@ -622,7 +742,7 @@ mod tests {
         coalesce_group_ranges(&mut ordinary, 2 * MAX_AUDIO_DOMAIN_FRAMES).unwrap();
         assert_eq!(ordinary[&a], [(0, 14)]);
         resized.insert(c, vec![(0, MAX_AUDIO_DOMAIN_FRAMES)]);
-        assert!(coalesce_group_ranges(&mut resized, 2 * MAX_AUDIO_DOMAIN_FRAMES).is_err());
+        assert!(!coalesce_group_ranges(&mut resized, 2 * MAX_AUDIO_DOMAIN_FRAMES).unwrap());
         let n = MAX_AUDIO_DOMAIN_FRAMES;
         let mut crops = WindowRanges::from([(a, vec![(0, n), (n + 10_000, n * 2 + 10_000)])]);
         assert!(coalesce_group_ranges(&mut crops, 2 * n).is_err());

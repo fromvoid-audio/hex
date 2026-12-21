@@ -188,11 +188,8 @@ pub(crate) fn prepare_for_offline_bounce_using(
 ) -> Result<hex_engine::PreparedRevision, hex_engine::Invalid> {
     media.validate_clip_sources(project)?;
     device_comparison::validate_project(project)?;
-    let group_windows = crate::audio_sources::group_windows::prepare_group_source_windows(
-        project,
-        media,
-        &media.shutdown,
-    )?;
+    let group_windows =
+        crate::audio_sources::group_windows::prepare_group_source_windows(project, media)?;
     let run = || transforms.transaction(prepare);
     match group_windows {
         Some(windows) => transforms.with_group_source_windows(windows, run),
@@ -215,11 +212,8 @@ pub(crate) fn prepare_with_waveforms_using_options(
     let mut old = retained
         .try_borrow_mut()
         .map_err(|_| hex_engine::Invalid("audio waveform state is already borrowed"))?;
-    let group_windows = crate::audio_sources::group_windows::prepare_group_source_windows(
-        project,
-        media,
-        &media.shutdown,
-    )?;
+    let group_windows =
+        crate::audio_sources::group_windows::prepare_group_source_windows(project, media)?;
     let run = || {
         transforms.transaction(|| {
             let prepared = prepare()?;
