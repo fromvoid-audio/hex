@@ -157,7 +157,16 @@ impl EditorView {
         let preset = matches!(draft.target, Target::Preset { .. });
         let input = draft.input.clone();
         let editing = input.entity_id();
-        result_row(theme::ActiveTheme::get(cx), false)
+        let theme = theme::ActiveTheme::get(cx);
+        let icon = match &draft.target {
+            Target::Preset {
+                source: PresetSave::Chain { .. },
+                ..
+            } => "icons/browser-place/chain.svg",
+            Target::Preset { .. } => "icons/browser-place/preset.svg",
+            Target::Rename { source, kind, .. } => file_icon(*kind, source),
+        };
+        result_row(theme, false)
             .debug_selector(move || {
                 if preset {
                     "browser-preset-draft".into()
@@ -165,14 +174,7 @@ impl EditorView {
                     "browser-file-rename".into()
                 }
             })
-            .when(preset, |row| {
-                row.child(
-                    gpui::svg()
-                        .path("icons/browser-place/preset.svg")
-                        .size(px(14.))
-                        .text_color(rgb(theme::color_in(cx, theme::PaletteRole::Muted))),
-                )
-            })
+            .child(result_icon(theme, false, icon))
             .child(div().flex_1().min_w_0().child(input))
             .child(theme::text(&draft.suffix))
             .on_key_down(

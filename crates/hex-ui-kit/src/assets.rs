@@ -7,7 +7,120 @@ use std::borrow::Cow;
 /// The fixed, bounded vector library used by Hex windows.
 pub struct HexAssets;
 
-const ICONS: [(&str, &[u8]); 31] = [
+// Keep preference identifiers, picker order and embedded files in one catalog.
+macro_rules! browser_icons {
+    ($($id:literal => $label:literal),+ $(,)?) => {
+        /// Stable preference id, embedded path and tooltip for each browser choice.
+        pub const BROWSER_ICONS: &[(&str, &str, &str)] = &[
+            $(($id, concat!("icons/browser-place/", $id, ".svg"), $label)),+
+        ];
+        const BROWSER_FILES: &[(&str, &[u8])] = &[
+            $((concat!("icons/browser-place/", $id, ".svg"),
+               include_bytes!(concat!("../../../assets/icons/browser-place/", $id, ".svg")))),+
+        ];
+    };
+}
+
+browser_icons! {
+    "folder" => "folder",
+    "samples" => "samples",
+    "devices" => "devices",
+    "projects" => "projects",
+    "collection" => "collection",
+    "waveform" => "waveform",
+    "search" => "search",
+    "audio" => "audio",
+    "aiff" => "aiff",
+    "flac" => "flac",
+    "preset" => "preset",
+    "chain" => "device chain",
+    "package" => "device package",
+    "track" => "track",
+    "keys" => "keys",
+    "midi" => "midi",
+    "effect" => "effect",
+    "plugin" => "plug-in",
+    "kick" => "kick",
+    "snare" => "snare",
+    "hats" => "hi-hats",
+    "pads" => "drum pads",
+    "mic" => "microphone",
+    "headphones" => "headphones",
+    "speaker" => "monitor",
+    "vinyl" => "vinyl",
+    "cassette" => "cassette",
+    "reel" => "tape reel",
+    "mixer" => "mixer",
+    "synth" => "synth",
+    "steps" => "step sequencer",
+    "repeat" => "loop",
+    "cable" => "patch cable",
+    "tuning" => "tuning fork",
+    "metronome" => "metronome",
+    "guitar" => "guitar",
+    "bolt" => "lightning",
+    "orbit" => "orbit",
+    "moon" => "moon",
+    "comet" => "comet",
+    "spark" => "sparkle",
+    "ghost" => "ghost",
+    "alien" => "alien",
+    "robot" => "robot",
+    "heart" => "heart",
+    "flame" => "flame",
+    "gem" => "gem",
+    "mushroom" => "mushroom",
+    "conga" => "conga",
+    "tambourine" => "tambourine",
+    "maracas" => "maracas",
+    "triangle" => "triangle",
+    "chimes" => "chimes",
+    "trumpet" => "trumpet",
+    "sax" => "sax",
+    "harp" => "harp",
+    "turntable" => "turntable",
+    "radio" => "radio",
+    "fader" => "fader",
+    "pedal" => "pedal",
+    "modular" => "modular",
+    "vu" => "vu meter",
+    "jack" => "audio jack",
+    "radio-tower" => "antenna",
+    "square-wave" => "square wave",
+    "envelope" => "envelope",
+    "filter" => "filter",
+    "delay" => "delay",
+    "reverb" => "reverb",
+    "compressor" => "compressor",
+    "stereo" => "stereo",
+    "shuffle" => "shuffle",
+    "sun" => "sun",
+    "cloud" => "cloud",
+    "rain" => "rain",
+    "snow" => "snowflake",
+    "mountain" => "mountain",
+    "ocean" => "ocean",
+    "leaf" => "leaf",
+    "cactus" => "cactus",
+    "rocket" => "rocket",
+    "ufo" => "ufo",
+    "star" => "star",
+    "atom" => "atom",
+    "portal" => "portal",
+    "cube" => "cube",
+    "prism" => "prism",
+    "infinity" => "infinity",
+    "cat" => "cat",
+    "skull" => "skull",
+    "controller" => "gamepad",
+    "crown" => "crown",
+    "potion" => "potion",
+    "dice" => "dice",
+    "flag" => "flag",
+    "butterfly" => "butterfly",
+}
+
+const ICONS: &[(&str, &[u8])] = &[
     (
         "icons/midi/audition.svg",
         include_bytes!("../../../assets/icons/midi/audition.svg"),
@@ -15,42 +128,6 @@ const ICONS: [(&str, &[u8]); 31] = [
     (
         "icons/device/keyboard.svg",
         include_bytes!("../../../assets/icons/device/keyboard.svg"),
-    ),
-    (
-        "icons/browser-place/folder.svg",
-        include_bytes!("../../../assets/icons/browser-place/folder.svg"),
-    ),
-    (
-        "icons/browser-place/samples.svg",
-        include_bytes!("../../../assets/icons/browser-place/samples.svg"),
-    ),
-    (
-        "icons/browser-place/preset.svg",
-        include_bytes!("../../../assets/icons/browser-place/preset.svg"),
-    ),
-    (
-        "icons/browser-place/package.svg",
-        include_bytes!("../../../assets/icons/browser-place/package.svg"),
-    ),
-    (
-        "icons/browser-place/devices.svg",
-        include_bytes!("../../../assets/icons/browser-place/devices.svg"),
-    ),
-    (
-        "icons/browser-place/projects.svg",
-        include_bytes!("../../../assets/icons/browser-place/projects.svg"),
-    ),
-    (
-        "icons/browser-place/collection.svg",
-        include_bytes!("../../../assets/icons/browser-place/collection.svg"),
-    ),
-    (
-        "icons/browser-place/waveform.svg",
-        include_bytes!("../../../assets/icons/browser-place/waveform.svg"),
-    ),
-    (
-        "icons/browser-place/search.svg",
-        include_bytes!("../../../assets/icons/browser-place/search.svg"),
     ),
     (
         "icons/transport/play.svg",
@@ -134,26 +211,28 @@ const ICONS: [(&str, &[u8]); 31] = [
     ),
 ];
 
+fn icons() -> impl Iterator<Item = (&'static str, &'static [u8])> {
+    ICONS.iter().chain(BROWSER_FILES).copied()
+}
+
 impl gpui::AssetSource for HexAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        Ok(ICONS
-            .iter()
+        Ok(icons()
             .find(|(name, _)| *name == path)
-            .map(|(_, data)| Cow::Borrowed(*data)))
+            .map(|(_, data)| Cow::Borrowed(data)))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
-        Ok(ICONS
-            .iter()
+        Ok(icons()
             .filter(|(name, _)| name.starts_with(path))
-            .map(|(name, _)| (*name).into())
+            .map(|(name, _)| name.into())
             .collect())
     }
 }
 
 /// Refuse to open an editor whose host did not install the embedded catalog.
 pub fn validate(cx: &gpui::App) -> Result<(), String> {
-    for (path, expected) in ICONS {
+    for (path, expected) in icons() {
         let actual = cx
             .asset_source()
             .load(path)

@@ -306,21 +306,21 @@ fn browser_result_rows_use_compact_native_text_and_keep_selected_hover(cx: &mut 
             "loop",
             "browser-entry-0",
             "browser-entry-label-0",
-            Some("browser-file-icon-0"),
+            "browser-file-icon-0",
         ),
         (
             BrowserSection::All,
             "mix",
             "browser-device-effect-hex.utility",
             "browser-device-label-effect-hex.utility",
-            None,
+            "browser-device-icon-effect-hex.utility",
         ),
         (
             BrowserSection::Plugins,
             "",
             "browser-vst3-row-0",
             "browser-vst3-name-0",
-            None,
+            "browser-vst3-icon-0",
         ),
     ] {
         editor.update(&mut visual, |view, cx| {
@@ -350,13 +350,11 @@ fn browser_result_rows_use_compact_native_text_and_keep_selected_hover(cx: &mut 
         );
         let label_bounds = visual.debug_bounds(label).unwrap();
         assert!(label_bounds.top() >= bounds.top() && label_bounds.bottom() <= bounds.bottom());
-        if let Some(icon) = icon {
-            assert!(
-                visual
-                    .rendered_monochrome_colors(icon)
-                    .contains(&gpui::rgb(ink).into())
-            );
-        }
+        assert!(
+            visual
+                .rendered_monochrome_colors(icon)
+                .contains(&gpui::rgb(ink).into())
+        );
         editor.read_with(&visual, |view, _| {
             assert!(view.audio_pub.pending_audio_commands.is_empty())
         });

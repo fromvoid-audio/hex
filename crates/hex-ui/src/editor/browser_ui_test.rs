@@ -364,6 +364,12 @@ mod explicit_focus;
 #[path = "browser_insert_ui_test.rs"]
 mod insertion;
 
+fn icon_choice(index: usize) -> &'static str {
+    Box::leak(format!("context-menu-choice-{index}").into_boxed_str())
+}
+
+const REMOVE_PLACE: usize = crate::assets::BROWSER_ICONS.len() + 1;
+
 #[path = "browser_history_ui_test.rs"]
 mod browser_history_ui_test;
 

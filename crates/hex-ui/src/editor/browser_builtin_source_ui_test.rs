@@ -79,6 +79,7 @@ fn browser_builtin_source_actual_right_click_has_icon_grid(cx: &mut TestAppConte
     let (handle, editor) =
         place_icon_preferences_window(cx, &directory, &config, &directory.0.join("recent.json"));
     let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(880.0), px(540.0)));
     visual.run_until_parked();
     assert!(
         !visual
@@ -94,13 +95,22 @@ fn browser_builtin_source_actual_right_click_has_icon_grid(cx: &mut TestAppConte
         "Music right-click must open existing bundled icon grid"
     );
     visual.run_until_parked();
-    assert!(
-        !visual
-            .rendered_monochrome_colors("context-menu-choice-1")
-            .is_empty(),
-        "the icon grid paints an embedded vector"
-    );
-
+    let panel = visual.debug_bounds("context-menu-panel").unwrap();
+    assert!(panel.top() >= px(0.) && panel.bottom() <= px(540.));
+    for action in [0, REMOVE_PLACE] {
+        assert!(panel.contains(&visual.debug_bounds(icon_choice(action)).unwrap().center()));
+    }
+    let mut selectors = vec!["browser-picker-glyph-place-0"];
+    let grid = visual.debug_bounds("context-menu-icon-grid").unwrap();
+    for index in 1..=crate::assets::BROWSER_ICONS.len() {
+        let selector = icon_choice(index);
+        let cell = visual.debug_bounds(selector).expect("picker cell");
+        assert!(
+            grid.contains(&cell.center()) && panel.contains(&cell.center()),
+            "cell {index} outside grid"
+        );
+        selectors.push(selector);
+    }
     let original = crate::theme::preferences_in(&*visual);
     for (background, text) in [(0x20, 0xe0), (0xe0, 0x20)] {
         let mut preferences = original;
@@ -113,7 +123,7 @@ fn browser_builtin_source_actual_right_click_has_icon_grid(cx: &mut TestAppConte
             &*visual,
             crate::theme::PaletteRole::Text,
         )));
-        for selector in ["browser-picker-glyph-place-0", "context-menu-choice-1"] {
+        for &selector in &selectors {
             assert!(
                 visual
                     .rendered_monochrome_colors(selector)
@@ -131,7 +141,7 @@ fn right_click(visual: &mut VisualTestContext, selector: &'static str) {
 }
 
 fn choose(visual: &mut VisualTestContext, index: usize) {
-    let selector = Box::leak(format!("context-menu-choice-{index}").into_boxed_str());
+    let selector = icon_choice(index);
     let bounds = visual.debug_bounds(selector).unwrap();
     visual.simulate_click(bounds.center(), Modifiers::default());
     visual.run_until_parked();
@@ -181,6 +191,13 @@ fn browser_builtin_source_icons_persist_target_reset_and_compact_geometry(cx: &m
             Some("waveform"),
             23.0,
         ),
+        (
+            "browser-place-0",
+            96,
+            BrowserBuiltin::Music,
+            Some("butterfly"),
+            23.0,
+        ),
         ("browser-place-0", 0, BrowserBuiltin::Music, None, 23.0),
     ] {
         let sidebar = visual.debug_bounds("browser-sidebar").unwrap();
@@ -200,7 +217,7 @@ fn browser_builtin_source_icons_persist_target_reset_and_compact_geometry(cx: &m
         let bounds = visual.debug_bounds(row).unwrap();
         right_click(visual, row);
         assert!(visual.debug_bounds("context-menu-icon-grid").is_some());
-        let remove = visual.debug_bounds("context-menu-choice-8").unwrap();
+        let remove = visual.debug_bounds(icon_choice(REMOVE_PLACE)).unwrap();
         let grid = visual.debug_bounds("context-menu-icon-grid").unwrap();
         assert!(remove.top() >= grid.bottom());
         choose(visual, choice);
@@ -309,10 +326,14 @@ fn browser_builtin_source_remove_restore_retains_files_catalog_and_identity(
             visual.run_until_parked();
         } else if row == "browser-place-0" {
             // Traverse actual reset -> glyph row -> footer, then dispatch Remove by Enter.
-            visual.simulate_keystrokes("right down down enter");
+            visual.simulate_keystrokes("right");
+            for _ in 0..12 {
+                visual.simulate_keystrokes("down");
+            }
+            visual.simulate_keystrokes("enter");
             visual.run_until_parked();
         } else {
-            choose(visual, 8);
+            choose(visual, REMOVE_PLACE);
         }
         assert!(
             visual.debug_bounds(row).is_none(),
@@ -516,7 +537,7 @@ fn browser_hidden_source_picker_restores_same_path_visibility_and_preferences(
         let bounds = visual.debug_bounds(row).unwrap();
         visual.simulate_click(bounds.center(), Modifiers::default());
         right_click(visual, row);
-        choose(visual, 8);
+        choose(visual, REMOVE_PLACE);
         editor.read_with(visual, |view, _| {
             assert!(!view.browser_place_visible(&path));
             assert_eq!(view.browser.section, BrowserSection::All);
@@ -608,7 +629,7 @@ fn browser_hidden_source_picker_cancel_and_refusal_keep_visible_selection(cx: &m
     let custom_row = visual.debug_bounds("browser-place-2").unwrap();
     visual.simulate_click(custom_row.center(), Modifiers::default());
     right_click(visual, "browser-place-2");
-    choose(visual, 8);
+    choose(visual, REMOVE_PLACE);
     let deadline = crate::test_wait::hang_deadline();
     loop {
         visual.run_until_parked();

@@ -1,0 +1,80 @@
+//! Compact result icons follow the library kind. The extension only distinguishes
+//! formats within that kind, without probing files or changing activation.
+use super::*;
+use std::path::Path;
+
+pub(super) fn file_icon(kind: EntryKind, path: &Path) -> &'static str {
+    let extension = path.extension().unwrap_or_default();
+    match kind {
+        EntryKind::Directory => "icons/browser-place/folder.svg",
+        EntryKind::Project => "icons/browser-place/projects.svg",
+        EntryKind::DevicePackage => "icons/browser-place/package.svg",
+        EntryKind::DevicePreset if extension.eq_ignore_ascii_case("hexchain") => {
+            "icons/browser-place/chain.svg"
+        }
+        EntryKind::DevicePreset => "icons/browser-place/preset.svg",
+        EntryKind::WaveAudio if extension.eq_ignore_ascii_case("flac") => {
+            "icons/browser-place/flac.svg"
+        }
+        EntryKind::WaveAudio
+            if ["aif", "aiff", "aifc"]
+                .iter()
+                .any(|ext| extension.eq_ignore_ascii_case(ext)) =>
+        {
+            "icons/browser-place/aiff.svg"
+        }
+        EntryKind::WaveAudio => "icons/browser-place/audio.svg",
+    }
+}
+
+pub(super) fn result_icon(theme: theme::ActiveTheme, selected: bool, path: &'static str) -> Div {
+    div()
+        .w(px(16.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .child(
+            gpui::svg()
+                .path(path)
+                .size(px(14.0))
+                .text_color(rgb(selection_ink(
+                    theme,
+                    selected,
+                    theme::PaletteRole::Muted,
+                ))),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn related_formats_share_an_icon_but_chains_and_audio_families_are_distinct() {
+        for (kind, names, expected) in [
+            (
+                EntryKind::WaveAudio,
+                &["x.WAV", "x.rf64", "x.bw64"][..],
+                "audio",
+            ),
+            (EntryKind::WaveAudio, &["x.AIF", "x.aiff", "x.aifc"], "aiff"),
+            (EntryKind::WaveAudio, &["x.FLAC"], "flac"),
+            (
+                EntryKind::DevicePreset,
+                &["x.hexpreset", "x.hex-device-preset.json"],
+                "preset",
+            ),
+            (EntryKind::DevicePreset, &["x.HEXCHAIN"], "chain"),
+            (EntryKind::DevicePackage, &["x.hexdevice"], "package"),
+            (EntryKind::Project, &["x.hex"], "projects"),
+            (EntryKind::Directory, &["x.hex"], "folder"),
+        ] {
+            for name in names {
+                assert_eq!(
+                    Some(file_icon(kind, Path::new(name))),
+                    place_icons::path_for_id(expected),
+                    "{name}"
+                );
+            }
+        }
+    }
+}

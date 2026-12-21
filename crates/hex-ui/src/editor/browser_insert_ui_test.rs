@@ -656,6 +656,11 @@ fn project_sample_audition_uses_resident_audio_after_a_device_comparison(cx: &mu
         cx.notify();
     });
     visual.run_until_parked();
+    assert!(
+        !visual
+            .rendered_monochrome_colors("browser-project-sample-icon-0")
+            .is_empty()
+    );
     let row = visual.debug_bounds("browser-project-sample-0").unwrap();
     visual.simulate_click(row.center(), Modifiers::default());
     visual.run_until_parked();

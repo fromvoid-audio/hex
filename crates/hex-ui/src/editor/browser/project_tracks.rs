@@ -123,6 +123,12 @@ impl EditorView {
             .id(("saved-track", index))
             .debug_selector(move || format!("saved-track-{index}"))
             .pl(px((depth as f32 * 12.0).min(96.0) + 16.0))
+            .when(track.is_some(), |row| {
+                row.child(
+                    result_icon(theme, false, "icons/browser-place/track.svg")
+                        .debug_selector(move || format!("saved-track-icon-{index}")),
+                )
+            })
             .child(result_label(theme, &label, false, theme::PaletteRole::Text));
         let (Some(track), Some(state)) = (track, &self.state) else {
             return Some(row);

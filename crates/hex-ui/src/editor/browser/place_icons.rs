@@ -4,31 +4,10 @@ use super::*;
 use crate::context_menu::{MenuItem, PopupMenu};
 use gpui::{Pixels, Point};
 
-// Stable preference IDs and labels remain independent of the editable artwork.
-const ICONS: [(&str, &str, &str); 7] = [
-    ("folder", "icons/browser-place/folder.svg", "folder · □"),
-    ("samples", "icons/browser-place/samples.svg", "samples · ♫"),
-    ("devices", "icons/browser-place/devices.svg", "devices · ⌘"),
-    (
-        "projects",
-        "icons/browser-place/projects.svg",
-        "projects · ▤",
-    ),
-    (
-        "collection",
-        "icons/browser-place/collection.svg",
-        "collection · ◈",
-    ),
-    (
-        "waveform",
-        "icons/browser-place/waveform.svg",
-        "waveform · ≋",
-    ),
-    ("search", "icons/browser-place/search.svg", "search · ⌕"),
-];
+use crate::assets::BROWSER_ICONS as ICONS;
 
 pub(super) fn known(id: &str) -> bool {
-    ICONS.iter().any(|(candidate, _, _)| *candidate == id)
+    path_for_id(id).is_some()
 }
 
 pub(super) fn path_for_id(id: &str) -> Option<&'static str> {
@@ -41,8 +20,8 @@ pub(super) fn path_for_id(id: &str) -> Option<&'static str> {
 impl EditorView {
     pub(super) fn browser_place_icon_path(&self, path: &std::path::Path) -> &'static str {
         self.browser_place_icon_id(path)
-            .and_then(|id| ICONS.iter().find(|(candidate, _, _)| *candidate == id))
-            .map_or(ICONS[0].1, |(_, path, _)| *path)
+            .and_then(path_for_id)
+            .unwrap_or(ICONS[0].1)
     }
 
     pub(in crate::editor) fn browser_place_icon_assignable(&self, path: &std::path::Path) -> bool {
