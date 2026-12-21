@@ -4349,14 +4349,14 @@ fn prepared_audio_domain_gate_with_hold(action: GatedPageAction, settled: bool) 
         assert_eq!(output[..128], [[0.0; 2]; 128]);
 
         // Restart at the boundary with the gate still held. The optional
-        // successor must eventually yield to a playable current block.
+        // successor gets at most two callback intervals to catch up.
         control.command(PlaybackCommand::Seek(start)).unwrap();
         while control.status.position.load(Acquire) != start {
             measured_render(&mut data, &mut output[..128]);
             assert!(Instant::now() < deadline);
         }
         control.command(play).unwrap();
-        for _ in 0..9 {
+        for _ in 0..3 {
             measured_render(&mut data, &mut output[128..]);
             if control.status.playing.load(Acquire) {
                 break;
