@@ -298,7 +298,7 @@ impl Clip {
 #[derive(Debug, Clone)]
 pub struct PreparedAudioClipView {
     pub clip: hex_project::ClipId,
-    pub section_peaks: Option<audio_transform::PeakSummary>,
+    pub section_peaks: Option<Arc<audio_transform::PeakSummary>>,
     pub audio: Audio,
     pub offset: u64,
     pub length: u64,
