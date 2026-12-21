@@ -4693,13 +4693,17 @@ impl ResidentHarness {
         }
     }
     pub(crate) fn render(&self) -> [hex_engine::Frame; 64] {
-        let mut pcm = [[0.0; 2]; 64];
+        self.render_frames::<64>()
+    }
+    pub(crate) fn render_frames<const N: usize>(&self) -> [hex_engine::Frame; N] {
+        let mut pcm = [[0.0; 2]; N];
         let mut slot = self.callback.lock().unwrap();
         let callback = slot.as_mut().unwrap();
-        let mut host = [0.0; 128];
+        let mut host = [[0.0; 2]; N];
         let allocations = allocation_counter::measure(|| {
             if self.native_plugins {
-                callback.render_native_direct(&mut pcm, &mut host).unwrap();
+                let host = host.as_flattened_mut();
+                callback.render_native_direct(&mut pcm, host).unwrap();
             } else {
                 callback.render(&mut pcm).unwrap();
             }

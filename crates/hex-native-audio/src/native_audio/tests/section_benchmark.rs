@@ -5,8 +5,9 @@
 //! is applied and then undone, at an early and a late cursor, stopped and
 //! playing. Totals are submit to client receipt on the test thread; phases are
 //! the worker's `action_diag` `OutcomeReady` fields (`worker_us`,
-//! `section_*_us`). The callback is rendered in 64-frame blocks with 1 ms
-//! sleeps, so fence waits approximate, but are not, a physical device cadence.
+//! `section_*_us`). Timed requests use 128-frame blocks paced at project
+//! rate. Sleeps approximate a physical device cadence. The unchanged control
+//! repeats the same number of blocks as the corresponding pre-Undo window.
 //! UI install, paint and present are not measured here.
 //!
 //! Run the generated reference workload in a fresh directory.
@@ -39,6 +40,7 @@ use hex_session::service::{
     diagnostics::{DiagnosticObserver, DiagnosticStage},
 };
 
+const FRAMES: usize = 128;
 const PHASES: [&str; 8] = [
     "worker_us",
     "section_fence_us",
@@ -55,6 +57,7 @@ struct Sample {
     total: Duration,
     applied: Duration,
     pre_install_max: Option<Duration>,
+    pre_blocks: usize,
     install: Duration,
     phases: [Option<u64>; 8],
 }
@@ -122,7 +125,7 @@ fn wait_applied(h: &mut ResidentHarness, after: u64) {
             return;
         }
         if h.callback.lock().unwrap().is_some() {
-            h.render();
+            h.render_frames::<FRAMES>();
         }
         if let Ok(event) = h.service.try_event() {
             assert!(event.error.is_none(), "{:?}", event.error);
@@ -160,32 +163,50 @@ fn command(h: &mut ResidentHarness, command: PlaybackCommand) {
         if control.command(command).is_ok() {
             return;
         }
-        h.render();
+        h.render_frames::<FRAMES>();
         assert!(Instant::now() < until, "transport queue stayed full");
     }
 }
 
-fn position(h: &mut ResidentHarness, frame: u64, playing: bool) -> Duration {
+fn position(h: &mut ResidentHarness, frame: u64, playing: bool) {
     command(h, PlaybackCommand::Pause);
     command(h, PlaybackCommand::Seek(frame));
     if playing {
         command(h, PlaybackCommand::Play);
     }
-    for _ in 0..15 {
-        h.render();
+    for _ in 0..16 {
+        h.render_frames::<FRAMES>();
     }
-    let block = Instant::now();
-    h.render();
-    block.elapsed()
+}
+
+fn unchanged_window(h: &mut ResidentHarness, blocks: usize, period: Duration) -> Duration {
+    // Let retirement from the reset settle before sampling steady playback.
+    for _ in 0..16 {
+        h.pump();
+        h.render_frames::<FRAMES>();
+    }
+    let revision = applied(h);
+    let mut longest = Duration::ZERO;
+    for _ in 0..blocks {
+        h.pump();
+        let block = Instant::now();
+        h.render_frames::<FRAMES>();
+        longest = longest.max(block.elapsed());
+        std::thread::sleep(period.saturating_sub(block.elapsed()));
+    }
+    assert_eq!(applied(h), revision);
+    longest
 }
 
 fn timed(
     h: &mut ResidentHarness,
     outcomes: &Mutex<Vec<String>>,
+    period: Duration,
     request: Request,
 ) -> Result<(Event, Sample), String> {
     outcomes.lock().unwrap().clear();
     let previous = applied(h);
+    let mut pre_blocks = 0;
     let expected = match &request {
         Request::EditArrangementSection {
             project_generation,
@@ -210,7 +231,7 @@ fn timed(
     let (event, total, applied, install) = loop {
         h.pump();
         let block = Instant::now();
-        h.render();
+        h.render_frames::<FRAMES>();
         let duration = block.elapsed();
         if installed.is_none() {
             let audio = h.audio.as_ref().unwrap();
@@ -227,6 +248,7 @@ fn timed(
                 );
                 installed = Some((source.context, started.elapsed(), duration));
             } else {
+                pre_blocks += 1;
                 pre_install_max = pre_install_max.max(Some(duration));
             }
         }
@@ -257,7 +279,7 @@ fn timed(
         if started.elapsed() >= Duration::from_secs(10) {
             panic!("section worker or installation did not complete");
         }
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::sleep(period.saturating_sub(block.elapsed()));
     };
     let details = outcomes.lock().unwrap().last().cloned().unwrap_or_default();
     Ok((
@@ -266,6 +288,7 @@ fn timed(
             total,
             applied,
             pre_install_max,
+            pre_blocks,
             install,
             phases: parse_phases(&details),
         },
@@ -365,11 +388,13 @@ fn section_edit_benchmark() {
     let loaded = Instant::now();
     let mut event = open_copy(&mut h, copy.clone());
     super::resident_lifecycle::finish_replacement(&mut h, &event, old_output);
+    let period =
+        Duration::from_secs_f64(FRAMES as f64 / f64::from(event.state.project.sample_rate()));
     let song = sections(&event);
     assert!(song.len() >= 2, "benchmark needs at least two sections");
     let tempo = event.state.project.tempo_map().clone();
     eprintln!(
-        "section benchmark: sections={} tracks={} rate={} open+apply={:?} reps={reps} (+1 warm-up)",
+        "section benchmark: frames={FRAMES} sections={} tracks={} rate={} open+apply={:?} reps={reps} (+1 warm-up)",
         song.len(),
         event.state.project.tracks().len(),
         event.state.project.sample_rate(),
@@ -435,10 +460,7 @@ fn section_edit_benchmark() {
                 let mut baseline = Vec::new();
                 let mut failure = None;
                 for rep in 0..=reps {
-                    let unchanged = position(&mut h, frame, playing);
-                    if duplicate_only && rep > 0 {
-                        baseline.push(unchanged);
-                    }
+                    position(&mut h, frame, playing);
                     let request = Request::EditArrangementSection {
                         project_generation: event
                             .state
@@ -449,7 +471,7 @@ fn section_edit_benchmark() {
                         command: command.clone(),
                     };
                     let before = applied(&h);
-                    let edit = match timed(&mut h, &outcomes, request) {
+                    let edit = match timed(&mut h, &outcomes, period, request) {
                         Ok(edit) => edit,
                         Err(error) => {
                             assert!(!duplicate_only, "duplicate refused: {error}");
@@ -460,14 +482,15 @@ fn section_edit_benchmark() {
                     // The next request needs the callback to have installed this one.
                     wait_applied(&mut h, before);
                     let before = applied(&h);
-                    let undo = timed(&mut h, &outcomes, Request::Undo).expect("undo");
+                    let undo = timed(&mut h, &outcomes, period, Request::Undo).expect("undo");
                     assert_eq!(sections(&undo.0), song, "undo restores the song");
                     wait_applied(&mut h, before);
                     event = undo.0;
                     if duplicate_only {
-                        let redo = timed(&mut h, &outcomes, Request::Redo).expect("redo");
+                        assert_eq!(event.state.revision, edit.0.state.revision + 1);
+                        let redo = timed(&mut h, &outcomes, period, Request::Redo).expect("redo");
                         assert_eq!(sections(&redo.0), sections(&edit.0), "redo restores edit");
-                        let reset = timed(&mut h, &outcomes, Request::Undo).expect("reset");
+                        let reset = timed(&mut h, &outcomes, period, Request::Undo).expect("reset");
                         assert_eq!(sections(&reset.0), song);
                         assert!(
                             h.audio
@@ -479,7 +502,12 @@ fn section_edit_benchmark() {
                                 .load(Acquire)
                         );
                         event = reset.0;
+                        assert_eq!(redo.0.state.revision, edit.0.state.revision + 2);
+                        assert_eq!(event.state.revision, edit.0.state.revision + 3);
                         if rep > 0 {
+                            if undo.1.pre_blocks > 0 {
+                                baseline.push(unchanged_window(&mut h, undo.1.pre_blocks, period));
+                            }
                             redos.push(redo.1);
                         }
                     }
@@ -505,20 +533,22 @@ fn section_edit_benchmark() {
                 }
                 summarize(&label, &edits);
                 summarize(&format!("{label}/undo"), &undos);
-                if !redos.is_empty() {
+                if !baseline.is_empty() {
                     baseline.sort_unstable();
                     eprintln!(
-                        "unchanged callback median/max us {:.1}/{:.1}",
+                        "unchanged window peak median/max us {:.1}/{:.1}",
                         baseline[baseline.len() / 2].as_secs_f64() * 1e6,
                         baseline.last().unwrap().as_secs_f64() * 1e6
                     );
+                }
+                if !redos.is_empty() {
                     summarize(&format!("{label}/redo"), &redos);
                 }
             }
         }
     }
     command(&mut h, PlaybackCommand::Stop);
-    h.render();
+    h.render_frames::<FRAMES>();
     let mut permissions = fs::metadata(&copy).unwrap().permissions();
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
