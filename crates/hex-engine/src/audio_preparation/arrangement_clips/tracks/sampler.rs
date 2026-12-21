@@ -35,6 +35,10 @@ pub(crate) fn compiler_quote(
                         .ok_or(AudioStorageError::UnsupportedGraph)
                 })
         })?;
+    let expression_bytes = crate::midi_compile::expression_count(tempo, track)
+        .map_err(invalid)?
+        .checked_mul(mem::size_of::<crate::midi_compile::ExpressionRun>())
+        .ok_or(AudioStorageError::Overflow)?;
     let workspace = compiler_workspace_quote(notes, track.midi_clips().len())?;
     let (payload, overhead) = crate::owned_shared::OwnedShared::<
         crate::midi_note_bank::PreparedMidiNoteBank,
@@ -53,6 +57,9 @@ pub(crate) fn compiler_quote(
                 payload.checked_add(overhead)?
             })
         })
+        .ok_or(AudioStorageError::Overflow)?;
+    let retained = retained
+        .checked_add(expression_bytes)
         .ok_or(AudioStorageError::Overflow)?;
     let retained = retained
         .checked_add(
@@ -258,7 +265,15 @@ impl SamplerTrackConstruction {
             .and_then(|n| n.checked_add(payload))
             .and_then(|n| n.checked_add(overhead))
             .ok_or(AudioStorageError::Overflow)?;
-        let mut bytes = bytes;
+        let mut bytes = bytes
+            .checked_add(
+                instrument
+                    .expression_events
+                    .capacity()
+                    .checked_mul(mem::size_of::<crate::midi_compile::ExpressionRun>())
+                    .ok_or(AudioStorageError::Overflow)?,
+            )
+            .ok_or(AudioStorageError::Overflow)?;
         if let Some(volumes) = &instrument.volumes {
             bytes = bytes
                 .checked_add(volumes.allocated_row_bytes().map_err(invalid)?)
@@ -290,6 +305,7 @@ impl SamplerTrackConstruction {
         }
         ledger.vec(&instrument.spans)?;
         ledger.vec(&instrument.nodes)?;
+        ledger.vec(&instrument.expression_events)?;
         ledger.shared(
             &instrument.bank,
             self.bank.as_ref().and_then(|d| d.parts(&instrument.bank)),

@@ -92,7 +92,7 @@ pub(crate) struct InstrumentTrack {
     pub(crate) shared_contexts: Arc<shared_analytic::SharedAnalyticContextTable>,
     pub(crate) mutable: bool,
     pub(crate) volumes: Option<midi_clip_volume::arrangement::PreparedArrangementVolumes>,
-    pub(crate) expression_events: Vec<midi_compile::CompiledExpressionEvent>,
+    pub(crate) expression_events: Vec<midi_compile::ExpressionRun>,
 }
 
 impl InstrumentTrack {

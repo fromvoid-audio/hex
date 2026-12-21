@@ -13,12 +13,15 @@ use hex_project::{BeatTime, ClipId, MidiClip, MidiNote, NoteId, Project, Track, 
 use std::sync::Arc;
 
 mod density;
+mod expression;
+use expression::compile_track_expression_events;
+pub(crate) use expression::{ExpressionRun, expression_count, expression_window};
 mod envelope;
 mod runs;
 pub(crate) use density::InteractiveOnsetFloor;
 #[cfg(test)]
 use density::{DensitySpan, validate_onset_density};
-use density::{build_interval_tree, compile_track_expression_events, validate_density};
+use density::{build_interval_tree, validate_density};
 pub(crate) use envelope::envelope;
 pub(crate) use runs::stored_count;
 
@@ -304,7 +307,7 @@ pub const MAX_ONSETS_PER_WINDOW: usize = 128;
 /// Renderer queries instrument intervals in chunks no larger than this frame count.
 pub const RENDER_QUERY_FRAMES: u64 = 256;
 
-/// Maximum compiled clip CC / pitch-bend expression events per track.
+/// Maximum retained clip CC / pitch-bend expression runs per track.
 pub const MAX_MIDI_EXPRESSION_EVENTS_PER_TRACK: usize = 16_384;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -866,6 +869,7 @@ mod onset_provenance_tests {
             let project = Project::from_snapshot(snapshot).unwrap();
             let events =
                 compile_track_expression_events(&project, project.track(track).unwrap()).unwrap();
+            let events = expression_window(&events, 0, u64::MAX).collect::<Vec<_>>();
             assert!(
                 events
                     .iter()
@@ -876,6 +880,94 @@ mod onset_provenance_tests {
             assert!(events.iter().all(|event| event.channel == 2
                 && event.kind == CompiledExpressionKind::ControlChange { cc: 1, value: 3 }));
         }
+    }
+
+    #[test]
+    fn late_controller_block_orders_pitch_and_cc_after_tempo_change() {
+        let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "controller".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Clip(clip) = editor
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: beat(1),
+            }))
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        for kind in [
+            hex_project::MidiLaneKind::ControlChange(7),
+            hex_project::MidiLaneKind::PitchBend,
+        ] {
+            editor
+                .execute(Command::from(
+                    hex_project::MidiCommand::SetMidiExpressionLane {
+                        clip,
+                        kind,
+                        points: [0, 1]
+                            .map(|tick| hex_project::MidiLanePoint {
+                                beat: BeatTime::from_raw(tick),
+                                channel: 1,
+                                value: tick as i16,
+                            })
+                            .into(),
+                    },
+                ))
+                .unwrap();
+        }
+        editor
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: beat(1),
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: beat(1),
+                looping: true,
+                length: beat(1_000_000),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+                beat: beat(4),
+                tempo: hex_project::Tempo::new(137_000_000).unwrap(),
+            }))
+            .unwrap();
+        let project = editor.project();
+        let events =
+            compile_track_expression_events(project, project.track(track).unwrap()).unwrap();
+        assert_eq!(events.len(), 8);
+        let frame = project.tempo_map().beat_to_frame(beat(999_999)).unwrap();
+        let kinds = expression_window(&events, frame, frame + 1)
+            .map(|event| event.kind)
+            .collect::<Vec<_>>();
+        use CompiledExpressionKind::{ControlChange, PitchBend};
+        assert_eq!(
+            kinds,
+            [
+                PitchBend { value: 0 },
+                PitchBend { value: 1 },
+                ControlChange { cc: 7, value: 0 },
+                ControlChange { cc: 7, value: 1 }
+            ]
+        );
+        assert!(
+            expression_window(&events, frame - 256, frame)
+                .next()
+                .is_none()
+        );
+        assert!(
+            expression_window(&events, frame + 1, frame + 256)
+                .next()
+                .is_none()
+        );
     }
 
     #[test]
@@ -925,6 +1017,7 @@ mod onset_provenance_tests {
             let project = editor.project();
             let events =
                 compile_track_expression_events(project, project.track(track).unwrap()).unwrap();
+            let events = expression_window(&events, 0, u64::MAX).collect::<Vec<_>>();
             assert_eq!(events.len(), 2);
             for (event, value) in events.iter().zip(values) {
                 assert_eq!(event.frame, frame);

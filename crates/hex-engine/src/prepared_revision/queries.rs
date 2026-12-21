@@ -272,7 +272,7 @@ impl PreparedRevision {
                     consider(span.start);
                 }
                 for event in &instrument.expression_events {
-                    consider(event.frame);
+                    consider(event.first.frame);
                 }
             }
         }

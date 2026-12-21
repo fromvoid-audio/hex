@@ -317,18 +317,20 @@ pub(super) fn render_mutable_source_chunk<T: crate::prepared_tempo::MidiTempoBre
                     })
                     .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
                 for expr in track.expression_events_in_range(arrangement_frame, arrangement_end) {
-                    if let Some(frame) = expr
+                    let frame = expr
                         .frame
                         .checked_sub(arrangement_frame)
                         .and_then(|offset| performance_frame.checked_add(offset))
+                        .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+                    if onsets
+                        .push_expression(crate::midi_compile::CompiledExpressionEvent {
+                            frame,
+                            ..expr
+                        })
+                        .is_err()
                     {
-                        failed |= onsets
-                            .push_expression(crate::midi_compile::CompiledExpressionEvent {
-                                frame,
-                                channel: expr.channel,
-                                kind: expr.kind,
-                            })
-                            .is_err();
+                        failed = true;
+                        break;
                     }
                 }
                 if failed {
