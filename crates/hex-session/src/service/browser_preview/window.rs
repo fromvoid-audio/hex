@@ -9,7 +9,7 @@
 //! cancellation is checked between decoder blocks and around conversion. No PCM
 //! is published to the callback here. Unix also compares the path's device and
 //! inode with the open file; metadata checks are not a fingerprint or atomic snapshot.
-use super::{BROWSER_PREVIEW_FILE_LIMIT, BROWSER_PREVIEW_FRAME_LIMIT, PreviewFailure};
+use super::{BROWSER_PREVIEW_FILE_LIMIT, PreviewFailure};
 use hex_engine::Frame;
 use hex_media::{ImportError, ResamplePlan, WavFrameReader, WavReaderLimits};
 use std::{
@@ -19,6 +19,9 @@ use std::{
 
 /// Maximum output frames returned in a single window.
 pub const BROWSER_PREVIEW_WINDOW_FRAMES: usize = 4_096;
+// Keep a finite timeline (about 46 minutes at 48 kHz) even for compressed
+// or highly upsampled sources. Only the windows below are resident.
+const MAX_WINDOWED_FRAMES: u64 = 128 * 1024 * 1024;
 // Bound both retained scratch and the amount of uncancellable work per call.
 const MAX_SOURCE_WINDOW_FRAMES: usize = 1_048_576;
 
@@ -35,7 +38,9 @@ pub struct PreviewWindowSource {
 }
 
 impl PreviewWindowSource {
-    /// Open a fixed-frame WAV within the existing browser preview limits.
+    /// Open a seekable source up to 512 MiB and 134,217,728 frames before
+    /// and after conversion. The shorter resident preview limit still applies
+    /// to waveform generation and non-windowed playback.
     pub fn open(
         path: impl AsRef<Path>,
         output_rate: u32,
@@ -46,7 +51,7 @@ impl PreviewWindowSource {
             path,
             WavReaderLimits::new(
                 BROWSER_PREVIEW_FILE_LIMIT as u64,
-                BROWSER_PREVIEW_FRAME_LIMIT as u64,
+                MAX_WINDOWED_FRAMES,
                 32,
                 MAX_SOURCE_WINDOW_FRAMES,
             ),
@@ -56,8 +61,8 @@ impl PreviewWindowSource {
             reader.sample_rate(),
             output_rate,
             reader.source_frames(),
-            BROWSER_PREVIEW_FRAME_LIMIT as u64,
-            BROWSER_PREVIEW_FRAME_LIMIT as u64,
+            MAX_WINDOWED_FRAMES,
+            MAX_WINDOWED_FRAMES,
             BROWSER_PREVIEW_WINDOW_FRAMES,
         )
         .map_err(PreviewFailure::from_import)?;

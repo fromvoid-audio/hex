@@ -399,7 +399,7 @@ fn browser_preview_keeps_full_audio_above_old_byte_and_frame_limits() {
 }
 
 #[test]
-fn browser_preview_refuses_excess_source_and_converted_frames() {
+fn browser_preview_enforces_distinct_resident_and_windowed_limits() {
     use std::io::Write;
     let directory = TestDir::new();
     let path = directory.0.join("too-long.wav");
@@ -427,6 +427,31 @@ fn browser_preview_refuses_excess_source_and_converted_frames() {
             .unwrap_err(),
         PreviewFailure::SourceFrameLimit
     );
+    {
+        let mut source = PreviewWindowSource::open(&path, 48_000, &RUNNING).unwrap();
+        assert_eq!(source.output_frames(), u64::from(frames));
+        for offset in [0, u64::from(frames) - 1] {
+            assert_eq!(
+                source.read_window(offset, 1, &RUNNING).unwrap(),
+                [[-1.0; 2]]
+            );
+        }
+    }
+
+    // At 24x expansion this same sparse file exceeds even the windowed limit.
+    header[24..28].copy_from_slice(&8_000_u32.to_le_bytes());
+    header[28..32].copy_from_slice(&8_000_u32.to_le_bytes());
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .write_all(&header)
+        .unwrap();
+    assert!(matches!(
+        PreviewWindowSource::open(&path, 192_000, &RUNNING),
+        Err(PreviewFailure::OutputFrameLimit)
+    ));
+
     let source_frames = BROWSER_PREVIEW_FRAME_LIMIT / 24 + 1;
     let mut bytes = wav_mono(&vec![0; source_frames]);
     bytes[24..28].copy_from_slice(&8_000_u32.to_le_bytes());
@@ -437,10 +462,12 @@ fn browser_preview_refuses_excess_source_and_converted_frames() {
             .unwrap_err()
             .contains("output frames")
     );
-    assert!(matches!(
-        PreviewWindowSource::open(&path, 192_000, &RUNNING),
-        Err(PreviewFailure::OutputFrameLimit)
-    ));
+    assert_eq!(
+        PreviewWindowSource::open(&path, 192_000, &RUNNING)
+            .unwrap()
+            .output_frames(),
+        source_frames as u64 * 24
+    );
     let sources = PreviewSources::default();
     let mut existing = Vec::new();
     for index in 0..SOURCE_CACHE_ENTRIES {
