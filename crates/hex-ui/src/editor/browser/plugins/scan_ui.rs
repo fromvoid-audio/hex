@@ -332,14 +332,9 @@ impl EditorView {
                 destination: Rc::new(Cell::new(None)),
                 return_destination: Rc::new(Cell::new(None)),
             });
-        let tooltip = format!(
-            "{}\n{}",
-            hex_session::service::text::verbatim(row.module.display()),
-            row.status
-        );
+        let (format_label, tooltip) = plugin_labels(&row.module, &row.status);
         let active_theme = theme::ActiveTheme::get(cx);
         let selected = self.browser_row_selected(index);
-        let compact_status = compact_plugin_status(&row.status);
         let row = result_row(active_theme, selected)
             .id(("browser-vst3", index))
             .debug_selector(move || format!("browser-vst3-row-{index}"))
@@ -382,7 +377,7 @@ impl EditorView {
             .child(
                 result_label(
                     active_theme,
-                    compact_status,
+                    format_label,
                     selected,
                     theme::PaletteRole::Muted,
                 )
@@ -392,38 +387,41 @@ impl EditorView {
     }
 }
 
-/// Strip the repetitive insertion hint from inline browser rows; the full
-/// status text remains in the row tooltip.
-fn compact_plugin_status(status: &str) -> String {
-    status
-        .strip_suffix(" · drag or enter to insert")
-        .unwrap_or(status)
-        .to_owned()
+/// Catalog paths have validated format extensions, even for failed scans.
+fn plugin_labels<'a>(module: &'a std::path::Path, status: &str) -> (&'a str, String) {
+    let format_label = module
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("plugin");
+    let path = hex_session::service::text::verbatim(module.display());
+    (format_label, format!("{path}\n{status}"))
 }
 
 #[cfg(test)]
 mod compact_status_tests {
-    use super::compact_plugin_status;
+    use super::plugin_labels;
+    use std::path::Path;
 
     #[test]
-    fn strips_repetitive_insert_hint_while_keeping_warnings_intact() {
-        assert_eq!(
-            compact_plugin_status("vst3 instrument · drag or enter to insert"),
-            "vst3 instrument"
-        );
-        assert_eq!(
-            compact_plugin_status("vst3 effect · drag or enter to insert"),
-            "vst3 effect"
-        );
-        assert_eq!(
-            compact_plugin_status(
-                "last good · scan failed · vst3 effect · drag or enter to insert"
+    fn rows_show_only_the_format_and_tooltips_keep_the_full_status() {
+        for (module, status, expected) in [
+            (
+                "Keys.vst3",
+                "vst3 instrument · drag or enter to insert",
+                "vst3",
             ),
-            "last good · scan failed · vst3 effect"
-        );
-        assert_eq!(
-            compact_plugin_status("vst3 effect · hosting unavailable"),
-            "vst3 effect · hosting unavailable"
-        );
+            ("Echo.vst3", "vst3 effect · hosting unavailable", "vst3"),
+            ("Echo.vst3", "last good · scan failed · vst3 effect", "vst3"),
+            ("Keys.clap", "clap instrument · discovered", "clap"),
+            ("Echo.clap", "clap effect · discovered", "clap"),
+            ("Missing.clap", "scan failed", "clap"),
+        ] {
+            let (label, tooltip) = plugin_labels(Path::new(module), status);
+            assert_eq!(label, expected);
+            assert_eq!(
+                crate::theme::text(tooltip).as_ref(),
+                format!("{module}\n{status}")
+            );
+        }
     }
 }
