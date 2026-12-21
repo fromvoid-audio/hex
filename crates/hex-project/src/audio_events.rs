@@ -12,8 +12,12 @@ mod tests;
 
 pub(crate) use apply::apply;
 /// Ordinary event editor capacity. A full, ordered consolidation can
-/// retain one section per selected Arrangement clip up to `MAX_CLIPS`.
+/// retain multiple batches of independently faded sections.
 pub const MAX_AUDIO_EVENTS: usize = 1_024;
+/// Bound allocations for explicit section metadata independently of live
+/// clips. A retained clip, tempo and event use at least 512 bytes in the
+/// 512 MiB project manifest. Virtual repeat cycles consume no rows.
+pub const MAX_AUDIO_SECTIONS: usize = 1_048_576;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AudioEvent {
@@ -320,7 +324,7 @@ impl AudioEvents {
     pub fn validate(&self, length: u64) -> Result<(), Invalid> {
         // A dense source table keeps lookup constant time during validation.
         if self.events.len() > MAX_AUDIO_EVENTS || self.sources.len() > MAX_AUDIO_EVENTS {
-            if self.events.len() > crate::MAX_CLIPS || self.events.len() != self.sources.len() {
+            if self.events.len() > MAX_AUDIO_SECTIONS || self.events.len() != self.sources.len() {
                 return Err(Invalid("invalid audio section count"));
             }
             for (index, (event, source)) in self.events.iter().zip(&self.sources).enumerate() {

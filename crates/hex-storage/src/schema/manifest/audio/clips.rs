@@ -74,7 +74,7 @@ struct AudioEventsDe {
 fn read_retained_roots<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<RetainedRootDe>, D::Error> {
-    bounded(d, MAX_CLIPS)
+    bounded(d, hex_project::MAX_AUDIO_SECTIONS)
 }
 
 fn read_event_warp_sources<'de, D: serde::Deserializer<'de>>(
@@ -86,7 +86,7 @@ fn read_event_warp_sources<'de, D: serde::Deserializer<'de>>(
 fn read_audio_events<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<AudioEventDto>, D::Error> {
-    bounded(d, MAX_CLIPS)
+    bounded(d, hex_project::MAX_AUDIO_SECTIONS)
 }
 
 #[derive(Serialize)]

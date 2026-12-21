@@ -92,7 +92,7 @@ pub use track_tags::{
 mod track_order;
 pub use audio_events::{
     AudioEvent, AudioEventEdit, AudioEventWarpSource, AudioEvents, MAX_AUDIO_EVENTS,
-    RetainedAudioRoot,
+    MAX_AUDIO_SECTIONS, RetainedAudioRoot,
 };
 pub use track_groups::{
     MAX_GROUP_DEPTH, TrackDestination, TrackHierarchy, TrackHierarchyRow, TrackKind,

@@ -23,19 +23,20 @@ pub(crate) fn arrangement_parts<'a>(
         &'a hex_project::Clip,
         &'a hex_project::Clip,
         &'a hex_project::TempoMap,
+        u64,
     ),
 > {
     track.clips().iter().flat_map(move |parent| {
-        let sections = parent.audio_sections();
+        let sections = parent.audio_section_placements();
         sections
             .is_none()
-            .then_some((parent, parent, tempo))
+            .then_some((parent, parent, tempo, parent.start()))
             .into_iter()
             .chain(
                 sections
-                    .unwrap_or_default()
-                    .iter()
-                    .map(move |part| (parent, &part.clip, part.tempo.as_ref())),
+                    .into_iter()
+                    .flatten()
+                    .map(move |(start, part)| (parent, &part.clip, part.tempo.as_ref(), start)),
             )
     })
 }
@@ -78,9 +79,9 @@ impl AudioTransformPreparation {
     pub(crate) fn section_preview(
         &self,
         parent: &hex_project::Clip,
-        sections: &[hex_project::RetainedAudioRoot],
         clips: &[Clip],
     ) -> Option<crate::PreparedAudioClipView> {
+        let sections = parent.audio_sections()?;
         if self.entry_limit == 0
             || sections.len() != clips.len()
             || clips.iter().any(|clip| clip.audio.is_none())

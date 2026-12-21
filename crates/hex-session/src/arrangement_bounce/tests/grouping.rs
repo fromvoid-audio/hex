@@ -651,6 +651,65 @@ fn consolidate_distinct_fades_across_tempo_keeps_instances_and_pcm() {
             .snapshot(),
         s.project().snapshot()
     );
+    let mut current = id;
+    let mut reference = expected[..end as usize].to_vec();
+    for _ in 0..2 {
+        let Created::Clip(next) = s
+            .command(Command::from(ClipCommand::DuplicateClip(current)))
+            .unwrap()
+        else {
+            panic!("duplicate")
+        };
+        reference.extend_from_within(355..);
+        let target = BounceTarget::Consolidate {
+            clips: vec![next, current],
+            range: None,
+        };
+        assert!(
+            s.project()
+                .plan_arrangement_bounce(&target, true)
+                .unwrap()
+                .is_empty(),
+            "reconsolidation must not render"
+        );
+        close(
+            &pcm(s.compile_prepared_revision(None).unwrap(), reference.len()),
+            &reference,
+        );
+        let (Created::Clip(joined), revision) = s
+            .bounce_arrangement(
+                target,
+                true,
+                &folder.0,
+                &hex_export::ExportControl::default(),
+                None,
+            )
+            .unwrap()
+        else {
+            panic!("joined")
+        };
+        let clip = s.project().clip(joined).unwrap();
+        assert_eq!(s.project().assets().count(), count);
+        assert!(
+            clip.audio_sections()
+                .unwrap()
+                .iter()
+                .all(|root| !root.clip.has_retained_audio_roots())
+        );
+        assert_eq!(
+            s.audio_clip_waveforms.borrow()[&joined]
+                .waveform
+                .source_frames() as u64,
+            clip.duration()
+        );
+        close(&pcm(revision, reference.len()), &reference);
+        current = joined;
+    }
+    let bytes = hex_storage::encode(s.project()).unwrap();
+    assert_eq!(
+        hex_storage::decode(&bytes).unwrap().snapshot(),
+        s.project().snapshot()
+    );
 }
 
 #[test]
@@ -1118,4 +1177,120 @@ fn consolidated_loops_share_clip_capacity_across_tracks() {
         assert_eq!(clip.audio_sections().unwrap().len(), count);
         assert_eq!(views[&clip.id()].waveform.source_frames(), end as usize);
     }
+}
+
+fn commit_consolidation(target: BounceTarget) -> Command {
+    Command::from(hex_project::ClipCommand::CommitArrangementBounce {
+        target,
+        in_place: true,
+        adoption: hex_project::BounceAdoption::NewTracks,
+        files: Vec::new(),
+    })
+}
+
+#[test]
+fn reconsolidate_independent_batches_and_an_unconsolidated_tail() {
+    let (_folder, mut session, target, length) = faded_copies(6);
+    let BounceTarget::Consolidate { clips, .. } = target else {
+        panic!("selection")
+    };
+    let expected = pcm(
+        session.compile_prepared_revision(None).unwrap(),
+        6 * length as usize,
+    );
+    let mut batches = Vec::new();
+    for ids in [&clips[..2], &clips[2..5]] {
+        let Created::Clip(id) = session
+            .editor
+            .execute(commit_consolidation(BounceTarget::Consolidate {
+                clips: ids.to_vec(),
+                range: None,
+            }))
+            .unwrap()
+        else {
+            panic!("batch")
+        };
+        batches.push(id);
+    }
+    batches.push(clips[5]);
+    let before = session.project().snapshot();
+    let Created::Clip(id) = session
+        .editor
+        .execute(commit_consolidation(BounceTarget::Consolidate {
+            clips: batches,
+            range: None,
+        }))
+        .unwrap()
+    else {
+        panic!("combined")
+    };
+    assert_eq!(
+        session
+            .project()
+            .clip(id)
+            .unwrap()
+            .audio_sections()
+            .unwrap()
+            .len(),
+        6
+    );
+    let after = session.project().snapshot();
+    assert!(session.editor.undo());
+    let mut restored = session.project().snapshot();
+    restored.next_id = before.next_id;
+    assert_eq!(restored, before);
+    assert!(session.editor.redo());
+    assert_eq!(session.project().snapshot(), after);
+    close(
+        &pcm(
+            session.compile_prepared_revision(None).unwrap(),
+            expected.len(),
+        ),
+        &expected,
+    );
+}
+
+#[test]
+fn reconsolidate_large_batches_without_a_render() {
+    use hex_project::ClipCommand;
+    let count = hex_project::MAX_CLIPS / 2 + 1;
+    let (_folder, mut session, target, _) = faded_copies(count as u64);
+    let editor = &mut session.editor;
+    let Created::Clip(first) = editor.execute(commit_consolidation(target)).unwrap() else {
+        panic!("first")
+    };
+    let Created::Clip(copy) = editor
+        .execute(Command::from(ClipCommand::DuplicateClip(first)))
+        .unwrap()
+    else {
+        panic!("copy")
+    };
+    let before = editor.project().snapshot();
+    let Created::Clip(id) = editor
+        .execute(commit_consolidation(BounceTarget::Consolidate {
+            clips: vec![first, copy],
+            range: None,
+        }))
+        .unwrap()
+    else {
+        panic!("joined")
+    };
+    let project = editor.project();
+    assert_eq!(project.tracks()[0].clips().len(), 1);
+    assert_eq!(
+        project.clip(id).unwrap().audio_sections().unwrap().len(),
+        count * 2
+    );
+    assert_eq!(project.assets().count(), before.assets.len());
+    assert_eq!(hex_storage::schema_version_for(project), 175);
+    let bytes = hex_storage::encode(project).unwrap();
+    assert_eq!(
+        hex_storage::decode(&bytes).unwrap().snapshot(),
+        project.snapshot()
+    );
+    let older =
+        String::from_utf8(bytes)
+            .unwrap()
+            .replacen(r#""version":175"#, r#""version":174"#, 1);
+    assert!(hex_storage::decode(older.as_bytes()).is_err());
 }

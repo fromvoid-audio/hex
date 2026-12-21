@@ -1303,6 +1303,24 @@ fn consolidated_instances_keep_native_audio_shared_across_long_faded_sections() 
             files: vec![],
         }))
         .unwrap();
+    let first = editor.project().tracks()[0].clips()[0].id();
+    let hex_project::Created::Clip(copy) = editor
+        .execute(Command::from(ClipCommand::DuplicateClip(first)))
+        .unwrap()
+    else {
+        panic!("copy")
+    };
+    editor
+        .execute(Command::from(ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Consolidate {
+                clips: vec![first, copy],
+                range: None,
+            },
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![],
+        }))
+        .unwrap();
     let project = editor.project();
     assert_eq!(project.tracks()[0].clips().len(), 1);
     assert_eq!(transformed_audio_quote(project).unwrap().0, 0);
@@ -1315,24 +1333,26 @@ fn consolidated_instances_keep_native_audio_shared_across_long_faded_sections() 
         .unwrap();
     let revision = custody.revision.owner_for_test().unwrap().as_ref();
     let parts = &revision.arrangement().tracks()[0].clips;
-    assert_eq!(parts.len(), 2);
+    assert_eq!(parts.len(), 4);
+    let audio = parts[0].audio.as_ref().unwrap();
     assert!(
-        parts[0]
-            .audio
-            .as_ref()
-            .unwrap()
-            .shares_pcm_with(parts[1].audio.as_ref().unwrap())
+        parts
+            .iter()
+            .all(|part| audio.shares_pcm_with(part.audio.as_ref().unwrap()))
     );
     let mut renderer = crate::Renderer::new(revision.arrangement());
-    renderer.seek(length - 4);
-    renderer.play();
-    let mut actual = [[0.0; 2]; 9];
-    renderer.render(&mut actual).unwrap();
-    for (i, sample) in actual.iter().enumerate() {
-        let t = length - 4 + i as u64;
-        let root =
-            &project.tracks()[0].clips()[0].audio_events().sources[(t / length) as usize].clip;
-        assert_eq!(*sample, [0.25 * root.fade().gain_at(t % length); 2]);
+    let sections = project.tracks()[0].clips()[0].audio_sections().unwrap();
+    for join in 1..4 {
+        let start = join * length - 4;
+        renderer.seek(start);
+        renderer.play();
+        let mut actual = [[0.0; 2]; 9];
+        renderer.render(&mut actual).unwrap();
+        for (i, sample) in actual.iter().enumerate() {
+            let t = start + i as u64;
+            let root = &sections[(t / length) as usize].clip;
+            assert_eq!(*sample, [0.25 * root.fade().gain_at(t % length); 2]);
+        }
     }
     assert!(custody.cancel(&token));
     custody.cleanup_on_control();

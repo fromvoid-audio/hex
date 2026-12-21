@@ -39,7 +39,11 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = AUDIO_LOOP_CAPACITY_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = RECONSOLIDATED_AUDIO_SCHEMA_VERSION;
+/// Schema 175 allows multiple batches in one section table and preserves
+/// separate playback and capture positions for large tables. Earlier tables
+/// migrate unchanged. The retained root and event wire layouts are unchanged.
+pub const RECONSOLIDATED_AUDIO_SCHEMA_VERSION: u32 = 175;
 /// Schema 174 permits more than 16,384 retained roots across consolidated
 /// loops. The section encoding is unchanged. Earlier inventories migrate
 /// intact in memory and keep their original format until this is needed.

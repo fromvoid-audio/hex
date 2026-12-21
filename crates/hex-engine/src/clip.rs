@@ -92,6 +92,26 @@ impl ClipMetadata {
     }
 }
 impl Clip {
+    /// Move the prepared read without changing its captured processing clock.
+    pub(crate) fn place_section(&mut self, start: u64) -> Result<(), Invalid> {
+        let duration = self
+            .end
+            .checked_sub(self.start)
+            .ok_or(Invalid("invalid audio section"))?;
+        self.end = start
+            .checked_add(duration)
+            .ok_or(Invalid("audio section placement overflow"))?;
+        if let Some(repeat) = self
+            .metadata
+            .as_mut()
+            .and_then(|m| m.musical_repeat.as_mut())
+        {
+            repeat.relocate(self.start, start);
+        }
+        self.start = start;
+        Ok(())
+    }
+
     /// The frame range outside which this clip never renders.
     pub(crate) fn index_bounds(&self) -> (u64, u64) {
         (self.start, self.end)

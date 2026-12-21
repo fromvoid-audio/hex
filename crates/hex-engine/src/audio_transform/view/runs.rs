@@ -18,7 +18,7 @@ pub(crate) enum RepeatSchedule {
     Runs(Arc<Program>),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Program {
     roots: Box<[Run]>,
     read_origin: u64,
@@ -26,7 +26,7 @@ pub(crate) struct Program {
     fade: Option<RetimedFade>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Run {
     index: u64,
     count: u64,
@@ -41,7 +41,7 @@ struct Run {
     clock: Clock,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Clock {
     Once,
     Frames {
@@ -59,7 +59,7 @@ enum Clock {
 
 // Precomputed local Q32 origin. Never round a cycle to an integer period:
 // each seam rounds from its own absolute beat, including after a seek.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Point {
     beat: i128,
     frame: i128,
@@ -125,7 +125,7 @@ impl Run {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct RetimedFade {
     shape: hex_project::ClipFade,
     placement: Box<[Point]>,
@@ -194,6 +194,26 @@ impl From<crate::MusicalRepeat> for RepeatSchedule {
     }
 }
 impl RepeatSchedule {
+    /// Translate absolute seam and fade clocks on control. Source runs and
+    /// directed windows already read relative to the playback start.
+    pub(crate) fn relocate(&mut self, from: u64, to: u64) {
+        if from == to {
+            return;
+        }
+        let delta = i128::from(to) - i128::from(from);
+        match self {
+            Self::Constant(repeat) => repeat.displacement += delta,
+            Self::Runs(program) if program.fade.is_some() => {
+                if let Some(fade) = &mut Arc::make_mut(program).fade {
+                    for point in &mut fade.placement {
+                        point.frame += delta * ONE;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn validate(&self, start: u64, frames: u64) -> Result<(), Invalid> {
         match self {
             Self::Constant(repeat) => repeat.validate(start, frames),
