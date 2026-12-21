@@ -1297,7 +1297,34 @@ fn repeated_native_performs_keep_the_inflight_touch_and_established_target(
             parameter: row.id,
             operation: PluginParameterConversion::Format(0.95),
         };
+        // A different value still needs its own request.
+        view.device_panel.vst3_parameters.queued_format = Some(QueuedFormat {
+            normalized: 0.96,
+            ..queued
+        });
         install_live_format_display(view, &format_query, row.steps, 0.95, "4200 Hz".into(), cx);
+        assert_eq!(
+            view.device_panel
+                .vst3_parameters
+                .queued_format
+                .as_ref()
+                .unwrap()
+                .normalized,
+            0.96
+        );
+        // A repeat Perform can arrive while the first Format request is in flight.
+        record_native_touch(
+            view,
+            device,
+            touch,
+            17,
+            Some(PluginParameterValue::new(0.95).unwrap()),
+        );
+        install_live_format_display(view, &format_query, row.steps, 0.95, "4200 Hz".into(), cx);
+        assert!(
+            view.device_panel.vst3_parameters.queued_format.is_none(),
+            "a successful Format reply must satisfy the identical queued value"
+        );
         assert_eq!(
             control.as_numeric().unwrap().read(cx).presented_text(),
             "4200 Hz"
