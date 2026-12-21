@@ -67,6 +67,12 @@ impl super::EditorView {
         );
         let main_changed = self.tracks.meters.observe_main(frame, now);
         let availability_changed = self.diagnostics.output_meter_frame.is_some() != frame.is_some();
+        // The settings header lives on the root. Keep ordinary CPU and peak
+        // changes isolated, including while the audio tab is visible.
+        let callback_format = |frame: AudioFrame| (frame.cpu.frames, frame.cpu.rate);
+        let settings_changed = self.settings.theme.audio_tab_visible()
+            && self.diagnostics.output_meter_frame.map(callback_format)
+                != frame.map(callback_format);
         self.diagnostics.output_meter_frame = frame;
         let overload_changed = self.surfaces.transport.update(cx, |surface, _| {
             surface
@@ -76,7 +82,11 @@ impl super::EditorView {
         });
         let profiler_needs_redraw = self.diagnostics.cpu_profiler.is_open() && cpu_changed;
         let decision = self.diagnostics.redraw_gate.evaluate(
-            visible_change || availability_changed || overload_changed || profiler_needs_redraw,
+            visible_change
+                || availability_changed
+                || overload_changed
+                || profiler_needs_redraw
+                || settings_changed,
             frame,
             now,
         );
@@ -102,4 +112,41 @@ impl super::EditorView {
             || inline_meters_changed
             || (decision.position && self.has_inline_playhead_panel())
     }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn callback_changes_refresh_only_the_visible_audio_settings(cx: &mut gpui::TestAppContext) {
+    use super::theme_settings::click_tab;
+
+    cx.update(super::bind_editor_keys);
+    let (handle, editor) = super::rendered_test_fixture::editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Default::default(),
+    );
+    let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-,");
+    click_tab(&mut visual, "settings-tab-audio");
+    let mut frame = capture_audio_frame(&hex_audio::prepared::Status::default());
+    let now = Instant::now();
+    editor.update(&mut visual, |view, cx| {
+        view.observe_audio_frame_for_tick(Some(frame), false, false, now, cx);
+        frame.cpu.frames = 128;
+        frame.cpu.rate = 44_100;
+        assert!(view.observe_audio_frame_for_tick(Some(frame), false, false, now, cx));
+        frame.cpu.elapsed += 100;
+        assert!(!view.observe_audio_frame_for_tick(Some(frame), false, false, now, cx));
+        frame.cpu.frames = 512;
+        assert!(view.observe_audio_frame_for_tick(Some(frame), false, false, now, cx));
+        frame.cpu.rate = 48_000;
+        assert!(view.observe_audio_frame_for_tick(Some(frame), false, false, now, cx));
+    });
+    click_tab(&mut visual, "settings-tab-playback");
+    editor.update(&mut visual, |view, cx| {
+        view.observe_audio_frame_for_tick(Some(frame), false, false, now, cx);
+        frame.cpu.frames = 256;
+        assert!(!view.observe_audio_frame_for_tick(Some(frame), false, false, now, cx));
+    });
 }

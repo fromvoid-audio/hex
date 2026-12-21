@@ -8,12 +8,14 @@
 use super::EditorView;
 use crate::theme;
 use gpui::{Context, Div, div, prelude::*, px, rgb};
+use hex_audio::cpu_meter::CpuSample;
 use hex_audio::{OutputDeviceInfo, OutputDevicesSnapshot, buffer_latency_ms};
 use hex_preferences::{
     AudioDevicePreferences, SUPPORTED_BUFFER_SIZES, SUPPORTED_SAMPLE_RATES,
     load_audio_device_preferences, save_audio_device_preferences,
 };
 use std::path::PathBuf;
+use std::sync::atomic::Ordering::Acquire;
 
 pub(super) struct State {
     pub path: Option<PathBuf>,
@@ -97,32 +99,27 @@ pub(crate) fn validate_draft_against_snapshot(
     Ok(advisory)
 }
 
-/// Format the live hardware buffer and output latency readout for Settings.
-pub(crate) fn format_latency_readout(
-    active_rate_hz: Option<u32>,
-    active_buffer_frames: Option<u32>,
-    configured_buffer_frames: Option<u32>,
-) -> String {
-    match (active_buffer_frames, active_rate_hz) {
-        (Some(frames), Some(rate)) => match buffer_latency_ms(frames, rate) {
-            Some(ms) => format!("buffer · {frames} frames · {ms:.2} ms at {rate} hz"),
-            None => format!("buffer · {frames} frames"),
-        },
-        (Some(frames), None) => format!("buffer · {frames} frames"),
-        (None, Some(rate)) => match configured_buffer_frames {
-            Some(frames) => match buffer_latency_ms(frames, rate) {
-                Some(ms) => {
-                    format!("buffer · {frames} frames requested · ~{ms:.2} ms at {rate} hz")
-                }
-                None => format!("buffer · {frames} frames requested"),
-            },
-            None => format!("buffer · device default at {rate} hz"),
-        },
-        (None, None) => match configured_buffer_frames {
-            Some(frames) => format!("buffer · {frames} frames requested · output inactive"),
-            None => "buffer · device default · output inactive".into(),
-        },
+/// The host callback can differ from both the requested interface buffer and
+/// the internal render quantum. Its period uses the rate of that same stream.
+fn callback_readout(sample: Option<CpuSample>, requested: Option<u32>) -> String {
+    let request = || {
+        requested.map_or_else(
+            || "device default".to_owned(),
+            |frames| format!("requested {frames}"),
+        )
+    };
+    let Some(CpuSample { frames, rate, .. }) = sample else {
+        return format!("output inactive · {}", request());
+    };
+    let Some(ms) = buffer_latency_ms(frames, rate) else {
+        return format!("waiting for callback · {}", request());
+    };
+    let mut label = format!("callback · {frames} frames · {ms:.2} ms at {rate} hz");
+    if requested != Some(frames) {
+        label.push_str(" · ");
+        label.push_str(&request());
     }
+    label
 }
 
 fn device_button_label(device: &OutputDeviceInfo, duplicate_name: bool) -> String {
@@ -334,25 +331,20 @@ impl EditorView {
         let active_theme = theme::ActiveTheme::get(cx);
         let state = &self.settings.audio_device;
         let style = theme::control_style(active_theme);
-        let active_rate_hz = self
-            .audio
-            .as_ref()
-            .and_then(|audio| audio.status())
-            .and_then(|status| status.interface_sample_rate());
-        let active_buffer_frames = self
-            .audio
-            .as_ref()
-            .and_then(|audio| audio.status())
-            .and_then(|status| status.buffer_size_frames());
-        let latency_label = format_latency_readout(
-            active_rate_hz,
-            active_buffer_frames,
-            state.preferences.buffer_size_frames,
-        );
+        let sample = self
+            .audio_status()
+            .filter(|status| {
+                status.interface_sample_rate().is_some()
+                    && !status.device_fault.load(Acquire)
+                    && !status.shutdown_complete.load(Acquire)
+            })
+            .map(|status| status.cpu_meter.snapshot());
+        let callback_label = callback_readout(sample, state.preferences.buffer_size_frames);
         let interactive = state.can_edit();
 
         let header = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(8.0))
@@ -368,7 +360,7 @@ impl EditorView {
                             .debug_selector(|| "audio output latency readout".into())
                             .text_xs()
                             .text_color(rgb(style.muted))
-                            .child(theme::text(latency_label)),
+                            .child(theme::text(callback_label)),
                     )
                     .child(
                         hex_widgets::action(
@@ -715,19 +707,49 @@ mod tests {
         assert!(advisory.is_none());
     }
 
+    fn callback(frames: u32, rate: u32) -> CpuSample {
+        CpuSample {
+            frames,
+            rate,
+            ..CpuSample::default()
+        }
+    }
+
     #[test]
-    fn formats_live_latency_readout_for_active_and_default_buffers() {
+    fn shows_observed_callback_size_and_period_separately_from_the_request() {
         assert_eq!(
-            format_latency_readout(Some(48_000), Some(256), Some(256)),
-            "buffer · 256 frames · 5.33 ms at 48000 hz"
+            callback_readout(Some(callback(128, 44_100)), Some(128)),
+            "callback · 128 frames · 2.90 ms at 44100 hz"
         );
         assert_eq!(
-            format_latency_readout(Some(48_000), None, None),
-            "buffer · device default at 48000 hz"
+            callback_readout(Some(callback(512, 48_000)), Some(128)),
+            "callback · 512 frames · 10.67 ms at 48000 hz · requested 128"
         );
         assert_eq!(
-            format_latency_readout(None, None, Some(128)),
-            "buffer · 128 frames requested · output inactive"
+            callback_readout(Some(callback(256, 48_000)), None),
+            "callback · 256 frames · 5.33 ms at 48000 hz · device default"
+        );
+    }
+
+    #[test]
+    fn settings_never_estimate_a_callback_from_the_request() {
+        for sample in [callback(128, 0), callback(0, 48_000)] {
+            assert_eq!(
+                callback_readout(Some(sample), None),
+                "waiting for callback · device default"
+            );
+        }
+        assert_eq!(
+            callback_readout(None, None),
+            "output inactive · device default"
+        );
+        assert_eq!(
+            callback_readout(Some(CpuSample::default()), Some(128)),
+            "waiting for callback · requested 128"
+        );
+        assert_eq!(
+            callback_readout(None, Some(128)),
+            "output inactive · requested 128"
         );
     }
 
