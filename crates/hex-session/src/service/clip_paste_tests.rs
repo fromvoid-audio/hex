@@ -889,3 +889,74 @@ fn check_midi_paste(lateness: u64, epoch: u64, state: hex_lattice_contract::Nati
         "MIDI paste at delay {lateness}, epoch {epoch} differed from replay by {error}"
     );
 }
+
+#[test]
+fn ordinary_paste_reports_preparation_and_publication_separately() {
+    use crate::service::diagnostics::{DiagnosticObserver, DiagnosticStage};
+    let (service, _) = paste_service();
+    let (tx, rx) = std::sync::mpsc::channel();
+    service
+        .set_diagnostic_observer(Arc::new(DiagnosticObserver::new(move |event| {
+            if matches!(event.stage, DiagnosticStage::OutcomeReady { .. })
+                && event.request.is_some_and(|r| r.kind == "paste_time_range")
+            {
+                tx.send(event.details.clone()).unwrap();
+            }
+        })))
+        .unwrap();
+    let added = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "track".into(),
+        })),
+    );
+    let track = added.state.project.tracks()[0].id();
+    let placed = run(
+        &service,
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        })),
+    );
+    let Some(Created::Clip(clip)) = placed.created else {
+        panic!("placed clip")
+    };
+    run(&service, Request::CopyClips(vec![clip]));
+    let first = run(
+        &service,
+        Request::PasteTimeRange {
+            track,
+            frame: 48_000,
+        },
+    );
+    let details = rx.try_recv().unwrap();
+    for field in [
+        "paste_edit_us=",
+        "paste_prepare_us=",
+        "paste_publish_us=",
+        "paste_view_us=",
+    ] {
+        assert!(
+            details.split_whitespace().any(|token| token
+                .strip_prefix(field)
+                .is_some_and(|v| v.parse::<u64>().is_ok())),
+            "{field} missing from {details}"
+        );
+    }
+    let undone = run(&service, Request::Undo);
+    assert_eq!(
+        first.state.project.track(track).unwrap().midi_clips().len(),
+        2
+    );
+    assert_eq!(
+        undone
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .len(),
+        1
+    );
+}

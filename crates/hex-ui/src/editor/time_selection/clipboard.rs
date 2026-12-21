@@ -327,10 +327,19 @@ impl EditorView {
             .set_automation_locked(self.tracks.automation_view.locked);
         // A clip-clipboard paste selects its acknowledged births.
         let intent = super::super::group_copy::Pending::capture_paste(self, &request);
+        let ordinary = matches!(
+            request,
+            Request::PasteTimeRange { .. } | Request::PasteTimeRangeInto(_)
+        );
         let before_pending = self.worker_requests_pending;
-        if self.enqueue(request)
-            && let Some(mut intent) = intent
-        {
+        if !self.enqueue(request) {
+            return;
+        }
+        if ordinary {
+            // Acknowledge admission immediately. Only committed views may paint clips.
+            self.status = "pasting".into();
+        }
+        if let Some(mut intent) = intent {
             if self.worker_requests_pending > before_pending {
                 intent.submitted(self.worker_requests_pending);
             }

@@ -657,6 +657,19 @@ pub(in crate::service) fn execute_command_timed(
     phases: Option<&mut super::diagnostics::SectionPhases>,
 ) -> Result<(Created, Arc<PreparedRevision>), SessionError> {
     let ResidentWorkerContext { events, admission } = worker;
+    use hex_project::ClipCommand;
+    let mut paste_phases = (phases.is_none()
+        && events.observing_request()
+        && matches!(
+            command.as_clip(),
+            Some(
+                ClipCommand::PasteTimeRangeOnSourceTracks { .. }
+                    | ClipCommand::PasteTimeRangeInto { .. }
+                    | ClipCommand::PasteClips { insert: false, .. }
+                    | ClipCommand::PasteClipsInto { .. }
+            )
+        ))
+    .then(super::diagnostics::SectionPhases::default);
     if (session.uses_ordinary_worker_publication_for_command(&command) || resident.is_some())
         && let Some(sink) = events.resident_audio()
     {
@@ -670,11 +683,14 @@ pub(in crate::service) fn execute_command_timed(
                 },
                 resident.as_ref(),
                 None,
-                phases,
+                phases.or(paste_phases.as_mut()),
             )?
             .ok_or(SessionError::Invalid(
                 "resident command produced no transition",
             ))?;
+        if let Some(phases) = paste_phases {
+            events.record_paste_phases(phases);
+        }
         let prepared = Arc::clone(&snapshot.prepared);
         *resident = Some(snapshot);
         Ok((created, prepared))
