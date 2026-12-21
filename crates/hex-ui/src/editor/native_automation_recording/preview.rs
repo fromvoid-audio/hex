@@ -45,9 +45,14 @@ pub(in crate::editor) struct History {
     end: Option<Position>,
 }
 
+pub(super) enum DeferredTrace {
+    Native(Box<Trace>),
+    Plugin { history: History, value: f64 },
+}
+
 pub(super) struct DeferredTake {
     pub(super) scope: DeviceAutomationTakeScope,
-    pub(super) trace: Trace,
+    pub(super) trace: DeferredTrace,
 }
 
 impl Trace {
@@ -215,6 +220,21 @@ impl EditorView {
         history.push_preview(clock.into(), value) && self.tracks.automation_view.enabled
     }
 
+    pub(super) fn paint_plugin_latches(&mut self) -> bool {
+        if self.recording.native_automation.plugins.is_empty() {
+            return false;
+        }
+        let Some(clock) = self.current_pass_clock() else {
+            return false;
+        };
+        let mut changed = false;
+        for lane in &mut self.recording.native_automation.plugins {
+            changed |= lane
+                .history
+                .push_preview(clock.into(), lane.latest.normalized() as f32);
+        }
+        changed && self.tracks.automation_view.enabled
+    }
     pub(super) fn tick_plugin_preview(&mut self) -> bool {
         let Some((key, _)) = self.recording.native_automation.plugin_take else {
             return false;
@@ -279,6 +299,19 @@ impl EditorView {
             return history.visit(project.loop_region(), cursor, discrete, &mut segment);
         }
         let recorder = &self.recording.native_automation;
+        for (scope, _, history) in recorder.plugin_previews() {
+            if let hex_session::service::DeviceCaptureTarget::Vst3(target) = scope.target
+                && scope.stamp.project_generation == lane.generation
+                && scope.stamp.editor_revision <= revision
+                && target.device == lane.device
+                && lane.kind
+                    == (DeviceAutomationTarget::Vst3 {
+                        parameter: target.parameter,
+                    })
+            {
+                return history.visit(project.loop_region(), None, discrete, &mut segment);
+            }
+        }
         if let Some((_, arm)) = recorder.plugin_take
             && arm.revision == revision
             && arm.generation == lane.generation
@@ -331,7 +364,10 @@ impl EditorView {
             .deferred_takes
             .iter()
             .filter(|take| take.scope.stamp.project_generation == self.project_generation)
-            .map(|take| &take.trace);
+            .filter_map(|take| match &take.trace {
+                DeferredTrace::Native(trace) => Some(trace.as_ref()),
+                DeferredTrace::Plugin { .. } => None,
+            });
         let active = recorder
             .touch
             .iter()

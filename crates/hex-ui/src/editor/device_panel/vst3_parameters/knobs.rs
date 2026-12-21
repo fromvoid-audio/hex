@@ -379,7 +379,17 @@ fn create_toggle(
             .and_then(|panel| panel.cached_step_label(origin.parameter, 1, normalized))
             .unwrap_or_else(|| toggle_label(event.checked, None))
             .to_owned();
-        let key = match toggle_click(view, origin, normalized, continuing_owned, &event_drag) {
+        let key = match PluginParameterValue::new(normalized)
+            .and_then(|value| {
+                view.plugin_latch_event(origin, source, NumericEventPhase::Commit, value)
+            })
+            .and_then(|handled| {
+                if handled {
+                    Ok(None)
+                } else {
+                    toggle_click(view, origin, normalized, continuing_owned, &event_drag).map(Some)
+                }
+            }) {
             Ok(key) => key,
             Err(reason) => {
                 emitter.update(cx, |toggle, cx| toggle.set_checked(!event.checked, cx));
@@ -405,16 +415,18 @@ fn create_toggle(
         if !continuing_owned {
             queue_host_touch(view, device, origin.parameter, cx);
         }
-        schedule_toggle_commit(
-            view,
-            device,
-            origin.parameter,
-            is_follow,
-            key,
-            normalized,
-            cx,
-        );
-        view.pump_device_gesture();
+        if let Some(key) = key {
+            schedule_toggle_commit(
+                view,
+                device,
+                origin.parameter,
+                is_follow,
+                key,
+                normalized,
+                cx,
+            );
+            view.pump_device_gesture();
+        }
         cx.notify();
     });
     Some(Knob {
@@ -546,7 +558,17 @@ fn create_numeric_knob(
                 event_origin.set(admitted);
                 admitted
             };
-            if let Err(reason) = knob_event(view, origin, event, steps, &event_drag) {
+            let result =
+                PluginParameterValue::new(normalized_from_control_value(steps, event.value))
+                    .and_then(|value| view.plugin_latch_event(origin, source, event.phase, value))
+                    .and_then(|handled| {
+                        if handled {
+                            Ok(())
+                        } else {
+                            knob_event(view, origin, event, steps, &event_drag)
+                        }
+                    });
+            if let Err(reason) = result {
                 view.error = Some(reason.into());
             } else {
                 update_live_drag_display(

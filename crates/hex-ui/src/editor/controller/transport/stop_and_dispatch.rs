@@ -229,6 +229,11 @@ impl EditorView {
         if self.finish_audio_recording_before_stop() {
             return;
         }
+        self.recording.native_automation.finish_plugins();
+        if self.wait_for_plugin_releases(true) {
+            self.tick_plugin_latches();
+            return;
+        }
         self.stop_transport(true);
     }
 
@@ -272,7 +277,7 @@ impl EditorView {
         self.interaction.escape_stop_armed = true;
     }
 
-    pub(in super::super) fn stop_transport(&mut self, stop_output: bool) {
+    pub(in crate::editor) fn stop_transport(&mut self, stop_output: bool) {
         self.exit_comparison();
         self.exit_transition();
         self.settings.playback.pending = None;

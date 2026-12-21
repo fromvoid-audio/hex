@@ -139,6 +139,23 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
                             .iter()
                             .any(|&(a, b)| a.0 <= start && b == tip.unwrap() && a.1 == b.1)
                     );
+                    let binding = hex_lattice_contract::ForeignProcessorBinding {
+                        root: view
+                            .audio
+                            .as_ref()
+                            .unwrap()
+                            .control
+                            .output_identity()
+                            .unwrap(),
+                        graph: 1,
+                        instance: 1,
+                        epoch: 1,
+                    };
+                    view.map_plugin_knob(device, 7, Some(binding));
+                    assert!(
+                        !view.recording.native_automation.switching_latch(),
+                        "mapping a VST3 knob must not flush the delay"
+                    );
                 }
                 if step == 3 {
                     let frame = view.current_pass_clock().unwrap().content_frame;
@@ -157,7 +174,10 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
                         device,
                         parameter: DRY_WET,
                     };
-                    assert_eq!(rec.value(dry), Some(ParameterValue::Float(0.6)));
+                    assert_eq!(
+                        view.recording.native_automation.value(dry),
+                        Some(ParameterValue::Float(0.6))
+                    );
                 }
                 if step == 4 {
                     view.finish_automation_pass_before_stop();

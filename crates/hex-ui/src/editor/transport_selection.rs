@@ -3,12 +3,13 @@
 use super::*;
 
 /// Pause must leave the recording source live until the worker releases its hold.
-/// A stalled worker can delay Space briefly, but never blocks priority Stop.
+/// A stalled worker can delay the first stop briefly. A repeated stop always resets.
 #[derive(Clone, Copy)]
 pub(super) struct RecordPause {
     generation: u64,
     output: Option<u64>,
-    key: hex_session::device_gesture::GestureKey,
+    key: Option<hex_session::device_gesture::GestureKey>,
+    stop: bool,
     deadline: std::time::Instant,
 }
 
@@ -264,9 +265,22 @@ impl EditorView {
         self.audio_pub.deferred_toggle_play = None;
         self.audio_pub.pending_play_start_retry = None;
         self.audio_pub.deferred_metadata_seek = None;
-        if let Some(active) = self.device_panel.gesture.snapshot()
-            && self.owns_vst3_recording(active.key)
-            && self.device_panel.gesture.has_pending_terminal()
+        if self.wait_for_plugin_releases(false) {
+            return;
+        }
+        self.dispatch_toggle_pause();
+    }
+    pub(in crate::editor) fn wait_for_plugin_releases(&mut self, stop: bool) -> bool {
+        let key = self
+            .device_panel
+            .gesture
+            .snapshot()
+            .filter(|active| {
+                self.owns_vst3_recording(active.key)
+                    && self.device_panel.gesture.has_pending_terminal()
+            })
+            .map(|active| active.key);
+        if ((!stop && key.is_some()) || self.recording.native_automation.releasing_plugins())
             && self.audio_pub.deferred_record_pause.is_none()
         {
             self.audio_pub.deferred_record_pause = Some(RecordPause {
@@ -275,13 +289,14 @@ impl EditorView {
                     .audio
                     .as_ref()
                     .and_then(|audio| audio.control.output_identity()),
-                key: active.key,
+                key,
+                stop,
                 deadline: std::time::Instant::now() + std::time::Duration::from_millis(250),
             });
             self.wake_poll();
-            return;
+            return true;
         }
-        self.dispatch_toggle_pause();
+        false
     }
 
     pub(super) fn tick_record_pause(&mut self, now: std::time::Instant) -> bool {
@@ -299,13 +314,18 @@ impl EditorView {
             return true;
         }
         if now < pause.deadline
-            && self.owns_vst3_recording(pause.key)
-            && self.device_panel.gesture.has_pending_terminal()
+            && (self.recording.native_automation.releasing_plugins()
+                || (pause.key.is_some_and(|key| self.owns_vst3_recording(key))
+                    && self.device_panel.gesture.has_pending_terminal()))
         {
             return false;
         }
         self.audio_pub.deferred_record_pause = None;
-        self.dispatch_toggle_pause();
+        if pause.stop {
+            self.stop_transport(true);
+        } else {
+            self.dispatch_toggle_pause();
+        }
         true
     }
 

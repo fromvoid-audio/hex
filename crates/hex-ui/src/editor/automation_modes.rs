@@ -110,8 +110,8 @@ impl EditorView {
             || self
                 .recording
                 .native_automation
-                .writing_device()
-                .is_some_and(|device| {
+                .writing_devices()
+                .any(|device| {
                     owns(AutomationPassLaneKey::NativeDevice {
                         device,
                         target: hex_lattice_contract::DeviceAutomationTarget::HostBypass,
@@ -350,6 +350,8 @@ impl EditorView {
     /// flushes any active Touch/Latch console pass cleanly before transport
     /// teardown so recorded moves commit instead of being cancelled/discarded.
     pub(in crate::editor) fn finish_automation_pass_before_stop(&mut self) -> bool {
+        self.recording.native_automation.finish_plugins();
+        self.tick_plugin_latches();
         self.finish_editor_input(true);
         if let Err(reason) = self.finish_graph_pair() {
             self.error = Some(reason.into());
