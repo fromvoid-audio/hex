@@ -20,7 +20,7 @@ fn audio_diagnostics_preserve_pcm_commands_and_callback_bounds_when_full() {
                 }
                 // Trace pressure must never delay music/Stop or allocate/free.
                 for _ in 0..audio_diagnostics::TRACE_CAPACITY + 10 {
-                    callback.trace_callback_timing(100, 1_000, 512, Some(1_200));
+                    callback.trace_callback_timing(100, 1_000, 512, Some(1_200), None);
                 }
             });
         });
@@ -59,6 +59,7 @@ fn audio_diagnostics_preserve_pcm_commands_and_callback_bounds_when_full() {
                     elapsed_ns: 100,
                     deadline_ns: 1_000,
                     start_interval_ns: Some(1_200),
+                    phases: None,
                 }
             )));
             assert!(
@@ -71,7 +72,7 @@ fn audio_diagnostics_preserve_pcm_commands_and_callback_bounds_when_full() {
             assert!(control.take_audio_diagnostic().is_none());
         }
         control.set_audio_diagnostics(AudioDiagnosticsFlags::TRANSPORT);
-        callback.trace_callback_timing(100, 1_000, 512, Some(1_200));
+        callback.trace_callback_timing(100, 1_000, 512, Some(1_200), None);
         assert!(control.take_audio_diagnostic().is_none());
         control.stop();
         let measured = allocation_counter::measure(|| callback.begin_block());
@@ -131,6 +132,7 @@ fn audio_diagnostics_optimized_callback_overhead() {
                 start.elapsed().as_nanos() as u64,
                 2_666_666,
                 FRAMES,
+                None,
                 None,
             );
             let elapsed = start.elapsed().as_nanos();

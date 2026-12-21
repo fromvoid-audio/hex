@@ -274,6 +274,67 @@ fn physical_callback_bound_is_distinct_from_render_chunk_size_and_native_admissi
 }
 
 #[test]
+fn timing_distinguishes_stopped_start_and_stop_without_changing_deadline_accounting() {
+    use crate::audio_diagnostics::{AudioDiagnosticKind, AudioDiagnosticsFlags};
+    use crate::callback_clock::CallbackClock;
+
+    let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+    control.publish(original_graph()).unwrap();
+    control.set_audio_diagnostics(AudioDiagnosticsFlags::TIMING);
+    let info = cpal::OutputCallbackInfo::new(cpal::OutputStreamTimestamp {
+        callback: cpal::StreamInstant::new(1, 0),
+        playback: cpal::StreamInstant::new(1, 100),
+    });
+    let mut previous = None;
+    let mut misses = 0;
+    let clock = CallbackClock::prewarm_monotonic();
+    for (index, (before, after)) in [(false, false), (false, true), (true, false)]
+        .into_iter()
+        .enumerate()
+    {
+        if after {
+            control.command(hex_engine::PlaybackCommand::Play).unwrap();
+        } else if before {
+            control.stop();
+        }
+        let mut output = [0.0_f32; 256];
+        render_host_callback(
+            &mut callback,
+            &control.status,
+            &mut output,
+            &info,
+            super::callback::HostCallbackConfig {
+                origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
+                channels: 2,
+                rate: 48_000,
+                bridge_quantum: None,
+                callback_clock: clock,
+            },
+            &mut previous,
+        );
+        let event = control.take_audio_diagnostic().unwrap();
+        let AudioDiagnosticKind::CallbackTiming {
+            elapsed_ns,
+            deadline_ns,
+            start_interval_ns,
+            phases: Some(phases),
+        } = event.kind
+        else {
+            panic!("expected host timing, got {:?}", event.kind);
+        };
+        assert_eq!(event.frames, 128);
+        assert_eq!(
+            (phases.playing_at_entry, phases.playing_at_exit),
+            (before, after)
+        );
+        assert_eq!(start_interval_ns.is_some(), index != 0);
+        assert_eq!(deadline_ns, 2_666_666);
+        misses += u64::from(elapsed_ns > deadline_ns);
+        assert_eq!(control.status.deadline_misses.load(Acquire), misses);
+    }
+}
+
+#[test]
 fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_allocation() {
     let (mut control, mut callback) = prepared::channel(48_000).unwrap();
     let (transport, mut worker) = callback
@@ -420,6 +481,7 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
     // (4 x 256) and non-multiple 513-frame (256 + 256 + 1) physical callbacks
     // without faulting or allocating.
     let (mut bridge_control, mut bridge_callback) = prepared::channel(48_000).unwrap();
+    bridge_control.set_audio_diagnostics(crate::audio_diagnostics::AudioDiagnosticsFlags::TIMING);
     bridge_control
         .configure_plugin_callback_quantum(&mut bridge_callback, 256)
         .unwrap();
@@ -474,6 +536,25 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
         run_large();
     }
     assert!(!bridge_control.status.render_fault.load(Acquire));
+    for (frames, playing) in [(1024, false), (513, true)] {
+        let event = bridge_control.take_audio_diagnostic().unwrap();
+        assert_eq!(event.frames, frames);
+        let crate::audio_diagnostics::AudioDiagnosticKind::CallbackTiming {
+            elapsed_ns,
+            deadline_ns,
+            start_interval_ns,
+            phases: Some(phases),
+        } = event.kind
+        else {
+            panic!("expected host timing, got {:?}", event.kind);
+        };
+        assert_eq!(phases.playing_at_entry, playing);
+        assert!(phases.playing_at_exit);
+        assert_eq!(start_interval_ns.is_some(), playing);
+        assert_eq!(deadline_ns, frames as u64 * 1_000_000_000 / 48_000);
+        assert!(phases.begin_block_ns.unwrap() + phases.render_ns.unwrap() <= elapsed_ns);
+    }
+    assert!(bridge_control.take_audio_diagnostic().is_none());
     assert!(host_1024.chunks_exact(2).all(|frame| frame == [0.75, -0.5]));
     assert!(host_513.chunks_exact(2).all(|frame| frame == [0.75, -0.5]));
 }
