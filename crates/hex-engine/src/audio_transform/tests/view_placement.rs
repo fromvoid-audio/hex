@@ -1891,6 +1891,29 @@ fn raw_slide_keeps_original_pcm_and_silences_the_tail() {
     expected.resize(source.len(), [0.0; 2]);
     assert_eq!(render(&prepared, 0, expected.len(), 127), expected);
     assert_eq!(context.retained_pcm_bytes(), 0);
+
+    editor
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation: hex_project::AudioEventEdit::Split { at: 4_000 },
+        }))
+        .unwrap();
+    let split = prepare(&editor, &media, &context);
+    assert_eq!(render(&split, 0, expected.len(), 127), expected);
+    assert_eq!(context.retained_pcm_bytes(), 0);
+
+    editor
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation: hex_project::AudioEventEdit::SetActive {
+                events: vec![2],
+                active: false,
+            },
+        }))
+        .unwrap();
+    let muted = prepare(&editor, &media, &AudioTransformPreparation::default());
+    expected[4_000 - 266..].fill([0.0; 2]);
+    assert_eq!(render(&muted, 0, expected.len(), 127), expected);
 }
 
 #[test]

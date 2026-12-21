@@ -2914,10 +2914,16 @@ fn raw_slides_leave_source_windows_for_event_edits() {
                     })),
                 );
                 assert!(split.error.is_none(), "{:?}", split.error);
+                assert!(!hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+                    split.state.project.clip(clip).unwrap()
+                ));
             }
             for request in [Request::Undo, Request::Redo] {
                 let result = run(&service, request);
                 assert!(result.error.is_none(), "{:?}", result.error);
+                assert!(!hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+                    result.state.project.clip(clip).unwrap()
+                ));
             }
         }
     }

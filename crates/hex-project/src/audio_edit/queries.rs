@@ -701,7 +701,10 @@ impl AudioClipEdit {
             && !domain.warp_enabled
             && domain.pitch_cents == 0
             && domain.source_gain.is_empty()
-            && domain.events.is_none()
+            && domain.events.as_ref().is_none_or(|events| {
+                domain.clock.length() <= MAX_AUDIO_DOMAIN_FRAMES
+                    && events.reads_original_frames(domain.clock.length())
+            })
             && domain.musical_event_source.is_none()
             && (domain.fade.is_neutral() || domain.fade_clock == AudioClipFadeClock::Outer)
     }
