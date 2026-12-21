@@ -368,19 +368,20 @@ impl Track {
             source_mix,
             excluded,
         } = mix;
-        clip_index::visit(
+        clip_index::visit_audio(
             &self.clip_index,
             &self.clips,
             start_frame,
             end_frame,
-            |clip| {
+            false,
+            |clip, start_frame, end_frame, offset| {
                 if !clip.is_streamed() && !excluded.contains(&Some(clip.start)) {
                     self.render_resident_clip(
                         clip,
                         start_frame,
                         end_frame,
-                        output,
-                        capture.as_deref_mut(),
+                        &mut output[offset..],
+                        capture.as_deref_mut().map(|tap| &mut tap[offset..]),
                         source_mix,
                     );
                 }
@@ -452,12 +453,13 @@ impl Track {
             source_mix,
             excluded,
         } = mix;
-        clip_index::visit(
+        clip_index::visit_audio(
             &self.clip_index,
             &self.clips,
             start_frame,
             end_frame,
-            |clip| {
+            false,
+            |clip, start_frame, end_frame, offset| {
                 if excluded.contains(&Some(clip.start)) {
                     return;
                 }
@@ -466,8 +468,8 @@ impl Track {
                         clip,
                         start_frame,
                         end_frame,
-                        output,
-                        capture.as_deref_mut(),
+                        &mut output[offset..],
+                        capture.as_deref_mut().map(|tap| &mut tap[offset..]),
                         source_mix,
                     );
                     return;
@@ -477,9 +479,9 @@ impl Track {
                         source_mix,
                         source,
                         span,
-                        output,
+                        &mut output[offset..],
                         pages,
-                        capture.as_deref_mut(),
+                        capture.as_deref_mut().map(|tap| &mut tap[offset..]),
                     )
                 });
             },

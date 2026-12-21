@@ -367,6 +367,7 @@ struct SourceSlot {
     // Only this projected source phase may be installed late by compilation.
     reserved_phase: Option<std::num::NonZeroU64>,
     // Constant-tempo beat-locked loop schedule reserved for late installation.
+    section_cycle: Option<crate::clip::SectionCycle>,
     frame_view: Option<crate::clip::FrameView>,
     musical_repeat: Option<crate::audio_transform::RepeatSchedule>,
     owner: Option<OwnedAudioSource>,

@@ -258,6 +258,19 @@ where
                             compiled_clips.push(compiled);
                         }
                     }
+                    if clip.repeats() {
+                        let parts = &mut compiled_clips[begin..];
+                        let count = parts.len();
+                        let last = parts
+                            .last_mut()
+                            .ok_or(Invalid("missing audio repeat sections"))?;
+                        let cycle = crate::clip::SectionCycle::at_end(clip, last.end)
+                            .filter(|cycle| cycle.count == count)
+                            .ok_or(Invalid("incomplete audio repeat sections"))?;
+                        last.metadata
+                            .get_or_insert_with(Default::default)
+                            .section_cycle = Some(cycle);
+                    }
                     if let Some(view) = transforms.section_preview(clip, &compiled_clips[begin..]) {
                         audio_clip_views
                             .try_reserve(1)

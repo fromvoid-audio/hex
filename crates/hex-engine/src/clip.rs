@@ -51,6 +51,32 @@ mod views;
 pub(crate) use views::{FrameView, MusicalRepeat};
 pub use views::{PreparedAudioClipView, PreparedAudioPeak, PreparedAudioRepeat};
 
+/// The last read of a repeated section program indexes the remaining span.
+/// Its preceding reads are contiguous in the track's stored order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SectionCycle {
+    pub(crate) count: usize,
+    pub(crate) end: u64,
+}
+
+impl SectionCycle {
+    pub(crate) fn at_end(parent: &hex_project::Clip, end: u64) -> Option<Self> {
+        if !parent.repeats()
+            || !parent.has_retained_audio_roots()
+            || end
+                != parent
+                    .start()
+                    .checked_add(parent.audio_edit()?.domain.clock.length())?
+        {
+            return None;
+        }
+        Some(Self {
+            count: parent.audio_sections()?.len(),
+            end: parent.start().checked_add(parent.duration())?,
+        })
+    }
+}
+
 /// Control-owned uncommon playback state; neutral clips keep their compact stride.
 #[derive(Debug, Clone)]
 pub(crate) struct ClipMetadata {
@@ -61,6 +87,7 @@ pub(crate) struct ClipMetadata {
     pub(crate) streamed: Option<Arc<StreamedSourceMetadata>>,
     pub(crate) sparse: Option<Arc<SparseFrameMap>>,
     pub(crate) frame_view: Option<FrameView>,
+    pub(crate) section_cycle: Option<SectionCycle>,
     pub(crate) musical_repeat: Option<crate::audio_transform::RepeatSchedule>,
 }
 
@@ -74,6 +101,7 @@ impl Default for ClipMetadata {
             streamed: None,
             sparse: None,
             frame_view: None,
+            section_cycle: None,
             musical_repeat: None,
         }
     }
@@ -87,6 +115,7 @@ impl ClipMetadata {
             && self.streamed.is_none()
             && self.sparse.is_none()
             && self.frame_view.is_none()
+            && self.section_cycle.is_none()
             && self.musical_repeat.is_none()
             && self.gain == 1.0
     }
@@ -114,7 +143,13 @@ impl Clip {
 
     /// The frame range outside which this clip never renders.
     pub(crate) fn index_bounds(&self) -> (u64, u64) {
-        (self.start, self.end)
+        (
+            self.start,
+            self.metadata
+                .as_ref()
+                .and_then(|m| m.section_cycle)
+                .map_or(self.end, |cycle| cycle.end),
+        )
     }
 
     /// The timeline interval is [start, start + duration). Loops repeat the entire source.

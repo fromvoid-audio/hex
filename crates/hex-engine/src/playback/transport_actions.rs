@@ -88,12 +88,13 @@ impl Playback {
                 continue;
             }
             let mut onset = false;
-            crate::clip_index::visit(
+            crate::clip_index::visit_audio(
                 &track.clip_index,
                 &track.clips,
                 position,
                 position.saturating_add(1),
-                |clip| {
+                false,
+                |clip, position, _, _| {
                     if clip.active && position < clip.end {
                         onset |= clip.start == position;
                         interior |= clip.start < position;

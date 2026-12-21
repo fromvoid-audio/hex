@@ -1333,7 +1333,8 @@ fn consolidated_instances_keep_native_audio_shared_across_long_faded_sections() 
         .unwrap();
     let revision = custody.revision.owner_for_test().unwrap().as_ref();
     let parts = &revision.arrangement().tracks()[0].clips;
-    assert_eq!(parts.len(), 4);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(revision.arrangement().audible_end_frame(), Some(4 * length));
     let audio = parts[0].audio.as_ref().unwrap();
     assert!(
         parts
@@ -1350,7 +1351,7 @@ fn consolidated_instances_keep_native_audio_shared_across_long_faded_sections() 
         renderer.render(&mut actual).unwrap();
         for (i, sample) in actual.iter().enumerate() {
             let t = start + i as u64;
-            let root = &sections[(t / length) as usize].clip;
+            let root = &sections[(t / length) as usize % sections.len()].clip;
             assert_eq!(*sample, [0.25 * root.fade().gain_at(t % length); 2]);
         }
     }

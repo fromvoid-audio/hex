@@ -149,7 +149,7 @@ impl Track {
             return None;
         }
         clip_index::max_end(&self.clip_index, self.clips.len())
-            .or_else(|| self.clips.iter().map(|clip| clip.end).max())
+            .or_else(|| self.clips.iter().map(|clip| clip.index_bounds().1).max())
     }
 
     pub(crate) fn with_instrument_config(

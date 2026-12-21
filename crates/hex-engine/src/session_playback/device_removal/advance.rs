@@ -2,16 +2,17 @@ use super::*;
 
 // Inspect only the active Arrangement placement. A drop elsewhere on the
 // timeline must not dip a playing track.
-fn audio_placement(track: &crate::Track, frame: u64) -> Option<&crate::Clip> {
+fn audio_placement(track: &crate::Track, frame: u64) -> Option<(&crate::Clip, u64)> {
     let mut placement = None;
-    crate::clip_index::visit(
+    crate::clip_index::visit_audio(
         &track.clip_index,
         &track.clips,
         frame,
         frame.saturating_add(1),
-        |clip| {
+        false,
+        |clip, frame, _, _| {
             if clip.active && clip.start <= frame && frame < clip.end {
-                placement = Some(clip);
+                placement = Some((clip, frame));
             }
         },
     );
@@ -26,14 +27,16 @@ fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
     let after = audio_placement(new, frame);
     match (before, after) {
         (None, None) => return false,
-        (Some(a), Some(b)) if a.start == b.start && a.source_offset == b.source_offset => {
+        (Some((a, x)), Some((b, y)))
+            if x == y && a.start == b.start && a.source_offset == b.source_offset =>
+        {
             return false;
         }
         _ => {}
     }
-    let at_cut = |track: &crate::Track, placement: Option<&crate::Clip>| {
+    let at_cut = |track: &crate::Track, placement: Option<(&crate::Clip, u64)>| {
         let mut sample = [[0.0; 2]];
-        if let Some(clip) = placement {
+        if let Some((clip, frame)) = placement {
             clip.audio.as_ref()?;
             track.render_resident_clip(
                 clip,
@@ -50,7 +53,9 @@ fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
         (Some(a), Some(b)) => a != b,
         // Plain streamed left trims keep the same read position while both
         // placements cover the cut. Entering or leaving the clip needs a ramp.
-        _ => !matches!((before, after), (Some(a), Some(b)) if a.start != b.start && a.end == b.end),
+        _ => {
+            !matches!((before, after), (Some((a,_)), Some((b,_))) if a.start != b.start && a.end == b.end)
+        }
     }
 }
 

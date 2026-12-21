@@ -202,22 +202,29 @@ impl Track {
             .checked_add(count as u64)
             .ok_or(Invalid("stream demand clock overflow"))?;
         let mut result = Ok(());
-        crate::clip_index::visit(&self.clip_index, &self.clips, start, end, |clip| {
-            if result.is_err() {
-                return;
-            }
-            clip.visit_streamed_spans(start, end, |source, span| {
-                let first = if span.reversed {
-                    span.source_frame.checked_sub((span.count - 1) as u64)
-                } else {
-                    Some(span.source_frame)
-                };
-                result = first
-                    .ok_or(Invalid("reverse stream demand underflow"))
-                    .and_then(|first| visit_page_range(source, first, span.count, visit));
-                if result.is_ok() { span.count } else { 0 }
-            });
-        });
+        crate::clip_index::visit_audio(
+            &self.clip_index,
+            &self.clips,
+            start,
+            end,
+            true,
+            |clip, start, end, _| {
+                if result.is_err() {
+                    return;
+                }
+                clip.visit_streamed_spans(start, end, |source, span| {
+                    let first = if span.reversed {
+                        span.source_frame.checked_sub((span.count - 1) as u64)
+                    } else {
+                        Some(span.source_frame)
+                    };
+                    result = first
+                        .ok_or(Invalid("reverse stream demand underflow"))
+                        .and_then(|first| visit_page_range(source, first, span.count, visit));
+                    if result.is_ok() { span.count } else { 0 }
+                });
+            },
+        );
         result
     }
 
@@ -234,33 +241,40 @@ impl Track {
         if !self.has_streamed_clips || start >= end || *budget == 0 {
             return;
         }
-        crate::clip_index::visit(&self.clip_index, &self.clips, start, end, |clip| {
-            if *budget == 0 {
-                return;
-            }
-            // One full cycle of a looping clip visits every distinct page it
-            // can touch; clamping avoids O(horizon / source_length) repetition
-            // on very short looping clips.
-            let clip_end = if clip.looping {
-                end.min(
-                    start
-                        .max(clip.start)
-                        .saturating_add(clip.source_length as u64),
-                )
-            } else {
-                end
-            };
-            clip.visit_streamed_spans(start, clip_end, |source, span| {
+        crate::clip_index::visit_audio(
+            &self.clip_index,
+            &self.clips,
+            start,
+            end,
+            true,
+            |clip, start, end, _| {
                 if *budget == 0 {
-                    return 0;
+                    return;
                 }
-                *budget -= 1;
-                if span.source_frame < source.playback_frames() {
-                    let page_index = span.source_frame / STREAM_PAGE_FRAMES as u64;
-                    pages.prefetch_exact_page(source.key(), page_index);
-                }
-                span.count
-            });
-        });
+                // One full cycle of a looping clip visits every distinct page it
+                // can touch; clamping avoids O(horizon / source_length) repetition
+                // on very short looping clips.
+                let clip_end = if clip.looping {
+                    end.min(
+                        start
+                            .max(clip.start)
+                            .saturating_add(clip.source_length as u64),
+                    )
+                } else {
+                    end
+                };
+                clip.visit_streamed_spans(start, clip_end, |source, span| {
+                    if *budget == 0 {
+                        return 0;
+                    }
+                    *budget -= 1;
+                    if span.source_frame < source.playback_frames() {
+                        let page_index = span.source_frame / STREAM_PAGE_FRAMES as u64;
+                        pages.prefetch_exact_page(source.key(), page_index);
+                    }
+                    span.count
+                });
+            },
+        );
     }
 }

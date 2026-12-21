@@ -160,8 +160,68 @@ pub(crate) fn visit<'a, T>(
     end: u64,
     mut visit: impl FnMut(&'a T),
 ) {
+    visit_indexed(index, items, start, end, |_, item| visit(item));
+}
+
+/// Resolve a block to reads in the original pass, with a destination offset
+/// for each wrap. Page discovery only needs one traversal of the cycle.
+pub(crate) fn visit_audio<'a>(
+    index: &[ClipIndexEntry],
+    items: &'a [crate::Clip],
+    start: u64,
+    end: u64,
+    one_pass: bool,
+    mut visit: impl FnMut(&'a crate::Clip, u64, u64, usize),
+) {
+    visit_indexed(index, items, start, end, |i, clip| {
+        if start < clip.end && clip.start < end {
+            visit(clip, start, end, 0);
+        }
+        let Some(cycle) = clip.metadata.as_ref().and_then(|m| m.section_cycle) else {
+            return;
+        };
+        let Some(first) = (i + 1).checked_sub(cycle.count) else {
+            return;
+        };
+        let parts = &items[first..i + 1];
+        let Some(origin) = parts.first().map(|part| part.start) else {
+            return;
+        };
+        let Some(period) = clip.end.checked_sub(origin).filter(|&n| n > 0) else {
+            return;
+        };
+        let mut pos = start.max(clip.end);
+        let mut stop = end.min(cycle.end);
+        if one_pass {
+            stop = stop.min(pos.saturating_add(period));
+        }
+        while pos < stop {
+            let local = origin + (pos - origin) % period;
+            let length = (stop - pos).min(clip.end - local);
+            let first = parts.partition_point(|part| part.end <= local);
+            for part in parts[first..]
+                .iter()
+                .take_while(|part| part.start < local + length)
+            {
+                visit(part, local, local + length, (pos - start) as usize);
+            }
+            pos += length;
+        }
+    });
+}
+
+fn visit_indexed<'a, T>(
+    index: &[ClipIndexEntry],
+    items: &'a [T],
+    start: u64,
+    end: u64,
+    mut visit: impl FnMut(usize, &'a T),
+) {
     if index.len() != items.len() {
-        items.iter().for_each(visit);
+        items
+            .iter()
+            .enumerate()
+            .for_each(|(i, item)| visit(i, item));
         return;
     }
     let first = index.partition_point(|entry| entry.cluster_end <= start);
@@ -170,7 +230,7 @@ pub(crate) fn visit<'a, T>(
             break;
         }
         if let Some(item) = items.get(entry.clip) {
-            visit(item);
+            visit(entry.clip, item);
         }
     }
 }
