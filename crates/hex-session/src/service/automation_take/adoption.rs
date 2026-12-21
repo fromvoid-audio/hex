@@ -35,7 +35,7 @@ pub(in crate::service) fn prepare_latched_take(
     document_base: Option<&std::path::Path>,
     take: &mut CompletedAutomationTake,
     expected: hex_storage::automation_draft::DraftProvenance,
-    resumes: &std::collections::BTreeSet<u64>,
+    curve: &super::super::native_automation_recording::LatchCurve,
 ) -> Result<hex_project::Command, String> {
     let DraftTarget::Device { device, target } = take.target() else {
         return Err("sealed take does not target a device".into());
@@ -73,11 +73,19 @@ pub(in crate::service) fn prepare_latched_take(
     let lane = project
         .device(device)
         .and_then(|device| device.automation_target(target));
-    // Keep class-stamped plug-in takes and existing exact overlays intact.
-    if vst3_class.is_none()
-        && lane.is_none_or(|lane| lane.touch.is_empty())
-        && let Some(base) = crate::capture_automation::continuous_base(&project, device, target)?
+    let base = if vst3_class.is_some() {
+        curve
+            .plugin_base
+            .map(|v| hex_project::AutomationValue::new(v.normalized() as f32))
+            .transpose()
+            .map_err(|e| e.0)?
+    } else {
+        crate::capture_automation::continuous_base(&project, device, target)?
+    };
+    if lane.is_none_or(|lane| lane.touch.is_empty())
+        && let Some(base) = base
     {
+        let resumes = &curve.resumes;
         // A return to a different knob is a new movement. Keep the prior
         // value through the preceding sample without creating a Step node.
         if !resumes.is_empty() {

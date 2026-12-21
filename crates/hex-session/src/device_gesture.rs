@@ -19,6 +19,7 @@ use machine::{Active, ActiveKind};
 pub(crate) use machine::{GestureMachine, GestureOutcome, GesturePreparation, PreparedGesture};
 use targets::*;
 mod plugin_parameter;
+pub(crate) use plugin_parameter::plugin_snapshot;
 mod preparation;
 pub use eq_creation::EqNodeCreationSnapshot;
 pub use plugin_parameter::PluginGesturePreparation;

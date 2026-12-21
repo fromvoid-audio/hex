@@ -258,6 +258,7 @@ pub(crate) struct Plugins {
     parameter_conversion: Option<parameter_conversion::Conversion>,
     observed_parameters: Vec<parameters::ObservedInventory>,
     parameter_gesture: Option<parameter_gesture::Gesture>,
+    held_parameters: Vec<parameter_gesture::Gesture>,
     editor_recording: Option<editor_recording::Recording>,
     // At most two control records: a late prior point and the current point.
     confirmed_parameters:
@@ -511,17 +512,19 @@ impl Plugins {
         self.observed_parameters.clear();
         self.cached_canonical_bases.clear();
         self.cached_constructor_bases.clear();
-        if let Some(gesture) = self.parameter_gesture.as_mut() {
-            gesture.recording_output_closed();
-        }
-        self.collect_parameter_observations();
-        if !self
-            .parameter_gesture
-            .as_ref()
-            .is_some_and(parameter_gesture::Gesture::has_retired_delivery)
-        {
-            self.parameter_gesture = None;
-        }
+        self.for_each_parameter(|plugins| {
+            if let Some(gesture) = plugins.parameter_gesture.as_mut() {
+                gesture.recording_output_closed();
+            }
+            plugins.collect_parameter_observations();
+            if !plugins
+                .parameter_gesture
+                .as_ref()
+                .is_some_and(parameter_gesture::Gesture::has_retired_delivery)
+            {
+                plugins.parameter_gesture = None;
+            }
+        });
         for source in &mut self.sources {
             source.edit_backlog = false;
             if source.editor_retirement.lease.is_some() {

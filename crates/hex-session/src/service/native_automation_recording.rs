@@ -1,4 +1,4 @@
-//! Held native lanes keep their original writers. The audio client supplies delivery
+//! Held native and VST3 lanes keep their original writers. The audio client supplies delivery
 //! receipts and retains a batch until Session acknowledges its admission.
 //! The disk worker seals the file independently of callback and UI lifetimes.
 use super::Session;
@@ -8,6 +8,7 @@ pub use native_recovery::{
     MAX_NATIVE_RECOVERY_CONTINUATION_EVENTS, NativeRecoveryContinuation, NativeRecoveryTerminal,
     copy_native_recovery_on_control,
 };
+mod plugin_latch;
 mod plugin_observation;
 pub use plugin_observation::{
     FailedPluginContinuation, MAX_FAILED_PLUGIN_EDITOR_OBSERVATIONS, copy_failed_plugin_on_control,
@@ -93,10 +94,17 @@ struct VerifiedPluginCopy {
     observations: Vec<super::PluginParameterObservation>,
 }
 
+#[derive(Default)]
+pub(in crate::service) struct LatchCurve {
+    pub resumes: std::collections::BTreeSet<u64>,
+    pub plugin_base: Option<crate::device_gesture::PluginParameterValue>,
+}
+
 struct Active {
     latch: bool,
     resume_pending: bool,
-    resumes: std::collections::BTreeSet<u64>,
+    plugin: Option<Box<plugin_latch::Hold>>,
+    curve: LatchCurve,
     scope: DeviceAutomationTakeScope,
     source: DeviceAutomationSource,
     input: DeviceDraftInput,
@@ -137,21 +145,16 @@ impl Lane {
         source: DeviceAutomationSource,
         directory: &Path,
     ) -> Result<Step, String> {
-        let target = scope
-            .target
-            .native()
-            .ok_or("latch requires a native parameter")?;
         let mut lanes = self.active.iter().chain(&self.held);
-        if lanes
-            .clone()
-            .filter(|lane| {
-                lane.scope
-                    .target
-                    .native()
-                    .is_some_and(|input| input.device() == target.device())
+        if matches!(scope.target, DeviceCaptureTarget::Vst3Group(_))
+            || scope.target.native().is_some_and(|target| {
+                lanes
+                    .clone()
+                    .filter_map(|lane| lane.scope.target.native())
+                    .filter(|input| input.device() == target.device())
+                    .count()
+                    >= hex_engine::MAX_TRANSIENT_BATCH
             })
-            .count()
-            >= hex_engine::MAX_TRANSIENT_BATCH
             || self.held.len() + usize::from(self.active.is_some())
                 >= hex_engine::MAX_CONCURRENT_NATIVE_OVERRIDES
             || lanes.any(|lane| {
@@ -237,7 +240,8 @@ impl Lane {
         self.active = Some(Active {
             latch: false,
             resume_pending: false,
-            resumes: Default::default(),
+            plugin: None,
+            curve: Default::default(),
             scope,
             source,
             input,
@@ -366,7 +370,7 @@ impl Lane {
             .active
             .as_mut()
             .ok_or("device automation take is no longer active")?;
-        // The editor drains the previous lane before changing focus.
+        // Each delivery names its own lane, independently of editor focus.
         // Mark only the first accepted batch after returning to a held lane.
         if let Some(index) = self.held.iter().position(|lane| lane.scope == scope) {
             std::mem::swap(active, &mut self.held[index]);
@@ -386,6 +390,14 @@ impl Lane {
             action
         };
         while active.input.poll().is_some() {}
+        if matches!(
+            action,
+            DeviceAutomationTakeAction::Append(_) | DeviceAutomationTakeAction::AppendVst3(_)
+        ) && active.resume_pending
+            && active.curve.resumes.len() >= hex_project::MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE
+        {
+            return Err("automation latch resume limit reached".into());
+        }
         let progress = match action {
             #[cfg(feature = "recording-fault-test-support")]
             DeviceAutomationTakeAction::InjectWriterFailure => {
@@ -404,19 +416,17 @@ impl Lane {
             | DeviceAutomationTakeAction::KeepNativeRecoveryCopy { .. } => {
                 return Err("invalid active automation recovery action".into());
             }
-            DeviceAutomationTakeAction::Begin | DeviceAutomationTakeAction::BeginLatch => {
+            DeviceAutomationTakeAction::Begin
+            | DeviceAutomationTakeAction::BeginLatch
+            | DeviceAutomationTakeAction::BeginPluginLatch(_)
+            | DeviceAutomationTakeAction::ChangePluginLatch(_)
+            | DeviceAutomationTakeAction::ReleasePluginLatch => {
                 return Err("device automation take is already active".into());
             }
             DeviceAutomationTakeAction::PluginObservation(_) => {
                 return Err("nested plugin observation is unavailable".into());
             }
             DeviceAutomationTakeAction::Append(batch) => {
-                if active.resume_pending
-                    && active.resumes.len()
-                        >= hex_project::MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE
-                {
-                    return Err("automation latch resume limit reached".into());
-                }
                 if active
                     .input
                     .append_delivered(
@@ -432,7 +442,7 @@ impl Lane {
                     if active.resume_pending
                         && let Some((_, application)) = batch.first()
                     {
-                        active.resumes.insert(application.arrangement_frame);
+                        active.curve.resumes.insert(application.arrangement_frame);
                         active.resume_pending = false;
                     }
                     Progress::Appended
@@ -460,6 +470,15 @@ impl Lane {
                     .append_vst3_delivered(target, scope.stamp, batch)?
                     .is_some()
                 {
+                    if active.resume_pending
+                        && let Some((_, application)) = batch.first()
+                    {
+                        active
+                            .curve
+                            .resumes
+                            .insert(application.origin.content_frame);
+                        active.resume_pending = false;
+                    }
                     Progress::Appended
                 } else {
                     Progress::Backpressured
@@ -533,7 +552,7 @@ impl Lane {
                     return Ok(Step::Progress(Progress::Pending));
                 };
                 let source = active.source;
-                let resumes = std::mem::take(&mut active.resumes);
+                let curve = std::mem::take(&mut active.curve);
                 self.active = self.held.pop();
                 let step = self.resolve(
                     session,
@@ -541,7 +560,7 @@ impl Lane {
                     current,
                     (scope, source),
                     outcome,
-                    &resumes,
+                    &curve,
                 )?;
                 if (matches!(action, DeviceAutomationTakeAction::PollDeferred)
                     || self.active.is_some())
@@ -598,7 +617,7 @@ impl Lane {
                         },
                     }
                     .vst3_class_in_source(session.project())
-                    .is_ok()
+                    .is_ok_and(|class| class == Some(target.class))
                 }
                 DeviceCaptureTarget::Vst3Group(target) => {
                     hex_storage::automation_draft::DraftTarget::Vst3Group(target.draft)
@@ -656,7 +675,7 @@ impl Lane {
         current: AudioSourceContext,
         (scope, source): (DeviceAutomationTakeScope, DeviceAutomationSource),
         outcome: DraftWorkerOutcome,
-        resumes: &std::collections::BTreeSet<u64>,
+        curve: &LatchCurve,
     ) -> Result<Step, String> {
         if let Some(reason) = outcome.failure.as_deref() {
             let path = outcome.path.clone();
@@ -716,7 +735,7 @@ impl Lane {
             document_base,
             &mut take,
             scope.stamp,
-            resumes,
+            curve,
         )
         .map_err(|error| retained_error(&outcome.path, &error))?;
         Ok(Step::Commit(Box::new(command), outcome.path))

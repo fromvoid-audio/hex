@@ -131,7 +131,10 @@ impl Plugins {
         if self.parameters.is_some()
             || self.parameter_conversion.is_some()
             || self.restore.is_some()
-            || self.parameter_gesture.is_some()
+            || self
+                .parameter_gesture
+                .as_ref()
+                .is_some_and(|gesture| !gesture.can_park())
         {
             return Err("vst3 controller is busy · try again".into());
         }

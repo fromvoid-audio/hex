@@ -1,4 +1,4 @@
-//! One live VST3 gesture on the exact original output and source. The caller
+//! Keyed live VST3 gestures on the exact original output and source. The caller
 //! keeps canonical history and the actual native source stays in Root.
 mod execution;
 use super::*;
@@ -75,6 +75,18 @@ pub(super) struct Gesture {
     recording_context: Option<delivery::Context>,
     recording_closed: bool,
     recording_interrupted: bool,
+}
+
+impl Gesture {
+    pub(super) fn can_park(&self) -> bool {
+        self.recording
+            && self.pending.is_none()
+            && self.commit.is_none()
+            && !self.recorded_release
+            && !self.recording_closed
+            && !self.recording_interrupted
+            && self.live.as_ref().is_some_and(|live| !live.invalidated)
+    }
 }
 
 fn refused(reason: impl Into<String>) -> Error {
@@ -291,6 +303,20 @@ impl Plugins {
             .native_source_endpoint_status(source.binding)
             .is_some_and(|(_, live)| !live))
     }
+    // Only control-side recording holds may yield focus. Polling still owns
+    // invalidated loans until the output has retired each delivery.
+    pub(super) fn for_each_parameter(&mut self, mut visit: impl FnMut(&mut Self)) {
+        visit(self);
+        let current = self.parameter_gesture.take();
+        let mut held = std::mem::take(&mut self.held_parameters);
+        for i in (0..held.len()).rev() {
+            self.parameter_gesture = Some(held.swap_remove(i));
+            visit(self);
+            held.extend(self.parameter_gesture.take());
+        }
+        self.parameter_gesture = current;
+        self.held_parameters = held;
+    }
     pub(in crate::native_audio) fn parameter_gesture(
         &mut self,
         control: &mut PublicationControl,
@@ -341,7 +367,23 @@ impl Plugins {
                 return Err(refused("stopped vst3 restoration was refused"));
             }
             self.release_accepted_commit(control, input.context());
-            if self.parameter_gesture.is_some() || self.restore.is_some() {
+            if !self.held_parameters.is_empty() || self.parameter_gesture.is_some() {
+                let mut all = self.parameter_gesture.iter().chain(&self.held_parameters);
+                if !input.records_touch()
+                    || all.clone().count() >= hex_engine::MAX_CONCURRENT_NATIVE_OVERRIDES
+                    || all.any(|g| {
+                        !g.can_park()
+                            || g.origin.context != origin.context
+                            || g.key == snapshot.key
+                            || (g.origin.device == origin.device
+                                && g.origin.parameter == origin.parameter)
+                    })
+                {
+                    return Err(refused("vst3 controller is busy"));
+                }
+                self.held_parameters.extend(self.parameter_gesture.take());
+            }
+            if self.restore.is_some() {
                 return Err(refused("vst3 controller is busy"));
             }
             self.yield_parameters_to_control(control, input.context(), cancellation)
@@ -549,6 +591,23 @@ impl Plugins {
             }
             self.parameter_gesture = Some(gesture);
             return Ok(Prepared::Applied);
+        }
+        let snapshot = match input.operation() {
+            PluginGesturePreparation::Preview(snapshot)
+            | PluginGesturePreparation::Restore { snapshot, .. }
+            | PluginGesturePreparation::Commit(snapshot) => snapshot,
+            PluginGesturePreparation::Begin { .. } => {
+                return Err(refused("vst3 gesture already began"));
+            }
+        };
+        if let Some(index) = self
+            .held_parameters
+            .iter()
+            .position(|g| g.matches(snapshot))
+        {
+            let other = self.held_parameters.swap_remove(index);
+            self.held_parameters
+                .extend(self.parameter_gesture.replace(other));
         }
         let mut gesture = self.parameter_gesture.take().ok_or_else(lost)?;
         let source_has_authored = self.source_has_authored(gesture.binding);

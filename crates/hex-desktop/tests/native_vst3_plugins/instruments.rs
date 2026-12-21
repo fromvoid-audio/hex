@@ -1800,6 +1800,7 @@ fn recorded_session_gesture_commits_one_take_and_reopens() {
             assert!(matches!(
                 case.as_str(),
                 "session_record"
+                    | "session_latch"
                     | "session_record_changed"
                     | "session_first_lane"
                     | "session_first_lane_with_other"
@@ -4180,7 +4181,7 @@ fn verify_instrument_takeover(
             );
         }
     }
-    let query = |h: &mut ResidentHarness, request_id| {
+    let query_parameter = |h: &mut ResidentHarness, request_id, parameter| {
         let context = h.submitted.unwrap().1.context;
         h.run(Request::QueryPluginParameters(PluginParameterQuery {
             context,
@@ -4196,17 +4197,18 @@ fn verify_instrument_takeover(
             .rows
             .unwrap()
             .into_iter()
-            .find(|row| row.id == 7)
+            .find(|row| row.id == parameter)
             .unwrap();
         PluginParameterOrigin {
             context,
             device,
-            parameter: 7,
+            parameter,
             page_first: row.page_first,
             metadata_revision: row.metadata_revision,
             initial: PluginParameterValue::new(row.normalized).unwrap(),
         }
     };
+    let query = |h: &mut ResidentHarness, id| query_parameter(h, id, 7);
     let send = |h: &mut ResidentHarness, client: &mut GestureClient, accepted: bool| {
         let request = client.next_request().unwrap();
         client.mark_submitted();
@@ -4280,6 +4282,100 @@ fn verify_instrument_takeover(
     if case.starts_with("session_") {
         let origin = query(h, 12);
         let binding = h.plugin_progress.lock().unwrap().binding;
+        if case == "session_latch" {
+            use hex_session::service::automation_draft::{DraftProvenance, Vst3CaptureTarget};
+            use hex_session::service::{
+                DeviceAutomationTakeAction as Action, DeviceAutomationTakeProgress as Progress,
+                DeviceAutomationTakeScope, DeviceCaptureTarget,
+            };
+            let status = h.audio.as_ref().unwrap().status().unwrap();
+            let source = status.recording_source().unwrap();
+            let epoch = status.transport_epoch.load(Acquire);
+            let scope = |parameter| DeviceAutomationTakeScope {
+                target: DeviceCaptureTarget::Vst3(Vst3CaptureTarget {
+                    device,
+                    parameter,
+                    class,
+                    binding: binding.unwrap(),
+                }),
+                stamp: DraftProvenance {
+                    sample_rate: 48000,
+                    output_identity: source.output_identity,
+                    project_generation: origin.context.project_generation,
+                    editor_revision: origin.context.editor_revision,
+                    audio_revision: source.audio_revision,
+                    transport_epoch: epoch,
+                    gesture_serial: u64::from(parameter),
+                },
+            };
+            let mut request_id = 600;
+            let mut take = |h: &mut ResidentHarness, parameter, action| {
+                request_id += 1;
+                let event = super::automation::edit_with_running_callback(
+                    h,
+                    Request::DeviceAutomationTake {
+                        request_id,
+                        scope: scope(parameter),
+                        action,
+                    },
+                );
+                assert!(
+                    event.error.is_none(),
+                    "request {request_id} {:?}",
+                    event.error
+                );
+                event.device_automation_take_complete.unwrap().progress
+            };
+            let change = |v| Action::ChangePluginLatch(PluginParameterValue::new(v).unwrap());
+            assert_eq!(
+                take(h, 7, Action::BeginPluginLatch(origin)),
+                Progress::Started
+            );
+            assert_eq!(take(h, 7, change(0.75)), Progress::Appended);
+            let other = query_parameter(h, 13, 11);
+            assert_eq!(
+                take(h, 11, Action::BeginPluginLatch(other)),
+                Progress::Started
+            );
+            assert_eq!(take(h, 11, change(0.25)), Progress::Appended);
+            assert_eq!(take(h, 7, change(0.625)), Progress::Appended);
+            for parameter in [11, 7] {
+                assert_eq!(
+                    take(h, parameter, Action::ReleasePluginLatch),
+                    Progress::Sealing
+                );
+                let until = Instant::now() + Duration::from_secs(1);
+                loop {
+                    let result = take(h, parameter, Action::PollDeferred);
+                    if result == Progress::Deferred {
+                        break;
+                    }
+                    assert_eq!(result, Progress::Pending);
+                    assert!(Instant::now() < until);
+                }
+            }
+            for parameter in [11, 7] {
+                let event = super::automation::edit_with_running_callback(
+                    h,
+                    Request::DeviceAutomationTake {
+                        request_id: 700 + u64::from(parameter),
+                        scope: scope(parameter),
+                        action: Action::CommitDeferred,
+                    },
+                );
+                assert!(event.error.is_none(), "{:?}", event.error);
+                let lane = event
+                    .state
+                    .project
+                    .device(device)
+                    .unwrap()
+                    .automation_target(hex_project::DeviceAutomationTarget::Vst3 { parameter })
+                    .unwrap();
+                assert!(!lane.points.is_empty() && lane.touch.is_empty());
+                (applied, _) = h.applied(applied);
+            }
+            return;
+        }
         client.begin_plugin_recording(origin).unwrap();
         assert_eq!(send(h, &mut client, true).state.project.as_ref(), &before);
         #[cfg(feature = "recording-fault-test-support")]
@@ -5021,7 +5117,15 @@ fn verify_instrument_takeover(
             outgoing,
         };
         use AutomationInterpolation::{Linear, Step};
-        let mut points = vec![point(BeatTime::ZERO, base, Step)];
+        // Existing authored Step segments survive a punch. A new
+        // continuous lane instead guards both boundaries one frame apart.
+        let outside = if first_lane { Linear } else { Step };
+        let mut points = vec![point(BeatTime::ZERO, base, outside)];
+        if first_lane {
+            let map = before.tempo_map();
+            let frame = map.beat_to_frame(start).unwrap();
+            points.push(point(map.frame_to_beat(frame - 1).unwrap(), base, Linear));
+        }
         if case == "session_recover" {
             points.extend(values.iter().map(|&(beat, value)| point(beat, value, Step)));
         } else {
@@ -5035,9 +5139,9 @@ fn verify_instrument_takeover(
                 .tempo_map()
                 .frame_to_beat(end_frame.unwrap() - 1)
                 .unwrap();
-            points.push(point(hold, c, Step));
-            if c != base {
-                points.push(point(release, base, Step));
+            points.push(point(hold, c, Linear));
+            if first_lane || c != base {
+                points.push(point(release, base, outside));
             }
             assert_eq!(lane.points, points);
         }

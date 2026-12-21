@@ -362,6 +362,29 @@ impl WorkerLoop {
                     || tuning_gesture.snapshot().is_some();
                 let result = if matches!(
                     action,
+                    DeviceAutomationTakeAction::BeginPluginLatch(_)
+                        | DeviceAutomationTakeAction::ChangePluginLatch(_)
+                        | DeviceAutomationTakeAction::ReleasePluginLatch
+                ) {
+                    if scope.context() != current
+                        || gesture_active
+                        || !plugin_recording.close_safe()
+                    {
+                        Err("vst3 latch requires the current resident source".into())
+                    } else if let Some(sink) = events.resident_audio() {
+                        native_automation_take.plugin_latch(
+                            session,
+                            document_base,
+                            *scope,
+                            action,
+                            sink,
+                            recovery.as_deref(),
+                        )
+                    } else {
+                        Err("vst3 latch output unavailable".into())
+                    }
+                } else if matches!(
+                    action,
                     DeviceAutomationTakeAction::Begin | DeviceAutomationTakeAction::BeginLatch
                 ) {
                     (|| {
