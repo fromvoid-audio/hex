@@ -138,11 +138,11 @@
         "base": "d6258943b351c550c3bf2216f1136d8171866d82",
         "format": 1,
         "manual_path": "docs/manual/manual.md",
-        "section_sha256": "67c40c2b433923ac5e2ebdd43762ed8a2de5ac7a3af182008776d9953f8a6382",
+        "section_sha256": "85a5d5fb30f394d8b8b9b942bfff89825f033ceace5a54787294735b7848c1e1",
         "source": "5fc9f2110f21aa3323cba8fb9c3cfe5b2ed7ad0c",
         "version": "0.1.2"
       },
-      "input_sha256": "1251cba2b4605db2fc07945d28ffc1b3e8d29d70d334631a7d4cc51bf3c2a034",
+      "input_sha256": "8e8fa04513ad7609755c371d7ddf5294ebce0be979f29631d335e34f47bfaf70",
       "result": {
         "entries": [
           {
@@ -187,6 +187,14 @@
           },
           {
             "category": "improvements",
+            "text": "track → remove empty and muted-only tracks… checks every regular track in arrangement and session, including hidden tracks. the confirmation counts tracks with no clips or only deactivated clips. mixer mute alone does not qualify. groups, returns, main, and retained source paths needed by surviving tracks stay in place"
+          },
+          {
+            "category": "improvements",
+            "text": "devices and automation on removed tracks go with them. undo once to restore them all."
+          },
+          {
+            "category": "improvements",
             "text": "group and track actions: move tracks to groups from the track context menu, apply group color to member tracks, clear muted clips from the track header menu, and collapse grouped tracks into a single bounced track in place."
           },
           {
@@ -220,11 +228,11 @@
         "base": "5fc9f2110f21aa3323cba8fb9c3cfe5b2ed7ad0c",
         "format": 1,
         "manual_path": "docs/manual/manual.md",
-        "section_sha256": "b98c77daa801b5767c957299af756c5867790a7f3c19b2bc95e26045a9f494ee",
+        "section_sha256": "37da16e348f0f16215d93c469ef6fb068d2a403d1d1dfdad1e8126baf7120c90",
         "source": "73d5c1a2f9a4ed8a009e067eef1d97d5885b6cea",
         "version": "0.1.3"
       },
-      "input_sha256": "b50993a466c5b310fade4db87f412f9be9014c9fd3d5d55e57bc7902cf9353e0",
+      "input_sha256": "e09515fd8abeedca516060ce10a3b92996ffe7e2eef9585e1b2ce3371e2f4947",
       "result": {
         "entries": [
           {
@@ -241,7 +249,7 @@
           },
           {
             "category": "features",
-            "text": "use fx to bypass processing on a track or on main while keeping instruments audible. use mono on main to sum its output to mono. both controls save with the project."
+            "text": "use fx to bypass processing on a track or on main while keeping instruments audible. use mono beside the spectrum filters to sum the mix or reference to mono. both controls save with the project."
           },
           {
             "category": "features",
@@ -664,6 +672,180 @@
           {
             "category": "fixes",
             "text": "click the audio miss badge to open a copyable report of recent callback deadline misses. streaming failures before a main device insertion now report more precise errors."
+          }
+        ],
+        "reason": ""
+      }
+    },
+    {
+      "generated_at": "2026-12-21T10:21:37.533487+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "499556490e1b2aae927ce81d4d5698e16bcca3e4",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "3c3e423dac16e09c917c69a1c4e7cab991c271b8a26fafbe86e549987d4bac1e",
+        "source": "814883abb3c25d4d70ac777303b73c5d1d2bea31",
+        "version": "0.1.7"
+      },
+      "input_sha256": "56ff1be704fbc4223e395e24554c602c4adba501183fca4c5fac48f576733f99",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "play dyadra, a new two-layer instrument with 25 oscillator models, per-layer filters and resonators, expressive voice routing and cross-layer modulation."
+          },
+          {
+            "category": "features",
+            "text": "build wavetable sounds with two independent stereo oscillators, a sub, two filters and a modulation matrix. import a wav file or start with one of five original presets."
+          },
+          {
+            "category": "features",
+            "text": "chop a loaded sampler loop at its transients, sync its length to beats independently of pitch or explore it with grains and moving waveform playheads."
+          },
+          {
+            "category": "features",
+            "text": "turn an arrangement scene into a playable console scene while preserving later entrances, multiple clips and gaps on the original tracks."
+          },
+          {
+            "category": "features",
+            "text": "draw a beat-synced modulation curve and map it to a device or mixer control. use the starting duck shape or paint your own rhythm."
+          },
+          {
+            "category": "features",
+            "text": "switch between the waveform and reference player beside the live spectrum. isolate and combine listening bands to compare the same frequencies in your mix and reference."
+          },
+          {
+            "category": "features",
+            "text": "shape a kick with drum bus. tune the low resonance, adjust its decay and control the attack independently of compression and drive."
+          },
+          {
+            "category": "features",
+            "text": "link dyadra’s envelopes, process two lfos per layer and route per-note expression or movement from one layer to the other. choose polyphony or mono glide."
+          },
+          {
+            "category": "features",
+            "text": "scan and warp independent wavetable banks, route two filters in serial, parallel or split mode and shape the sound with three looping envelopes, two synced lfos and stereo unison."
+          },
+          {
+            "category": "features",
+            "text": "edit sampler amplitude, filter and pitch envelopes directly. adjust grain position during playback and watch the active reads on the waveform."
+          },
+          {
+            "category": "features",
+            "text": "save a track’s device chain and separate out effects as the default for new tracks. clear the default from the track menu."
+          },
+          {
+            "category": "features",
+            "text": "see finer treble detail in eq and the project spectrum. new eq nodes stay under the pointer when soloing a track, and double-click removes a node on release."
+          },
+          {
+            "category": "improvements",
+            "text": "hold option and drag either clip header edge to repeat audio or midi. with several clips selected, resize all their loops together while each keeps its own cycle."
+          },
+          {
+            "category": "improvements",
+            "text": "press shift+d on selected track headers to duplicate their setup without clips. use track → remove empty and muted-only tracks… to clean up unused tracks in one undoable edit."
+          },
+          {
+            "category": "improvements",
+            "text": "press command+y to paste over the full span of an arrangement selection, including gaps. edit clips and time ranges directly on group tracks, including folded subgroups."
+          },
+          {
+            "category": "improvements",
+            "text": "draw or move midi notes beyond clip boundaries. split a midi loop into two independently editable repeating clips. moving notes across the playhead keeps audio running."
+          },
+          {
+            "category": "improvements",
+            "text": "consolidate matching audio and midi repeats into compact looping clips. long waveforms and note overviews remain visible across tempo changes."
+          },
+          {
+            "category": "improvements",
+            "text": "resize grouped audio from several source files. when editable grouping cannot represent a selection, g can consolidate it into audio while leaving track effects and routing live."
+          },
+          {
+            "category": "improvements",
+            "text": "arrangement resizes and splits observe a minimum length of 1/64 of a whole note. overwriting material removes shorter remnants in the same edit."
+          },
+          {
+            "category": "improvements",
+            "text": "clips fall silent while you drag them and return on drop or cancellation. live trims and loop resizing have smoother transitions."
+          },
+          {
+            "category": "improvements",
+            "text": "launch locators inside scenes from the main lane. queued play triangles pulse, and the scene filter appears below the arrangement ruler."
+          },
+          {
+            "category": "improvements",
+            "text": "assign a reusable colored tag from a track header. choose custom clip colors or restore track color inheritance. appearance settings can balance the numbered palette colors."
+          },
+          {
+            "category": "improvements",
+            "text": "drag the spectrum’s listening filter edges to adjust cutoffs. command-click to combine bands, click a modified preset to reset it and use mono beside the listening bands."
+          },
+          {
+            "category": "features",
+            "text": "click the track arm control for recording or option-click it for output sampling. the same control shows which mode is armed."
+          },
+          {
+            "category": "features",
+            "text": "pause playback and let delays and reverbs ring out. click stop again or press escape again to clear the tails."
+          },
+          {
+            "category": "features",
+            "text": "keep sounding notes and latency-compensated audio through live loop toggles. stopping automation recording preserves device timing."
+          },
+          {
+            "category": "features",
+            "text": "check the measured callback size and period in audio settings, including the requested buffer size when it differs."
+          },
+          {
+            "category": "features",
+            "text": "experimental windows builds support recording and optional asio playback and capture."
+          },
+          {
+            "category": "improvements",
+            "text": "drag selected browser audio files together into arrangement. the browser icon picker now offers 96 designs, and classified plug-ins use the native instrument and effect icons."
+          },
+          {
+            "category": "improvements",
+            "text": "new project folders and numbered builds include the project tempo by default. turn off include bpm in project names in editing settings to omit it."
+          },
+          {
+            "category": "improvements",
+            "text": "project opening shows progress and blocks editor input until loading finishes. missing files no longer prevent opening when the project or recovery journal no longer uses them."
+          },
+          {
+            "category": "improvements",
+            "text": "queue vst3 scans and remove stale entries for deleted bundles when rescanning folders. cleanup can run even when the scanning helper is unavailable."
+          },
+          {
+            "category": "improvements",
+            "text": "import saved track groups with oversized audio using streaming. unsupported aifc preview errors now identify the codec."
+          },
+          {
+            "category": "fixes",
+            "text": "reduce playback startup overruns on macos and prevent short streamed starts from dropping out at the next page. cancelling a clip edit keeps its live streamed files available."
+          },
+          {
+            "category": "fixes",
+            "text": "preserve individual fades, silent gaps and timing across long audio loops, including reversed and warped material. repeated midi controller and pitch bend events follow their cycles."
+          },
+          {
+            "category": "fixes",
+            "text": "fix playback dips and lingering notes after loop resizing. preserve queued track audio during edits with main latency compensation."
+          },
+          {
+            "category": "fixes",
+            "text": "improve vst3 editor opening, first-click focus and parameter changes after release. pending edits can finish before saving while stopped, and refused edits have workspace recovery options."
+          },
+          {
+            "category": "fixes",
+            "text": "keep spectrum labels and analysis visible when changing tracks. dropping a browser file onto the reference player stops its preview."
+          },
+          {
+            "category": "fixes",
+            "text": "report recording worker shutdown failures. filtered diagnostic log copies retain errors and preceding actions, and audio deadline misses and streaming starvation are logged alongside editor activity."
           }
         ],
         "reason": ""
