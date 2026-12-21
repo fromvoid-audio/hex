@@ -41,7 +41,7 @@ hex-audio = { path = "../hex-audio" }
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "macos-blade", "windows-manifest"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "=0.31.3", features = ["poll", "signal", "process", "resource", "user"] }
+nix = { version = "=0.31.3", features = ["fs", "poll", "signal", "process", "resource", "user"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
 nix = { version = "=0.31.3", features = ["time"] }
