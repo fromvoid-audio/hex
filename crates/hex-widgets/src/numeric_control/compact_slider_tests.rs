@@ -1405,4 +1405,14 @@ fn native_device_wheel_bursts_fine_cancel_and_owner_finalization(cx: &mut TestAp
             NumericEventPhase::Commit
         ]
     );
+    for position in [93, 0, 127, 32] {
+        control.update(cx, |c, cx| c.set_from_controller(position, cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        visual.run_until_parked();
+        assert_eq!(
+            control.read_with(cx, |c, _| c.value()),
+            f64::from(position) / 127.
+        );
+    }
 }

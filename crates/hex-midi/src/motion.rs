@@ -5,7 +5,7 @@ use crate::Decoder;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// Relative modes encode negatives as two’s complement, offset binary or sign magnitude.
-/// Absolute mode accumulates differences independently per port, channel and CC.
+/// Absolute mode maps the latest 7-bit position directly to control travel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KnobMode {
     Relative = 1,
@@ -22,34 +22,38 @@ pub(crate) struct Activity {
     motion: AtomicU64,
 }
 
-/// A single value cannot identify a controller format. Recognize common
-/// unit ticks immediately, then follow position once a knob sends other values.
-/// Explicit formats bypass detection, including accelerated relative encoders.
-#[cfg(any(test, target_os = "macos"))]
-#[derive(Clone, Copy)]
-enum Position {
-    Unknown,
-    Tick(u8),
-    Absolute(u8),
+/// Latest absolute position or accumulated relative travel for one editor frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KnobMotion {
+    Steps(i32),
+    Position(u8),
 }
 
-#[cfg(any(test, target_os = "macos"))]
-impl Position {
-    fn travel(&mut self, value: u8, auto: bool) -> i32 {
-        let tick = match value {
-            1 | 65 => 1,
-            127 | 63 => -1,
-            _ => 0,
-        };
-        let previous = *self;
-        if auto && !matches!(previous, Self::Absolute(_)) && tick != 0 {
-            *self = Self::Tick(value);
-            return tick;
+impl KnobMotion {
+    // Low bit tags a position, leaving 31 signed bits for relative travel.
+    fn decode(bits: u32) -> Self {
+        if bits & 1 == 0 {
+            Self::Steps((bits as i32) >> 1)
+        } else {
+            Self::Position((bits >> 1) as u8)
         }
-        *self = Self::Absolute(value);
-        match previous {
-            Self::Unknown => 0,
-            Self::Tick(old) | Self::Absolute(old) => i32::from(value) - i32::from(old),
+    }
+
+    #[cfg(any(test, target_os = "macos"))]
+    fn encode(self) -> u32 {
+        match self {
+            Self::Steps(n) => (n.clamp(i32::MIN / 2, i32::MAX / 2) as u32) << 1,
+            Self::Position(v) => (u32::from(v) << 1) | 1,
+        }
+    }
+
+    #[cfg(any(test, target_os = "macos"))]
+    fn advance(self, delta: i32) -> Self {
+        match self {
+            Self::Steps(n) => Self::Steps(n.saturating_add(delta)),
+            Self::Position(v) => {
+                Self::Position(i32::from(v).saturating_add(delta).clamp(0, 127) as u8)
+            }
         }
     }
 }
@@ -58,11 +62,11 @@ impl Position {
 pub(crate) struct Reader {
     decoder: Decoder,
     config: u32,
-    positions: [[Position; 128]; 16],
+    absolute: [[bool; 128]; 16],
 }
 
 // Single editor writer. The upper word fences old callbacks on focus changes.
-// Low word accumulates signed steps until the next editor frame.
+// Low word coalesces motion until the next editor frame.
 impl Activity {
     pub fn configure(&self, mode: Option<KnobMode>, filter: ChannelFilter) {
         let channel = match filter {
@@ -76,8 +80,8 @@ impl Activity {
             Relaxed,
         );
     }
-    pub fn take(&self) -> i32 {
-        self.motion.fetch_and(!u64::from(u32::MAX), Relaxed) as i32
+    pub fn take(&self) -> KnobMotion {
+        KnobMotion::decode(self.motion.fetch_and(!u64::from(u32::MAX), Relaxed) as u32)
     }
 }
 
@@ -87,7 +91,7 @@ impl Default for Reader {
         Self {
             decoder: Decoder::default(),
             config: 0,
-            positions: [[Position::Unknown; 128]; 16],
+            absolute: [[false; 128]; 16],
         }
     }
 }
@@ -103,11 +107,11 @@ impl Reader {
         }
         if config != self.config {
             self.config = config;
-            self.positions.fill([Position::Unknown; 128]);
+            self.absolute.fill([false; 128]);
             self.decoder = Decoder::default();
         }
         let channel = (config >> 3) & 31;
-        let mut delta = 0i32;
+        let mut packet = KnobMotion::Steps(0);
         for &byte in data.iter().take(crate::framing::CALLBACK_BYTES) {
             let Some([status, cc, value]) = self.decoder.knob_message(byte) else {
                 continue;
@@ -117,9 +121,18 @@ impl Reader {
                 continue;
             }
             let v = i32::from(value);
-            delta += if mode == KnobMode::Absolute as u32 || mode == KnobMode::Auto as u32 {
-                self.positions[usize::from(ch)][usize::from(cc)]
-                    .travel(value, mode == KnobMode::Auto as u32)
+            let absolute = &mut self.absolute[usize::from(ch)][usize::from(cc)];
+            // Unit ticks are ambiguous until a position-only value arrives.
+            if mode == KnobMode::Absolute as u32
+                || (mode == KnobMode::Auto as u32
+                    && (*absolute || !matches!(value, 1 | 127 | 63 | 65)))
+            {
+                *absolute = true;
+                packet = KnobMotion::Position(value);
+                continue;
+            }
+            let delta = if mode == KnobMode::Auto as u32 {
+                if matches!(value, 1 | 65) { 1 } else { -1 }
             } else if mode == KnobMode::Offset as u32 {
                 v - 64
             } else if mode == KnobMode::Signed as u32 && v >= 64 {
@@ -129,8 +142,9 @@ impl Reader {
             } else {
                 v
             };
+            packet = packet.advance(delta);
         }
-        if delta == 0 {
+        if packet == KnobMotion::Steps(0) {
             return;
         }
         // Never wait on another port. Drop this packet's motion on sustained contention.
@@ -138,10 +152,13 @@ impl Reader {
             if (word >> 32) as u32 != config {
                 return;
             }
-            let next = (word as i32).saturating_add(delta);
+            let next = match packet {
+                KnobMotion::Position(_) => packet,
+                KnobMotion::Steps(n) => KnobMotion::decode(word as u32).advance(n),
+            };
             match activity.motion.compare_exchange(
                 word,
-                (u64::from(config) << 32) | u64::from(next as u32),
+                (u64::from(config) << 32) | u64::from(next.encode()),
                 Relaxed,
                 Relaxed,
             ) {
@@ -155,18 +172,33 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use KnobMotion::{Position, Steps};
+    #[test]
+    fn absolute_sweep_replaces_the_starting_offset_even_when_frames_skip() {
+        let a = Activity::default();
+        let mut r = Reader::default();
+        for mode in [KnobMode::Absolute, KnobMode::Auto] {
+            a.configure(Some(mode), ChannelFilter::Omni);
+            r.observe(&a, &[0xb0, 1, 93, 1, 61, 1, 0]);
+            assert_eq!(a.take(), Position(0));
+            assert_eq!(a.take(), Steps(0));
+            r.observe(&a, &[0xb0, 1, 19, 1, 127]);
+            assert_eq!(a.take(), Position(127));
+        }
+    }
+
     #[test]
     fn default_follows_mpk_cc1_through_both_endpoints() {
         let activity = Activity::default();
         let mut reader = Reader::default();
         activity.configure(Some(KnobMode::default()), ChannelFilter::Omni);
         reader.observe(&activity, &[0xb0, 1, 92]);
-        assert_eq!(activity.take(), 0);
+        assert_eq!(activity.take(), Position(92));
         for (sweep, step) in [(93..=127, 1), (1..=127, -1), (1..=127, 1)] {
             for position in sweep {
                 let value = if step < 0 { 127 - position } else { position };
                 reader.observe(&activity, &[0xb0, 1, value]);
-                assert_eq!(activity.take(), step, "cc1 value {value}");
+                assert_eq!(activity.take(), Position(value), "cc1 value {value}");
             }
         }
     }
@@ -177,23 +209,23 @@ mod tests {
         let mut reader = Reader::default();
         activity.configure(Some(KnobMode::default()), ChannelFilter::Omni);
         for (cc, value, expected) in [
-            (70, 64, 0),
-            (70, 63, -1),
-            (70, 62, -1),
-            (70, 63, 1),
-            (70, 64, 1),
-            (70, 65, 1),
-            (70, 66, 1),
-            (71, 95, 0),
-            (71, 96, 1),
-            (71, 93, -3),
-            (72, 1, 1),
-            (72, 1, 1),
-            (72, 127, -1),
-            (73, 63, -1),
-            (73, 63, -1),
-            (73, 65, 1),
-            (70, 65, -1),
+            (70, 64, Position(64)),
+            (70, 63, Position(63)),
+            (70, 62, Position(62)),
+            (70, 63, Position(63)),
+            (70, 64, Position(64)),
+            (70, 65, Position(65)),
+            (70, 66, Position(66)),
+            (71, 95, Position(95)),
+            (71, 96, Position(96)),
+            (71, 93, Position(93)),
+            (72, 1, Steps(1)),
+            (72, 1, Steps(1)),
+            (72, 127, Steps(-1)),
+            (73, 63, Steps(-1)),
+            (73, 63, Steps(-1)),
+            (73, 65, Steps(1)),
+            (70, 65, Position(65)),
         ] {
             reader.observe(&activity, &[0xb0, cc, value]);
             assert_eq!(activity.take(), expected, "cc {cc} value {value}");
@@ -206,28 +238,28 @@ mod tests {
         let mut r = Reader::default();
         let mut other = Reader::default();
         r.observe(&a, &[0xb0, 1, 1]);
-        assert_eq!(a.take(), 0);
+        assert_eq!(a.take(), Steps(0));
         a.configure(Some(KnobMode::Relative), ChannelFilter::Single(1));
         r.observe(&a, &[0xb0, 2, 4, 0xb1, 4, 1, 5, 0xf8, 2, 6]);
         r.observe(&a, &[127, 64, 127, 123, 0, 0x91, 60, 90]);
         other.observe(&a, &[0xb1, 11, 1]);
-        assert_eq!(a.take(), 3);
-        assert_eq!(a.take(), 0);
+        assert_eq!(a.take(), Steps(3));
+        assert_eq!(a.take(), Steps(0));
         r.observe(&a, &[0xb1, 1, 3]);
         a.configure(Some(KnobMode::Absolute), ChannelFilter::Omni);
         r.observe(&a, &[0xb1, 4, 100, 5, 70, 4, 94, 5, 71]);
         other.observe(&a, &[0xb1, 4, 20]);
-        assert_eq!(a.take(), -5);
+        assert_eq!(a.take(), Position(20));
         a.configure(Some(KnobMode::Absolute), ChannelFilter::Omni);
         r.observe(&a, &[0xb1, 4, 10]);
-        assert_eq!(a.take(), 0);
+        assert_eq!(a.take(), Position(10));
         for (mode, up, down) in [(KnobMode::Offset, 65, 62), (KnobMode::Signed, 1, 66)] {
             a.configure(Some(mode), ChannelFilter::Omni);
             r.observe(&a, &[0xb0, 9, up, 10, down]);
-            assert_eq!(a.take(), -1);
+            assert_eq!(a.take(), Steps(-1));
         }
         a.configure(None, ChannelFilter::Omni);
         r.observe(&a, &[0xb0, 1, 1]);
-        assert_eq!(a.take(), 0);
+        assert_eq!(a.take(), Steps(0));
     }
 }

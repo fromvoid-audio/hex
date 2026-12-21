@@ -133,13 +133,13 @@ impl Handle {
         self.activity.count.load(Ordering::Relaxed)
     }
 
-    /// Select a new target epoch, discarding pending steps and absolute anchors.
+    /// Select a new target epoch, discarding pending motion and format detection.
     pub fn configure_knobs(&self, mode: Option<crate::KnobMode>, filter: crate::ChannelFilter) {
         self.activity.configure(mode, filter);
     }
 
-    /// Drain coalesced signed travel from active or passively monitored ports.
-    pub fn take_knob_steps(&self) -> i32 {
+    /// Drain coalesced motion from active or passively monitored ports.
+    pub fn take_knob_motion(&self) -> crate::KnobMotion {
         self.activity.take()
     }
 

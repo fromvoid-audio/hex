@@ -1,7 +1,7 @@
 //! One view-local mapping. The device panel retains edit authority and gesture ownership.
 use super::*;
 use hex_lattice_contract::ForeignProcessorBinding;
-use hex_midi::KnobMode;
+use hex_midi::{KnobMode, KnobMotion};
 use hex_project::DeviceId;
 use hex_widgets::NumericControl;
 
@@ -118,13 +118,16 @@ impl EditorView {
             return;
         }
         let Some(handle) = &input.handle else { return };
-        let steps = handle.take_knob_steps();
-        if steps != 0
+        let motion = handle.take_knob_motion();
+        if motion != KnobMotion::Steps(0)
             && input.has_selected_ports()
             && !self.has_strict_blocking_modal()
             && let Some(control) = self.mapped_knob()
         {
-            control.update(cx, |knob, cx| knob.adjust_from_controller(steps, cx));
+            control.update(cx, |knob, cx| match motion {
+                KnobMotion::Steps(steps) => knob.adjust_from_controller(steps, cx),
+                KnobMotion::Position(value) => knob.set_from_controller(value, cx),
+            });
         }
     }
 }
