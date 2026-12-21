@@ -180,6 +180,13 @@ impl WorkerEvents {
         self.diagnostic.is_some()
     }
 
+    pub(in crate::service) fn record_paste_phases(
+        &mut self,
+        phases: super::diagnostics::SectionPhases,
+    ) {
+        self.edit_phases = Some((super::diagnostics::TimedEdit::Paste, phases));
+    }
+
     pub(in crate::service) fn record_track_switch_phases(
         &mut self,
         phases: super::diagnostics::SectionPhases,

@@ -158,6 +158,7 @@ pub struct SectionPhases {
 pub(super) enum TimedEdit {
     Section,
     TrackSwitch,
+    Paste,
 }
 
 pub(super) struct Hooks {
@@ -367,6 +368,13 @@ impl Hooks {
                     ("section_publish_us", phases.publish),
                     ("section_finish_us", phases.finish),
                     ("section_view_us", phases.view),
+                ],
+                TimedEdit::Paste => &[
+                    ("paste_edit_us", phases.edit),
+                    ("paste_prepare_us", phases.prepare),
+                    ("paste_publish_us", phases.publish),
+                    ("paste_finish_us", phases.finish),
+                    ("paste_view_us", phases.view),
                 ],
                 TimedEdit::TrackSwitch => &[
                     ("track_switch_prepare_us", phases.prepare),

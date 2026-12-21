@@ -290,6 +290,10 @@ fn committed_paste_paints_before_ack_and_preserves_a_later_selection(cx: &mut Te
         });
     });
     visual.simulate_keystrokes("cmd-v");
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.status, "pasting");
+        assert!(view.arrangement_paste_view().is_none());
+    });
     let deadline = crate::test_wait::hang_deadline();
     let terminal = loop {
         if let Ok(event) = editor.read_with(&visual, |view, _| view.service.try_event()) {
