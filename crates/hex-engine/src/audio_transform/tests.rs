@@ -767,7 +767,7 @@ fn tiny_derived_roots_cannot_accumulate_large_original_source_cache_owners() {
         );
         old_sources.push(weak);
         let cache = context.cache.borrow();
-        assert_eq!(source_charge(cache.entries.iter(), None).unwrap(), 64_000);
+        assert_eq!(source_charge(cache.entries.iter()).unwrap(), 64_000);
         assert_eq!(cache.entries.len(), 1);
         assert_eq!(cache.bytes, 512);
     }
@@ -792,9 +792,9 @@ fn tiny_derived_roots_cannot_accumulate_large_original_source_cache_owners() {
                 let pending = context.pending.borrow();
                 let entries = pending.as_ref().unwrap();
                 assert_eq!(entries.len(), 1);
-                assert_eq!(source_charge(entries.iter(), None).unwrap(), 64_000);
+                assert_eq!(source_charge(entries.iter()).unwrap(), 64_000);
                 assert_eq!(
-                    source_charge(context.cache.borrow().entries.iter(), None).unwrap(),
+                    source_charge(context.cache.borrow().entries.iter()).unwrap(),
                     0
                 );
             }
@@ -3882,7 +3882,80 @@ fn distinct_transforms_share_one_bounded_source_charge_across_edits() {
     );
     assert!(!source(&first).shares_pcm_with(&source(&second)));
     assert_eq!(
-        source_charge(context.cache.borrow().entries.iter(), None).unwrap(),
+        source_charge(context.cache.borrow().entries.iter()).unwrap(),
         64_000
     );
+}
+
+#[test]
+fn shared_source_cache_batch_preserves_owners_on_commit_and_rollback() {
+    let (mut editor, clip, _media) = fixture(false);
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 100,
+        }))
+        .unwrap();
+    let domain = &editor
+        .project()
+        .clip(clip)
+        .unwrap()
+        .audio_edit()
+        .unwrap()
+        .domain;
+    let context = isolated(1 << 20, 1 << 20, 512);
+    let sources: Vec<_> = (0..64)
+        .map(|_| Audio::new(16_000, vec![[0.25; 2]; 16]).unwrap())
+        .collect();
+    let prepared = Audio::new(16_000, vec![[0.0; 2]; 16]).unwrap();
+    let insert = |index: usize| {
+        context.retain(Entry {
+            source: sources[index % sources.len()].clone(),
+            key: EntryKey::Root {
+                domain: Arc::clone(domain),
+                tempo: None,
+                frames: 16,
+                origin: Some(index as i128),
+            },
+            algorithm_version: hex_warp::ALGORITHM_VERSION,
+            conversion: 1,
+            source_rate: 16_000,
+            prepared: prepared.clone(),
+            event_source_peaks: None,
+            event_source_occurrences: None,
+            event_sources: None,
+            musical_outer_peaks: None,
+            bytes: 128,
+        })
+    };
+    context
+        .transaction(|| (0..512).try_for_each(insert))
+        .unwrap();
+    let refused = context.transaction(|| {
+        (512..576).try_for_each(insert)?;
+        Err::<(), _>(Invalid("cancel"))
+    });
+    assert!(refused.is_err());
+    let mut cache = context.cache.borrow_mut();
+    assert_eq!(cache.entries.len(), 512);
+    for remain in [512, 64, 63, 1, 0] {
+        while cache.entries.len() > remain {
+            cache.evict_oldest().unwrap();
+        }
+        assert_eq!(
+            source_charge(cache.entries.iter()).unwrap(),
+            remain.min(64) * 128
+        );
+        assert_eq!(cache.sources.bytes, remain.min(64) * 128);
+        assert_eq!(cache.pending_sources.bytes, 0);
+        assert_eq!(cache.pending_bytes, 0);
+        for (i, s) in sources.iter().enumerate() {
+            let owners = cache
+                .entries
+                .iter()
+                .filter(|e| e.source.shares_pcm_with(s))
+                .count();
+            assert_eq!(s.downgrade_data().strong_count(), 1 + owners, "source {i}");
+        }
+    }
 }

@@ -1754,7 +1754,7 @@ fn grouped_transforms_charge_each_distinct_source_once() {
         render(&again, 0, 15_000, 127)
     );
     assert_eq!(
-        source_charge(context.cache.borrow().entries.iter(), None).unwrap(),
+        source_charge(context.cache.borrow().entries.iter()).unwrap(),
         112_000
     );
     assert!(context.cache_hits() > 0);
