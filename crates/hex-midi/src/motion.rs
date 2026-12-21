@@ -12,6 +12,7 @@ pub enum KnobMode {
     Offset,
     Signed,
     Absolute,
+    /// Recognize common relative ticks and apply position changes as relative travel.
     #[default]
     Auto,
 }
@@ -62,7 +63,8 @@ impl KnobMotion {
 pub(crate) struct Reader {
     decoder: Decoder,
     config: u32,
-    absolute: [[bool; 128]; 16],
+    // A MIDI data byte is always below 128. The sentinel means no position yet.
+    positions: [[u8; 128]; 16],
 }
 
 // Single editor writer. The upper word fences old callbacks on focus changes.
@@ -91,7 +93,7 @@ impl Default for Reader {
         Self {
             decoder: Decoder::default(),
             config: 0,
-            absolute: [[false; 128]; 16],
+            positions: [[u8::MAX; 128]; 16],
         }
     }
 }
@@ -107,7 +109,7 @@ impl Reader {
         }
         if config != self.config {
             self.config = config;
-            self.absolute.fill([false; 128]);
+            self.positions.fill([u8::MAX; 128]);
             self.decoder = Decoder::default();
         }
         let channel = (config >> 3) & 31;
@@ -121,21 +123,28 @@ impl Reader {
                 continue;
             }
             let v = i32::from(value);
-            let absolute = &mut self.absolute[usize::from(ch)][usize::from(cc)];
-            // MPK mini 3 relative encoders also send double ticks on fast turns.
-            if mode == KnobMode::Absolute as u32
-                || (mode == KnobMode::Auto as u32
-                    && (*absolute || !matches!(value, 1 | 2 | 126 | 127 | 63 | 65)))
-            {
-                *absolute = true;
+            if mode == KnobMode::Absolute as u32 {
                 packet = KnobMotion::Position(value);
                 continue;
             }
             let delta = if mode == KnobMode::Auto as u32 {
+                let position = &mut self.positions[usize::from(ch)][usize::from(cc)];
+                // Once identified, keep treating endpoint and midpoint bytes as
+                // positions. Only travel since the last sample belongs to the edit.
+                if *position != u8::MAX {
+                    let previous = std::mem::replace(position, value);
+                    packet = packet.advance(v - i32::from(previous));
+                    continue;
+                }
+                // MPK mini 3 relative encoders also send double ticks on fast turns.
                 match value {
                     63 | 65 => v - 64,
                     126 | 127 => v - 128,
-                    _ => v,
+                    1 | 2 => v,
+                    _ => {
+                        *position = value;
+                        continue;
+                    }
                 }
             } else if mode == KnobMode::Offset as u32 {
                 v - 64
@@ -178,6 +187,26 @@ mod tests {
     use super::*;
     use KnobMotion::{Position, Steps};
     #[test]
+    fn auto_anchors_positions_per_source_and_restarts_on_target_change() {
+        let activity = Activity::default();
+        let mut reader = Reader::default();
+        let mut other = Reader::default();
+        activity.configure(Some(KnobMode::Auto), ChannelFilter::Omni);
+        reader.observe(&activity, &[0xb0, 1, 92]);
+        assert_eq!(activity.take(), Steps(0));
+        reader.observe(&activity, &[0xb0, 1, 93, 1, 95, 2, 20, 0xb1, 1, 49]);
+        other.observe(&activity, &[0xb0, 1, 10]);
+        assert_eq!(activity.take(), Steps(3));
+        reader.observe(&activity, &[0xb0, 2, 19, 0xb1, 1, 47]);
+        other.observe(&activity, &[0xb0, 1, 11]);
+        assert_eq!(activity.take(), Steps(-2));
+        reader.observe(&activity, &[0xb0, 1, 96]);
+        activity.configure(Some(KnobMode::Auto), ChannelFilter::Omni);
+        reader.observe(&activity, &[0xb0, 1, 32, 1, 31]);
+        assert_eq!(activity.take(), Steps(-1));
+    }
+
+    #[test]
     fn mpk_accelerated_turns_stay_relative_across_frames() {
         let activity = Activity::default();
         let mut reader = Reader::default();
@@ -189,16 +218,19 @@ mod tests {
     }
 
     #[test]
-    fn absolute_sweep_replaces_the_starting_offset_even_when_frames_skip() {
+    fn sweeps_preserve_absolute_position_or_relative_travel_when_frames_skip() {
         let a = Activity::default();
         let mut r = Reader::default();
-        for mode in [KnobMode::Absolute, KnobMode::Auto] {
+        for (mode, first, second) in [
+            (KnobMode::Absolute, Position(0), Position(127)),
+            (KnobMode::Auto, Steps(-93), Steps(127)),
+        ] {
             a.configure(Some(mode), ChannelFilter::Omni);
             r.observe(&a, &[0xb0, 1, 93, 1, 61, 1, 0]);
-            assert_eq!(a.take(), Position(0));
+            assert_eq!(a.take(), first);
             assert_eq!(a.take(), Steps(0));
             r.observe(&a, &[0xb0, 1, 19, 1, 127]);
-            assert_eq!(a.take(), Position(127));
+            assert_eq!(a.take(), second);
         }
     }
 
@@ -208,12 +240,12 @@ mod tests {
         let mut reader = Reader::default();
         activity.configure(Some(KnobMode::default()), ChannelFilter::Omni);
         reader.observe(&activity, &[0xb0, 1, 92]);
-        assert_eq!(activity.take(), Position(92));
+        assert_eq!(activity.take(), Steps(0));
         for (sweep, step) in [(93..=127, 1), (1..=127, -1), (1..=127, 1)] {
             for position in sweep {
                 let value = if step < 0 { 127 - position } else { position };
                 reader.observe(&activity, &[0xb0, 1, value]);
-                assert_eq!(activity.take(), Position(value), "cc1 value {value}");
+                assert_eq!(activity.take(), Steps(step), "cc1 value {value}");
             }
         }
     }
@@ -224,23 +256,23 @@ mod tests {
         let mut reader = Reader::default();
         activity.configure(Some(KnobMode::default()), ChannelFilter::Omni);
         for (cc, value, expected) in [
-            (70, 64, Position(64)),
-            (70, 63, Position(63)),
-            (70, 62, Position(62)),
-            (70, 63, Position(63)),
-            (70, 64, Position(64)),
-            (70, 65, Position(65)),
-            (70, 66, Position(66)),
-            (71, 95, Position(95)),
-            (71, 96, Position(96)),
-            (71, 93, Position(93)),
+            (70, 64, Steps(0)),
+            (70, 63, Steps(-1)),
+            (70, 62, Steps(-1)),
+            (70, 63, Steps(1)),
+            (70, 64, Steps(1)),
+            (70, 65, Steps(1)),
+            (70, 66, Steps(1)),
+            (71, 95, Steps(0)),
+            (71, 96, Steps(1)),
+            (71, 93, Steps(-3)),
             (72, 1, Steps(1)),
             (72, 1, Steps(1)),
             (72, 127, Steps(-1)),
             (73, 63, Steps(-1)),
             (73, 63, Steps(-1)),
             (73, 65, Steps(1)),
-            (70, 65, Position(65)),
+            (70, 65, Steps(-1)),
         ] {
             reader.observe(&activity, &[0xb0, cc, value]);
             assert_eq!(activity.take(), expected, "cc {cc} value {value}");

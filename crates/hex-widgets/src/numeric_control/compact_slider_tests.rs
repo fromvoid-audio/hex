@@ -1405,6 +1405,18 @@ fn native_device_wheel_bursts_fine_cancel_and_owner_finalization(cx: &mut TestAp
             NumericEventPhase::Commit
         ]
     );
+    // Playback has moved the control since the previous burst.
+    let start = events.borrow().len();
+    control.update(cx, |c, cx| {
+        c.set_external_value(0.25, cx).unwrap();
+        c.adjust_from_controller(1, cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    visual.run_until_parked();
+    assert_eq!(events.borrow()[start].phase, NumericEventPhase::Begin);
+    assert_eq!(events.borrow()[start].value, 0.25);
+    assert!((control.read_with(cx, |c, _| c.value()) - (0.25 + 1. / 127.)).abs() < 1e-10);
     for position in [93, 0, 127, 32] {
         control.update(cx, |c, cx| c.set_from_controller(position, cx));
         cx.executor()
