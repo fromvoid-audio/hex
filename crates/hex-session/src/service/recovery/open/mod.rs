@@ -211,25 +211,17 @@ fn with_missing_media_offline(
         .map_err(|error| format!("missing media: {error}"))
 }
 
-/// Precompute in a single `O(clips)` pass the set of assets that require
-/// materialized resident processing. Equivalent to calling
-/// [`asset_requires_resident_processing`] for each asset individually.
+/// The batch window plan already covers all retained roots, including
+/// repeated assets and disjoint reads across different groups. Only ordinary
+/// clips need the additional resident processing policy below.
 fn assets_requiring_resident_processing(
     project: &Project,
+    unbounded: &std::collections::BTreeSet<hex_project::AssetId>,
 ) -> std::collections::BTreeSet<hex_project::AssetId> {
-    let mut required = std::collections::BTreeSet::new();
+    let mut required = unbounded.clone();
     let cancel = std::sync::atomic::AtomicBool::new(false);
     for clip in project.tracks().iter().flat_map(|track| track.clips()) {
         if clip.has_retained_audio_roots() {
-            for referenced in clip.referenced_assets() {
-                if !required.contains(&referenced)
-                    && !hex_engine::audio_transform::group_clip_uses_bounded_source_windows(
-                        project, clip, referenced,
-                    )
-                {
-                    required.insert(referenced);
-                }
-            }
             continue;
         }
         let asset = clip.asset();
@@ -274,7 +266,8 @@ pub(super) fn asset_requires_resident_processing(
     project: &Project,
     asset: hex_project::AssetId,
 ) -> bool {
-    assets_requiring_resident_processing(project).contains(&asset)
+    let unbounded = hex_engine::audio_transform::assets_with_unbounded_source_windows(project);
+    assets_requiring_resident_processing(project, &unbounded).contains(&asset)
 }
 
 pub(in crate::service) fn absolute_document_path(path: &Path) -> Result<PathBuf, String> {

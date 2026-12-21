@@ -129,9 +129,10 @@ pub(in crate::service) fn prepare_project_with_file_backing(
     // asset so multi-asset opens avoid O(assets * clips) scans and repeated
     // `stat()` calls across the spill check, parallel preverify, and main loops.
     const DENSE_OPEN_VERIFIED_THRESHOLD: usize = 48;
-    let resident_processing_assets = assets_requiring_resident_processing(&project);
     let unbounded_window_assets =
         hex_engine::audio_transform::assets_with_unbounded_source_windows(&project);
+    let resident_processing_assets =
+        assets_requiring_resident_processing(&project, &unbounded_window_assets);
     let online_asset_list: Vec<&hex_project::Asset> = online_assets(&project).collect();
     struct OnlineAssetMeta {
         media_path: PathBuf,
