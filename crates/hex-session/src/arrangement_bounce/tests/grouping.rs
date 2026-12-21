@@ -950,16 +950,13 @@ fn consolidate_long_sections_keeps_waveforms_through_the_last_repeat() {
     }
 }
 
-#[test]
-fn consolidate_more_than_an_event_table_of_faded_copies() {
-    use hex_engine::audio_transform::FrameFadePreview;
+fn faded_copies(count: u64) -> (Folder, Session, BounceTarget, u64) {
     let (folder, mut session, track, _, source, _) = audio_fixture(48_000);
     let template = session.project().clip(source).unwrap().retained_snapshot();
     let mut snapshot = session.project().snapshot();
     let clips = snapshot.tracks[0].audio_clips_mut().unwrap();
     let length = template.duration;
     clips.clear();
-    let count = hex_project::MAX_AUDIO_EVENTS as u64 + 1;
     for i in 0..count {
         let mut clip = template.clone();
         clip.id = snapshot.next_id;
@@ -971,13 +968,6 @@ fn consolidate_more_than_an_event_table_of_faded_copies() {
     session.editor =
         hex_project::Editor::new(hex_project::Project::from_snapshot(snapshot).unwrap(), 8)
             .unwrap();
-    let before = session.project().snapshot();
-    let path = folder.0.join("earlier.hex");
-    let original = hex_storage::encode(session.project()).unwrap();
-    fs::write(&path, &original).unwrap();
-    let (prior, token) = hex_storage::load_with_token(&path).unwrap();
-    assert_eq!(prior.snapshot(), before);
-    assert!(!token.requires_schema_upgrade_for(&prior));
     let clips = session
         .project()
         .track(track)
@@ -987,6 +977,21 @@ fn consolidate_more_than_an_event_table_of_faded_copies() {
         .map(|c| c.id())
         .collect();
     let target = BounceTarget::Consolidate { clips, range: None };
+    (folder, session, target, length)
+}
+
+#[test]
+fn consolidate_more_than_an_event_table_of_faded_copies() {
+    use hex_engine::audio_transform::FrameFadePreview;
+    let count = hex_project::MAX_AUDIO_EVENTS as u64 + 1;
+    let (folder, mut session, target, _) = faded_copies(count);
+    let before = session.project().snapshot();
+    let path = folder.0.join("earlier.hex");
+    let original = hex_storage::encode(session.project()).unwrap();
+    fs::write(&path, &original).unwrap();
+    let (prior, token) = hex_storage::load_with_token(&path).unwrap();
+    assert_eq!(prior.snapshot(), before);
+    assert!(!token.requires_schema_upgrade_for(&prior));
     assert!(
         session
             .project()
@@ -1059,4 +1064,58 @@ fn consolidate_more_than_an_event_table_of_faded_copies() {
         .unwrap()
         .unwrap();
     assert_eq!(session.project().snapshot(), after);
+}
+
+#[test]
+fn consolidated_loops_share_clip_capacity_across_tracks() {
+    let count = hex_project::MAX_CLIPS / 2 + 1;
+    let (folder, mut session, target, length) = faded_copies(count as u64);
+    session
+        .editor
+        .execute(Command::from(
+            hex_project::ClipCommand::CommitArrangementBounce {
+                target,
+                in_place: true,
+                adoption: hex_project::BounceAdoption::NewTracks,
+                files: Vec::new(),
+            },
+        ))
+        .unwrap();
+    let prior = session.project();
+    assert_eq!(hex_storage::schema_version_for(prior), 173);
+    let token = hex_storage::save_new_with_token(folder.0.join("single.hex"), prior).unwrap();
+    let mut snapshot = prior.snapshot();
+    let mut copy = snapshot.tracks[0].audio_clips_mut().unwrap()[0].clone();
+    copy.id = snapshot.next_id;
+    snapshot.next_id += 1;
+    snapshot.tracks[1].audio_clips_mut().unwrap().push(copy);
+    let project = hex_project::Project::from_snapshot(snapshot).expect("two consolidated clips");
+    assert_eq!(
+        project
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips())
+            .count(),
+        2
+    );
+    let bytes = hex_storage::encode(&project).unwrap();
+    assert_eq!(hex_storage::schema_version_for(&project), 174);
+    assert!(token.requires_schema_upgrade_for(&project));
+    let reopened = hex_storage::decode(&bytes).unwrap();
+    assert_eq!(reopened.snapshot(), project.snapshot());
+    session.editor = hex_project::Editor::new(reopened, 2).unwrap();
+    let revision = session.compile_prepared_revision(None).unwrap();
+    let end = count as u64 * length;
+    let mut renderer = hex_engine::Renderer::new(revision.arrangement());
+    renderer.seek(end - 16);
+    renderer.play();
+    let mut output = [[0.0; 2]; 16];
+    renderer.render(&mut output).unwrap();
+    // A single copy peaks at 0.31. Both tracks must reach the last pass.
+    assert!(output.iter().any(|frame| frame[0].abs() > 0.5));
+    let views = session.audio_clip_waveforms.borrow();
+    for clip in session.project().tracks().iter().flat_map(|t| t.clips()) {
+        assert_eq!(clip.audio_sections().unwrap().len(), count);
+        assert_eq!(views[&clip.id()].waveform.source_frames(), end as usize);
+    }
 }
