@@ -385,7 +385,7 @@ impl EditorView {
             cx.entity_id(),
             MouseButton::Left,
             cursor,
-            move |event, window, cx| {
+            move |event, _window, cx| {
                 let moved = event.downcast_ref::<MouseMoveEvent>();
                 let released = event
                     .downcast_ref::<MouseUpEvent>()
@@ -419,7 +419,6 @@ impl EditorView {
                             view.audition_automation_drag(target);
                         }
                         cx.notify();
-                        window.refresh();
                     }
                 });
             },

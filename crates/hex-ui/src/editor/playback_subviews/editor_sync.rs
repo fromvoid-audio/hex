@@ -6,7 +6,10 @@ impl EditorView {
     /// so `EditorWindowRoot` renders `EditorView` uncached and GPUI keeps nested
     /// scene caches active without `window.refreshing`.
     pub(in crate::editor) fn has_active_nested_cache_gesture(&self) -> bool {
-        self.interaction.active_clip_drag.is_some()
+        self.tracks.automation_view.devices.pointer_active()
+            || (self.tracks.automation_view.enabled
+                && self.recording.native_automation.preview_active())
+            || self.interaction.active_clip_drag.is_some()
             || self.browser.active_audio_drag.is_some()
             || self.interaction.active_trim_drag.is_some()
             || self.midi_editor.active_trim_drag.is_some()

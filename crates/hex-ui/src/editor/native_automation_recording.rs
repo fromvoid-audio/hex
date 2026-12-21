@@ -397,6 +397,14 @@ impl Recorder {
             .ok_or("automation request limit reached")?;
         Ok(self.request)
     }
+    pub(super) fn preview_active(&self) -> bool {
+        self.touch
+            .as_ref()
+            .is_some_and(|t| t.phase == Phase::Delivering)
+            || self.plugin_take.is_some()
+            || self.editor_take.is_some()
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.touch.is_some()
             || self.next.is_some()

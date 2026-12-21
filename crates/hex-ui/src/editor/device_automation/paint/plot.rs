@@ -623,9 +623,10 @@ pub(super) fn plot(
                             );
                         }
                     }
+                    let dragging = lanes.pointer_active();
                     let hovered = hit_bounds.contains(&window.mouse_position());
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
-                        if phase.capture() && (hovered || hit_bounds.contains(&event.position)) {
+                        if !dragging && phase.capture() && (hovered || hit_bounds.contains(&event.position)) {
                             window.refresh();
                         }
                     });
