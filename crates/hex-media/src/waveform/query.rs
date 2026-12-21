@@ -1,6 +1,28 @@
 use super::*;
 
 impl Waveform {
+    /// Attach exact detail to a peak-only overview, keeping the shared source virtual.
+    pub fn with_reader(mut self, reader: Arc<dyn WaveformReader>) -> Self {
+        self.reader = Some(reader);
+        self
+    }
+
+    pub fn has_reader(&self) -> bool {
+        self.reader.is_some()
+    }
+
+    fn reader_peaks(&self, start: usize, end: usize) -> Option<[Peak; 2]> {
+        let reader = self.reader.as_ref()?;
+        let mut peaks = None;
+        for i in start..end {
+            include(
+                &mut peaks,
+                reader.frame(i)?.map(|x| Peak { min: x, max: x }),
+            );
+        }
+        peaks
+    }
+
     pub(super) fn pcm_frames(&self, range: Range<usize>) -> usize {
         let Some(map) = &self.sparse else {
             return range.len();
@@ -35,12 +57,17 @@ impl Waveform {
         end: usize,
         max_pcm_frames: usize,
     ) -> Option<[Peak; 2]> {
-        self.samples.as_ref()?;
         let start = start.min(self.source_frames);
         let end = end.min(self.source_frames);
         if start >= end || self.bins.is_empty() || self.bins.len() > self.source_frames {
             return None;
         }
+        if self.reader.is_some() {
+            return (end - start <= max_pcm_frames)
+                .then(|| self.reader_peaks(start, end))
+                .flatten();
+        }
+        self.samples.as_ref()?;
         if let (Some(repeat), Some(root)) = (self.repeat, self.repeat_root.as_deref()) {
             let length = end - start;
             if length >= repeat.period {
@@ -131,6 +158,9 @@ impl Waveform {
         if end - start <= 64 && self.samples.is_some() {
             return self.exact_range(start, end);
         }
+        if end - start <= 64 && self.reader.is_some() {
+            return self.reader_peaks(start, end);
+        }
         if let (Some(repeat), Some(root)) = (self.repeat, self.repeat_root.as_deref()) {
             let length = end - start;
             if length >= repeat.period {
@@ -180,6 +210,17 @@ impl Waveform {
         }
         if end - start <= 64 && self.samples.is_some() {
             return self.exact_rms_range(start, end);
+        }
+        if end - start <= 64
+            && let Some(reader) = &self.reader
+        {
+            let mut sq = [0.0_f64; 2];
+            for i in start..end {
+                for (sum, x) in sq.iter_mut().zip(reader.frame(i)?) {
+                    *sum += f64::from(x).powi(2);
+                }
+            }
+            return Some(sq.map(|x| (x / (end - start) as f64).sqrt() as f32));
         }
         if let (Some(repeat), Some(root)) = (self.repeat, self.repeat_root.as_deref()) {
             let length = end - start;

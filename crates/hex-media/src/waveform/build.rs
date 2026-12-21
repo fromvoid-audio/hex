@@ -238,6 +238,7 @@ impl Waveform {
             samples: None,
             sparse: None,
             repeat: None,
+            reader: None,
             repeat_root: None,
         })
     }
