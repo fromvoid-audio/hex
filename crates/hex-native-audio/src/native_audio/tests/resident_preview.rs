@@ -2479,8 +2479,19 @@ fn late_browser_audition(quantized: bool, looped: bool) {
             assert!(Instant::now() < deadline);
         }
         assert_eq!(h.render(), [[0.0; 2]; 64]);
+        let pasted_revision = h
+            .audio
+            .as_ref()
+            .unwrap()
+            .status()
+            .unwrap()
+            .applied_revision
+            .load(Acquire);
         let undone = h.run(Request::Undo);
         assert_eq!(undone.state.project.track(track).unwrap().clips().len(), 1);
+        // Drain the first undo through the callback before asking the
+        // single-publication channel to remove the original import.
+        h.applied(pasted_revision);
     }
     let undone = h.run(Request::Undo);
     assert!(
