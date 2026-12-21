@@ -110,7 +110,6 @@ fn vst3_knob_release_after_refresh_unblocks_automation(cx: &mut gpui::TestAppCon
     let down = visual.debug_bounds(selector).unwrap().center();
     let release = gpui::point(down.x + px(8.0), down.y);
     let mods = Modifiers::default();
-    editor.update(&mut visual, |view, _| view.set_auto_mapping(true));
     visual.simulate_mouse_down(down, MouseButton::Left, mods);
     editor.read_with(&visual, |view, _| {
         let panel = &view.device_panel.vst3_parameters.panels[&device];
