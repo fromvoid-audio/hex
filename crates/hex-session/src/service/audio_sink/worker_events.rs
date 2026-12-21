@@ -203,11 +203,12 @@ impl WorkerEvents {
         self.edit_phases = Some((super::diagnostics::TimedEdit::Paste, phases));
     }
 
-    pub(in crate::service) fn record_track_switch_phases(
+    pub(in crate::service) fn record_command_phases(
         &mut self,
+        kind: super::diagnostics::TimedEdit,
         phases: super::diagnostics::SectionPhases,
     ) {
-        self.edit_phases = Some((super::diagnostics::TimedEdit::TrackSwitch, phases));
+        self.edit_phases = Some((kind, phases));
     }
     /// Time the request's post-transition view construction only when
     /// its diagnostic phase record exists. The work remains on the worker.
