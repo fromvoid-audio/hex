@@ -2289,6 +2289,14 @@ fn long_arrangement_loop_keeps_one_pattern_and_seeks_after_tempo_changes() {
     assert!(audio[16..].iter().any(|f| f[0] != 0.0));
     assert_eq!(rendered_excerpt(project, onset + 24_000), [[0.0; 2]; 64]);
     editor
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
+            clip,
+            beat: beat(11, 8),
+        }))
+        .unwrap();
+    assert_eq!(rendered_excerpt(editor.project(), onset - 16), audio);
+    assert!(editor.undo());
+    editor
         .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
             clip,
         ])))
