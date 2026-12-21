@@ -850,6 +850,104 @@
         ],
         "reason": ""
       }
+    },
+    {
+      "generated_at": "2026-12-21T22:53:40.341531+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "814883abb3c25d4d70ac777303b73c5d1d2bea31",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "939568dbbd68b75c0257d51b7628965cbf608b94975d52406f93b31812deb649",
+        "source": "f0d891d08766725a96699f0d92ec128fcf5c5971",
+        "version": "0.1.8"
+      },
+      "input_sha256": "283fa3b3b575aa294b551f0de0093330fbde9f1bab892812645d7d07a5bec463",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "control the focused native or vst3 parameter with a midi cc knob. auto map starts enabled with no target selected. click a numeric control to begin, then click another to switch targets."
+          },
+          {
+            "category": "features",
+            "text": "record several native and vst3 controls in latch. earlier values stay held as you switch parameters, and you can return to a knob to continue its movement."
+          },
+          {
+            "category": "features",
+            "text": "mark a browser sample with c and tap v repeatedly to play it through the destination track while hex prepares each placement."
+          },
+          {
+            "category": "features",
+            "text": "audition long seekable recordings in the browser without loading the entire file into memory."
+          },
+          {
+            "category": "features",
+            "text": "knobs · auto follows knob movement from the current parameter value. choose absolute · scaled to map hardware positions from 0 to 127 across the full parameter range."
+          },
+          {
+            "category": "features",
+            "text": "improve recognition of fast relative turns on the mpk mini 3. hex presets and controller backup and restore tools are included."
+          },
+          {
+            "category": "features",
+            "text": "click an eq node’s frequency, gain or q label to focus the value and select its automation lane without changing the sound."
+          },
+          {
+            "category": "features",
+            "text": "keep automation recording active when adding or removing devices. held values extend the live trace, and continuous recording boundaries remain editable without extra hold points."
+          },
+          {
+            "category": "features",
+            "text": "finish recorded vst3 gestures before pausing playback. repeated mapped knob movements resume the latched gesture."
+          },
+          {
+            "category": "improvements",
+            "text": "tap v to paste at the playhead while still holding down the mouse button after selecting a track. cut or copy clips or a time range to use the arrangement clipboard."
+          },
+          {
+            "category": "improvements",
+            "text": "stream long recordings directly through slide edits and event splits, preserving automatic fades and combined gain where applicable."
+          },
+          {
+            "category": "improvements",
+            "text": "stream unmodified loop introductions and repeating cycles directly from disk. introductory waveforms remain visible when zoomed out."
+          },
+          {
+            "category": "improvements",
+            "text": "disabling a long audio loop keeps the silent remainder without allocating audio for the entire tail."
+          },
+          {
+            "category": "improvements",
+            "text": "play adjacent vector notes in transport loops and free voices once their releases finish."
+          },
+          {
+            "category": "improvements",
+            "text": "browse automatic content tags for samples, presets, devices, plug-ins, projects and folders. content → sample filters audio within the selected place or collection."
+          },
+          {
+            "category": "improvements",
+            "text": "keep vst3 scanner reports out of the browser results."
+          },
+          {
+            "category": "improvements",
+            "text": "reuse verified media information when saving successive project versions and reuse audio windows when reopening grouped clips."
+          },
+          {
+            "category": "fixes",
+            "text": "prevent stale vst3 parameter pages from appearing after refresh errors and preserve mapped knob movement through control refreshes."
+          },
+          {
+            "category": "fixes",
+            "text": "reduce repeated audio preparation when pasting consolidated sections, inserting devices and editing unchanged warped audio."
+          },
+          {
+            "category": "fixes",
+            "text": "copy a diagnostic report from the performance profiler with copy report. audio diagnostics distinguish render cpu time from elapsed time and provide more detail about playback stalls."
+          }
+        ],
+        "reason": ""
+      }
     }
   ],
   "format": 1
