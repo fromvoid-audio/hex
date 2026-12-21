@@ -503,10 +503,15 @@ fn over_limit_browser_audition_stops_after_the_window_probe(cx: &mut TestAppCont
         (
             "converted.wav",
             8_000_u32,
-            12 * 60 * 8_000_u32,
+            48 * 60 * 8_000_u32,
             "output frames",
         ),
-        ("source.wav", 48_000, 32 * 1024 * 1024 + 1, "decoded frames"),
+        (
+            "source.wav",
+            48_000,
+            128 * 1024 * 1024 + 1,
+            "decoded frames",
+        ),
     ] {
         let path = directory.0.join(name);
         let payload_bytes = frames * 2;
