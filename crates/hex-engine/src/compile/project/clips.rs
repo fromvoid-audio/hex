@@ -362,64 +362,26 @@ pub(super) fn validate_shared_arrangement_density(
         let limits = sources
             .get(&source.instrument().id())
             .and_then(|prepared| prepared.mutable_limits);
-        let mut onsets = Vec::new();
-        let mut ends = Vec::new();
-        let mut events = Vec::new();
-        for (canonical, track) in snapshot.tracks().iter().zip(tracks) {
-            if canonical.source_id() != Some(source.id()) {
-                continue;
-            }
-            if let Some(instrument) = &track.instrument {
-                onsets
-                    .try_reserve(instrument.spans.len())
-                    .map_err(|_| Invalid("could not reserve shared source onsets"))?;
-                ends.try_reserve(instrument.spans.len() * 2)
-                    .map_err(|_| Invalid("could not reserve shared source voices"))?;
-                events
-                    .try_reserve(instrument.spans.len() * 2)
-                    .map_err(|_| Invalid("could not reserve shared source events"))?;
-                for span in &instrument.spans {
-                    onsets.push(span.start);
-                    ends.push((span.start, true));
-                    ends.push((span.end, false));
-                    events.push(span.start);
-                    events.push(span.gate_end);
-                }
-            }
-        }
+        let spans = snapshot
+            .tracks()
+            .iter()
+            .zip(tracks)
+            .filter(|(canonical, _)| canonical.source_id() == Some(source.id()))
+            .filter_map(|(_, track)| track.instrument.as_ref())
+            .flat_map(|instrument| instrument.spans.iter());
+        let envelope = crate::midi_compile::envelope(spans)?;
         let max_voices = limits.map_or(
             crate::midi_compile::MAX_SIMULTANEOUS_VOICES_PER_TRACK,
             |limits| limits.max_active_occurrences,
         );
-        ends.sort_unstable();
-        let mut active = 0usize;
-        for (_, starts) in ends {
-            if starts {
-                active += 1;
-            } else {
-                active = active.saturating_sub(1);
-            }
-            if active > max_voices {
-                return Err(Invalid(
-                    "shared source exceeds its aggregate voice capacity",
-                ));
-            }
+        if envelope.voices > max_voices {
+            return Err(Invalid(
+                "shared source exceeds its aggregate voice capacity",
+            ));
         }
-        onsets.sort_unstable();
-        validate_shared_windows(&onsets, crate::midi_compile::MAX_ONSETS_PER_WINDOW)?;
-        if let Some(limits) = limits {
-            events.sort_unstable();
-            validate_shared_windows(&events, limits.max_events_per_query)?;
-        }
-    }
-    Ok(())
-}
-fn validate_shared_windows(frames: &[u64], max: usize) -> Result<(), Invalid> {
-    for (index, frame) in frames.iter().enumerate() {
-        let end = frame
-            .checked_add(crate::midi_compile::RENDER_QUERY_FRAMES)
-            .ok_or(Invalid("shared source event window exceeds frame range"))?;
-        if frames.partition_point(|frame| *frame < end) - index > max {
+        if envelope.onsets > crate::midi_compile::MAX_ONSETS_PER_WINDOW
+            || limits.is_some_and(|l| envelope.events > l.max_events_per_query)
+        {
             return Err(Invalid(
                 "shared source exceeds its aggregate event capacity",
             ));

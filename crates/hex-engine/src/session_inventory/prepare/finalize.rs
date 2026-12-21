@@ -435,59 +435,8 @@ pub(in crate::session_inventory) fn arrangement_midi_envelope(
     let Some(instrument) = &track.instrument else {
         return Ok((0, 0, 0));
     };
-    let edge_count = instrument
-        .spans
-        .len()
-        .checked_mul(2)
-        .ok_or(crate::Invalid("shared arrangement edge count overflow"))?;
-    let mut voices = Vec::new();
-    let mut onsets = Vec::new();
-    let mut events = Vec::new();
-    voices
-        .try_reserve_exact(edge_count)
-        .map_err(|_| crate::Invalid("could not reserve shared arrangement voice envelope"))?;
-    onsets
-        .try_reserve_exact(instrument.spans.len())
-        .map_err(|_| crate::Invalid("could not reserve shared arrangement onset envelope"))?;
-    events
-        .try_reserve_exact(edge_count)
-        .map_err(|_| crate::Invalid("could not reserve shared arrangement event envelope"))?;
-    for span in &instrument.spans {
-        voices.push((span.start, true));
-        voices.push((span.end, false));
-        onsets.push(span.start);
-        events.push(span.start);
-        events.push(span.gate_end);
-    }
-    voices.sort_unstable();
-    let mut active = 0usize;
-    let mut max_active = 0usize;
-    for (_, starts) in voices {
-        if starts {
-            active += 1;
-            max_active = max_active.max(active);
-        } else {
-            active = active.checked_sub(1).ok_or(crate::Invalid(
-                "shared arrangement voice interval is invalid",
-            ))?;
-        }
-    }
-    fn window_max(frames: &mut [u64]) -> Result<usize, crate::Invalid> {
-        frames.sort_unstable();
-        let mut max = 0;
-        for (index, frame) in frames.iter().enumerate() {
-            let end = frame
-                .checked_add(crate::midi_compile::RENDER_QUERY_FRAMES)
-                .ok_or(crate::Invalid("shared arrangement event window overflow"))?;
-            max = max.max(frames.partition_point(|frame| *frame < end) - index);
-        }
-        Ok(max)
-    }
-    Ok((
-        max_active,
-        window_max(&mut onsets)?,
-        window_max(&mut events)?,
-    ))
+    let envelope = crate::midi_compile::envelope(instrument.spans.iter())?;
+    Ok((envelope.voices, envelope.onsets, envelope.events))
 }
 
 pub(in crate::session_inventory) fn work_for(

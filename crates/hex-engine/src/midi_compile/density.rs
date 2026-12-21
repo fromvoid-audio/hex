@@ -260,23 +260,26 @@ pub(super) fn build_interval_tree(
     let middle = start + (end - start) / 2;
     let index = nodes.len();
     nodes.push(SpanNode {
+        has_repeats: spans[middle].repeat.is_some(),
         span_index: middle,
         span_start: spans[middle].start,
-        max_end: spans[middle].end,
+        max_end: spans[middle].last_end(),
         left: None,
         right: None,
     });
     let left = build_interval_tree(spans, start, middle, nodes);
     let right = build_interval_tree(spans, middle + 1, end, nodes);
     let max_end = [
-        Some(spans[middle].end),
+        Some(spans[middle].last_end()),
         left.map(|child| nodes[child].max_end),
         right.map(|child| nodes[child].max_end),
     ]
     .into_iter()
     .flatten()
     .max()
-    .unwrap_or(spans[middle].end);
+    .unwrap_or(spans[middle].last_end());
+    nodes[index].has_repeats |=
+        left.is_some_and(|i| nodes[i].has_repeats) || right.is_some_and(|i| nodes[i].has_repeats);
     nodes[index].left = left;
     nodes[index].right = right;
     nodes[index].max_end = max_end;

@@ -1,6 +1,6 @@
 //! Bounded control-side compilation of MIDI edges and prepared note spans.
 //!
-//! Validate/count projected occurrences before allocating banks. Convert absolute on/off beats
+//! Count stored runs before allocating banks. Convert absolute on/off beats
 //! independently through canonical timing, refuse zero-frame gates and sort equal-frame note-offs
 //! before note-ons with stable authored identity ordering. Prepared event edges alone produce no
 //! audio. Rendering borrows admitted fixed span/query storage; no per-sample beat conversion,
@@ -13,13 +13,17 @@ use hex_project::{BeatTime, ClipId, MidiClip, MidiNote, NoteId, Project, Track, 
 use std::sync::Arc;
 
 mod density;
+mod envelope;
+mod runs;
 pub(crate) use density::InteractiveOnsetFloor;
 #[cfg(test)]
 use density::{DensitySpan, validate_onset_density};
 use density::{build_interval_tree, compile_track_expression_events, validate_density};
+pub(crate) use envelope::envelope;
+pub(crate) use runs::stored_count;
 
 pub const MAX_MIDI_EVENT_EDGES: usize = 131_072;
-/// Maximum prepared MIDI note occurrences across the entire project.
+/// Maximum retained note spans across the project, or occurrences for an explicit flat event list.
 pub const MAX_COMPILED_MIDI_OCCURRENCES: usize = 65_536;
 
 /// Device-specific limits copied from the prepared mutable factory before
@@ -89,7 +93,7 @@ pub struct CompiledMidiEvent {
 /// Resolve all note boundaries through the project's tempo map. This allocates
 /// on the control side and does not schedule MIDI in the audio callback.
 pub fn midi_events(project: &Project) -> Result<Vec<CompiledMidiEvent>, Invalid> {
-    let occurrence_count = count_project_occurrences(project)?;
+    let occurrence_count = count_project_occurrences(project, true)?;
     let edge_count = occurrence_count
         .checked_mul(2)
         .ok_or(Invalid("midi event count overflow"))?;
@@ -127,9 +131,8 @@ pub fn midi_events(project: &Project) -> Result<Vec<CompiledMidiEvent>, Invalid>
     Ok(result)
 }
 
-/// Count every authored or expanded occurrence before any compiler allocates a
-/// project-wide MIDI event or instrument span buffer.
-pub(crate) fn count_project_occurrences(project: &Project) -> Result<usize, Invalid> {
+/// A flat edge query charges each output pair. Arrangement charges only retained runs.
+fn count_project_occurrences(project: &Project, flat: bool) -> Result<usize, Invalid> {
     let mut total = 0_usize;
     for clip in project
         .tracks()
@@ -139,12 +142,16 @@ pub(crate) fn count_project_occurrences(project: &Project) -> Result<usize, Inva
     {
         let source = clip.source_playback().map_err(|error| Invalid(error.0))?;
         for note in clip.notes().iter().filter(|note| note.active()) {
-            let count = source
-                .note_occurrences(note.start(), note.duration())
-                .map_err(|error| Invalid(error.0))?
-                .count();
-            let count = usize::try_from(count)
-                .map_err(|_| Invalid("compiled midi occurrence count overflow"))?;
+            let count = if flat {
+                let count = source
+                    .note_occurrences(note.start(), note.duration())
+                    .map_err(|error| Invalid(error.0))?
+                    .count();
+                usize::try_from(count)
+                    .map_err(|_| Invalid("compiled midi occurrence count overflow"))?
+            } else {
+                stored_count(project.tempo_map(), clip, note)?
+            };
             total = total
                 .checked_add(count)
                 .ok_or(Invalid("compiled midi occurrence count overflow"))?;
@@ -159,11 +166,11 @@ pub(crate) fn count_project_occurrences(project: &Project) -> Result<usize, Inva
 /// Admit authored and routed occurrences before full or incremental Arrangement preparation
 /// allocates clip spans or previews. Each destination consumes its source's occurrences.
 pub(crate) fn validate_arrangement_occurrences(project: &Project) -> Result<(), Invalid> {
-    count_project_occurrences(project)?;
+    count_project_occurrences(project, false)?;
     if project.midi_routes().is_empty() {
         return Ok(());
     }
-    // Fanout is real work: bound expanded destination occurrences before note-bank allocation.
+    // Fanout is real work: bound stored destination runs before note-bank allocation.
     let mut routed_occurrences = 0usize;
     for track in project.tracks() {
         let root = project.midi_source_track(track.id());
@@ -171,17 +178,9 @@ pub(crate) fn validate_arrangement_occurrences(project: &Project) -> Result<(), 
             .track(root)
             .ok_or(Invalid("midi source root is missing"))?;
         for clip in source.midi_clips().iter().filter(|clip| clip.active()) {
-            let playback = clip.source_playback().map_err(|error| Invalid(error.0))?;
             for note in clip.notes().iter().filter(|note| note.active()) {
-                let n = playback
-                    .note_occurrences(note.start(), note.duration())
-                    .map_err(|error| Invalid(error.0))?
-                    .count();
                 routed_occurrences = routed_occurrences
-                    .checked_add(
-                        usize::try_from(n)
-                            .map_err(|_| Invalid("routed midi occurrence overflow"))?,
-                    )
+                    .checked_add(stored_count(project.tempo_map(), clip, note)?)
                     .filter(|n| *n <= MAX_COMPILED_MIDI_OCCURRENCES)
                     .ok_or(Invalid("routed midi occurrence limit reached"))?;
             }
@@ -200,8 +199,9 @@ fn append_clip(
     for_each_clip_occurrence(
         project,
         clip,
-        |note, iteration, onset, off, _, _, playable, starts_inside_gate| {
-            if !note.active() || !playable {
+        true,
+        |note, iteration, onset, off, _, _, playable, starts_inside_gate, _| {
+            if !playable {
                 return Ok(());
             }
             for (frame, kind) in [
@@ -232,6 +232,7 @@ fn append_clip(
 fn for_each_clip_occurrence(
     project: &Project,
     clip: &MidiClip,
+    flat: bool,
     mut visit: impl FnMut(
         &MidiNote,
         u64,
@@ -241,14 +242,15 @@ fn for_each_clip_occurrence(
         BeatTime,
         bool,
         bool,
+        Option<runs::Run>,
     ) -> Result<(), Invalid>,
 ) -> Result<(), Invalid> {
     let source = clip.source_playback().map_err(|error| Invalid(error.0))?;
-    for note in clip.notes() {
+    for note in clip.notes().iter().filter(|n| n.active()) {
         let plan = source
             .note_occurrences(note.start(), note.duration())
             .map_err(|error| Invalid(error.0))?;
-        for occurrence in plan.iter() {
+        let mut emit = |occurrence: hex_project::MidiNoteOccurrence, repeat: Option<runs::Run>| {
             let onset_raw = clip
                 .start()
                 .raw()
@@ -265,11 +267,8 @@ fn for_each_clip_occurrence(
                 .tempo_map()
                 .beat_to_frame(BeatTime::from_raw(off_raw))
                 .map_err(|_| Invalid("midi note offset exceeds frame range"))?;
-            // An inactive authored note remains available to the editor but
-            // produces no gate. Its valid beat duration may quantize to zero
-            // frames without making the playable project unpreparable.
             let clamped = occurrence.gate_duration() < note.duration();
-            if off < onset || (off == onset && note.active() && !clamped) {
+            if off < onset || (off == onset && !clamped) {
                 return Err(Invalid("midi note duration quantizes to zero frames"));
             }
             // A clamp can leave a positive beat gate with no representable
@@ -284,7 +283,15 @@ fn for_each_clip_occurrence(
                 BeatTime::from_raw(off_raw),
                 playable,
                 occurrence.starts_inside_gate(),
-            )?;
+                repeat,
+            )
+        };
+        if flat {
+            for occurrence in plan.iter() {
+                emit(occurrence, None)?;
+            }
+        } else {
+            runs::groups(project.tempo_map(), clip, plan, emit)?;
         }
     }
     Ok(())
@@ -315,6 +322,7 @@ pub(crate) struct CompiledExpressionEvent {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CompiledNoteSpan {
+    pub(crate) repeat: Option<runs::Run>,
     pub(crate) starts_inside_gate: bool,
     pub(crate) start: u64,
     pub(crate) gate_end: u64,
@@ -333,6 +341,7 @@ pub(crate) struct CompiledNoteSpan {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SpanNode {
+    pub(crate) has_repeats: bool,
     pub(crate) span_index: usize,
     pub(crate) span_start: u64,
     pub(crate) max_end: u64,
@@ -453,42 +462,22 @@ fn compile_instrument_track_with_empty_bank(
         ));
     }
     let mut keys = crate::midi_note_bank::PreparedMidiNoteBank::empty_keys();
-    let mut clip_counts = Vec::new();
-    clip_counts
-        .try_reserve_exact(track.midi_clips().len())
-        .map_err(|_| Invalid("could not reserve instrument clip counts"))?;
-    let mut span_count = 0_usize;
-    for clip in track.midi_clips() {
-        let mut clip_count = 0_usize;
-        let mut playable_count = 0_usize;
-        let source = clip.source_playback().map_err(|error| Invalid(error.0))?;
-        for note in clip.notes() {
-            let count = source
-                .note_occurrences(note.start(), note.duration())
-                .map_err(|error| Invalid(error.0))?
-                .count();
-            let count = usize::try_from(count)
-                .map_err(|_| Invalid("compiled midi occurrence count overflow"))?;
-            if clip.active() && note.active() && count != 0 && instrument.is_some() {
+    let mut span_count = 0usize;
+    for clip in track.midi_clips().iter().filter(|c| c.active()) {
+        for note in clip.notes().iter().filter(|n| n.active()) {
+            let count = stored_count(project.tempo_map(), clip, note)?;
+            if count != 0 && instrument.is_some() {
                 crate::midi_note_bank::PreparedMidiNoteBank::add_key(
                     &mut keys,
                     note.pitch(),
                     note.velocity(),
                 )?;
             }
-            clip_count = clip_count
+            span_count = span_count
                 .checked_add(count)
-                .ok_or(Invalid("compiled midi occurrence count overflow"))?;
-            if note.active() {
-                playable_count = playable_count
-                    .checked_add(count)
-                    .ok_or(Invalid("compiled midi occurrence count overflow"))?;
-            }
+                .filter(|n| *n <= MAX_COMPILED_MIDI_OCCURRENCES)
+                .ok_or(Invalid("compiled midi occurrence limit reached"))?;
         }
-        span_count = span_count
-            .checked_add(if clip.active() { playable_count } else { 0 })
-            .ok_or(Invalid("compiled midi occurrence count overflow"))?;
-        clip_counts.push(clip_count);
     }
     let bank = if instrument.is_some() && mutable_limits.is_none() {
         instrument
@@ -511,12 +500,8 @@ fn compile_instrument_track_with_empty_bank(
         .try_reserve_exact(if has_playable_source { span_count } else { 0 })
         .map_err(|_| Invalid("could not reserve instrument note storage"))?;
     let mut timeline_end = None;
-    for (clip, occurrence_count) in track.midi_clips().iter().zip(clip_counts) {
-        let source = clip.source_playback().map_err(|error| Invalid(error.0))?;
-        let clip_start_frame = project
-            .tempo_map()
-            .beat_to_frame(clip.start())
-            .map_err(|_| Invalid("midi clip start exceeds frame range"))?;
+    for clip in track.midi_clips() {
+        let source = clip.source_playback().map_err(|e| Invalid(e.0))?;
         let clip_end_raw = clip
             .start()
             .raw()
@@ -527,78 +512,16 @@ fn compile_instrument_track_with_empty_bank(
             .beat_to_frame(hex_project::BeatTime::from_raw(clip_end_raw))
             .map_err(|_| Invalid("midi clip end exceeds frame range"))?;
         timeline_end = Some(timeline_end.map_or(clip_end, |current: u64| current.max(clip_end)));
-        let mut preview = if previews.is_some() {
-            let ordinals = crate::midi_preview::sample_ordinals(occurrence_count)?;
-            let mut samples = Vec::new();
-            samples
-                .try_reserve_exact(ordinals.len())
-                .map_err(|_| Invalid("could not reserve midi preview samples"))?;
-            Some((ordinals, samples))
-        } else {
-            None
-        };
+        if let Some(previews) = previews.as_deref_mut() {
+            previews.push(crate::midi_preview::midi_clip_preview(project, clip)?);
+        }
         if !clip.active() {
-            // Inactive sources retain bounded editor samples, but do not
-            // enumerate their skipped loops or prepare playable occurrences.
-            if let (Some(previews), Some((ordinals, mut samples))) =
-                (previews.as_deref_mut(), preview)
-            {
-                let mut base = 0usize;
-                let mut selected = 0usize;
-                for note in clip.notes() {
-                    let plan = source
-                        .note_occurrences(note.start(), note.duration())
-                        .map_err(|e| Invalid(e.0))?;
-                    let count = usize::try_from(plan.count())
-                        .map_err(|_| Invalid("midi preview occurrence count overflow"))?;
-                    let limit = base
-                        .checked_add(count)
-                        .ok_or(Invalid("midi preview occurrence count overflow"))?;
-                    while let Some(&ordinal) =
-                        ordinals.get(selected).filter(|&&ordinal| ordinal < limit)
-                    {
-                        let hit = plan
-                            .iter()
-                            .nth(ordinal - base)
-                            .ok_or(Invalid("midi preview occurrence is missing"))?;
-                        let onset = clip
-                            .start()
-                            .raw()
-                            .checked_add(hit.timeline_start().raw())
-                            .ok_or(Invalid("midi preview onset overflow"))?;
-                        let end = onset
-                            .checked_add(hit.gate_duration().raw())
-                            .ok_or(Invalid("midi preview gate overflow"))?;
-                        samples.push(crate::MidiPreviewSample {
-                            frame_start: project
-                                .tempo_map()
-                                .beat_to_frame(BeatTime::from_raw(onset))
-                                .map_err(|e| Invalid(e.0))?,
-                            frame_gate_end: project
-                                .tempo_map()
-                                .beat_to_frame(BeatTime::from_raw(end))
-                                .map_err(|e| Invalid(e.0))?,
-                            pitch: note.pitch(),
-                        });
-                        selected += 1;
-                    }
-                    base = limit;
-                }
-                previews.push(crate::MidiClipPreview {
-                    clip_id: clip.id(),
-                    frame_start: clip_start_frame,
-                    frame_end: clip_end,
-                    authored_note_count: clip.notes().len(),
-                    occurrence_count,
-                    samples,
-                });
-            }
             continue;
         }
-        let mut emitted = 0_usize;
         for_each_clip_occurrence(
             project,
             clip,
+            false,
             |note,
              iteration,
              start,
@@ -606,20 +529,15 @@ fn compile_instrument_track_with_empty_bank(
              onset_beat,
              off_beat,
              playable,
-             starts_inside_gate| {
-                if let Some((ordinals, samples)) = preview.as_mut()
-                    && ordinals.get(samples.len()).copied() == Some(emitted)
+             starts_inside_gate,
+             repeat| {
+                if let Some(run) = repeat
+                    && u128::from(off_beat.raw() - onset_beat.raw()) < run.ticks(1)
+                    && off_beat.raw() - onset_beat.raw() == note.duration().raw()
                 {
-                    samples.push(crate::MidiPreviewSample {
-                        frame_start: start,
-                        frame_gate_end: gate_end,
-                        pitch: note.pitch(),
-                    });
+                    return Err(Invalid("midi note duration quantizes to zero frames"));
                 }
-                emitted = emitted
-                    .checked_add(1)
-                    .ok_or(Invalid("compiled midi occurrence count overflow"))?;
-                if clip.active() && note.active() && playable && has_playable_source {
+                if (playable || repeat.is_some()) && has_playable_source {
                     let (sampler_index, end) = if mutable {
                         let tail = mutable_limits
                             .ok_or(Invalid("mutable instrument limits are missing"))?
@@ -647,7 +565,13 @@ fn compile_instrument_track_with_empty_bank(
                                 .ok_or(Invalid("midi release end frame overflow"))?,
                         )
                     };
+                    if let Some(run) = repeat {
+                        run.frame(off_beat.raw() + (run.count - 1) * run.period)
+                            .checked_add(end - gate_end)
+                            .ok_or(Invalid("midi release end frame overflow"))?;
+                    }
                     spans.push(CompiledNoteSpan {
+                        repeat,
                         starts_inside_gate,
                         start,
                         gate_end,
@@ -667,22 +591,11 @@ fn compile_instrument_track_with_empty_bank(
                 Ok(())
             },
         )?;
-        if emitted != occurrence_count {
-            return Err(Invalid(
-                "midi preview occurrence count changed during compile",
-            ));
-        }
-        if let (Some(previews), Some((_, samples))) = (previews.as_deref_mut(), preview) {
-            previews.push(crate::MidiClipPreview {
-                clip_id: clip.id(),
-                frame_start: clip_start_frame,
-                frame_end: clip_end,
-                authored_note_count: clip.notes().len(),
-                occurrence_count,
-                samples,
-            });
-        }
     }
+    timeline_end = timeline_end
+        .into_iter()
+        .chain(spans.iter().map(CompiledNoteSpan::last_end))
+        .max();
     spans.sort_by_key(|span| {
         (
             span.start,
@@ -692,7 +605,7 @@ fn compile_instrument_track_with_empty_bank(
         )
     });
     let expression_events = compile_track_expression_events(project, track)?;
-    validate_density(&spans, mutable_limits)?;
+    envelope::validate(&spans, mutable_limits)?;
     let mut nodes = Vec::with_capacity(spans.len());
     let root = build_interval_tree(&spans, 0, spans.len(), &mut nodes);
     Ok(Some(crate::InstrumentTrack {
