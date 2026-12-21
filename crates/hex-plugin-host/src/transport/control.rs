@@ -165,17 +165,19 @@ impl Control {
                 .checked_sub(1),
         })
     }
-    /// Drain at most one accepted concealment from this exact pair. Contention
-    /// defers the read; an absent value is not evidence that no gap occurred.
+    /// Drain one batch from this exact pair. An absent value can also
+    /// mean that the first miss is still being published.
     pub fn take_concealed_output(&self) -> Option<ConcealedOutput> {
-        self.revoked
-            .concealed_slot
-            .compare_exchange(2, 1, Acquire, Relaxed)
-            .ok()?;
+        if !self.revoked.concealed_ready.load(Relaxed)
+            || !self.revoked.concealed_ready.swap(false, Acquire)
+        {
+            return None;
+        }
         let sequence = self.revoked.concealed_reply.load(Relaxed);
         let phase = self.revoked.concealed_phase.load(Relaxed);
-        let overflowed = self.revoked.concealed_overflow.swap(false, Relaxed);
-        self.revoked.concealed_slot.store(0, Release);
+        // A racing increment either joins this count or opens the next
+        // batch. The producer cannot replace the payload until this swap.
+        let concealed_quanta = self.revoked.concealed_count.swap(0, Release);
         let worker_phase = match phase {
             1 => DeadlineWorkerPhase::AwaitingPickup,
             2 => DeadlineWorkerPhase::Processing,
@@ -188,7 +190,8 @@ impl Control {
                 reply_sequence: sequence,
                 worker_phase,
             },
-            overflowed,
+            overflowed: concealed_quanta > 1,
+            concealed_quanta,
         })
     }
     /// Whether this transport was revoked cleanly by an intentional PriorityStop

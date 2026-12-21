@@ -686,6 +686,7 @@ fn slow_native_instrument_exchange_reaches_the_session_log() {
     ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
     harness.render_plugin_block();
     harness.render_plugin_block();
+    harness.render_plugin_block();
     release_tx.send(()).unwrap();
     gate.join().unwrap();
     let until = Instant::now() + Duration::from_secs(5);
@@ -747,7 +748,7 @@ fn slow_native_instrument_exchange_reaches_the_session_log() {
         gap.contains("reply_sequence=0") && gap.contains("worker_phase=Processing"),
         "{gap}"
     );
-    assert!(gap.contains("overflowed="), "{gap}");
+    assert!(gap.contains("overflowed=true concealed_quanta=2"), "{gap}");
     drop(harness);
     log.shutdown().unwrap();
 }
