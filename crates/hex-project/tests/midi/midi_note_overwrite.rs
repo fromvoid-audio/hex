@@ -675,15 +675,18 @@ fn splitting_long_looped_gates_preserves_existing_bounded_occurrence_semantics()
         editor.project().midi_source(clip).unwrap(),
         before.midi_source(clip).unwrap()
     );
-    // The existing playback occurrence owner caps at each loop boundary;
-    // splitting materializes two adjacent gates, not overlapping authored notes.
-    let gates: Vec<_> = editor
-        .project()
-        .midi_source(right)
+    // One authored gate still cuts at every loop boundary.
+    let right = editor.project().midi_clip(right).unwrap();
+    assert_eq!(right.notes().len(), 1);
+    let note = &right.notes()[0];
+    assert_eq!(note.duration(), beat(2));
+    let gates: Vec<_> = right
+        .source_playback()
         .unwrap()
-        .notes()
+        .note_occurrences(note.start(), note.duration())
+        .unwrap()
         .iter()
-        .map(|note| (note.start(), note.duration(), note.channel()))
+        .map(|hit| (hit.timeline_start(), hit.gate_duration(), note.channel()))
         .collect();
     assert_eq!(
         gates,

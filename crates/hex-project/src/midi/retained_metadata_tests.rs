@@ -472,7 +472,7 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
 }
 
 #[test]
-fn oversized_split_controller_expansion_preserves_project_ids() {
+fn long_controller_only_split_uses_one_new_clip_id_and_one_authored_point() {
     let mut project = Project::new(48_000).unwrap();
     let Created::Track(track) = project
         .apply(Command::from(crate::TrackCommand::AddTrack {
@@ -515,13 +515,28 @@ fn oversized_split_controller_expansion_preserves_project_ids() {
             }],
         }))
         .unwrap();
-    let before = project.snapshot();
-    let error = project
+    let next = project.snapshot().next_id;
+    let Created::Clip(right) = project
         .apply(Command::from(crate::MidiCommand::SplitMidiClip {
             clip,
             beat: BeatTime::ONE,
         }))
-        .unwrap_err();
-    assert_eq!(error.0, "midi split expression point limit reached");
-    assert_eq!(project.snapshot(), before);
+        .unwrap()
+    else {
+        panic!("right clip")
+    };
+    assert_eq!(project.snapshot().next_id, next + 1);
+    let tail = project.midi_clip(right).unwrap();
+    assert_eq!(tail.playback_offset(), BeatTime::ONE);
+    assert_eq!(
+        tail.expression_lanes(),
+        project.midi_clip(clip).unwrap().expression_lanes()
+    );
+    assert_eq!(
+        tail.expression_lane(MidiLaneKind::PitchBend)
+            .unwrap()
+            .points
+            .len(),
+        1
+    );
 }
