@@ -569,3 +569,53 @@ fn stale_recovery_offer_refuses_replacement_with_restored_modified_time() {
     drop(slot);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn recovery_combines_disjoint_groups_before_choosing_file_backing() {
+    use hex_project::{ClipCommand, Created};
+    let span = hex_project::MAX_AUDIO_DOMAIN_FRAMES;
+    let limit = hex_engine::audio_transform::source_window_staging_frames() / 2;
+    let count = limit / span + 1;
+    let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    let mut apply = |cmd: ClipCommand| editor.execute(Command::from(cmd)).unwrap();
+    let Created::Imported { clip, asset, .. } = apply(ClipCommand::ImportAudioTrack {
+        name: "stem".into(),
+        path: "stem.wav".into(),
+        sample_rate: 48000,
+        frames: count * span,
+    }) else {
+        panic!("import")
+    };
+    let mut first = clip;
+    for i in 0..count {
+        let Created::Clip(second) = apply(ClipCommand::SplitClip {
+            clip: first,
+            frame: i * span + span / 2,
+        }) else {
+            panic!("split")
+        };
+        let next = if i + 1 < count {
+            let Created::Clip(next) = apply(ClipCommand::SplitClip {
+                clip: second,
+                frame: (i + 1) * span,
+            }) else {
+                panic!("split group boundary")
+            };
+            Some(next)
+        } else {
+            None
+        };
+        apply(ClipCommand::GroupClips(vec![first, second]));
+        if let Some(next) = next {
+            first = next;
+        }
+    }
+    let project = editor.project();
+    assert!(
+        hex_engine::audio_transform::assets_with_unbounded_source_windows(project).contains(&asset)
+    );
+    assert!(
+        asset_requires_resident_processing(project, asset),
+        "all groups must share one asset allowance"
+    );
+}
