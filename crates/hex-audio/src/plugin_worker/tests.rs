@@ -20,31 +20,45 @@ fn slow_exchange_sample_is_bounded_and_preserves_its_original_source() {
         quantum_ns: 800,
         dropped: 0,
     };
-    signal.publish_slow_exchange(first);
-    signal.publish_slow_exchange(SlowPluginExchange {
-        sequence: 8,
-        ..first
-    });
+    for sequence in 7..=15 {
+        signal.publish_slow_exchange(SlowPluginExchange { sequence, ..first });
+    }
     let held = signal.slow_exchange.lock().unwrap();
-    signal.publish_slow_exchange(SlowPluginExchange {
-        sequence: 9,
-        ..first
-    });
     assert!(signal.take_slow_exchange().is_none());
     drop(held);
     assert_eq!(
         signal.take_slow_exchange(),
         Some(SlowPluginExchange {
-            dropped: 2,
+            dropped: 1,
             ..first
         })
     );
+    let held = signal.slow_exchange.lock().unwrap();
+    signal.publish_slow_exchange(SlowPluginExchange {
+        sequence: 16,
+        ..first
+    });
+    drop(held);
+    signal.publish_slow_exchange(SlowPluginExchange {
+        sequence: 17,
+        ..first
+    });
+    for sequence in (8..=14).chain([17]) {
+        assert_eq!(
+            signal.take_slow_exchange(),
+            Some(SlowPluginExchange {
+                sequence,
+                dropped: u64::from(sequence == 8),
+                ..first
+            })
+        );
+    }
     assert!(signal.take_slow_exchange().is_none());
 }
 
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn gated_source_bound_instrument_correlates_queue_delay_exchange_sdk_absence_and_overflow() {
+fn gated_source_bound_instrument_correlates_queue_delay_exchange_and_adjacent_replies() {
     let binding = Binding {
         root: 11,
         instance: 22,
@@ -119,10 +133,13 @@ fn gated_source_bound_instrument_correlates_queue_delay_exchange_sdk_absence_and
     );
     assert_eq!(sample.sdk_process_ns, None);
     assert_eq!(sample.quantum_ns, 2_000_000);
+    assert_eq!(sample.dropped, 0);
+    let second = signal.take_slow_exchange().expect("adjacent slow block");
     assert_eq!(
-        sample.dropped, 1,
-        "second slow block must record bounded overflow"
+        (second.binding, second.sequence, second.dropped),
+        (binding, 1, 0)
     );
+    assert!(second.exchange_ns >= 4_000_000);
     assert!(signal.take_slow_exchange().is_none());
 
     // Clean retirement leaves callback refused and no leaked thread.
