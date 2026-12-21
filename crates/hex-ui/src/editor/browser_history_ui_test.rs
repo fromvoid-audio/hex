@@ -553,7 +553,7 @@ fn browser_history_hidden_custom_home_music_never_restore_through_back_or_forwar
             let bounds = visual.debug_bounds(row).unwrap();
             visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
             visual.simulate_mouse_up(bounds.center(), MouseButton::Right, Modifiers::default());
-            let remove = visual.debug_bounds("context-menu-choice-8").unwrap();
+            let remove = visual.debug_bounds(icon_choice(REMOVE_PLACE)).unwrap();
             visual.simulate_click(remove.center(), Modifiers::default());
             visual.run_until_parked();
             editor.read_with(visual, |view, _| {

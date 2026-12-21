@@ -263,6 +263,14 @@ impl EditorView {
                         cx.notify();
                     }),
                 )
+                .child(
+                    result_icon(
+                        active_theme,
+                        selected,
+                        file_icon(EntryKind::WaveAudio, std::path::Path::new(&row.name)),
+                    )
+                    .debug_selector(move || format!("browser-project-sample-icon-{index}")),
+                )
                 .child(sample_label(
                     active_theme,
                     hex_session::service::text::verbatim(&row.name),
@@ -352,35 +360,25 @@ impl EditorView {
     ) -> gpui::Stateful<Div> {
         let project =
             entry.kind == EntryKind::Project && self.browser.section == BrowserSection::Projects;
-        let (disclosure, icon) = match entry.kind {
-            EntryKind::Directory => match self.browser.tree.disclosure(&entry.path) {
-                tree::Disclosure::Loading => (Some("…"), None),
-                tree::Disclosure::Error => (Some("!"), None),
-                tree::Disclosure::Expanded => (None, Some("icons/browser-disclosure/expanded.svg")),
-                tree::Disclosure::Collapsed => {
-                    (None, Some("icons/browser-disclosure/collapsed.svg"))
-                }
-            },
-            EntryKind::WaveAudio => (None, Some("icons/browser-place/samples.svg")),
-            EntryKind::DevicePreset => (None, Some("icons/browser-place/preset.svg")),
-            EntryKind::DevicePackage => (None, Some("icons/browser-place/package.svg")),
-            EntryKind::Project if project => {
-                let expanded = self
+        let disclosure = if project {
+            Some(
+                if self
                     .browser
                     .expansion
                     .as_ref()
-                    .is_some_and(|open| open.matches(&entry.path));
-                (
-                    None,
-                    Some(if expanded {
-                        "icons/browser-disclosure/expanded.svg"
-                    } else {
-                        "icons/browser-disclosure/collapsed.svg"
-                    }),
-                )
-            }
-            EntryKind::Project => (None, Some("icons/browser-place/projects.svg")),
+                    .is_some_and(|open| open.matches(&entry.path))
+                {
+                    tree::Disclosure::Expanded
+                } else {
+                    tree::Disclosure::Collapsed
+                },
+            )
+        } else if entry.kind == EntryKind::Directory {
+            Some(self.browser.tree.disclosure(&entry.path))
+        } else {
+            None
         };
+        let icon = file_icon(entry.kind, &entry.path);
         let path = entry.path.clone();
         if let Some(field) = self.rename_row(&path, cx) {
             return field.id(gpui::SharedString::from(tree::row_id(&path)));
@@ -555,36 +553,31 @@ impl EditorView {
             });
         }
         let depth = self.browser.tree.depth(&path);
-        let mut control = div()
-            .w(px(16.0))
-            .flex_shrink_0()
-            .h(px(ROW_HEIGHT))
-            .flex()
-            .items_center()
-            .text_size(px(10.0))
-            .line_height(px(ROW_HEIGHT))
-            .text_color(rgb(selection_ink(
-                active_theme,
-                selected,
-                theme::PaletteRole::Muted,
-            )))
-            .children(disclosure.map(theme::text))
-            .children(icon.map(|path| {
-                gpui::svg()
-                    .path(path)
-                    .size(px(14.0))
-                    .text_color(rgb(selection_ink(
-                        active_theme,
-                        selected,
-                        theme::PaletteRole::Muted,
-                    )))
-            }));
-        if icon.is_some() && entry.kind != EntryKind::Directory && !project {
-            control = control.debug_selector(move || format!("browser-file-icon-{index}"));
-        }
-        if entry.kind == EntryKind::Directory || project {
+        let control = disclosure.map(|state| {
+            let ink = selection_ink(active_theme, selected, theme::PaletteRole::Muted);
+            let control = div()
+                .w(px(16.0))
+                .flex_shrink_0()
+                .h(px(ROW_HEIGHT))
+                .flex()
+                .items_center()
+                .text_size(px(10.0))
+                .line_height(px(ROW_HEIGHT))
+                .text_color(rgb(ink));
+            let control = match state {
+                tree::Disclosure::Loading => control.child(theme::text("…")),
+                tree::Disclosure::Error => control.child(theme::text("!")),
+                tree::Disclosure::Expanded | tree::Disclosure::Collapsed => {
+                    let path = if matches!(state, tree::Disclosure::Expanded) {
+                        "icons/browser-disclosure/expanded.svg"
+                    } else {
+                        "icons/browser-disclosure/collapsed.svg"
+                    };
+                    control.child(gpui::svg().path(path).size(px(14.0)).text_color(rgb(ink)))
+                }
+            };
             let folder = path.clone();
-            control = control
+            control
                 .debug_selector(move || format!("browser-disclosure-{index}"))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -602,8 +595,8 @@ impl EditorView {
                         window.prevent_default();
                         cx.stop_propagation();
                     }),
-                );
-        }
+                )
+        });
         let error = self.browser.tree.error(&path).map(str::to_owned);
         let badge = if entry.kind == EntryKind::Directory {
             self.project_stage_badge(&path, index, active_theme)
@@ -659,7 +652,11 @@ impl EditorView {
                     .max_w(relative(0.4))
                     .flex_shrink_0(),
             )
-            .child(control)
+            .children(control)
+            .child(
+                result_icon(active_theme, selected, icon)
+                    .debug_selector(move || format!("browser-file-icon-{index}")),
+            )
             .child(
                 sample_label(
                     active_theme,
@@ -739,21 +736,23 @@ impl EditorView {
                 }),
             )
             .child(
-                div()
-                    .w(px(16.0))
-                    .h(px(ROW_HEIGHT))
-                    .text_size(px(10.0))
-                    .line_height(px(ROW_HEIGHT))
-                    .text_color(rgb(selection_ink(
-                        active_theme,
-                        selected,
-                        theme::PaletteRole::Muted,
-                    )))
-                    .child(theme::text(match class {
-                        hex_engine::NativeDeviceClass::Instrument => "⌘",
-                        hex_engine::NativeDeviceClass::MidiProcessor => "♪",
-                        hex_engine::NativeDeviceClass::Effect => "◈",
-                    })),
+                result_icon(
+                    active_theme,
+                    selected,
+                    match class {
+                        hex_engine::NativeDeviceClass::Instrument => "icons/browser-place/keys.svg",
+                        hex_engine::NativeDeviceClass::MidiProcessor => {
+                            "icons/browser-place/midi.svg"
+                        }
+                        hex_engine::NativeDeviceClass::Effect => "icons/browser-place/effect.svg",
+                    },
+                )
+                .debug_selector(move || {
+                    format!(
+                        "browser-device-icon-{class_label}-{}",
+                        type_id.as_str().unwrap_or("invalid")
+                    )
+                }),
             )
             .child(
                 result_label(active_theme, name, selected, theme::PaletteRole::Text)

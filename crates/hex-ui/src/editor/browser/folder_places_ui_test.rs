@@ -1561,12 +1561,22 @@ fn projects_expand_and_drop_saved_track_without_opening_source(cx: &mut TestAppC
         view.select_browser_source(BrowserSection::Projects, cx);
     });
     settle(&editor, visual);
+    assert!(
+        !visual
+            .rendered_monochrome_colors("browser-file-icon-0")
+            .is_empty()
+    );
     let arrow = visual
         .debug_bounds("browser-disclosure-0")
         .unwrap()
         .center();
     visual.simulate_click(arrow, Modifiers::default());
     visual.run_until_parked();
+    assert!(
+        !visual
+            .rendered_monochrome_colors("saved-track-icon-0")
+            .is_empty()
+    );
     for (count, selector) in [(1, "saved-track-1"), (2, "saved-track-0")] {
         let from = visual.debug_bounds(selector).expect("saved track").center();
         let target = editor.read_with(visual, |view, cx| {

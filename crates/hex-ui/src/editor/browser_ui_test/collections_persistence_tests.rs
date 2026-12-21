@@ -290,7 +290,7 @@ fn sidebar_section_visibility_accessible_icon_picker_order_and_last_section_pers
     visual.run_until_parked();
     assert!(visual.debug_bounds("browser-section-projects").is_none());
 
-    // Open accessible icon grid popup for Devices (index 1) and choose waveform (choice 6).
+    // Open accessible icon grid popup for Devices (index 1) and choose cassette (choice 27).
     let devices_icon = visual
         .debug_bounds("browser-section-icon-1")
         .expect("devices icon picker button");
@@ -309,8 +309,8 @@ fn sidebar_section_visibility_accessible_icon_picker_order_and_last_section_pers
         visual.debug_bounds("context-menu-icon-grid").is_some(),
         "section icon button must open accessible bundled icon grid"
     );
-    let waveform_choice = visual.debug_bounds("context-menu-choice-6").unwrap();
-    visual.simulate_click(waveform_choice.center(), Modifiers::default());
+    let cassette_choice = visual.debug_bounds("context-menu-choice-27").unwrap();
+    visual.simulate_click(cassette_choice.center(), Modifiers::default());
     visual.run_until_parked();
 
     // Move Devices (index 1) up one slot in section order.
@@ -326,7 +326,7 @@ fn sidebar_section_visibility_accessible_icon_picker_order_and_last_section_pers
     assert!(saved.sidebar_section_hidden(hex_preferences::BrowserSidebarSection::Projects));
     assert_eq!(
         saved.sidebar_section_icon(hex_preferences::BrowserSidebarSection::Devices),
-        Some("waveform")
+        Some("cassette")
     );
     assert_eq!(
         saved.sidebar_order(),
@@ -339,7 +339,7 @@ fn sidebar_section_visibility_accessible_icon_picker_order_and_last_section_pers
         ]
     );
 
-    // Restart from disk: Projects stays hidden, Devices keeps waveform icon & moved above Samples.
+    // Restart from disk: Projects stays hidden, Devices keeps cassette icon & moved above Samples.
     let (reopened_handle, reopened) = place_icon_preferences_window(cx, &dir, &config, &recent);
     let reopened_visual = &mut VisualTestContext::from_window(reopened_handle, cx);
     reopened_visual.run_until_parked();
@@ -361,7 +361,7 @@ fn sidebar_section_visibility_accessible_icon_picker_order_and_last_section_pers
     reopened.read_with(reopened_visual, |view, _| {
         assert_eq!(
             view.browser.layout.section_icon_path(1),
-            "icons/browser-place/waveform.svg"
+            "icons/browser-place/cassette.svg"
         );
     });
 
