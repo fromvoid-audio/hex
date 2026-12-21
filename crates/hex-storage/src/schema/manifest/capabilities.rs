@@ -209,6 +209,26 @@ pub(crate) fn contains_reference_track(project: &Project) -> bool {
     project.reference_track().is_some()
 }
 
+pub(crate) fn contains_audio_loop_sections(project: &Project) -> bool {
+    fn large(clip: &hex_project::Clip) -> bool {
+        clip.audio_edit()
+            .and_then(|edit| edit.domain.events.as_deref())
+            .is_some_and(|events| events.events.len() > hex_project::MAX_AUDIO_EVENTS)
+    }
+    let scenes = project
+        .scenes()
+        .iter()
+        .filter_map(|scene| scene.timeline())
+        .flat_map(|timeline| timeline.lanes())
+        .flat_map(|(_, content)| content.audio_clips());
+    project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .chain(scenes)
+        .any(|clip| large(clip) || clip.retained_audio_roots().any(|root| large(&root.clip)))
+}
+
 fn clip_has_audio_clip_loop_lead_in(clip: &hex_project::Clip) -> bool {
     clip.audio_edit()
         .is_some_and(|edit| edit.loop_range.is_some() || edit.repeat_lead_in.is_some())

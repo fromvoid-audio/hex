@@ -79,6 +79,11 @@ impl AudioClipEdit {
         }
         if let Some(events) = &domain.events {
             events.validate(domain.clock.length())?;
+            if events.events.len() > crate::MAX_AUDIO_EVENTS && self.sections(clip).is_none() {
+                return Err(Invalid(
+                    "large audio sequences require complete loop sections",
+                ));
+            }
         }
         if let Some(source) = domain.musical_event_source {
             let length = source.length.raw();
