@@ -21,7 +21,12 @@ use std::{
     },
 };
 
-const MAX_GROUP_WINDOW_CACHE_BYTES: usize = 128 * 1024 * 1024;
+// Retain at most half the staging allowance between edits. Cached windows
+// share their sample storage with the prepared table.
+fn window_cache_bytes(derived_limit: usize) -> usize {
+    derived_limit / 8
+}
+
 const MAX_GROUP_WINDOW_CACHE_ENTRIES: usize = 256;
 // Allow verified staging up to one quarter of the derived budget. Keep
 // individual file bounds in sync with engine recovery and opening checks.
@@ -41,10 +46,20 @@ struct CachedWindow {
 /// Control-worker bounded cache of verified playback-rate windows decoded for
 /// grouped audio compilation and waveform previews. Never accessed from the
 /// audio callback.
-#[derive(Default)]
 pub(crate) struct GroupWindowCache {
+    limit: usize,
     entries: VecDeque<CachedWindow>,
     bytes: usize,
+}
+
+impl Default for GroupWindowCache {
+    fn default() -> Self {
+        Self {
+            limit: window_cache_bytes(hex_engine::audio_transform::retained_audio_limit_bytes()),
+            entries: VecDeque::new(),
+            bytes: 0,
+        }
+    }
 }
 
 impl GroupWindowCache {
@@ -80,14 +95,14 @@ impl GroupWindowCache {
         else {
             return;
         };
-        if bytes > MAX_GROUP_WINDOW_CACHE_BYTES {
+        if bytes > self.limit {
             return;
         }
         while !self.entries.is_empty()
             && (self
                 .bytes
                 .checked_add(bytes)
-                .is_none_or(|total| total > MAX_GROUP_WINDOW_CACHE_BYTES)
+                .is_none_or(|total| total > self.limit)
                 || self.entries.len() >= MAX_GROUP_WINDOW_CACHE_ENTRIES)
         {
             if let Some(evicted) = self.entries.pop_front() {
@@ -232,6 +247,9 @@ pub(crate) fn prepare_group_source_windows(
 
     coalesce_group_ranges(&mut ranges, group_window_frames())?;
 
+    // A miss must not evict later hits in this pass. Stage only cacheable
+    // references to the decoded windows, without holding the lock during I/O.
+    let mut pending = GroupWindowCache::default();
     let mut prepared_map: BTreeMap<AssetId, Vec<PreparedAudioWindow>> = BTreeMap::new();
     for (asset_id, list) in ranges {
         let file = media
@@ -267,18 +285,21 @@ pub(crate) fn prepare_group_source_windows(
                 }
             };
             let window = decode_verified_window(active_reader, file, start, end, cancel)?;
-            {
-                let mut cache = media
-                    .group_windows
-                    .lock()
-                    .map_err(|_| Invalid("grouped audio window cache unavailable"))?;
-                cache.insert(asset_id, file.clone(), window.clone());
-            }
+            pending.insert(asset_id, file.clone(), window.clone());
             asset_windows.push(window);
         }
         prepared_map.insert(asset_id, asset_windows);
     }
 
+    if !pending.entries.is_empty() {
+        let mut cache = media
+            .group_windows
+            .lock()
+            .map_err(|_| Invalid("grouped audio window cache unavailable"))?;
+        for entry in pending.entries {
+            cache.insert(entry.asset, entry.file, entry.window);
+        }
+    }
     Ok(Some(Arc::new(prepared_map)))
 }
 
@@ -493,6 +514,71 @@ fn map_import_error(error: ImportError) -> Invalid {
 mod tests {
     use super::*;
     use hex_project::{Command, Created, Editor};
+    #[test]
+    fn verified_cache_uses_half_of_staging_without_allocating_up_front() {
+        const MIB: usize = 1024 * 1024;
+        assert_eq!(window_cache_bytes(1024 * MIB), 128 * MIB);
+        assert_eq!(window_cache_bytes(3072 * MIB), 384 * MIB);
+        let cache = GroupWindowCache::default();
+        assert_eq!(cache.bytes, 0);
+        assert_eq!(cache.entries.capacity(), 0);
+    }
+
+    #[test]
+    fn early_miss_keeps_later_verified_windows_reusable() {
+        use super::super::granular_tests::Fixture;
+        use hex_project::{AudioEventEdit, ClipCommand, WarpMode};
+        let files = [
+            Fixture::new(WarpMode::Complex, false),
+            Fixture::new(WarpMode::Complex, false),
+        ];
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let mut bank = files[0].bank();
+        bank.audio_mode = DocumentAudioMode::Resident;
+        bank.verified.clear();
+        bank.group_windows.lock().unwrap().limit = 8192 * std::mem::size_of::<Frame>();
+        for file in &files {
+            let Created::Imported { clip, asset, .. } = editor
+                .execute(Command::from(ClipCommand::ImportAudioTrack {
+                    name: "stem".into(),
+                    path: file.file.path().to_owned(),
+                    sample_rate: 48_000,
+                    frames: 8192,
+                }))
+                .unwrap()
+            else {
+                panic!("import")
+            };
+            bank.verified.insert(asset, file.file.clone());
+            editor
+                .execute(Command::from(ClipCommand::EditAudioEvents {
+                    clip,
+                    operation: AudioEventEdit::Split { at: 4096 },
+                }))
+                .unwrap();
+        }
+        let cancel = AtomicBool::new(false);
+        let prepare = || {
+            prepare_group_source_windows(editor.project(), &bank, &cancel)
+                .unwrap()
+                .unwrap()
+        };
+        let first = prepare();
+        let second = prepare();
+        assert_eq!(first.len(), 2);
+        let mut shared = 0;
+        for (asset, windows) in first.iter() {
+            let a = windows[0].audio();
+            let b = second[asset][0].audio();
+            assert_eq!(a.frames(), b.frames());
+            shared += usize::from(a.shares_pcm_with(b));
+        }
+        assert_eq!(
+            shared, 1,
+            "the second file was cached at the start of this edit"
+        );
+    }
+
     #[test]
     fn separate_file_windows_share_bounded_preparation_before_optional_padding() {
         let mut editor = Editor::new(Project::new(48000).unwrap(), 1).unwrap();
