@@ -577,7 +577,7 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 - for nested grouped events, click **`src`** to step into retained source events, use the adjacent left/right arrows to switch source events, up/down arrows to traverse nested levels, and `c` or `/` to toggle activation.
 - drag the vertical **play-start marker** (arrow at top of the ruler) to choose the first sound. the arrangement start stays fixed. with looping off, starting later shortens playback to the remaining material before the end marker.
 
-- to consolidate arrangement clips in place, select audio or midi clips or an arrangement time range and press `command+g` or `option+g`. audio consolidation renders clip processing into a flat clip before the track's device chain, leaving track effects live.
+- to consolidate arrangement clips in place, select audio or midi clips or an arrangement time range and press `command+g` or `option+g`. adjacent copies of the same audio loop can share one source in a single looping clip. when identical fades restart on each copy, hex can render one cycle and repeat it. other selections render the full span. track effects stay live.
 - new audio clips take the sample filename without its extension. select a clip and press `command+r` to rename it. the audio inspector shows the clip name. hover over it to see the source filename.
 - drag the divider beside the waveform to resize the audio inspector. narrow it to stack the controls or widen it to see sample and clip settings side by side. press `escape` during a drag to restore the previous width.
 - hover over a time field to see its frame count. enter seconds with an `s` suffix, such as `7.5s`, or type a whole number for frames.

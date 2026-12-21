@@ -40,7 +40,8 @@ impl Session {
             Verified(VerifiedAudioFile),
         }
         if prepared.len() != files.len()
-            || (prepared.is_empty() && !(in_place && target.is_whole_track()))
+            || (prepared.is_empty()
+                && !(in_place && (target.is_whole_track() || target.is_consolidate())))
         {
             return Err(SessionError::Invalid("bounce media count differs"));
         }

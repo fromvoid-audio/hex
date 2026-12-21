@@ -129,11 +129,10 @@ pub enum BounceTarget {
         clips: Vec<ClipId>,
         range: Option<TimeRange>,
     },
-    /// Explicit destructive clip/range audio consolidation (pre-device): bakes
-    /// clip-level processing (gain, fades, reverse, warp/pitch, loops, audio
-    /// events, silence for gaps and muted sources) into one clean flat WAV clip
-    /// per track in place while keeping track devices, mixer, sends, automation,
-    /// and routing live. Supports one or more clips across one or more tracks.
+    /// Consolidate in place before track devices. Continuous audio loops reuse
+    /// their source. Identical frame-based copies with repeating processing
+    /// need only one rendered cycle. Other selections render the complete
+    /// span per track, including gaps and muted sources as silence.
     Consolidate {
         clips: Vec<ClipId>,
         range: Option<TimeRange>,

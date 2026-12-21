@@ -534,6 +534,46 @@ fn g_retains_a_repeated_audio_group_and_selects_its_one_result(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn secondary_g_keeps_adjacent_audio_copies_on_one_source(cx: &mut TestAppContext) {
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let original = clips[0];
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::DuplicateClip(original)
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let (copy, asset, assets) = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let copy = project.tracks()[0]
+            .clips()
+            .iter()
+            .find(|c| c.start() == 72_000)
+            .unwrap();
+        (copy.id(), copy.asset(), project.assets().count())
+    });
+    click(&mut visual, original, false);
+    click(&mut visual, copy, true);
+    visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
+    visual.simulate_keystrokes("secondary-g");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let project = &view.state.as_ref().unwrap().project;
+        let merged = project.clip(view.selected_clip.unwrap()).unwrap();
+        assert!(merged.repeats());
+        assert_eq!(merged.asset(), asset);
+        assert_eq!(
+            (merged.duration(), merged.source_length()),
+            (48_000, 24_000)
+        );
+        assert_eq!(project.assets().count(), assets);
+        assert!(project.clip(original).is_none() && project.clip(copy).is_none());
+    });
+}
+
+#[gpui::test]
 fn secondary_g_and_alt_g_consolidate_audio_into_one_flat_clip_and_follow_undo_redo(
     cx: &mut TestAppContext,
 ) {
