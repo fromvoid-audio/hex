@@ -135,6 +135,19 @@ pub(super) fn copy_host_chunk<T: SizedSample + FromSample<f32>>(
 where
     f32: FromSample<T>,
 {
+    // Stereo f32 is already in host order. Validate the whole block before
+    // touching output, then let the identity conversion become a slice copy.
+    if channels == 2 && T::FORMAT == cpal::SampleFormat::F32 {
+        let samples = source.as_flattened();
+        if samples.len() != output.len() || !hex_engine::all_finite_frames(source) {
+            output.fill(T::from_sample(0.0));
+            return false;
+        }
+        for (out, &sample) in output.iter_mut().zip(samples) {
+            *out = T::from_sample(sample);
+        }
+        return true;
+    }
     let valid = source.len().checked_mul(channels) == Some(output.len())
         && host_samples_are_finite::<T>(source, channels);
     if !valid {
