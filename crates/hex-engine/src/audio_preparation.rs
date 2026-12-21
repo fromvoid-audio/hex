@@ -369,6 +369,7 @@ struct SourceSlot {
     // Constant-tempo beat-locked loop schedule reserved for late installation.
     section_cycle: Option<crate::clip::SectionCycle>,
     frame_view: Option<crate::clip::FrameView>,
+    event_fades: Option<crate::clip::EventFades>,
     musical_repeat: Option<crate::audio_transform::RepeatSchedule>,
     owner: Option<OwnedAudioSource>,
     // Fresh constructor root stays here after its distinct graph alias moves.

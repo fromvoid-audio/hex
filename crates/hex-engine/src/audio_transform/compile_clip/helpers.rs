@@ -26,8 +26,9 @@ pub(super) enum UniformEvents {
 }
 
 /// Event sequence that either silences the whole domain or applies one uniform
-/// gain across the exact unmodified source span (no trims, fades,
-/// grouped sources, warp forks, or separate musical source clock).
+/// gain across the original source span (no trims,
+/// grouped sources, warp forks, or separate musical source clock). Long
+/// direct reads apply their event envelopes separately in the renderer.
 pub(super) fn uniform_events(
     clip: &hex_project::Clip,
     edit: &AudioClipEdit,
@@ -40,13 +41,12 @@ pub(super) fn uniform_events(
     let Some(first) = active.next() else {
         return Some(UniformEvents::Silent);
     };
-    if active.next().is_some() {
+    if active.next().is_some() || first.fade.is_some() {
         return edit.direct_frame_event_gain(clip).map(UniformEvents::Gain);
     }
     (first.start == 0
         && first.end == edit.domain.clock.length()
         && first.source_start == 0
-        && first.fade.is_none()
         && first.source == 0)
         .then_some(UniformEvents::Gain(first.gain))
 }

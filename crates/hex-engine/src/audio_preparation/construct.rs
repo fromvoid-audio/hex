@@ -507,6 +507,7 @@ impl AudioPreparationCustody {
                     reserve_fade: transformed && !clip.retained_fade().is_neutral(),
                     reserved_phase: shared_loop.as_ref().and_then(|plan| plan.reserved_phase),
                     section_cycle: crate::clip::SectionCycle::at_end(parent, end),
+                    event_fades: crate::clip::EventFades::new(clip),
                     frame_view: clip.audio_edit().and_then(crate::clip::FrameView::new),
                     musical_repeat: shared_loop.and_then(|plan| plan.into_schedule()).map(
                         |mut repeat| {

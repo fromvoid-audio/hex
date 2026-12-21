@@ -293,6 +293,7 @@ impl ArrangementClips {
                 || s.reserve_fade
                 || s.reserved_phase.is_some()
                 || s.section_cycle.is_some()
+                || s.event_fades.is_some()
                 || s.frame_view.is_some()
                 || s.musical_repeat.is_some()
                 || s.phase != 0
@@ -309,6 +310,7 @@ impl ArrangementClips {
                     sparse: None,
                     section_cycle: s.section_cycle,
                     frame_view: s.frame_view,
+                    event_fades: s.event_fades.clone(),
                     musical_repeat: None,
                 }));
             }
@@ -408,6 +410,7 @@ impl ArrangementClips {
                 || s.reserve_fade
                 || s.reserved_phase.is_some()
                 || s.section_cycle.is_some()
+                || s.event_fades.is_some()
                 || s.frame_view.is_some()
                 || s.musical_repeat.is_some();
             if r.binding
@@ -438,6 +441,11 @@ impl ArrangementClips {
                         || m.source_phase != initial_phase
                         || m.reversed != s.reversed
                         || m.fade != reserved_fade
+                        || match (&m.event_fades, &s.event_fades) {
+                            (None, None) => false,
+                            (Some(a), Some(b)) => !Arc::ptr_eq(&a.0, &b.0),
+                            _ => true,
+                        }
                         || m.section_cycle != s.section_cycle || m.frame_view != s.frame_view || m.musical_repeat.is_some()
                 })
                 || s.disposal != Disposal::Unstarted
