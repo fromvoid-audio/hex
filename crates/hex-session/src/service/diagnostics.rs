@@ -645,6 +645,34 @@ mod tests {
     use std::sync::Mutex;
 
     #[test]
+    fn take_timing_identifies_operations_without_delivery_or_recovery_data() {
+        use crate::service::{DeviceAutomationTakeAction as Action, native_automation_recording};
+        let (_files, _session, scope, _) = native_automation_recording::tests::fixture();
+        for (action, expected) in [
+            (Action::AppendVst3(Arc::from([])), "append_vst3"),
+            (Action::Poll, "poll"),
+            (Action::CommitDeferred, "commit_deferred"),
+            (
+                Action::CopyFailed {
+                    destination: "private-name".into(),
+                    max_events: 13,
+                },
+                "copy_failed",
+            ),
+        ] {
+            let description = summary::request(&Request::DeviceAutomationTake {
+                request_id: 7,
+                scope,
+                action,
+            });
+            assert_eq!(description.name, "device_automation_take");
+            assert_eq!(description.operation, Some(expected));
+            assert!(!description.details.text.contains("private-name"));
+            assert!(!description.details.text.contains("max_events"));
+        }
+    }
+
+    #[test]
     fn action_projections_redact_unicode_names_and_paths_for_rename_import_and_save() {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();

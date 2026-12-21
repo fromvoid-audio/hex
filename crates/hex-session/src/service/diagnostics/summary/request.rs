@@ -411,9 +411,41 @@ pub(in super::super) fn request(value: &Request) -> Description {
         Request::DeviceAutomationTake {
             request_id,
             scope,
-            action: _,
+            action,
         } => {
-            describe!("device_automation_take"; ["request_id" => request_id, "gesture_serial" => scope.stamp.gesture_serial]; omitted="delivery data")
+            use crate::service::DeviceAutomationTakeAction as Take;
+            let mut description = describe!("device_automation_take"; ["request_id" => request_id, "gesture_serial" => scope.stamp.gesture_serial]; omitted="delivery data");
+            description.operation = Some(match action {
+                Take::Begin => "begin",
+                Take::BeginLatch => "begin_latch",
+                Take::BeginPluginLatch(_) => "begin_plugin_latch",
+                Take::ChangePluginLatch(_) => "change_plugin_latch",
+                Take::ReleasePluginLatch => "release_plugin_latch",
+                #[cfg(feature = "recording-fault-test-support")]
+                Take::InjectWriterFailure => "inject_writer_failure",
+                Take::Append(_) => "append",
+                Take::Finish(_) => "finish",
+                Take::AppendVst3(_) => "append_vst3",
+                Take::FinishVst3(_) => "finish_vst3",
+                Take::AppendVst3Group(_) => "append_vst3_group",
+                Take::FinishVst3Group(_) => "finish_vst3_group",
+                Take::PluginObservation(_) => "plugin_observation",
+                Take::Abort(_) => "abort",
+                Take::Interrupt => "interrupt",
+                Take::Poll => "poll",
+                Take::PollDeferred => "poll_deferred",
+                Take::CommitDeferred => "commit_deferred",
+                Take::CopyFailed { .. } => "copy_failed",
+                Take::CopyFailedPlugin { .. } => "copy_failed_plugin",
+                Take::PollFailedCopy => "poll_failed_copy",
+                Take::InspectFailedPluginCopy => "inspect_failed_plugin_copy",
+                Take::AdoptFailedPluginCopy { .. } => "adopt_failed_plugin_copy",
+                Take::KeepFailedPluginCopy { .. } => "keep_failed_plugin_copy",
+                Take::PrepareNativeRecovery => "prepare_native_recovery",
+                Take::CopyNativeRecovery { .. } => "copy_native_recovery",
+                Take::KeepNativeRecoveryCopy { .. } => "keep_native_recovery_copy",
+            });
+            description
         }
         Request::StartPluginEditorRecording { request_id, input } => match input.target {
             crate::service::PluginEditorRecordingTarget::Single {
