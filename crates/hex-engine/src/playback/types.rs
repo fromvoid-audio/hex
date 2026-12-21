@@ -104,10 +104,11 @@ impl BrowserAuditionTiming {
     }
 }
 
-/// A live tap borrows PCM only from the already installed track. The
+/// A live tap borrows PCM only from the already installed revision. The
 /// address is an identity check, never dereferenced or converted back.
 #[derive(Clone, Copy, Debug)]
 pub struct LivePaste {
+    pub source_track: hex_project::TrackId,
     pub track: hex_project::TrackId,
     pub source_start: u64,
     pub start: u64,

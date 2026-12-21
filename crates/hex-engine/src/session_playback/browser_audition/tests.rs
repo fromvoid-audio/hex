@@ -479,6 +479,7 @@ fn live_v_starts_before_publication_and_hands_off_without_retrigger() {
         old.apply(PlaybackCommand::Play);
         old.render(&mut [[0.0; 2]; 128]).unwrap();
         assert!(old.trigger_live_paste(LivePaste {
+            source_track: track_a,
             track: track_a,
             source_start: 0,
             start: 0,

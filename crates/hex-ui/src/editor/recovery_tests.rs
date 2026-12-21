@@ -969,6 +969,7 @@ struct Sink {
     audition_ready: bool,
     hold: Arc<AtomicBool>,
     held: Arc<Mutex<Option<EditorAudioEvent>>>,
+    publication_gate: Arc<Mutex<()>>,
     consume_next_inherited_candidate: Option<Arc<AtomicBool>>,
     reject_next_fresh: Arc<AtomicBool>,
     seek_faults: Arc<SeekFaults>,
@@ -986,6 +987,7 @@ pub(in crate::editor) fn worker_fixture_sink(
     output: hex_audio::WorkerPreparedOutput,
     events: SyncSender<EditorAudioEvent>,
     audition_ready: bool,
+    publication_gate: Arc<Mutex<()>>,
     consume_next_inherited_candidate: Arc<AtomicBool>,
     section_wait_observed: Option<Arc<AtomicU64>>,
     paused_monitor_enabled: bool,
@@ -996,6 +998,7 @@ pub(in crate::editor) fn worker_fixture_sink(
         audition_ready,
         hold: Arc::new(AtomicBool::new(false)),
         held: Arc::new(Mutex::new(None)),
+        publication_gate,
         consume_next_inherited_candidate: Some(consume_next_inherited_candidate),
         reject_next_fresh: Arc::new(AtomicBool::new(false)),
         seek_faults: Arc::default(),
@@ -1632,6 +1635,11 @@ impl WorkerAudioSink for Sink {
         request: hex_session::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
     ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        drop(
+            self.publication_gate
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
         let hex_session::service::ResidentPublicationRequest {
             mut playback,
             resources,
@@ -2070,6 +2078,7 @@ fn second_limiter_while_playing_applies_without_stopping(cx: &mut gpui::TestAppC
             audition_ready: false,
             hold: Arc::clone(&hold),
             held: Arc::clone(&held),
+            publication_gate: Arc::default(),
             consume_next_inherited_candidate: None,
             reject_next_fresh: Arc::clone(&reject_next_fresh),
             seek_faults: Arc::default(),
@@ -2345,6 +2354,7 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
             audition_ready: false,
             hold: hold.clone(),
             held: held.clone(),
+            publication_gate: Arc::default(),
             consume_next_inherited_candidate: None,
             reject_next_fresh: Arc::new(AtomicBool::new(false)),
             seek_faults: Arc::clone(&seek_faults),

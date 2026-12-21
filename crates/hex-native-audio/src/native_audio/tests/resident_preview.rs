@@ -2449,6 +2449,7 @@ fn late_browser_audition(quantized: bool, looped: bool) {
         entered.recv_timeout(Duration::from_secs(2)).unwrap();
         h.audio.as_mut().unwrap().control.trigger_live_paste(
             hex_engine::playback::LivePaste {
+                source_track: track,
                 track,
                 start: target,
                 source_start: start,

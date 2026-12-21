@@ -2258,7 +2258,26 @@ fn event_replacement_toolbar_previews_cancels_and_accepts_a_double_click(cx: &mu
 
 #[gpui::test]
 fn live_v_renders_a_marked_project_sample_on_the_next_callback(cx: &mut TestAppContext) {
-    let mut fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    check_live_v(cx, false);
+}
+
+#[gpui::test]
+fn live_v_renders_on_an_empty_destination_track(cx: &mut TestAppContext) {
+    check_live_v(cx, true);
+}
+
+fn check_live_v(cx: &mut TestAppContext, cross_track: bool) {
+    cx.update(crate::editor::bind_editor_keys);
+    let commands = if cross_track {
+        vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "target".into(),
+            },
+        )]
+    } else {
+        vec![]
+    };
+    let mut fixture = crate::editor::worker_ui_fixture::open(cx, commands);
     let path = fixture.editor.read_with(cx, |view, _| {
         view.test_environment.root().join("seek-source.wav")
     });
@@ -2290,7 +2309,15 @@ fn live_v_renders_a_marked_project_sample_on_the_next_callback(cx: &mut TestAppC
     fixture.editor.update(cx, |view, _| {
         let state = view.state.as_ref().unwrap();
         let asset = state.project.assets().next().unwrap().id();
-        view.selected_track = Some(state.project.tracks()[0].id());
+        view.selected_track = Some(
+            state
+                .project
+                .tracks()
+                .iter()
+                .find(|t| t.clips().is_empty() == cross_track)
+                .unwrap()
+                .id(),
+        );
         view.browser.marked_sample = Some(
             crate::editor::browser::insertion::PendingBrowserInsertionSource::ProjectSample(asset),
         );
@@ -2311,10 +2338,22 @@ fn live_v_renders_a_marked_project_sample_on_the_next_callback(cx: &mut TestAppC
     assert_eq!(block, [[0.0; 2]; 128]);
     fixture.editor.update(cx, |view, cx| {
         view.tick(cx);
-        assert!(view.place_marked_sample(cx));
+    });
+    let mut visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
+    visual.update(|window, cx| fixture.editor.read(cx).focus.focus(window));
+    visual.run_until_parked();
+    // The edit cannot win the race and mask a missing callback tap.
+    let gate = fixture.publication_gate.lock().unwrap();
+    visual.simulate_keystrokes("v");
+    fixture.editor.read_with(&visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
+        assert!(
+            view.browser.insertion_flight.is_some(),
+            "V was not dispatched"
+        );
     });
     fixture.backend.render(&mut block).unwrap();
+    drop(gate);
     assert!(block[0][0] > 0.01, "missing V onset {:?}", &block[..4]);
     fixture.finish(cx);
 }
