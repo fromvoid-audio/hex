@@ -1216,3 +1216,30 @@ fn gain_batch_matches_ids_and_rejects_missing_or_duplicate_targets_atomically() 
     expected.events[1].gain = high;
     assert_eq!(apply(vec![(b, high), (a, low)]).unwrap(), expected);
 }
+
+#[test]
+fn split_reads_must_cover_the_original_source_without_processing() {
+    let split = AudioEvents::identity(100)
+        .edited(AudioEventEdit::Split { at: 50 }, 100)
+        .unwrap();
+    assert!(split.reads_original_frames(100));
+    assert!(!split.reads_original_frames(101));
+
+    let mut changed = split.clone();
+    changed.events[1].gain = crate::ClipGain::new(-6_000).unwrap();
+    assert!(!changed.reads_original_frames(100));
+
+    let mut shifted = split.clone();
+    shifted.events[1].source_start = 25;
+    assert!(!shifted.reads_original_frames(100));
+
+    let mut faded = split.clone();
+    faded.events[0].fade =
+        Some(AudioEventFade::new(0, crate::ClipFade::new(50, 0, 8, 0).unwrap()).unwrap());
+    assert!(!faded.reads_original_frames(100));
+
+    let gap = split
+        .edited(AudioEventEdit::Delete { start: 30, end: 50 }, 100)
+        .unwrap();
+    assert!(!gap.reads_original_frames(100));
+}
