@@ -186,7 +186,9 @@ pub(super) fn pitched_source_index(
 
 pub(super) fn requires_transformed_origin(clip: &hex_project::Clip) -> bool {
     clip.audio_edit().is_some_and(|edit| {
-        !edit.is_direct_frame_view() && !edit.is_long_inactive_warp_root(clip.duration())
+        !edit.is_direct_frame_view()
+            && !edit.is_direct_frame_split(clip)
+            && !edit.is_long_inactive_warp_root(clip.duration())
     })
 }
 
@@ -249,7 +251,7 @@ fn clip_quote(
     let Some(edit) = clip.audio_edit() else {
         return Ok((0, 0, 0));
     };
-    if edit.is_direct_frame_view() || edit.is_long_inactive_warp_root(clip.duration()) {
+    if !requires_transformed_origin(clip) {
         return Ok((0, 0, 0));
     }
     let grouped = edit

@@ -682,9 +682,7 @@ impl AudioClipEdit {
     /// sparse playback rules for recordings longer than a processing domain.
     pub fn is_direct_frame_view(&self) -> bool {
         let domain = &self.domain;
-        matches!(domain.clock, AudioDomainClock::Frames(n)
-            if n <= MAX_SPARSE_AUDIO_TIMELINE_FRAMES && n <= domain.source_length)
-            && matches!(self.timing, AudioClipTiming::Frames)
+        self.has_direct_frame_source()
             && self.placement.is_some_and(|p| {
                 if domain.clock.length() > MAX_AUDIO_DOMAIN_FRAMES {
                     matches!(p.mode, AudioViewMode::Once | AudioViewMode::Repeat)
@@ -693,6 +691,28 @@ impl AudioClipEdit {
                         && p.outer_length.length() <= MAX_AUDIO_DOMAIN_FRAMES
                 }
             })
+    }
+
+    /// The native raw slot reads the clip's own offset and extent. Only
+    /// bypass processing when they also describe the complete split root.
+    pub fn is_direct_frame_split(&self, clip: &Clip) -> bool {
+        self.placement.is_none()
+            && self.domain.events.is_some()
+            && self.view_start == 0
+            && self.view_end == self.domain.clock.length()
+            && self.view_end == clip.duration()
+            && self.domain.source_offset == clip.source_offset()
+            && self.domain.source_length == clip.source_length()
+            && !clip.looping()
+            && clip.source_phase() == 0
+            && self.has_direct_frame_source()
+    }
+
+    fn has_direct_frame_source(&self) -> bool {
+        let domain = &self.domain;
+        matches!(domain.clock, AudioDomainClock::Frames(n)
+            if n <= MAX_SPARSE_AUDIO_TIMELINE_FRAMES && n <= domain.source_length)
+            && matches!(self.timing, AudioClipTiming::Frames)
             && self.repeat_period.is_none()
             && self.processing_projection.is_none()
             && self.content_view.is_none()

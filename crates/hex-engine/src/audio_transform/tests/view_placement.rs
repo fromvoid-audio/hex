@@ -1942,10 +1942,9 @@ fn raw_slides_leave_pcm_budget_for_repeated_event_edits() {
             }))
             .unwrap();
     }
-    // Only the edited stem needs PCM. Keep the audible revision alive while
-    // its replacement is prepared, with room for exactly two event renders.
-    let bytes = 8_000 * std::mem::size_of::<crate::Frame>();
-    let context = isolated(bytes * 2, 0, 0);
+    // Keep the audible revision alive while preparing each split. Neither
+    // the slides nor the unchanged source reads should consume derived PCM.
+    let context = isolated(0, 0, 0);
     let mut audible = prepare(&editor, &media, &context);
     for at in [2_000, 4_000, 6_000] {
         editor
