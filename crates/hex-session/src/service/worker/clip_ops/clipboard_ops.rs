@@ -2,6 +2,8 @@
 use super::super::*;
 use std::ops::ControlFlow;
 
+const EMPTY_CLIPBOARD: &str = "time clipboard is empty · cmd-x to cut or cmd-c to copy a selection";
+
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
     match request {
         Request::ReorderTracks { .. } | Request::ReparentTracks { .. } => {
@@ -256,7 +258,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     Err(reason) => ctx.outcome.error = Some(reason.to_string()),
                 }
             } else {
-                ctx.outcome.error = Some("time clipboard is empty · copy a selection first".into());
+                ctx.outcome.error = Some(EMPTY_CLIPBOARD.into());
             }
         }
 
@@ -322,7 +324,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     Err(reason) => ctx.outcome.error = Some(reason.to_string()),
                 }
             } else {
-                ctx.outcome.error = Some("time clipboard is empty · copy a selection first".into());
+                ctx.outcome.error = Some(EMPTY_CLIPBOARD.into());
             }
         }
 
@@ -345,7 +347,7 @@ fn handle_paste(
 ) {
     let locked = ctx.worker.doc.automation_locked.load(Ordering::Acquire);
     let Some(clipboard) = &ctx.worker.doc.range_clipboard else {
-        ctx.outcome.error = Some("time clipboard is empty · copy a selection first".into());
+        ctx.outcome.error = Some(EMPTY_CLIPBOARD.into());
         return;
     };
     match resident_audio::execute_paste_command(

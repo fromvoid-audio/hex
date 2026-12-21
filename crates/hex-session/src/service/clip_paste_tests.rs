@@ -466,7 +466,7 @@ fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
         path: std::path::PathBuf,
     }
     impl TempWav {
-        fn new(frames: usize) -> Self {
+        fn new(frames: usize, attack: usize) -> Self {
             let unique = format!(
                 "hex-paste-audition-{}-{}",
                 std::process::id(),
@@ -494,7 +494,11 @@ fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
             wav.extend_from_slice(&data_bytes.to_le_bytes());
             for frame in 0..frames {
                 // Distinct 4-frame attack transient (~0.9) followed by sustain (~0.2).
-                let sample: i16 = if frame < 4 { 29_491 } else { 6_554 };
+                let sample: i16 = if (attack..attack + 4).contains(&frame) {
+                    29_491
+                } else {
+                    6_554
+                };
                 wav.extend_from_slice(&sample.to_le_bytes());
                 wav.extend_from_slice(&sample.to_le_bytes());
             }
@@ -508,10 +512,90 @@ fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
         }
     }
 
-    let wav = TempWav::new(64);
+    let wav = TempWav::new(64, 0);
     for cut in [false, true] {
         check_live_paste(&wav.path, cut);
     }
+    let wav = TempWav::new(8_192, 64);
+    check_live_range_cut(&wav.path);
+}
+
+// Cut the interior attack while playing, then overwrite another part of the
+// same clip. The callback has advanced one block before the paste arrives.
+fn check_live_range_cut(path: &std::path::Path) {
+    let (service, latest) = paste_service();
+    let imported = run(&service, Request::Import(path.to_owned()));
+    let track = imported.state.project.tracks()[0].id();
+    let mut playing = latest.lock().unwrap().take().unwrap();
+    playing.apply(hex_engine::playback::PlaybackCommand::Seek(4_080));
+    playing.apply(hex_engine::playback::PlaybackCommand::Play);
+    let mut block = [[0.0; 2]; 16];
+    playing.render(&mut block).unwrap();
+    let range = hex_project::TimeRange::new(vec![track], 64, 128).unwrap();
+    let cut = run(&service, Request::CutTimeRange(range));
+    assert_eq!(cut.state.project.tracks()[0].clips().len(), 2);
+    let mut after_cut = latest.lock().unwrap().take().unwrap();
+    after_cut
+        .try_inherit_runtime_in_control_context(&mut playing, Some(0), Some(0))
+        .unwrap();
+    let frame = after_cut.position();
+    assert_eq!(frame, 4_096);
+    after_cut.render(&mut block).unwrap();
+    let pasted = run(
+        &service,
+        Request::PasteInPlace {
+            track,
+            frame,
+            audition_timing: Some(hex_engine::playback::BrowserAuditionTiming {
+                grid: hex_project::ResolvedInputGrid::off(),
+                output_identity: 7,
+                transport_epoch: 1,
+            }),
+        },
+    );
+    let clips = pasted.state.project.tracks()[0].clips();
+    assert_eq!(clips.len(), 4);
+    assert!(
+        clips.iter().any(|clip| clip.start() == frame
+            && clip.duration() == 64
+            && clip.source_offset() == 64)
+    );
+    let mut next = latest.lock().unwrap().take().unwrap();
+    next.bind_browser_audition_transport(7, 1);
+    next.try_inherit_runtime_in_control_context(&mut after_cut, Some(0), Some(0))
+        .unwrap();
+    next.render(&mut block).unwrap();
+    assert!(
+        block[0][0] > 0.8 && block[3][0] > 0.8 && block[4][0] < 0.3,
+        "{block:?}"
+    );
+}
+
+#[test]
+fn empty_playhead_paste_explains_both_clipboard_shortcuts_without_editing() {
+    let service = Service::new(48_000, 32, 0).unwrap();
+    next_event(&service);
+    let added = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "target".into(),
+        })),
+    );
+    let track = added.state.project.tracks()[0].id();
+    service
+        .submit(Request::PasteInPlace {
+            track,
+            frame: 1_040,
+            audition_timing: None,
+        })
+        .unwrap();
+    let empty = next_event(&service);
+    let error = empty.error.expect("empty clipboard refusal");
+    assert!(
+        error.contains("cmd-x") && error.contains("cmd-c"),
+        "{error}"
+    );
+    assert_eq!(empty.state.revision, added.state.revision);
 }
 
 fn check_live_paste(path: &std::path::Path, cut: bool) {
