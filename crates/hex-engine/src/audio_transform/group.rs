@@ -2,6 +2,7 @@
 //! with its captured tempo and rendered through the existing finite clip law.
 //! All metadata/work admission precedes PCM allocation; no callback work or files.
 use super::*;
+use std::sync::Weak;
 mod source_programs;
 use hex_project::{AudioDomainClock, AudioViewProjection, MAX_AUDIO_DOMAIN_FRAMES};
 use source_programs::source_programs;
@@ -72,6 +73,45 @@ pub(crate) fn sparse_group_plan(
     .then_some((occurrence.root_start, frames, spans)))
 }
 
+// A live revision owns both products. This index never prolongs PCM or peak
+// reservations. The immutable domain fixes section IDs, child edits, fades,
+// clocks and relative placements. Parent activation, repeat extent and the
+// resolved PCM window can still change independently.
+pub(super) struct SectionPreview {
+    domain: Weak<hex_project::AudioClipDomain>,
+    duration: u64,
+    sources: Weak<PreparedEventSources>,
+    peaks: Weak<PeakSummary>,
+}
+
+impl SectionPreview {
+    fn lookup(
+        &self,
+        parent: &hex_project::Clip,
+        clips: &[Clip],
+    ) -> Option<(Arc<PreparedEventSources>, Arc<PeakSummary>)> {
+        if self.duration != parent.duration()
+            || self.domain.as_ptr() != Arc::as_ptr(&parent.audio_edit()?.domain)
+        {
+            return None;
+        }
+        let sources = self.sources.upgrade()?;
+        if sources.sections.len() != clips.len() {
+            return None;
+        }
+        for (old, new) in sources.sections.iter().zip(clips) {
+            if old.active != new.active
+                || old.source_offset != new.source_offset
+                || old.source_length != new.source_length
+                || !old.audio.as_ref()?.shares_pcm_with(new.audio.as_ref()?)
+            {
+                return None;
+            }
+        }
+        Some((sources, self.peaks.upgrade()?))
+    }
+}
+
 impl AudioTransformPreparation {
     /// Reuse the bounded group summary budget without materializing group PCM.
     /// Divide the summary budget across authored sections. Retain the shared
@@ -88,6 +128,58 @@ impl AudioTransformPreparation {
         {
             return None;
         }
+        if self.cancelled() {
+            return None;
+        }
+        let cached = self
+            .section_previews
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|entry| entry.lookup(parent, clips));
+        let (table, summary) = match cached {
+            Some(pair) => pair,
+            None => {
+                let (table, summary) = self.build_section_preview(parent, sections, clips)?;
+                let mut entries = self.section_previews.borrow_mut();
+                if entries.len() >= self.entry_limit {
+                    entries.pop_front();
+                }
+                if entries.try_reserve(1).is_ok() {
+                    entries.push_back(SectionPreview {
+                        domain: Arc::downgrade(&parent.audio_edit()?.domain),
+                        duration: parent.duration(),
+                        sources: Arc::downgrade(&table),
+                        peaks: Arc::downgrade(&summary),
+                    });
+                }
+                (table, summary)
+            }
+        };
+        Some(crate::PreparedAudioClipView {
+            clip: parent.id(),
+            audio: clips.first()?.audio.clone()?,
+            offset: 0,
+            length: parent.duration(),
+            section_peaks: Some(summary),
+            repeat: None,
+            sparse: None,
+            neutral_musical_peaks: Vec::new(),
+            neutral_musical_mean_squares: Vec::new(),
+            neutral_musical_identical_channels: false,
+            event_source_peaks: None,
+            event_source_repeat: None,
+            event_source_occurrences: None,
+            event_sources: Some(table),
+        })
+    }
+
+    fn build_section_preview(
+        &self,
+        parent: &hex_project::Clip,
+        sections: &[hex_project::RetainedAudioRoot],
+        clips: &[Clip],
+    ) -> Option<(Arc<PreparedEventSources>, Arc<PeakSummary>)> {
         let budget = preview_peaks::event_source_budget();
         let storage = std::mem::size_of_val(clips).checked_add(
             clips
@@ -129,22 +221,7 @@ impl AudioTransformPreparation {
             |i| table.section_frame(i),
             || self.cancelled(),
         )?;
-        Some(crate::PreparedAudioClipView {
-            clip: parent.id(),
-            audio: clips.first()?.audio.clone()?,
-            offset: 0,
-            length: parent.duration(),
-            section_peaks: Some(summary),
-            repeat: None,
-            sparse: None,
-            neutral_musical_peaks: Vec::new(),
-            neutral_musical_mean_squares: Vec::new(),
-            neutral_musical_identical_channels: false,
-            event_source_peaks: None,
-            event_source_repeat: None,
-            event_source_occurrences: None,
-            event_sources: Some(table.finish()),
-        })
+        Some((table.finish(), Arc::new(summary)))
     }
 
     /// Arrangement playback and worker peaks share the sparse frame law.

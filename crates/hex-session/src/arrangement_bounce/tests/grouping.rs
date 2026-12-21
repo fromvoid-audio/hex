@@ -918,10 +918,15 @@ fn consolidate_clip_on_non_last_track_inside_group_preserves_hierarchy() {
     assert_eq!(iso.tracks()[0].parent_group(), None);
 }
 
-#[test]
-fn consolidate_long_sections_keeps_waveforms_through_the_last_repeat() {
+fn long_sections() -> (
+    Folder,
+    Session,
+    TrackId,
+    ClipId,
+    Arc<hex_engine::PreparedRevision>,
+) {
     use hex_project::{ClipCommand, Tempo, TrackCommand};
-    let (folder, mut session, _, _, clip, _) = audio_fixture(48_000);
+    let (folder, mut session, track, _, clip, _) = audio_fixture(48_000);
     let settings = hex_project::default_audio_warp(
         session.project().clip(clip).unwrap(),
         session.project().tempo_map(),
@@ -979,6 +984,96 @@ fn consolidate_long_sections_keeps_waveforms_through_the_last_repeat() {
     else {
         panic!("consolidated")
     };
+    (folder, session, track, id, revision)
+}
+
+#[test]
+fn section_previews_survive_device_insertion_and_paste() {
+    use hex_project::{ClipCommand, DeviceCommand};
+    let (_folder, mut session, track, id, revision) = long_sections();
+    let original = session.audio_clip_waveforms.borrow()[&id].waveform.clone();
+    let state = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+    )
+    .unwrap();
+    let start = std::time::Instant::now();
+    let (_, inserted) = session
+        .command_prepared_revision(
+            Command::from(DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            }),
+            Some(&revision),
+        )
+        .unwrap();
+    eprintln!("device {:?}", start.elapsed());
+    let device_view = session.audio_clip_waveforms.borrow()[&id].waveform.clone();
+    let clipboard = Arc::new(session.project().capture_clips(&[id]).unwrap());
+    let clip = session.project().clip(id).unwrap();
+    let frame = clip.start() + clip.duration();
+    let start = std::time::Instant::now();
+    let (_, pasted) = session
+        .command_prepared_revision(
+            Command::from(ClipCommand::PasteClips {
+                clipboard,
+                track,
+                frame,
+                insert: false,
+            }),
+            Some(&inserted),
+        )
+        .unwrap();
+    eprintln!("paste {:?}", start.elapsed());
+    let copy = session
+        .project()
+        .track(track)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|clip| clip.start() == frame)
+        .unwrap()
+        .id();
+    assert!(Arc::ptr_eq(
+        &original,
+        &session.audio_clip_waveforms.borrow()[&copy].waveform
+    ));
+    assert!(Arc::ptr_eq(&original, &device_view));
+    assert!(Arc::ptr_eq(
+        &original,
+        &session.audio_clip_waveforms.borrow()[&id].waveform
+    ));
+    session
+        .command_prepared_revision(
+            Command::from(ClipCommand::SetClipActive {
+                clip: id,
+                active: false,
+            }),
+            Some(&pasted),
+        )
+        .unwrap();
+    let views = session.audio_clip_waveforms.borrow();
+    assert_eq!(
+        views[&id]
+            .waveform
+            .bounded_exact_peaks_for_frames(0, 128, 128)
+            .unwrap()[0]
+            .max,
+        0.0
+    );
+    assert!(
+        original
+            .bounded_exact_peaks_for_frames(0, 128, 128)
+            .unwrap()[0]
+            .max
+            > 0.1
+    );
+}
+
+#[test]
+fn consolidate_long_sections_keeps_waveforms_through_the_last_repeat() {
+    let (_folder, session, _, id, revision) = long_sections();
     let result = session.project().clip(id).unwrap();
     assert!(result.duration() > 1_000_000_000);
     let views = session.audio_clip_waveforms.borrow();

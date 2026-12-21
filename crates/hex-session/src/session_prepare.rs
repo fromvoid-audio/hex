@@ -276,6 +276,7 @@ pub(crate) fn prepare_with_waveforms_using_options(
             let mut next = BTreeMap::new();
             let mut musical_tempo = None;
             let mut event_roots: HashMap<usize, EventWaveformRoot> = HashMap::new();
+            let mut section_views = HashMap::new();
             let mut source_tables: HashMap<usize, Arc<service::AudioEventSourceWaveforms>> =
                 HashMap::new();
             for view in prepared.arrangement().audio_clip_views() {
@@ -288,21 +289,38 @@ pub(crate) fn prepare_with_waveforms_using_options(
                     )
                 });
                 if let Some(peaks) = &view.section_peaks {
-                    let waveform = prepared_peak_waveform(
-                        view.length as usize,
-                        &peaks.peaks,
-                        &peaks.mean_squares,
-                        peaks.identical_channels,
-                        None,
-                    )
-                    .ok_or(hex_engine::Invalid("section waveform preparation failed"))?;
-                    let waveform = with_section_reader(
-                        waveform,
-                        view.event_sources
-                            .as_ref()
-                            .ok_or(hex_engine::Invalid("section sources unavailable"))?,
-                        0,
-                    );
+                    let sources = view
+                        .event_sources
+                        .as_ref()
+                        .ok_or(hex_engine::Invalid("section sources unavailable"))?;
+                    let key = Arc::as_ptr(sources);
+                    let existing = old
+                        .get(&view.clip)
+                        .filter(|entry| {
+                            entry
+                                .event_sources
+                                .as_ref()
+                                .is_some_and(|table| Arc::ptr_eq(&table.prepared, sources))
+                        })
+                        .map(|entry| &entry.waveform)
+                        .or_else(|| section_views.get(&key));
+                    let waveform = if let Some(previous) = existing {
+                        Arc::clone(previous)
+                    } else {
+                        let waveform = prepared_peak_waveform(
+                            view.length as usize,
+                            &peaks.peaks,
+                            &peaks.mean_squares,
+                            peaks.identical_channels,
+                            None,
+                        )
+                        .ok_or(hex_engine::Invalid("section waveform preparation failed"))?;
+                        with_section_reader(waveform, sources, 0)
+                    };
+                    section_views.try_reserve(1).map_err(|_| {
+                        hex_engine::Invalid("section waveform index allocation failed")
+                    })?;
+                    section_views.insert(key, Arc::clone(&waveform));
                     next.insert(
                         view.clip,
                         service::AudioClipWaveform {

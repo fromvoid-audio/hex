@@ -93,6 +93,7 @@ pub const MAX_RETAINED_DERIVED_BYTES: usize = budget::RETAINED_LIMIT;
 /// this owner in the audio callback. Derived buffers retain their own budget token.
 pub struct AudioTransformPreparation {
     cache: RefCell<Cache>,
+    section_previews: RefCell<std::collections::VecDeque<group::SectionPreview>>,
     pending: RefCell<Option<Vec<Entry>>>,
     tempo: RefCell<Option<Arc<hex_project::TempoMap>>>,
     musical_peak_capture: RefCell<Option<MusicalPeakCapture>>,
@@ -126,6 +127,7 @@ impl AudioTransformPreparation {
     pub fn new(shutdown: Arc<AtomicBool>) -> Self {
         Self {
             cache: RefCell::new(Cache::default()),
+            section_previews: RefCell::default(),
             pending: RefCell::new(None),
             tempo: RefCell::new(None),
             musical_peak_capture: RefCell::new(None),
