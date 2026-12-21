@@ -39,7 +39,11 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = SAMPLER_V6_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = AUDIO_LOOP_SECTIONS_SCHEMA_VERSION;
+/// Schema 173 admits one retained section per Arrangement clip for large
+/// consolidated loops. Schemas through 172 keep the 1024-event bound and
+/// migrate unchanged in memory. Only larger sequences need the new reader.
+pub const AUDIO_LOOP_SECTIONS_SCHEMA_VERSION: u32 = 173;
 /// Grain settings use sampler v6. Earlier payloads migrate with grains disabled.
 pub const SAMPLER_V6_SCHEMA_VERSION: u32 = 172;
 /// Older device payloads default to clock-independent repitch in memory.

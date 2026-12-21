@@ -467,7 +467,7 @@ impl<'a> FrameFadePreview<'a> {
             else {
                 return Ok(None);
             };
-            (Some(event), self.event_gains[index])
+            (Some(event), self.event_gain(index, event))
         } else {
             (None, 1.0)
         };
@@ -484,7 +484,7 @@ impl<'a> FrameFadePreview<'a> {
                     .iter()
                     .enumerate()
                     .find(|(_, event)| event.id == id)?;
-                (Some(event), self.event_gains[index])
+                (Some(event), self.event_gain(index, event))
             }
             None if id == 1 => (None, 1.0),
             None => return None,
@@ -495,6 +495,15 @@ impl<'a> FrameFadePreview<'a> {
             gain,
         })
     }
+    // Retain the small fixed cache for ordinary edits. Larger section
+    // tables and their preview overrides read the coefficient on demand.
+    fn event_gain(&self, index: usize, event: &AudioEvent) -> f32 {
+        self.event_gains
+            .get(index)
+            .copied()
+            .unwrap_or_else(|| event.gain.linear())
+    }
+
     fn event_root_sample(
         &self,
         frame: u64,

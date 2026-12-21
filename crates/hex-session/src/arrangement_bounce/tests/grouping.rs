@@ -949,3 +949,114 @@ fn consolidate_long_sections_keeps_waveforms_through_the_last_repeat() {
         }
     }
 }
+
+#[test]
+fn consolidate_more_than_an_event_table_of_faded_copies() {
+    use hex_engine::audio_transform::FrameFadePreview;
+    let (folder, mut session, track, _, source, _) = audio_fixture(48_000);
+    let template = session.project().clip(source).unwrap().retained_snapshot();
+    let mut snapshot = session.project().snapshot();
+    let clips = snapshot.tracks[0].audio_clips_mut().unwrap();
+    let length = template.duration;
+    clips.clear();
+    let count = hex_project::MAX_AUDIO_EVENTS as u64 + 1;
+    for i in 0..count {
+        let mut clip = template.clone();
+        clip.id = snapshot.next_id;
+        snapshot.next_id += 1;
+        clip.start = i * length;
+        clip.fade = ClipFade::new(length, 0, i % 3 + 1, 3).unwrap();
+        clips.push(clip);
+    }
+    session.editor =
+        hex_project::Editor::new(hex_project::Project::from_snapshot(snapshot).unwrap(), 8)
+            .unwrap();
+    let before = session.project().snapshot();
+    let path = folder.0.join("earlier.hex");
+    let original = hex_storage::encode(session.project()).unwrap();
+    fs::write(&path, &original).unwrap();
+    let (prior, token) = hex_storage::load_with_token(&path).unwrap();
+    assert_eq!(prior.snapshot(), before);
+    assert!(!token.requires_schema_upgrade_for(&prior));
+    let clips = session
+        .project()
+        .track(track)
+        .unwrap()
+        .clips()
+        .iter()
+        .map(|c| c.id())
+        .collect();
+    let target = BounceTarget::Consolidate { clips, range: None };
+    assert!(
+        session
+            .project()
+            .plan_arrangement_bounce(&target, true)
+            .unwrap()
+            .is_empty(),
+        "expected shared sections without a render"
+    );
+    let (Created::Clip(id), prepared) = session
+        .bounce_arrangement(
+            target,
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap()
+    else {
+        panic!("consolidated")
+    };
+    let project = session.project();
+    let clip = project.clip(id).unwrap();
+    assert_eq!(clip.audio_sections().unwrap().len() as u64, count);
+    assert_eq!(project.assets().count(), before.assets.len());
+    let preview = FrameFadePreview::with_grouped_sources(
+        clip,
+        project.tempo_map(),
+        project.asset(clip.asset()).unwrap(),
+        Default::default(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        preview
+            .root_sample(clip.duration() - 2)
+            .unwrap()
+            .unwrap()
+            .source_id(),
+        count
+    );
+    assert!(preview.event(count).is_some());
+    let views = session.audio_clip_waveforms.borrow();
+    let waveform = &views[&id].waveform;
+    let end = clip.duration() as usize;
+    assert!(waveform.peaks_for_frames(end - 16, end).unwrap()[0].min < -0.1);
+    drop(views);
+    let after = project.snapshot();
+    assert!(token.requires_schema_upgrade_for(project));
+    assert_eq!(fs::read(path).unwrap(), original);
+    let bytes = hex_storage::encode(project).unwrap();
+    assert_eq!(hex_storage::decode(&bytes).unwrap().snapshot(), after);
+    let mut doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 173);
+    doc["version"] = 172.into();
+    assert!(hex_storage::decode(&serde_json::to_vec(&doc).unwrap()).is_err());
+    doc["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "audio_loop_sections");
+    assert!(hex_storage::decode(&serde_json::to_vec(&doc).unwrap()).is_err());
+    let undone = session
+        .undo_prepared_revision(Some(&prepared))
+        .unwrap()
+        .unwrap();
+    let mut restored = session.project().snapshot();
+    restored.next_id = before.next_id;
+    assert_eq!(restored, before);
+    session
+        .redo_prepared_revision(Some(&undone))
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.project().snapshot(), after);
+}
