@@ -2346,5 +2346,25 @@ fn parameter_page_mismatch_reloads_inventory_once_before_reporting_failure(
         assert_eq!(panel.rows().unwrap(), [fresh]);
         assert_eq!(panel.retry_count, 0);
         assert!(panel.cache_error.is_none());
+
+        // A prior unrelated error must not leave the old page editable.
+        let panel = view
+            .device_panel
+            .vst3_parameters
+            .panels
+            .get_mut(&device)
+            .unwrap();
+        record_refresh_failure(panel, "controller timed out".into());
+        record_refresh_failure(panel, mismatch.into());
+        assert!(panel.rows().is_none());
+        assert!(panel.source.is_none());
+        assert!(panel.complete_inventory.is_none());
+        assert!(panel.cache_error.is_none());
+
+        // Yielding the retry to a user gesture is not a successful rebuild.
+        record_refresh_failure(panel, "vst3 parameter refresh yielded to control".into());
+        record_refresh_failure(panel, mismatch.into());
+        assert_eq!(panel.cache_error.as_deref(), Some(mismatch));
+        assert!(panel.next_query_at > Instant::now());
     });
 }
