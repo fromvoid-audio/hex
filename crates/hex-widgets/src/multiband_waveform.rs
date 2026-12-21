@@ -662,7 +662,8 @@ pub fn multiband_waveform(
                             let chip_x = f32::from(plot.right()) - pill_w - 4.0;
                             let min_y = f32::from(plot.top()) + 2.0;
                             let max_y = (f32::from(plot.bottom()) - pill_h - 2.0).max(min_y);
-                            let chip_y = (top_y - pill_h - 2.0).clamp(min_y, max_y);
+                            // Keep the upper-right corner clear for the reference switch.
+                            let chip_y = (bot_y + 2.0).clamp(min_y, max_y);
                             if pill_w < plot_w * 0.45 && pill_h < plot_h * 0.5 {
                                 window.paint_quad(quad(
                                     Bounds::new(

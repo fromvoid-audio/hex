@@ -1440,3 +1440,34 @@ fn spectrum_combines_adjacent_and_separated_listening_bands(cx: &mut TestAppCont
     drop(visual);
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn waveform_threshold_badge_clears_the_reference_button(cx: &mut TestAppContext) {
+    let (handle, editor) = editor_window(cx, Project::new(48_000).unwrap(), Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(880.0), px(800.0)));
+    for height in [120.0, 72.0, 300.0] {
+        editor.update(&mut visual, |view, cx| {
+            view.device_panel.project_spectrum.height = height;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let scale = visual.update(|window, _| window.scale_factor());
+        let button = visual
+            .debug_bounds("reference-player-mode")
+            .unwrap()
+            .scale(scale);
+        // The two waveform badges are canvas paint, with the dB readout on the right.
+        let badge = visual
+            .rendered_filled_quads("project-insight-waveform")
+            .into_iter()
+            .map(|(bounds, _)| bounds)
+            .filter(|bounds| bounds.size.height == px(14.0).scale(scale))
+            .find(|bounds| bounds.left() > button.left() && bounds.right() < button.right())
+            .expect("visible threshold badge");
+        assert!(
+            !button.intersects(&badge),
+            "height {height}: {button:?} overlaps {badge:?}"
+        );
+    }
+}
