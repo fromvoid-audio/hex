@@ -332,16 +332,20 @@ impl EditorView {
             .iter()
             .filter(|take| take.scope.stamp.project_generation == self.project_generation)
             .map(|take| &take.trace);
-        let active = recorder.touch.as_ref().filter(|touch| {
-            touch.scope.stamp.project_generation == self.project_generation
-                && touch.scope.stamp.editor_revision == revision
-                && matches!(touch.phase, Phase::Delivering | Phase::Sealing)
-                && touch.end != Some(End::Cancel)
-                && touch
-                    .terminal
-                    .as_ref()
-                    .is_none_or(|terminal| matches!(terminal, Action::Finish(_)))
-        });
+        let active = recorder
+            .touch
+            .iter()
+            .chain(&recorder.held)
+            .filter(move |touch| {
+                touch.scope.stamp.project_generation == self.project_generation
+                    && touch.scope.stamp.editor_revision == revision
+                    && matches!(touch.phase, Phase::Delivering | Phase::Sealing)
+                    && touch.end != Some(End::Cancel)
+                    && touch
+                        .terminal
+                        .as_ref()
+                        .is_none_or(|terminal| matches!(terminal, Action::Finish(_)))
+            });
         deferred.chain(active.map(|touch| &touch.trace))
     }
 }

@@ -174,7 +174,7 @@ impl Lane {
         };
         let source = active.source;
         let path = outcome.path.clone();
-        self.active = None;
+        self.active = self.held.pop();
         self.failed = Some(Failed {
             scope,
             source,

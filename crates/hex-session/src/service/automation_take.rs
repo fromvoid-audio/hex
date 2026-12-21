@@ -12,6 +12,7 @@ pub use hex_storage::automation_draft::{
 };
 
 mod adoption;
+pub(super) use adoption::prepare_latched_take;
 pub use adoption::{
     prepare_device_take_adoption_on_control, prepare_group_take_adoption_on_control,
 };

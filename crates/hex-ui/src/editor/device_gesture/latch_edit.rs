@@ -1,4 +1,4 @@
-//! One live device change may follow the exact take it finishes.
+//! One live device change may follow the exact set of native takes it finishes.
 //! The normal request path still owns graph preparation and installation.
 use super::{EditorView, Request, catalog_barrier, insertion_control};
 use hex_session::service::automation_draft::DraftProvenance;
@@ -6,7 +6,8 @@ use hex_session::service::automation_draft::DraftProvenance;
 pub(in crate::editor) struct LatchEdit {
     request: Request,
     pub(in crate::editor) stamp: DraftProvenance,
-    pub(in crate::editor) committed: bool,
+    pub(in crate::editor) committed_revision: Option<u64>,
+    expected_revision: Option<u64>,
 }
 
 impl EditorView {
@@ -39,7 +40,10 @@ impl EditorView {
         self.recording.native_automation.edit = Some(Box::new(LatchEdit {
             request,
             stamp,
-            committed: false,
+            committed_revision: None,
+            expected_revision: stamp
+                .editor_revision
+                .checked_add(self.recording.native_automation.latch_count()),
         }));
         self.recording.native_automation.flush_latch();
         true
@@ -57,8 +61,9 @@ impl EditorView {
             return true;
         }
         let stamp = edit.stamp;
-        let revision = stamp.editor_revision.checked_add(1);
-        let valid = edit.committed
+        let revision = edit.expected_revision;
+        let valid = revision.is_some()
+            && edit.committed_revision == revision
             && self.project_generation == stamp.project_generation
             && self.state.as_ref().is_some_and(|s| {
                 Some(s.revision) == revision

@@ -45,16 +45,19 @@ impl EditorView {
             touch.end_sent = None;
             return Ok(touch.key());
         }
-        let key = GestureKey {
-            generation: self.project_generation,
-            token: rec
-                .serial
-                .checked_add(1)
-                .ok_or("automation gesture limit reached")?,
+        let key = if let Some(held) = rec.held.iter().find(|t| t.gesture == gesture) {
+            held.key()
+        } else {
+            GestureKey {
+                generation: self.project_generation,
+                token: rec
+                    .serial
+                    .checked_add(1)
+                    .ok_or("automation gesture limit reached")?,
+            }
         };
         touch.end = Some(End::Release);
-        touch.switching = true;
-        rec.serial = key.token;
+        rec.serial = rec.serial.max(key.token);
         rec.next = Some(NextTouch {
             gesture,
             key,
@@ -100,6 +103,20 @@ impl EditorView {
             self.recording.native_automation.next = Some(next);
             return false;
         }
+        let rec = &mut self.recording.native_automation;
+        if let Some(index) = rec.held.iter().position(|t| t.key() == next.key) {
+            let mut resumed = rec.held.swap_remove(index);
+            self.tick_latch_preview(&mut resumed);
+            resumed.end = next.end;
+            resumed.end_sent = None;
+            self.recording.native_automation.touch = Some(resumed);
+            if let Err(reason) =
+                self.update_native_automation_touch(NumericEventPhase::Change, next.latest)
+            {
+                self.error = Some(reason.into());
+            }
+            return true;
+        }
         if let Err(reason) =
             self.begin_native_automation(next.gesture, next.latest, next.end, Some(next.key))
         {
@@ -110,10 +127,15 @@ impl EditorView {
 }
 
 impl Recorder {
+    pub(in crate::editor) fn latch_count(&self) -> u64 {
+        self.held.len() as u64 + u64::from(self.touch.is_some())
+    }
+
     pub(in crate::editor) fn editable_latch(&self) -> Option<DraftProvenance> {
         let t = self.touch.as_ref()?;
         (t.latch
             && !t.switching
+            && self.next.is_none()
             && t.end != Some(End::Cancel)
             && matches!(t.phase, Phase::Starting | Phase::Delivering)
             && t.terminal.is_none()

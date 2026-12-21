@@ -5,18 +5,36 @@ use std::time::{Duration, Instant};
 #[gpui::test]
 fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
     let env = super::super::test_environment::Environment::new().unwrap();
-    let mut fixture = super::super::worker_ui_fixture::open_with_section_and_recovery(
+    use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime};
+    let mut fixture = super::super::worker_ui_fixture::open_with_setup(
         cx,
-        vec![Command::from(
-            hex_project::DeviceCommand::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(hex_devices::delay::TYPE_ID)
-                    .unwrap(),
-            },
-        )],
         false,
         true,
         Some(env.root().join("delay.hex-journal")),
+        false,
+        |edit| {
+            let project = edit(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(hex_devices::delay::TYPE_ID)
+                        .unwrap(),
+                },
+            ));
+            edit(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device: project.main_devices()[0].id(),
+                    parameter: DRY_WET,
+                    points: [BeatTime::ZERO, BeatTime::ONE]
+                        .into_iter()
+                        .map(|beat| AutomationPoint {
+                            beat,
+                            value: AutomationValue::new(0.1).unwrap(),
+                            outgoing: AutomationInterpolation::Linear,
+                        })
+                        .collect(),
+                },
+            ));
+        },
     );
     let editor = fixture.editor.clone();
     let device = editor.update(cx, |view, _| {
@@ -27,6 +45,7 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
     let mut step: usize = 0;
     let mut first = None;
     let mut paused_at = None;
+    let mut feedback_frame = None;
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         fixture
@@ -43,10 +62,25 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
                 view.recording.mode.set_normal_record(true);
                 view.recording.mode.set_automation_record(true);
             } else if step == 5 {
-                if view.recording.native_automation.busy() {
+                if view.recording.native_automation.has_deferred_or_busy() {
                     return false;
                 }
                 let project = &view.state.as_ref().unwrap().project;
+                let beat = project
+                    .tempo_map()
+                    .frame_to_beat(feedback_frame.unwrap())
+                    .unwrap();
+                let dry = project
+                    .device(device)
+                    .unwrap()
+                    .automation_target(automation_target(DRY_WET))
+                    .unwrap();
+                assert!(
+                    (dry.value_at(beat).unwrap().get() - 0.6).abs() < 1e-6,
+                    "{:?}",
+                    dry.points
+                );
+                assert_eq!(dry.value_at(BeatTime::ONE).unwrap().get(), 0.1);
                 for (parameter, expected) in
                     [(DRY_WET, 0.6), (DRY_WET, 0.8), (FEEDBACK, 0.4 / 0.95)]
                 {
@@ -105,6 +139,25 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
                             .iter()
                             .any(|&(a, b)| a.0 <= start && b == tip.unwrap() && a.1 == b.1)
                     );
+                }
+                if step == 3 {
+                    let frame = view.current_pass_clock().unwrap().content_frame;
+                    if frame < *feedback_frame.get_or_insert(frame) + 512 {
+                        return false;
+                    }
+                    assert_eq!(
+                        view.audio
+                            .as_ref()
+                            .unwrap()
+                            .control
+                            .native_parameter_active_count(),
+                        2
+                    );
+                    let dry = GestureTarget::DeviceParameter {
+                        device,
+                        parameter: DRY_WET,
+                    };
+                    assert_eq!(rec.value(dry), Some(ParameterValue::Float(0.6)));
                 }
                 if step == 4 {
                     view.finish_automation_pass_before_stop();
@@ -258,6 +311,22 @@ fn exercise_device_edits(cx: &mut gpui::TestAppContext, cancel: bool) {
                     .as_ref()
                     .is_some_and(|t| t.end_sent == Some(End::Release))
                 {
+                    return false;
+                }
+                if view.recording.native_automation.next.is_some() {
+                    return false;
+                }
+                if step == 1 && view.recording.native_automation.held.is_empty() {
+                    let feedback = GestureTarget::DeviceParameter {
+                        device,
+                        parameter: FEEDBACK,
+                    };
+                    let value = ParameterValue::Float(0.35);
+                    view.begin_native_automation_touch(feedback, value)
+                        .unwrap()
+                        .unwrap();
+                    view.update_native_automation_touch(NumericEventPhase::Commit, value)
+                        .unwrap();
                     return false;
                 }
                 if step == 5 {
