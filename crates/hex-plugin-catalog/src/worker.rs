@@ -38,8 +38,8 @@ use vst3_worker::{
     drain, poll_and_drain, scan_batch, scanner_command, wait_for_scanner_io, wait_scanner_child,
 };
 pub use vst3_worker::{
-    available_app, scan, scan_folders, scan_folders_with_deadline, scan_folders_with_mode,
-    scan_standard, scan_standard_with_deadline, scan_with_deadline,
+    available_app, refresh_vst3_folders, scan, scan_folders, scan_folders_with_deadline,
+    scan_folders_with_mode, scan_standard, scan_standard_with_deadline, scan_with_deadline,
 };
 
 #[cfg(test)]

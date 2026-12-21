@@ -170,19 +170,27 @@ impl EditorView {
         let _ = (full_scan, cx);
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    fn start_plugin_scan(&mut self, request: PluginScan, cx: &mut Context<Self>) {
+    pub(super) fn start_plugin_scan(&mut self, request: PluginScan, cx: &mut Context<Self>) {
         {
             use hex_plugin_catalog::worker::{self, Cancellation, ScanDeadline};
+            if self.browser.plugins.loading {
+                self.browser.plugins.queued_scan = Some(request);
+                cx.notify();
+                return;
+            }
             if self.browser.plugins.busy
-                || self.browser.plugins.loading
                 || !self.browser.plugins.writable
                 || self.browser.plugins.picking
             {
                 return;
             }
-            let Some(app) = self.browser.plugins.app.clone() else {
+            let app = self.browser.plugins.app.clone();
+            if request.is_full() && app.is_none() {
+                self.browser.plugins.status =
+                    "full discovery unavailable · start hex with ./launch".into();
+                cx.notify();
                 return;
-            };
+            }
             let Some(catalog) = self.plugin_catalog_path() else {
                 self.browser.plugins.writable = false;
                 self.browser.plugins.status =
@@ -228,11 +236,23 @@ impl EditorView {
                 let result = cx
                     .background_executor()
                     .spawn(async move {
+                        let scan_folders = |roots: &[PathBuf], mode, token| match app.as_deref() {
+                            Some(app) => worker::scan_folders_with_mode(
+                                &catalog,
+                                app,
+                                roots,
+                                token,
+                                ScanDeadline::interactive(),
+                                mode,
+                            ),
+                            None => worker::refresh_vst3_folders(&catalog, roots, token),
+                        };
                         let mut update = match request {
                             #[cfg(all(test, feature = "ui-test-support"))]
                             PluginScan::Selected(path) => worker::scan_with_deadline(
                                 &catalog,
-                                &app,
+                                app.as_deref()
+                                    .expect("selected scan fixture requires an app"),
                                 path,
                                 token,
                                 ScanDeadline::interactive(),
@@ -244,14 +264,7 @@ impl EditorView {
                                     scan.user,
                                     folder,
                                 ) {
-                                    Ok(roots) => worker::scan_folders_with_mode(
-                                        &catalog,
-                                        &app,
-                                        &roots,
-                                        token,
-                                        ScanDeadline::interactive(),
-                                        mode,
-                                    ),
+                                    Ok(roots) => scan_folders(&roots, mode, token),
                                     Err(status) => worker::Update {
                                         catalog: None,
                                         diagnostics: None,
@@ -260,14 +273,9 @@ impl EditorView {
                                 }
                             }
                             #[cfg(all(test, feature = "ui-test-support"))]
-                            PluginScan::TestFolders(roots, mode) => worker::scan_folders_with_mode(
-                                &catalog,
-                                &app,
-                                &roots,
-                                token,
-                                ScanDeadline::interactive(),
-                                mode,
-                            ),
+                            PluginScan::TestFolders(roots, mode) => {
+                                scan_folders(&roots, mode, token)
+                            }
                         };
                         if let Some(catalog) = &mut update.catalog
                             && let Err(error) = catalog.refresh_sources()
