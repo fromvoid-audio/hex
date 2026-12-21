@@ -470,6 +470,7 @@ pub(in crate::session_playback::render) fn render_session_audio_clip<P: MediaPag
                         output_offset,
                         count,
                         gain: prepared.gain,
+                        event_fades: None,
                         fade: None,
                     },
                     output,

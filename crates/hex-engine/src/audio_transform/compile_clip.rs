@@ -211,7 +211,7 @@ impl AudioTransformPreparation {
                 if req_start < window_offset || req_end > window_end {
                     return Err(Invalid("grouped audio source window does not cover clip"));
                 }
-                let compiled = Clip::region(
+                let mut compiled = Clip::region(
                     audio.clone(),
                     clip.start(),
                     clip.duration(),
@@ -220,6 +220,9 @@ impl AudioTransformPreparation {
                     false,
                 )?
                 .with_source_phase(0)?;
+                if let Some(fades) = crate::clip::EventFades::new(clip) {
+                    compiled.metadata.get_or_insert_default().event_fades = Some(fades);
+                }
                 return self
                     .finish_outer_fade(compiled.with_linear_gain(combined_gain)?, direct_fade)
                     .map(Some);
@@ -456,7 +459,7 @@ impl AudioTransformPreparation {
                     0,
                 )
             };
-            let compiled = match source {
+            let mut compiled = match source {
                 PreparedAudioSourceRef::Streamed(stream) => Clip::streamed_region(
                     Arc::clone(stream),
                     clip.start(),
@@ -498,6 +501,9 @@ impl AudioTransformPreparation {
                     return Err(Invalid("streamed source unavailable"));
                 }
             };
+            if let Some(fades) = crate::clip::EventFades::new(clip) {
+                compiled.metadata.get_or_insert_default().event_fades = Some(fades);
+            }
             return self
                 .finish_outer_fade(compiled.with_linear_gain(combined_gain)?, direct_fade)
                 .map(Some);

@@ -49,6 +49,7 @@ impl<'a> AudioRootStorageLedger<'a> {
             streamed: _,
             sparse,
             frame_view: _,
+            event_fades,
             section_cycle: _,
             musical_repeat,
         } = metadata;
@@ -57,6 +58,9 @@ impl<'a> AudioRootStorageLedger<'a> {
             Location("clip-metadata-box", 0),
             std::mem::size_of::<crate::ClipMetadata>(),
         )?;
+        if let Some(fades) = event_fades {
+            self.event_fades(fades)?;
+        }
         if let Some(repeat) = musical_repeat {
             self.repeat_schedule(repeat)?;
         }
@@ -64,6 +68,17 @@ impl<'a> AudioRootStorageLedger<'a> {
             self.sparse_map(map)?;
         }
         Ok(())
+    }
+    pub(crate) fn event_fades(
+        &mut self,
+        fades: &'a crate::clip::EventFades,
+    ) -> Result<(), AudioStorageError> {
+        self.bytes(
+            Owner::shared(&fades.0),
+            Location("event-fades", 0),
+            crate::clip::EventFades::allocation_bytes(fades.0.len())
+                .ok_or(AudioStorageError::UnknownStorage)?,
+        )
     }
     pub(crate) fn repeat_schedule(
         &mut self,

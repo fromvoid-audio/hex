@@ -695,10 +695,10 @@ impl AudioClipEdit {
 
     /// The native raw slot reads the clip's own offset and extent. Only
     /// bypass processing when they also describe the complete split root.
+    /// Long roots can carry event fades, which the reader must apply separately.
     pub fn direct_frame_event_gain(&self, clip: &Clip) -> Option<crate::ClipGain> {
         let events = self.domain.events.as_ref()?;
         if self.placement.is_none()
-            && self.domain.clock.length() <= MAX_AUDIO_DOMAIN_FRAMES
             && self.view_start == 0
             && self.view_end == self.domain.clock.length()
             && self.view_end == clip.duration()
@@ -708,7 +708,7 @@ impl AudioClipEdit {
             && clip.source_phase() == 0
             && self.has_direct_frame_source()
         {
-            events.original_frame_gain(self.view_end)
+            events.contiguous_frame_gain(self.view_end, self.view_end > MAX_AUDIO_DOMAIN_FRAMES)
         } else {
             None
         }
@@ -739,7 +739,8 @@ impl AudioClipEdit {
             return true;
         }
         length <= MAX_SPARSE_AUDIO_TIMELINE_FRAMES
-            && (self.is_long_direct_frame_view()
+            && (self.direct_frame_event_gain(clip).is_some()
+                || self.is_long_direct_frame_view()
                 || self.is_plain_reversed_capture(clip)
                 || (self.domain.fade_clock == AudioClipFadeClock::Outer
                     && self.plain_reversed_source(clip).is_some())

@@ -168,6 +168,10 @@ impl Clip {
                     output_offset: (position - start) as usize,
                     count,
                     gain: metadata.gain,
+                    event_fades: metadata
+                        .event_fades
+                        .as_ref()
+                        .map(|fades| (fades, self.start)),
                     fade: metadata.fade.as_ref().map(|fade| (fade, self.start)),
                 },
             );

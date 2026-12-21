@@ -3083,3 +3083,58 @@ fn disabling_a_long_raw_loop_preserves_the_gate_and_streamed_source() {
         once.state.project
     );
 }
+
+#[test]
+fn long_recording_split_with_auto_fades_stays_file_backed() {
+    use hex_project::{AudioEventEdit, ClipCommand};
+
+    let files = Files::new();
+    let frames = 19_958_400;
+    let service = Service::new(44_100, 16, 16).unwrap();
+    next(&service);
+    let mut limits = reservation(4);
+    limits.reader.reader.max_source_frames = u64::from(frames);
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::Resident,
+            reservation: Some(limits),
+        },
+    );
+    let imported = run(
+        &service,
+        Request::Import(files.wav("long.wav", 44_100, frames, 4_096)),
+    );
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+    let split = run(
+        &service,
+        Request::Edit(Command::from(ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::SplitWithAutoFade {
+                start: 44_100,
+                end: None,
+                milliseconds: 5,
+            },
+        })),
+    );
+    let events = split.state.project.clip(clip).unwrap().audio_events();
+    assert_eq!(events.events.len(), 2);
+    assert!(events.events.iter().all(|event| event.fade.is_some()));
+    verified(split.state.canonical_audio_source.as_ref().unwrap());
+    assert_eq!(
+        run(&service, Request::Undo).state.project,
+        imported.state.project
+    );
+    assert_eq!(
+        run(&service, Request::Redo).state.project,
+        split.state.project
+    );
+    let path = files.0.join("split.hex");
+    run(&service, Request::SaveNew(path.clone()));
+    let reopened = run(&service, Request::Open(path));
+    assert_eq!(
+        reopened.state.project.clip(clip).unwrap().audio_events(),
+        events
+    );
+    verified(reopened.state.canonical_audio_source.as_ref().unwrap());
+}

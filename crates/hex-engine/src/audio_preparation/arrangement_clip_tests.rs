@@ -1289,6 +1289,26 @@ fn raw_slide_streams_a_five_minute_stem_until_the_silent_tail() {
 }
 
 #[test]
+fn long_split_with_auto_fade_streams_both_edges_without_pcm() {
+    check_raw_stream(
+        19_958_400,
+        hex_project::ClipGain::UNITY,
+        |clip| hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation: hex_project::AudioEventEdit::SplitWithAutoFade {
+                start: 6_000_000,
+                end: Some(6_001_000),
+                milliseconds: 5,
+            },
+        },
+        &[
+            (5_999_998, &[5_999_998, 5_999_999, 6_000_000, 6_000_001]),
+            (6_000_998, &[6_000_998, 6_000_999, 6_001_000, 6_001_001]),
+        ],
+    );
+}
+
+#[test]
 fn raw_split_streams_across_the_boundary_without_pcm() {
     for gain in [
         hex_project::ClipGain::UNITY,
@@ -1384,7 +1404,11 @@ fn check_raw_stream_sequence<const N: usize>(
         prepared.metadata.as_ref().unwrap().gain,
         project.clip(clip).unwrap().gain().linear() * gain.linear()
     );
+    let events = project.clip(clip).unwrap().audio_events();
     for &(at, expected) in reads {
+        if events.events.iter().any(|e| e.fade.is_some()) {
+            check_split_pcm(prepared, at, &events);
+        }
         let mut frames = Vec::new();
         prepared.visit_streamed_spans(at, at + 4, |_, span| {
             frames.extend(span.source_frame..span.source_frame + span.count as u64);
@@ -1490,4 +1514,44 @@ fn consolidated_instances_keep_native_audio_shared_across_long_faded_sections() 
             .source_view(&original)
             .is_ok()
     );
+}
+
+fn check_split_pcm(clip: &crate::Clip, at: u64, events: &hex_project::AudioEvents) {
+    struct ConstantPage(Vec<crate::Frame>);
+    impl crate::MediaPages for ConstantPage {
+        fn page(
+            &mut self,
+            _: crate::StreamSourceKey,
+            page_index: u64,
+        ) -> Option<crate::BorrowedMediaPage<'_>> {
+            Some(crate::BorrowedMediaPage {
+                page_index,
+                frames: &self.0,
+            })
+        }
+        fn request_page(&mut self, _: crate::StreamSourceKey, _: u64) {
+            panic!("unexpected miss");
+        }
+    }
+    let mut pages = ConstantPage(vec![[1.0; 2]; crate::STREAM_PAGE_FRAMES]);
+    let mut out = [[0.0; 2]; 4];
+    clip.visit_streamed_spans(at, at + 4, |source, span| {
+        crate::streamed_span::render_streamed_page_span(
+            crate::PreparedTrackMix::identity(),
+            source,
+            span,
+            &mut out,
+            &mut pages,
+        )
+    });
+    for (i, sample) in out.iter().enumerate() {
+        let frame = at + i as u64;
+        let event = events
+            .events
+            .iter()
+            .find(|e| e.start <= frame && frame < e.end)
+            .unwrap();
+        let fade = event.fade.unwrap();
+        assert_eq!(*sample, [fade.shape().gain_at(frame - event.start); 2]);
+    }
 }

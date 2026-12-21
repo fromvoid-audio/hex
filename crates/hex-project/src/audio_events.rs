@@ -325,6 +325,14 @@ impl AudioEvents {
     /// One gain can represent the sequence only with uninterrupted reads
     /// of the complete original root.
     pub(crate) fn original_frame_gain(&self, length: u64) -> Option<crate::ClipGain> {
+        self.contiguous_frame_gain(length, false)
+    }
+
+    pub(crate) fn contiguous_frame_gain(
+        &self,
+        length: u64,
+        allow_fades: bool,
+    ) -> Option<crate::ClipGain> {
         let gain = self.events.first()?.gain;
         if !self.sources.is_empty() || !self.warp_sources.is_empty() {
             return None;
@@ -333,7 +341,7 @@ impl AudioEvents {
         for event in &self.events {
             if !event.active
                 || event.gain != gain
-                || event.fade.is_some()
+                || (!allow_fades && event.fade.is_some())
                 || event.source != 0
                 || event.start != cursor
                 || event.source_start != cursor

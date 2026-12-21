@@ -809,3 +809,48 @@ fn long_recording_split_range_preserves_source_and_history() {
     assert!(editor.undo());
     assert_eq!(editor.project().tracks(), before.tracks());
 }
+
+#[test]
+fn long_recording_event_splits_keep_the_direct_source_and_history() {
+    let frames = 19_958_400;
+    let (mut editor, clip) = imported(frames);
+    let before = editor.project().clone();
+    let edit = |operation| Command::from(crate::ClipCommand::EditAudioEvents { clip, operation });
+    editor
+        .execute(edit(AudioEventEdit::Split { at: 48000 }))
+        .unwrap();
+    editor
+        .execute(edit(AudioEventEdit::SplitRange {
+            start: 96000,
+            end: 144000,
+        }))
+        .unwrap();
+    assert_eq!(
+        song_events(&editor, clip),
+        vec![
+            (0, 48000, 0),
+            (48000, 96000, 48000),
+            (96000, 144000, 96000),
+            (144000, frames, 144000)
+        ]
+    );
+    let after = editor.project().clone();
+    let root = after.clip(clip).unwrap();
+    assert_eq!(
+        root.audio_edit().unwrap().direct_frame_event_gain(root),
+        Some(crate::ClipGain::UNITY)
+    );
+    assert!(
+        editor
+            .execute(edit(AudioEventEdit::SetActive {
+                events: vec![1],
+                active: false
+            }))
+            .is_err()
+    );
+    assert_eq!(editor.project(), &after);
+    assert!(editor.undo() && editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.redo() && editor.redo());
+    assert_eq!(editor.project(), &after);
+}

@@ -13,6 +13,7 @@ pub(crate) struct StreamedPageSpan<'a> {
     pub count: usize,
     pub gain: f32,
     pub fade: Option<(&'a hex_project::ClipFade, u64)>,
+    pub event_fades: Option<(&'a crate::clip::EventFades, u64)>,
 }
 
 pub(crate) fn render_streamed_page_span(
@@ -40,6 +41,7 @@ fn render_forward_streamed_page_span_captured(
         output_offset,
         count: requested_count,
         fade,
+        event_fades,
         gain: clip_gain,
     } = span;
     if requested_count == 0 {
@@ -65,18 +67,23 @@ fn render_forward_streamed_page_span_captured(
     // envelope is at unity. Update the held voice once and let the contiguous
     // stereo mix vectorize. Fades, capture, matrix processing and incomplete
     // pages retain their sample-accurate path below.
-    let direct =
-        if valid && available == count && fade.is_none() && clip_gain == 1.0 && capture.is_none() {
-            mix.direct_channel_gains().and_then(|gain| {
-                let input = frames.get(page_offset..page_offset + count)?;
-                voice
-                    .as_mut()
-                    .is_none_or(|v| v.continue_unfaded_forward(input))
-                    .then_some((input, gain))
-            })
-        } else {
-            None
-        };
+    let direct = if valid
+        && available == count
+        && fade.is_none()
+        && event_fades.is_none()
+        && clip_gain == 1.0
+        && capture.is_none()
+    {
+        mix.direct_channel_gains().and_then(|gain| {
+            let input = frames.get(page_offset..page_offset + count)?;
+            voice
+                .as_mut()
+                .is_none_or(|v| v.continue_unfaded_forward(input))
+                .then_some((input, gain))
+        })
+    } else {
+        None
+    };
     if let Some((input, gain)) = direct {
         for (out, sample) in destination.iter_mut().zip(input) {
             out[0] += sample[0] * gain[0];
@@ -85,6 +92,10 @@ fn render_forward_streamed_page_span_captured(
     } else {
         for (offset, destination) in destination.iter_mut().take(available).enumerate() {
             let mut sample = frames[page_offset + offset];
+            if let Some((fades, start)) = event_fades {
+                let gain = fades.gain_at(timeline_frame - start + offset as u64);
+                sample = sample.map(|channel| channel * gain);
+            }
             if let Some((fade, fade_start)) = fade
                 && let Some(frame) = timeline_frame.checked_add(offset as u64)
             {
@@ -168,6 +179,7 @@ pub(crate) fn render_streamed_page_span_captured(
         output_offset,
         count: requested_count,
         fade,
+        event_fades: _,
         gain: clip_gain,
     } = span;
     if requested_count == 0 {
@@ -311,6 +323,7 @@ mod tests {
                 output_offset: 0,
                 count: 2,
                 gain: 0.5,
+                event_fades: None,
                 fade: None,
             },
             &mut out,
@@ -337,6 +350,7 @@ mod tests {
                 output_offset: 0,
                 count: 2,
                 gain: 1.0,
+                event_fades: None,
                 fade: None,
             },
             &mut silent,

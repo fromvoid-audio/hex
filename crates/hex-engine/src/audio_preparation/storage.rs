@@ -58,6 +58,7 @@ impl AudioPreparationCustody {
             reserved_phase: _,
             section_cycle: _,
             frame_view: _,
+            event_fades,
             musical_repeat,
             owner,
             prepared_origin,
@@ -69,6 +70,9 @@ impl AudioPreparationCustody {
                 probe: _,
         } in slots
         {
+            if let Some(fades) = event_fades {
+                l.event_fades(fades)?;
+            }
             if let Some(repeat) = musical_repeat {
                 l.repeat_schedule(repeat)?;
             }

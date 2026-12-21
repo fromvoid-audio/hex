@@ -77,6 +77,45 @@ impl SectionCycle {
     }
 }
 
+/// A complete forward read can apply cut envelopes directly, even when the
+/// recording is too large to materialize. Keep only the bounded event table.
+#[derive(Clone, Debug)]
+pub(crate) struct EventFades(pub(crate) Arc<[hex_project::AudioEvent]>);
+
+impl EventFades {
+    pub(crate) fn events(clip: &hex_project::Clip) -> Option<&[hex_project::AudioEvent]> {
+        if clip.duration() <= hex_project::MAX_AUDIO_DOMAIN_FRAMES {
+            return None;
+        }
+        let edit = clip.audio_edit()?;
+        edit.direct_frame_event_gain(clip)?;
+        let events = &edit.domain.events.as_ref()?.events;
+        events.iter().any(|e| e.fade.is_some()).then_some(events)
+    }
+
+    pub(crate) fn allocation_bytes(count: usize) -> Option<usize> {
+        let (payload, overhead) =
+            crate::owned_shared::OwnedShared::<[hex_project::AudioEvent]>::declared_slice_parts(
+                count,
+            )?;
+        payload.checked_add(overhead)
+    }
+
+    pub(crate) fn new(clip: &hex_project::Clip) -> Option<Self> {
+        Self::events(clip).map(|events| Self(Arc::from(events)))
+    }
+
+    pub(crate) fn gain_at(&self, frame: u64) -> f32 {
+        let index = self.0.partition_point(|event| event.end <= frame);
+        self.0
+            .get(index)
+            .and_then(|event| event.fade)
+            .map_or(1.0, |fade| {
+                fade.shape().gain_at(frame - fade.source_start())
+            })
+    }
+}
+
 /// Control-owned uncommon playback state; neutral clips keep their compact stride.
 #[derive(Debug, Clone)]
 pub(crate) struct ClipMetadata {
@@ -84,6 +123,7 @@ pub(crate) struct ClipMetadata {
     pub(crate) source_phase: u64,
     pub(crate) reversed: bool,
     pub(crate) fade: Option<hex_project::ClipFade>,
+    pub(crate) event_fades: Option<EventFades>,
     pub(crate) streamed: Option<Arc<StreamedSourceMetadata>>,
     pub(crate) sparse: Option<Arc<SparseFrameMap>>,
     pub(crate) frame_view: Option<FrameView>,
@@ -98,6 +138,7 @@ impl Default for ClipMetadata {
             source_phase: 0,
             reversed: false,
             fade: None,
+            event_fades: None,
             streamed: None,
             sparse: None,
             frame_view: None,
@@ -112,6 +153,7 @@ impl ClipMetadata {
         self.source_phase == 0
             && !self.reversed
             && self.fade.is_none()
+            && self.event_fades.is_none()
             && self.streamed.is_none()
             && self.sparse.is_none()
             && self.frame_view.is_none()
@@ -427,7 +469,12 @@ impl Clip {
                     .packed_index(index)
                     .map_or([0.0; 2], |i| audio.frames()[i]);
             }
-            audio.frames()[index]
+            let sample = audio.frames()[index];
+            if let Some(fades) = self.metadata.as_ref().and_then(|m| m.event_fades.as_ref()) {
+                let gain = fades.gain_at(offset);
+                return sample.map(|channel| channel * gain);
+            }
+            sample
         })
     }
 
@@ -446,6 +493,7 @@ impl Clip {
             && (metadata.gain != 1.0
                 || metadata.reversed
                 || metadata.fade.is_some()
+                || metadata.event_fades.is_some()
                 || metadata.sparse.is_some()
                 || metadata.frame_view.is_some()
                 || metadata.musical_repeat.is_some())
@@ -512,6 +560,7 @@ impl Clip {
             && (metadata.gain != 1.0
                 || metadata.reversed
                 || metadata.fade.is_some()
+                || metadata.event_fades.is_some()
                 || metadata.sparse.is_some()
                 || metadata.frame_view.is_some()
                 || metadata.musical_repeat.is_some())
@@ -581,11 +630,9 @@ impl Clip {
         mut output: &mut [Frame],
         mix: PreparedTrackMix,
     ) -> bool {
-        if self
-            .metadata
-            .as_deref()
-            .is_some_and(|m| m.frame_view.is_some() || m.musical_repeat.is_some())
-        {
+        if self.metadata.as_deref().is_some_and(|m| {
+            m.event_fades.is_some() || m.frame_view.is_some() || m.musical_repeat.is_some()
+        }) {
             return false;
         }
         let Some(source) = self.audio.as_ref().and_then(|audio| {

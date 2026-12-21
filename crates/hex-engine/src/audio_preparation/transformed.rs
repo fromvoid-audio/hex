@@ -401,6 +401,14 @@ pub(crate) fn transformed_audio_quote_for(
         .iter()
         .flat_map(|track| crate::audio_transform::arrangement_parts(track, project.tempo_map()))
     {
+        if let Some(events) = crate::clip::EventFades::events(clip) {
+            retained = retained
+                .checked_add(
+                    crate::clip::EventFades::allocation_bytes(events.len())
+                        .ok_or(AudioStorageError::UnknownStorage)?,
+                )
+                .ok_or(AudioStorageError::Overflow)?;
+        }
         if streamed_origin(clip) {
             if clip
                 .audio_edit()
