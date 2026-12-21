@@ -427,6 +427,9 @@ mod tests {
         let saved = serde_json::to_vec(&catalog).unwrap();
         assert!(catalog.select_effect(&path, [1; 16]).is_err());
         assert_eq!(serde_json::to_vec(&catalog).unwrap(), saved);
+        let row = &catalog.rows("")[0];
+        assert_eq!(row.reported_role, Some(PluginRole::Effect));
+        assert!(row.selection.is_none());
         catalog.source_errors.clear();
         catalog
             .record(path.clone(), Err("rescan failed".into()))
@@ -563,6 +566,7 @@ mod tests {
                 _ => None,
             };
             let rows = loaded.rows("");
+            assert_eq!(rows[0].reported_role, role);
             assert_eq!(
                 rows[0].selection.as_ref().map(|selected| selected.role),
                 role

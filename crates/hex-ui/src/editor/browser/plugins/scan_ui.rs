@@ -363,8 +363,12 @@ impl EditorView {
                 }),
             )
             .child(
-                result_icon(active_theme, selected, "icons/browser-place/plugin.svg")
-                    .debug_selector(move || format!("browser-vst3-icon-{index}")),
+                result_icon(
+                    active_theme,
+                    selected,
+                    result_icons::plugin_icon(row.reported_role),
+                )
+                .debug_selector(move || format!("browser-vst3-icon-{index}")),
             )
             .child(
                 result_label(
