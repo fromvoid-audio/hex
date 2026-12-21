@@ -35,6 +35,13 @@ pub(super) fn accepted_loop_source(
         {
             return None;
         }
+        if old.is_direct_frame_view() {
+            return Some(AcceptedLoopSource {
+                waveform: Arc::clone(request.asset?),
+                origin: 0,
+                prepared: false,
+            });
+        }
         let accepted = request.prepared?;
         if old.placement.is_some() || old.content_view.is_some() {
             let root = accepted.preview_root.as_ref()?;
@@ -127,6 +134,44 @@ mod tests {
             .unwrap(),
         );
         (editor, clip, waveform)
+    }
+
+    #[test]
+    fn raw_slide_projects_asset_peaks_without_a_prepared_copy() {
+        let (mut editor, clip, asset) = directed_fixture();
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::Slide { ticks: 1 },
+                },
+            ))
+            .unwrap();
+        let original = editor.project().clip(clip).unwrap();
+        let tempo = editor.project().tempo_map();
+        assert!(original.audio_edit().unwrap().is_direct_frame_view());
+        let chosen = accepted_loop_source(AcceptedLoopSourceRequest {
+            original,
+            preview: original,
+            tempo,
+            asset: Some(&asset),
+            prepared: None,
+        })
+        .expect("a direct placement has only asset peaks");
+        let projection = LoopProjection {
+            original: original.clone(),
+            preview: original.clone(),
+            tempo: tempo.clone(),
+            prepared: chosen.prepared,
+            accepted_origin: chosen.origin,
+            gain_override: None,
+            retimed: false,
+        };
+        assert_eq!(
+            projection.peaks(&chosen.waveform, 2..3).unwrap()[0].max,
+            0.3
+        );
+        assert!(projection.peaks(&chosen.waveform, 7..8).is_none());
     }
 
     #[test]

@@ -121,6 +121,19 @@ impl LoopProjection {
         if self.prepared {
             let range = usize::try_from(range.start).ok()?..usize::try_from(range.end).ok()?;
             aggregate_ranges_with_detail(waveform, std::slice::from_ref(&range), budget)
+        } else if let Some(edit) = self
+            .original
+            .audio_edit()
+            .filter(|edit| edit.is_direct_frame_view())
+        {
+            // Projection has already applied the placement cursor. Only the
+            // retained root's offset in the asset remains.
+            let offset = edit.domain.source_offset;
+            let start = usize::try_from(offset.checked_add(range.start)?).ok()?;
+            let end =
+                usize::try_from(offset.checked_add(range.end.min(edit.domain.source_length))?)
+                    .ok()?;
+            aggregate_ranges_with_detail(waveform, std::slice::from_ref(&(start..end)), budget)
         } else {
             let ranges =
                 timeline_source_ranges_at(&self.original, 0, range, waveform.source_frames());
