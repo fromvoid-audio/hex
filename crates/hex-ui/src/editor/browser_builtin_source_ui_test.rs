@@ -79,6 +79,7 @@ fn browser_builtin_source_actual_right_click_has_icon_grid(cx: &mut TestAppConte
     let (handle, editor) =
         place_icon_preferences_window(cx, &directory, &config, &directory.0.join("recent.json"));
     let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(880.0), px(540.0)));
     visual.run_until_parked();
     assert!(
         !visual
@@ -94,12 +95,20 @@ fn browser_builtin_source_actual_right_click_has_icon_grid(cx: &mut TestAppConte
         "Music right-click must open existing bundled icon grid"
     );
     visual.run_until_parked();
+    let panel = visual.debug_bounds("context-menu-panel").unwrap();
+    assert!(panel.top() >= px(0.) && panel.bottom() <= px(540.));
+    for action in [0, REMOVE_PLACE] {
+        assert!(panel.contains(&visual.debug_bounds(icon_choice(action)).unwrap().center()));
+    }
     let mut selectors = vec!["browser-picker-glyph-place-0"];
     let grid = visual.debug_bounds("context-menu-icon-grid").unwrap();
     for index in 1..=crate::assets::BROWSER_ICONS.len() {
         let selector = icon_choice(index);
         let cell = visual.debug_bounds(selector).expect("picker cell");
-        assert!(grid.contains(&cell.center()), "cell {index} outside grid");
+        assert!(
+            grid.contains(&cell.center()) && panel.contains(&cell.center()),
+            "cell {index} outside grid"
+        );
         selectors.push(selector);
     }
     let original = crate::theme::preferences_in(&*visual);
@@ -184,9 +193,9 @@ fn browser_builtin_source_icons_persist_target_reset_and_compact_geometry(cx: &m
         ),
         (
             "browser-place-0",
-            48,
+            96,
             BrowserBuiltin::Music,
-            Some("mushroom"),
+            Some("butterfly"),
             23.0,
         ),
         ("browser-place-0", 0, BrowserBuiltin::Music, None, 23.0),
@@ -317,7 +326,11 @@ fn browser_builtin_source_remove_restore_retains_files_catalog_and_identity(
             visual.run_until_parked();
         } else if row == "browser-place-0" {
             // Traverse actual reset -> glyph row -> footer, then dispatch Remove by Enter.
-            visual.simulate_keystrokes("right down down down down down down enter");
+            visual.simulate_keystrokes("right");
+            for _ in 0..12 {
+                visual.simulate_keystrokes("down");
+            }
+            visual.simulate_keystrokes("enter");
             visual.run_until_parked();
         } else {
             choose(visual, REMOVE_PLACE);
