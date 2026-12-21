@@ -169,20 +169,12 @@ impl Track {
         &self,
         start: u64,
         end: u64,
-    ) -> &[midi_compile::CompiledExpressionEvent] {
-        let Some(instrument) = self.instrument.as_ref() else {
-            return &[];
-        };
-        if instrument.expression_events.is_empty() || start >= end {
-            return &[];
-        }
-        let lo = instrument
-            .expression_events
-            .partition_point(|event| event.frame < start);
-        let hi = instrument
-            .expression_events
-            .partition_point(|event| event.frame < end);
-        &instrument.expression_events[lo..hi]
+    ) -> impl Iterator<Item = midi_compile::CompiledExpressionEvent> + '_ {
+        let runs = self
+            .instrument
+            .as_ref()
+            .map_or(&[][..], |i| i.expression_events.as_slice());
+        midi_compile::expression_window(runs, start, end)
     }
 
     pub(crate) fn render_instrument_range(

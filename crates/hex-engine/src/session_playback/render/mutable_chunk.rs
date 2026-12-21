@@ -230,7 +230,10 @@ pub(super) fn render_mutable_instrument_inner<
                 )
                 .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
             for expr in track.expression_events_in_range(arrangement_frame, arrangement_end) {
-                event_error |= onsets.push_expression(*expr).is_err();
+                if onsets.push_expression(expr).is_err() {
+                    event_error = true;
+                    break;
+                }
             }
             track
                 .visit_mutable_playback_spans(

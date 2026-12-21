@@ -1261,6 +1261,20 @@ fn long_midi_pattern_seeks_and_wraps_without_callback_allocation()
         looping: true,
         length: BeatTime::from_quarters(100_000)?,
     }))?;
+    for kind in [
+        hex_project::MidiLaneKind::ControlChange(1),
+        hex_project::MidiLaneKind::PitchBend,
+    ] {
+        editor.execute(Command::from(MidiCommand::SetMidiExpressionLane {
+            clip,
+            kind,
+            points: vec![hex_project::MidiLanePoint {
+                beat: BeatTime::ZERO,
+                channel: 0,
+                value: 16,
+            }],
+        }))?;
+    }
     let end = 90_000 * 24_000;
     editor.execute(Command::from(TrackCommand::SetLoopRegion {
         start: 24_000,
