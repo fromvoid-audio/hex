@@ -76,6 +76,8 @@ these are edits you can keep without arming a track. use short sounds and clear 
 
 **keep the attack of a hit.** when you tap `v` during playback, hex preserves the start of the sound. try marking a short percussion sample with `c` and tapping `v` repeatedly to build a rhythm.
 
+**change tracks without missing a beat.** click a destination track and tap `v` while the mouse button is still down. when a browser sample is marked, hex plays it through the destination track while preparing the placement.
+
 ## fill a time selection with a pattern
 
 ![the demo’s sub bass row. the highlighted space before bass a spans the four bars of the intro. the two-bar phrase fits twice.](images/fill-range.png){width=88%}
@@ -228,6 +230,15 @@ select individual nodes and press `h` to switch between step and curve behavior.
 
 the listening bands leave recordings and exports at full range. the separate **mono** control also affects the main mix export.
 
+## control a device with a midi knob
+
+1. choose your midi input and channel in settings. **auto map** starts on with no target selected.
+2. click a numeric control on a native device or in the vst3 parameter panel. turn a midi cc knob to adjust it from its current value.
+3. click another parameter and turn the same knob. try switching between filter cutoff and resonance while a phrase loops.
+4. enable **record** and **automation record** to record your moves. choose **latch** to hold each value while you move on to another control.
+
+turn off **auto map** to clear the target. see [audio, midi and application settings](#audio-midi-and-application-settings) for knob formats and absolute position mapping.
+
 # first steps and installation
 
 ## installing and updating hex
@@ -293,6 +304,8 @@ hex supports both in-memory resident audio and **verified file-backed streaming*
 
 - the **disk** indicator in the toolbar lights if streamed audio arrives too late for a playback callback; hover it for callback counts. it clears three seconds after the last increase, and short fades soften missing-audio transitions.
 - file-backed clips support placement, playback, clip gain, ordinary device chains, and (via bounded source windows) audio event and transform editing. transforms that exceed bounded materialization limits refuse cleanly before altering the project or undo history.
+
+**edit long recordings.** hex can stream unchanged audio directly after sliding or splitting events, including splits with automatic fades. unmodified loop introductions and repeating cycles can also play directly from disk. switching off a long loop leaves any remaining silence without storing a full-length silent recording.
 
 ## lattice device host and de-clicked live re-patching
 
@@ -383,6 +396,8 @@ press `command+option+b` to toggle the left-hand browser. press `command+f` to f
 **bring in several samples.** select multiple audio files in the browser and drag one of the selected rows into arrangement. hex moves the selection together as an ordered batch. select only audio files for this gesture.
 
 **recognize browser items.** the icon picker offers 96 designs. classified plug-ins share the instrument and effect icons used by native devices. the label beside a plug-in result identifies its format.
+
+**preview a long recording.** select a seekable audio file and use the preview waveform to audition different passages. hex reads the portions it needs without loading the entire recording into memory.
 
 ## collections
 
@@ -805,6 +820,8 @@ press **`a`** or click **`a`** in the toolbar to toggle **arrangement automation
 - **enter an exact value.** select one or more device automation nodes, click the value in the status bar, type a value in the parameter's displayed units and press `enter`. selecting several nodes applies the same value to all of them.
 - **preview a curve edit.** drag a device automation point during playback to hear the change. the preview stays visible through release. toggling automation view keeps the arrangement centered on the same passage.
 
+**select an eq parameter without changing it.** click the frequency, gain or q label for an eq node. hex focuses the corresponding value and selects its automation lane.
+
 ## console automation modes
 
 enable both **record** and **automation record** in the transport to write parameter moves during playback. leave audio and midi tracks unarmed to record only automation. you do not need to arm a track. with automation record off, existing lanes play back.
@@ -824,6 +841,10 @@ when recording over an existing mixer curve, listen before and after the punched
 **record a filter gesture.** with both recording switches on, drag the filter handle during playback. hex records the changing axes together in one editable pass. live white traces show the recorded movement for each changed filter or eq axis.
 
 switching **automation record** on or off leaves sounding playback intact. continuous takes are fitted to editable curves so you can refine the movement with fewer points.
+
+**record several controls in latch.** move a native or vst3 parameter, release it and select another control. the first value stays latched while you adjust the next one. return to the first parameter to continue its movement. the live trace extends through the held passage.
+
+adding or removing a device keeps automation recording active. pausing playback finishes pending recorded vst3 gestures. continuous recording boundaries remain editable without extra hold points.
 
 ## automatable parameter coverage
 
@@ -1214,6 +1235,8 @@ vst3 instruments also expose modulator banks. check the available mapping target
 
 when saving with playback stopped, allow pending plug-in parameter edits to finish. if hex refuses an edit, check the workspace for the recovery options.
 
+**use auto map with a plug-in.** click a numeric parameter in the vst3 parameter panel, or touch a control in an editor that reports parameter touches to hex. turn a midi cc knob to adjust the focused parameter. see [audio, midi and application settings](#audio-midi-and-application-settings) for controller setup.
+
 ## clap and audio units (au) `[early / underdeveloped]`
 
 > [early / underdeveloped] on macos apple silicon, clap bundles can be scanned and their descriptors appear in the plug-ins browser. the release includes work on clap processing and editor support behind the scenes. browser insertion remains limited to vst3.
@@ -1442,6 +1465,8 @@ hex is active alpha software. macos on apple silicon is the primary platform. wi
 
 clap remains `[early / underdeveloped]`. scanned descriptors are visible in the plug-ins browser. see [third-party plug-ins](#third-party-plug-ins-vst3-clap-au).
 
+**midi controller support.** [auto map](#control-a-device-with-a-midi-knob) lets a midi cc knob follow the focused native or vst3 parameter. global midi cc learn and control surface scripting remain unavailable.
+
 # diagnostics, logs and reporting issues
 
 ## in-app issue reporter (`command+shift+r`)
@@ -1461,6 +1486,8 @@ click the **log** button beside the version label to open the diagnostic log vie
 
 filtered log copies retain errors and the actions leading up to them. when investigating an audio interruption, check for increases in deadline misses or streaming starvation alongside the editor activity recorded at the same time.
 
+**copy a performance report.** open the performance profiler and click **copy report**. paste the report into an issue description alongside the steps that caused the interruption. it includes build information and performance measurements without project or device labels, file paths or raw log lines.
+
 ## in-app changelog (`command+shift+l`)
 
 click the changelog icon or press `command+shift+l` to see the installed hex version and its offline release notes. for repository-built test packages, `TESTING.md` lists the human verification checklist for that build.
@@ -1468,6 +1495,43 @@ click the changelog icon or press `command+shift+l` to see the installed hex ver
 # what's new in hex
 
 every tagged hex release records its user-visible additions, improvements, and fixes below, newest version first. this chapter is maintained automatically during every `ship` release via `scripts/sync-manual.py`.
+
+## what's new in 0.1.8
+
+### highlights
+
+- control the focused native or vst3 parameter with a midi cc knob. **auto map** starts enabled with no target selected. click a numeric control to begin, then click another to switch targets.
+- record several native and vst3 controls in latch. earlier values stay held as you switch parameters, and you can return to a knob to continue its movement.
+- mark a browser sample with `c` and tap `v` repeatedly to play it through the destination track while hex prepares each placement.
+- audition long seekable recordings in the browser without loading the entire file into memory.
+
+### midi controllers and automation
+
+- **knobs · auto** follows knob movement from the current parameter value. choose **absolute · scaled** to map hardware positions from 0 to 127 across the full parameter range.
+- improve recognition of fast relative turns on the mpk mini 3. hex presets and controller backup and restore tools are included.
+- click an eq node’s frequency, gain or q label to focus the value and select its automation lane without changing the sound.
+- keep automation recording active when adding or removing devices. held values extend the live trace, and continuous recording boundaries remain editable without extra hold points.
+- finish recorded vst3 gestures before pausing playback. repeated mapped knob movements resume the latched gesture.
+
+### arrangement and playback
+
+- tap `v` to paste at the playhead while still holding down the mouse button after selecting a track. cut or copy clips or a time range to use the arrangement clipboard.
+- stream long recordings directly through slide edits and event splits, preserving automatic fades and combined gain where applicable.
+- stream unmodified loop introductions and repeating cycles directly from disk. introductory waveforms remain visible when zoomed out.
+- disabling a long audio loop keeps the silent remainder without allocating audio for the entire tail.
+- play adjacent vector notes in transport loops and free voices once their releases finish.
+
+### browser and projects
+
+- browse automatic content tags for samples, presets, devices, plug-ins, projects and folders. **content → sample** filters audio within the selected place or collection.
+- keep vst3 scanner reports out of the browser results.
+- reuse verified media information when saving successive project versions and reuse audio windows when reopening grouped clips.
+
+### fixes and stability
+
+- prevent stale vst3 parameter pages from appearing after refresh errors and preserve mapped knob movement through control refreshes.
+- reduce repeated audio preparation when pasting consolidated sections, inserting devices and editing unchanged warped audio.
+- copy a diagnostic report from the performance profiler with **copy report**. audio diagnostics distinguish render cpu time from elapsed time and provide more detail about playback stalls.
 
 ## what's new in 0.1.7
 
