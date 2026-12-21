@@ -35,6 +35,11 @@ pub(in crate::editor) struct ConsoleAutomationState {
 }
 
 impl ConsoleAutomationState {
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn latch_for_test(&mut self) {
+        self.style = WriteStyle::Latch;
+    }
+
     pub(in crate::editor) fn is_active(&self) -> bool {
         self.graph_pair.is_some() || self.pass.is_active() || !self.latched_values.is_empty()
     }

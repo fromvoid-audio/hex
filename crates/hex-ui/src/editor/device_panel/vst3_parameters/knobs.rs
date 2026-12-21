@@ -241,7 +241,7 @@ pub(in crate::editor) fn follow_knob(
     Some(control)
 }
 
-pub(super) fn can_admit_control_gesture(
+fn current_control_origin(
     view: &EditorView,
     device: DeviceId,
     origin: PluginParameterOrigin,
@@ -251,7 +251,6 @@ pub(super) fn can_admit_control_gesture(
     is_follow: bool,
 ) -> Option<PluginParameterOrigin> {
     if view.audio_pub.stopped_playback_restore.is_some()
-        || view.device_panel.gesture.snapshot().is_some()
         || current_context(view) != Some(origin.context)
         || origin.metadata_revision == 0
     {
@@ -355,7 +354,7 @@ fn create_toggle(
         let origin = if continuing_owned {
             event_origin.get()
         } else {
-            let Some(admitted) = can_admit_control_gesture(
+            let Some(admitted) = current_control_origin(
                 view,
                 device,
                 event_origin.get(),
@@ -363,7 +362,8 @@ fn create_toggle(
                 query.output_identity,
                 emitter.entity_id(),
                 is_follow,
-            ) else {
+            )
+            .filter(|_| view.device_panel.gesture.snapshot().is_none()) else {
                 emitter.update(cx, |toggle, cx| toggle.set_checked(!event.checked, cx));
                 return;
             };
@@ -516,7 +516,7 @@ fn create_numeric_knob(
             let origin = if continuing_owned {
                 origin
             } else {
-                let Some(admitted) = can_admit_control_gesture(
+                let Some(admitted) = current_control_origin(
                     view,
                     device,
                     origin,
@@ -527,6 +527,22 @@ fn create_numeric_knob(
                 ) else {
                     return;
                 };
+                if let Some(active) = view.device_panel.gesture.snapshot() {
+                    // A controller burst gets a new widget id after quiet release.
+                    // Latch keeps the host take, so rebind only its owning knob.
+                    if event.phase == NumericEventPhase::Begin
+                        && view.automation_write_mode() == Some(hex_project::AutomationMode::Latch)
+                        && view.owns_vst3_recording(active.key)
+                        && !view.device_panel.gesture.has_pending_terminal()
+                        && !view.device_panel.gesture.is_recovery_pending()
+                        && !view.persistence.automation_close_preflight.frozen()
+                        && let Some((pointer, key)) = event_drag.borrow_mut().as_mut()
+                        && *key == active.key
+                    {
+                        *pointer = event.gesture.clone();
+                    }
+                    return;
+                }
                 event_origin.set(admitted);
                 admitted
             };
