@@ -133,17 +133,28 @@ impl AudioTransformPreparation {
         let Ok(length) = usize::try_from(duration) else {
             return PeakSummary::default();
         };
+        if self.cancelled() {
+            return PeakSummary::default();
+        }
+        if let Some(summary) = self.dry_peaks.borrow().get(clip, phase, length.min(limit)) {
+            *remaining_frames -= duration;
+            return summary;
+        }
         let Some(mut peaks) = PeakBins::new(length, limit) else {
             return PeakSummary::default();
         };
         *remaining_frames -= duration;
         for (index, frame) in (clip.start..clip.end).enumerate() {
-            if index % 1024 == 0 && self.cancelled() {
+            if index != 0 && index % 1024 == 0 && self.cancelled() {
                 return PeakSummary::default();
             }
             peaks.observe(index, clip.read_at(frame, phase, false));
         }
-        peaks.into_summary()
+        let summary = peaks.into_summary();
+        self.dry_peaks
+            .borrow_mut()
+            .insert(clip, phase, &summary, self.entry_limit);
+        summary
     }
 
     /// Collect an optional display sidecar from the existing bake pass. A failed
