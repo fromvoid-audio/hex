@@ -690,6 +690,16 @@ fn late_acknowledgement_does_not_hold_audio_or_expose_the_next_wave() {
         0,
         "waited for the stall timeout"
     );
+    assert!(
+        pool.owner_ewma_ns[..6].iter().all(|&cost| cost > 0),
+        "reclaimed work must inform the next dispatch: {:?}",
+        &pool.owner_ewma_ns[..6]
+    );
+    // Normalize successful samples to a light load so thread preemption
+    // cannot make the next dispatch assertion depend on wall-clock timing.
+    for cost in &mut pool.owner_ewma_ns[..6] {
+        *cost = (*cost).min(1_000);
+    }
     assert_eq!(pool.worker_count(), 2);
     for (index, (mut requests, mut replies)) in endpoints.into_iter().enumerate() {
         let WorkerRequest::BeginWave { clock, .. } = requests.pop().unwrap();
@@ -708,6 +718,10 @@ fn late_acknowledgement_does_not_hold_audio_or_expose_the_next_wave() {
         }
     }
     assert_eq!(pool.waves_executed(), 2);
+    assert_eq!(
+        pool.lpt_cache[0].threads, 2,
+        "one coordinator and one helper"
+    );
 }
 
 #[test]
