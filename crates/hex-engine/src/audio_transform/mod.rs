@@ -68,7 +68,9 @@ mod cache_store;
 mod compile_clip;
 mod prepare_audio;
 mod streamed_roots;
-use cache_store::{Cache, Entry, EntryKey, source_charge};
+#[cfg(test)]
+use cache_store::source_charge;
+use cache_store::{Cache, Entry, EntryKey};
 pub(crate) use cache_store::{previews_event_source_peaks, previews_transformed_frame_events};
 pub use compile_clip::native_metadata_workspace_bytes;
 pub(crate) use compile_clip::{checked_frame_outer_fade, translation_free_origin};
@@ -123,10 +125,7 @@ impl AudioTransformPreparation {
     }
     pub fn new(shutdown: Arc<AtomicBool>) -> Self {
         Self {
-            cache: RefCell::new(Cache {
-                entries: VecDeque::new(),
-                bytes: 0,
-            }),
+            cache: RefCell::new(Cache::default()),
             pending: RefCell::new(None),
             tempo: RefCell::new(None),
             musical_peak_capture: RefCell::new(None),

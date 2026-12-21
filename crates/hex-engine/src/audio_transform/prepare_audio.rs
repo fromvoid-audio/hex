@@ -91,43 +91,19 @@ impl AudioTransformPreparation {
                 .pending
                 .try_borrow_mut()
                 .map_err(|_| Invalid("audio pending cache is already borrowed"))?;
-            let mut pending_bytes =
-                pending
-                    .as_ref()
-                    .into_iter()
-                    .flatten()
-                    .try_fold(0usize, |sum, entry| {
-                        sum.checked_add(entry.bytes)
-                            .ok_or(Invalid("audio pending byte count overflow"))
-                    })?;
-            if let Some(entries) = pending.as_mut() {
-                while pending_bytes
-                    .checked_add(bytes)
-                    .is_none_or(|sum| sum > self.cache_limit)
-                    || source_charge(entries.iter(), Some(source))? > self.source_limit
-                {
-                    if entries.is_empty() {
-                        return Err(Invalid("audio pending accounting is inconsistent"));
-                    }
-                    pending_bytes -= entries.remove(0).bytes;
-                }
-            }
             let mut cache = self
                 .cache
                 .try_borrow_mut()
                 .map_err(|_| Invalid("audio transform cache is already borrowed"))?;
-            while cache
-                .bytes
-                .checked_add(pending_bytes)
-                .and_then(|n| n.checked_add(bytes))
-                .is_none_or(|sum| sum > self.cache_limit)
-                || source_charge(
-                    cache
-                        .entries
-                        .iter()
-                        .chain(pending.as_ref().into_iter().flatten()),
-                    Some(source),
-                )? > self.source_limit
+            if let Some(entries) = pending.as_mut() {
+                while cache.pending_bytes > self.cache_limit - bytes
+                    || cache.pending_sources.including(source) > self.source_limit
+                {
+                    cache.discard_pending(entries.remove(0));
+                }
+            }
+            while cache.bytes > self.cache_limit - bytes - cache.pending_bytes
+                || cache.sources.including(source) > self.source_limit
             {
                 cache.evict_oldest()?;
             }

@@ -31,39 +31,19 @@ pub(crate) fn previews_event_source_peaks(edit: &AudioClipEdit) -> bool {
             .as_ref()
             .is_none_or(|events| events.sources.is_empty())
 }
-// Charge each immutable PCM allocation once, including grouped source owners.
-// Entries keep the Arcs alive throughout this control-side calculation.
+// A grouped entry may repeat one source. Only inspect the incoming entry
+// during admission. Tests also use this independent scan as an accounting oracle.
 pub(super) fn source_charge<'a>(
     entries: impl IntoIterator<Item = &'a Entry>,
-    extra: Option<&'a Audio>,
 ) -> Result<usize, Invalid> {
     let mut seen = std::collections::HashSet::new();
-    let mut bytes = 0usize;
-    let mut add = |audio: &Audio| -> Result<(), Invalid> {
+    let mut bytes = 0;
+    for audio in entries.into_iter().flat_map(Entry::sources) {
         seen.try_reserve(1)
             .map_err(|_| Invalid("audio source accounting allocation failed"))?;
-        if seen.insert(Arc::as_ptr(audio.shared_data())) {
-            bytes = bytes
-                .checked_add(
-                    audio
-                        .pcm_capacity_frames()
-                        .checked_mul(std::mem::size_of::<crate::Frame>())
-                        .ok_or(Invalid("audio source count overflow"))?,
-                )
-                .ok_or(Invalid("audio source count overflow"))?;
+        if seen.insert(identity(audio)) {
+            bytes += capacity(audio);
         }
-        Ok(())
-    };
-    for entry in entries {
-        add(&entry.source)?;
-        if let EntryKey::Group { sources, .. } = &entry.key {
-            for (audio, _, _, _) in sources {
-                add(audio)?;
-            }
-        }
-    }
-    if let Some(audio) = extra {
-        add(audio)?;
     }
     Ok(bytes)
 }
@@ -121,16 +101,88 @@ impl EntryKey {
                     || (*at == start && tempo.as_ref() == tempo_map)))
     }
 }
+// The address is an identity only. Each count is backed by an Entry's
+// strong Audio handle and is removed before that handle can be dropped.
+#[derive(Default)]
+pub(super) struct Sources {
+    owners: std::collections::HashMap<usize, usize>,
+    pub(super) bytes: usize,
+}
+fn identity(audio: &Audio) -> usize {
+    Arc::as_ptr(audio.shared_data()).addr()
+}
+fn capacity(audio: &Audio) -> usize {
+    audio.pcm_capacity_frames() * std::mem::size_of::<crate::Frame>()
+}
+
+impl Entry {
+    fn sources(&self) -> impl Iterator<Item = &Audio> {
+        let group = match &self.key {
+            EntryKey::Group { sources, .. } => sources.as_slice(),
+            _ => &[],
+        };
+        std::iter::once(&self.source).chain(group.iter().map(|(audio, ..)| audio))
+    }
+}
+impl Sources {
+    pub(super) fn including(&self, source: &Audio) -> usize {
+        self.bytes
+            + if self.owners.contains_key(&identity(source)) {
+                0
+            } else {
+                capacity(source)
+            }
+    }
+    fn reserve(&mut self, entry: &Entry) -> Result<(), Invalid> {
+        self.owners
+            .try_reserve(entry.sources().count())
+            .map_err(|_| Invalid("audio source accounting allocation failed"))
+    }
+    fn add(&mut self, entry: &Entry) {
+        for source in entry.sources() {
+            let count = self.owners.entry(identity(source)).or_default();
+            if *count == 0 {
+                self.bytes += capacity(source);
+            }
+            *count += 1;
+        }
+    }
+    fn remove(&mut self, entry: &Entry) {
+        for source in entry.sources() {
+            let id = identity(source);
+            let count = self
+                .owners
+                .get_mut(&id)
+                .expect("retained audio must be charged");
+            *count -= 1;
+            if *count == 0 {
+                self.owners.remove(&id);
+                self.bytes -= capacity(source);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Cache {
     pub(super) entries: VecDeque<Entry>,
     pub(super) bytes: usize,
+    pub(super) pending_bytes: usize,
+    pub(super) sources: Sources,
+    pub(super) pending_sources: Sources,
 }
 impl Cache {
+    pub(super) fn discard_pending(&mut self, entry: Entry) {
+        self.pending_bytes -= entry.bytes;
+        self.pending_sources.remove(&entry);
+        self.sources.remove(&entry);
+    }
     pub(super) fn evict_oldest(&mut self) -> Result<(), Invalid> {
         let old = self
             .entries
             .pop_front()
             .ok_or(Invalid("audio cache accounting is inconsistent"))?;
+        self.sources.remove(&old);
         self.bytes = self
             .bytes
             .checked_sub(old.bytes)
@@ -217,9 +269,22 @@ impl AudioTransformPreparation {
             .map_err(|_| Invalid("audio preparation is already borrowed"))?
             .take()
             .ok_or(Invalid("audio preparation transaction is missing"))?;
-        if result.is_ok() {
-            for entry in entries {
-                self.insert(entry)?;
+        let mut cache = self
+            .cache
+            .try_borrow_mut()
+            .map_err(|_| Invalid("audio transform cache is already borrowed"))?;
+        for entry in entries {
+            if result.is_ok() {
+                // Retain already admitted the union. Promotion needs no new source counts.
+                while cache.entries.len() >= self.entry_limit {
+                    cache.evict_oldest()?;
+                }
+                cache.pending_sources.remove(&entry);
+                cache.pending_bytes -= entry.bytes;
+                cache.bytes += entry.bytes;
+                cache.entries.push_back(entry);
+            } else {
+                cache.discard_pending(entry);
             }
         }
         result
@@ -256,96 +321,65 @@ impl AudioTransformPreparation {
         *retained = Some(Arc::clone(&result));
         Ok(result)
     }
-    pub(super) fn insert(&self, entry: Entry) -> Result<(), Invalid> {
-        if entry.bytes > self.cache_limit
-            || source_charge(std::iter::once(&entry), None)? > self.source_limit
-            || self.entry_limit == 0
-        {
+    pub(super) fn retain(&self, entry: Entry) -> Result<(), Invalid> {
+        if entry.bytes > self.cache_limit || self.entry_limit == 0 {
             return Ok(());
         }
-        let mut cache = self
-            .cache
-            .try_borrow_mut()
-            .map_err(|_| Invalid("audio transform cache is already borrowed"))?;
-        while cache.entries.len() >= self.entry_limit
-            || cache
-                .bytes
-                .checked_add(entry.bytes)
-                .is_none_or(|bytes| bytes > self.cache_limit)
-            || source_charge(cache.entries.iter().chain(std::iter::once(&entry)), None)?
-                > self.source_limit
-        {
-            cache.evict_oldest()?;
-        }
-        cache
-            .entries
-            .try_reserve(1)
-            .map_err(|_| Invalid("audio cache metadata allocation failed"))?;
-        cache.bytes = cache
-            .bytes
-            .checked_add(entry.bytes)
-            .ok_or(Invalid("audio cache byte count overflow"))?;
-        cache.entries.push_back(entry);
-        Ok(())
-    }
-    pub(super) fn retain(&self, entry: Entry) -> Result<(), Invalid> {
-        if entry.bytes > self.cache_limit
-            || source_charge(std::iter::once(&entry), None)? > self.source_limit
-            || self.entry_limit == 0
-        {
+        let source_bytes = if matches!(entry.key, EntryKey::Group { .. }) {
+            source_charge(std::iter::once(&entry))?
+        } else {
+            capacity(&entry.source)
+        };
+        if source_bytes > self.source_limit {
             return Ok(());
         }
         let mut pending = self
             .pending
             .try_borrow_mut()
             .map_err(|_| Invalid("audio preparation transaction is already borrowed"))?;
+        let mut cache = self
+            .cache
+            .try_borrow_mut()
+            .map_err(|_| Invalid("audio transform cache is already borrowed"))?;
+        cache.sources.reserve(&entry)?;
         if let Some(entries) = pending.as_mut() {
-            let mut bytes = entries.iter().try_fold(0usize, |sum, e| {
-                sum.checked_add(e.bytes)
-                    .ok_or(Invalid("audio pending byte count overflow"))
-            })?;
-            while entries.len() >= self.entry_limit
-                || bytes
-                    .checked_add(entry.bytes)
-                    .is_none_or(|sum| sum > self.cache_limit)
-                || source_charge(entries.iter().chain(std::iter::once(&entry)), None)?
-                    > self.source_limit
-            {
-                if entries.is_empty() {
-                    return Err(Invalid("audio pending cache accounting is inconsistent"));
-                }
-                bytes -= entries.remove(0).bytes;
-            }
-            let mut cache = self
-                .cache
-                .try_borrow_mut()
-                .map_err(|_| Invalid("audio source cache is already borrowed"))?;
-            while cache
-                .bytes
-                .checked_add(bytes)
-                .and_then(|n| n.checked_add(entry.bytes))
-                .is_none_or(|n| n > self.cache_limit)
-                || source_charge(
-                    cache
-                        .entries
-                        .iter()
-                        .chain(entries.iter())
-                        .chain(std::iter::once(&entry)),
-                    None,
-                )? > self.source_limit
-            {
-                cache.evict_oldest()?;
-            }
-            drop(cache);
             entries
                 .try_reserve(1)
                 .map_err(|_| Invalid("audio pending-cache allocation failed"))?;
-            entries.push(entry);
-            Ok(())
+            cache.pending_sources.reserve(&entry)?;
+            cache.pending_sources.add(&entry);
+            cache.pending_bytes += entry.bytes;
+            while entries.len() >= self.entry_limit
+                || cache.pending_bytes > self.cache_limit
+                || cache.pending_sources.bytes > self.source_limit
+            {
+                cache.discard_pending(entries.remove(0));
+            }
         } else {
-            drop(pending);
-            self.insert(entry)
+            cache
+                .entries
+                .try_reserve(1)
+                .map_err(|_| Invalid("audio cache metadata allocation failed"))?;
         }
+        cache.sources.add(&entry);
+        let incoming = if pending.is_some() {
+            cache.pending_bytes
+        } else {
+            entry.bytes
+        };
+        while cache.bytes > self.cache_limit - incoming
+            || cache.sources.bytes > self.source_limit
+            || (pending.is_none() && cache.entries.len() >= self.entry_limit)
+        {
+            cache.evict_oldest()?;
+        }
+        if let Some(entries) = pending.as_mut() {
+            entries.push(entry);
+        } else {
+            cache.bytes += entry.bytes;
+            cache.entries.push_back(entry);
+        }
+        Ok(())
     }
     /// Optional metadata from the same immutable root already selected for
     /// playback. A miss or eviction grants no authority to prepare more PCM.
@@ -538,7 +572,6 @@ impl AudioTransformPreparation {
                         cache.evict_oldest()?;
                         continue;
                     }
-                    drop(cache);
                     let mut pending = self
                         .pending
                         .try_borrow_mut()
@@ -546,7 +579,7 @@ impl AudioTransformPreparation {
                     if let Some(entries) = pending.as_mut()
                         && !entries.is_empty()
                     {
-                        entries.remove(0);
+                        cache.discard_pending(entries.remove(0));
                         continue;
                     }
                     return Err(error);
