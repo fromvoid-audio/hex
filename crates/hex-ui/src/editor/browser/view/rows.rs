@@ -736,23 +736,13 @@ impl EditorView {
                 }),
             )
             .child(
-                result_icon(
-                    active_theme,
-                    selected,
-                    match class {
-                        hex_engine::NativeDeviceClass::Instrument => "icons/browser-place/keys.svg",
-                        hex_engine::NativeDeviceClass::MidiProcessor => {
-                            "icons/browser-place/midi.svg"
-                        }
-                        hex_engine::NativeDeviceClass::Effect => "icons/browser-place/effect.svg",
-                    },
-                )
-                .debug_selector(move || {
-                    format!(
-                        "browser-device-icon-{class_label}-{}",
-                        type_id.as_str().unwrap_or("invalid")
-                    )
-                }),
+                result_icon(active_theme, selected, result_icons::device_icon(class))
+                    .debug_selector(move || {
+                        format!(
+                            "browser-device-icon-{class_label}-{}",
+                            type_id.as_str().unwrap_or("invalid")
+                        )
+                    }),
             )
             .child(
                 result_label(active_theme, name, selected, theme::PaletteRole::Text)

@@ -25,6 +25,8 @@ pub struct Row {
     pub name: String,
     pub vendor: String,
     pub status: String,
+    /// Display role from scan metadata, independent of whether insertion is available.
+    pub reported_role: Option<PluginRole>,
     /// Current metadata for a draggable class. Native admission is separate.
     pub selection: Option<Arc<PluginSelection>>,
 }
@@ -61,7 +63,7 @@ pub struct PluginSelection {
     pub executable_sha256: String,
     pub info_sha256: String,
 }
-fn reported_kind(class: &hex_plugin_scan::Class) -> &'static str {
+fn reported_kind(class: &hex_plugin_scan::Class) -> (&'static str, Option<PluginRole>) {
     let mut instrument = false;
     let mut effect = false;
     if let Some(categories) = &class.subcategories {
@@ -71,10 +73,11 @@ fn reported_kind(class: &hex_plugin_scan::Class) -> &'static str {
         }
     }
     match (instrument, effect) {
-        (true, false) => "instrument",
-        (false, true) => "effect",
-        (true, true) => "instrument and effect",
-        (false, false) => "processor · type unknown",
+        (true, false) => ("instrument", Some(PluginRole::Instrument)),
+        (false, true) => ("effect", Some(PluginRole::Effect)),
+        // Match the default insertion role for dual-role VST3 classes.
+        (true, true) => ("instrument and effect", Some(PluginRole::Effect)),
+        (false, false) => ("processor · type unknown", None),
     }
 }
 
@@ -241,6 +244,7 @@ impl Catalog {
                     rows.push(Row {
                         module: entry.path.clone(),
                         class: RowClass::Module,
+                        reported_role: None,
                         selection: None,
                         name,
                         vendor: String::new(),
@@ -271,6 +275,7 @@ impl Catalog {
                     rows.push(Row {
                         module: entry.path.clone(),
                         class: RowClass::Module,
+                        reported_role: None,
                         selection: None,
                         name: identity.bundle_name.clone(),
                         vendor,
@@ -279,20 +284,20 @@ impl Catalog {
                 }
             } else {
                 for descriptor in &entry.descriptors {
-                    let kind = if descriptor
+                    let (kind, reported_role) = if descriptor
                         .features
                         .iter()
                         .any(|f| f.eq_ignore_ascii_case("instrument"))
                     {
-                        "instrument"
+                        ("instrument", Some(PluginRole::Instrument))
                     } else if descriptor
                         .features
                         .iter()
                         .any(|f| f.eq_ignore_ascii_case("audio-effect"))
                     {
-                        "effect"
+                        ("effect", Some(PluginRole::Effect))
                     } else {
-                        "processor"
+                        ("processor", None)
                     };
                     if !query.is_empty()
                         && !descriptor.name.to_lowercase().contains(&query)
@@ -305,6 +310,7 @@ impl Catalog {
                     rows.push(Row {
                         module: entry.path.clone(),
                         class: RowClass::Clap(Arc::from(descriptor.id.as_str())),
+                        reported_role,
                         selection: None,
                         name: descriptor.name.clone(),
                         vendor: descriptor.vendor.clone(),
@@ -330,6 +336,7 @@ impl Catalog {
                     rows.push(Row {
                         module: entry.path.clone(),
                         class: RowClass::Module,
+                        reported_role: None,
                         selection: None,
                         name,
                         vendor: String::new(),
@@ -348,7 +355,7 @@ impl Catalog {
                     if class.category != "Audio Module Class" {
                         continue;
                     }
-                    let kind = reported_kind(class);
+                    let (kind, reported_role) = reported_kind(class);
                     let vendor = class
                         .class_vendor
                         .as_deref()
@@ -367,6 +374,7 @@ impl Catalog {
                     rows.push(Row {
                         module: entry.path.clone(),
                         class: RowClass::Vst3(class.cid),
+                        reported_role,
                         name: class.name.clone(),
                         vendor: vendor.into(),
                         status: {

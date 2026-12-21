@@ -45,9 +45,40 @@ pub(super) fn result_icon(theme: theme::ActiveTheme, selected: bool, path: &'sta
         )
 }
 
+pub(super) fn device_icon(class: hex_engine::NativeDeviceClass) -> &'static str {
+    use hex_engine::NativeDeviceClass;
+    match class {
+        NativeDeviceClass::Instrument => "icons/browser-place/keys.svg",
+        NativeDeviceClass::MidiProcessor => "icons/browser-place/midi.svg",
+        NativeDeviceClass::Effect => "icons/browser-place/effect.svg",
+    }
+}
+
+pub(super) fn plugin_icon(role: Option<hex_plugin_catalog::PluginRole>) -> &'static str {
+    use hex_engine::NativeDeviceClass;
+    use hex_plugin_catalog::PluginRole;
+    match role {
+        Some(PluginRole::Instrument) => device_icon(NativeDeviceClass::Instrument),
+        Some(PluginRole::Effect) => device_icon(NativeDeviceClass::Effect),
+        None => "icons/browser-place/plugin.svg",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn plugin_icons_follow_device_roles_with_a_neutral_fallback() {
+        use hex_plugin_catalog::PluginRole;
+        for (role, expected) in [
+            (Some(PluginRole::Instrument), "keys"),
+            (Some(PluginRole::Effect), "effect"),
+            (None, "plugin"),
+        ] {
+            assert_eq!(Some(plugin_icon(role)), place_icons::path_for_id(expected));
+        }
+    }
+
     #[test]
     fn related_formats_share_an_icon_but_chains_and_audio_families_are_distinct() {
         for (kind, names, expected) in [

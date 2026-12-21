@@ -2247,24 +2247,40 @@ fn clap_browser_click_and_catalog_refresh_follow_descriptor_id(cx: &mut TestAppC
     let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
     let path = directory.0.canonicalize().unwrap().join("Pair.clap");
     let second_name = "séCoNd\u{2068}FX\u{2069}";
-    let descriptor = |id: &str, name: &str| {
+    let descriptor = |id: &str, name: &str, feature: &str| {
         serde_json::json!({
             "api": [1, 2, 0], "id": id, "name": name, "vendor": "original fixture",
             "url": "", "manual_url": "", "support_url": "", "version": "1",
-            "description": "", "features": ["audio-effect"]
+            "description": "", "features": [feature]
         })
     };
     let mut catalog = hex_plugin_catalog::Catalog::default();
-    catalog.clap_entries.push(serde_json::from_value(serde_json::json!({
-        "path": path, "last_good": {
-            "supplied_path": path, "canonical_path": path, "bundle_name": "Pair",
-            "executable_relative_path": "Contents/MacOS/Pair",
-            "executable_sha256": "c".repeat(64), "thin_arm64_module": true
-        },
-        "descriptors": [descriptor("org.hex.first", "first"), descriptor("org.hex.second", second_name)],
-        "failure": null
-    })).unwrap());
+    catalog.clap_entries.push(
+        serde_json::from_value(serde_json::json!({
+            "path": path, "last_good": {
+                "supplied_path": path, "canonical_path": path, "bundle_name": "Pair",
+                "executable_relative_path": "Contents/MacOS/Pair",
+                "executable_sha256": "c".repeat(64), "thin_arm64_module": true
+            },
+            "descriptors": [
+                descriptor("org.hex.first", "first", "instrument"),
+                descriptor("org.hex.second", second_name, "audio-effect")
+            ],
+            "failure": null
+        }))
+        .unwrap(),
+    );
     catalog.validate().unwrap();
+    let rows = catalog.clap_rows("");
+    assert_eq!(
+        rows[0].reported_role,
+        Some(hex_plugin_catalog::PluginRole::Instrument)
+    );
+    assert_eq!(
+        rows[1].reported_role,
+        Some(hex_plugin_catalog::PluginRole::Effect)
+    );
+    assert!(rows.iter().all(|row| row.selection.is_none()));
     let mut visual = VisualTestContext::from_window(handle, cx);
     wait_for_plugin_scan(&mut visual, &editor);
     editor.update(&mut visual, |view, cx| {
