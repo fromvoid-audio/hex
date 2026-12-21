@@ -15,7 +15,7 @@
 //! fixture_dir="$(mktemp -d)/section-fixture"
 //! cargo run --release --locked -p hex-session --example create_section_benchmark -- "$fixture_dir"
 //! HEX_SECTION_BENCH_PROJECT="$fixture_dir/project.hex" HEX_SECTION_BENCH_REPS=7 \
-//!   cargo test --release --locked -p hex-desktop --features allocation-probe --bin hex-desktop \
+//!   cargo test --release --locked -p hex-native-audio --features allocation-probe --lib \
 //!   -- native_audio::tests::section_benchmark::section_edit_benchmark \
 //!   --ignored --exact --nocapture --test-threads=1
 //! ```
@@ -26,8 +26,10 @@
 //! the temporary copy when the project's library has moved.
 //! `HEX_SECTION_BENCH_RECOVERY=1` enables a temporary recovery journal;
 //! `HEX_SECTION_BENCH_DUPLICATE_ONLY=1` limits the run to an early, playing
-//! section copy and its undo. Applied timing is the first observed matching
-//! callback revision, not a physical-device or UI measurement.
+//! section copy, Undo, Redo and a final Undo. Applied timing is the first
+//! observed matching callback revision. Callback columns include the harness
+//! and allocation probe. pre_max_us summarizes the longest callback per request
+//! before installation. install_us covers the installing block alone.
 use super::resident_preview::ResidentHarness;
 use super::*;
 use crate::audio_policy::max_resident_frames;
@@ -51,7 +53,9 @@ const PHASES: [&str; 8] = [
 /// One completed request: client-observed total and worker phase fields.
 struct Sample {
     total: Duration,
-    applied: Option<Duration>,
+    applied: Duration,
+    pre_install_max: Option<Duration>,
+    install: Duration,
     phases: [Option<u64>; 8],
 }
 
@@ -161,15 +165,18 @@ fn command(h: &mut ResidentHarness, command: PlaybackCommand) {
     }
 }
 
-fn position(h: &mut ResidentHarness, frame: u64, playing: bool) {
+fn position(h: &mut ResidentHarness, frame: u64, playing: bool) -> Duration {
     command(h, PlaybackCommand::Pause);
     command(h, PlaybackCommand::Seek(frame));
     if playing {
         command(h, PlaybackCommand::Play);
     }
-    for _ in 0..16 {
+    for _ in 0..15 {
         h.render();
     }
+    let block = Instant::now();
+    h.render();
+    block.elapsed()
 }
 
 fn timed(
@@ -184,54 +191,82 @@ fn timed(
             project_generation,
             revision,
             ..
-        } => revision
-            .checked_add(1)
-            .map(|editor_revision| AudioSourceContext {
-                project_generation: *project_generation,
-                editor_revision,
-            }),
-        _ => None,
+        } => Some(AudioSourceContext {
+            project_generation: *project_generation,
+            editor_revision: revision.checked_add(1).unwrap(),
+        }),
+        Request::Undo | Request::Redo => None,
+        _ => unreachable!("section benchmark request"),
     };
     let started = Instant::now();
     h.service
         .submit(request)
         .map_err(|error| format!("{error:?}"))?;
     let mut installed = None;
-    let event = loop {
+    let mut receipt = None;
+    let mut pre_install_max = None;
+    // The client may receive the edit before or after the callback applies it.
+    // Time each independently and validate the observed source against the receipt.
+    let (event, total, applied, install) = loop {
         h.pump();
+        let block = Instant::now();
         h.render();
-        if installed.is_none()
-            && h.audio.as_ref().is_some_and(|audio| {
-                audio
-                    .status()
-                    .and_then(|status| status.recording_source())
-                    .is_some_and(|source| {
-                        source.audio_revision > previous
-                            && Some(source.context) == expected
-                            && audio.control.output_identity() == Some(source.output_identity)
-                    })
-            })
-        {
-            installed = Some(started.elapsed());
+        let duration = block.elapsed();
+        if installed.is_none() {
+            let audio = h.audio.as_ref().unwrap();
+            let status = audio.status().unwrap();
+            if let Some(rejection) = status.rejected_revision() {
+                panic!("rejected graph: {rejection:?}");
+            }
+            if status.applied_revision.load(Acquire) > previous {
+                let source = status.recording_source().expect("installed section source");
+                assert_eq!(source.audio_revision, applied(h));
+                assert_eq!(
+                    Some(source.output_identity),
+                    audio.control.output_identity()
+                );
+                installed = Some((source.context, started.elapsed(), duration));
+            } else {
+                pre_install_max = pre_install_max.max(Some(duration));
+            }
         }
-        if let Ok(event) = h.service.try_event() {
-            break event;
+        if receipt.is_none()
+            && let Ok(event) = h.service.try_event()
+        {
+            if let Some(error) = &event.error {
+                return Err(error.clone());
+            }
+            receipt = Some((event, started.elapsed()));
+        }
+        if let Some((context, applied, install)) = installed
+            && let Some((event, total)) = receipt.take()
+        {
+            if let Some(expected) = expected {
+                assert_eq!(context, expected);
+            }
+            assert_eq!(
+                Some(context),
+                event
+                    .state
+                    .canonical_audio_source
+                    .as_ref()
+                    .map(|s| s.context())
+            );
+            break (event, total, applied, install);
         }
         if started.elapsed() >= Duration::from_secs(10) {
-            return Err("section worker did not complete".into());
+            panic!("section worker or installation did not complete");
         }
         std::thread::sleep(Duration::from_millis(1));
     };
-    let total = started.elapsed();
-    if let Some(error) = &event.error {
-        return Err(error.clone());
-    }
     let details = outcomes.lock().unwrap().last().cloned().unwrap_or_default();
     Ok((
         event,
         Sample {
             total,
-            applied: installed,
+            applied,
+            pre_install_max,
+            install,
             phases: parse_phases(&details),
         },
     ))
@@ -248,15 +283,17 @@ fn summarize(label: &str, samples: &[Sample]) {
         format!("{:.1}/{:.1}", median as f64 / 1000.0, max as f64 / 1000.0)
     };
     let mut line = format!(
-        "{label:<28} n={} total_ms={} applied_ms={}",
+        "{label:<28} n={} total_ms={} applied_ms={} pre_max_us={} install_us={}",
         samples.len(),
         stat(samples.iter().map(|s| s.total.as_micros()).collect()),
+        stat(samples.iter().map(|s| s.applied.as_micros()).collect()),
         stat(
             samples
                 .iter()
-                .filter_map(|s| s.applied.map(|value| value.as_micros()))
+                .filter_map(|s| s.pre_install_max.map(|d| d.as_nanos()))
                 .collect()
         ),
+        stat(samples.iter().map(|s| s.install.as_nanos()).collect()),
     );
     for (index, name) in PHASES.iter().enumerate() {
         let values = samples
@@ -394,9 +431,14 @@ fn section_edit_benchmark() {
                 }
                 let mut edits = Vec::new();
                 let mut undos = Vec::new();
+                let mut redos = Vec::new();
+                let mut baseline = Vec::new();
                 let mut failure = None;
                 for rep in 0..=reps {
-                    position(&mut h, frame, playing);
+                    let unchanged = position(&mut h, frame, playing);
+                    if duplicate_only && rep > 0 {
+                        baseline.push(unchanged);
+                    }
                     let request = Request::EditArrangementSection {
                         project_generation: event
                             .state
@@ -410,6 +452,7 @@ fn section_edit_benchmark() {
                     let edit = match timed(&mut h, &outcomes, request) {
                         Ok(edit) => edit,
                         Err(error) => {
+                            assert!(!duplicate_only, "duplicate refused: {error}");
                             failure = Some(error);
                             break;
                         }
@@ -421,6 +464,25 @@ fn section_edit_benchmark() {
                     assert_eq!(sections(&undo.0), song, "undo restores the song");
                     wait_applied(&mut h, before);
                     event = undo.0;
+                    if duplicate_only {
+                        let redo = timed(&mut h, &outcomes, Request::Redo).expect("redo");
+                        assert_eq!(sections(&redo.0), sections(&edit.0), "redo restores edit");
+                        let reset = timed(&mut h, &outcomes, Request::Undo).expect("reset");
+                        assert_eq!(sections(&reset.0), song);
+                        assert!(
+                            h.audio
+                                .as_ref()
+                                .unwrap()
+                                .status()
+                                .unwrap()
+                                .playing
+                                .load(Acquire)
+                        );
+                        event = reset.0;
+                        if rep > 0 {
+                            redos.push(redo.1);
+                        }
+                    }
                     if rep > 0 {
                         if recovery && *name == "duplicate_at" {
                             assert!(
@@ -428,7 +490,7 @@ fn section_edit_benchmark() {
                                 "missing duplicate recovery phase"
                             );
                             assert!(
-                                edit.1.applied.is_some(),
+                                edit.1.applied <= edit.1.total,
                                 "missing callback application before terminal"
                             );
                         }
@@ -443,6 +505,15 @@ fn section_edit_benchmark() {
                 }
                 summarize(&label, &edits);
                 summarize(&format!("{label}/undo"), &undos);
+                if !redos.is_empty() {
+                    baseline.sort_unstable();
+                    eprintln!(
+                        "unchanged callback median/max us {:.1}/{:.1}",
+                        baseline[baseline.len() / 2].as_secs_f64() * 1e6,
+                        baseline.last().unwrap().as_secs_f64() * 1e6
+                    );
+                    summarize(&format!("{label}/redo"), &redos);
+                }
             }
         }
     }
