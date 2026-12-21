@@ -82,6 +82,19 @@ pub enum PublicationWaitReason {
     RuntimeHandoff(PlaybackHandoffError),
 }
 
+/// Wall time across all chunks of one physical callback, including any
+/// descheduling. Neither phase is a measure of thread CPU time. Missing or
+/// regressing clock reads invalidate only the affected phase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallbackPhases {
+    pub playing_at_entry: bool,
+    pub playing_at_exit: bool,
+    /// Command consumption and publication in `begin_block`.
+    pub begin_block_ns: Option<u64>,
+    /// Prepared rendering, including stream transitions and worker waits.
+    pub render_ns: Option<u64>,
+}
+
 /// Copy-only payloads retain exact static/typed causes, never graphs or strings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioDiagnosticKind {
@@ -112,6 +125,8 @@ pub enum AudioDiagnosticKind {
         /// Gap from the preceding callback start on this output. Absent on
         /// the first opted-in callback or after timing was disabled.
         start_interval_ns: Option<u64>,
+        /// Absent for synthetic observations without a host callback.
+        phases: Option<CallbackPhases>,
     },
 }
 impl AudioDiagnosticKind {

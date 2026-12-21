@@ -2,7 +2,7 @@
 use super::{
     BridgeStreamPlan, finish_host_chunk, record_callback_timing_optional, valid_transport_buffer,
 };
-use crate::audio_diagnostics::AudioDiagnosticsFlags;
+use crate::audio_diagnostics::{AudioDiagnosticsFlags, CallbackPhases};
 use crate::prepared;
 use crate::sample_recording::OutputClockOrigin;
 use cpal::{FromSample, SizedSample, traits::DeviceTrait};
@@ -11,6 +11,23 @@ use std::{
     sync::atomic::Ordering::{Acquire, Relaxed},
     time::Instant,
 };
+
+#[inline]
+fn measure_phase<T>(
+    clock: crate::callback_clock::CallbackClock,
+    total: &mut Option<u64>,
+    run: impl FnOnce() -> T,
+) -> T {
+    let Some(prior) = *total else {
+        return run();
+    };
+    let start = clock.try_now_ns();
+    let result = run();
+    *total = clock
+        .try_elapsed_ns(start)
+        .and_then(|ns| prior.checked_add(ns));
+    result
+}
 
 fn callback_quantum_frames(
     callback: &prepared::Callback,
@@ -64,7 +81,12 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
             previous_callback_start,
             (timing && start_ns.is_some()).then_some(start),
         );
-        callback.begin_block();
+        let playing_at_entry = timing && status.playing.load(Relaxed);
+        let mut begin_block_ns = timing.then_some(0);
+        let mut render_ns = timing.then_some(0);
+        measure_phase(callback_clock, &mut begin_block_ns, || {
+            callback.begin_block()
+        });
         if status.device_fault.load(Acquire) {
             callback.fence_device_fault();
             data.fill(T::from_sample(0.0));
@@ -103,7 +125,9 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
         let mut offset_frames = 0;
         while offset_frames < total_frames {
             if offset_frames > 0 {
-                callback.begin_block();
+                measure_phase(callback_clock, &mut begin_block_ns, || {
+                    callback.begin_block()
+                });
                 if status.device_fault.load(Acquire) {
                     callback.fence_device_fault();
                     data[offset_frames * channels..complete].fill(T::from_sample(0.0));
@@ -133,7 +157,9 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
                 break;
             }
             let block_start_frame = status.position.load(Relaxed);
-            let rendered = callback.render(&mut block[..frames]);
+            let rendered = measure_phase(callback_clock, &mut render_ns, || {
+                callback.render(&mut block[..frames])
+            });
             let clock = sample_output_clock(info, offset_frames, origin);
             callback.set_sample_recording_output_clock(clock);
             if !finish_host_chunk(
@@ -165,6 +191,12 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
                 deadline.unwrap_or(0),
                 frames,
                 start_interval_ns,
+                Some(CallbackPhases {
+                    playing_at_entry,
+                    playing_at_exit: status.playing.load(Relaxed),
+                    begin_block_ns,
+                    render_ns,
+                }),
             );
         }
     });

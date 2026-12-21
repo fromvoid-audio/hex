@@ -293,12 +293,14 @@ impl Callback {
         deadline_ns: u64,
         frames: usize,
         start_interval_ns: Option<u64>,
+        phases: Option<audio_diagnostics::CallbackPhases>,
     ) {
         self.trace_audio(
             AudioDiagnosticKind::CallbackTiming {
                 elapsed_ns,
                 deadline_ns,
                 start_interval_ns,
+                phases,
             },
             self.transport.status().applied_revision.load(Relaxed),
             None,
