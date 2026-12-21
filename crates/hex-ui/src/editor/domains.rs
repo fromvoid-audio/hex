@@ -372,6 +372,7 @@ pub(in crate::editor) struct AudioPublicationState {
     /// ordinary edits, or repeated native latency notices do not re-emit it.
     pub(in crate::editor) latency_waiting_notified: Option<(u64, u64)>,
     pub(in crate::editor) paused_republish: Option<super::audio_admission::PausedRepublish>,
+    pub(in crate::editor) deferred_record_pause: Option<super::transport_selection::RecordPause>,
     // Play requested while the stopped restore renews effects (for example
     // vst3); it starts once that restore settles (Pulse #3784).
     pub(in crate::editor) deferred_play:
@@ -433,6 +434,7 @@ impl AudioPublicationState {
             latency_rebuild: None,
             latency_waiting_notified: None,
             paused_republish: None,
+            deferred_record_pause: None,
             deferred_play: None,
             deferred_toggle_play: None,
             deferred_metadata_seek: None,

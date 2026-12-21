@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// Pause must leave the recording source live until the worker releases its hold.
+/// A stalled worker can delay Space briefly, but never blocks priority Stop.
+#[derive(Clone, Copy)]
+pub(super) struct RecordPause {
+    generation: u64,
+    output: Option<u64>,
+    key: hex_session::device_gesture::GestureKey,
+    deadline: std::time::Instant,
+}
+
 impl EditorView {
     pub(super) fn selected(&self) -> Option<(TrackId, ClipId)> {
         Some((self.selected_track?, self.selected_clip?))
@@ -254,6 +264,52 @@ impl EditorView {
         self.audio_pub.deferred_toggle_play = None;
         self.audio_pub.pending_play_start_retry = None;
         self.audio_pub.deferred_metadata_seek = None;
+        if let Some(active) = self.device_panel.gesture.snapshot()
+            && self.owns_vst3_recording(active.key)
+            && self.device_panel.gesture.has_pending_terminal()
+            && self.audio_pub.deferred_record_pause.is_none()
+        {
+            self.audio_pub.deferred_record_pause = Some(RecordPause {
+                generation: self.project_generation,
+                output: self
+                    .audio
+                    .as_ref()
+                    .and_then(|audio| audio.control.output_identity()),
+                key: active.key,
+                deadline: std::time::Instant::now() + std::time::Duration::from_millis(250),
+            });
+            self.wake_poll();
+            return;
+        }
+        self.dispatch_toggle_pause();
+    }
+
+    pub(super) fn tick_record_pause(&mut self, now: std::time::Instant) -> bool {
+        let Some(pause) = self.audio_pub.deferred_record_pause else {
+            return false;
+        };
+        if pause.generation != self.project_generation
+            || pause.output
+                != self
+                    .audio
+                    .as_ref()
+                    .and_then(|audio| audio.control.output_identity())
+        {
+            self.audio_pub.deferred_record_pause = None;
+            return true;
+        }
+        if now < pause.deadline
+            && self.owns_vst3_recording(pause.key)
+            && self.device_panel.gesture.has_pending_terminal()
+        {
+            return false;
+        }
+        self.audio_pub.deferred_record_pause = None;
+        self.dispatch_toggle_pause();
+        true
+    }
+
+    fn dispatch_toggle_pause(&mut self) {
         #[cfg(test)]
         {
             self.test_probes.last_transport_command = Some(PlaybackCommand::Pause);

@@ -372,6 +372,7 @@ impl EditorView {
             || self.audio_pub.pending_seek_ticket.is_some()
             || self.audio_pub.pending_metronome_ticket.is_some()
             || self.session_grid.pending_session_ticket.is_some()
+            || self.audio_pub.deferred_record_pause.is_some()
             || self.audio_pub.deferred_play.is_some()
             || self.audio_pub.deferred_toggle_play.is_some()
             || self.audio_pub.deferred_metadata_seek.is_some()
