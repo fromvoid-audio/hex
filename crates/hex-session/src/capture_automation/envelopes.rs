@@ -241,6 +241,14 @@ pub(super) fn build_spliced_envelope<P: CapturePoint>(
     splice_through(tempo, existing, samples, discrete, end)
 }
 
+fn capture_interpolation(discrete: bool) -> AutomationInterpolation {
+    if discrete {
+        AutomationInterpolation::Step
+    } else {
+        AutomationInterpolation::Linear
+    }
+}
+
 fn splice_through<P: CapturePoint>(
     tempo: &hex_project::TempoMap,
     existing: &[P],
@@ -248,6 +256,9 @@ fn splice_through<P: CapturePoint>(
     discrete: bool,
     span_end: BeatTime,
 ) -> Result<Vec<P>, &'static str> {
+    // Adjacent audio frames already isolate the punch. Continuous guards
+    // must remain editable ramps rather than introducing authored holds.
+    let interp = capture_interpolation(discrete);
     let span_start = samples.first().ok_or("empty automation capture")?.0;
     // Reserve the hold separately. Thinning must retain the actual last
     // movement even when a long take exhausts the lane's point budget.
@@ -284,10 +295,10 @@ fn splice_through<P: CapturePoint>(
             prefix.last().map(|p| p.raw_point().beat),
             true,
         )?
-        .and_then(|beat| guard(beat, AutomationInterpolation::Step))
+        .and_then(|beat| guard(beat, interp))
     };
     let previous = before.last().map(|p| p.raw_point());
-    let outgoing = previous.map_or(AutomationInterpolation::Step, |p| p.outgoing);
+    let outgoing = previous.map_or(interp, |p| p.outgoing);
     // Restarting a curved segment even one frame later changes its shape.
     // A matching breakpoint can carry the original segment directly.
     let matches_end =
@@ -323,11 +334,6 @@ fn splice_through<P: CapturePoint>(
         return Err(P::LIMIT_ERROR);
     }
     let budget = P::LIMIT - reserved;
-    let interp = if discrete {
-        AutomationInterpolation::Step
-    } else {
-        AutomationInterpolation::Linear
-    };
     let thinned = if !discrete && let Some(points) = super::curves::fit(samples, budget) {
         points
     } else {
@@ -358,7 +364,7 @@ fn splice_through<P: CapturePoint>(
             outgoing: if beat == span_end && matches_end {
                 outgoing
             } else if beat == span_end && !existing.is_empty() {
-                AutomationInterpolation::Step
+                interp
             } else {
                 shape
             },
@@ -422,7 +428,7 @@ pub(crate) fn recorded_points(
         points.push(AutomationPoint {
             beat: BeatTime::ZERO,
             value: base,
-            outgoing: AutomationInterpolation::Step,
+            outgoing: capture_interpolation(discrete),
         });
     }
     for span in spans {
