@@ -55,20 +55,29 @@ pub(super) fn install_live_format_display(
     display: String,
     cx: &mut Context<EditorView>,
 ) {
+    // A repeat Perform may queue the value already being formatted. Consume
+    // it only on a successful reply for the same source and exact value.
+    let parameters = &mut view.device_panel.vst3_parameters;
     let (row_control, follow_control) = {
-        let Some(panel) = view
-            .device_panel
-            .vst3_parameters
-            .panels
-            .get_mut(&query.device)
-            .filter(|panel| {
-                panel.source == Some(query.source)
-                    && panel.query.context == query.context
-                    && panel.query.output_identity == query.output_identity
-            })
-        else {
+        let Some(panel) = parameters.panels.get_mut(&query.device).filter(|panel| {
+            panel.source == Some(query.source)
+                && panel.query.context == query.context
+                && panel.query.output_identity == query.output_identity
+        }) else {
             return;
         };
+        if parameters.queued_format.as_ref().is_some_and(|queued| {
+            queued.context == query.context
+                && queued.output_identity == query.output_identity
+                && queued.device == query.device
+                && queued.source == query.source
+                && queued.parameter == query.parameter
+                && queued.steps == steps
+                && queued.normalized == normalized
+                && query.operation == PluginParameterConversion::Format(normalized)
+        }) {
+            parameters.queued_format = None;
+        }
         panel.cache_step_label(query.parameter, steps, normalized, &display);
         let preview_normalized = panel
             .active_drag_preview(query.parameter)
