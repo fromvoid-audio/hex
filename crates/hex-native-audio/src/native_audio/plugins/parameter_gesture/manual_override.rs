@@ -518,6 +518,7 @@ mod tests {
             last_input: None,
             last_input_idle: false,
             sequenced_capture: None,
+            prepared_previous: None,
             before: None,
             commit: Some((context, 1)),
             next_program: Some(std::num::NonZeroU64::new(5).unwrap()),
