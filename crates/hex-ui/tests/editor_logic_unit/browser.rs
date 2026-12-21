@@ -1,3 +1,9 @@
+use hex_library::EntryKind;
+
+#[allow(dead_code)]
+#[path = "../../src/editor/browser/content.rs"]
+mod content;
+
 #[path = "browser_tree.rs"]
 mod tree;
 

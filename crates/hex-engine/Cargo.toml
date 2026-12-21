@@ -12,6 +12,7 @@ instrument-test-support = []
 workspace = true
 
 [dependencies]
+sysinfo = { version = "=0.31.4", default-features = false, features = ["system"] }
 sha2 = "=0.11.0"
 hex-pcm = { path = "../hex-pcm" }
 hex-warp = { path = "../hex-warp" }

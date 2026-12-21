@@ -186,7 +186,7 @@ pub(super) fn pitched_source_index(
 
 pub(super) fn requires_transformed_origin(clip: &hex_project::Clip) -> bool {
     clip.audio_edit().is_some_and(|edit| {
-        !edit.is_long_direct_frame_view() && !edit.is_long_inactive_warp_root(clip.duration())
+        !edit.is_direct_frame_view() && !edit.is_long_inactive_warp_root(clip.duration())
     })
 }
 
@@ -249,7 +249,7 @@ fn clip_quote(
     let Some(edit) = clip.audio_edit() else {
         return Ok((0, 0, 0));
     };
-    if edit.is_long_direct_frame_view() || edit.is_long_inactive_warp_root(clip.duration()) {
+    if edit.is_direct_frame_view() || edit.is_long_inactive_warp_root(clip.duration()) {
         return Ok((0, 0, 0));
     }
     let grouped = edit
@@ -369,7 +369,7 @@ pub(crate) fn prepared_pcm_frames_for(
             n.checked_add(frames)
                 .filter(|frames| {
                     *frames
-                        <= (crate::audio_transform::MAX_RETAINED_DERIVED_BYTES
+                        <= (crate::audio_transform::retained_audio_limit_bytes()
                             / mem::size_of::<crate::Frame>()) as u64
                 })
                 .ok_or(AudioStorageError::Capacity)

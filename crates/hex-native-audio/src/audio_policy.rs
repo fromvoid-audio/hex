@@ -134,13 +134,12 @@ pub(super) const RUNTIME_CELLS: usize = 3;
 pub(super) const RESIDENT_RUNTIME_BYTES: usize =
     2 * hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
 const MAX_SOURCE_FRAMES: u64 = 8_000_000;
-// Originals, derived/warped clips, and converted PCM remain live while the active,
-// queued, preview, and constructing graphs coexist across RUNTIME_CELLS roles.
-// Keep single-file resident decode/scan at MAX_SOURCE_FRAMES (8M), while setting
-// the combined union admission envelope to 256M stereo frames (2 GiB PCM) so it
-// comfortably exceeds hex-engine's 1 GiB derived PCM budget plus resident media
-// and concurrent graph transitions. Checked at every admission; not an RSS reservation.
-pub(super) const MAX_RESIDENT_FRAMES: u64 = 256_000_000;
+// Preserve the original allowance for source PCM and graph transitions
+// alongside the machine-specific derived PCM limit. No up-front allocation.
+pub(super) fn max_resident_frames() -> u64 {
+    let extra = hex_engine::audio_transform::retained_audio_limit_bytes() - (1 << 30);
+    256_000_000 + (extra / std::mem::size_of::<hex_engine::Frame>()) as u64
+}
 impl AudioPolicy {
     pub(super) fn source_reservation() -> SourcePlanReservation {
         let stream = hex_stream::StreamConfig::initial();
@@ -189,7 +188,7 @@ impl AudioPolicy {
         let quote =
             hex_engine::AudioCandidateReservationQuote::for_supported_limits(stream.max_sources)
                 .map_err(|e| format!("audio reservation refused: {e:?}"))?;
-        let input = usize::try_from(MAX_RESIDENT_FRAMES)
+        let input = usize::try_from(max_resident_frames())
             .ok()
             .and_then(|n| n.checked_mul(std::mem::size_of::<hex_engine::Frame>()))
             .ok_or("resident reservation overflow")?;
@@ -503,14 +502,14 @@ mod tests {
     #[test]
     fn resident_frame_ceiling_covers_engine_derived_budget_and_concurrent_graphs() {
         let policy = AudioPolicy::new().unwrap();
-        let envelope_bytes = usize::try_from(MAX_RESIDENT_FRAMES)
+        let envelope_bytes = usize::try_from(max_resident_frames())
             .unwrap()
             .checked_mul(std::mem::size_of::<hex_engine::Frame>())
             .unwrap();
         assert!(
-            envelope_bytes > hex_engine::audio_transform::MAX_RETAINED_DERIVED_BYTES,
+            envelope_bytes > hex_engine::audio_transform::retained_audio_limit_bytes(),
             "resident admission envelope ({envelope_bytes} B) must exceed engine derived PCM budget ({} B)",
-            hex_engine::audio_transform::MAX_RETAINED_DERIVED_BYTES
+            hex_engine::audio_transform::retained_audio_limit_bytes()
         );
         assert_eq!(policy.resident_native.max_scan_frames, MAX_SOURCE_FRAMES);
         assert!(policy.resident_native.storage.max_retained_bytes >= envelope_bytes);

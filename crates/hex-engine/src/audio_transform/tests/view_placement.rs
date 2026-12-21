@@ -1865,3 +1865,74 @@ fn instanced_repeat_with_intro_does_not_expand_the_gate() {
     assert_eq!(render(&revision, 0, 64, 31), source[500..564]);
     assert_eq!(render(&revision, end - 500, 64, 31), source[2000..2064]);
 }
+
+#[test]
+fn raw_slide_keeps_original_pcm_and_silences_the_tail() {
+    let (mut editor, clip, media) = fixture(false);
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 0,
+            fade_out: 0,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::Slide { ticks: 266 },
+            },
+        ))
+        .unwrap();
+    let context = isolated(0, 0, 0);
+    let source = media.values().next().unwrap().frames();
+    let prepared = prepare(&editor, &media, &context);
+    let mut expected = source[266..].to_vec();
+    expected.resize(source.len(), [0.0; 2]);
+    assert_eq!(render(&prepared, 0, expected.len(), 127), expected);
+    assert_eq!(context.retained_pcm_bytes(), 0);
+}
+
+#[test]
+fn raw_slides_leave_pcm_budget_for_repeated_event_edits() {
+    use hex_project::{AudioEventEdit, AudioViewResizeOperation, ClipCommand};
+    let (mut editor, clip, mut media) = fixture_at(16_000, 8_000, 0, 0, false);
+    for ticks in [266, 383] {
+        let Created::Imported {
+            clip: stem, asset, ..
+        } = editor
+            .execute(Command::from(ClipCommand::ImportAudioTrack {
+                name: format!("stem {ticks}"),
+                path: format!("stem-{ticks}.wav").into(),
+                sample_rate: 16_000,
+                frames: 8_000,
+            }))
+            .unwrap()
+        else {
+            panic!("import stem")
+        };
+        media.insert(asset, Audio::new(16_000, vec![[0.0; 2]; 8_000]).unwrap());
+        editor
+            .execute(Command::from(ClipCommand::ResizeAudioClipView {
+                clip: stem,
+                operation: AudioViewResizeOperation::Slide { ticks },
+            }))
+            .unwrap();
+    }
+    // Only the edited stem needs PCM. Keep the audible revision alive while
+    // its replacement is prepared, with room for exactly two event renders.
+    let bytes = 8_000 * std::mem::size_of::<crate::Frame>();
+    let context = isolated(bytes * 2, 0, 0);
+    let mut audible = prepare(&editor, &media, &context);
+    for at in [2_000, 4_000, 6_000] {
+        editor
+            .execute(Command::from(ClipCommand::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::Split { at },
+            }))
+            .unwrap();
+        let next = prepare(&editor, &media, &context);
+        assert_eq!(render(&next, 0, 8000, 128), render(&audible, 0, 8000, 128));
+        audible = next;
+    }
+}

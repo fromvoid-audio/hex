@@ -674,13 +674,25 @@ impl AudioClipEdit {
     /// A long frame placement that can read the original media directly.
     /// No processing, independent period, or root envelope may be bypassed.
     pub fn is_long_direct_frame_view(&self) -> bool {
+        self.domain.clock.length() > MAX_AUDIO_DOMAIN_FRAMES && self.is_direct_frame_view()
+    }
+
+    /// Plain one-shot placements need only a source cursor and a silent tail.
+    /// Keep bounded repeats on the shared loop path and retain the existing
+    /// sparse playback rules for recordings longer than a processing domain.
+    pub fn is_direct_frame_view(&self) -> bool {
         let domain = &self.domain;
         matches!(domain.clock, AudioDomainClock::Frames(n)
-            if n > MAX_AUDIO_DOMAIN_FRAMES && n <= MAX_SPARSE_AUDIO_TIMELINE_FRAMES && n <= domain.source_length)
+            if n <= MAX_SPARSE_AUDIO_TIMELINE_FRAMES && n <= domain.source_length)
             && matches!(self.timing, AudioClipTiming::Frames)
-            && self
-                .placement
-                .is_some_and(|p| matches!(p.mode, AudioViewMode::Once | AudioViewMode::Repeat))
+            && self.placement.is_some_and(|p| {
+                if domain.clock.length() > MAX_AUDIO_DOMAIN_FRAMES {
+                    matches!(p.mode, AudioViewMode::Once | AudioViewMode::Repeat)
+                } else {
+                    p.mode == AudioViewMode::Once
+                        && p.outer_length.length() <= MAX_AUDIO_DOMAIN_FRAMES
+                }
+            })
             && self.repeat_period.is_none()
             && self.processing_projection.is_none()
             && self.content_view.is_none()

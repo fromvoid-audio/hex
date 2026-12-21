@@ -83,6 +83,8 @@ pub const MAX_CACHED_DERIVED_BYTES: usize = 512 * 1024 * 1024;
 pub const MAX_CACHED_TRANSFORMS: usize = 2_048;
 /// Maximum unique source PCM capacity retained by committed and pending cache entries.
 pub const MAX_CACHED_SOURCE_BYTES: usize = 512 * 1024 * 1024;
+pub use budget::retained_audio_limit_bytes;
+/// Absolute ceiling. Admission uses the host-specific retained audio limit.
 pub const MAX_RETAINED_DERIVED_BYTES: usize = budget::RETAINED_LIMIT;
 
 /// One control owner's bounded cache. Never construct, query, reserve or destroy

@@ -2872,3 +2872,53 @@ fn file_backed_uniform_event_gain_edits_stay_streamed_under_tight_resident_frame
         Some(AudioSourceBinding::VerifiedFile(_))
     ));
 }
+
+#[test]
+fn raw_slides_leave_source_windows_for_event_edits() {
+    use hex_project::{AudioEventEdit, AudioViewResizeOperation, ClipCommand};
+    let files = Files::new();
+    let service = Service::new(48_000, 16, 16).unwrap();
+    next(&service);
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::Resident,
+            reservation: Some(reservation(4)),
+        },
+    );
+    for (index, ticks) in [266, 383, 100].into_iter().enumerate() {
+        let media = files.wav(&format!("stem-{index}.wav"), 48_000, 8_000, 4_096);
+        let imported = run(&service, Request::Import(media));
+        assert!(imported.error.is_none(), "{:?}", imported.error);
+        let clip = imported.state.project.tracks()[index].clips()[0].id();
+        let slide = run(
+            &service,
+            Request::Edit(Command::from(ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::Slide { ticks },
+            })),
+        );
+        assert!(slide.error.is_none(), "{:?}", slide.error);
+        assert!(
+            !hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+                slide.state.project.clip(clip).unwrap()
+            )
+        );
+        if index == 2 {
+            for at in [2000, 4000, 6000] {
+                let split = run(
+                    &service,
+                    Request::Edit(Command::from(ClipCommand::EditAudioEvents {
+                        clip,
+                        operation: AudioEventEdit::Split { at },
+                    })),
+                );
+                assert!(split.error.is_none(), "{:?}", split.error);
+            }
+            for request in [Request::Undo, Request::Redo] {
+                let result = run(&service, request);
+                assert!(result.error.is_none(), "{:?}", result.error);
+            }
+        }
+    }
+}
