@@ -47,6 +47,9 @@ use std::time::Instant;
 // is needed when a later post-cut ticket remains queued.
 const COMMANDS: usize = 32;
 
+// Applied graph revision, transport epoch and a non-owning PCM trigger.
+type LiveTap = (u64, u64, hex_engine::playback::LivePaste);
+
 mod action_outcomes;
 mod audible_clock;
 pub use action_outcomes::{

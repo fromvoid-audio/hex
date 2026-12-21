@@ -2255,3 +2255,66 @@ fn event_replacement_toolbar_previews_cancels_and_accepts_a_double_click(cx: &mu
         assert_eq!(state.project.asset(root.clip.asset()).unwrap().path(), path);
     });
 }
+
+#[gpui::test]
+fn live_v_renders_a_marked_project_sample_on_the_next_callback(cx: &mut TestAppContext) {
+    let mut fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    let path = fixture.editor.read_with(cx, |view, _| {
+        view.test_environment.root().join("seek-source.wav")
+    });
+    std::fs::write(&path, mono_pcm_wav(24)).unwrap();
+    fixture.editor.update(cx, |view, _| {
+        assert!(view.enqueue(Request::Import(path)));
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        let ready = fixture.editor.update(cx, |view, cx| {
+            view.tick(cx);
+            let state = view.state.as_ref().unwrap();
+            assert!(view.error.is_none(), "{:?}", view.error);
+            state.project.assets().next().is_some()
+                && view.audio_pub.applied_project_revision == Some(state.revision)
+                && view.worker_requests_pending == 0
+        });
+        if ready {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "import was not applied"
+        );
+        std::thread::yield_now();
+    }
+
+    fixture.editor.update(cx, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let asset = state.project.assets().next().unwrap().id();
+        view.selected_track = Some(state.project.tracks()[0].id());
+        view.browser.marked_sample = Some(
+            crate::editor::browser::insertion::PendingBrowserInsertionSource::ProjectSample(asset),
+        );
+        view.set_input_quantization(hex_project::InputQuantization::Off);
+        view.audio
+            .as_mut()
+            .unwrap()
+            .control
+            .action_with_ticket(hex_engine::playback::PlaybackAction::Transport(
+                hex_engine::playback::PlaybackCommand::Play,
+            ))
+            .unwrap();
+    });
+    let mut block = [[0.0; 2]; 128];
+    for _ in 0..4 {
+        fixture.backend.render(&mut block).unwrap();
+    }
+    assert_eq!(block, [[0.0; 2]; 128]);
+    fixture.editor.update(cx, |view, cx| {
+        view.tick(cx);
+        assert!(view.place_marked_sample(cx));
+        assert!(view.error.is_none(), "{:?}", view.error);
+    });
+    fixture.backend.render(&mut block).unwrap();
+    assert!(block[0][0] > 0.01, "missing V onset {:?}", &block[..4]);
+    fixture.finish(cx);
+}

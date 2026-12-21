@@ -2414,6 +2414,85 @@ fn late_browser_audition(quantized: bool, looped: bool) {
         }
         assert_eq!(h.render(), [[0.125; 2]; 64]);
     }
+    if !quantized && !looped {
+        // Hold the real worker at publication longer than the whole hit.
+        // Every h.render() also checks callback allocation and reclamation.
+        let asset = clip.asset();
+        let sources = imported.state.canonical_audio_source.as_ref().unwrap();
+        let hex_session::AudioSourceBinding::Resident(audio) = &sources.sources()[&asset] else {
+            panic!("resident source required")
+        };
+        let target = position(&h);
+        let client = h.audio.as_ref().unwrap();
+        let epoch = client.status().unwrap().transport_epoch.load(Acquire);
+        let revision = client.status().unwrap().applied_revision.load(Acquire);
+        let timing = BrowserAuditionTiming {
+            output_identity: client.control.output_identity().unwrap(),
+            grid: ResolvedInputGrid::off(),
+            transport_epoch: epoch,
+        };
+        let (entered, resume, _) = h.probe_next_native_publication();
+        h.service
+            .submit(Request::InsertProjectSample {
+                project_generation: metadata.context.project_generation,
+                revision: imported.state.revision,
+                asset,
+                destination: hex_session::import_batch::AudioBatchDestination::Track {
+                    track,
+                    start: target,
+                },
+                new_track_gain: None,
+                warp: hex_project::AudioImportWarp::Off,
+                audition_timing: Some(timing),
+            })
+            .unwrap();
+        entered.recv_timeout(Duration::from_secs(2)).unwrap();
+        h.audio.as_mut().unwrap().control.trigger_live_paste(
+            hex_engine::playback::LivePaste {
+                track,
+                start: target,
+                source_start: start,
+                launch_frame: target,
+                pcm_identity: audio.frames().as_ptr().addr(),
+            },
+            epoch,
+            revision,
+        );
+        let blocks = std::array::from_fn::<_, 6, _>(|_| h.render());
+        resume.send(()).unwrap();
+        let pasted = h.next();
+        assert!(pasted.error.is_none(), "{:?}", pasted.error);
+        assert_eq!(blocks[..4], [[[0.125; 2]; 64]; 4]);
+        assert_eq!(blocks[4..], [[[0.0; 2]; 64]; 2]);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while h
+            .audio
+            .as_ref()
+            .unwrap()
+            .status()
+            .unwrap()
+            .applied_revision
+            .load(Acquire)
+            == revision
+        {
+            assert_eq!(h.render(), [[0.0; 2]; 64], "late double onset");
+            assert!(Instant::now() < deadline);
+        }
+        assert_eq!(h.render(), [[0.0; 2]; 64]);
+        let pasted_revision = h
+            .audio
+            .as_ref()
+            .unwrap()
+            .status()
+            .unwrap()
+            .applied_revision
+            .load(Acquire);
+        let undone = h.run(Request::Undo);
+        assert_eq!(undone.state.project.track(track).unwrap().clips().len(), 1);
+        // Drain the first undo through the callback before asking the
+        // single-publication channel to remove the original import.
+        h.applied(pasted_revision);
+    }
     let undone = h.run(Request::Undo);
     assert!(
         undone

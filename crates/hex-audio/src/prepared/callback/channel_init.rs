@@ -11,6 +11,7 @@ use crate::prepared::*;
 /// publication custody, native plugin bank, capture/preview engines, and
 /// transport/diagnostics.
 pub struct Callback {
+    pub(super) taps: Consumer<LiveTap>,
     pub(in crate::prepared) custody: PublicationCustody,
     pub(in crate::prepared) plugins: NativePluginBank,
     pub(in crate::prepared) capture: CaptureAndPreview,
@@ -90,6 +91,7 @@ pub(crate) fn channel_with_interface_and_buffer(
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     let (returning_native_endpoints, native_endpoint_returns) =
         RingBuffer::new(NATIVE_ENDPOINT_QUEUE_CAPACITY);
+    let (taps, live_taps) = RingBuffer::new(1);
     let (commands, events) = RingBuffer::new(COMMANDS);
     let (trace_writer, trace_reader) = audio_diagnostics::channel();
     let mut status = Status::try_new()?;
@@ -122,6 +124,11 @@ pub(crate) fn channel_with_interface_and_buffer(
         .capacity()
         .checked_mul(std::mem::size_of::<QueuedCommand>())
         .and_then(|n| n.checked_add(std::mem::size_of_val(commands.buffer())))
+        .and_then(|n| {
+            n.checked_add(crate::native_callback_owner::ChannelStorage::ring_bytes::<
+                LiveTap,
+            >(1)?)
+        })
         .and_then(|n| n.checked_add(trace_writer.storage_bytes()?))
         .ok_or(Invalid("command queue storage overflow"))?;
     Ok((
@@ -133,6 +140,7 @@ pub(crate) fn channel_with_interface_and_buffer(
             sample_recording,
             rolling_recorder,
             input_monitor,
+            taps,
             commands,
             spectrum_target,
             processor_audition,
@@ -174,6 +182,7 @@ pub(crate) fn channel_with_interface_and_buffer(
             },
         },
         Callback {
+            taps: live_taps,
             audition_stop: transport_fade::AuditionStop::default(),
             custody: PublicationCustody::new(incoming, returning, candidate_root),
             plugins: NativePluginBank::new(

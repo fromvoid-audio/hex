@@ -203,6 +203,18 @@ impl Callback {
             }
         }
         if !output.is_empty() {
+            if let Ok((revision, epoch, tap)) = self.taps.pop()
+                && self.transport.status().transport_epoch.load(Acquire) == epoch
+                && !self.transport.status().closing.load(Acquire)
+                && let Some(active) = self
+                    .custody
+                    .active_mut()
+                    .and_then(ActivePublication::current_mut)
+                && active.revision == revision
+                && let runtime_view::RuntimeMut::Ordinary(player) = active.playback
+            {
+                player.trigger_live_paste(tap);
+            }
             self.prepare_midi_recording_quantum(output.len());
         }
         // A replacement may clear the fault above. Until then, no failed graph

@@ -59,6 +59,14 @@ impl Playback {
             .map(|runtime| runtime.request_live_restart())
             .is_some()
     }
+    /// Audition existing resident PCM through its destination route while
+    /// the editor prepares the durable insertion.
+    pub fn trigger_live_paste(&mut self, tap: LivePaste) -> bool {
+        self.runtime
+            .session_mut()
+            .is_some_and(|session| session.trigger_live_paste(tap))
+    }
+
     /// Arm the resident clip in this exact candidate. Audio remains owned by
     /// the prepared revision; the gesture carries only track, placement and grid.
     pub fn arm_browser_audition(

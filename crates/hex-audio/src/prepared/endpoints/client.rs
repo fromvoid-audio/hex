@@ -138,6 +138,22 @@ impl Client {
         }
     }
 
+    /// Opportunistic onset only. The canonical edit always retains its normal
+    /// audition as fallback if the output changes or the tap cannot be used.
+    pub fn trigger_live_paste(
+        &mut self,
+        tap: hex_engine::playback::LivePaste,
+        epoch: u64,
+        revision: u64,
+    ) {
+        if let Some(endpoints) = self.endpoints.owner_mut()
+            && endpoints.status.client_exposed.load(Acquire)
+            && endpoints.status.playing.load(Acquire)
+        {
+            let _ = endpoints.taps.push((revision, epoch, tap));
+        }
+    }
+
     pub fn action_with_ticket(&mut self, action: PlaybackAction) -> Result<u64, PlaybackAction> {
         let Some(endpoints) = self.endpoints.owner_mut() else {
             return Err(action);

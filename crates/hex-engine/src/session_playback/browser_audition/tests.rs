@@ -416,3 +416,99 @@ fn replacement_onset_is_found_after_both_overwrite_fragments() {
     );
     assert!(clip_at(&track, 129).is_none());
 }
+
+#[test]
+fn live_v_starts_before_publication_and_hands_off_without_retrigger() {
+    let rate = 48_000_u32;
+
+    let first_len = 8_000_usize;
+    let first_signal = [0.25_f32, -0.25_f32];
+    let first_attack = [0.375, -0.375];
+    let mut first_pcm = vec![first_signal; first_len];
+    first_pcm[0] = first_attack;
+    let mut editor = Editor::new(hex_project::Project::new(rate).unwrap(), 8).unwrap();
+    let table = Arc::new(SineTable::new());
+    let mut media = BTreeMap::new();
+    let Created::Imported {
+        track: track_a,
+        asset: asset_a,
+        ..
+    } = editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                name: "first".into(),
+                before_track: None,
+                start: 0,
+                path: "first.wav".into(),
+                source_sample_rate: rate,
+                source_frames: first_len as u64,
+                playback_frames: first_len as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("expected first import");
+    };
+    media.insert(asset_a, Audio::new(rate, first_pcm).unwrap());
+    let rev_a = Arc::new(
+        PreparedRevision::prepare(editor.project(), &media, Arc::clone(&table), None).unwrap(),
+    );
+
+    let (_, retrigger) = editor
+        .execute_audio_imports_with_warp_prepared(
+            vec![Command::from(
+                hex_project::ClipCommand::ImportExistingAudio {
+                    asset: asset_a,
+                    placement: hex_project::ExistingAudioPlacement::Clip {
+                        track: track_a,
+                        start: 0,
+                        overwrite: true,
+                    },
+                },
+            )],
+            hex_project::AudioImportWarp::Off,
+            |project, _| {
+                PreparedRevision::prepare(project, &media, Arc::clone(&table), None).map(Arc::new)
+            },
+        )
+        .unwrap();
+
+    for delay in [0, 31] {
+        let mut old = Playback::try_from_prepared_with_session(Arc::clone(&rev_a)).unwrap();
+        old.apply(PlaybackCommand::Play);
+        old.render(&mut [[0.0; 2]; 128]).unwrap();
+        assert!(old.trigger_live_paste(LivePaste {
+            track: track_a,
+            source_start: 0,
+            start: 0,
+            launch_frame: 128 + delay as u64,
+            pcm_identity: media[&asset_a].frames().as_ptr().addr(),
+        }));
+        let mut before = [[0.0; 2]; 128];
+        old.render(&mut before).unwrap();
+        assert_eq!(before[delay], first_attack);
+        assert!(
+            before
+                .iter()
+                .enumerate()
+                .all(|(i, f)| i == delay || *f == first_signal)
+        );
+        let mut next = Playback::try_from_prepared_with_session(Arc::clone(&retrigger)).unwrap();
+        next.arm_browser_audition(
+            track_a,
+            0,
+            BrowserAuditionTiming {
+                grid: ResolvedInputGrid::off(),
+                output_identity: 7,
+                transport_epoch: 1,
+            },
+        );
+        next.bind_browser_audition_transport(7, 1);
+        next.try_inherit_runtime_in_control_context(&mut old, Some(1), Some(1))
+            .unwrap();
+        let mut after = [[0.0; 2]; 128];
+        next.render(&mut after).unwrap();
+        assert!(after.iter().all(|f| *f == first_signal));
+    }
+}
