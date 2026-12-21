@@ -180,6 +180,22 @@ impl WorkerEvents {
         self.diagnostic.is_some()
     }
 
+    pub(in crate::service) fn record_insert_phases(
+        &mut self,
+        submission: super::ResidentGraphSubmission,
+        prepare: std::time::Duration,
+        publish: std::time::Duration,
+    ) {
+        self.edit_phases = Some((
+            super::diagnostics::TimedEdit::DeviceInsert(submission),
+            super::diagnostics::SectionPhases {
+                prepare,
+                publish,
+                ..Default::default()
+            },
+        ));
+    }
+
     pub(in crate::service) fn record_paste_phases(
         &mut self,
         phases: super::diagnostics::SectionPhases,

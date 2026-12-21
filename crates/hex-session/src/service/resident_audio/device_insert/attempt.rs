@@ -151,6 +151,19 @@ pub(in crate::service) struct Pending {
 }
 
 impl Pending {
+    pub(in crate::service) fn initial_timings(
+        &self,
+    ) -> Option<(ResidentGraphSubmission, Duration, Duration)> {
+        let Prepared::Resident(resident) = &self.prepared else {
+            return None;
+        };
+        Some((
+            self.submission()?,
+            resident.prepare_time,
+            resident.publish_time,
+        ))
+    }
+
     pub(in crate::service) fn history_direction(&self) -> Option<bool> {
         match &self.edit {
             StagedChange::History(edge) => Some(edge.is_redo()),
@@ -193,6 +206,8 @@ impl StagedChange {
 }
 
 pub(super) struct Resident {
+    pub(super) prepare_time: Duration,
+    pub(super) publish_time: Duration,
     pub(super) snapshot: Snapshot,
     pub(super) receipt: Receipt,
     pub(super) predecessor: ResidentRuntimeLoop,

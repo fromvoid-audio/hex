@@ -253,6 +253,8 @@ impl WorkerLoop {
                 },
                 outcome,
             };
+            let observe_new_insert = ctx.worker.devices.pending_device_insert.is_none()
+                && ctx.worker.io.events.observing_request();
             let flow = match request {
                 Request::PreviewArrangementRange {
                     project_generation,
@@ -415,6 +417,19 @@ impl WorkerLoop {
                 | Request::RestoreStoppedPlayback
                 | Request::TuningGesture(..)) => live_input::handle(&mut ctx, req),
             };
+            if observe_new_insert
+                && let Some((submission, prepare, publish)) = ctx
+                    .worker
+                    .devices
+                    .pending_device_insert
+                    .as_ref()
+                    .and_then(|pending| pending.initial_timings())
+            {
+                ctx.worker
+                    .io
+                    .events
+                    .record_insert_phases(submission, prepare, publish);
+            }
             exec.outcome = ctx.outcome;
             dispatch_flow = flow;
         }
