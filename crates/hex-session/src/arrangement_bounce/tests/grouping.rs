@@ -532,6 +532,86 @@ fn inactive_group_keeps_latent_audio_and_activation_after_render() {
 }
 
 #[test]
+fn consolidate_repeated_audio_keeps_its_source_fade_and_history() {
+    let (folder, mut s, _, group, _, _) = audio_fixture(48_000);
+    let previous = s.compile_prepared_revision(None).unwrap();
+    let expected = pcm(previous.clone(), 440);
+    let before = s.project().snapshot();
+    let count = s.project().assets().count();
+    let target = BounceTarget::Consolidate {
+        clips: vec![group],
+        range: None,
+    };
+    let (Created::Clip(result), prepared) = s
+        .bounce_arrangement(
+            target,
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            Some(&previous),
+        )
+        .unwrap()
+    else {
+        panic!("consolidated")
+    };
+    assert_eq!(s.project().assets().count(), count);
+    assert!(s.project().clip(result).unwrap().repeats());
+    close(&pcm(prepared.clone(), 440), &expected);
+    let after = s.project().snapshot();
+    let undone = s.undo_prepared_revision(Some(&prepared)).unwrap().unwrap();
+    let mut restored = s.project().snapshot();
+    restored.next_id = before.next_id;
+    assert_eq!(restored, before);
+    let redone = s.redo_prepared_revision(Some(&undone)).unwrap().unwrap();
+    close(&pcm(redone, 440), &expected);
+    assert_eq!(
+        hex_storage::decode(&hex_storage::encode(s.project()).unwrap())
+            .unwrap()
+            .snapshot(),
+        after
+    );
+}
+
+#[test]
+fn consolidate_identical_faded_copies_renders_only_one_cycle() {
+    let (folder, mut s, _, _, clip, _) = audio_fixture(48_000);
+    s.command(Command::from(hex_project::ClipCommand::SetClipFades {
+        clip,
+        fade_in: 7,
+        fade_out: 5,
+    }))
+    .unwrap();
+    let Created::Clip(copy) = s
+        .command(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+        .unwrap()
+    else {
+        panic!("copy")
+    };
+    let previous = s.compile_prepared_revision(None).unwrap();
+    let expected = pcm(previous.clone(), 440);
+    let target = BounceTarget::Consolidate {
+        clips: vec![clip, copy],
+        range: None,
+    };
+    let (Created::Clip(id), prepared) = s
+        .bounce_arrangement(
+            target,
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            Some(&previous),
+        )
+        .unwrap()
+    else {
+        panic!("consolidated")
+    };
+    let result = s.project().clip(id).unwrap();
+    assert_eq!((result.source_length(), result.duration()), (37, 74));
+    assert!(result.repeats());
+    close(&pcm(prepared, 440), &expected);
+}
+
+#[test]
 fn consolidate_bakes_processed_audio_and_mixed_mutes_into_one_flat_clip_keeping_track_fx_live() {
     let (folder, mut s, track, group, extra, paths) = audio_fixture(48_000);
     let inner_event = s.project().clip(group).unwrap().audio_events().events[1].id;
