@@ -7,6 +7,7 @@ impl Panel {
     pub(super) fn reload_inventory(&mut self) {
         self.cache_error = None;
         self.result = None;
+        self.complete_inventory = None;
         self.source = None;
         self.descriptor_signature = None;
         self.total = None;

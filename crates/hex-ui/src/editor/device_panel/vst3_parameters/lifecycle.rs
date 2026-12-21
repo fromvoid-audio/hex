@@ -23,14 +23,14 @@ pub(in crate::editor) fn interactions_active(view: &EditorView, cx: &Context<Edi
 }
 
 pub(in crate::editor) fn record_refresh_failure(panel: &mut Panel, error: String) {
-    if error == "vst3 parameter page differs" && panel.retry_count == 0 {
-        // The controller can change descriptors mid-read. Rebuild once
-        // before reporting repeated inconsistencies with normal backoff.
+    if error == "vst3 parameter page differs" && (panel.result.is_some() || panel.retry_count == 0)
+    {
+        // A previous unrelated failure must not keep stale page coordinates
+        // alive. Once discarded, give the full inventory one immediate retry.
         panel.reload_inventory();
         panel.retry_count = 1;
     } else if is_refresh_yield(&error) {
-        panel.cache_error = None;
-        panel.retry_count = 0;
+        // Yielding to a user edit neither consumes nor resets the retry budget.
         panel.next_query_at = Instant::now();
     } else if error == "vst3 controller is busy · try again" {
         // When the panel is stale (`source == None`, e.g. right after a
