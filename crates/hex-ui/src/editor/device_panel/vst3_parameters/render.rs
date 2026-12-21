@@ -231,6 +231,7 @@ pub(in crate::editor) fn render_body(
                 move |view, event: &gpui::MouseDownEvent, _, cx| {
                     if event.button == gpui::MouseButton::Left {
                         if let Some((_, parameter)) = follow_target {
+                            map_host_knob(view, device, parameter);
                             flush_pending_toggle_if_different(view, device, parameter, true, cx);
                         } else {
                             flush_pending_toggle_commit(view, cx);
@@ -457,6 +458,7 @@ pub(in crate::editor) fn render_body(
                                                                 let _ = press_editor.update(
                                                                     app,
                                                                     |view, cx| {
+                                                                        map_host_knob(view,device,row_id);
                                                                         flush_pending_toggle_if_different(
                                                                             view, device, row_id,
                                                                             false, cx,
@@ -632,6 +634,16 @@ pub(in crate::editor) fn recover_stranded_vst3_gesture(
     view.status = "previous vst3 edit is canceling · drag again when it finishes".into();
     cx.notify();
     true
+}
+
+fn map_host_knob(view: &mut EditorView, device: DeviceId, parameter: u32) {
+    let source = view
+        .device_panel
+        .vst3_parameters
+        .panels
+        .get(&device)
+        .and_then(|panel| panel.source);
+    view.map_plugin_knob(device, parameter, source);
 }
 
 pub(in crate::editor) fn select_host_automation_lane(

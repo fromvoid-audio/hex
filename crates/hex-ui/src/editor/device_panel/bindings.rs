@@ -675,6 +675,10 @@ pub(super) fn render_parameter(
             }
             let target = automation_target(key.parameter);
             if left {
+                view.map_native_knob(match view.device_panel.controls.get(&key) {
+                    Some(ParameterControl::Float { entity, .. }) => Some(entity.downgrade()),
+                    _ => None,
+                });
                 // This press selects view state before the child decides
                 // whether a value-edit gesture has actually begun.
                 if view.remember_automation_parameter(key.device, target) {

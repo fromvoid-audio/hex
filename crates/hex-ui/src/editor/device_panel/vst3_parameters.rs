@@ -96,7 +96,6 @@ impl ParameterControl {
         }
     }
 
-    #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn as_numeric(&self) -> Option<&Entity<NumericControl>> {
         match self {
             Self::Numeric(control) => Some(control),
@@ -573,6 +572,29 @@ pub(in crate::editor) use render::{refresh, refresh_after_gesture};
 pub(in crate::editor) use render::{test_state, test_touch_state};
 use touch::*;
 pub(in crate::editor) use touch::{hosted_control_is_discrete, touched};
+
+pub(in crate::editor) fn mapped_knob(
+    view: &EditorView,
+    device: DeviceId,
+    parameter: u32,
+    source: hex_lattice_contract::ForeignProcessorBinding,
+) -> Option<Entity<NumericControl>> {
+    let panel = view.device_panel.vst3_parameters.panels.get(&device)?;
+    if panel.source != Some(source) || Some(panel.owner) != view.device_panel.owner {
+        return None;
+    }
+    let knob = panel.knobs.get(&parameter).or_else(|| {
+        panel
+            .follow_knob
+            .as_ref()
+            .filter(|(id, _)| *id == parameter)
+            .map(|(_, knob)| knob)
+    })?;
+    if knob.source != source || knob.output != panel.query.output_identity {
+        return None;
+    }
+    knob.control.as_numeric().cloned()
+}
 
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;

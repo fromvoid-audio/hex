@@ -34,6 +34,7 @@ impl EditorView {
             self.sync_controller_selectors(cx);
             return;
         }
+        self.recording.controller_input.clear_mapping();
         self.recording.controller_input.cancel();
         self.recording.controller_input.step_faulted = false;
         let all_ports_index = self.recording.controller_input.ports.len() + 1;
@@ -225,6 +226,7 @@ impl EditorView {
                     view.recording.controller_input.preferences.value.omni = false;
                     view.recording.controller_input.preferences.value.channel = event.index as u8;
                 }
+                view.recording.controller_input.clear_mapping();
                 view.save_controller_preferences(cx);
                 view.recording.controller_input.failed_expression_revision = None;
                 view.recording.computer_keyboard.hardware_retry_blocked = false;

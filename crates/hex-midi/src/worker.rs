@@ -7,7 +7,7 @@ use crate::native;
 use crate::timebase::TimestampedNoteEvent;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, SyncSender, TryRecvError},
 };
 use std::thread::JoinHandle;
@@ -123,14 +123,24 @@ pub(crate) enum Request {
 pub struct Handle {
     commands: SyncSender<Request>,
     events: Arc<std::sync::Mutex<Receiver<Event>>>,
-    activity: Arc<AtomicU64>,
+    activity: Arc<crate::motion::Activity>,
 }
 
 impl Handle {
     /// Monotonic counter incremented wait-free whenever a connected or passively
     /// monitored input port receives a channel-voice MIDI packet.
     pub fn activity_count(&self) -> u64 {
-        self.activity.load(Ordering::Relaxed)
+        self.activity.count.load(Ordering::Relaxed)
+    }
+
+    /// Select a new target epoch, discarding pending steps and absolute anchors.
+    pub fn configure_knobs(&self, mode: Option<crate::KnobMode>, filter: crate::ChannelFilter) {
+        self.activity.configure(mode, filter);
+    }
+
+    /// Drain coalesced signed travel from active or passively monitored ports.
+    pub fn take_knob_steps(&self) -> i32 {
+        self.activity.take()
     }
 
     pub fn send(&self, command: Command) -> Result<(), &'static str> {
@@ -303,7 +313,7 @@ impl Worker {
         let (events, results) = mpsc::sync_channel(EVENT_CAPACITY);
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
-        let activity = Arc::new(AtomicU64::new(0));
+        let activity = Arc::new(crate::motion::Activity::default());
         let worker_activity = Arc::clone(&activity);
         let wake_tx = commands.clone();
         let thread = std::thread::Builder::new()
@@ -327,7 +337,7 @@ impl Worker {
         let (events, results) = mpsc::sync_channel(EVENT_CAPACITY);
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
-        let activity = Arc::new(AtomicU64::new(0));
+        let activity = Arc::new(crate::motion::Activity::default());
         let worker_activity = Arc::clone(&activity);
         let wake_tx = commands.clone();
         let thread = std::thread::Builder::new()
@@ -382,7 +392,7 @@ mod tests {
         let handle = Handle {
             commands,
             events: Arc::new(std::sync::Mutex::new(results)),
-            activity: Arc::new(AtomicU64::new(0)),
+            activity: Arc::new(crate::motion::Activity::default()),
         };
         handle.send(Command::Discover { request_id: 1 }).unwrap();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -467,7 +477,7 @@ mod tests {
             sender,
             events,
             Arc::new(AtomicBool::new(true)),
-            Arc::new(AtomicU64::new(0)),
+            Arc::new(crate::motion::Activity::default()),
         );
         assert!(cancelled.load(Ordering::Acquire));
         assert!(notes.is_cancelled());
@@ -510,7 +520,7 @@ mod tests {
                     wake_tx,
                     events,
                     stop,
-                    Arc::new(AtomicU64::new(0)),
+                    Arc::new(crate::motion::Activity::default()),
                     retained_tx,
                 )
             })

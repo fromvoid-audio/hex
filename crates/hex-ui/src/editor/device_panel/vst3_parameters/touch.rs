@@ -122,7 +122,10 @@ pub(in crate::editor) fn touched(
         && device.is_some_and(|device| native_control_is_discrete(view, device, touch));
     view.record_capture_automation_vst3_touch(device_id, parameter, value, discrete);
     if let Some(device) = device {
+        view.map_plugin_knob(device, parameter, Some(binding));
         record_native_touch(view, device, touch, sequence, value);
+    } else {
+        view.map_native_knob(None);
     }
     true
 }

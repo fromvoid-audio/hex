@@ -70,6 +70,7 @@ impl EditorView {
         };
         let active_theme = theme::ActiveTheme::get(cx);
         let accent = theme::control_style(active_theme).accent;
+        let mapping = &self.recording.controller_input.mapping;
         let led = div()
             .id("midi-activity-led")
             .debug_selector(move || {
@@ -88,7 +89,7 @@ impl EditorView {
             } else {
                 active_theme.color(theme::PaletteRole::Surface)
             }))
-            .border_color(rgb(if lit {
+            .border_color(rgb(if lit || mapping.enabled {
                 accent
             } else if enabled {
                 active_theme.color(theme::PaletteRole::Muted)
@@ -256,6 +257,44 @@ impl EditorView {
             )
             .children(self.recording.controller_input.port_selector.clone())
             .children(self.recording.controller_input.channel_selector.clone())
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .id("midi-auto-map")
+                            .debug_selector(|| "midi-auto-map".into())
+                            .cursor_pointer()
+                            .child(theme::text(
+                                if self.recording.controller_input.mapping.enabled {
+                                    "auto map · on"
+                                } else {
+                                    "auto map · off"
+                                },
+                            ))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.set_auto_mapping(
+                                    !view.recording.controller_input.mapping.enabled,
+                                );
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("midi-knob-format")
+                            .cursor_pointer()
+                            .child(theme::text(
+                                self.recording.controller_input.mapping.format_label(),
+                            ))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                let input = &mut view.recording.controller_input;
+                                input.mapping.cycle_format();
+                                input.clear_mapping();
+                                cx.notify();
+                            })),
+                    ),
+            )
             .children(self.recording.controller_input.mpe_zone_selector.clone())
             .children(
                 self.recording
