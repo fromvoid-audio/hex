@@ -141,7 +141,7 @@ impl GestureClient {
     }
 }
 
-fn plugin_snapshot(key: GestureKey, origin: PluginParameterOrigin) -> GestureSnapshot {
+pub(crate) fn plugin_snapshot(key: GestureKey, origin: PluginParameterOrigin) -> GestureSnapshot {
     GestureSnapshot {
         key,
         target: GestureTarget::PluginParameter {

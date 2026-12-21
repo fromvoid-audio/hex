@@ -1026,3 +1026,81 @@ fn interrupt_if_source_changed_clears_stale_failed_and_reports_retained_deferred
     );
     assert!(lane.close_safe());
 }
+#[test]
+fn mixed_latch_writers_keep_independent_delivery_and_seal_before_publish() {
+    use DeviceAutomationTakeAction as Action;
+    use DeviceAutomationTakeProgress as Progress;
+    let (files, session, plugin, source) = fixture();
+    let device = session.project().main_devices()[0].id();
+    let target = hex_engine::native_parameter_input_target(
+        session.project(),
+        device,
+        hex_project::DeviceAutomationTarget::HostOutputGain,
+    )
+    .unwrap();
+    let native = DeviceAutomationTakeScope {
+        target: target.into(),
+        stamp: DraftProvenance {
+            gesture_serial: 2,
+            ..plugin.stamp
+        },
+    };
+    let mut lane = Lane::default();
+    lane.begin_latch(&session, None, plugin, source, &files.0)
+        .unwrap();
+    let native_source = DeviceAutomationSource {
+        target: native.target,
+        ..source
+    };
+    lane.begin_latch(&session, None, native, native_source, &files.0)
+        .unwrap();
+    assert!(
+        lane.begin_latch(&session, None, plugin, source, &files.0)
+            .is_err()
+    );
+    let mut send = |scope, action| {
+        lane.receive(&session, None, plugin.context(), scope, &action)
+            .unwrap()
+    };
+    assert!(matches!(
+        send(
+            plugin,
+            Action::AppendVst3(Arc::from([(
+                1,
+                application(plugin, 128, Vst3ApplicationValue::Value(0.75))
+            )]))
+        ),
+        Step::Progress(Progress::Appended)
+    ));
+    assert!(matches!(
+        send(
+            plugin,
+            Action::FinishVst3(application(plugin, 256, Vst3ApplicationValue::Restored))
+        ),
+        Step::Progress(Progress::Sealing)
+    ));
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while !matches!(
+        send(plugin, Action::Poll),
+        Step::Progress(Progress::Deferred)
+    ) {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(matches!(
+        send(native, Action::Abort(DraftAbortReason::Cancelled)),
+        Step::Progress(Progress::Sealing)
+    ));
+    while !matches!(
+        send(native, Action::Poll),
+        Step::Progress(Progress::Retained(_))
+    ) {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(matches!(
+        send(plugin, Action::CommitDeferred),
+        Step::Commit(_, _)
+    ));
+    assert!(lane.close_safe());
+}

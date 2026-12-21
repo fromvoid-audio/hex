@@ -116,15 +116,29 @@ impl Plugins {
     }
 
     pub(in crate::native_audio::plugins) fn parameter_override_cleanup_pending(&self) -> bool {
-        self.parameter_gesture.as_ref().is_some_and(|gesture| {
-            gesture.live.as_ref().is_some_and(|live| {
-                (live.invalidated || gesture.commit_accepted)
-                    && (gesture.pending.is_some() || live.hold.is_some() || live.scratch.is_some())
+        self.parameter_gesture
+            .iter()
+            .chain(&self.held_parameters)
+            .any(|gesture| {
+                gesture.live.as_ref().is_some_and(|live| {
+                    (live.invalidated || gesture.commit_accepted)
+                        && (gesture.pending.is_some()
+                            || live.hold.is_some()
+                            || live.scratch.is_some())
+                })
             })
-        })
     }
 
     pub(in crate::native_audio::plugins) fn poll_parameter_override(
+        &mut self,
+        control: &mut PublicationControl,
+        context: Option<AudioSourceContext>,
+    ) {
+        self.for_each_parameter(|plugins| {
+            plugins.poll_current_parameter_override(control, context)
+        });
+    }
+    fn poll_current_parameter_override(
         &mut self,
         control: &mut PublicationControl,
         context: Option<AudioSourceContext>,

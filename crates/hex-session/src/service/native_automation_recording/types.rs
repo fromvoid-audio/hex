@@ -127,6 +127,10 @@ pub enum DeviceAutomationTakeAction {
     /// Join distinct native lanes on the same live transport. Seal each
     /// with PollDeferred before publishing a revision for any sibling.
     BeginLatch,
+    /// Host controls keep a separate SDK hold per lane until pass release.
+    BeginPluginLatch(crate::device_gesture::PluginParameterOrigin),
+    ChangePluginLatch(crate::device_gesture::PluginParameterValue),
+    ReleasePluginLatch,
     /// Per-take deterministic writer refusal, available only in explicit fixtures.
     #[cfg(feature = "recording-fault-test-support")]
     InjectWriterFailure,
