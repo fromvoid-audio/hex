@@ -574,7 +574,7 @@ impl Playback {
             }
         };
         let confirmed_insert_cut = previous.transport_fade.device_insert_held();
-        match (&mut self.runtime, &mut previous.runtime) {
+        let restarted_midi_chase = match (&mut self.runtime, &mut previous.runtime) {
             (PlaybackRuntime::Session(next), PlaybackRuntime::Session(old)) => (if fenced_restart {
                 next.try_inherit_state_fenced_restart_from(old)
             } else if use_stored_continuation {
@@ -596,13 +596,13 @@ impl Playback {
             } else {
                 next.try_inherit_state_live_from(old)
             })
-            .map(|_| ())
+            .map(|report| report.restarted_midi_chase)
             .map_err(PlaybackHandoffError::Session)?,
             (PlaybackRuntime::Unavailable(error), _)
             | (PlaybackRuntime::Session(_), PlaybackRuntime::Unavailable(error)) => {
                 return Err(PlaybackHandoffError::Session(*error));
             }
-        }
+        };
         if same_control_context
             && !fenced_restart
             && let (Some(next), Some(old)) =
@@ -641,6 +641,10 @@ impl Playback {
         }
         // A fade in progress continues on the inheriting graph's transport.
         *self.transport_fade = std::mem::take(&mut *previous.transport_fade);
+        if restarted_midi_chase {
+            self.transport_fade
+                .begin_midi_chase(transport_fade::audition_frames(self.sample_rate()));
+        }
         Ok(())
     }
 

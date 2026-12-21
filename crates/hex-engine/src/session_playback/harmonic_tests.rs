@@ -268,6 +268,7 @@ fn first_paint_preserves_all_64_held_or_released_analytic_voices_and_undo_stays_
                 Ok(SessionHandoffReport {
                     cancelled_pending: [None; MAX_TRACKS],
                     cancelled_pending_len: 0,
+                    restarted_midi_chase: false,
                     running_audio_restart: false,
                 })
             );

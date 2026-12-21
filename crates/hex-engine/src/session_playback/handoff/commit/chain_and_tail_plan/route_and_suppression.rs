@@ -41,6 +41,7 @@ impl RouteAndSuppressionPlan {
             report: SessionHandoffReport {
                 cancelled_pending: [None; MAX_TRACKS],
                 cancelled_pending_len: 0,
+                restarted_midi_chase: false,
                 running_audio_restart: false,
             },
             source_changed: false,

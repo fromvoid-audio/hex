@@ -358,6 +358,12 @@ impl SessionPlayback {
                         anchor: None,
                     },
                 )
+                .map(|mut report| {
+                    report.restarted_midi_chase = report.running_audio_restart
+                        && !confirmed_insert
+                        && error == SessionPlaybackError::MutableInstrumentChase;
+                    report
+                })
             }
             result => result,
         };

@@ -725,3 +725,32 @@ fn project_tap_offsets_compose_and_restore_across_nested_declick_parts() {
         .unwrap();
     assert_eq!(seen, [(31, F), (31 + F, 512 - F), (0, 2)]);
 }
+
+#[test]
+fn midi_chase_bridge_tracks_the_last_mix_across_short_blocks_and_repeated_edits() {
+    let render = |block| {
+        let mut fade = super::TransportFade::default();
+        let mut out = [[-0.5, 0.5]; 96];
+        fade.apply(&mut [[0.5, -0.5]], F as u32);
+        fade.begin_midi_chase(AUDITION as u32);
+        for part in out[..17].chunks_mut(block) {
+            fade.apply(part, F as u32);
+        }
+        fade.begin_midi_chase(AUDITION as u32);
+        out[17..].fill([0.75, -0.75]);
+        for part in out[17..].chunks_mut(block) {
+            fade.apply(part, F as u32);
+        }
+        out
+    };
+    let expected = render(128);
+    assert_eq!(render(1), expected);
+    assert_eq!(render(16), expected);
+    assert!((expected[0][0] - 0.5).abs() <= 1.0 / AUDITION as f32 + f32::EPSILON);
+    assert!((expected[17][0] - expected[16][0]).abs() < 1.0 / AUDITION as f32);
+    assert!(
+        expected[17 + AUDITION - 1..]
+            .iter()
+            .all(|v| *v == [0.75, -0.75])
+    );
+}

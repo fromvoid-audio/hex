@@ -202,6 +202,7 @@ impl SessionPlayback {
             return Ok(SessionHandoffReport {
                 cancelled_pending,
                 cancelled_pending_len,
+                restarted_midi_chase: false,
                 running_audio_restart: running_restart || running_relocate,
             });
         }
@@ -284,6 +285,7 @@ impl SessionPlayback {
         Ok(SessionHandoffReport {
             cancelled_pending,
             cancelled_pending_len,
+            restarted_midi_chase: false,
             running_audio_restart: running_restart || running_relocate,
         })
     }

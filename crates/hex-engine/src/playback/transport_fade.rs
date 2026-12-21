@@ -193,9 +193,48 @@ pub(crate) struct TransportFade {
     /// The latest completed deferred action, until taken.
     completion: Option<TransportFadeCompletion>,
     device_insert_cut: Option<DeviceInsertCut>,
+    last_mix: Option<Frame>,
+    chase: Option<ChaseBridge>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ChaseBridge {
+    from: Frame,
+    left: u32,
+    total: u32,
 }
 
 impl TransportFade {
+    /// An edited gate can require a new oscillator at the current cursor.
+    /// Bridge the old endpoint for one millisecond without delaying the new
+    /// graph or rendering the retired one. Work before transport gain so a
+    /// concurrent stop still fades to zero and monitor sounds stay separate.
+    pub(crate) fn begin_midi_chase(&mut self, frames: u32) {
+        self.chase = self.last_mix.map(|from| ChaseBridge {
+            from,
+            left: frames,
+            total: frames,
+        });
+    }
+
+    fn smooth_midi_chase(&mut self, output: &mut [Frame]) {
+        if let Some(bridge) = &mut self.chase {
+            for frame in output.iter_mut().take(bridge.left as usize) {
+                bridge.left -= 1;
+                let weight = bridge.left as f32 / bridge.total as f32;
+                for (sample, from) in frame.iter_mut().zip(bridge.from) {
+                    *sample = from * weight + *sample * (1.0 - weight);
+                }
+            }
+            if bridge.left == 0 {
+                self.chase = None;
+            }
+        }
+        if let Some(&last) = output.last() {
+            self.last_mix = Some(last);
+        }
+    }
+
     pub(crate) fn pending(&self) -> Option<PlaybackAction> {
         self.pending.map(Pending::action)
     }
@@ -328,6 +367,7 @@ impl TransportFade {
     /// Apply this part's gain and advance both ramps. Returns true when the
     /// pending action's fade has completed and it must now be applied.
     pub(crate) fn apply(&mut self, output: &mut [Frame], frames: u32) -> bool {
+        self.smooth_midi_chase(output);
         if self.pending.is_none() && self.in_left == 0 {
             return false;
         }
