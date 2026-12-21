@@ -1222,24 +1222,30 @@ fn split_reads_must_cover_the_original_source_without_processing() {
     let split = AudioEvents::identity(100)
         .edited(AudioEventEdit::Split { at: 50 }, 100)
         .unwrap();
-    assert!(split.reads_original_frames(100));
-    assert!(!split.reads_original_frames(101));
+    assert_eq!(split.original_frame_gain(100), Some(crate::ClipGain::UNITY));
+    assert_eq!(split.original_frame_gain(101), None);
 
     let mut changed = split.clone();
     changed.events[1].gain = crate::ClipGain::new(-6_000).unwrap();
-    assert!(!changed.reads_original_frames(100));
+    assert_eq!(changed.original_frame_gain(100), None);
+
+    changed.events[0].gain = changed.events[1].gain;
+    assert_eq!(
+        changed.original_frame_gain(100),
+        Some(changed.events[0].gain)
+    );
 
     let mut shifted = split.clone();
     shifted.events[1].source_start = 25;
-    assert!(!shifted.reads_original_frames(100));
+    assert_eq!(shifted.original_frame_gain(100), None);
 
     let mut faded = split.clone();
     faded.events[0].fade =
         Some(AudioEventFade::new(0, crate::ClipFade::new(50, 0, 8, 0).unwrap()).unwrap());
-    assert!(!faded.reads_original_frames(100));
+    assert_eq!(faded.original_frame_gain(100), None);
 
     let gap = split
         .edited(AudioEventEdit::Delete { start: 30, end: 50 }, 100)
         .unwrap();
-    assert!(!gap.reads_original_frames(100));
+    assert_eq!(gap.original_frame_gain(100), None);
 }

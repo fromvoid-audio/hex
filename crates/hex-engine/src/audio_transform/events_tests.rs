@@ -637,13 +637,43 @@ fn uniform_event_gain_and_mute_compile_without_derived_pcm_or_resident_requireme
             .all(|sample| *sample == [0.0; 2])
     );
 
-    // Restore active state, then split into two active events: non-uniform
-    // split events still require resident source preparation.
+    // Splitting the gained event preserves both its amplitude and streaming.
     assert!(editor.undo());
     editor
         .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 4_000 },
+        }))
+        .unwrap();
+    let split = editor.project().clip(clip).unwrap();
+    assert!(!AudioTransformPreparation::clip_requires_resident_source(
+        split
+    ));
+    assert_eq!(
+        render(&prepare(&editor, &media, &transforms), 0, 8_000, 127),
+        scaled
+    );
+    let streamed = transforms
+        .compile_clip(
+            editor.project(),
+            split,
+            editor.project().asset(split.asset()).unwrap(),
+            PreparedAudioSourceRef::Streamed(&stream),
+        )
+        .unwrap()
+        .unwrap();
+    assert!(streamed.is_streamed());
+    assert_eq!(streamed.metadata.unwrap().gain, expected_linear);
+    assert_eq!(transforms.retained_pcm_bytes(), 0);
+
+    // Differing gains still need per-event processing.
+    editor
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::SetGain {
+                event: 2,
+                gain: ClipGain::UNITY,
+            },
         }))
         .unwrap();
     assert!(AudioTransformPreparation::clip_requires_resident_source(

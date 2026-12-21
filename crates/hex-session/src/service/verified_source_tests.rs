@@ -2833,6 +2833,24 @@ fn file_backed_uniform_event_gain_edits_stay_streamed_under_tight_resident_frame
         -9_000
     );
 
+    let split = run(
+        &service,
+        Request::Edit(Command::from(hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation: hex_project::AudioEventEdit::Split { at: 4_000 },
+        })),
+    );
+    assert!(split.error.is_none(), "{:?}", split.error);
+    assert!(!split.state.audio_clip_waveforms.contains_key(&clip));
+    assert!(
+        !hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+            split.state.project.clip(clip).unwrap()
+        )
+    );
+    let restored = run(&service, Request::Undo);
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert_eq!(restored.state.project, undone.state.project);
+
     // Setting an Outer fade envelope or LegacyRoot fades after a uniform event
     // gain edit must also stay streamed without triggering bounded source
     // window decoding or derived PCM materialization.

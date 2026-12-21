@@ -484,7 +484,11 @@ impl AudioPreparationCustody {
                     } else {
                         clip.source_phase()
                     },
-                    gain: clip.gain().linear(),
+                    gain: clip.gain().linear()
+                        * clip
+                            .audio_edit()
+                            .and_then(|edit| edit.direct_frame_event_gain(clip))
+                            .map_or(1.0, |gain| gain.linear()),
                     looping: !transformed && stream_view.is_none() && clip.looping(),
                     reversed: reverse_view.is_some(),
                     fade: if let Some(fade) = direct_fade {

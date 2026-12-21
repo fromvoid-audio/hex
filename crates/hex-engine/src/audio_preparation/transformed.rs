@@ -187,7 +187,7 @@ pub(super) fn pitched_source_index(
 pub(super) fn requires_transformed_origin(clip: &hex_project::Clip) -> bool {
     clip.audio_edit().is_some_and(|edit| {
         !edit.is_direct_frame_view()
-            && !edit.is_direct_frame_split(clip)
+            && edit.direct_frame_event_gain(clip).is_none()
             && !edit.is_long_inactive_warp_root(clip.duration())
     })
 }
