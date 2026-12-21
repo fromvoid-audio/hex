@@ -2962,3 +2962,62 @@ fn metronome_toolbar_icon_blinks_on_beats_when_enabled_without_rerendering_edito
         "stopping playback while metronome is enabled must return to resting left-filled state"
     );
 }
+
+#[gpui::test]
+fn automation_drag_reuses_other_tracks_during_playback_updates(cx: &mut TestAppContext) {
+    use crate::editor::device_automation::host_tests::{dotted_lane_point, header_assign};
+    let (project, tracks, _) = three_track_audio_project();
+    let mut model = Editor::new(project, 8).unwrap();
+    let Created::Device(device) = model
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: tracks[0],
+            before: None,
+            state: hex_engine::default_native_device_state(hex_devices::delay::TYPE_ID).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected delay")
+    };
+    let (handle, editor) = open_hosted_editor_window(cx, model.project().clone());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1200.), px(800.)));
+    visual.run_until_parked();
+    let target = hex_lattice_contract::DeviceAutomationTarget::HostOutputGain;
+    header_assign(
+        &mut visual,
+        &editor,
+        crate::editor::device_panel::DevicePanelOwner::Track(tracks[0]),
+        target,
+    );
+    let at = dotted_lane_point(&mut visual, device, target, 0.6);
+    let mods = Modifiers {
+        platform: true,
+        ..Default::default()
+    };
+    visual.simulate_mouse_down(at, MouseButton::Left, mods);
+    let builds = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, cx| {
+            assert!(view.tracks.automation_view.devices.point_draft_active());
+            view.timeline_caches
+                .clip_content_cache
+                .build_count(tracks[1], cx)
+                .unwrap()
+        })
+    };
+    let mut prior = None;
+    for offset in [3., 6., 9., 12.] {
+        visual.simulate_mouse_move(point(at.x, at.y + px(offset)), MouseButton::Left, mods);
+        editor.update(&mut visual, |view, cx| {
+            view.audio_pub.offline_cursor = (offset * 100.) as u64;
+            view.sync_playhead_and_position_subviews(cx, true);
+        });
+        visual.run_until_parked();
+        let count = builds(&visual);
+        assert_eq!(
+            *prior.get_or_insert(count),
+            count,
+            "unrelated clips rebuilt during automation drag"
+        );
+    }
+    visual.simulate_mouse_up(at, MouseButton::Left, mods);
+}

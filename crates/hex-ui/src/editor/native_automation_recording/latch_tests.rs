@@ -26,6 +26,7 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
     });
     let mut step: usize = 0;
     let mut first = None;
+    let mut paused_at = None;
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         fixture
@@ -75,6 +76,35 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
                 };
                 if touch.end_sent != Some(End::Release) || touch.key() != first.unwrap() {
                     return false;
+                }
+                if step == 1 {
+                    let clock = view.current_pass_clock().unwrap();
+                    let start = *paused_at.get_or_insert(clock.content_frame);
+                    if clock.content_frame < start + 512 {
+                        return false;
+                    }
+                    let state = view.state.as_ref().unwrap();
+                    let lane = crate::editor::device_automation::Entry::read(
+                        &state.project,
+                        view.project_generation,
+                        crate::editor::device_panel::DevicePanelOwner::Main,
+                        device,
+                        automation_target(DRY_WET),
+                    )
+                    .unwrap();
+                    let mut spans = Vec::new();
+                    let tip = view.visit_native_automation_preview(
+                        &lane,
+                        state.revision,
+                        &state.project,
+                        |a, b| spans.push((a, b)),
+                    );
+                    assert_eq!(tip, Some((clock.content_frame, 0.2)));
+                    assert!(
+                        spans
+                            .iter()
+                            .any(|&(a, b)| a.0 <= start && b == tip.unwrap() && a.1 == b.1)
+                    );
                 }
                 if step == 4 {
                     view.finish_automation_pass_before_stop();
