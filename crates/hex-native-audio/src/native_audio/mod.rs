@@ -1,7 +1,7 @@
 //! Desktop composition on the existing Session worker. UI receives a Client,
 //! never an output, source pair, bank, preparation owner or joining request.
 use crate::{
-    audio_policy::{AudioPolicy, MAX_RESIDENT_FRAMES},
+    audio_policy::{AudioPolicy, max_resident_frames},
     native_sources::DomainSources,
 };
 use hex_audio::{AudioCandidatePreparationToken, AudioCandidateTicket, WorkerPreparedOutput};
@@ -159,7 +159,7 @@ pub fn backend(
     sink.plugins.set_diagnostics(log);
     let service = Service::with_audio_sink_and_claimed_recovery(
         32,
-        MAX_RESIDENT_FRAMES,
+        max_resident_frames(),
         recovery,
         Box::new(sink),
         resident_native,

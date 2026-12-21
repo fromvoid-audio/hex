@@ -106,7 +106,7 @@ pub(super) fn compose(
         if fork_count
             .checked_mul(source.frames.len())
             .and_then(|frames| frames.checked_mul(std::mem::size_of::<Frame>()))
-            .is_none_or(|bytes| bytes > super::MAX_RETAINED_DERIVED_BYTES)
+            .is_none_or(|bytes| bytes > super::retained_audio_limit_bytes())
         {
             return Err(Invalid(
                 "event warp sources exceed the prepared audio budget",

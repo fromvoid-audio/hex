@@ -8,7 +8,7 @@ use super::{
     verified_graph_edit,
 };
 use crate::{
-    audio_policy::{AudioPolicy, MAX_RESIDENT_FRAMES, RUNTIME_CELLS},
+    audio_policy::{AudioPolicy, RUNTIME_CELLS, max_resident_frames},
     native_sources::DomainSources,
 };
 use hex_audio::{
@@ -396,7 +396,7 @@ impl NativeAudioSink {
                         n.checked_add(bytes)
                     });
             let storage = input_bytes.and_then(|bytes| {
-                let maximum = usize::try_from(MAX_RESIDENT_FRAMES)
+                let maximum = usize::try_from(max_resident_frames())
                     .ok()?
                     .checked_mul(std::mem::size_of::<hex_engine::Frame>())?;
                 let prepared = usize::try_from(quote.prepared_pcm_frames)

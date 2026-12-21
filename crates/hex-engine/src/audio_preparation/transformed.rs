@@ -369,7 +369,7 @@ pub(crate) fn prepared_pcm_frames_for(
             n.checked_add(frames)
                 .filter(|frames| {
                     *frames
-                        <= (crate::audio_transform::MAX_RETAINED_DERIVED_BYTES
+                        <= (crate::audio_transform::retained_audio_limit_bytes()
                             / mem::size_of::<crate::Frame>()) as u64
                 })
                 .ok_or(AudioStorageError::Capacity)

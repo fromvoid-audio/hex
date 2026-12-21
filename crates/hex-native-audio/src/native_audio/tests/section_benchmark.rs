@@ -30,7 +30,7 @@
 //! callback revision, not a physical-device or UI measurement.
 use super::resident_preview::ResidentHarness;
 use super::*;
-use crate::audio_policy::MAX_RESIDENT_FRAMES;
+use crate::audio_policy::max_resident_frames;
 use hex_project::{BeatTime, Command, ElementColor, SectionId, TrimEdge};
 use hex_session::service::{
     ProjectSource,
@@ -306,12 +306,12 @@ fn section_edit_benchmark() {
     let duplicate_only = std::env::var_os("HEX_SECTION_BENCH_DUPLICATE_ONLY").is_some();
     let mut h = if recovery {
         ResidentHarness::with_recovery_at_rate(
-            MAX_RESIDENT_FRAMES,
+            max_resident_frames(),
             directory.join("untitled.hex-journal"),
             44_100,
         )
     } else {
-        ResidentHarness::with_frame_limit_at_rate(MAX_RESIDENT_FRAMES, 44_100)
+        ResidentHarness::with_frame_limit_at_rate(max_resident_frames(), 44_100)
     };
     let outcomes = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&outcomes);
