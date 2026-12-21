@@ -211,6 +211,7 @@ pub(in super::super) fn same_translated_domain(a: &AudioClipDomain, b: &AudioCli
 
 pub(super) fn direct_clip(
     clip: &hex_project::Clip,
+    window_offset: u64,
     source: PreparedAudioSourceRef<'_>,
 ) -> Result<Clip, Invalid> {
     let compiled = match source {
@@ -218,7 +219,9 @@ pub(super) fn direct_clip(
             audio.clone(),
             clip.start(),
             clip.duration(),
-            clip.source_offset(),
+            clip.source_offset()
+                .checked_sub(window_offset)
+                .ok_or(Invalid("audio window starts after clip source"))?,
             clip.source_length(),
             clip.looping(),
             clip.fade(),

@@ -216,7 +216,29 @@ fn native_repeat_preparation_preserves_midcycle_source_phase_and_seek() {
     if !super::super::session_source_tests::supported("native_frame_repeat_phase") {
         return;
     }
-    let (project, bank, source) = phased_frame_fixture();
+    for processed in [false, true] {
+        check_native_repeat_phase(processed);
+    }
+}
+
+fn check_native_repeat_phase(processed: bool) {
+    let (mut project, bank, source) = phased_frame_fixture();
+    if processed {
+        let clip = project.tracks()[0].clips()[0].id();
+        let mut editor = Editor::new(project, 8).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipSourceGain {
+                    clip,
+                    points: vec![hex_project::SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 32_768,
+                    }],
+                },
+            ))
+            .unwrap();
+        project = editor.project().clone();
+    }
     let mut custody = AudioPreparationCustody::try_new_on_control().unwrap();
     let token = custody
         .begin_input_on_control(
@@ -232,7 +254,12 @@ fn native_repeat_preparation_preserves_midcycle_source_phase_and_seek() {
     );
     let revision = custody.revision.owner_for_test().unwrap().as_ref();
     let clip = &revision.arrangement().tracks()[0].clips[0];
-    assert_eq!(clip.metadata.as_ref().unwrap().source_phase, 2);
+    let metadata = clip.metadata.as_ref().unwrap();
+    if processed {
+        assert_eq!(metadata.source_phase, 2);
+    } else {
+        assert_eq!(metadata.frame_view.unwrap().span(0), Some((3, 2)));
+    }
     assert_eq!(
         custody
             .capacity_report()
@@ -246,7 +273,8 @@ fn native_repeat_preparation_preserves_midcycle_source_phase_and_seek() {
     for block in actual.chunks_mut(3) {
         renderer.render(block).unwrap();
     }
-    let expected: [_; 12] = std::array::from_fn(|n| source[1 + (2 + n) % 4]);
+    let gain = if processed { 0.5 } else { 1.0 };
+    let expected: [_; 12] = std::array::from_fn(|n| source[1 + (2 + n) % 4].map(|v| v * gain));
     assert_eq!(actual, expected);
     renderer.seek(5);
     let mut seek = [[0.0; 2]; 5];

@@ -3007,4 +3007,31 @@ fn raw_loop_intro_stays_streamed_across_undo_and_redo() {
     assert_eq!(undo.state.project, imported.state.project);
     let redo = run(&service, Request::Redo);
     assert_eq!(redo.state.project, looped.state.project);
+
+    // Move the play start inside the loop. The first pass is now partial.
+    let phased = run(
+        &service,
+        Request::Edit(Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::PlayStart { position: 2_500 },
+        })),
+    );
+    let edit = phased
+        .state
+        .project
+        .clip(clip)
+        .unwrap()
+        .audio_edit()
+        .unwrap();
+    assert_eq!(edit.repeat_lead_in, None);
+    assert_eq!(edit.placement.unwrap().cycle_phase, 500);
+    assert!(!phased.state.audio_clip_waveforms.contains_key(&clip));
+    assert_eq!(
+        run(&service, Request::Undo).state.project,
+        looped.state.project
+    );
+    assert_eq!(
+        run(&service, Request::Redo).state.project,
+        phased.state.project
+    );
 }

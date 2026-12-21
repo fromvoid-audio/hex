@@ -182,6 +182,25 @@ mod tests {
     }
 
     #[test]
+    fn raw_cycle_projects_the_first_and_repeated_asset_peaks() {
+        let (projection, waveform) = direct_projection(AudioViewResizeOperation::CycleRange {
+            start: 4,
+            end: 6,
+            looping: true,
+        });
+        for frame in [2, 4, 6] {
+            assert_eq!(
+                projection.peaks(&waveform, frame..frame + 1).unwrap()[0].max,
+                0.4
+            );
+            assert_eq!(
+                projection.peaks(&waveform, frame + 1..frame + 2).unwrap()[0].max,
+                0.5
+            );
+        }
+    }
+
+    #[test]
     fn raw_slide_projects_asset_peaks_without_a_prepared_copy() {
         let (projection, waveform) =
             direct_projection(AudioViewResizeOperation::Slide { ticks: 1 });

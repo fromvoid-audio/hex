@@ -1468,6 +1468,18 @@ fn repeated_cycle_pyramids_share_the_waveform_cache_budget() {
         ids.push(id);
     }
     for id in ids {
+        // A processed root exercises the waveform cache. Raw repeats use asset peaks.
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipSourceGain {
+                    clip: id,
+                    points: vec![hex_project::SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 32_768,
+                    }],
+                },
+            ))
+            .unwrap();
         let end = editor.project().clip(id).unwrap().start() + 16_000;
         editor
             .execute(Command::from(
