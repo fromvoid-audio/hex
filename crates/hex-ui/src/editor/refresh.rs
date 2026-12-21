@@ -118,7 +118,6 @@ impl super::EditorView {
 #[gpui::test]
 fn callback_changes_refresh_only_the_visible_audio_settings(cx: &mut gpui::TestAppContext) {
     use super::theme_settings::click_tab;
-    use gpui::AppContext;
 
     cx.update(super::bind_editor_keys);
     let (handle, editor) = super::rendered_test_fixture::editor_window(
