@@ -47,6 +47,15 @@ impl gpui::Render for Card {
 
 #[gpui::test]
 fn vst3_knob_release_after_refresh_unblocks_automation(cx: &mut gpui::TestAppContext) {
+    exercise_knob(cx, false);
+}
+
+#[gpui::test]
+fn latched_controller_resumes_after_pointer_and_quiet_release(cx: &mut gpui::TestAppContext) {
+    exercise_knob(cx, true);
+}
+
+fn exercise_knob(cx: &mut gpui::TestAppContext, latch: bool) {
     let _serial = hex_audio::worker_fixture::serial_output();
     let (mut output, _backend) =
         hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
@@ -110,6 +119,55 @@ fn vst3_knob_release_after_refresh_unblocks_automation(cx: &mut gpui::TestAppCon
     let down = visual.debug_bounds(selector).unwrap().center();
     let release = gpui::point(down.x + px(8.0), down.y);
     let mods = Modifiers::default();
+    if latch {
+        editor.update(&mut visual, |view, _| {
+            // Keep the synthetic panel independent of the offline worker while
+            // the controller's quiet timer runs.
+            view.diagnostics.poll_cadence = Default::default();
+            view.recording.mode.set_normal_record(true);
+            view.recording.mode.set_automation_record(true);
+            view.recording.console_automation.latch_for_test();
+            view.audio
+                .as_ref()
+                .unwrap()
+                .status()
+                .unwrap()
+                .playing
+                .store(true, std::sync::atomic::Ordering::Release);
+        });
+        visual.simulate_mouse_down(down, MouseButton::Left, mods);
+        visual.simulate_mouse_move(release, MouseButton::Left, mods);
+        visual.simulate_mouse_up(release, MouseButton::Left, mods);
+        let first = editor.read_with(&visual, |view, _| {
+            let active = view.device_panel.gesture.snapshot().expect("latched take");
+            assert!(view.owns_vst3_recording(active.key));
+            assert!(!view.device_panel.gesture.has_pending_terminal());
+            assert!(active.plugin_value.unwrap().normalized() > 0.0);
+            active
+        });
+        let mut previous = first.plugin_value.unwrap().normalized();
+        for steps in [-12, 24, -6] {
+            editor.update(&mut visual, |view, cx| {
+                view.mapped_knob()
+                    .unwrap()
+                    .update(cx, |knob, cx| knob.adjust_from_controller(steps, cx));
+            });
+            visual.run_until_parked();
+            visual
+                .executor()
+                .advance_clock(std::time::Duration::from_millis(300));
+            visual.run_until_parked();
+            editor.read_with(&visual, |view, _| {
+                let active = view.device_panel.gesture.snapshot().expect("latched take");
+                assert_eq!(first.key, active.key);
+                assert!(!view.device_panel.gesture.has_pending_terminal());
+                let value = active.plugin_value.unwrap().normalized();
+                assert!((value - previous) * f64::from(steps) > 0.0, "{active:?}");
+                previous = value;
+            });
+        }
+        return;
+    }
     visual.simulate_mouse_down(down, MouseButton::Left, mods);
     editor.read_with(&visual, |view, _| {
         let panel = &view.device_panel.vst3_parameters.panels[&device];
