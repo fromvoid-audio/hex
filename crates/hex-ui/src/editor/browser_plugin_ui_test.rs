@@ -2394,3 +2394,97 @@ fn browser_vst3_scan_button_live_updates_label_when_option_is_held(cx: &mut Test
     let released_width = visual.debug_bounds("browser-vst3-scan").unwrap().size.width;
     assert_eq!(released_width, normal_width);
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+fn browser_vst3_quick_scan_without_helper_refreshes_deleted_plugins(cx: &mut TestAppContext) {
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let root = directory.0.canonicalize().unwrap();
+    let path = root.join("plugin-catalog.json");
+    let catalog = original_plugin_catalog(root.join("Deleted.vst3"));
+    std::fs::write(&path, serde_json::to_vec(&catalog).unwrap()).unwrap();
+    std::fs::create_dir(root.join("New.vst3")).unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    wait_for_plugin_scan(&mut visual, &editor);
+    editor.update(&mut visual, |view, cx| {
+        view.set_plugin_test_app(None, root.join("browser.json"));
+        view.set_plugin_test_roots(vec![root]);
+        view.select_browser_source(BrowserSection::Plugins, cx);
+        view.apply_plugin_catalog(catalog, cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-vst3-row-0").is_some());
+    let scan = visual.debug_bounds("browser-vst3-scan").unwrap();
+    visual.simulate_click(scan.center(), Modifiers::default());
+    wait_for_plugin_scan(&mut visual, &editor);
+    editor.read_with(&visual, |view, cx| {
+        assert!(
+            view.browser_visible_plugins(cx).is_empty(),
+            "deleted plugin still visible"
+        );
+        assert!(view.browser.plugins.status.contains("1 removed"));
+        assert!(
+            view.browser
+                .plugins
+                .status
+                .contains("discovery unavailable")
+        );
+        assert!(view.browser.plugins.diagnostics.is_none());
+    });
+    assert!(
+        hex_plugin_catalog::Catalog::load(&path)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+fn browser_vst3_scan_during_catalog_load_can_be_cancelled_or_run_after_restore(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let root = directory.0.canonicalize().unwrap();
+    let path = root.join("plugin-catalog.json");
+    let catalog = original_plugin_catalog(root.join("Deleted.vst3"));
+    std::fs::write(&path, serde_json::to_vec(&catalog).unwrap()).unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    wait_for_plugin_scan(&mut visual, &editor);
+    for cancel in [true, false] {
+        editor.update(&mut visual, |view, cx| {
+            view.set_plugin_test_app(None, root.join("browser.json"));
+            view.set_plugin_test_roots(vec![root.clone()]);
+            view.select_browser_source(BrowserSection::Plugins, cx);
+            // Hold the loading state across clicks independently of filesystem speed.
+            view.browser.plugins.loading = true;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        for _ in 0..if cancel { 2 } else { 1 } {
+            let scan = visual.debug_bounds("browser-vst3-scan").unwrap();
+            visual.simulate_click(scan.center(), Modifiers::default());
+            visual.run_until_parked();
+        }
+        assert_eq!(
+            hex_plugin_catalog::Catalog::load(&path)
+                .unwrap()
+                .entries
+                .len(),
+            1
+        );
+        editor.update(&mut visual, |view, cx| {
+            view.browser.plugins.loading = false;
+            view.start_plugin_catalog(cx);
+        });
+        wait_for_plugin_scan(&mut visual, &editor);
+        assert_eq!(
+            hex_plugin_catalog::Catalog::load(&path)
+                .unwrap()
+                .entries
+                .len(),
+            usize::from(cancel)
+        );
+    }
+}

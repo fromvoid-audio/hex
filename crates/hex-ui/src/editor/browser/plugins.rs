@@ -55,6 +55,8 @@ pub(super) struct Plugins {
     writable: bool,
     app: Option<PathBuf>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    queued_scan: Option<PluginScan>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     cancellation: Option<hex_plugin_catalog::worker::Cancellation>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     scan_progress: Option<gpui::Task<()>>,
@@ -373,6 +375,12 @@ impl EditorView {
                             format!("{} · {error}", view.browser.plugins.status);
                     }
                 }
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                if let Some(request) = view.browser.plugins.queued_scan.take()
+                    && view.browser.plugins.writable
+                {
+                    view.start_plugin_scan(request, cx);
+                }
                 cx.notify();
             });
         })
@@ -384,9 +392,13 @@ impl EditorView {
         target_os = "macos",
         target_arch = "aarch64"
     ))]
-    pub(super) fn set_plugin_test_app(&mut self, app: PathBuf, preferences: PathBuf) {
+    pub(super) fn set_plugin_test_app(
+        &mut self,
+        app: impl Into<Option<PathBuf>>,
+        preferences: PathBuf,
+    ) {
         self.browser.preferences_path = Some(preferences);
-        self.browser.plugins.app = Some(app);
+        self.browser.plugins.app = app.into();
         self.browser.plugins.writable = true;
     }
     #[cfg(all(
@@ -490,27 +502,36 @@ impl EditorView {
         let has_source = sources.system
             || sources.user
             || (sources.custom_enabled && sources.custom_folder.is_some());
-        let can_scan = state.app.is_some()
-            && state.writable
-            && !state.loading
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let queued = state.queued_scan.is_some();
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        let queued = false;
+        let can_scan = cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && (state.loading || state.writable)
             && !state.busy
             && !state.picking
             && !self.browser.preferences_loading
             && self.browser.preferences_writable
             && has_source;
-        let scan_label = scan_button_label(state.busy, can_scan, self.interaction.option_held);
+        let cancelling = state.busy || queued;
+        let scan_label = scan_button_label(cancelling, can_scan, self.interaction.option_held);
+        let cleanup_only = !state.loading && state.app.is_none() && can_scan;
         let scan_button = div()
             .id("scan-vst3")
             .debug_selector(|| "browser-vst3-scan".into())
             .text_xs()
             .cursor_pointer()
-            .tooltip(|_, cx| {
-                layout::browser_label_tooltip(
-                    "scan for new or changed vst3 · option-click to rescan all · executes trusted plugin code",
-                    cx,
-                )
+            .tooltip(move |_, cx| {
+                let hint = if cancelling {
+                    "cancel scan"
+                } else if cleanup_only {
+                    "remove missing vst3 entries · start hex with ./launch to discover plugins"
+                } else {
+                    "scan for new or changed vst3 · option-click to rescan all · executes trusted plugin code"
+                };
+                layout::browser_label_tooltip(hint, cx)
             })
-            .text_color(rgb(active_theme.color(if can_scan || state.busy {
+            .text_color(rgb(active_theme.color(if can_scan || cancelling {
                 theme::PaletteRole::Text
             } else {
                 theme::PaletteRole::Muted
@@ -518,6 +539,11 @@ impl EditorView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
+                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                    if view.browser.plugins.queued_scan.take().is_some() {
+                        cx.notify();
+                        return;
+                    }
                     if view.browser.plugins.busy {
                         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                         if let Some(cancel) = &view.browser.plugins.cancellation {
@@ -566,8 +592,12 @@ impl EditorView {
                 div()
                     .text_xs()
                     .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
-                    .child(theme::text(if state.loading {
+                    .child(theme::text(if queued {
+                        "vst3 scan queued · loading catalog…"
+                    } else if state.loading || self.browser.preferences_loading {
                         "loading plugin catalog…"
+                    } else if !self.browser.preferences_writable {
+                        "browser preferences unavailable · check browser settings"
                     } else if !has_source && !state.busy {
                         "enable a vst3 scan source in browser settings"
                     } else {

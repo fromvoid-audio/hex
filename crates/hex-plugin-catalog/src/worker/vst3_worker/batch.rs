@@ -159,25 +159,16 @@ fn missing_bundle(path: &Path, roots: &[PathBuf]) -> bool {
 
 /// Reclaim module, class and byte capacity before admitting replacements.
 /// Only paths from the starting catalog are candidates for the final update.
-fn stage_folder(
-    staged: &mut Catalog,
-    roots: &[PathBuf],
-    bundles: &[PathBuf],
-) -> Result<BTreeSet<PathBuf>, String> {
-    let mut paths: BTreeSet<_> = bundles.iter().collect();
+fn stage_folder(staged: &mut Catalog, roots: &[PathBuf], bundles: &[PathBuf]) -> BTreeSet<PathBuf> {
     let mut removed = BTreeSet::new();
     staged.entries.retain(|entry| {
-        if paths.contains(&entry.path) || !missing_bundle(&entry.path, roots) {
+        if bundles.binary_search(&entry.path).is_ok() || !missing_bundle(&entry.path, roots) {
             return true;
         }
         removed.insert(entry.path.clone());
         false
     });
-    paths.extend(staged.entries.iter().map(|entry| &entry.path));
-    if paths.len().saturating_add(staged.clap_entries.len()) > crate::MAX_MODULES {
-        return Err("plugin catalog module capacity reached before scanning".into());
-    }
-    Ok(removed)
+    removed
 }
 
 /// Run the requested folder policy with a common per-bundle deadline.
@@ -189,12 +180,38 @@ pub fn scan_folders_with_mode(
     deadline: ScanDeadline,
     mode: ScanMode,
 ) -> Update {
+    scan_folder_batch(catalog_path, roots, token, Some((app, deadline, mode)))
+}
+
+/// Reconcile existing records without launching native code or admitting new bundles.
+pub fn refresh_vst3_folders(catalog_path: &Path, roots: &[PathBuf], token: Token) -> Update {
+    scan_folder_batch(catalog_path, roots, token, None)
+}
+
+fn scan_folder_batch(
+    catalog_path: &Path,
+    roots: &[PathBuf],
+    token: Token,
+    discovery: Option<(&Path, ScanDeadline, ScanMode)>,
+) -> Update {
     let mut diagnostics = None;
     let mut run = || -> Result<_, String> {
         let mut staged = Catalog::load(catalog_path)?;
         let enumeration = crate::format::backend(crate::PluginFormat::Vst3)
             .enumerate(roots, &mut || token.cancelled())?;
-        let removed = stage_folder(&mut staged, roots, &enumeration.bundles)?;
+        let removed = stage_folder(&mut staged, roots, &enumeration.bundles);
+        let Some((app, deadline, mode)) = discovery else {
+            return Ok((
+                Vec::new(),
+                removed,
+                "vst3 folders refreshed · discovery unavailable · use ./launch".to_owned(),
+            ));
+        };
+        let mut paths: BTreeSet<_> = enumeration.bundles.iter().collect();
+        paths.extend(staged.entries.iter().map(|entry| &entry.path));
+        if paths.len().saturating_add(staged.clap_entries.len()) > crate::MAX_MODULES {
+            return Err("plugin catalog module capacity reached before scanning".into());
+        }
         let package = Package::inspect(app)?;
         let batch = scan_batch(
             &mut staged,
@@ -293,7 +310,7 @@ pub fn scan_folders_with_mode(
                 if removed_count == 0 {
                     status
                 } else {
-                    format!("{status} · {removed_count} removed")
+                    format!("{removed_count} removed · {status}")
                 }
             }),
         },
@@ -529,7 +546,7 @@ mod tests {
             .unwrap();
         let roots = [root, offline];
         let scan = crate::roots::enumerate(&roots, || false).unwrap();
-        let removed = stage_folder(&mut catalog, &roots, &scan.bundles).unwrap();
+        let removed = stage_folder(&mut catalog, &roots, &scan.bundles);
         assert_eq!(removed, BTreeSet::from([deleted]));
         assert_eq!(catalog.entries.len(), protected.len());
         assert!(

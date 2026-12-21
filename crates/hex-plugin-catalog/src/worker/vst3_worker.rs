@@ -3,8 +3,8 @@ mod batch;
 #[cfg(test)]
 pub(super) use batch::{CachedResult, cached_result, scan_batch};
 pub use batch::{
-    available_app, scan, scan_folders, scan_folders_with_deadline, scan_folders_with_mode,
-    scan_standard, scan_standard_with_deadline, scan_with_deadline,
+    available_app, refresh_vst3_folders, scan, scan_folders, scan_folders_with_deadline,
+    scan_folders_with_mode, scan_standard, scan_standard_with_deadline, scan_with_deadline,
 };
 
 use super::*;
