@@ -669,45 +669,59 @@ fn admission_rejects_empty_oversized_and_busy_payloads_without_io() {
 
 #[test]
 fn real_lane_batch_and_duplicate_payload_preserve_existing_placement_contract() {
-    let files = Files::new();
-    let original = files.wav("original.wav", 48_000, 30, 1);
-    let incoming = files.wav("incoming.wav", 24_000, 3, 2);
-    let mut s = session();
-    let (initial, _) = capture(&s, vec![original])
-        .run(&mut s, None, context)
+    // At 48 kHz and 120 BPM the minimum retained 1/64 note is 1,500 frames.
+    // The incoming clips themselves are never pruned as overwrite remnants.
+    for (prefix, suffix, retain) in [(2, 16, false), (1_500, 1_500, true)] {
+        let files = Files::new();
+        let original = files.wav("original.wav", 48_000, prefix + 12 + suffix, 1);
+        let incoming = files.wav("incoming.wav", 24_000, 3, 2);
+        let mut s = session();
+        let (initial, _) = capture(&s, vec![original])
+            .run(&mut s, None, context)
+            .unwrap();
+        let track = match initial[0] {
+            Created::Imported { track, .. } => track,
+            _ => panic!(),
+        };
+        let before = s.project().clone();
+        let start = 8 + u64::from(prefix);
+        let op = AudioBatchImport::capture(
+            vec![incoming.clone(), incoming],
+            AudioBatchDestination::Track { track, start },
+            &s,
+            context(),
+        )
         .unwrap();
-    let track = match initial[0] {
-        Created::Imported { track, .. } => track,
-        _ => panic!(),
-    };
-    let before = s.project().clone();
-    let op = AudioBatchImport::capture(
-        vec![incoming.clone(), incoming],
-        AudioBatchDestination::Track { track, start: 10 },
-        &s,
-        context(),
-    )
-    .unwrap();
-    let (created, _) = op.run(&mut s, None, context).unwrap();
-    assert_ne!(asset(created[0]), asset(created[1]));
-    let intervals: Vec<_> = s
-        .project()
-        .track(track)
-        .unwrap()
-        .clips()
-        .iter()
-        .map(|c| (c.start(), c.duration()))
-        .collect();
-    assert!(intervals.contains(&(10, 6)));
-    assert!(intervals.contains(&(16, 6)));
-    assert!(intervals.contains(&(8, 2)));
-    assert!(intervals.contains(&(22, 16)));
-    assert!(s.undo());
-    assert_eq!(
-        s.project().track(track).unwrap().clips(),
-        before.track(track).unwrap().clips()
-    );
-    assert!(s.redo());
+        let (created, _) = op.run(&mut s, None, context).unwrap();
+        assert_ne!(asset(created[0]), asset(created[1]));
+        let after = s.project().track(track).unwrap().clips().to_vec();
+        let mut intervals: Vec<_> = after
+            .iter()
+            .map(|c| (c.start(), c.duration(), c.source_offset(), c.asset()))
+            .collect();
+        intervals.sort_by_key(|row| row.0);
+        let mut expected = vec![
+            (start, 6, 0, asset(created[0])),
+            (start + 6, 6, 0, asset(created[1])),
+        ];
+        if retain {
+            expected.insert(0, (8, u64::from(prefix), 0, asset(initial[0])));
+            expected.push((
+                start + 12,
+                u64::from(suffix),
+                u64::from(prefix) + 12,
+                asset(initial[0]),
+            ));
+        }
+        assert_eq!(intervals, expected);
+        assert!(s.undo());
+        assert_eq!(
+            s.project().track(track).unwrap().clips(),
+            before.track(track).unwrap().clips()
+        );
+        assert!(s.redo());
+        assert_eq!(s.project().track(track).unwrap().clips(), after);
+    }
 }
 
 #[test]
