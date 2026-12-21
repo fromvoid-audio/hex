@@ -473,15 +473,32 @@ fn control(
     );
     let row = if numeric {
         let width = if label == "out" { 58.0 } else { 104.0 };
-        if let Some(ParameterControl::Float { entity, .. }) =
-            view.device_panel.controls.get(&ParameterKey {
-                device,
-                parameter: id,
-            })
-        {
+        let mut caption = div()
+            .w(px(if label == "out" { 18.0 } else { 32.0 }))
+            .flex_shrink_0()
+            .text_size(px(8.0))
+            .child(theme::text(label));
+        if let Some(ParameterControl::Float {
+            entity, binding, ..
+        }) = view.device_panel.controls.get(&ParameterKey {
+            device,
+            parameter: id,
+        }) {
             entity.update(cx, |control, cx| {
                 let _ = control.set_inline_value_width(width, cx);
             });
+            if matches!(label, "freq" | "gain" | "q") && parameter.enabled && binding.pad.is_none()
+            {
+                use gpui::Focusable as _;
+                caption = bindings::parameter_pointer_target(
+                    caption.h(px(16.)).flex().items_center().cursor_pointer(),
+                    *binding,
+                    view.state.as_ref().map_or(0, |state| state.revision),
+                    true,
+                    Some(entity.focus_handle(cx)),
+                    cx,
+                );
+            }
         }
         let control = control.w(px(width)).flex_shrink_0();
         div()
@@ -490,13 +507,7 @@ fn control(
             .h(px(16.0))
             .w(px(if label == "out" { 78.0 } else { 140.0 }))
             .gap(px(2.0))
-            .child(
-                div()
-                    .w(px(if label == "out" { 18.0 } else { 32.0 }))
-                    .flex_shrink_0()
-                    .text_size(px(8.0))
-                    .child(theme::text(label)),
-            )
+            .child(caption)
             .child(control)
     } else {
         let width = if label == "mode" {
