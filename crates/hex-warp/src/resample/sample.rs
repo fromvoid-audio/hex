@@ -249,6 +249,14 @@ impl Bandlimited {
             let (phase, blend) = phase_and_blend(fraction);
             return self.dot_f32_slice(phase, blend, slice);
         }
+        // A pitched clip can run past its source for many output blocks.
+        // Keep the entire filter tail, including its last overlapping tap.
+        if !input.looping
+            && interval.is_none()
+            && (first >= i128::from(input.region_length) || first + taps as i128 <= 0)
+        {
+            return [0.0; 2];
+        }
         self.sample_with(position_q32, |at| {
             input.frame(interval.map_or(at, |(start, end)| at.clamp(start, end)))
         })

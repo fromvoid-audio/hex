@@ -748,3 +748,51 @@ fn resample_work_budget_covers_full_extent_v2_resampling() {
         worst_case_v2
     );
 }
+
+#[test]
+fn filter_crossing_region_edges_matches_per_tap_padding_wrap_and_clamp() {
+    let frames = [[0.75, -0.5]; 80];
+    let input = Input {
+        frames: &frames,
+        sample_rate: 44_100,
+        region_start: 7,
+        region_length: 64,
+        phase: 0,
+        looping: false,
+        envelope: &[],
+    };
+    for resampler in [Resampler::V1, Resampler::V2] {
+        let mut work = Work {
+            cancel: &mut || false,
+            used: 0,
+            limit: MAX_WORK_UNITS,
+            scratch: 0,
+            base_scratch: 0,
+            resampler,
+        };
+        let bank = Bandlimited::new(2.0, &mut work).unwrap();
+        let taps = bank.active_taps() as i128;
+        let end = i128::from(input.region_length);
+        for first in [-taps, 1 - taps, end - 1, end] {
+            let position = (first + taps / 2 - 1) * Q32 + Q32 / 3;
+            for (source, interval) in [
+                (input, None),
+                (
+                    Input {
+                        looping: true,
+                        phase: 3,
+                        ..input
+                    },
+                    None,
+                ),
+                (input, Some((0, end - 1))),
+            ] {
+                let expected = bank.sample_with(position, |at| {
+                    source.frame(interval.map_or(at, |(lo, hi)| at.clamp(lo, hi)))
+                });
+                let actual = bank.sample_interval(source, position, interval);
+                assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
+            }
+        }
+    }
+}
