@@ -278,7 +278,7 @@ impl EditorView {
         gesture: GestureTarget,
         value: ParameterValue,
     ) -> Result<Option<GestureKey>, &'static str> {
-        self.begin_native_automation(gesture, value, None)
+        self.begin_native_automation(gesture, value, None, None)
     }
 
     /// A discrete widget owns one value and no ongoing pointer gesture. Mark
@@ -288,20 +288,25 @@ impl EditorView {
         gesture: GestureTarget,
         value: ParameterValue,
     ) -> Result<bool, &'static str> {
-        self.begin_native_automation(gesture, value, Some(End::Release))
+        self.begin_native_automation(gesture, value, Some(End::Release), None)
             .map(|key| key.is_some())
     }
 
-    fn begin_native_automation(
+    pub(super) fn begin_native_automation(
         &mut self,
         gesture: GestureTarget,
         value: ParameterValue,
         end: Option<End>,
+        reserved: Option<GestureKey>,
     ) -> Result<Option<GestureKey>, &'static str> {
         if self.persistence.automation_close_preflight.frozen() {
             return Err("close is pending · automation recording is unavailable");
         }
+        let latch = self.automation_write_mode() == Some(hex_project::AutomationMode::Latch);
         if self.recording.native_automation.busy() {
+            if latch && end.is_none() && matches!(gesture, GestureTarget::DeviceParameter { .. }) {
+                return self.resume_native_latch(gesture, value).map(Some);
+            }
             return Err("finish the current automation touch first");
         }
         let GestureTarget::DeviceParameter { device, parameter } = gesture else {
@@ -378,12 +383,15 @@ impl EditorView {
         if transport_epoch == 0 {
             return Err("automation transport is not ready");
         }
-        let serial = self
-            .recording
-            .native_automation
-            .serial
-            .checked_add(1)
-            .ok_or("automation gesture limit reached")?;
+        let serial = match reserved {
+            Some(key) => key.token,
+            None => self
+                .recording
+                .native_automation
+                .serial
+                .checked_add(1)
+                .ok_or("automation gesture limit reached")?,
+        };
         let request = self
             .recording
             .native_automation
@@ -404,6 +412,8 @@ impl EditorView {
             },
         };
         let touch = Touch {
+            latch,
+            switching: false,
             gesture,
             audio: Target {
                 source,
@@ -446,6 +456,15 @@ impl EditorView {
         phase: NumericEventPhase,
         value: ParameterValue,
     ) -> Result<(), &'static str> {
+        if let Some(next) = self.recording.native_automation.next.as_mut() {
+            next.latest = value;
+            match phase {
+                NumericEventPhase::Commit => next.end = Some(End::Release),
+                NumericEventPhase::Cancel => self.recording.native_automation.next = None,
+                _ => {}
+            }
+            return Ok(());
+        }
         let Some(touch) = self.recording.native_automation.touch.as_mut() else {
             return Ok(());
         };
@@ -464,6 +483,9 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn cancel_native_automation_touch(&mut self) {
+        if self.recording.native_automation.next.take().is_some() {
+            return;
+        }
         if let Some(touch) = self.recording.native_automation.touch.as_mut()
             && touch.phase != Phase::Sealing
         {
@@ -528,10 +550,16 @@ impl EditorView {
             return;
         }
         touch.in_flight = None;
+        // A successor may start only after a successful writer terminal.
+        // Retire it on refusal, including a failed Begin before the first receipt.
+        if event.error.is_some() {
+            self.recording.native_automation.next = None;
+        }
         match (kind, &completion.progress) {
             (Submission::Begin, Progress::Started) => {
                 touch.phase = Phase::Delivering;
                 let release = self.automation_release();
+                touch.latch = release == hex_engine::LiveOverrideRelease::HoldLatch;
                 let accepted = touch.end != Some(End::Cancel)
                     && touch.pending.take().is_some_and(|value| {
                         self.audio.as_mut().is_some_and(|audio| {
@@ -555,7 +583,10 @@ impl EditorView {
                     touch.terminal = Some(Action::Interrupt);
                 }
             }
-            (Submission::Begin, _) => return,
+            (Submission::Begin, _) => {
+                self.recording.native_automation.next = None;
+                return;
+            }
             (Submission::Append, Progress::Appended) => touch.batch.clear(),
             (Submission::Append, Progress::Backpressured) => {}
             (Submission::Append, _) => touch.retain_after_refusal(),
@@ -580,6 +611,9 @@ impl EditorView {
                 return;
             }
             (Submission::Poll, Progress::Committed) => {
+                if let Some(next) = &mut self.recording.native_automation.next {
+                    next.stamp.editor_revision = event.state.revision;
+                }
                 if let Some(arm) = self.recording.native_automation.arm.as_mut()
                     && arm.generation == touch.scope.stamp.project_generation
                     && arm.revision == touch.scope.stamp.editor_revision
@@ -607,6 +641,7 @@ impl EditorView {
                 );
             }
             (Submission::Poll, Progress::Retained(path)) => {
+                self.recording.native_automation.next = None;
                 if event.error.is_none() {
                     self.error = Some(
                         format!(
@@ -618,7 +653,13 @@ impl EditorView {
                 }
                 return;
             }
-            (Submission::Poll, _) => return,
+            (Submission::Poll, _) => {
+                self.recording.native_automation.next = None;
+                return;
+            }
+        }
+        if matches!(touch.phase, Phase::Orphaned | Phase::Retained) {
+            self.recording.native_automation.next = None;
         }
         self.recording.native_automation.touch = Some(touch);
     }
@@ -650,6 +691,9 @@ impl EditorView {
         else {
             return;
         };
+        if worker_closed || touch.phase == Phase::Starting {
+            self.recording.native_automation.next = None;
+        }
         if touch.phase == Phase::Starting {
             self.recording.native_automation.touch = None;
         } else if worker_closed {
@@ -674,6 +718,9 @@ impl EditorView {
         let defer_commit = self.midi_editor.recorder.capture_active_on_audio()
             || self.recording.audio.capture_active_on_audio();
         let Some(mut touch) = self.recording.native_automation.touch.take() else {
+            if self.recording.native_automation.next.is_some() {
+                return self.start_next_latch() || changed;
+            }
             if !defer_commit
                 && self
                     .recording

@@ -517,7 +517,11 @@ impl Session {
             _ => None,
         };
         let native_parameter_input = match &transition {
-            Transition::DeviceAutomationTake { target, .. } => target.native(),
+            // A global take must not turn its last touched parameter into
+            // an exclusive arm on the successor graph.
+            Transition::DeviceAutomationTake { target, .. } => target.native().filter(|input| {
+                current.and_then(|s| s.prepared.native_parameter_input_target()) == Some(*input)
+            }),
             _ => None,
         };
         let inputs = Inputs {

@@ -76,10 +76,31 @@ impl EditorView {
         input.clear_mapping();
     }
 
+    fn finish_other_mapped_plugin(&mut self, next: Option<(DeviceId, u32)>) {
+        if let Some(active) = self.device_panel.gesture.snapshot()
+            && self.owns_vst3_recording(active.key)
+            && !self.device_panel.gesture.has_pending_terminal()
+            && let hex_session::device_gesture::GestureTarget::PluginParameter { device, parameter } =
+                active.target
+            && next != Some((device, parameter))
+            && let Some(value) = active.plugin_value
+        {
+            match self.device_panel.gesture.finish_plugin(value) {
+                Ok(()) => {
+                    self.pump_device_gesture();
+                }
+                Err(reason) => self.error = Some(reason.into()),
+            }
+        }
+    }
+
     pub(in crate::editor) fn map_native_knob(
         &mut self,
         control: Option<gpui::WeakEntity<NumericControl>>,
     ) {
+        if control.is_some() {
+            self.finish_other_mapped_plugin(None);
+        }
         self.recording
             .controller_input
             .select_mapping(self.project_generation, control.map(Target::Native));
@@ -91,6 +112,10 @@ impl EditorView {
         parameter: u32,
         source: Option<ForeignProcessorBinding>,
     ) {
+        if source.is_some() {
+            self.finish_other_mapped_plugin(Some((device, parameter)));
+            self.recording.native_automation.flush_latch();
+        }
         self.recording.controller_input.select_mapping(
             self.project_generation,
             source.map(|s| Target::Plugin(device, parameter, s)),
@@ -112,10 +137,22 @@ impl EditorView {
         }
     }
 
+    pub(in crate::editor) fn finishing_mapped_plugin(&self) -> bool {
+        self.device_panel.gesture.has_pending_terminal()
+            && self
+                .device_panel
+                .gesture
+                .snapshot()
+                .is_some_and(|s| self.owns_vst3_recording(s.key))
+    }
+
     pub(in crate::editor) fn drain_mapped_motion(
         &self,
         take: impl FnOnce() -> KnobMotion,
     ) -> KnobMotion {
+        if self.finishing_mapped_plugin() || self.recording.native_automation.switching_latch() {
+            return KnobMotion::Steps(0);
+        }
         // Leave motion in the bounded MIDI accumulator while this exact knob
         // is renewing. Changing target resets the accumulator's epoch.
         if let Some((generation, Target::Plugin(device, parameter, source))) =
