@@ -2505,3 +2505,88 @@ fn long_arrangement_loop_keeps_one_pattern_and_seeks_after_tempo_changes() {
     assert_eq!(&audio[..16], &[[0.0; 2]; 16]);
     assert!(audio[16..].iter().any(|f| f[0] != 0.0));
 }
+
+#[test]
+fn moving_a_sounding_vector_note_does_not_click_or_delay_the_cursor() {
+    use hex_project::{MidiCommand, TrackCommand};
+    let (mut editor, track) = setup_with_instrument(
+        44_100,
+        hex_devices::operator_state::OPERATOR_METADATA
+            .default_state()
+            .unwrap(),
+    );
+    let clip = add_clip(&mut editor, track, BeatTime::ZERO, beat(4, 1));
+    editor
+        .execute(
+            TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 88_200,
+                enabled: true,
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: beat(2, 1),
+                pitch: 55,
+                channel: 0,
+                velocity: 100,
+            }
+            .into(),
+        )
+        .unwrap();
+    let note = editor.project().midi_clip(clip).unwrap().notes()[0].id();
+    let resources = operator_resources(editor.project());
+    let prepare = |project: &Project| {
+        Playback::try_from_prepared_with_device_resources(
+            Arc::new(prepare_live_operator(project, &resources)),
+            &resources,
+        )
+        .unwrap()
+    };
+    let mut playing = prepare(editor.project());
+    playing.apply(PlaybackCommand::Play);
+    let mut block = [[0.0; 2]; 128];
+    for _ in 0..12 {
+        playing.render(&mut block).unwrap();
+    }
+    for pitch in [56, 57, 55] {
+        let last = block[127][0];
+        let cursor = playing.position();
+        editor
+            .execute(
+                MidiCommand::UpdateMidiNote {
+                    note,
+                    start: BeatTime::ZERO,
+                    duration: beat(2, 1),
+                    pitch,
+                    channel: 0,
+                    velocity: 100,
+                }
+                .into(),
+            )
+            .unwrap();
+        let mut next = prepare(editor.project());
+        next.try_inherit_runtime_from(&mut playing).unwrap();
+        next.render(&mut block).unwrap();
+        assert_eq!(next.position(), cursor + 128);
+        let step = (block[0][0] - last).abs();
+        // Compare against the unmodified waveform after the first millisecond.
+        let normal = block[44..]
+            .windows(2)
+            .map(|p| (p[1][0] - p[0][0]).abs())
+            .fold(0.0, f32::max);
+        assert!(
+            normal > 0.0 && step <= normal * 2.0,
+            "pitch {pitch}, boundary {step}, in-block {normal}"
+        );
+        playing = next;
+        for _ in 0..8 {
+            playing.render(&mut block).unwrap();
+        }
+    }
+}

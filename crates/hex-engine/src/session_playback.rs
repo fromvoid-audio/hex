@@ -380,6 +380,7 @@ pub struct SessionHandoffReport {
     cancelled_pending: [Option<TrackId>; MAX_TRACKS],
     cancelled_pending_len: usize,
     running_audio_restart: bool,
+    pub(crate) restarted_midi_chase: bool,
 }
 
 impl SessionHandoffReport {
