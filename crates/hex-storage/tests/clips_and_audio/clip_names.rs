@@ -235,6 +235,20 @@ fn split_loop_restores_its_source_phase_after_reopening() {
             .source_phase_at_elapsed(BeatTime::ZERO),
         Some(BeatTime::from_ratio(1, 2).unwrap())
     );
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            clip, right,
+        ])))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let restored = decode(&encode(editor.project()).unwrap()).unwrap();
+    assert_eq!(restored, *editor.project());
+    let merged = restored.midi_clip(group).unwrap();
+    assert!(merged.looping());
+    assert_eq!(merged.source_length(), BeatTime::ONE);
+    assert_eq!(merged.length(), BeatTime::from_quarters(1_000_000).unwrap());
 }
 
 #[test]

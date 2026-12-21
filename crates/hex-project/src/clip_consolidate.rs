@@ -1,7 +1,6 @@
-//! Non-destructive, atomic same-track clip grouping. Source windows are
-//! materialized through the canonical MIDI playback law, never by adding raw
-//! authored onsets. Unselected occupancy in the outer span is a refusal: grouping
-//! must not invoke the placement owner's destructive overlap replacement.
+//! Non-destructive, atomic same-track clip grouping. Compatible repeats retain
+//! one pattern. Other windows use the canonical MIDI playback law.
+//! Refuse unselected occupancy in the outer span so grouping never overwrites it.
 //!
 //! Activation policy: the grouped container is always active, and each
 //! source's deactivation moves into its material (inactive MIDI notes, inactive
@@ -150,13 +149,12 @@ fn group(
             .ok_or(Invalid("grouped midi bounds reversed"))?,
     );
     crate::midi::validate_clip(BeatTime::from_raw(start), length)?;
-    // Preflight occurrence expansion before allocating or enumerating any loop.
-    let count = clips.iter().try_fold(0usize, |count, c| {
-        count
-            .checked_add(crate::midi::overwrite_occurrence_count(c)?)
-            .filter(|n| *n <= MAX_NOTES)
-            .ok_or(Invalid("grouped midi note expansion exceeds project limit"))
-    })?;
+    let pattern = repeated_pattern(&clips, start, end)?;
+    let count = if let Some(pattern) = &pattern {
+        pattern.notes().len()
+    } else {
+        expansion_count(&clips)?
+    };
     // Shared notes remain in the project budget until their last placement
     // is consumed, including peers on other tracks or in the Console.
     let retained_sources: BTreeSet<_> = project
@@ -182,7 +180,10 @@ fn group(
     {
         return Err(Invalid("midi note limit reached"));
     }
-    let mut merged = midi_span(clips, start, length, count)?;
+    let mut merged = match pattern {
+        Some(pattern) => pattern,
+        None => midi_span(clips, start, length, count)?,
+    };
     merged.id = project.assign_midi_clip_ids(&mut Arc::make_mut(&mut merged.source).notes)?;
     // Preserve unrelated material exactly; the canonical occupancy validator
     // refuses a new container spanning any nonselected clip, including audio.
@@ -194,6 +195,162 @@ fn group(
     project.track_mut(track)?.content.midi_clips.push(merged);
     validate_grouped_placements(project)?;
     Ok(Created::Clip(result))
+}
+
+fn expansion_count(clips: &[&MidiClip]) -> Result<usize, Invalid> {
+    clips.iter().try_fold(0usize, |count, c| {
+        count
+            .checked_add(crate::midi::overwrite_occurrence_count(c)?)
+            .filter(|n| *n <= MAX_NOTES)
+            .ok_or(Invalid("grouped midi note expansion exceeds project limit"))
+    })
+}
+
+/// Copies and split tails have fresh note IDs. Compare the authored data in
+/// playback order, including expression and velocity, without cloning it.
+fn same_pattern(a: &MidiClip, b: &MidiClip) -> bool {
+    if a.active() != b.active() || a.volume() != b.volume() {
+        return false;
+    }
+    if Arc::ptr_eq(&a.source, &b.source) {
+        return true;
+    }
+    a.source_length() == b.source_length()
+        && a.source_start() == b.source_start()
+        && a.loop_start() == b.loop_start()
+        && a.loop_end() == b.loop_end()
+        && a.one_shot_boundary() == b.one_shot_boundary()
+        && a.pattern_mode() == b.pattern_mode()
+        && a.pattern_lengths() == b.pattern_lengths()
+        && a.expression_lanes() == b.expression_lanes()
+        && a.notes().len() == b.notes().len()
+        && a.notes().iter().zip(b.notes()).all(|(x, y)| {
+            x.start() == y.start()
+                && x.duration() == y.duration()
+                && x.active() == y.active()
+                && x.pitch() == y.pitch()
+                && x.channel() == y.channel()
+                && x.velocity() == y.velocity()
+                && x.expression() == y.expression()
+                && x.expression_points() == y.expression_points()
+        })
+}
+
+/// Extend a loop only across a gapless selection. A selection that restarts
+/// the same finite cut can instead repeat that cut as its own pattern.
+fn repeated_pattern(
+    clips: &[&MidiClip],
+    start: u64,
+    end: u64,
+) -> Result<Option<MidiClip>, Invalid> {
+    let Some(&first) = clips.first() else {
+        return Ok(None);
+    };
+    if !first.looping() && clips.len() == 1 {
+        return Ok(None);
+    }
+    let mut cursor = start;
+    for &clip in clips {
+        if clip.start().raw() != cursor || !same_pattern(first, clip) {
+            return Ok(None);
+        }
+        // Every placement end was checked when computing the outer bounds.
+        cursor += clip.length().raw();
+    }
+    if cursor != end {
+        return Ok(None);
+    }
+    let length = BeatTime::from_raw(end - start);
+    if let Some(merged) = continuous_loop(clips, first, end, length)? {
+        return Ok(Some(merged));
+    }
+    // Identical finite copies can also restart a partial loop or a one-shot.
+    // Materialize just one placement so its cuts and automation repeat exactly.
+    if clips.iter().all(|c| {
+        c.looping() == first.looping()
+            && c.length() == first.length()
+            && c.playback_offset() == first.playback_offset()
+            && c.content_view() == first.content_view()
+    }) {
+        let count = expansion_count(&[first])?;
+        let mut merged = midi_span(vec![first], start, first.length(), count)?;
+        merged.looping = true;
+        merged.length = length;
+        return Ok(Some(merged));
+    }
+    Ok(None)
+}
+
+/// In forward source time an intro can occur only once. After the intro,
+/// offsets differing by whole periods are equivalent. A reversed selection
+/// reads the low end of its source window from the last placement.
+fn continuous_loop(
+    clips: &[&MidiClip],
+    first: &MidiClip,
+    end: u64,
+    length: BeatTime,
+) -> Result<Option<MidiClip>, Invalid> {
+    let Some(template) = clips.iter().find(|c| c.looping()) else {
+        return Ok(None);
+    };
+    let reversed = first.source_playback()?.playback_reversed();
+    let base = if reversed {
+        clips.last().copied().unwrap_or(first)
+    } else {
+        first
+    };
+    let offset = base.source_playback()?.playback_offset().raw();
+    let period = template.loop_end().raw() - template.loop_start().raw();
+    let initial_end = template.loop_end().raw() - template.source_start().raw();
+    let intro = if template.source_start() == template.loop_start() {
+        0
+    } else {
+        initial_end
+    };
+    for clip in clips {
+        let play = clip.source_playback()?;
+        let actual = play.playback_offset().raw();
+        if play.playback_reversed() != reversed
+            || (!clip.looping() && actual + clip.length().raw() > initial_end)
+        {
+            return Ok(None);
+        }
+        let elapsed = if reversed {
+            end - clip.start().raw() - clip.length().raw()
+        } else {
+            clip.start().raw() - first.start().raw()
+        };
+        let expected = offset
+            .checked_add(elapsed)
+            .ok_or(Invalid("grouped midi window overflow"))?;
+        if actual != expected
+            && (actual.min(expected) < intro || !actual.abs_diff(expected).is_multiple_of(period))
+        {
+            return Ok(None);
+        }
+    }
+    let mut merged = first.clone();
+    merged.source = Arc::clone(&template.source);
+    merged.length = length;
+    merged.playback_offset = BeatTime::from_raw(offset);
+    merged.content_view = if reversed {
+        let limit = offset
+            .checked_add(length.raw())
+            .ok_or(Invalid("grouped midi window overflow"))?;
+        Some(crate::ContentWindow::new(offset, limit, true)?)
+    } else {
+        None
+    };
+    merged.source_playback()?;
+    if !merged.active {
+        merged.active = true;
+        let source = Arc::make_mut(&mut merged.source);
+        source.expression_lanes.clear();
+        for note in &mut source.notes {
+            note.active = false;
+        }
+    }
+    Ok(Some(merged))
 }
 
 /// Selected clips arrive in non-overlapping song order. Points within each

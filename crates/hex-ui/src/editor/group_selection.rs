@@ -237,8 +237,8 @@ impl EditorView {
                 self.error = Some("applying edit · wait before consolidating clips".into());
                 return;
             }
-            // A single exact-span MIDI clip still needs `GroupClips` so
-            // loops and trims flatten into one clean clip.
+            // Use the same consolidation command as a direct clip selection.
+            // The project decides whether the result retains a loop.
             let exact_single_midi = midi_ids.len() == 1
                 && range.tracks().len() == 1
                 && project.midi_clip(midi_ids[0]).is_some_and(|clip| {
