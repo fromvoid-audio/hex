@@ -682,11 +682,9 @@ impl AudioClipEdit {
     pub fn is_direct_frame_view(&self) -> bool {
         let domain = &self.domain;
         self.has_direct_frame_source()
+            // Once the cursor reaches the source end, silence needs no buffer.
             && self.placement.is_some_and(|p| {
-                p.mode == AudioViewMode::Repeat
-                    || (p.mode == AudioViewMode::Once
-                        && (domain.clock.length() > MAX_AUDIO_DOMAIN_FRAMES
-                            || p.outer_length.length() <= MAX_AUDIO_DOMAIN_FRAMES))
+                matches!(p.mode, AudioViewMode::Once | AudioViewMode::Repeat)
             })
             && domain.events.as_ref().is_none_or(|events| {
                 domain.clock.length() <= MAX_AUDIO_DOMAIN_FRAMES

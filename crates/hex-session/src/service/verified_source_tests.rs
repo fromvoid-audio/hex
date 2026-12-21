@@ -3035,3 +3035,51 @@ fn raw_loop_intro_stays_streamed_across_undo_and_redo() {
         phased.state.project
     );
 }
+
+#[test]
+fn disabling_a_long_raw_loop_preserves_the_gate_and_streamed_source() {
+    use hex_project::{AudioViewResizeOperation, ClipCommand};
+    let files = Files::new();
+    let service = Service::new(48_000, 16, 16).unwrap();
+    next(&service);
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::VerifiedStreaming,
+            reservation: Some(reservation(4)),
+        },
+    );
+    let imported = run(
+        &service,
+        Request::Import(files.wav("tail.wav", 48_000, 8_000, 4_096)),
+    );
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+    let end = hex_project::MAX_AUDIO_DOMAIN_FRAMES + 512;
+    let repeated = run(
+        &service,
+        Request::Edit(Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: end },
+        })),
+    );
+    assert!(repeated.state.project.clip(clip).unwrap().repeats());
+    let once = run(
+        &service,
+        Request::Edit(Command::from(ClipCommand::SetClipLooping {
+            clip,
+            looping: false,
+        })),
+    );
+    let placed = once.state.project.clip(clip).unwrap();
+    assert!(!placed.repeats());
+    assert_eq!(placed.duration(), end);
+    assert!(!once.state.audio_clip_waveforms.contains_key(&clip));
+    assert_eq!(
+        run(&service, Request::Undo).state.project,
+        repeated.state.project
+    );
+    assert_eq!(
+        run(&service, Request::Redo).state.project,
+        once.state.project
+    );
+}

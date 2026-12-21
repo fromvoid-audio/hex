@@ -1244,6 +1244,34 @@ fn raw_cycle_streams_from_loop_start_without_pcm() {
 }
 
 #[test]
+fn raw_one_shot_streams_only_the_source_before_a_long_silent_tail() {
+    check_raw_stream_sequence(
+        8_000,
+        hex_project::ClipGain::UNITY,
+        |clip| {
+            [
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                        project_frame: hex_project::MAX_AUDIO_DOMAIN_FRAMES + 512,
+                    },
+                },
+                hex_project::ClipCommand::SetClipLooping {
+                    clip,
+                    looping: false,
+                },
+            ]
+        },
+        &[
+            (0, &[0, 1, 2, 3]),
+            (7_998, &[7_998, 7_999]),
+            (8_000, &[]),
+            (hex_project::MAX_AUDIO_DOMAIN_FRAMES, &[]),
+        ],
+    );
+}
+
+#[test]
 fn raw_slide_streams_a_five_minute_stem_until_the_silent_tail() {
     check_raw_stream(
         13_305_600,
@@ -1284,6 +1312,15 @@ fn check_raw_stream(
     command: impl FnOnce(hex_project::ClipId) -> hex_project::ClipCommand,
     reads: &[(u64, &[u64])],
 ) {
+    check_raw_stream_sequence(frames, gain, |clip| [command(clip)], reads);
+}
+
+fn check_raw_stream_sequence<const N: usize>(
+    frames: u64,
+    gain: hex_project::ClipGain,
+    commands: impl FnOnce(hex_project::ClipId) -> [hex_project::ClipCommand; N],
+    reads: &[(u64, &[u64])],
+) {
     use hex_project::{ClipCommand, Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
@@ -1311,7 +1348,9 @@ fn check_raw_stream(
             }))
             .unwrap();
     }
-    editor.execute(Command::from(command(clip))).unwrap();
+    for command in commands(clip) {
+        editor.execute(Command::from(command)).unwrap();
+    }
     let project = editor.project();
     let raw = crate::StreamedSourceMetadata::new(
         crate::StreamSourceKey::new(11, asset),

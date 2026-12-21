@@ -50,12 +50,14 @@ fn placed(
 }
 
 // A source envelope forces a real processing root for cache and cancellation tests.
-fn processed_repeat() -> (
+fn processed_placement(
+    mode: AudioViewMode,
+) -> (
     Editor,
     hex_project::ClipId,
     BTreeMap<hex_project::AssetId, Audio>,
 ) {
-    let (mut editor, clip, media) = placed(AudioViewMode::Repeat, 500);
+    let (mut editor, clip, media) = placed(mode, 500);
     editor
         .execute(Command::from(
             hex_project::ClipCommand::SetAudioClipSourceGain {
@@ -229,7 +231,7 @@ fn row_start(editor: &Editor, clip: hex_project::ClipId) -> u64 {
 /// revision still held its own, exhausting the resident frame budget.
 #[test]
 fn split_and_copied_frame_repeat_pieces_share_one_root_without_outer_pcm() {
-    let (mut editor, clip, media) = processed_repeat();
+    let (mut editor, clip, media) = processed_placement(AudioViewMode::Repeat);
     let context = isolated(1024 * 1024, 512 * 1024, 16);
     let canonical = editor.project().clip(clip).unwrap().clone();
     let (start, length) = (canonical.start(), canonical.duration());
@@ -286,7 +288,7 @@ fn split_and_copied_frame_repeat_pieces_share_one_root_without_outer_pcm() {
 
 #[test]
 fn repeat_phase_shares_one_root_and_retains_audible_pcm_after_cache_eviction() {
-    let (editor, _, media) = processed_repeat();
+    let (editor, _, media) = processed_placement(AudioViewMode::Repeat);
     let context = isolated(200_000, 64_000, 1);
     let budget = Arc::clone(&context.budget);
     let first = prepare(&editor, &media, &context);
@@ -325,10 +327,31 @@ fn repeat_phase_shares_one_root_and_retains_audible_pcm_after_cache_eviction() {
 }
 
 #[test]
+fn raw_one_shot_keeps_long_silence_virtual() {
+    let (mut editor, clip, media) = placed(AudioViewMode::Once, 500);
+    let end = hex_project::MAX_AUDIO_DOMAIN_FRAMES + 512;
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::OuterEnd { project_frame: end },
+            },
+        ))
+        .unwrap();
+    let context = isolated(0, 0, 0);
+    let revision = prepare(&editor, &media, &context);
+    let source = media.values().next().unwrap().frames();
+    let mut expected = source[1_500..3_000].to_vec();
+    expected.resize(1_504, [0.0; 2]);
+    assert_eq!(render(&revision, 0, expected.len(), 97), expected);
+    assert_eq!(render(&revision, end - 32, 32, 7), [[0.0; 2]; 32]);
+    assert_eq!(context.retained_pcm_bytes(), 0);
+}
+
+#[test]
 fn placement_bounds_and_cancellation_refuse_without_warming_or_leaking_pcm() {
-    // Genuinely materialized placements (e.g. Once with trailing silence beyond
-    // MAX_AUDIO_DOMAIN_FRAMES) still refuse before allocating outer PCM.
-    let (editor, clip, media) = placed(AudioViewMode::Once, 500);
+    // A source envelope still requires bounded processing of the placement.
+    let (editor, clip, media) = processed_placement(AudioViewMode::Once);
     {
         let length = hex_project::MAX_AUDIO_DOMAIN_FRAMES + 1;
         let mut snapshot = editor.project().snapshot();
@@ -360,7 +383,7 @@ fn placement_bounds_and_cancellation_refuse_without_warming_or_leaking_pcm() {
             (0, 0)
         );
     }
-    let (editor, _, _) = processed_repeat();
+    let (editor, _, _) = processed_placement(AudioViewMode::Repeat);
     let (musical, _, _) = musical_placement(WarpMode::RePitch);
     let mut snapshot = musical.project().snapshot();
     let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
@@ -428,7 +451,7 @@ fn unbounded_frame_and_constant_tempo_musical_loops_prepare_without_outer_pcm() 
     // 1. Frame-clock loops past MAX_AUDIO_DOMAIN_FRAMES and past 8,192 repeats.
     for (processed, (editor, _, media)) in [
         (false, placed(AudioViewMode::Repeat, 500)),
-        (true, processed_repeat()),
+        (true, processed_placement(AudioViewMode::Repeat)),
     ] {
         let source = media.values().next().unwrap().frames();
         for (length, cycle, phase) in [
@@ -1265,7 +1288,7 @@ fn section_repeat_seam_keeps_global_tempo_editable_and_undo_restores_exact_pcm()
 #[test]
 fn pasted_frame_placements_and_reverse_views_reuse_pcm_across_onsets_and_tempo() {
     for reversed in [false, true] {
-        let (mut editor, clip, media) = processed_repeat();
+        let (mut editor, clip, media) = processed_placement(AudioViewMode::Repeat);
         if reversed {
             editor
                 .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
