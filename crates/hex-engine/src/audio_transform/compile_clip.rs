@@ -185,7 +185,7 @@ impl AudioTransformPreparation {
                 Some(DirectFrameFade::OuterOrNeutral) => fade,
                 None => return Err(Invalid("clip fade requires resident audio")),
             };
-            let event_gain = match uniform_events(edit) {
+            let event_gain = match uniform_events(clip, edit) {
                 Some(UniformEvents::Silent) => return Ok(None),
                 Some(UniformEvents::Gain(gain)) => gain.linear(),
                 None => 1.0,
@@ -428,7 +428,7 @@ impl AudioTransformPreparation {
             if let Some(fade) = direct_fade {
                 fade.admit(clip.duration(), is_resident)?;
             }
-            let event_gain = match uniform_events(edit) {
+            let event_gain = match uniform_events(clip, edit) {
                 Some(UniformEvents::Silent) => return Ok(None),
                 Some(UniformEvents::Gain(gain)) => gain.linear(),
                 None => 1.0,

@@ -322,25 +322,27 @@ impl AudioEvents {
         }
     }
 
-    /// Split boundaries alone do not change the samples read from the root.
-    pub(crate) fn reads_original_frames(&self, length: u64) -> bool {
+    /// One gain can represent the sequence only with uninterrupted reads
+    /// of the complete original root.
+    pub(crate) fn original_frame_gain(&self, length: u64) -> Option<crate::ClipGain> {
+        let gain = self.events.first()?.gain;
         if !self.sources.is_empty() || !self.warp_sources.is_empty() {
-            return false;
+            return None;
         }
         let mut cursor = 0;
         for event in &self.events {
             if !event.active
-                || event.gain != crate::ClipGain::UNITY
+                || event.gain != gain
                 || event.fade.is_some()
                 || event.source != 0
                 || event.start != cursor
                 || event.source_start != cursor
             {
-                return false;
+                return None;
             }
             cursor = event.end;
         }
-        cursor == length
+        (cursor == length).then_some(gain)
     }
 
     pub fn validate(&self, length: u64) -> Result<(), Invalid> {

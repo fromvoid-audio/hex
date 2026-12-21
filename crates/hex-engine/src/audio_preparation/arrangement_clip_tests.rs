@@ -1203,6 +1203,7 @@ mod granular;
 fn long_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
     check_raw_stream(
         19_958_400,
+        hex_project::ClipGain::UNITY,
         |clip| hex_project::ClipCommand::ResizeAudioClipView {
             clip,
             operation: hex_project::AudioViewResizeOperation::ScopeRange {
@@ -1223,6 +1224,7 @@ fn long_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
 fn raw_slide_streams_a_five_minute_stem_until_the_silent_tail() {
     check_raw_stream(
         13_305_600,
+        hex_project::ClipGain::UNITY,
         |clip| hex_project::ClipCommand::ResizeAudioClipView {
             clip,
             operation: hex_project::AudioViewResizeOperation::Slide { ticks: 383 },
@@ -1237,18 +1239,25 @@ fn raw_slide_streams_a_five_minute_stem_until_the_silent_tail() {
 
 #[test]
 fn raw_split_streams_across_the_boundary_without_pcm() {
-    check_raw_stream(
-        13_305_600,
-        |clip| hex_project::ClipCommand::EditAudioEvents {
-            clip,
-            operation: hex_project::AudioEventEdit::Split { at: 6_000_000 },
-        },
-        &[(5_999_998, &[5_999_998, 5_999_999, 6_000_000, 6_000_001])],
-    );
+    for gain in [
+        hex_project::ClipGain::UNITY,
+        hex_project::ClipGain::new(-6_000).unwrap(),
+    ] {
+        check_raw_stream(
+            13_305_600,
+            gain,
+            |clip| hex_project::ClipCommand::EditAudioEvents {
+                clip,
+                operation: hex_project::AudioEventEdit::Split { at: 6_000_000 },
+            },
+            &[(5_999_998, &[5_999_998, 5_999_999, 6_000_000, 6_000_001])],
+        );
+    }
 }
 
 fn check_raw_stream(
     frames: u64,
+    gain: hex_project::ClipGain,
     command: impl FnOnce(hex_project::ClipId) -> hex_project::ClipCommand,
     reads: &[(u64, &[u64])],
 ) {
@@ -1265,6 +1274,20 @@ fn check_raw_stream(
     else {
         panic!("import")
     };
+    if gain != hex_project::ClipGain::UNITY {
+        editor
+            .execute(Command::from(ClipCommand::EditAudioEvents {
+                clip,
+                operation: hex_project::AudioEventEdit::SetGain { event: 1, gain },
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(ClipCommand::SetAudioClipGain {
+                clip,
+                millidb: 3_000,
+            }))
+            .unwrap();
+    }
     editor.execute(Command::from(command(clip))).unwrap();
     let project = editor.project();
     let raw = crate::StreamedSourceMetadata::new(
@@ -1295,6 +1318,10 @@ fn check_raw_stream(
     let mut custody = AudioPreparationCustody::try_new_on_control().unwrap();
     let token = begin(&mut custody, project, bank).ok().unwrap();
     let prepared = custody.arrangement_clips.clips().next().unwrap();
+    assert_eq!(
+        prepared.metadata.as_ref().unwrap().gain,
+        project.clip(clip).unwrap().gain().linear() * gain.linear()
+    );
     for &(at, expected) in reads {
         let mut frames = Vec::new();
         prepared.visit_streamed_spans(at, at + 4, |_, span| {

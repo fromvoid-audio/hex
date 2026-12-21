@@ -26,9 +26,12 @@ pub(super) enum UniformEvents {
 }
 
 /// Event sequence that either silences the whole domain or applies one uniform
-/// gain across the exact unmodified source span (no splits, trims, fades,
+/// gain across the exact unmodified source span (no trims, fades,
 /// grouped sources, warp forks, or separate musical source clock).
-pub(super) fn uniform_events(edit: &AudioClipEdit) -> Option<UniformEvents> {
+pub(super) fn uniform_events(
+    clip: &hex_project::Clip,
+    edit: &AudioClipEdit,
+) -> Option<UniformEvents> {
     let events = edit.domain.events.as_deref()?;
     if edit.domain.musical_event_source.is_some() || !events.sources.is_empty() {
         return None;
@@ -38,7 +41,7 @@ pub(super) fn uniform_events(edit: &AudioClipEdit) -> Option<UniformEvents> {
         return Some(UniformEvents::Silent);
     };
     if active.next().is_some() {
-        return None;
+        return edit.direct_frame_event_gain(clip).map(UniformEvents::Gain);
     }
     (first.start == 0
         && first.end == edit.domain.clock.length()
@@ -158,12 +161,12 @@ pub(in super::super) fn edit_requires_resident_source(
     clip: &hex_project::Clip,
     edit: &AudioClipEdit,
 ) -> bool {
-    if edit.is_direct_frame_view() || edit.is_direct_frame_split(clip) {
+    if edit.is_direct_frame_view() {
         return false;
     }
     (edit.content_view.is_some() && edit.plain_reversed_source(clip).is_none())
         || edit.placement.is_some()
-        || (edit.domain.events.is_some() && uniform_events(edit).is_none())
+        || (edit.domain.events.is_some() && uniform_events(clip, edit).is_none())
         || edit.domain.pitch_cents != 0
         || edit.domain.warp_enabled
         || !edit.domain.source_gain.is_empty()

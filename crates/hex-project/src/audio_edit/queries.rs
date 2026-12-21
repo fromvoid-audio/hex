@@ -691,13 +691,19 @@ impl AudioClipEdit {
                         && p.outer_length.length() <= MAX_AUDIO_DOMAIN_FRAMES
                 }
             })
+            && domain.events.as_ref().is_none_or(|events| {
+                domain.clock.length() <= MAX_AUDIO_DOMAIN_FRAMES
+                    && events.original_frame_gain(domain.clock.length())
+                        == Some(crate::ClipGain::UNITY)
+            })
     }
 
     /// The native raw slot reads the clip's own offset and extent. Only
     /// bypass processing when they also describe the complete split root.
-    pub fn is_direct_frame_split(&self, clip: &Clip) -> bool {
-        self.placement.is_none()
-            && self.domain.events.is_some()
+    pub fn direct_frame_event_gain(&self, clip: &Clip) -> Option<crate::ClipGain> {
+        let events = self.domain.events.as_ref()?;
+        if self.placement.is_none()
+            && self.domain.clock.length() <= MAX_AUDIO_DOMAIN_FRAMES
             && self.view_start == 0
             && self.view_end == self.domain.clock.length()
             && self.view_end == clip.duration()
@@ -706,6 +712,11 @@ impl AudioClipEdit {
             && !clip.looping()
             && clip.source_phase() == 0
             && self.has_direct_frame_source()
+        {
+            events.original_frame_gain(self.view_end)
+        } else {
+            None
+        }
     }
 
     fn has_direct_frame_source(&self) -> bool {
@@ -721,10 +732,6 @@ impl AudioClipEdit {
             && !domain.warp_enabled
             && domain.pitch_cents == 0
             && domain.source_gain.is_empty()
-            && domain.events.as_ref().is_none_or(|events| {
-                domain.clock.length() <= MAX_AUDIO_DOMAIN_FRAMES
-                    && events.reads_original_frames(domain.clock.length())
-            })
             && domain.musical_event_source.is_none()
             && (domain.fade.is_neutral() || domain.fade_clock == AudioClipFadeClock::Outer)
     }
