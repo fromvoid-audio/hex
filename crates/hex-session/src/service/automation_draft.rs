@@ -140,6 +140,25 @@ struct Batch {
     len: usize,
 }
 impl Batch {
+    // Copy only whole, already queued single-target loans into unused space.
+    // Keep every original length and owner until the disk sync succeeds.
+    fn stage_queued(&mut self, queue: &VecDeque<Box<Batch>>) -> (usize, usize) {
+        let mut len = self.len;
+        let mut extra = 0;
+        if let BatchPayload::Single(events) = &mut self.payload {
+            for next in queue {
+                let end = len + next.len;
+                if end > EVENTS_PER_BATCH || next.group_events().is_some() {
+                    break;
+                }
+                events[len..end].copy_from_slice(next.events());
+                len = end;
+                extra += 1;
+            }
+        }
+        (len, extra)
+    }
+
     fn events(&self) -> &[AppliedEvent] {
         match &self.payload {
             BatchPayload::Single(events) => &events[..self.len],
@@ -419,11 +438,12 @@ fn spawn_with_start(
                     failure =
                         Some("automation draft control state failed; retain the take".to_owned());
                 }
-                let Some(batch) = state.queue.pop_front() else {
+                let Some(mut batch) = state.queue.pop_front() else {
                     break state.terminal.unwrap_or(DraftTerminal::Interrupted);
                 };
                 #[cfg(feature = "recording-fault-test-support")]
                 let inject_failure = std::mem::take(&mut state.fail_next_append);
+                let (staged_len, mut extra) = batch.stage_queued(&state.queue);
                 drop(state);
                 if failure.is_some() {
                     retained.push(RetainedBatch(batch));
@@ -442,10 +462,23 @@ fn spawn_with_start(
                     failure = Some(message);
                     continue;
                 }
-                let written = if let Some(events) = batch.group_events() {
-                    writer.append_group(events)
-                } else {
-                    writer.append(batch.events())
+                let written = match &batch.payload {
+                    BatchPayload::Group(events) => writer.append_group(&events[..batch.len]),
+                    BatchPayload::Single(events) => match writer.append(&events[..staged_len]) {
+                        // Storage validates the entire slice before writing. A bad later
+                        // loan must not prevent the valid prefix from becoming durable.
+                        Err(error)
+                            if extra != 0
+                                && matches!(
+                                    *error.source,
+                                    hex_storage::StorageError::Invalid(_)
+                                ) =>
+                        {
+                            extra = 0;
+                            writer.append(batch.events())
+                        }
+                        result => result,
+                    },
                 };
                 match written {
                     Ok(progress) => {
@@ -454,6 +487,17 @@ fn spawn_with_start(
                         state
                             .acknowledgements
                             .push_back(Ack::Durable(batch, progress));
+                        // Only this thread removes loans. Producers can only append.
+                        let State {
+                            queue,
+                            acknowledgements,
+                            ..
+                        } = &mut *state;
+                        acknowledgements.extend(
+                            queue
+                                .drain(..extra)
+                                .map(|loan| Ack::Durable(loan, progress)),
+                        );
                     }
                     Err(error) => {
                         let message = error.to_string();

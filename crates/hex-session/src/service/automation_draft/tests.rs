@@ -498,7 +498,14 @@ fn three_loan_backpressure_and_independent_terminal_preserve_fifo_and_exact_file
     let mut terminal = 0;
     while let Some(ack) = input.poll() {
         match ack {
-            DraftWriteAck::Durable { .. } => durable += 1,
+            DraftWriteAck::Durable { ticket, progress } => {
+                durable += 1;
+                assert_eq!(ticket, durable);
+                assert_eq!(
+                    progress.durable_events, 3,
+                    "queued points share a durable prefix"
+                );
+            }
             DraftWriteAck::Terminal { failure, .. } => {
                 assert!(failure.is_none());
                 terminal += 1;
