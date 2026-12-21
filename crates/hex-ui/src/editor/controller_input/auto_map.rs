@@ -5,11 +5,20 @@ use hex_midi::KnobMode;
 use hex_project::DeviceId;
 use hex_widgets::NumericControl;
 
-#[derive(Default)]
 pub(super) struct Mapping {
     pub(super) enabled: bool,
     format: KnobMode,
     target: Option<(u64, Target)>,
+}
+
+impl Default for Mapping {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            format: KnobMode::default(),
+            target: None,
+        }
+    }
 }
 
 impl Mapping {

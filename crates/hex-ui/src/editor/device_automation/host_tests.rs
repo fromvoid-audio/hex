@@ -2155,7 +2155,6 @@ fn native_parameter_click_selects_lane_without_an_edit_or_mode_change(cx: &mut T
         );
         visual.debug_bounds(selector).unwrap().center()
     };
-    editor.update(&mut visual, |view, _| view.set_auto_mapping(true));
     let gain = knob(&mut visual, 1);
     visual.simulate_mouse_down(gain, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(gain, MouseButton::Left, Modifiers::default());
