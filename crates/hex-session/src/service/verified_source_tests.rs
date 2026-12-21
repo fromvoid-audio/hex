@@ -2536,7 +2536,7 @@ fn ordinary_file_backed_clip_supports_audio_events_pitch_warp_fades_undo_and_reo
     ));
     assert!(opened.state.audio_clip_waveforms.contains_key(&slice));
 
-    // VerifiedStreaming mode retains its explicit resident-audio refusal for non-grouped event edits.
+    // VerifiedStreaming accepts transparent splits but still refuses partial mutes.
     run(
         &service,
         Request::NewWithAudioMode {
@@ -2552,6 +2552,21 @@ fn ordinary_file_backed_clip_supports_audio_events_pitch_warp_fades_undo_and_reo
             hex_project::ClipCommand::EditAudioEvents {
                 clip: vs_clip,
                 operation: hex_project::AudioEventEdit::Split { at: 2_000 },
+            },
+        )))
+        .unwrap();
+    let split = next(&service);
+    assert!(split.error.is_none(), "{:?}", split.error);
+    let events = split.state.project.clip(vs_clip).unwrap().audio_events();
+    assert_eq!(events.events.len(), 2);
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::EditAudioEvents {
+                clip: vs_clip,
+                operation: hex_project::AudioEventEdit::SetActive {
+                    events: vec![events.events[1].id],
+                    active: false,
+                },
             },
         )))
         .unwrap();

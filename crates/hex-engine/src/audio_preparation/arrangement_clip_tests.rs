@@ -1203,10 +1203,13 @@ mod granular;
 fn long_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
     check_raw_stream(
         19_958_400,
-        hex_project::AudioViewResizeOperation::ScopeRange {
-            start: 812_700,
-            end: 831_600,
-            looping: true,
+        |clip| hex_project::ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: hex_project::AudioViewResizeOperation::ScopeRange {
+                start: 812_700,
+                end: 831_600,
+                looping: true,
+            },
         },
         &[
             (0, &[0, 1, 2, 3]),
@@ -1220,7 +1223,10 @@ fn long_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
 fn raw_slide_streams_a_five_minute_stem_until_the_silent_tail() {
     check_raw_stream(
         13_305_600,
-        hex_project::AudioViewResizeOperation::Slide { ticks: 383 },
+        |clip| hex_project::ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: hex_project::AudioViewResizeOperation::Slide { ticks: 383 },
+        },
         &[
             (0, &[383, 384, 385, 386]),
             (13_305_215, &[13_305_598, 13_305_599]),
@@ -1229,9 +1235,21 @@ fn raw_slide_streams_a_five_minute_stem_until_the_silent_tail() {
     );
 }
 
+#[test]
+fn raw_split_streams_across_the_boundary_without_pcm() {
+    check_raw_stream(
+        13_305_600,
+        |clip| hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation: hex_project::AudioEventEdit::Split { at: 6_000_000 },
+        },
+        &[(5_999_998, &[5_999_998, 5_999_999, 6_000_000, 6_000_001])],
+    );
+}
+
 fn check_raw_stream(
     frames: u64,
-    operation: hex_project::AudioViewResizeOperation,
+    command: impl FnOnce(hex_project::ClipId) -> hex_project::ClipCommand,
     reads: &[(u64, &[u64])],
 ) {
     use hex_project::{ClipCommand, Command, Created, Editor, Project};
@@ -1247,12 +1265,7 @@ fn check_raw_stream(
     else {
         panic!("import")
     };
-    editor
-        .execute(Command::from(ClipCommand::ResizeAudioClipView {
-            clip,
-            operation,
-        }))
-        .unwrap();
+    editor.execute(Command::from(command(clip))).unwrap();
     let project = editor.project();
     let raw = crate::StreamedSourceMetadata::new(
         crate::StreamSourceKey::new(11, asset),

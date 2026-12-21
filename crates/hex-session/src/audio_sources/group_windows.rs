@@ -517,6 +517,7 @@ mod tests {
         bank.audio_mode = DocumentAudioMode::Resident;
         bank.verified.clear();
         bank.group_windows.lock().unwrap().limit = 8192 * std::mem::size_of::<Frame>();
+        let mut clips = Vec::new();
         for file in &files {
             let Created::Imported { clip, asset, .. } = editor
                 .execute(Command::from(ClipCommand::ImportAudioTrack {
@@ -536,8 +537,26 @@ mod tests {
                     operation: AudioEventEdit::Split { at: 4096 },
                 }))
                 .unwrap();
+            clips.push(clip);
         }
         let cancel = AtomicBool::new(false);
+        assert!(
+            prepare_group_source_windows(editor.project(), &bank, &cancel)
+                .unwrap()
+                .is_none()
+        );
+        // A partial gain edit genuinely needs both files' source windows.
+        for clip in clips {
+            editor
+                .execute(Command::from(ClipCommand::EditAudioEvents {
+                    clip,
+                    operation: AudioEventEdit::SetGain {
+                        event: 1,
+                        gain: hex_project::ClipGain::new(-6_000).unwrap(),
+                    },
+                }))
+                .unwrap();
+        }
         let prepare = || {
             prepare_group_source_windows(editor.project(), &bank, &cancel)
                 .unwrap()

@@ -158,7 +158,7 @@ pub(in super::super) fn edit_requires_resident_source(
     clip: &hex_project::Clip,
     edit: &AudioClipEdit,
 ) -> bool {
-    if edit.is_direct_frame_view() {
+    if edit.is_direct_frame_view() || edit.is_direct_frame_split(clip) {
         return false;
     }
     (edit.content_view.is_some() && edit.plain_reversed_source(clip).is_none())
