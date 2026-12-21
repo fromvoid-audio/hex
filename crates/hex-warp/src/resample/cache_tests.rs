@@ -296,7 +296,7 @@ fn sample_batch4_matches_scalar_sample_bit_for_bit() {
         .map(|f| [f64::from(f[0]), f64::from(f[1])])
         .collect();
     for resampler in [Resampler::V1, Resampler::V2] {
-        for rate in [1.0, 1.4] {
+        for rate in [1.0, 1.4, 2.0, 4.0] {
             let mut cancel = || false;
             let mut work = Work {
                 cancel: &mut cancel,
@@ -309,6 +309,9 @@ fn sample_batch4_matches_scalar_sample_bit_for_bit() {
             let bank = Bandlimited::new(rate, &mut work).unwrap();
             for positions in [
                 [300.33, 301.33, 302.33, 303.33],
+                [300.0, 302.0, 304.0, 306.0],
+                [300.33, 304.33, 308.33, 312.33],
+                [300.25, 300.25, 320.25, 311.25],
                 [300.125, 301.475, 302.825, 304.175],
                 [-2.5, 0.0, 31.25, 1099.5],
             ] {
