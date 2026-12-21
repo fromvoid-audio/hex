@@ -1468,3 +1468,53 @@ fn continuous_quantized_sweep_loses_the_stairs_but_keeps_the_hold() {
         Some(1.)
     );
 }
+
+#[test]
+fn continuous_recording_guards_rejoin_without_generated_holds() {
+    let project = Project::new(48_000).unwrap();
+    let tempo = project.tempo_map();
+    let beat = |frame| tempo.frame_to_beat(frame).unwrap();
+    let base = AutomationValue::new(0.25).unwrap();
+    let span = hex_project::DeviceAutomationTouchSpan {
+        start: beat(100),
+        end: beat(200),
+        steps: vec![hex_project::DeviceAutomationTouchStep {
+            beat: beat(100),
+            value: AutomationValue::new(0.75).unwrap(),
+        }],
+    };
+    let spans = &[span];
+    let points = recorded_curve(tempo, &[], base, spans).unwrap();
+    for frame in [0, 99, 100, 199, 200, 201] {
+        let expected = if (100..200).contains(&frame) {
+            0.75
+        } else {
+            0.25
+        };
+        assert_eq!(eval_envelope(&points, beat(frame)), Some(expected));
+    }
+    assert!(
+        points
+            .iter()
+            .all(|p| p.outgoing != AutomationInterpolation::Step),
+        "{points:?}"
+    );
+    let manual = AutomationPoint {
+        beat: beat(300),
+        value: base,
+        outgoing: AutomationInterpolation::Step,
+    };
+    let overwritten = recorded_curve(tempo, &[manual], base, spans).unwrap();
+    assert_eq!(overwritten.last(), Some(&manual));
+    assert!(
+        overwritten[..overwritten.len() - 1]
+            .iter()
+            .all(|p| p.outgoing != AutomationInterpolation::Step)
+    );
+    let switches = recorded_points(tempo, &[], base, spans, true).unwrap();
+    assert!(
+        switches
+            .iter()
+            .all(|p| p.outgoing == AutomationInterpolation::Step)
+    );
+}
