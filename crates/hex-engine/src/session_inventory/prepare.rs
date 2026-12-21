@@ -652,7 +652,7 @@ impl PreparedSessionInventory {
             session_note_key_count = session_note_key_count
                 .checked_add(clip.source().notes().len())
                 .ok_or(crate::Invalid("Session MIDI note bank key count overflow"))?;
-            if session_note_key_count > hex_project::MAX_NOTES {
+            if session_note_key_count > hex_project::midi_note_capacity() {
                 return Err(crate::Invalid("Session MIDI note bank key limit reached"));
             }
             if unchanged_sources
@@ -693,7 +693,7 @@ impl PreparedSessionInventory {
                 .ok_or(crate::Invalid(
                     "routed Session MIDI note key count overflow",
                 ))?;
-            if session_note_key_count > hex_project::MAX_NOTES {
+            if session_note_key_count > hex_project::midi_note_capacity() {
                 return Err(crate::Invalid("routed Session MIDI note key limit reached"));
             }
             let keys = note_keys_by_track
@@ -797,7 +797,7 @@ impl PreparedSessionInventory {
         crate::midi_note_bank::PreparedMidiNoteBank::validate_project_budget(
             midi_bank_bytes,
             0,
-            crate::midi_note_bank::MAX_SESSION_NOTE_BANK_REFERENCES,
+            crate::midi_note_bank::session_note_bank_references(),
         )?;
         let midi_bank_references = 0_usize;
 

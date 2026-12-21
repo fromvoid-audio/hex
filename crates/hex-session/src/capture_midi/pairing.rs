@@ -4,7 +4,7 @@ use super::{
     CaptureMidiEvent, CaptureMidiEventKind, CaptureTransportClock, CapturedPhraseNote,
     MIN_NOTE_DURATION_NS, PHRASE_GAP_NS,
 };
-use hex_project::{MAX_NOTE_EXPRESSION_POINTS, MAX_NOTES, NoteExpression};
+use hex_project::{MAX_NOTE_EXPRESSION_POINTS, NoteExpression, midi_note_capacity};
 
 struct PendingCaptureNote {
     onset: usize,
@@ -40,7 +40,7 @@ pub(super) fn pair_phrase_notes<'a>(
                          end_ns: u64,
                          clock: CaptureTransportClock,
                          out: &mut Vec<(usize, CapturedPhraseNote)>| {
-        if out.len() >= MAX_NOTES {
+        if out.len() >= midi_note_capacity() {
             return;
         }
         let end_ns = end_ns.max(pending.start_ns.saturating_add(MIN_NOTE_DURATION_NS));

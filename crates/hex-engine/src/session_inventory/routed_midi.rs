@@ -66,12 +66,12 @@ impl RoutedMidiPlan {
             if templates > hex_project::MAX_SESSION_CELLS {
                 return Err(crate::Invalid("routed Session MIDI template limit reached"));
             }
-            if notes > hex_project::MAX_NOTES {
+            if notes > hex_project::midi_note_capacity() {
                 return Err(crate::Invalid("routed Session MIDI note key limit reached"));
             }
             destinations.push((track.id(), root));
         }
-        if notes > hex_project::MAX_NOTES {
+        if notes > hex_project::midi_note_capacity() {
             return Err(crate::Invalid("Session MIDI note bank key limit reached"));
         }
         destinations.sort_unstable_by_key(|&(destination, _)| destination);
@@ -252,7 +252,7 @@ pub(super) fn account_template(
     crate::midi_note_bank::PreparedMidiNoteBank::validate_project_budget(
         *bytes,
         *references,
-        crate::midi_note_bank::MAX_SESSION_NOTE_BANK_REFERENCES,
+        crate::midi_note_bank::session_note_bank_references(),
     )
 }
 

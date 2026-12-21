@@ -13,7 +13,7 @@ pub(crate) fn apply(
     prefix: BeatTime,
     notes: Vec<MidiNoteUpdate>,
 ) -> Result<Created, Invalid> {
-    if notes.is_empty() || notes.len() > crate::MAX_NOTES {
+    if notes.is_empty() || notes.len() > crate::midi_note_capacity() {
         return Err(Invalid("invalid midi update batch size"));
     }
     prepend(project, clip, prefix, notes.iter().map(|n| n.start).min())?;

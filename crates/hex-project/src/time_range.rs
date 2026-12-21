@@ -1,7 +1,7 @@
 //! Control-side, finite Arrangement range fragments; no PCM or OS clipboard.
 use crate::{
-    Asset, AssetId, BeatTime, Clip, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, MAX_TRACKS,
-    MidiClip, MidiNote, MidiSource, NoteId, Project, TrackId,
+    Asset, AssetId, BeatTime, Clip, ClipId, Created, Invalid, MAX_CLIPS, MAX_TRACKS, MidiClip,
+    MidiNote, MidiSource, NoteId, Project, TrackId, midi_note_capacity,
 };
 use std::sync::Arc;
 mod automation;
@@ -428,7 +428,7 @@ impl Project {
                     expanded = expanded
                         .checked_add(count)
                         .ok_or(Invalid("midi range expansion overflow"))?;
-                    if expanded > MAX_NOTES {
+                    if expanded > midi_note_capacity() {
                         return Err(Invalid("midi range expansion exceeds note limit"));
                     }
                     for occurrence in occurrences.iter().skip(selected.start).take(count) {
@@ -762,7 +762,7 @@ pub(crate) fn materialize_rows(
             project.tempo_map(),
             start_frame,
             fragment.duration,
-            MAX_NOTES,
+            midi_note_capacity(),
         )?;
         incoming.push(crate::ClipGroupPreview {
             track: destination,

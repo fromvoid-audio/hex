@@ -73,7 +73,7 @@ impl Service {
     /// clears only a variation, never another owner's audition.
     pub fn audition_variation(&self, target: Option<ArrangementVariationAudition>) -> bool {
         if let Some(target) = target {
-            if matches!(&target.edit,ClipVariation::Midi(notes) if notes.is_empty() || notes.len()>ArrangementVariationAudition::MAX_NOTES)
+            if matches!(&target.edit,ClipVariation::Midi(notes) if notes.is_empty() || notes.len()>hex_project::midi_note_capacity())
             {
                 self.clip_audition
                     .clear(Some(clip_audition::Kind::Variation), false);

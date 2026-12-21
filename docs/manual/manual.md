@@ -722,6 +722,8 @@ press `command+shift+t` to add a track and `command+shift+m` to create a midi cl
 - hex remembers whether you last used the pattern editor or piano roll for each midi clip. it also remembers pattern trig counts separately for each clip and drum rack pad.
 - muted notes appear in dim gray in arrangement previews. deleting a muted midi clip leaves sounding voices shared with other clips intact.
 
+**large midi projects.** hex sets the project note budget from installed memory at startup. a mac with 24 gib supports up to 393,216 authored notes across arrangement and console. very large projects may need a machine with more memory to reopen. older versions can reject projects above 65,536 notes. instrument polyphony and event density still depend on how many notes sound together.
+
 **write across a clip edge.** in the arrangement piano roll, double-click or draw a note before the beginning or beyond the end of the clip. you can also drag notes across the clip boundaries. use `command+z` to undo the edit. moving a note across the playhead keeps playback running.
 
 # recording and retrospective capture

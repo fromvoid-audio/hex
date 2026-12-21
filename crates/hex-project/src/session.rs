@@ -1,8 +1,8 @@
 //! Sparse, independently-owned Session cells. Clips own source data and local
 //! processing metadata, without Arrangement placement or a back-reference.
 use crate::{
-    BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, MAX_SCENES, MAX_SESSION_CELLS,
-    MidiSource, NoteId, SceneId, TrackId,
+    BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_SCENES, MAX_SESSION_CELLS, MidiSource,
+    NoteId, SceneId, TrackId, midi_note_capacity,
 };
 use std::sync::Arc;
 
@@ -819,7 +819,7 @@ mod scene_command_tests {
             let template = clip.source.notes[0].clone();
             Arc::make_mut(&mut clip.source)
                 .notes
-                .resize(MAX_NOTES, template);
+                .resize(midi_note_capacity(), template);
         }
         assert_duplicate_refused_without_mutation(notes_full, notes_scene);
 

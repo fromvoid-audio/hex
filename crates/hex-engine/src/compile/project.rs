@@ -282,7 +282,7 @@ pub(super) fn compile_project_inner<'a>(
             crate::midi_note_bank::PreparedMidiNoteBank::validate_project_budget(
                 midi_bank_bytes,
                 midi_bank_references,
-                crate::midi_note_bank::MAX_ARRANGEMENT_NOTE_BANK_REFERENCES,
+                hex_project::midi_note_capacity(),
             )?;
         }
         let effect_plan = if is_frozen {

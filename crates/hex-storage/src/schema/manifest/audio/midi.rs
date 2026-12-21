@@ -281,7 +281,7 @@ pub(in super::super) struct MidiNoteDto {
 pub(super) fn read_notes<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<MidiNoteDto>, D::Error> {
-    bounded(d, MAX_NOTES)
+    bounded(d, midi_note_capacity())
 }
 
 impl From<&MidiNote> for MidiNoteDto {

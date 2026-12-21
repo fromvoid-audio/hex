@@ -1,6 +1,6 @@
 use hex_project::{
-    BeatTime, ClipId, Command, Created, Editor, MAX_CLIPS, MAX_NOTES, MidiClipSnapshot, Project,
-    Snapshot, TrackContentSnapshot, TrackSnapshot,
+    BeatTime, ClipId, Command, Created, Editor, MAX_CLIPS, MidiClipSnapshot, Project, Snapshot,
+    TrackContentSnapshot, TrackSnapshot, midi_note_capacity,
 };
 
 fn beat(value: u64) -> BeatTime {
@@ -314,7 +314,7 @@ fn split_refuses_project_clip_limit_and_note_duplication_limit() {
     assert_eq!(editor.project(), &before);
 
     let (mut editor, clip) = editor_with_clip(false, 0, 2, 2);
-    let notes = (0..(MAX_NOTES / 2 + 1))
+    let notes = (0..(midi_note_capacity() / 2 + 1))
         .map(|_| hex_project::MidiNoteInsert {
             active: true,
             start: BeatTime::ZERO,
@@ -364,7 +364,7 @@ fn exhausted_id_space_refuses_split_without_mutating_history() {
 
 #[test]
 fn long_loop_split_preserves_one_pattern_notes_and_controllers() {
-    let length = MAX_NOTES as u64 + 2;
+    let length = midi_note_capacity() as u64 + 2;
     let (mut editor, clip) = editor_with_clip(true, 0, 1, length);
     let kind = hex_project::MidiLaneKind::PitchBend;
     let point = hex_project::MidiLanePoint {
@@ -622,7 +622,7 @@ fn overwrite_rebases_the_surviving_note_curve_in_playback_direction() {
 
 #[test]
 fn time_copy_and_ripple_charge_only_passes_overlapping_the_selected_frames() {
-    let length = MAX_NOTES as u64 + 2;
+    let length = midi_note_capacity() as u64 + 2;
     let (mut editor, clip) = editor_with_clip(true, 0, 1, length);
     let track = editor.project().tracks()[0].id();
     let end = (10 + length) * 24_000;

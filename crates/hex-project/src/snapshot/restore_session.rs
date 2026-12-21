@@ -169,7 +169,7 @@ pub(super) fn restore_session(
                 *total_notes = (*total_notes)
                     .checked_add(clip.source.notes.len())
                     .ok_or(Invalid("note count overflow"))?;
-                if *total_notes > crate::MAX_NOTES {
+                if *total_notes > crate::midi_note_capacity() {
                     return Err(Invalid("note limit reached"));
                 }
                 let mut notes = Vec::with_capacity(clip.source.notes.len());

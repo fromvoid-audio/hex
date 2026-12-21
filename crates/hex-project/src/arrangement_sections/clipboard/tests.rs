@@ -551,7 +551,7 @@ fn section_tail_copies_budget_only_retained_repeats() {
     else {
         panic!("clip")
     };
-    let end = crate::MAX_NOTES as u64 + 4;
+    let end = crate::midi_note_capacity() as u64 + 4;
     editor
         .execute(Command::from(crate::MidiCommand::SetMidiClipSource {
             clip,
@@ -646,7 +646,7 @@ fn inserting_time_counts_retained_linked_sources_once() {
     else {
         panic!("track")
     };
-    let count = crate::MAX_NOTES / 128 + 1;
+    let count = crate::midi_note_capacity() / 128 + 1;
     let notes = (0..count)
         .map(|i| crate::MidiNoteInsert {
             start: beat(i as u64),

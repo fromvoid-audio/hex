@@ -1,7 +1,8 @@
 //! Private complete final-state plan; no intermediate Project exceeds capacity.
 use super::{ClipGroupContent, ClipGroupPreview};
 use crate::{
-    BeatTime, Clip, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, MidiClip, NoteId, Project,
+    BeatTime, Clip, ClipId, Created, Invalid, MAX_CLIPS, MidiClip, NoteId, Project,
+    midi_note_capacity,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -49,7 +50,7 @@ impl Counts<'_> {
         self.occurrences = self
             .occurrences
             .checked_add(crate::midi::overwrite_occurrence_count(clip)?)
-            .filter(|n| *n <= MAX_NOTES)
+            .filter(|n| *n <= midi_note_capacity())
             .ok_or(Invalid(
                 "midi overwrite note expansion exceeds project limit",
             ))?;

@@ -2,8 +2,9 @@
 //! canonical batch admission/overwrite/ID allocation in one atomic model edit.
 //! No playback folding, source-start/loop changes or Arrangement placement edits.
 use crate::{
-    BeatTime, ClipId, Created, Invalid, MAX_MIDI_EXPRESSION_POINTS, MAX_NOTES, MidiExpressionLane,
+    BeatTime, ClipId, Created, Invalid, MAX_MIDI_EXPRESSION_POINTS, MidiExpressionLane,
     MidiExpressiveNoteInsert, MidiLanePoint, MidiNote, MidiSource, NoteExpressionPoint, Project,
+    midi_note_capacity,
 };
 
 #[derive(Clone, Copy)]
@@ -30,7 +31,7 @@ impl Range {
             .raw()
             .checked_add(delta)
             .ok_or(Invalid("midi source range destination overflow"))?;
-        if source.notes().len() > MAX_NOTES {
+        if source.notes().len() > midi_note_capacity() {
             return Err(Invalid("midi note limit reached"));
         }
         let mut range = Self {

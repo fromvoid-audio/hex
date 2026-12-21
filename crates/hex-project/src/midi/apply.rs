@@ -6,7 +6,7 @@ use super::{
     validate_note_expression_points, validate_source_boundary,
 };
 use crate::edit::{MidiCommand, MidiNoteUpdate};
-use crate::{BeatTime, ClipId, Created, Invalid, MAX_NOTES, NoteId, Project};
+use crate::{BeatTime, ClipId, Created, Invalid, NoteId, Project, midi_note_capacity};
 use std::sync::Arc;
 
 fn extend_recording_clip(
@@ -708,7 +708,7 @@ pub(crate) fn note_indices(
     if count == 0 {
         return Err(Invalid("midi note batch must not be empty"));
     }
-    if count > MAX_NOTES {
+    if count > midi_note_capacity() {
         return Err(Invalid("midi note batch exceeds note limit"));
     }
 

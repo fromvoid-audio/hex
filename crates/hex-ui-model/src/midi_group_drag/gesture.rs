@@ -71,7 +71,7 @@ impl GroupGesture {
     pub fn begin(mut start: GroupStart) -> Option<Self> {
         if start.originals.is_empty()
             || (!start.copy && start.originals.len() < 2)
-            || start.originals.len() > hex_project::MAX_NOTES
+            || start.originals.len() > hex_project::midi_note_capacity()
             || start.beat_span == 0
             || start.clip_length == 0
         {

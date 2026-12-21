@@ -2,8 +2,8 @@
 
 use hex_project::CapturedNoteBatch;
 use hex_project::{
-    BeatTime, Command, MAX_NOTES, MidiExpressiveNoteInsert, MidiNoteInsert, NoteExpression,
-    Project, TrackId,
+    BeatTime, Command, MidiExpressiveNoteInsert, MidiNoteInsert, NoteExpression, Project, TrackId,
+    midi_note_capacity,
 };
 
 pub(super) fn build_overdub_or_place_command(
@@ -116,7 +116,7 @@ pub(super) fn build_overdub_or_place_command(
     };
     // Each finite occurrence plan knows its size without expanding loops.
     // Check the entire result before copying any per-note expression data.
-    if incoming_len > MAX_NOTES {
+    if incoming_len > midi_note_capacity() {
         return Err("capture overdub clip exceeds maximum note count");
     }
     let mut total = incoming_len as u64;
@@ -133,7 +133,7 @@ pub(super) fn build_overdub_or_place_command(
                 return Err("capture overdub would discard hidden source notes");
             }
             total = total.saturating_add(count);
-            if total > MAX_NOTES as u64 {
+            if total > midi_note_capacity() as u64 {
                 return Err("capture overdub clip exceeds maximum note count");
             }
             any_expr |= note.expression() != NoteExpression::default()

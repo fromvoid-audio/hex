@@ -190,7 +190,7 @@ pub(super) fn capture_interval(
         .try_reserve_exact(project.tracks.len())
         .map_err(|_| Invalid("could not reserve section track capture"))?;
 
-    let mut remaining_expansion = crate::MAX_NOTES;
+    let mut remaining_expansion = crate::midi_note_capacity();
     for track in &project.tracks {
         let mut audio = Vec::new();
         for clip in track.clips() {

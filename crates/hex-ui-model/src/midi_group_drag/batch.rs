@@ -21,7 +21,7 @@ pub fn capture_selected_notes(
     selected: &[NoteId],
 ) -> Result<Vec<GroupNote>, &'static str> {
     if selected.is_empty()
-        || selected.len() > hex_project::MAX_NOTES
+        || selected.len() > hex_project::midi_note_capacity()
         || selected.windows(2).any(|pair| pair[0] >= pair[1])
     {
         return Err("invalid selected midi note ids");
@@ -56,7 +56,10 @@ pub fn parameter_updates(
     parameter: GroupParameter,
     grid_step: u64,
 ) -> Result<Option<Vec<MidiNoteUpdate>>, &'static str> {
-    if originals.is_empty() || originals.len() > hex_project::MAX_NOTES || clip_length == 0 {
+    if originals.is_empty()
+        || originals.len() > hex_project::midi_note_capacity()
+        || clip_length == 0
+    {
         return Err("invalid selected midi note set");
     }
     if grid_step == 0 {
@@ -126,7 +129,10 @@ pub fn resolve_common_delta(
     requested_time: i128,
     requested_pitch: i16,
 ) -> Result<(i128, i16), &'static str> {
-    if originals.is_empty() || originals.len() > hex_project::MAX_NOTES || clip_length == 0 {
+    if originals.is_empty()
+        || originals.len() > hex_project::midi_note_capacity()
+        || clip_length == 0
+    {
         return Err("invalid selected midi note set");
     }
     let mut min_start = u64::MAX;

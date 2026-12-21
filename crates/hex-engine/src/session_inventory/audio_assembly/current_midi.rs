@@ -369,7 +369,7 @@ impl SessionAssembly {
         crate::midi_note_bank::PreparedMidiNoteBank::validate_project_budget(
             bank_bytes,
             refs,
-            crate::midi_note_bank::MAX_SESSION_NOTE_BANK_REFERENCES,
+            crate::midi_note_bank::session_note_bank_references(),
         )
         .map_err(|_| AudioStorageError::ReservationExceeded)?;
         Ok((work, bank_bytes, refs))

@@ -1,7 +1,7 @@
 //! MIDI Arrangement overwrite range and frame-bound materialization helpers.
 
 use super::{MidiClip, MidiNote, MidiSource};
-use crate::{BeatTime, Invalid, MAX_NOTES, NoteId};
+use crate::{BeatTime, Invalid, NoteId, midi_note_capacity};
 use std::sync::Arc;
 
 pub(crate) fn midi_overwrite_frame_bounds(
@@ -197,7 +197,7 @@ fn materialize_overwrite_ranges_inner(
                     }
                     generated = generated
                         .checked_add(1)
-                        .filter(|n| *n <= MAX_NOTES)
+                        .filter(|n| *n <= midi_note_capacity())
                         .ok_or(Invalid("midi note limit reached"))?;
                     let source = Arc::get_mut(&mut fragment.source)
                         .ok_or(Invalid("midi overwrite source was unexpectedly shared"))?;

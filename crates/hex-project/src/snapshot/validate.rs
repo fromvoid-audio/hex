@@ -706,7 +706,7 @@ fn validate_inline_midi_content(
     *total_notes = (*total_notes)
         .checked_add(content.notes.len())
         .ok_or(Invalid("note count overflow"))?;
-    if *total_notes > crate::MAX_NOTES {
+    if *total_notes > crate::midi_note_capacity() {
         return Err(Invalid("note limit reached"));
     }
     for note in &content.notes {

@@ -4,7 +4,7 @@ use super::{
     expression::{materialize_expression_lanes, materialize_note_expression},
     note_count, validate_clip, validate_note,
 };
-use crate::{BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, NoteId, Project};
+use crate::{BeatTime, ClipId, Created, Invalid, MAX_CLIPS, NoteId, Project, midi_note_capacity};
 use std::sync::Arc;
 
 pub(super) fn split_clip(
@@ -46,7 +46,7 @@ pub(super) fn split_clip(
     let count = right.notes().len();
     if note_count(project)
         .checked_add(count)
-        .is_none_or(|n| n > MAX_NOTES)
+        .is_none_or(|n| n > midi_note_capacity())
     {
         return Err(Invalid("midi note limit reached"));
     }
@@ -132,7 +132,7 @@ fn split_halves(
         occurrence_bound = occurrence_bound
             .checked_add(count)
             .ok_or(Invalid("midi split occurrence count overflow"))?;
-        if occurrence_bound > MAX_NOTES {
+        if occurrence_bound > midi_note_capacity() {
             return Err(Invalid("midi split note expansion exceeds project limit"));
         }
     }

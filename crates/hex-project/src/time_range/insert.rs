@@ -4,8 +4,8 @@ use super::{
     source_rows_or_single_target,
 };
 use crate::{
-    BeatTime, ClipId, Created, Invalid, MAX_NOTES, MidiClip, MidiNote, MidiSource, NoteId, Project,
-    TrackId,
+    BeatTime, ClipId, Created, Invalid, MidiClip, MidiNote, MidiSource, NoteId, Project, TrackId,
+    midi_note_capacity,
 };
 use std::sync::Arc;
 
@@ -254,7 +254,7 @@ fn open_midi_gap(
 fn charge_notes(expanded: usize, count: usize) -> Result<usize, Invalid> {
     expanded
         .checked_add(count)
-        .filter(|n| *n <= MAX_NOTES)
+        .filter(|n| *n <= midi_note_capacity())
         .ok_or(Invalid("midi insert expansion exceeds note limit"))
 }
 

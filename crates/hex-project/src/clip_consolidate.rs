@@ -8,8 +8,8 @@
 //! the container stays editable as one active clip. The container takes its name
 //! and flavor from the earliest selected clip.
 use crate::{
-    BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, MidiClip, MidiClipGain,
-    MidiClipVolume, MidiClipVolumePoint, MidiSource, NoteId, Project,
+    BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MidiClip, MidiClipGain, MidiClipVolume,
+    MidiClipVolumePoint, MidiSource, NoteId, Project, midi_note_capacity,
 };
 use std::{collections::BTreeSet, sync::Arc};
 pub(crate) mod render;
@@ -176,7 +176,7 @@ fn group(
     if crate::midi::note_count(project)
         .checked_sub(removed)
         .and_then(|n| n.checked_add(count))
-        .is_none_or(|n| n > MAX_NOTES)
+        .is_none_or(|n| n > midi_note_capacity())
     {
         return Err(Invalid("midi note limit reached"));
     }
@@ -201,7 +201,7 @@ fn expansion_count(clips: &[&MidiClip]) -> Result<usize, Invalid> {
     clips.iter().try_fold(0usize, |count, c| {
         count
             .checked_add(crate::midi::overwrite_occurrence_count(c)?)
-            .filter(|n| *n <= MAX_NOTES)
+            .filter(|n| *n <= midi_note_capacity())
             .ok_or(Invalid("grouped midi note expansion exceeds project limit"))
     })
 }

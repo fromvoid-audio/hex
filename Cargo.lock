@@ -2903,6 +2903,7 @@ dependencies = [
  "hex-lattice-contract",
  "hex-plugin-state",
  "hex-tuning",
+ "sysinfo",
 ]
 
 [[package]]

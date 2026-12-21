@@ -111,7 +111,7 @@ impl Project {
                     }
                     alias_note_count = alias_note_count
                         .checked_add(content.notes.len())
-                        .filter(|count| *count <= crate::MAX_NOTES)
+                        .filter(|count| *count <= crate::midi_note_capacity())
                         .ok_or(Invalid("alias note limit reached"))?;
                     for note in &content.notes {
                         let note_raw = note.id.value();
@@ -140,7 +140,7 @@ impl Project {
                 }
             }
         }
-        let mut remaining = crate::MAX_NOTES - alias_note_count;
+        let mut remaining = crate::midi_note_capacity() - alias_note_count;
         let mut referenced_sources = BTreeSet::new();
         let mut found = 0;
         for (id, placement) in placements(self) {
@@ -296,7 +296,7 @@ impl ClipAliases {
                     }
                     note_count = note_count
                         .checked_add(notes.len())
-                        .filter(|count| *count <= crate::MAX_NOTES)
+                        .filter(|count| *count <= crate::midi_note_capacity())
                         .ok_or(Invalid("alias note limit reached"))?;
                     let mut compiled = Vec::new();
                     compiled
@@ -469,7 +469,7 @@ impl ClipAliases {
                     }
                     note_count = note_count
                         .checked_add(midi.notes.len())
-                        .filter(|count| *count <= crate::MAX_NOTES)
+                        .filter(|count| *count <= crate::midi_note_capacity())
                         .ok_or(Invalid("alias note limit reached"))?;
                     for note in &midi.notes {
                         crate::snapshot::insert_id(note.id.value(), ids, max_id)?;

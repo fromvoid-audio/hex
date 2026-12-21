@@ -1,6 +1,6 @@
 use hex_project::{
-    BeatTime, Command, Created, Editor, MAX_NOTES, MidiNoteInsert, MidiNoteSnapshot,
-    MidiNoteUpdate, Project, TrackContentSnapshot,
+    BeatTime, Command, Created, Editor, MidiNoteInsert, MidiNoteSnapshot, MidiNoteUpdate, Project,
+    TrackContentSnapshot, midi_note_capacity,
 };
 
 fn beat(value: u64) -> BeatTime {
@@ -161,7 +161,7 @@ fn midi_overwrite_rejects_unbounded_loop_expansion_without_mutating_project_or_h
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: target,
             start: BeatTime::ZERO,
-            length: BeatTime::from_quarters((MAX_NOTES as u64) + 4).expect("long clip"),
+            length: BeatTime::from_quarters((midi_note_capacity() as u64) + 4).expect("long clip"),
         }))
         .expect("long victim")
     {
@@ -176,7 +176,7 @@ fn midi_overwrite_rejects_unbounded_loop_expansion_without_mutating_project_or_h
             loop_start: BeatTime::ZERO,
             loop_end: beat(1),
             looping: true,
-            length: BeatTime::from_quarters((MAX_NOTES as u64) + 4).expect("long clip"),
+            length: BeatTime::from_quarters((midi_note_capacity() as u64) + 4).expect("long clip"),
         }))
         .expect("loop source");
     editor
@@ -1035,8 +1035,8 @@ fn invalid_mixed_note_batches_preserve_project_allocator_and_redo() {
                 },
             ],
         ),
-        (vec![first; MAX_NOTES + 1], Vec::new()),
-        (Vec::new(), vec![valid; MAX_NOTES + 1]),
+        (vec![first; midi_note_capacity() + 1], Vec::new()),
+        (Vec::new(), vec![valid; midi_note_capacity() + 1]),
     ];
     for (remove, insert) in invalid {
         assert!(
@@ -1087,7 +1087,7 @@ fn mixed_batch_checks_final_global_cap_and_id_range_before_removing() {
     else {
         panic!("note expected")
     };
-    let exact_project = project_with_notes_in_other_clip(&base, MAX_NOTES - 2);
+    let exact_project = project_with_notes_in_other_clip(&base, midi_note_capacity() - 2);
     let mut exact = Editor::new(exact_project, 4).unwrap();
     let inserts = vec![
         MidiNoteInsert {
@@ -1125,7 +1125,7 @@ fn mixed_batch_checks_final_global_cap_and_id_range_before_removing() {
             .flat_map(|track| track.midi_clips())
             .map(|midi_clip| midi_clip.notes().len())
             .sum::<usize>(),
-        MAX_NOTES
+        midi_note_capacity()
     );
     assert!(exact.project().midi_note(first).is_none());
     assert!(exact.project().midi_note(second).is_none());
@@ -1336,14 +1336,17 @@ fn batch_insert_rejects_size_project_cap_and_allocator_exhaustion_atomically() {
         oversized
             .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
                 clip,
-                notes: vec![note; MAX_NOTES + 1],
+                notes: vec![note; midi_note_capacity() + 1],
             }))
             .is_err()
     );
     assert_eq!(oversized.project(), &before);
 
-    let mut exact =
-        Editor::new(project_with_notes_in_other_clip(&editor, MAX_NOTES - 2), 4).unwrap();
+    let mut exact = Editor::new(
+        project_with_notes_in_other_clip(&editor, midi_note_capacity() - 2),
+        4,
+    )
+    .unwrap();
     let Created::Notes { first, last, .. } = exact
         .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
@@ -1369,10 +1372,14 @@ fn batch_insert_rejects_size_project_cap_and_allocator_exhaustion_atomically() {
             .flat_map(|track| track.midi_clips())
             .map(|midi_clip| midi_clip.notes().len())
             .sum::<usize>(),
-        MAX_NOTES
+        midi_note_capacity()
     );
 
-    let mut full = Editor::new(project_with_notes_in_other_clip(&editor, MAX_NOTES), 4).unwrap();
+    let mut full = Editor::new(
+        project_with_notes_in_other_clip(&editor, midi_note_capacity()),
+        4,
+    )
+    .unwrap();
     let before = full.project().clone();
     assert!(
         full.execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
@@ -1882,7 +1889,7 @@ fn batch_midi_edits_validate_every_target_before_mutation_and_preserve_redo() {
                     channel: 0,
                     velocity: 90,
                 };
-                MAX_NOTES + 1
+                midi_note_capacity() + 1
             ],
         }),
     ];
@@ -1924,7 +1931,7 @@ fn snapshot_rejects_bad_global_ids_and_note_cap() {
     else {
         panic!("instrument snapshot")
     };
-    clips[0].notes = (0..=MAX_NOTES)
+    clips[0].notes = (0..=midi_note_capacity())
         .map(|id| MidiNoteSnapshot {
             active: true,
             id: 100 + id as u64,
@@ -1937,7 +1944,7 @@ fn snapshot_rejects_bad_global_ids_and_note_cap() {
             expression_points: Vec::new(),
         })
         .collect();
-    over_limit.next_id = 100 + MAX_NOTES as u64 + 1;
+    over_limit.next_id = 100 + midi_note_capacity() as u64 + 1;
     assert!(Project::from_snapshot(over_limit).is_err());
 }
 

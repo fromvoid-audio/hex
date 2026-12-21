@@ -856,7 +856,7 @@ fn arrangement_to_session_copy_respects_combined_note_limit_atomically() {
         panic!("instrument track")
     };
     let arrangement_notes = &mut arrangement_clips[0].notes;
-    for index in 0..(hex_project::MAX_NOTES / 2) {
+    for index in 0..(hex_project::midi_note_capacity() / 2) {
         arrangement_notes.push(MidiNoteSnapshot {
             id,
             active: true,
@@ -875,7 +875,7 @@ fn arrangement_to_session_copy_respects_combined_note_limit_atomically() {
     else {
         panic!("session midi")
     };
-    for index in 0..(hex_project::MAX_NOTES / 2) {
+    for index in 0..(hex_project::midi_note_capacity() / 2) {
         session_clip_snapshot.source.notes.push(MidiNoteSnapshot {
             id,
             active: true,
@@ -894,7 +894,7 @@ fn arrangement_to_session_copy_respects_combined_note_limit_atomically() {
     assert_eq!(
         full.midi_source(source).unwrap().notes().len()
             + full.midi_source(session_clip).unwrap().notes().len(),
-        hex_project::MAX_NOTES
+        hex_project::midi_note_capacity()
     );
     let mut editor = Editor::new(full, 4).unwrap();
     let before = editor.project().snapshot();

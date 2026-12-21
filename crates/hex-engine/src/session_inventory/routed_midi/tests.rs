@@ -309,7 +309,7 @@ fn routed_session_fanout_admits_exact_weighted_note_limit_before_reserving_templ
     };
     local.source.notes.clear();
     let next_id = snapshot.next_id;
-    let count = hex_project::MAX_NOTES / 2;
+    let count = hex_project::midi_note_capacity() / 2;
     let SessionCellContentSnapshot::Midi(root) = &mut snapshot.session.cells[0].content else {
         panic!("root");
     };

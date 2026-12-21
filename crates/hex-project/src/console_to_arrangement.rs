@@ -71,7 +71,7 @@ impl Project {
         }
         if edited
             && (crate::midi::clip_count(self) > crate::MAX_CLIPS
-                || crate::midi::note_count(self) > crate::MAX_NOTES)
+                || crate::midi::note_count(self) > crate::midi_note_capacity())
         {
             return Err(Invalid("edited scene exceeds project limits"));
         }

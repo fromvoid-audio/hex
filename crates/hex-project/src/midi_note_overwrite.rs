@@ -4,7 +4,9 @@
 //! O((existing + authored) log(existing + authored)) work. All
 //! selected originals are excluded together. Authors then run in input order;
 //! an erased author's earlier destructive cuts do not resurrect old right tails.
-use crate::{BeatTime, Invalid, MAX_NOTES, MidiNote, MidiNoteInsert, MidiSource, NoteId, Project};
+use crate::{
+    BeatTime, Invalid, MidiNote, MidiNoteInsert, MidiSource, NoteId, Project, midi_note_capacity,
+};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::Arc,
@@ -14,7 +16,7 @@ use std::{
 /// overlapping saved source; loading never silently trims or deletes its notes.
 /// Repeated loop occurrences and release/DSP tails are not authored intervals.
 pub(crate) fn validate_occupancy(notes: &[MidiNote]) -> Result<(), Invalid> {
-    if notes.len() > MAX_NOTES {
+    if notes.len() > midi_note_capacity() {
         return Err(Invalid("midi note limit reached"));
     }
     // Recordings are normally chronological within each pitch. Adjacent
@@ -198,7 +200,7 @@ impl MidiNoteOverwriteGeometry {
         authored: impl ExactSizeIterator<Item = MidiNoteInsert> + DoubleEndedIterator + Clone,
         length: BeatTime,
     ) -> Result<Self, Invalid> {
-        if authored.len() > MAX_NOTES {
+        if authored.len() > midi_note_capacity() {
             return Err(Invalid("midi note batch exceeds note limit"));
         }
         for note in authored.clone() {
@@ -279,7 +281,7 @@ impl MidiSource {
     ) -> Result<NoteGates, Invalid> {
         let mut retained = Vec::new();
         retained
-            .try_reserve_exact(self.notes.len().min(MAX_NOTES))
+            .try_reserve_exact(self.notes.len().min(midi_note_capacity()))
             .map_err(|_| Invalid("could not reserve retained midi geometry"))?;
         let authored = self.visit_overwrite(removed, geometry, |_, gate| {
             retained.push(gate);
@@ -321,7 +323,7 @@ impl MidiSource {
         geometry: MidiNoteOverwriteGeometry,
         mut visit: impl FnMut(&crate::MidiNote, Option<BeatTime>) -> Result<(), Invalid>,
     ) -> Result<Vec<Option<BeatTime>>, Invalid> {
-        if self.notes.len() > MAX_NOTES {
+        if self.notes.len() > midi_note_capacity() {
             return Err(Invalid("midi note batch exceeds note limit"));
         }
         debug_assert!(removed.is_sorted());
@@ -345,7 +347,7 @@ pub(crate) fn prefixes(
     existing: &[MidiNote],
     authored: &[MidiNote],
 ) -> Result<Vec<Option<BeatTime>>, Invalid> {
-    if existing.len() > MAX_NOTES || authored.len() > MAX_NOTES {
+    if existing.len() > midi_note_capacity() || authored.len() > midi_note_capacity() {
         return Err(Invalid("midi note batch exceeds note limit"));
     }
     let mut union: [BTreeMap<u64, u64>; 128] = std::array::from_fn(|_| BTreeMap::new());

@@ -8,8 +8,8 @@
 use super::{RangeClipboard, TimeRange, reserve};
 use crate::{
     AudioViewResizeOperation, BeatTime, Clip, ClipGroupContent, ClipGroupPreview, ClipId, Created,
-    Invalid, MAX_CLIPS, MAX_NOTES, MidiClip, MidiOneShotBoundary, MidiViewResizeOperation, Project,
-    TrackId, TrimEdge,
+    Invalid, MAX_CLIPS, MidiClip, MidiOneShotBoundary, MidiViewResizeOperation, Project, TrackId,
+    TrimEdge, midi_note_capacity,
 };
 use std::sync::Arc;
 
@@ -322,7 +322,7 @@ fn build_tiled_fill(
     let count = tile_capacity(target.end() - target.start(), period, offsets)?;
     let mut incoming = Vec::new();
     reserve(&mut incoming, count)?;
-    let mut remaining_notes = MAX_NOTES;
+    let mut remaining_notes = midi_note_capacity();
     let mut tile_start = target.start();
 
     while tile_start < target.end() {

@@ -11,7 +11,7 @@ pub(super) fn insertions(
     notes: &[GroupNote],
     delta: u64,
 ) -> Result<Vec<MidiNoteInsert>, &'static str> {
-    if notes.is_empty() || notes.len() > hex_project::MAX_NOTES {
+    if notes.is_empty() || notes.len() > hex_project::midi_note_capacity() {
         return Err("invalid midi copy selection");
     }
     let mut result = Vec::new();

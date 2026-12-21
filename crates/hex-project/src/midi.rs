@@ -51,7 +51,7 @@ pub(crate) use overwrite::{
 pub use view_identity::MidiSourceWeakIdentity;
 
 use crate::edit::MidiNoteUpdate;
-use crate::{BeatTime, ClipId, Invalid, MAX_NOTES, NoteId, Project, Track};
+use crate::{BeatTime, ClipId, Invalid, NoteId, Project, Track, midi_note_capacity};
 
 /// Exclusive audible end of a nonrepeating source; later authored notes remain retained.
 /// Repeating sources always use their loop interval, independently of this policy.
@@ -132,7 +132,7 @@ pub(crate) fn extended_update_source_length(
     current: BeatTime,
     updates: &[MidiNoteUpdate],
 ) -> Result<BeatTime, Invalid> {
-    if updates.is_empty() || updates.len() > MAX_NOTES {
+    if updates.is_empty() || updates.len() > midi_note_capacity() {
         return Err(Invalid("invalid midi update batch size"));
     }
     updates.iter().try_fold(current, |length, update| {
@@ -211,7 +211,7 @@ impl<'a> NoteBudget<'a> {
         Self {
             project,
             shared: Default::default(),
-            remaining: MAX_NOTES,
+            remaining: midi_note_capacity(),
         }
     }
 

@@ -360,7 +360,7 @@ fn looped_overdub_bounds_expansion_and_preserves_plain_and_expressive_repeats() 
             )
         };
         editor
-            .execute(resize(q(hex_project::MAX_NOTES as u64)))
+            .execute(resize(q(hex_project::midi_note_capacity() as u64)))
             .unwrap();
         assert!(
             plan(editor.project())
