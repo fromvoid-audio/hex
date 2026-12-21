@@ -570,7 +570,7 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 
 - **audio grouping** keeps the original files, processing, repeats and inactive events editable whenever possible. if an editable group cannot represent the selection, for example when two clips crossfade, `g` automatically consolidates the selection into flat audio on each affected track. track effects and routing stay live. undo restores the originals.
 - **regroup an audio loop** by selecting one edited cycle on a single arrangement lane and pressing `shift+g`. end the selection inside the continuing loop. the selected cuts and gaps repeat up to the original clip end. undo restores the separate pieces.
-- **midi grouping** consolidates selected clips into one finite midi clip preserving notes, inactive notes, and retained volume curves.
+- **midi grouping** keeps adjacent repeats of the same pattern as one loop when their timing, notes, controllers and volume match. edit the pattern once to change all repeats. clips with gaps or different material keep their separate notes and timing in one clip.
 - drag the left or right edge of an audio event’s header to trim it. drag along the same edge below the header to select time.
 - in the lower audio event editor, press `g` to group the selection into one event. if grouping is unsupported, hex can render the selected span as a separate arrangement clip, preserving the audio on both sides. the selection must map to a single placed span.
 - press `/` in the audio clip editor to mute or unmute the selected event or active time selection.

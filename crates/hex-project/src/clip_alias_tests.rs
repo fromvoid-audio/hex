@@ -70,10 +70,22 @@ fn grouping_linked_midi_clips_preserves_the_unselected_alias() {
     assert_eq!(grouped.clip_alias(second), None);
     assert_eq!(grouped.clip_alias(surviving), Some(source));
     assert_eq!(grouped.midi_clip(surviving), before.midi_clip(surviving));
-    let notes = grouped.midi_clip(group).unwrap().notes();
-    assert_eq!(notes.len(), 2);
-    assert_eq!(notes[0].start(), beat(1));
-    assert_eq!(notes[1].start(), beat(5));
+    let clip = grouped.midi_clip(group).unwrap();
+    assert_eq!(clip.notes().len(), 1);
+    let note = &clip.notes()[0];
+    assert_ne!(
+        note.id(),
+        grouped.midi_clip(surviving).unwrap().notes()[0].id()
+    );
+    let starts: Vec<_> = clip
+        .source_playback()
+        .unwrap()
+        .note_occurrences(note.start(), note.duration())
+        .unwrap()
+        .iter()
+        .map(|hit| hit.timeline_start())
+        .collect();
+    assert_eq!(starts, [beat(1), beat(5)]);
     assert_eq!(
         Project::from_snapshot(grouped.snapshot()).unwrap(),
         *grouped

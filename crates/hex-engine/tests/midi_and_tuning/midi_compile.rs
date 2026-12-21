@@ -2295,6 +2295,23 @@ fn long_arrangement_loop_keeps_one_pattern_and_seeks_after_tempo_changes() {
         }))
         .unwrap();
     assert_eq!(rendered_excerpt(editor.project(), onset - 16), audio);
+    let pieces = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .midi_clips()
+        .iter()
+        .map(|c| c.id())
+        .collect();
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(pieces)))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    assert_eq!(editor.project().midi_clip(group).unwrap().notes().len(), 1);
+    assert_eq!(rendered_excerpt(editor.project(), onset - 16), audio);
+    assert!(editor.undo());
     assert!(editor.undo());
     editor
         .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![

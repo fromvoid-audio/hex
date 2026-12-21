@@ -289,6 +289,202 @@ fn grouping_only_inactive_midi_clips_keeps_an_active_container_with_silent_notes
     assert!(group.notes().iter().all(|note| !note.active()));
 }
 #[test]
+fn consolidating_a_million_cycles_retains_one_pattern_and_its_automation() {
+    use hex_project::{
+        MidiClipGain, MidiClipVolume, MidiClipVolumePoint, MidiCommand, MidiLaneKind, MidiLanePoint,
+    };
+    let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let t = track(&mut e);
+    let kind = MidiLaneKind::ControlChange(1);
+    let point = MidiLanePoint {
+        beat: b(1),
+        channel: 2,
+        value: 100,
+    };
+    let volume = MidiClipVolume::new(
+        vec![
+            MidiClipVolumePoint::linear(b(0), MidiClipGain::UNITY),
+            MidiClipVolumePoint::linear(b(2), MidiClipGain::new(0.5).unwrap()),
+        ],
+        b(2),
+    )
+    .unwrap();
+    let mut ids = Vec::new();
+    for (start, length) in [(0, 1_000_000), (1_000_000, 1_000_001)] {
+        let clip = midi(&mut e, t, start);
+        ids.push(clip);
+        e.execute(Command::from(MidiCommand::SetMidiClipSource {
+            clip,
+            source_length: b(2),
+            source_start: b(0),
+            loop_start: b(0),
+            loop_end: b(2),
+            looping: true,
+            length: b(length),
+        }))
+        .unwrap();
+        e.execute(Command::from(MidiCommand::SetMidiExpressionLane {
+            clip,
+            kind,
+            points: vec![point],
+        }))
+        .unwrap();
+        e.execute(Command::from(MidiCommand::ReplaceMidiClipVolume {
+            clip,
+            volume: volume.clone(),
+        }))
+        .unwrap();
+    }
+    let before = e.project().clone();
+    ids.reverse();
+    let Created::Clip(id) = e
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let clip = e.project().midi_clip(id).unwrap();
+    assert!(clip.looping());
+    assert_eq!(clip.length(), b(2_000_001));
+    assert_eq!(clip.source_length(), b(2));
+    assert_eq!(clip.notes().len(), 1);
+    assert_eq!(clip.expression_lane(kind).unwrap().points, [point]);
+    assert_eq!(clip.volume(), &volume);
+    let plan = clip
+        .source_playback()
+        .unwrap()
+        .note_occurrences(b(0), b(1))
+        .unwrap();
+    assert_eq!(plan.count(), 1_000_001);
+    assert_eq!(
+        plan.iter().nth(1_000_000).unwrap().timeline_start(),
+        b(2_000_000)
+    );
+    let after = e.project().snapshot();
+    assert!(e.undo());
+    assert_eq!(e.project().tracks(), before.tracks());
+    assert!(e.redo());
+    assert_eq!(e.project().snapshot(), after);
+}
+
+#[test]
+fn consolidating_adjacent_copies_repeats_a_single_source() {
+    let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let t = track(&mut e);
+    let ids = [0, 2, 4].map(|start| midi(&mut e, t, start));
+    let Created::Clip(id) = e
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(
+            ids.to_vec(),
+        )))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let clip = e.project().midi_clip(id).unwrap();
+    assert!(clip.looping());
+    assert_eq!(clip.notes().len(), 1);
+    assert_eq!(clip.loop_end(), b(2));
+    assert_eq!(clip.length(), b(6));
+}
+
+#[test]
+fn regrouping_a_reversed_split_preserves_phase_and_the_partial_tail() {
+    let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let t = track(&mut e);
+    let clip = midi(&mut e, t, 0);
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
+        clip,
+        source_length: b(2),
+        source_start: b(0),
+        loop_start: b(0),
+        loop_end: b(2),
+        looping: true,
+        length: b(11),
+    }))
+    .unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+        clip,
+    ])))
+    .unwrap();
+    let original = e
+        .project()
+        .midi_clip(clip)
+        .unwrap()
+        .source_playback()
+        .unwrap();
+    let Created::Clip(right) = e
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
+            clip,
+            beat: b(3),
+        }))
+        .unwrap()
+    else {
+        panic!("split")
+    };
+    let Created::Clip(group) = e
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            clip, right,
+        ])))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let merged = e.project().midi_clip(group).unwrap();
+    assert_eq!(merged.source_playback().unwrap(), original);
+    assert_eq!(merged.notes().len(), 1);
+}
+
+#[test]
+fn consolidation_repeats_a_restarted_partial_cycle_but_respects_changed_notes() {
+    let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let t = track(&mut e);
+    let ids = [0, 3].map(|start| {
+        let clip = midi(&mut e, t, start);
+        e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
+            clip,
+            source_length: b(2),
+            source_start: b(0),
+            loop_start: b(0),
+            loop_end: b(2),
+            looping: true,
+            length: b(3),
+        }))
+        .unwrap();
+        clip
+    });
+    let group = Command::from(hex_project::ClipCommand::GroupClips(ids.to_vec()));
+    let Created::Clip(id) = e.execute(group.clone()).unwrap() else {
+        panic!("group")
+    };
+    let clip = e.project().midi_clip(id).unwrap();
+    assert!(clip.looping());
+    assert_eq!(clip.loop_end(), b(3));
+    assert_eq!(
+        clip.notes().iter().map(|n| n.start()).collect::<Vec<_>>(),
+        [b(0), b(2)]
+    );
+    assert!(e.undo());
+    let note = e.project().midi_clip(ids[1]).unwrap().notes()[0].id();
+    e.execute(Command::from(
+        hex_project::MidiCommand::SetMidiNotesActive {
+            clip: ids[1],
+            notes: vec![note],
+            active: false,
+        },
+    ))
+    .unwrap();
+    let Created::Clip(id) = e.execute(group).unwrap() else {
+        panic!("group")
+    };
+    let clip = e.project().midi_clip(id).unwrap();
+    assert!(!clip.looping());
+    assert_eq!(
+        clip.notes().iter().map(|n| n.active()).collect::<Vec<_>>(),
+        [true, true, false, false]
+    );
+}
+
+#[test]
 fn midi_group_materializes_loops_and_gaps_with_one_history_edge_and_fresh_ids() {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let t = track(&mut e);

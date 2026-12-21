@@ -428,7 +428,17 @@ fn consolidating_deactivated_midi_clips_keeps_their_material_inactive() {
     let clip = editor.project().midi_clip(grouped).unwrap();
     assert!(clip.active());
     assert_eq!((clip.name(), clip.flavor()), (NAME, ClipFlavor::Accent));
-    assert_eq!(clip.notes().len(), 2);
-    assert!(clip.notes().iter().all(|note| !note.active()));
+    let [note] = clip.notes() else {
+        panic!("one repeated note")
+    };
+    assert!(!note.active());
+    assert_eq!(
+        clip.source_playback()
+            .unwrap()
+            .note_occurrences(note.start(), note.duration())
+            .unwrap()
+            .count(),
+        2
+    );
     assert_eq!(midi_fields(&editor, track).len(), 1);
 }
