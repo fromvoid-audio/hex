@@ -978,7 +978,7 @@ fn browser_vst3_folder_scan(cx: &mut TestAppContext, custom: bool) {
         panic!("owned roots retained at {physical:?}; startup unresolved");
     }
     editor.update(&mut visual, |view, cx| {
-        view.set_plugin_test_app(app, physical.join("browser.json"));
+        view.set_plugin_test_app(app.clone(), physical.join("browser.json"));
         if !custom {
             view.set_plugin_test_roots(vec![roots.clone(), physical.join("missing-standard-root")]);
         }
@@ -1003,7 +1003,7 @@ fn browser_vst3_folder_scan(cx: &mut TestAppContext, custom: bool) {
         visual.simulate_click(choose.center(), Modifiers::default());
         visual.run_until_parked();
         assert!(visual.did_prompt_for_paths());
-        visual.simulate_paths_selection(Some(vec![roots]));
+        visual.simulate_paths_selection(Some(vec![roots.clone()]));
         visual.run_until_parked();
         assert!(!editor.read_with(&visual, |view, _| view.browser.plugins.busy));
     }
@@ -1079,6 +1079,38 @@ fn browser_vst3_folder_scan(cx: &mut TestAppContext, custom: bool) {
         std::fs::read(physical.join("plugin-catalog.json")).unwrap(),
         stored
     );
+
+    // Reload resolves the running executable again, so restore the fixture scanner.
+    editor.update(&mut visual, |view, cx| {
+        view.set_plugin_test_app(app, physical.join("browser.json"));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    // Quick scan must refresh an active search even when the remaining effect is cached.
+    std::fs::remove_dir_all(roots.join("A.vst3")).unwrap();
+    visual.simulate_click(scan.center(), Modifiers::default());
+    if !wait_plugin_browser(&mut visual, &editor) {
+        std::mem::forget(directory);
+        panic!("owned roots retained at {physical:?}; quick scan unresolved");
+    }
+    editor.read_with(&visual, |view, cx| {
+        assert!(
+            view.browser_visible_plugins(cx).is_empty(),
+            "{}",
+            view.browser.plugins.status
+        );
+    });
+    editor.update(&mut visual, |view, cx| {
+        view.browser
+            .search
+            .update(cx, |input, cx| input.set_text("", cx));
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        let rows = view.browser_visible_plugins(cx);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].module, roots.join("B.vst3"));
+    });
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

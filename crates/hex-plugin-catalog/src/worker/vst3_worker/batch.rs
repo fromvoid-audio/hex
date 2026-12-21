@@ -2,6 +2,8 @@
 
 use super::super::*;
 use super::{DiscoveryOutcome, discover, discovery_app_path};
+use hex_plugin_scan::folder::existing_plain_dir;
+use std::collections::BTreeSet;
 
 /// One selected scan. Caller runs this on a background control executor and
 /// retains the cancellation owner until this result arrives.
@@ -146,6 +148,38 @@ pub fn scan_folders_with_deadline(
     )
 }
 
+// A missing root can be an offline volume. Only an absent bundle beneath a
+// reachable scan root is a deletion. Linked or inaccessible paths are ambiguous.
+fn missing_bundle(path: &Path, roots: &[PathBuf]) -> bool {
+    roots
+        .iter()
+        .any(|root| path.starts_with(root) && matches!(existing_plain_dir(root, "vst3"), Ok(true)))
+        && matches!(existing_plain_dir(path, "vst3"), Ok(false))
+}
+
+/// Reclaim module, class and byte capacity before admitting replacements.
+/// Only paths from the starting catalog are candidates for the final update.
+fn stage_folder(
+    staged: &mut Catalog,
+    roots: &[PathBuf],
+    bundles: &[PathBuf],
+) -> Result<BTreeSet<PathBuf>, String> {
+    let mut paths: BTreeSet<_> = bundles.iter().collect();
+    let mut removed = BTreeSet::new();
+    staged.entries.retain(|entry| {
+        if paths.contains(&entry.path) || !missing_bundle(&entry.path, roots) {
+            return true;
+        }
+        removed.insert(entry.path.clone());
+        false
+    });
+    paths.extend(staged.entries.iter().map(|entry| &entry.path));
+    if paths.len().saturating_add(staged.clap_entries.len()) > crate::MAX_MODULES {
+        return Err("plugin catalog module capacity reached before scanning".into());
+    }
+    Ok(removed)
+}
+
 /// Run the requested folder policy with a common per-bundle deadline.
 pub fn scan_folders_with_mode(
     catalog_path: &Path,
@@ -156,19 +190,11 @@ pub fn scan_folders_with_mode(
     mode: ScanMode,
 ) -> Update {
     let mut diagnostics = None;
-    let mut run = || -> Result<(Vec<Recorded>, String), String> {
+    let mut run = || -> Result<_, String> {
         let mut staged = Catalog::load(catalog_path)?;
         let enumeration = crate::format::backend(crate::PluginFormat::Vst3)
             .enumerate(roots, &mut || token.cancelled())?;
-        let mut paths: std::collections::BTreeSet<_> = staged
-            .entries
-            .iter()
-            .map(|entry| entry.path.clone())
-            .collect();
-        paths.extend(enumeration.bundles.iter().cloned());
-        if paths.len().saturating_add(staged.clap_entries.len()) > crate::MAX_MODULES {
-            return Err("plugin catalog module capacity reached before scanning".into());
-        }
+        let removed = stage_folder(&mut staged, roots, &enumeration.bundles)?;
         let package = Package::inspect(app)?;
         let batch = scan_batch(
             &mut staged,
@@ -180,6 +206,7 @@ pub fn scan_folders_with_mode(
         )?;
         Ok((
             batch.results,
+            removed,
             format!(
                 "vst3 scan {} · {} discovered · {} failed · {} unchanged failures skipped · {} unchanged plug-ins reused · {} linked entries skipped{}",
                 if batch.stopped.is_some() {
@@ -201,7 +228,7 @@ pub fn scan_folders_with_mode(
             ),
         ))
     };
-    let (results, status) = match run() {
+    let (results, mut removed, status) = match run() {
         Ok(value) => value,
         Err(status) => {
             return Update {
@@ -211,6 +238,9 @@ pub fn scan_folders_with_mode(
             };
         }
     };
+    // Discovery may take a long time. Recheck before taking the writer lock so a
+    // bundle restored during scanning keeps its current record.
+    removed.retain(|path| missing_bundle(path, roots));
     match token.begin_publication() {
         Ok(true) => {}
         Ok(false) => {
@@ -228,7 +258,7 @@ pub fn scan_folders_with_mode(
             };
         }
     }
-    if results.is_empty() {
+    if results.is_empty() && removed.is_empty() {
         // A cache hit still returns the latest catalog so the browser can refresh
         // availability, including missing bundles, without writing the cache.
         return match Catalog::load(catalog_path) {
@@ -244,7 +274,13 @@ pub fn scan_folders_with_mode(
             },
         };
     }
+    let mut removed_count = 0;
     match crate::storage::update(catalog_path, |catalog| {
+        let before = catalog.entries.len();
+        catalog
+            .entries
+            .retain(|entry| !removed.contains(&entry.path));
+        removed_count = before - catalog.entries.len();
         for recorded in &results {
             recorded.apply(catalog)?;
         }
@@ -253,7 +289,13 @@ pub fn scan_folders_with_mode(
         Ok(publication) => Update {
             catalog: Some(publication.catalog),
             diagnostics,
-            status: publication.warning.unwrap_or(status),
+            status: publication.warning.unwrap_or_else(|| {
+                if removed_count == 0 {
+                    status
+                } else {
+                    format!("{status} · {removed_count} removed")
+                }
+            }),
         },
         Err(error) => Update {
             catalog: None,
@@ -452,4 +494,50 @@ pub fn available_app() -> Result<PathBuf, String> {
     let app = discovery_app_path(&executable, launch_app.as_deref())?;
     Package::inspect(&app)?;
     Ok(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn only_deleted_vst3_bundles_under_available_scan_roots_are_pruned() {
+        let temp = crate::test_temp::TestTempDir::new_canonical("hex-vst3-prune");
+        let root = temp.join("plugins");
+        let offline = temp.join("offline");
+        fs::create_dir(&root).unwrap();
+        let kept = root.join("Kept.vst3");
+        fs::create_dir(&kept).unwrap();
+        let linked = root.join("Linked.vst3");
+        std::os::unix::fs::symlink(temp.join("missing"), &linked).unwrap();
+        let deleted = root.join("vendor/Deleted.vst3");
+        let protected = [
+            kept,
+            linked,
+            offline.join("Offline.vst3"),
+            temp.join("plugins-other/Outside.vst3"),
+        ];
+        let mut catalog = Catalog::default();
+        for path in protected.iter().chain([&deleted]) {
+            catalog
+                .record(path.clone(), Err("previous failure".into()))
+                .unwrap();
+        }
+        catalog
+            .record_clap(root.join("Other.clap"), Err("clap failure".into()))
+            .unwrap();
+        let roots = [root, offline];
+        let scan = crate::roots::enumerate(&roots, || false).unwrap();
+        let removed = stage_folder(&mut catalog, &roots, &scan.bundles).unwrap();
+        assert_eq!(removed, BTreeSet::from([deleted]));
+        assert_eq!(catalog.entries.len(), protected.len());
+        assert!(
+            catalog
+                .entries
+                .iter()
+                .all(|entry| protected.contains(&entry.path))
+        );
+        assert_eq!(catalog.clap_entries.len(), 1);
+    }
 }
