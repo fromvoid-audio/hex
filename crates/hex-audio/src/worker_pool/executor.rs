@@ -160,11 +160,21 @@ impl AudioWorkerPool {
     }
 
     #[inline]
-    fn run_local_slot(&self, task: &mut WaveTaskSlot, uniform: Option<WaveUniformClock>) {
+    fn run_local_slot(
+        &self,
+        task: &mut WaveTaskSlot,
+        uniform: Option<WaveUniformClock>,
+        sample: Option<&mut u32>,
+    ) {
+        let start = sample.as_ref().map(|_| Instant::now());
         if let Some(ref u) = uniform {
             task.run_uniform(u);
         } else {
             task.run(&self.clocks[self.active_clock]);
+        }
+        if let (Some(start), Some(ns)) = (start, sample) {
+            // Zero means unknown to light_wave, even on coarse clocks.
+            *ns = start.elapsed().as_nanos().clamp(1, u128::from(u32::MAX)) as u32;
         }
     }
 
@@ -204,17 +214,20 @@ impl AudioWorkerPool {
         &mut self,
         uniform: Option<WaveUniformClock>,
         completed_tasks: &mut usize,
-    ) -> bool {
-        let mut any = false;
-        for w in 0..self.shared.worker_queues.len() {
-            while let Some((slot_index, mut task)) = self.shared.worker_queues[w].ready.pop() {
-                self.run_local_slot(&mut task, uniform);
+        mut samples: Option<&mut [u32; MAX_WAVE_TASKS]>,
+    ) {
+        for queue in &self.shared.worker_queues {
+            while let Some((slot_index, mut task)) = queue.ready.pop() {
+                // Attribute DSP time to the original owner. Exclude queue time.
+                self.run_local_slot(
+                    &mut task,
+                    uniform,
+                    samples.as_mut().map(|ns| &mut ns[slot_index]),
+                );
                 self.slots[slot_index] = Some(task);
                 *completed_tasks += 1;
-                any = true;
             }
         }
-        any
     }
 
     fn poll_dispatched_replies(
@@ -481,33 +494,35 @@ impl WaveExecutor for AudioWorkerPool {
         for k in 0..self.coord_plan_len {
             let idx = usize::from(self.coord_plan_slots[k]);
             if let Some(mut task) = self.slots[idx].take() {
-                if sample {
-                    let t0 = Instant::now();
-                    self.run_local_slot(&mut task, current_uniform);
-                    sampled_ns[idx] = t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
-                } else {
-                    self.run_local_slot(&mut task, current_uniform);
-                }
+                self.run_local_slot(
+                    &mut task,
+                    current_uniform,
+                    sample.then_some(&mut sampled_ns[idx]),
+                );
                 self.slots[idx] = Some(task);
             }
         }
 
         let mut completed_tasks = 0usize;
         if unpushed_local {
-            for idx in 0..total {
+            for (idx, ns) in sampled_ns.iter_mut().enumerate().take(total) {
                 if let Some(mut task) = self.slots[idx].take() {
                     let was_coord = self.coord_plan_slots[..self.coord_plan_len]
                         .iter()
                         .any(|&c| usize::from(c) == idx);
                     if !was_coord {
-                        self.run_local_slot(&mut task, current_uniform);
+                        self.run_local_slot(&mut task, current_uniform, sample.then_some(ns));
                     }
                     self.slots[idx] = Some(task);
                 }
             }
         }
         // Help drain any unstarted tasks if a worker is still backed up.
-        self.drain_unstarted_ready_inline(current_uniform, &mut completed_tasks);
+        self.drain_unstarted_ready_inline(
+            current_uniform,
+            &mut completed_tasks,
+            sample.then_some(&mut sampled_ns),
+        );
 
         // The returned slots carry all DSP state and PCM. WaveDone only fences
         // queue reuse. Usually drain each ring in a burst on acknowledgement,
@@ -559,7 +574,7 @@ impl WaveExecutor for AudioWorkerPool {
             // for this wave, execute any unstarted tasks inline, and drain done rings.
             stalled_wave = true;
             self.shared.abort_wave_epoch.store(wave_epoch, Release);
-            self.drain_unstarted_ready_inline(current_uniform, &mut completed_tasks);
+            self.drain_unstarted_ready_inline(current_uniform, &mut completed_tasks, None);
             self.drain_worker_done_queues(&mut completed_tasks, &mut sampled_ns);
             self.poll_dispatched_replies(
                 &worker_dispatched,
@@ -589,7 +604,7 @@ impl WaveExecutor for AudioWorkerPool {
                     }
                     recovery_spins = recovery_spins.wrapping_add(1);
                     std::hint::spin_loop();
-                    self.drain_unstarted_ready_inline(current_uniform, &mut completed_tasks);
+                    self.drain_unstarted_ready_inline(current_uniform, &mut completed_tasks, None);
                     self.drain_worker_done_queues(&mut completed_tasks, &mut sampled_ns);
                     self.poll_dispatched_replies(
                         &worker_dispatched,
