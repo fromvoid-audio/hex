@@ -33,7 +33,7 @@ impl Source {
             .and_then(|root| stat_relative_member(root, executable));
 
         let bundle = Bundle::inspect(path).map_err(Error::Source)?;
-        let executable = bundle.admit(executable).map_err(Error::Source)?;
+        let executable = bundle.admit_for_host(executable).map_err(Error::Source)?;
 
         let post_canonical =
             canonical_bundle_dir_no_symlink(&bundle.supplied_path, &bundle.canonical_path);
