@@ -509,15 +509,27 @@ fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
     }
 
     let wav = TempWav::new(64);
+    for cut in [false, true] {
+        check_live_paste(&wav.path, cut);
+    }
+}
+
+fn check_live_paste(path: &std::path::Path, cut: bool) {
     let (service, latest) = paste_service();
-    let imported = run(&service, Request::Import(wav.path.clone()));
+    let imported = run(&service, Request::Import(path.to_owned()));
     let track = imported.state.project.tracks()[0].id();
     let original_clip = imported.state.project.tracks()[0].clips()[0].id();
-    run(&service, Request::CopyClips(vec![original_clip]));
+    let remaining = if cut {
+        run(&service, Request::CutClips(vec![original_clip]));
+        0
+    } else {
+        run(&service, Request::CopyClips(vec![original_clip]));
+        1
+    };
 
     // Advance the pre-paste runtime past frame 1_000 (simulating compile/publish
     // latency or backward input-quantization snap).
-    let mut prev = latest.lock().unwrap().take().expect("imported playback");
+    let mut prev = latest.lock().unwrap().take().expect("pre-paste playback");
     prev.apply(hex_engine::playback::PlaybackCommand::Seek(1_040));
     prev.apply(hex_engine::playback::PlaybackCommand::Play);
     let mut scratch = [[0.0; 2]; 16];
@@ -536,7 +548,10 @@ fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
             }),
         },
     );
-    assert_eq!(pasted.state.project.track(track).unwrap().clips().len(), 2);
+    assert_eq!(
+        pasted.state.project.track(track).unwrap().clips().len(),
+        remaining + 1
+    );
 
     let mut next = latest.lock().unwrap().take().expect("pasted playback");
     next.bind_browser_audition_transport(7, 1);
@@ -570,7 +585,7 @@ fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
             .unwrap()
             .clips()
             .len(),
-        3
+        remaining + 2
     );
     let mut plain_next = latest
         .lock()
@@ -591,9 +606,15 @@ fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
 
     // Undo and Redo preserve clip history cleanly.
     let undone = run(&service, Request::Undo);
-    assert_eq!(undone.state.project.track(track).unwrap().clips().len(), 2);
+    assert_eq!(
+        undone.state.project.track(track).unwrap().clips().len(),
+        remaining + 1
+    );
     let redone = run(&service, Request::Redo);
-    assert_eq!(redone.state.project.track(track).unwrap().clips().len(), 3);
+    assert_eq!(
+        redone.state.project.track(track).unwrap().clips().len(),
+        remaining + 2
+    );
 }
 
 type CapturedPlayback = std::sync::Arc<std::sync::Mutex<Option<hex_engine::playback::Playback>>>;

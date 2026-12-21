@@ -452,6 +452,7 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
         next(&service);
         service.submit(Request::Import(path)).unwrap();
         let imported = next(&service);
+        let asset = imported.state.project.assets().next().unwrap().id();
         let source = imported.state.project.tracks()[0].id();
         let first = imported.state.project.tracks()[0].clips()[0].id();
         service
@@ -589,6 +590,11 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
         }
         let expected_cut = if multiple { 2 } else { 1 };
         let expected_remaining = 2 - expected_cut;
+        editor.update(&mut visual, |view, _| {
+            view.browser.marked_sample = Some(
+                super::browser::insertion::PendingBrowserInsertionSource::ProjectSample(asset),
+            );
+        });
         visual.simulate_keystrokes("cmd-x");
         pump(&editor, &mut visual);
         editor.read_with(&visual, |view, _| {
@@ -602,6 +608,29 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
             assert!(view.selected_clip_ids().is_empty());
         });
 
+        // The cut replaces the browser mark. No destination click is needed.
+        editor.update(&mut visual, |view, _| {
+            assert!(view.browser.marked_sample.is_none());
+            view.set_input_quantization(hex_project::InputQuantization::Off);
+            view.audio_pub.offline_cursor = 168_123;
+        });
+        visual.simulate_keystrokes("v");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let project = &view.state.as_ref().unwrap().project;
+            let clips = project.track(source).unwrap().clips();
+            assert_eq!(clips.len(), 2);
+            for index in 0..expected_cut {
+                assert!(
+                    clips
+                        .iter()
+                        .any(|clip| clip.start() == 168_123 + index as u64 * 96_000)
+                );
+            }
+        });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
         let start = destination(&editor, &mut visual, target, 0.45);
         visual.simulate_keystrokes("cmd-v");
         pump(&editor, &mut visual);
@@ -1061,6 +1090,35 @@ fn v_paste_in_place_works_for_midi_clip_and_time_range_buffer(cx: &mut TestAppCo
                 2 * hex_project::BeatTime::ONE.raw(),
                 4 * hex_project::BeatTime::ONE.raw()
             ]
+        );
+    });
+
+    // A cut followed immediately by plain v uses the same input grid.
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.time_selection = Some(super::time_selection::TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 0,
+            end_frame: 24_000,
+        });
+        view.audio_pub.offline_cursor = 145_000;
+        cx.notify();
+    });
+    visual.simulate_keystrokes("cmd-x v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let project = &view.state.as_ref().unwrap().project;
+        let starts: Vec<_> = project
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .iter()
+            .map(|clip| clip.start().raw())
+            .collect();
+        assert_eq!(
+            starts,
+            [2, 4, 6].map(|beat| beat * hex_project::BeatTime::ONE.raw())
         );
     });
 }
