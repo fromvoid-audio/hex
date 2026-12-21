@@ -161,7 +161,7 @@ pub(super) fn transport_runner_with_setup(
             None
         };
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let mut last_empty_poll: Option<Instant> = None;
+        let mut last_wait: Option<(Instant, Instant)> = None;
         loop {
             let Some(state) = guard.owner_mut() else {
                 fault = Some(Fault::Protocol);
@@ -196,10 +196,15 @@ pub(super) fn transport_runner_with_setup(
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                     let pickup_now = Instant::now();
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    let empty_poll_to_pickup_ns = last_empty_poll
-                        .take()
-                        .and_then(|empty| pickup_now.checked_duration_since(empty))
-                        .and_then(|elapsed| u64::try_from(elapsed.as_nanos()).ok());
+                    let (empty_poll_to_pickup_ns, park_return_to_pickup_ns) =
+                        last_wait.take().map_or((None, None), |(empty, returned)| {
+                            let elapsed = |at| {
+                                pickup_now
+                                    .checked_duration_since(at)
+                                    .and_then(|d| u64::try_from(d.as_nanos()).ok())
+                            };
+                            (elapsed(empty), elapsed(returned))
+                        });
                     let dense = dense_parameter.as_ref().map(|request| request.lane());
                     let authored = authored_program.is_some() || dense.is_some();
                     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
@@ -297,6 +302,7 @@ pub(super) fn transport_runner_with_setup(
                                 sequence,
                                 queue_to_pickup_ns,
                                 empty_poll_to_pickup_ns,
+                                park_return_to_pickup_ns,
                                 exchange_ns,
                                 sdk_process_ns: reply.sdk_process_ns,
                                 sdk_thread_cpu_ns: reply.sdk_thread_cpu_ns,
@@ -370,10 +376,6 @@ pub(super) fn transport_runner_with_setup(
                         };
                         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
                         let deadline_wait: Option<Duration> = None;
-                        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                        if matches!(state.processor, Some(Processor::Native(_))) {
-                            last_empty_poll = Some(now);
-                        }
                         let mut wait = LIVE_EVENT_IDLE_PARK;
                         if let Some(control_wait) = state.next_control_poll_wait(now) {
                             wait = wait.min(control_wait);
@@ -384,6 +386,12 @@ pub(super) fn transport_runner_with_setup(
                         state
                             .worker
                             .park_timeout(wait, || state.has_ready_worker_control(&published));
+                        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                        if matches!(state.processor, Some(Processor::Native(_)))
+                            || published.slow_quantum_ns_override.is_some()
+                        {
+                            last_wait = Some((now, Instant::now()));
+                        }
                     }
                     published
                         .wakeups

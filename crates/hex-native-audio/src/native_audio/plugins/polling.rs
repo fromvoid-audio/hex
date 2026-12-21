@@ -496,8 +496,7 @@ fn format_optional_u64(value: Option<u64>) -> String {
 
 /// Format a structured `vst3 v=1 stage=slow_exchange` diagnostic line.
 /// Missing timings (`queue_ns`, `sdk_process_ns`, `sdk_thread_cpu_ns`,
-/// `empty_poll_to_pickup_ns`) are always rendered explicitly as `unavailable`
-/// rather than fabricated zeros.
+/// `empty_poll_to_pickup_ns`, `park_return_to_pickup_ns`) render as `unavailable`.
 pub(crate) fn format_slow_exchange_log(
     generation: u64,
     output: u64,
@@ -505,7 +504,7 @@ pub(crate) fn format_slow_exchange_log(
     sample: &hex_audio::plugin_worker::SlowPluginExchange,
 ) -> String {
     format!(
-        "vst3 v=1 stage=slow_exchange generation={generation} output={output} device={device} binding={:?} sequence={} exchange_ns={} sdk_process_ns={} sdk_thread_cpu_ns={} quantum_ns={} dropped={} queue_ns={} empty_poll_to_pickup_ns={}",
+        "vst3 v=1 stage=slow_exchange generation={generation} output={output} device={device} binding={:?} sequence={} exchange_ns={} sdk_process_ns={} sdk_thread_cpu_ns={} quantum_ns={} dropped={} queue_ns={} empty_poll_to_pickup_ns={} park_return_to_pickup_ns={}",
         sample.binding,
         sample.sequence,
         sample.exchange_ns,
@@ -515,6 +514,7 @@ pub(crate) fn format_slow_exchange_log(
         sample.dropped,
         format_optional_u64(sample.queue_to_pickup_ns),
         format_optional_u64(sample.empty_poll_to_pickup_ns),
+        format_optional_u64(sample.park_return_to_pickup_ns),
     )
 }
 
@@ -537,6 +537,7 @@ mod tests {
             sequence: 42,
             queue_to_pickup_ns: Some(180_000),
             empty_poll_to_pickup_ns: Some(95_000),
+            park_return_to_pickup_ns: Some(5_000),
             exchange_ns: 620_000,
             sdk_process_ns: Some(410_000),
             sdk_thread_cpu_ns: Some(390_000),
@@ -557,6 +558,7 @@ mod tests {
             "dropped=2",
             "queue_ns=180000",
             "empty_poll_to_pickup_ns=95000",
+            "park_return_to_pickup_ns=5000",
         ] {
             assert!(
                 measured_line.contains(token),
@@ -569,6 +571,7 @@ mod tests {
             sequence: 43,
             queue_to_pickup_ns: None,
             empty_poll_to_pickup_ns: None,
+            park_return_to_pickup_ns: None,
             exchange_ns: 710_000,
             sdk_process_ns: None,
             sdk_thread_cpu_ns: None,
@@ -583,6 +586,7 @@ mod tests {
             "sdk_thread_cpu_ns=unavailable",
             "queue_ns=unavailable",
             "empty_poll_to_pickup_ns=unavailable",
+            "park_return_to_pickup_ns=unavailable",
             "dropped=0",
         ] {
             assert!(
