@@ -120,26 +120,28 @@ impl Bandlimited {
         let mut r2 = 0.0_f64;
         let mut l3 = 0.0_f64;
         let mut r3 = 0.0_f64;
+        let f0 = &region[offsets[0]..offsets[0] + taps];
+        let f1 = &region[offsets[1]..offsets[1] + taps];
+        let f2 = &region[offsets[2]..offsets[2] + taps];
+        let f3 = &region[offsets[3]..offsets[3] + taps];
+        // A shared fractional position needs only one interpolated filter,
+        // even when an octave shift advances two or four source frames.
         if phases[0] == phases[1]
             && phases[1] == phases[2]
             && phases[2] == phases[3]
             && blends[0].to_bits() == blends[1].to_bits()
             && blends[1].to_bits() == blends[2].to_bits()
             && blends[2].to_bits() == blends[3].to_bits()
-            && offsets[1] == offsets[0] + 1
-            && offsets[2] == offsets[0] + 2
-            && offsets[3] == offsets[0] + 3
         {
             let low = &self.coefficients[phases[0] * taps..(phases[0] + 1) * taps];
             let high = &self.coefficients[(phases[0] + 1) * taps..(phases[0] + 2) * taps];
             let b = blends[0];
-            let src = &region[offsets[0]..offsets[0] + taps + 3];
             for i in 0..taps {
                 let c = low[i] + (high[i] - low[i]) * b;
-                let s0 = src[i];
-                let s1 = src[i + 1];
-                let s2 = src[i + 2];
-                let s3 = src[i + 3];
+                let s0 = f0[i];
+                let s1 = f1[i];
+                let s2 = f2[i];
+                let s3 = f3[i];
                 l0 += f64::from(s0[0]) * c;
                 r0 += f64::from(s0[1]) * c;
                 l1 += f64::from(s1[0]) * c;
@@ -151,10 +153,6 @@ impl Bandlimited {
             }
             return [[l0, r0], [l1, r1], [l2, r2], [l3, r3]];
         }
-        let f0 = &region[offsets[0]..offsets[0] + taps];
-        let f1 = &region[offsets[1]..offsets[1] + taps];
-        let f2 = &region[offsets[2]..offsets[2] + taps];
-        let f3 = &region[offsets[3]..offsets[3] + taps];
         let lo0 = &self.coefficients[phases[0] * taps..(phases[0] + 1) * taps];
         let hi0 = &self.coefficients[(phases[0] + 1) * taps..(phases[0] + 2) * taps];
         let lo1 = &self.coefficients[phases[1] * taps..(phases[1] + 1) * taps];

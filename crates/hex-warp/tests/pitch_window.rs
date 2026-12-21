@@ -18,7 +18,7 @@ fn windows_match_resident_pitch_across_seams_and_seeks() {
     )
     .unwrap();
     for law in [Resampler::V1, Resampler::V2] {
-        for cents in [-700, 0, 700] {
+        for cents in [-700, 0, 700, 1200, 2400] {
             let request = Request {
                 attacks: &[],
                 input: Input {
