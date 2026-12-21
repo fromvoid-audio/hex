@@ -289,11 +289,14 @@ impl Clip {
 
 /// Immutable control-side root/crop view for worker waveform preparation.
 /// Audio retains the same PCM reservation as playback; never build summaries in render.
-/// Without `repeat`, the clip plays `audio[offset..offset + length)` once. With it,
+/// Section views retain the first source as an ownership anchor only. Their
+/// destination waveform comes from `section_peaks`. Otherwise, without `repeat`,
+/// the clip plays `audio[offset..offset + length)` once. With it,
 /// the clip's `length` frames loop `audio[offset..offset + period)` from `phase`.
 #[derive(Debug, Clone)]
 pub struct PreparedAudioClipView {
     pub clip: hex_project::ClipId,
+    pub section_peaks: Option<audio_transform::PeakSummary>,
     pub audio: Audio,
     pub offset: u64,
     pub length: u64,

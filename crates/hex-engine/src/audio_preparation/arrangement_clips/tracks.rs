@@ -402,6 +402,7 @@ impl TrackAssembly {
         reserve(&mut self.destinations, pairs.len(), &mut self.growth)?;
         self.destinations.resize(pairs.len(), false);
         let solo = crate::TrackSoloSelection::prepare(project);
+        let mut next_slot = 0;
         // Reserve ALL target backing before any gain fill or owned constructor.
         for (ordinal, (r, t)) in self.rows.iter_mut().zip(project.tracks()).enumerate() {
             r.ordinal = ordinal;
@@ -424,9 +425,10 @@ impl TrackAssembly {
             r.mix =
                 Some(PreparedTrackMix::new(t.gain(), t.balance(), input_muted).map_err(invalid)?);
             r.source_mix = r.mix;
-            reserve(&mut r.clips, t.clips().len(), &mut self.growth)?;
-            reserve(&mut r.clip_index, t.clips().len(), &mut self.growth)?;
-            reserve(&mut r.pairs, t.clips().len(), &mut self.growth)?;
+            let count = crate::audio_transform::arrangement_parts(t, project.tempo_map()).count();
+            reserve(&mut r.clips, count, &mut self.growth)?;
+            reserve(&mut r.clip_index, count, &mut self.growth)?;
+            reserve(&mut r.pairs, count, &mut self.growth)?;
             reserve(&mut r.sends, t.sends().len(), &mut self.growth)?;
             let neutral = PreparedTrackMix::new(1.0, t.balance(), input_muted).map_err(invalid)?;
             r.gain
@@ -436,11 +438,19 @@ impl TrackAssembly {
                 .growth
                 .checked_add(r.gain.growth)
                 .ok_or(AudioStorageError::Overflow)?;
-            for clip in t.clips() {
-                let source = pairs
-                    .iter()
-                    .position(|p| p.binding.track == t.id() && p.binding.clip == clip.id())
-                    .ok_or(AudioStorageError::SourceMismatch)?;
+            // Slots and pairs are emitted in track and section order. Several
+            // adjacent placements can share a single arrangement clip ID.
+            for (parent, _, _) in crate::audio_transform::arrangement_parts(t, project.tempo_map())
+            {
+                let source = next_slot;
+                let pair = pairs.get(source).ok_or(AudioStorageError::SourceMismatch)?;
+                if pair.binding.slot != source
+                    || pair.binding.track != t.id()
+                    || pair.binding.clip != parent.id()
+                {
+                    return Err(AudioStorageError::SourceMismatch);
+                }
+                next_slot += 1;
                 r.pairs.push(ClipDestination {
                     source,
                     origin: pairs[source].binding,

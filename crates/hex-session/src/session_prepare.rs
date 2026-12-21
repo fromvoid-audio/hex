@@ -293,6 +293,29 @@ pub(crate) fn prepare_with_waveforms_using_options(
                         &mut source_tables,
                     )
                 });
+                if let Some(peaks) = &view.section_peaks {
+                    let waveform = prepared_peak_waveform(
+                        view.length as usize,
+                        &peaks.peaks,
+                        &peaks.mean_squares,
+                        peaks.identical_channels,
+                        old.get(&view.clip).map(|w| &w.waveform),
+                    )
+                    .ok_or(hex_engine::Invalid("section waveform preparation failed"))?;
+                    next.insert(
+                        view.clip,
+                        service::AudioClipWaveform {
+                            waveform,
+                            offset: 0,
+                            length: view.length,
+                            preview_root: None,
+                            neutral_musical: None,
+                            event_source: None,
+                            event_sources,
+                        },
+                    );
+                    continue;
+                }
                 if let Some(map) = &view.sparse {
                     let expected_bins = requested_bins.min(map.extent());
                     let waveform = if let Some(existing) = old.get(&view.clip).filter(|entry| {

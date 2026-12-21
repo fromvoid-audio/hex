@@ -297,11 +297,11 @@ impl PreparedEventSourcePeaks {
     }
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct PeakSummary {
-    pub(crate) peaks: Vec<PreparedAudioPeak>,
-    pub(crate) mean_squares: Vec<Frame>,
-    pub(crate) identical_channels: bool,
+#[derive(Debug, Clone, Default)]
+pub struct PeakSummary {
+    pub peaks: Vec<PreparedAudioPeak>,
+    pub mean_squares: Vec<Frame>,
+    pub identical_channels: bool,
 }
 
 pub(super) struct PeakBins {

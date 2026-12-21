@@ -25,7 +25,7 @@ impl AudioTransformPreparation {
             .is_some_and(|edit| edit_requires_resident_source(clip, edit))
     }
 
-    pub(super) fn compile_clip_at_tempo(
+    pub(crate) fn compile_clip_at_tempo(
         &self,
         tempo_map: &hex_project::TempoMap,
         clip: &hex_project::Clip,
@@ -59,7 +59,7 @@ impl AudioTransformPreparation {
         )
     }
 
-    pub(super) fn compile_group_leaf_clip(
+    pub(crate) fn compile_group_leaf_clip(
         &self,
         tempo_map: &hex_project::TempoMap,
         clip: &hex_project::Clip,

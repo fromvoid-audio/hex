@@ -36,32 +36,13 @@ impl Consolidation {
         });
         if contiguous && first.start() <= start && cursor >= end {
             if let Some(full) = continuous(project, &clips, first, cursor) {
-                let fragment = if first.start() == start && cursor == end {
-                    full
-                } else {
-                    let mut fragment = crate::edit::retained_audio_fragment(
-                        &full,
-                        start,
-                        end,
-                        full.id(),
-                        project.tempo_map(),
-                    )?;
-                    if full.audio_edit().is_none() && !full.fade().is_neutral() {
-                        let offset = full
-                            .fade()
-                            .offset()
-                            .checked_add(start - full.start())
-                            .ok_or(Invalid("audio fade offset overflow"))?;
-                        fragment.fade = full.fade().with_offset(offset, end - start)?;
-                    }
-                    fragment
-                };
-                return Ok(Self::Retain(track, fragment));
+                return Ok(Self::Retain(track, fragment(project, &full, start, end)?));
             }
             // Identical frame-clock copies may restart processing or a fade
             // every cycle. Render one complete pass, including those edges.
             if clips.len() > 1
                 && first.duration() < end - start
+                && first.duration() <= crate::MAX_ARRANGEMENT_BOUNCE_FRAMES
                 && first
                     .audio_edit()
                     .is_none_or(|edit| matches!(edit.domain.clock, AudioDomainClock::Frames(_)))
@@ -72,6 +53,8 @@ impl Consolidation {
                 })
             {
                 end = start + first.duration();
+            } else if let Some(merged) = sections(project, &clips, start, end)? {
+                return Ok(Self::Retain(track, merged));
             }
         }
         if end
@@ -170,4 +153,86 @@ fn continuous(project: &Project, clips: &[&Clip], first: &Clip, end: u64) -> Opt
         }
     }
     Some(merged)
+}
+
+/// Keep each authored pass (including its captured processing clock and fade)
+/// as an independent read of the original media. Virtual cycles stay inside
+/// the pass. There is no event or audio buffer per virtual occurrence.
+fn sections(
+    project: &Project,
+    clips: &[&Clip],
+    start: u64,
+    end: u64,
+) -> Result<Option<Clip>, Invalid> {
+    use crate::{AudioClipEdit, AudioEvent, AudioEvents, ClipGain, RetainedAudioRoot};
+    let first = clips[0];
+    if clips.len() < 2
+        || clips.len() > crate::MAX_AUDIO_EVENTS
+        || clips.iter().any(|clip| {
+            clip.source_offset() != first.source_offset()
+                || clip.source_length() != first.source_length()
+                || clip.has_retained_audio_roots()
+                || clip
+                    .audio_edit()
+                    .is_some_and(|edit| edit.repeat_period.is_some())
+        })
+    {
+        return Ok(None);
+    }
+    let mut sources = Vec::with_capacity(clips.len());
+    let mut events = Vec::with_capacity(clips.len());
+    for clip in clips {
+        let a = clip.start().max(start);
+        let b = (clip.start() + clip.duration()).min(end);
+        let id = sources.len() as u64 + 1;
+        let part = fragment(project, clip, a, b)?;
+        sources.push(RetainedAudioRoot {
+            id,
+            clip: part,
+            tempo: project.shared_tempo_map(),
+        });
+        events.push(AudioEvent {
+            id,
+            source: id,
+            start: a - start,
+            end: b - start,
+            source_start: 0,
+            active: clip.active(),
+            gain: ClipGain::UNITY,
+            fade: None,
+        });
+    }
+    let mut merged = first.clone();
+    merged.start = start;
+    merged.duration = end - start;
+    merged.looping = false;
+    merged.source_phase = 0;
+    merged.gain = ClipGain::UNITY;
+    merged.fade = ClipFade::neutral(merged.duration)?;
+    let mut edit = AudioClipEdit::capture(&merged);
+    Arc::make_mut(&mut edit.domain).events = Some(Arc::new(AudioEvents {
+        next_id: events.len() as u64 + 1,
+        events,
+        sources,
+        warp_sources: Vec::new(),
+    }));
+    merged.edit = Some(Arc::new(edit));
+    Ok(merged.audio_sections().is_some().then_some(merged))
+}
+
+fn fragment(project: &Project, clip: &Clip, start: u64, end: u64) -> Result<Clip, Invalid> {
+    if clip.start() == start && clip.duration() == end - start {
+        return Ok(clip.clone());
+    }
+    let mut fragment =
+        crate::edit::retained_audio_fragment(clip, start, end, clip.id(), project.tempo_map())?;
+    if clip.audio_edit().is_none() && !clip.fade().is_neutral() {
+        let offset = clip
+            .fade()
+            .offset()
+            .checked_add(start - clip.start())
+            .ok_or(Invalid("audio fade offset overflow"))?;
+        fragment.fade = clip.fade().with_offset(offset, end - start)?;
+    }
+    Ok(fragment)
 }

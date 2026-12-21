@@ -82,7 +82,9 @@ where
     } else {
         let mut compiled_clips = Vec::new();
         compiled_clips
-            .try_reserve_exact(track.clips().len())
+            .try_reserve_exact(
+                crate::audio_transform::arrangement_parts(track, snapshot.tempo_map()).count(),
+            )
             .map_err(|_| Invalid("could not reserve compiled clips"))?;
         let mut track_has_streamed = false;
         for clip in track.clips() {
@@ -132,6 +134,7 @@ where
                         .try_reserve(1)
                         .map_err(|_| Invalid("audio waveform sidecar allocation failed"))?;
                     audio_clip_views.push(crate::PreparedAudioClipView {
+                        section_peaks: None,
                         clip: clip.id(),
                         audio: audio.clone(),
                         offset: compiled.source_offset as u64,
@@ -234,6 +237,36 @@ where
                         window_offset,
                     });
                 }
+                if let Some(sections) = clip.audio_sections() {
+                    let begin = compiled_clips.len();
+                    for source in &sources {
+                        let part = source.root;
+                        if let Some(mut compiled) = transforms.compile_group_leaf_clip(
+                            &part.tempo,
+                            &part.clip,
+                            source.asset,
+                            source.audio,
+                            source.window_offset,
+                        )? {
+                            if !compiled.matches_sample_rate(project_rate) {
+                                return Err(Invalid(
+                                    "prepared audio sources must match the project rate",
+                                ));
+                            }
+                            compiled.active = clip.active() && part.clip.active();
+                            compiled_clips.push(compiled);
+                        }
+                    }
+                    if let Some(view) =
+                        transforms.section_preview(clip, sections, &compiled_clips[begin..])
+                    {
+                        audio_clip_views
+                            .try_reserve(1)
+                            .map_err(|_| Invalid("audio waveform sidecar allocation failed"))?;
+                        audio_clip_views.push(view);
+                    }
+                    continue;
+                }
                 (
                     Some(transforms.compile_arrangement_group(clip, &sources)?),
                     None,
@@ -309,6 +342,7 @@ where
                     .try_reserve(1)
                     .map_err(|_| Invalid("audio waveform sidecar allocation failed"))?;
                 audio_clip_views.push(crate::PreparedAudioClipView {
+                    section_peaks: None,
                     clip: clip.id(),
                     audio: audio.clone(),
                     offset: compiled.source_offset as u64,

@@ -48,6 +48,14 @@ impl Clip {
     pub fn has_retained_audio_roots(&self) -> bool {
         !self.retained_children().is_empty()
     }
+    /// Full, adjacent reads of the same media can be prepared independently.
+    /// A cut, reordered or processed container still needs group composition.
+    /// IDs inside a retained root are provenance only. Bind playback by the
+    /// arrangement clip and the distinct start of each section.
+    pub fn audio_sections(&self) -> Option<&[RetainedAudioRoot]> {
+        self.audio_edit()?.sections(self)
+    }
+
     /// Complete metadata for the storage-owned retained-source adapter.
     pub fn retained_snapshot(&self) -> ClipSnapshot {
         ClipSnapshot {
@@ -66,6 +74,50 @@ impl Clip {
             fade: self.fade,
             gain: self.gain,
         }
+    }
+}
+impl crate::AudioClipEdit {
+    pub(crate) fn sections(&self, clip: &Clip) -> Option<&[RetainedAudioRoot]> {
+        let sequence = self.domain.events.as_deref()?;
+        if !self.plain_frame_event_root()
+            || !self.domain.fade.is_neutral()
+            || !self.domain.source_gain.is_empty()
+            || self.view_start != 0
+            || self.view_end != clip.duration
+            || self.domain.clock.length() != clip.duration
+            || clip.gain() != crate::ClipGain::UNITY
+            || self.repeat_period.is_some()
+            || sequence.events.len() < 2
+            || sequence.events.len() != sequence.sources.len()
+        {
+            return None;
+        }
+        // Plain groups keep their composite root. Independent reads are
+        // needed for tempo-dependent placement, fades and long repeat spans.
+        let mut independent = clip.duration > crate::MAX_AUDIO_DOMAIN_FRAMES;
+        let mut cursor = 0;
+        for (event, source) in sequence.events.iter().zip(&sequence.sources) {
+            let child = &source.clip;
+            if event.source != source.id
+                || event.start != cursor
+                || event.source_start != 0
+                || event.length() != child.duration()
+                || clip.start.checked_add(cursor)? != child.start()
+                || child.asset() != clip.asset()
+                || child.has_retained_audio_roots()
+                || event.fade.is_some()
+                || event.gain != crate::ClipGain::UNITY
+                || event.active != child.active()
+            {
+                return None;
+            }
+            independent |= !child.retained_fade().is_neutral()
+                || child.audio_edit().is_some_and(|edit| {
+                    matches!(edit.domain.clock, crate::AudioDomainClock::Beats(_))
+                });
+            cursor = event.end;
+        }
+        (independent && cursor == clip.duration).then_some(&sequence.sources)
     }
 }
 impl RetainedAudioRoot {
