@@ -18,7 +18,7 @@ pub(crate) struct MusicalRepeat {
     pub(crate) cycle_root_end: u64,
 }
 
-/// Direct reads into a long raw source, relative to its media offset.
+/// Direct reads into a raw source, relative to its media offset.
 /// The first pass may begin before the loop or partway through it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FrameView {
@@ -29,7 +29,7 @@ pub(crate) struct FrameView {
 
 impl FrameView {
     pub(crate) fn new(edit: &hex_project::AudioClipEdit) -> Option<Self> {
-        if !edit.is_long_direct_frame_view() {
+        if !edit.is_direct_frame_view() {
             return None;
         }
         let placement = edit.placement?;

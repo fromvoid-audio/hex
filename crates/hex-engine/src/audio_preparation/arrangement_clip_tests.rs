@@ -1201,15 +1201,47 @@ mod granular;
 
 #[test]
 fn long_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
+    check_raw_stream(
+        19_958_400,
+        hex_project::AudioViewResizeOperation::ScopeRange {
+            start: 812_700,
+            end: 831_600,
+            looping: true,
+        },
+        &[
+            (0, &[0, 1, 2, 3]),
+            (831_598, &[831_598, 831_599, 812_700, 812_701]),
+            (850_498, &[831_598, 831_599, 812_700, 812_701]),
+        ],
+    );
+}
+
+#[test]
+fn raw_slide_streams_a_five_minute_stem_until_the_silent_tail() {
+    check_raw_stream(
+        13_305_600,
+        hex_project::AudioViewResizeOperation::Slide { ticks: 383 },
+        &[
+            (0, &[383, 384, 385, 386]),
+            (13_305_215, &[13_305_598, 13_305_599]),
+            (13_305_217, &[]),
+        ],
+    );
+}
+
+fn check_raw_stream(
+    frames: u64,
+    operation: hex_project::AudioViewResizeOperation,
+    reads: &[(u64, &[u64])],
+) {
     use hex_project::{ClipCommand, Command, Created, Editor, Project};
-    const FRAMES: u64 = 19_958_400;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
         .execute(Command::from(ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
-            frames: FRAMES,
+            frames,
         }))
         .unwrap()
     else {
@@ -1218,11 +1250,7 @@ fn long_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
     editor
         .execute(Command::from(ClipCommand::ResizeAudioClipView {
             clip,
-            operation: hex_project::AudioViewResizeOperation::ScopeRange {
-                start: 812_700,
-                end: 831_600,
-                looping: true,
-            },
+            operation,
         }))
         .unwrap();
     let project = editor.project();
@@ -1230,8 +1258,8 @@ fn long_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
         crate::StreamSourceKey::new(11, asset),
         48_000,
         48_000,
-        FRAMES,
-        FRAMES,
+        frames,
+        frames,
         hex_project::IDENTITY_CONVERSION,
         [7; 32],
     )
@@ -1254,11 +1282,7 @@ fn long_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
     let mut custody = AudioPreparationCustody::try_new_on_control().unwrap();
     let token = begin(&mut custody, project, bank).ok().unwrap();
     let prepared = custody.arrangement_clips.clips().next().unwrap();
-    for (at, expected) in [
-        (0, [0, 1, 2, 3]),
-        (831_598, [831_598, 831_599, 812_700, 812_701]),
-        (850_498, [831_598, 831_599, 812_700, 812_701]),
-    ] {
+    for &(at, expected) in reads {
         let mut frames = Vec::new();
         prepared.visit_streamed_spans(at, at + 4, |_, span| {
             frames.extend(span.source_frame..span.source_frame + span.count as u64);
