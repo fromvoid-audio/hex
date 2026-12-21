@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 mod miss_report;
 mod overlay;
+mod performance_report;
 #[cfg(all(test, feature = "ui-test-support"))]
 #[path = "cpu_profiler/tests.rs"]
 mod tests;
@@ -33,6 +34,7 @@ const MAX_DEVICE_ROWS: usize = 10;
 
 pub(super) struct State {
     open: bool,
+    copied_at: Option<Instant>,
     report: Option<miss_report::Report>,
     focus: FocusHandle,
     scroll: gpui::ScrollHandle,
@@ -47,6 +49,7 @@ impl State {
     pub(super) fn new(cx: &mut Context<EditorView>) -> Self {
         Self {
             open: false,
+            copied_at: None,
             report: None,
             focus: cx.focus_handle(),
             scroll: gpui::ScrollHandle::new(),
@@ -190,6 +193,7 @@ impl EditorView {
         }
         self.close_non_strict_overlays(window, cx);
         self.diagnostics.cpu_profiler.report = report;
+        self.diagnostics.cpu_profiler.copied_at = None;
         self.diagnostics.cpu_profiler.open = true;
         self.diagnostics.cpu_profiler.updated = None;
         self.diagnostics.cpu_profiler.identity = None;
@@ -249,6 +253,17 @@ impl EditorView {
         if !self.diagnostics.cpu_profiler.open || self.diagnostics.cpu_profiler.report.is_some() {
             return false;
         }
+        let profiler = &mut self.diagnostics.cpu_profiler;
+        let expired = profiler
+            .copied_at
+            .is_some_and(|at| now.saturating_duration_since(at) >= Duration::from_secs(2));
+        if expired {
+            profiler.copied_at = None;
+        }
+        self.refresh_cpu_impact(now) || expired
+    }
+
+    fn refresh_cpu_impact(&mut self, now: Instant) -> bool {
         let Some(audio) = self.audio.as_ref() else {
             let changed = self.diagnostics.cpu_profiler.playing
                 || !self.diagnostics.cpu_profiler.tracks.is_empty()

@@ -1,0 +1,100 @@
+//! On-demand clipboard projection. Include only build metadata and numeric
+//! measurements, never project or device labels, paths, or raw log lines.
+use super::*;
+use std::fmt::Write as _;
+use std::time::SystemTime;
+
+impl EditorView {
+    pub(super) fn copy_performance_report(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let mut text = self.miss_report_text().unwrap_or_else(|| {
+            format!("{}\naudio status unavailable", miss_report::build_header())
+        });
+        text.push('\n');
+        if let Ok(elapsed) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
+            let _ = writeln!(text, "captured_unix_ms={}", elapsed.as_millis());
+        }
+        if let Some(state) = &self.state {
+            let _ = writeln!(
+                text,
+                "project_hz={} tracks={} returns={}",
+                state.project.sample_rate(),
+                state.project.tracks().len(),
+                state.project.return_tracks().len()
+            );
+        }
+        let output = self
+            .audio
+            .as_ref()
+            .and_then(|a| a.control.output_identity());
+        let requested = self
+            .settings
+            .audio_device
+            .preferences
+            .buffer_size_frames
+            .map_or_else(|| "default".into(), |frames| frames.to_string());
+        let _ = writeln!(text, "output={output:?} requested_frames={requested}");
+        if let Some(status) = self.audio_status() {
+            let _ = writeln!(
+                text,
+                "trace_dropped={} stream_buffering={} readiness_refused={}",
+                status.audio_diagnostics_dropped(),
+                status.stream_buffering.load(Acquire),
+                status.stream_readiness_refused.load(Acquire)
+            );
+        }
+        let meter = &self.diagnostics.cpu_meter;
+        if let Some(avg) = meter.average_percent() {
+            let _ = writeln!(
+                text,
+                "average_pct={avg:.2} peak_pct={:.2}",
+                meter.peak_percent()
+            );
+        }
+        let _ = writeln!(
+            text,
+            "callback load windows (oldest first, nominal 100 ms) avg_pct/spike_pct/misses"
+        );
+        for point in meter.history().samples() {
+            let _ = write!(
+                text,
+                "{:.1}/{:.1}/{} ",
+                point.average_pct, point.spike_pct, point.missed_callbacks
+            );
+        }
+        text.push('\n');
+        text.push_str(&crate::diagnostics::performance_summary(cx, output, now));
+        let profiler = &self.diagnostics.cpu_profiler;
+        let tracks = profiler.tracks.ranked(now, MAX_TRACK_ROWS);
+        let devices = profiler.devices.ranked(now, MAX_DEVICE_ROWS);
+        if tracks.is_empty() && devices.is_empty() {
+            text.push_str("live impact unavailable (sample during playback with profiler open)\n");
+        } else {
+            text.push_str("live impact while profiler open (% of buffer budget)\n");
+        }
+        for row in tracks {
+            let (kind, id) = match row.key {
+                TrackOwnerKey::Track(id) => ("track", id),
+                TrackOwnerKey::Return(id) => ("return", id),
+            };
+            let _ = writeln!(
+                text,
+                "{kind}={id} current_pct={:.2} peak_pct={:.2}",
+                row.current_pct, row.peak_pct
+            );
+        }
+        for row in devices {
+            let _ = writeln!(
+                text,
+                "device={} current_pct={:.2} peak_pct={:.2} degraded={}",
+                row.key,
+                row.current_pct,
+                row.peak_pct,
+                self.device_panel.degraded_plugins.contains(row.key)
+            );
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.diagnostics.cpu_profiler.copied_at = Some(now);
+        cx.notify();
+    }
+}

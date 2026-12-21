@@ -39,10 +39,12 @@ impl TransportTrace {
 /// Consume actual callback observations on the existing UI/control poll. No
 /// native/project owner escapes and a slow log can only lose diagnostics.
 pub(crate) fn record_audio(cx: &mut App, audio: Option<&mut crate::EditorAudio>) {
-    let Some(config) = cx.try_global::<SessionDiagnostics>() else {
+    if !cx.has_global::<SessionDiagnostics>() {
         return;
-    };
-    let flags = config.audio_flags;
+    }
+    let diagnostics = cx.global_mut::<SessionDiagnostics>();
+    diagnostics.performance.poll(std::time::Instant::now());
+    let flags = diagnostics.audio_flags;
     if !flags.enabled() {
         return;
     }
@@ -66,12 +68,12 @@ pub(crate) fn record_audio(cx: &mut App, audio: Option<&mut crate::EditorAudio>)
         readiness_refused: status.stream_readiness_refused.load(Acquire),
     };
     let losses = status.audio_diagnostics_dropped();
-    let diagnostics = cx.global_mut::<SessionDiagnostics>();
     let Ok(handle) = &diagnostics.handle else {
         for _ in 0..MAX_DRAIN_PER_POLL {
-            if audio.control.take_audio_diagnostic().is_none() {
+            let Some(event) = audio.control.take_audio_diagnostic() else {
                 break;
-            }
+            };
+            diagnostics.performance.observe(event);
         }
         return;
     };
@@ -97,6 +99,7 @@ pub(crate) fn record_audio(cx: &mut App, audio: Option<&mut crate::EditorAudio>)
         let Some(event) = audio.control.take_audio_diagnostic() else {
             break;
         };
+        diagnostics.performance.observe(event);
         let entry = event
             .host_callback_entry
             .and_then(|start| handle.elapsed_nanos_at(start));

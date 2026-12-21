@@ -226,6 +226,13 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
     assert!(visual.debug_bounds("cpu-profiler-track-row-0").is_some());
     assert!(visual.debug_bounds("cpu-profiler-track-row-1").is_some());
     assert!(visual.debug_bounds("cpu-profiler-device-row-0").is_some());
+    click_selector(&mut visual, "cpu-profiler-copy");
+    let report = cx.read_from_clipboard().unwrap().text().unwrap();
+    assert!(report.contains("tracks=2"));
+    assert!(report.contains(&format!("track={} current_pct=35.00", track_two.value())));
+    assert!(report.contains(&format!("device={} current_pct=18.00", device.value())));
+    assert!(!report.contains("drums"));
+    assert!(!report.contains("plugin timed out"));
     assert!(editor.read_with(&visual, |v, _| v.diagnostics.cpu_meter.warning()));
 
     // Clicking the highest-impact track row selects `track_two` (35%) and closes the modal.
@@ -578,6 +585,26 @@ fn miss_badge_copies_a_frozen_report_without_resetting_or_exposing_names(cx: &mu
     click_selector(&mut visual, "editor-cpu-meter");
     assert!(visual.debug_bounds("cpu-profiler-reset").is_some());
     assert!(visual.debug_bounds("miss-report-copy").is_none());
+    click_selector(&mut visual, "cpu-profiler-copy");
+    let report = cx.read_from_clipboard().unwrap().text().unwrap();
+    assert!(report.contains("deadline misses since reset 13"));
+    assert!(report.contains("starved callbacks 3"));
+    assert!(!report.contains("private interface"));
+    assert!(visual.debug_bounds("cpu-profiler-reset").is_some());
+    editor.read_with(&visual, |view, _| {
+        view.audio_status()
+            .unwrap()
+            .deadline_misses
+            .store(14, Relaxed);
+    });
+    click_selector(&mut visual, "cpu-profiler-copy");
+    assert!(
+        cx.read_from_clipboard()
+            .unwrap()
+            .text()
+            .unwrap()
+            .contains("deadline misses since reset 14")
+    );
 }
 
 #[test]
