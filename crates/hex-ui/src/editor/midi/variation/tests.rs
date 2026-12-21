@@ -157,3 +157,84 @@ fn audio_roll_uses_the_project_interval_and_respects_gain_lock(cx: &mut TestAppC
         assert_eq!(cents % 50, 0);
     }
 }
+
+#[gpui::test]
+fn large_variation_previews_applies_and_undoes_all_notes(cx: &mut TestAppContext) {
+    let (mut visual, editor, _env, clip) = fixture(cx);
+    let insert = (0..4097)
+        .map(|i| MidiNoteInsert {
+            active: true,
+            start: BeatTime::from_raw(i * (BeatTime::ONE.raw() / 16)),
+            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 32),
+            // Keep neighboring keys apart even after a two-semitone roll.
+            pitch: 36 + (i % 12) as u8 * 5,
+            velocity: 85,
+            channel: 0,
+        })
+        .collect();
+    editor.update(&mut visual, |v, _| {
+        assert!(
+            v.enqueue(Request::Edit(
+                MidiCommand::EditMidiNotesWithSourceExtent {
+                    clip,
+                    remove: vec![],
+                    insert,
+                }
+                .into()
+            ))
+        );
+    });
+    pump(&editor, &mut visual);
+    let initial = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
+    assert_eq!(initial.midi_clip(clip).unwrap().notes().len(), 4097);
+    let expected = visual.update(|w, cx| {
+        editor.update(cx, |v, cx| {
+            v.open_variation(
+                v.project_generation,
+                v.state.as_ref().unwrap().revision,
+                clip,
+                w,
+                cx,
+            );
+            let panel = v.variation.as_ref().unwrap();
+            assert_eq!(panel.error, None);
+            let candidate = panel.proposal.as_ref().unwrap();
+            assert!(v.service.holds_variation(candidate));
+            let ClipVariation::Midi(notes) = &candidate.edit else {
+                panic!("expected MIDI")
+            };
+            assert_eq!(notes.len(), 4097);
+            notes.clone()
+        })
+    });
+    press(&mut visual, "var-apply");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let notes = project.midi_clip(clip).unwrap().notes();
+        assert_eq!(notes.len(), expected.len());
+        for (note, update) in notes.iter().zip(expected.iter()) {
+            assert_eq!(
+                (
+                    note.id(),
+                    note.start(),
+                    note.duration(),
+                    note.pitch(),
+                    note.velocity()
+                ),
+                (
+                    update.note,
+                    update.start,
+                    update.duration,
+                    update.pitch,
+                    update.velocity
+                )
+            );
+        }
+    });
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project, initial)
+    });
+}
