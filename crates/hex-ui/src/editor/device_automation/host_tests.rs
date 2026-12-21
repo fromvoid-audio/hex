@@ -2155,9 +2155,15 @@ fn native_parameter_click_selects_lane_without_an_edit_or_mode_change(cx: &mut T
         );
         visual.debug_bounds(selector).unwrap().center()
     };
+    editor.update(&mut visual, |view, _| view.set_auto_mapping(true));
     let gain = knob(&mut visual, 1);
     visual.simulate_mouse_down(gain, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(gain, MouseButton::Left, Modifiers::default());
+    let gain_target = editor.read_with(&visual, |view, _| {
+        view.mapped_knob()
+            .expect("gain targeted on press")
+            .entity_id()
+    });
     editor.update(&mut visual, |view, cx| {
         assert!(
             !view.tracks.automation_view.enabled,
@@ -2202,6 +2208,30 @@ fn native_parameter_click_selects_lane_without_an_edit_or_mode_change(cx: &mut T
         assert_eq!(state.project, before);
         assert!(view.device_panel.gesture.snapshot().is_none());
         assert!(view.pending_requests.is_empty());
+        assert_ne!(view.mapped_knob().unwrap().entity_id(), gain_target);
+    });
+    editor.update(&mut visual, |view, cx| {
+        view.mapped_knob()
+            .unwrap()
+            .update(cx, |knob, cx| knob.adjust_from_controller(3, cx));
+    });
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, _| {
+        let gesture = view
+            .device_panel
+            .gesture
+            .snapshot()
+            .expect("mapped movement admits a native gesture");
+        assert_eq!(
+            gesture.target,
+            hex_session::device_gesture::GestureTarget::DeviceParameter {
+                device,
+                parameter: ParameterId::from_static(2)
+            }
+        );
+        assert!(gesture.manual_edit);
+        view.set_auto_mapping(false);
+        assert!(view.mapped_knob().is_none());
     });
 }
 
