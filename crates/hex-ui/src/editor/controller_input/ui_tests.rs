@@ -885,6 +885,15 @@ fn global_midi_activity_indicator_renders_lights_decays_and_opens_menu(
     visual.simulate_mouse_up(click, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("controller-input-panel").is_some());
+    for expected in [true, false] {
+        let button = visual.debug_bounds("midi-auto-map").unwrap().center();
+        visual.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.recording.controller_input.mapping.enabled, expected)
+        });
+    }
 }
 
 #[gpui::test]

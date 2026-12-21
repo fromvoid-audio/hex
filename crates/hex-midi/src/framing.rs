@@ -235,6 +235,18 @@ impl Decoder {
         self.clear_held_and_framing();
     }
 
+    #[cfg(any(test, target_os = "macos"))]
+    pub(crate) fn knob_message(&mut self, byte: u8) -> Option<[u8; 3]> {
+        match self.advance_byte(byte) {
+            FramedByte::Complete { message, .. } if message[0] & 0xf0 == 0xb0 => Some(message),
+            FramedByte::Reset => {
+                self.clear_framing();
+                None
+            }
+            _ => None,
+        }
+    }
+
     fn advance_byte(&mut self, byte: u8) -> FramedByte {
         if byte == 0xff {
             return FramedByte::Reset;

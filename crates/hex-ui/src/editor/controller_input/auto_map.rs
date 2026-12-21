@@ -1,0 +1,119 @@
+//! One view-local mapping. The device panel retains edit authority and gesture ownership.
+use super::*;
+use hex_lattice_contract::ForeignProcessorBinding;
+use hex_midi::KnobMode;
+use hex_project::DeviceId;
+use hex_widgets::NumericControl;
+
+#[derive(Default)]
+pub(super) struct Mapping {
+    pub(super) enabled: bool,
+    format: KnobMode,
+    target: Option<(u64, Target)>,
+}
+
+impl Mapping {
+    pub(super) fn cycle_format(&mut self) {
+        self.format = match self.format {
+            KnobMode::Relative => KnobMode::Offset,
+            KnobMode::Offset => KnobMode::Signed,
+            KnobMode::Signed => KnobMode::Absolute,
+            KnobMode::Absolute => KnobMode::Relative,
+        };
+    }
+
+    pub(super) fn format_label(&self) -> &'static str {
+        match self.format {
+            KnobMode::Relative => "relative 1 / 127",
+            KnobMode::Offset => "relative 65 / 63",
+            KnobMode::Signed => "relative 1 / 65",
+            KnobMode::Absolute => "absolute · scaled",
+        }
+    }
+}
+
+enum Target {
+    Native(gpui::WeakEntity<NumericControl>),
+    Plugin(DeviceId, u32, ForeignProcessorBinding),
+}
+
+impl ControllerInput {
+    fn select_mapping(&mut self, generation: u64, target: Option<Target>) {
+        if !self.mapping.enabled && self.mapping.target.is_none() {
+            return;
+        }
+        self.mapping.target = target
+            .filter(|_| self.mapping.enabled)
+            .map(|t| (generation, t));
+        if let Some(handle) = &self.handle {
+            handle.configure_knobs(
+                self.mapping.target.as_ref().map(|_| self.mapping.format),
+                self.channel_filter(),
+            );
+        }
+    }
+
+    pub(super) fn clear_mapping(&mut self) {
+        self.select_mapping(0, None);
+    }
+}
+
+impl EditorView {
+    pub(in crate::editor) fn set_auto_mapping(&mut self, enabled: bool) {
+        let input = &mut self.recording.controller_input;
+        input.mapping.enabled = enabled;
+        input.clear_mapping();
+    }
+
+    pub(in crate::editor) fn map_native_knob(
+        &mut self,
+        control: Option<gpui::WeakEntity<NumericControl>>,
+    ) {
+        self.recording
+            .controller_input
+            .select_mapping(self.project_generation, control.map(Target::Native));
+    }
+
+    pub(in crate::editor) fn map_plugin_knob(
+        &mut self,
+        device: DeviceId,
+        parameter: u32,
+        source: Option<ForeignProcessorBinding>,
+    ) {
+        self.recording.controller_input.select_mapping(
+            self.project_generation,
+            source.map(|s| Target::Plugin(device, parameter, s)),
+        );
+    }
+
+    pub(in crate::editor) fn mapped_knob(&self) -> Option<Entity<NumericControl>> {
+        let (generation, target) = self.recording.controller_input.mapping.target.as_ref()?;
+        if *generation != self.project_generation {
+            return None;
+        }
+        match target {
+            Target::Native(control) => control.upgrade(),
+            Target::Plugin(device, parameter, source) => {
+                super::super::device_panel::vst3_parameters::mapped_knob(
+                    self, *device, *parameter, *source,
+                )
+            }
+        }
+    }
+
+    pub(in crate::editor) fn tick_auto_mapping(&mut self, cx: &mut Context<Self>) {
+        let input = &self.recording.controller_input;
+        if input.mapping.target.is_none() {
+            return;
+        }
+        let Some(handle) = &input.handle else { return };
+        let steps = handle.take_knob_steps();
+        if steps != 0
+            && input.has_selected_ports()
+            && !self.has_strict_blocking_modal()
+            && let Some(control) = self.mapped_knob()
+        {
+            control.update(cx, |knob, cx| knob.adjust_from_controller(steps, cx));
+        }
+    }
+}

@@ -9,6 +9,30 @@ pub(in crate::numeric_control) struct Wheel {
     quiet: gpui::Task<()>,
 }
 impl NumericControl {
+    /// Controller bursts share wheel gesture ownership and quiet-time commit.
+    /// A step is one integer choice or 1/127 of the control's scaled travel.
+    pub fn adjust_from_controller(&mut self, steps: i32, cx: &mut Context<Self>) {
+        if steps == 0 || !self.can_adjust_burst() {
+            return;
+        }
+        let delta = f64::from(steps);
+        let adjusted = if self.spec.integer_values() {
+            self.spec.step(self.draft, delta, false)
+        } else {
+            self.spec.adjust(self.draft, delta / 127.)
+        };
+        if let Ok(next) = adjusted {
+            self.apply_burst(next, cx);
+        }
+    }
+
+    fn can_adjust_burst(&self) -> bool {
+        self.availability.interactive()
+            && !self.editing.is_editing()
+            && self.press.is_none()
+            && self.pending_busy_press.is_none()
+    }
+
     pub(in crate::numeric_control) fn finish_wheel(
         &mut self,
         cancel: bool,
@@ -41,11 +65,7 @@ impl NumericControl {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.availability.interactive()
-            || self.editing.is_editing()
-            || self.press.is_some()
-            || self.pending_busy_press.is_some()
-        {
+        if !self.can_adjust_burst() {
             return;
         }
         if matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
@@ -82,11 +102,17 @@ impl NumericControl {
         let units = f64::from(units.clamp(-16., 16.));
         let adjusted = self.spec.wheel_adjust(self.draft, units, m.shift);
         let Ok(next) = adjusted else { return };
+        if self.wheel.is_none() && next != self.draft {
+            self.focus.focus(window);
+        }
+        self.apply_burst(next, cx);
+    }
+
+    fn apply_burst(&mut self, next: f64, cx: &mut Context<Self>) {
         if self.wheel.is_none() && next == self.draft {
             return;
         }
         if self.wheel.is_none() {
-            self.focus.focus(window);
             self.active_gesture = Some(NumericGestureId(Rc::new(())));
             cx.emit(NumericControlEvent {
                 phase: NumericEventPhase::Begin,

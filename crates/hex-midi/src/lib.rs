@@ -14,6 +14,7 @@
 mod aggregator;
 mod framing;
 mod held_notes;
+mod motion;
 mod mpe;
 mod mpe_output;
 mod native;
@@ -34,6 +35,7 @@ pub use framing::{
 pub use held_notes::{
     HELD_NOTE_COUNT, HeldNote, HeldNoteFault, HeldNoteInput, HeldNotes, HeldNotesRead,
 };
+pub use motion::KnobMode;
 pub use mpe::{
     DEFAULT_MPE_MASTER_PITCH_BEND_SEMITONES, DEFAULT_MPE_PITCH_BEND_SEMITONES,
     MAX_MPE_MASTER_PITCH_BEND_SEMITONES, MAX_MPE_PITCH_BEND_CENTS, MAX_MPE_PITCH_BEND_SEMITONES,

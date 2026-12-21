@@ -2,6 +2,7 @@
 //! Expression and ordered hardware notes use the existing prepared host leases.
 //! Held snapshots remain a separate step-entry query, never a live-note scheduler.
 mod activity;
+mod auto_map;
 mod menu_ui;
 mod monitoring;
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -31,6 +32,7 @@ const MPE_MASTER_BEND_CHOICES: [u8; 5] = [1, 2, 12, 24, 48];
 
 #[derive(Default)]
 pub(super) struct ControllerInput {
+    mapping: auto_map::Mapping,
     preferences: preferences::Preferences,
     handle: Option<hex_midi::Handle>,
     ports: Vec<hex_midi::Port>,

@@ -1385,4 +1385,24 @@ fn native_device_wheel_bursts_fine_cancel_and_owner_finalization(cx: &mut TestAp
     visual.simulate_keystrokes("escape");
     assert_eq!(events.borrow().len(), count);
     assert_eq!(control.read_with(cx, |c, _| c.value()), 0.5);
+    control.update(cx, |c, cx| {
+        c.adjust_from_controller(32, cx);
+        c.adjust_from_controller(-12, cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    visual.run_until_parked();
+    assert!((control.read_with(cx, |c, _| c.value()) - (0.5 + 20. / 127.)).abs() < 1e-10);
+    assert_eq!(
+        events.borrow()[count..]
+            .iter()
+            .map(|e| e.phase)
+            .collect::<Vec<_>>(),
+        [
+            NumericEventPhase::Begin,
+            NumericEventPhase::Change,
+            NumericEventPhase::Change,
+            NumericEventPhase::Commit
+        ]
+    );
 }

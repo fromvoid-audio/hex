@@ -184,7 +184,7 @@ mod platform {
         _client: Client,
     }
 
-    fn monitor_ports(ports: Vec<Port>, activity: Arc<AtomicU64>) -> Option<Monitor> {
+    fn monitor_ports(ports: Vec<Port>, activity: Arc<crate::motion::Activity>) -> Option<Monitor> {
         if ports.is_empty() || ports.len() > MAX_AGGREGATED_PORTS {
             return None;
         }
@@ -204,16 +204,19 @@ mod platform {
         let client = Client::new("hex midi activity monitor").ok()?;
         let mut inputs = Vec::with_capacity(sources.len());
         for (port_index, source) in sources.iter().enumerate() {
+            let mut reader = crate::motion::Reader::default();
             let counter = Arc::clone(&activity);
             let port_name = format!("hex midi activity monitor {port_index}");
             let input = client
                 .input_port(&port_name, move |packets| {
                     // Wait-free CoreMIDI Mach callback: zero mutexes, zero allocations.
-                    if packets
-                        .iter()
-                        .any(|packet| crate::framing::packet_has_midi_activity(packet.data()))
-                    {
-                        counter.fetch_add(1, Ordering::Relaxed);
+                    let mut active = false;
+                    for packet in packets.iter().take(crate::framing::CALLBACK_PACKETS) {
+                        reader.observe(&counter, packet.data());
+                        active |= crate::framing::packet_has_midi_activity(packet.data());
+                    }
+                    if active {
+                        counter.count.fetch_add(1, Ordering::Relaxed);
                     }
                 })
                 .ok()?;
@@ -249,7 +252,7 @@ mod platform {
         mode: ConnectMode,
         sink: Sink,
         wake_tx: &SyncSender<Request>,
-        activity: &Arc<AtomicU64>,
+        activity: &Arc<crate::motion::Activity>,
     ) -> Result<Option<Active>, String> {
         if sink.notes.is_cancelled() || (sink.is_cancelled)() {
             sink.notes.cancel();
@@ -330,6 +333,7 @@ mod platform {
                 };
                 let signal_epoch = Arc::clone(&pump_signal_epoch);
                 let stop_flag = Arc::clone(&pump_stop);
+                let mut reader = crate::motion::Reader::default();
                 let counter = Arc::clone(activity);
                 let port_name = format!("hex controller input {port_index}");
                 let input = client
@@ -343,6 +347,7 @@ mod platform {
                         let mut saw_activity = false;
                         for packet in packets.iter() {
                             let data = packet.data();
+                            reader.observe(&counter, data);
                             if !saw_activity && crate::framing::packet_has_midi_activity(data) {
                                 saw_activity = true;
                             }
@@ -351,7 +356,7 @@ mod platform {
                             }
                         }
                         if saw_activity {
-                            counter.fetch_add(1, Ordering::Relaxed);
+                            counter.count.fetch_add(1, Ordering::Relaxed);
                         }
                         if pushed {
                             signal_epoch.fetch_add(1, Ordering::Release);
@@ -418,7 +423,7 @@ mod platform {
         wake_tx: SyncSender<Request>,
         events: SyncSender<Event>,
         stop: Arc<AtomicBool>,
-        activity: Arc<AtomicU64>,
+        activity: Arc<crate::motion::Activity>,
         mut outbox: Outbox,
     ) {
         let mut active: Option<Active> = None;
@@ -607,7 +612,7 @@ mod platform {
         _wake_tx: SyncSender<Request>,
         events: SyncSender<Event>,
         stop: Arc<AtomicBool>,
-        _activity: Arc<AtomicU64>,
+        _activity: Arc<crate::motion::Activity>,
         mut outbox: Outbox,
     ) {
         while !stop.load(Ordering::Acquire) {
@@ -670,7 +675,7 @@ pub(crate) fn run(
     wake_tx: SyncSender<Request>,
     events: SyncSender<Event>,
     stop: Arc<AtomicBool>,
-    activity: Arc<AtomicU64>,
+    activity: Arc<crate::motion::Activity>,
 ) {
     platform::run_with_outbox(requests, wake_tx, events, stop, activity, Outbox::default());
 }
@@ -681,7 +686,7 @@ pub(crate) fn run_with_retain_signal(
     wake_tx: SyncSender<Request>,
     events: SyncSender<Event>,
     stop: Arc<AtomicBool>,
-    activity: Arc<AtomicU64>,
+    activity: Arc<crate::motion::Activity>,
     on_full_retain: SyncSender<()>,
 ) {
     platform::run_with_outbox(
@@ -700,7 +705,7 @@ pub(crate) fn run_with_idle_signal(
     wake_tx: SyncSender<Request>,
     events: SyncSender<Event>,
     stop: Arc<AtomicBool>,
-    activity: Arc<AtomicU64>,
+    activity: Arc<crate::motion::Activity>,
     on_idle_wait: SyncSender<()>,
 ) {
     platform::run_with_outbox(
