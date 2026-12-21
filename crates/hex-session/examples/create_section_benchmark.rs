@@ -1,7 +1,8 @@
 //! Create a reproducible section-edit workload in a new directory.
-//! Usage: `cargo run -p hex-session --example create_section_benchmark -- DIR`
+//! Usage: `cargo run -p hex-session --example create_section_benchmark -- DIR [--dense]`
 //! Writes two deterministic 44.1 kHz PCM16 sources and a saved project with
 //! 16 tracks, 512 clips, 16 sections and one stateful Utility filter per track.
+//! Pass --dense for 64 tracks and 2,048 clips at the same duration.
 //! Existing directories are refused. Use the resulting project.hex with the
 //! desktop section_edit_benchmark; this generator measures no runtime timings.
 use hex_engine::DeviceTypeId;
@@ -36,7 +37,7 @@ fn source(seed: u32) -> Vec<u8> {
     bytes
 }
 
-fn generate(directory: &Path) -> Result<()> {
+fn generate(directory: &Path, tracks: usize) -> Result<()> {
     fs::create_dir(directory)?;
     let directory = directory.canonicalize()?;
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
@@ -59,7 +60,7 @@ fn generate(directory: &Path) -> Result<()> {
         };
         assets.push((track, asset));
     }
-    for index in 0..16 {
+    for index in 0..tracks {
         let (track, first) = if index < 2 {
             (assets[index].0, 1)
         } else {
@@ -117,10 +118,15 @@ fn generate(directory: &Path) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let directory = std::env::args_os()
-        .nth(1)
-        .ok_or("usage: create_section_benchmark DIR")?;
-    generate(Path::new(&directory))
+    let mut args = std::env::args_os().skip(1);
+    let usage = "usage: create_section_benchmark DIR [--dense]";
+    let directory = args.next().ok_or(usage)?;
+    let tracks = match args.next() {
+        None => 16,
+        Some(flag) if flag == "--dense" && args.next().is_none() => 64,
+        _ => return Err(usage.into()),
+    };
+    generate(Path::new(&directory), tracks)
 }
 
 #[cfg(test)]
@@ -135,7 +141,7 @@ mod tests {
             "hex-section-fixture-{}-{unique}",
             std::process::id()
         ));
-        generate(&root)?;
+        generate(&root, 16)?;
         let project_bytes = fs::read(root.join("project.hex"))?;
         let project = hex_storage::decode(&project_bytes)?;
         assert_eq!(project.tracks().len(), 16);
@@ -156,7 +162,7 @@ mod tests {
             assert_eq!(audio.sample_rate(), RATE);
             assert_eq!(audio.frames().len(), FRAMES as usize);
         }
-        assert!(generate(&root).is_err());
+        assert!(generate(&root, 16).is_err());
         assert_eq!(fs::read(root.join("project.hex"))?, project_bytes);
         fs::remove_dir_all(root)?;
         Ok(())
