@@ -201,6 +201,13 @@ impl Panel {
         device: DeviceId,
         row: &PluginParameterRow,
     ) -> f64 {
+        if let Some(value) = self.source.and_then(|source| {
+            view.recording
+                .native_automation
+                .plugin_latch_value(device, row.id, source)
+        }) {
+            return value;
+        }
         if let Some(preview) = self.active_drag_preview(row.id) {
             return preview.normalized;
         }

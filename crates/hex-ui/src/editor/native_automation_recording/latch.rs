@@ -128,23 +128,27 @@ impl EditorView {
 
 impl Recorder {
     pub(in crate::editor) fn latch_count(&self) -> u64 {
-        self.held.len() as u64 + u64::from(self.touch.is_some())
+        (self.held.len() + self.plugins.len()) as u64 + u64::from(self.touch.is_some())
     }
 
     pub(in crate::editor) fn editable_latch(&self) -> Option<DraftProvenance> {
-        let t = self.touch.as_ref()?;
+        if self.ending_plugins || self.edit.is_some() || self.has_deferred() {
+            return None;
+        }
+        let Some(t) = self.touch.as_ref() else {
+            return self.plugins.first().map(|p| p.scope.stamp);
+        };
         (t.latch
             && !t.switching
             && self.next.is_none()
             && t.end != Some(End::Cancel)
             && matches!(t.phase, Phase::Starting | Phase::Delivering)
-            && t.terminal.is_none()
-            && !self.has_deferred()
-            && self.edit.is_none())
+            && t.terminal.is_none())
         .then_some(t.scope.stamp)
     }
 
     pub(in crate::editor) fn flush_latch(&mut self) {
+        self.finish_plugins();
         if let Some(touch) = self.touch.as_mut()
             && touch.latch
             && touch.end != Some(End::Cancel)

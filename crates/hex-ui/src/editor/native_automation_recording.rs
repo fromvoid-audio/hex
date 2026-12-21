@@ -27,6 +27,7 @@ use hex_session::{
 use hex_widgets::NumericEventPhase;
 use std::sync::{Arc, atomic::Ordering::Acquire};
 mod editor_input;
+mod plugin_latch;
 use editor_input::{EditorArm, EditorCapture, EditorGroupSelection};
 mod preview;
 pub(in crate::editor) use preview::History;
@@ -72,6 +73,8 @@ pub(super) struct Recorder {
     deferred_in_flight: Option<u64>,
     serial: u64,
     request: u64,
+    plugins: Vec<plugin_latch::PluginLatch>,
+    ending_plugins: bool,
     plugin_take: Option<(GestureKey, Arm)>,
     plugin_history: preview::History,
     editor_arm: Option<EditorArm>,
@@ -94,6 +97,8 @@ impl Recorder {
         self.edit = None;
         self.deferred_takes.clear();
         self.deferred_in_flight = None;
+        self.plugins.clear();
+        self.ending_plugins = false;
         self.plugin_take = None;
         self.editor_arm = None;
         self.editor_group = None;
@@ -414,10 +419,14 @@ impl Recorder {
             .as_ref()
             .is_some_and(|t| t.phase == Phase::Delivering)
             || self.plugin_take.is_some()
+            || !self.plugins.is_empty()
             || self.editor_take.is_some()
     }
 
     pub(super) fn busy(&self) -> bool {
+        !self.plugins.is_empty() || self.native_busy()
+    }
+    fn native_busy(&self) -> bool {
         self.touch.is_some()
             || !self.held.is_empty()
             || self.next.is_some()
