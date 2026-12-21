@@ -1200,24 +1200,26 @@ fn sparse_native_arrangement_retains_only_event_pcm_and_recovers_source_bank() {
 mod granular;
 
 #[test]
-fn long_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
-    check_raw_stream(
-        19_958_400,
-        hex_project::ClipGain::UNITY,
-        |clip| hex_project::ClipCommand::ResizeAudioClipView {
-            clip,
-            operation: hex_project::AudioViewResizeOperation::ScopeRange {
-                start: 812_700,
-                end: 831_600,
-                looping: true,
+fn raw_recording_loop_streams_lead_in_and_exact_wrap_without_pcm() {
+    for frames in [1_000_000, 19_958_400] {
+        check_raw_stream(
+            frames,
+            hex_project::ClipGain::UNITY,
+            |clip| hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::ScopeRange {
+                    start: 812_700,
+                    end: 831_600,
+                    looping: true,
+                },
             },
-        },
-        &[
-            (0, &[0, 1, 2, 3]),
-            (831_598, &[831_598, 831_599, 812_700, 812_701]),
-            (850_498, &[831_598, 831_599, 812_700, 812_701]),
-        ],
-    );
+            &[
+                (0, &[0, 1, 2, 3]),
+                (831_598, &[831_598, 831_599, 812_700, 812_701]),
+                (850_498, &[831_598, 831_599, 812_700, 812_701]),
+            ],
+        );
+    }
 }
 
 #[test]

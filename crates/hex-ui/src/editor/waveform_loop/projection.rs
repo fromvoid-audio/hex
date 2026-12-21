@@ -205,9 +205,15 @@ impl LoopProjection {
             && p.occurrence(first + 2).ok()?.destination_start < end
         {
             let edit = self.preview.audio_edit()?;
+            // The first pass may also include a contiguous intro. Include
+            // only its visible suffix in the same bounded peak query.
+            let mut root_start = self.root_frame(edit.view_start)?;
+            if first == 0 && edit.repeat_lead_in.is_some() {
+                root_start = root_start.min(self.at(p.occurrence(0).ok()?, start)?);
+            }
             let mut peaks = self.peaks_for_root(
                 waveform,
-                self.root_frame(edit.view_start)?..self.root_frame(edit.view_end)?,
+                root_start..self.root_frame(edit.view_end)?,
                 budget,
             )?;
             if p.has_silent_repeat_gap() {

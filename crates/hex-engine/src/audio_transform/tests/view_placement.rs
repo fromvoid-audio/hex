@@ -1628,7 +1628,7 @@ fn musical_outer_fade_reuses_cached_pcm_and_peaks_across_recompiles() {
 #[test]
 fn repeat_lead_in_renders_contiguous_intro_then_wraps_to_loop_region() {
     let (mut editor, clip, media) = fixture_at(16_000, 8_000, 0, 0, false);
-    let context = isolated(64 * 1024 * 1024, 32 * 1024 * 1024, 64);
+    let context = isolated(0, 0, 0);
     let base = prepare(&editor, &media, &context);
     let source = render(&base, 0, 8_000, 128);
 
@@ -1663,6 +1663,8 @@ fn repeat_lead_in_renders_contiguous_intro_then_wraps_to_loop_region() {
     expected.extend_from_slice(&source[2_000..4_000]);
     expected.extend_from_slice(&source[2_000..2_500]);
     assert_eq!(actual, expected);
+    assert_eq!(render(&prepared, 3_498, 8, 3), expected[3_498..3_506]);
+    assert_eq!(context.retained_pcm_bytes(), 0);
 }
 
 #[test]
