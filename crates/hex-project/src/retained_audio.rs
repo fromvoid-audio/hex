@@ -52,9 +52,26 @@ impl Clip {
     /// Full, adjacent reads of the same media can be prepared independently.
     /// A cut, reordered or processed container still needs group composition.
     /// IDs inside a retained root are provenance only. Bind playback by the
-    /// arrangement clip and the distinct start of each section.
+    /// arrangement clip and cumulative section durations. A child's original
+    /// start belongs to its captured processing clock even after duplication.
     pub fn audio_sections(&self) -> Option<&[RetainedAudioRoot]> {
         self.audio_edit()?.sections(self)
+    }
+
+    /// Playback positions for complete sections. The validated events cover
+    /// the parent exactly, even if a copy retains an earlier processing clock.
+    pub fn audio_section_placements(
+        &self,
+    ) -> Option<impl ExactSizeIterator<Item = (u64, &RetainedAudioRoot)>> {
+        let sections = self.audio_sections()?;
+        let sequence = self.audio_edit()?.domain.events.as_deref()?;
+        Some(
+            sequence
+                .events
+                .iter()
+                .zip(sections)
+                .map(|(event, section)| (self.start + event.start, section)),
+        )
     }
 
     /// Complete metadata for the storage-owned retained-source adapter.
@@ -79,6 +96,7 @@ impl Clip {
 }
 impl crate::AudioClipEdit {
     pub(crate) fn sections(&self, clip: &Clip) -> Option<&[RetainedAudioRoot]> {
+        clip.start.checked_add(clip.duration)?;
         let sequence = self.domain.events.as_deref()?;
         if !self.plain_frame_event_root()
             || !self.domain.fade.is_neutral()
@@ -103,7 +121,6 @@ impl crate::AudioClipEdit {
                 || event.start != cursor
                 || event.source_start != 0
                 || event.length() != child.duration()
-                || clip.start.checked_add(cursor)? != child.start()
                 || child.asset() != clip.asset()
                 || child.has_retained_audio_roots()
                 || event.fade.is_some()
@@ -255,13 +272,16 @@ impl Project {
             }
             // Only a complete, flat loop qualifies. Check every source against
             // the catalog and its captured clock even when it shares a slot.
-            let mut local = 0;
-            for root in roots {
-                self.validate_retained_audio_root(root, 1, &mut local)?;
-            }
             let slots = if clip.audio_sections().is_some() {
+                for root in roots {
+                    self.validate_retained_audio_root(root, 1, &mut 0)?;
+                }
                 1
             } else {
+                let mut local = 0;
+                for root in roots {
+                    self.validate_retained_audio_root(root, 1, &mut local)?;
+                }
                 local
             };
             count = count

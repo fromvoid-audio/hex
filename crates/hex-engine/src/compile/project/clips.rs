@@ -237,9 +237,9 @@ where
                         window_offset,
                     });
                 }
-                if let Some(sections) = clip.audio_sections() {
+                if let Some(placements) = clip.audio_section_placements() {
                     let begin = compiled_clips.len();
-                    for source in &sources {
+                    for (source, (position, _)) in sources.iter().zip(placements) {
                         let part = source.root;
                         if let Some(mut compiled) = transforms.compile_group_leaf_clip(
                             &part.tempo,
@@ -253,13 +253,12 @@ where
                                     "prepared audio sources must match the project rate",
                                 ));
                             }
+                            compiled.place_section(position)?;
                             compiled.active = clip.active() && part.clip.active();
                             compiled_clips.push(compiled);
                         }
                     }
-                    if let Some(view) =
-                        transforms.section_preview(clip, sections, &compiled_clips[begin..])
-                    {
+                    if let Some(view) = transforms.section_preview(clip, &compiled_clips[begin..]) {
                         audio_clip_views
                             .try_reserve(1)
                             .map_err(|_| Invalid("audio waveform sidecar allocation failed"))?;

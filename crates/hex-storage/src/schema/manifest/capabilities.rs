@@ -231,6 +231,20 @@ pub(crate) fn requires_audio_loop_capacity(project: &Project) -> bool {
         .is_some()
 }
 
+pub(crate) fn requires_audio_loop_splice(project: &Project) -> bool {
+    fn extended(clip: &hex_project::Clip) -> bool {
+        let Some(mut parts) = clip.audio_section_placements() else {
+            return false;
+        };
+        parts.len() > hex_project::MAX_CLIPS
+            || ((parts.len() > hex_project::MAX_AUDIO_EVENTS
+                || clip.duration() > hex_project::MAX_AUDIO_DOMAIN_FRAMES)
+                && parts.any(|(start, part)| start != part.clip.start()))
+    }
+    audio_clips(project)
+        .any(|clip| extended(clip) || clip.retained_audio_roots().any(|root| extended(&root.clip)))
+}
+
 pub(crate) fn contains_audio_loop_sections(project: &Project) -> bool {
     fn large(clip: &hex_project::Clip) -> bool {
         clip.audio_edit()

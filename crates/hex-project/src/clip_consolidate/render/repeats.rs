@@ -36,11 +36,16 @@ impl Consolidation {
         });
         if contiguous && first.start() <= start && cursor >= end {
             if let Some(full) = continuous(project, &clips, first, cursor) {
-                return Ok(Self::Retain(track, fragment(project, &full, start, end)?));
+                return Ok(Self::Retain(
+                    track,
+                    fragment(project.tempo_map(), &full, start, end)?,
+                ));
             }
             // Identical frame-clock copies may restart processing or a fade
             // every cycle. Render one complete pass, including those edges.
-            if clips.len() > 1
+            // A consolidated copy already owns the complete section program.
+            if first.audio_sections().is_none()
+                && clips.len() > 1
                 && first.duration() < end - start
                 && first.duration() <= crate::MAX_ARRANGEMENT_BOUNCE_FRAMES
                 && first
@@ -166,40 +171,82 @@ fn sections(
 ) -> Result<Option<Clip>, Invalid> {
     use crate::{AudioClipEdit, AudioEvent, AudioEvents, ClipGain, RetainedAudioRoot};
     let first = clips[0];
-    if clips.len() < 2
-        || clips.iter().any(|clip| {
-            clip.source_offset() != first.source_offset()
-                || clip.source_length() != first.source_length()
-                || clip.has_retained_audio_roots()
-                || clip
-                    .audio_edit()
-                    .is_some_and(|edit| edit.repeat_period.is_some())
-        })
-    {
+    if clips.len() < 2 {
         return Ok(None);
     }
-    let mut sources = Vec::with_capacity(clips.len());
-    let mut events = Vec::with_capacity(clips.len());
+    let mut sources = Vec::new();
+    let mut events = Vec::new();
+    let mut append =
+        |clip: &Clip, tempo: &Arc<crate::TempoMap>, position: u64| -> Result<(), Invalid> {
+            let a = position.max(start);
+            let b = position
+                .checked_add(clip.duration())
+                .ok_or(Invalid("audio section end overflow"))?
+                .min(end);
+            if a >= b {
+                return Ok(());
+            }
+            if sources.len() >= crate::MAX_AUDIO_SECTIONS {
+                return Err(Invalid(
+                    "audio section metadata exceeds project storage capacity",
+                ));
+            }
+            let id = sources.len() as u64 + 1;
+            let part = fragment(
+                tempo,
+                clip,
+                clip.start() + (a - position),
+                clip.start() + (b - position),
+            )?;
+            sources
+                .try_reserve(1)
+                .map_err(|_| Invalid("audio section allocation failed"))?;
+            events
+                .try_reserve(1)
+                .map_err(|_| Invalid("audio event allocation failed"))?;
+            sources.push(RetainedAudioRoot {
+                id,
+                clip: part,
+                tempo: Arc::clone(tempo),
+            });
+            events.push(AudioEvent {
+                id,
+                source: id,
+                start: a - start,
+                end: b - start,
+                source_start: 0,
+                active: clip.active(),
+                gain: ClipGain::UNITY,
+                fade: None,
+            });
+            Ok(())
+        };
+    let tempo = project.shared_tempo_map();
     for clip in clips {
-        let a = clip.start().max(start);
-        let b = (clip.start() + clip.duration()).min(end);
-        let id = sources.len() as u64 + 1;
-        let part = fragment(project, clip, a, b)?;
-        sources.push(RetainedAudioRoot {
-            id,
-            clip: part,
-            tempo: project.shared_tempo_map(),
-        });
-        events.push(AudioEvent {
-            id,
-            source: id,
-            start: a - start,
-            end: b - start,
-            source_start: 0,
-            active: clip.active(),
-            gain: ClipGain::UNITY,
-            fade: None,
-        });
+        if clip.source_offset() != first.source_offset()
+            || clip.source_length() != first.source_length()
+        {
+            return Ok(None);
+        }
+        if let Some(parts) = clip.audio_section_placements() {
+            for (position, part) in parts {
+                if part.clip.active() != clip.active()
+                    || part.clip.source_offset() != first.source_offset()
+                    || part.clip.source_length() != first.source_length()
+                {
+                    return Ok(None);
+                }
+                append(&part.clip, &part.tempo, position)?;
+            }
+        } else if clip.has_retained_audio_roots()
+            || clip
+                .audio_edit()
+                .is_some_and(|edit| edit.repeat_period.is_some())
+        {
+            return Ok(None);
+        } else {
+            append(clip, &tempo, clip.start())?;
+        }
     }
     let mut merged = first.clone();
     merged.start = start;
@@ -219,12 +266,11 @@ fn sections(
     Ok(merged.audio_sections().is_some().then_some(merged))
 }
 
-fn fragment(project: &Project, clip: &Clip, start: u64, end: u64) -> Result<Clip, Invalid> {
+fn fragment(tempo: &crate::TempoMap, clip: &Clip, start: u64, end: u64) -> Result<Clip, Invalid> {
     if clip.start() == start && clip.duration() == end - start {
         return Ok(clip.clone());
     }
-    let mut fragment =
-        crate::edit::retained_audio_fragment(clip, start, end, clip.id(), project.tempo_map())?;
+    let mut fragment = crate::edit::retained_audio_fragment(clip, start, end, clip.id(), tempo)?;
     if clip.audio_edit().is_none() && !clip.fade().is_neutral() {
         let offset = clip
             .fade()

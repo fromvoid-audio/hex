@@ -251,6 +251,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
             refusal: "schemas before 173 cannot carry audio_loop_sections",
         },
     ),
+    SchemaFeature::manifest(
+        "audio_loop_splice",
+        crate::RECONSOLIDATED_AUDIO_SCHEMA_VERSION,
+        "older schema cannot save combined audio loop sections",
+        super::capabilities::requires_audio_loop_splice,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 175 cannot carry audio_loop_splice",
+        },
+    ),
     SchemaFeature::legacy(
         "audio_rate_modulator",
         crate::AUDIO_RATE_MODULATOR_SCHEMA_VERSION,

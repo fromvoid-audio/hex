@@ -440,7 +440,8 @@ impl TrackAssembly {
                 .ok_or(AudioStorageError::Overflow)?;
             // Slots and pairs are emitted in track and section order. Several
             // adjacent placements can share a single arrangement clip ID.
-            for (parent, _, _) in crate::audio_transform::arrangement_parts(t, project.tempo_map())
+            for (parent, _, _, _) in
+                crate::audio_transform::arrangement_parts(t, project.tempo_map())
             {
                 let source = next_slot;
                 let pair = pairs.get(source).ok_or(AudioStorageError::SourceMismatch)?;

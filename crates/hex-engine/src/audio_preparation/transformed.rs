@@ -195,7 +195,7 @@ pub(crate) fn transformed_count(project: &hex_project::Project) -> usize {
         .tracks()
         .iter()
         .flat_map(|track| crate::audio_transform::arrangement_parts(track, project.tempo_map()))
-        .filter(|(_, clip, _)| requires_transformed_origin(clip))
+        .filter(|(_, clip, _, _)| requires_transformed_origin(clip))
         .count()
 }
 
@@ -360,7 +360,7 @@ pub(crate) fn prepared_pcm_frames_for(
         .tracks()
         .iter()
         .flat_map(|track| crate::audio_transform::arrangement_parts(track, project.tempo_map()))
-        .try_fold(0u64, |n, (_, clip, tempo)| {
+        .try_fold(0u64, |n, (_, clip, tempo, _)| {
             let frames = if streamed_origin(clip) {
                 0
             } else {
@@ -394,7 +394,7 @@ pub(crate) fn transformed_audio_quote_for(
     prepared_pcm_frames_for(project, streamed_origin)?;
     let mut retained = 0usize;
     let mut workspace = 0usize;
-    for (_, clip, tempo) in project
+    for (_, clip, tempo, _) in project
         .tracks()
         .iter()
         .flat_map(|track| crate::audio_transform::arrangement_parts(track, project.tempo_map()))
@@ -537,15 +537,15 @@ pub(super) fn construct_origin(
     if slot.prepared_origin.is_some() {
         return Err(AudioStorageError::SourceMismatch);
     }
-    let (_, clip, tempo) = project
+    let (_, clip, tempo, _) = project
         .track(slot.track)
         .and_then(|track| {
             crate::audio_transform::arrangement_parts(track, project.tempo_map())
-                .find(|(parent, clip, _)| parent.id() == slot.clip && clip.start() == slot.start)
+                .find(|(parent, _, _, start)| parent.id() == slot.clip && *start == slot.start)
         })
         .ok_or(AudioStorageError::SourceMismatch)?;
     let transforms = crate::audio_transform::AudioTransformPreparation::new_uncached_on_control();
-    let compiled = if let Some(events) = clip
+    let mut compiled = if let Some(events) = clip
         .audio_edit()
         .and_then(|edit| edit.domain.events.as_ref())
         .filter(|events| !events.sources.is_empty())
@@ -592,6 +592,12 @@ pub(super) fn construct_origin(
             .compile_clip_at_tempo(tempo, clip, asset, PreparedAudioSourceRef::Resident(audio))
             .map_err(invalid)?
     };
+    if let Some(read) = &mut compiled {
+        if read.start != clip.start() {
+            return Err(AudioStorageError::SourceMismatch);
+        }
+        read.place_section(slot.start).map_err(invalid)?;
+    }
     install_compiled_origin(project, clip, slot, compiled)
 }
 

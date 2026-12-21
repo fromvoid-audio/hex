@@ -367,7 +367,7 @@ impl AudioPreparationCustody {
             }
         }
         for track in project.tracks() {
-            for (parent, clip, tempo) in
+            for (parent, clip, tempo, start) in
                 crate::audio_transform::arrangement_parts(track, project.tempo_map())
             {
                 let source = inputs
@@ -423,8 +423,7 @@ impl AudioPreparationCustody {
                 } else {
                     reverse_view
                 };
-                let end = clip
-                    .start()
+                let end = start
                     .checked_add(clip.duration())
                     .ok_or(AudioStorageError::Overflow)?;
                 let source_end = clip
@@ -460,7 +459,7 @@ impl AudioPreparationCustody {
                     clip: parent.id(),
                     source,
                     handle: handle()?,
-                    start: clip.start(),
+                    start,
                     end,
                     source_offset: usize::try_from(if transformed {
                         0
@@ -504,7 +503,12 @@ impl AudioPreparationCustody {
                     reserve_fade: transformed && !clip.retained_fade().is_neutral(),
                     reserved_phase: shared_loop.as_ref().and_then(|plan| plan.reserved_phase),
                     frame_view: clip.audio_edit().and_then(crate::clip::FrameView::new),
-                    musical_repeat: shared_loop.and_then(|plan| plan.into_schedule()),
+                    musical_repeat: shared_loop.and_then(|plan| plan.into_schedule()).map(
+                        |mut repeat| {
+                            repeat.relocate(clip.start(), start);
+                            repeat
+                        },
+                    ),
                     owner: None,
                     prepared_origin: None,
                     sparse_frames: crate::audio_transform::sparse_group_plan(clip)
