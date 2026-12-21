@@ -8,9 +8,9 @@
 //!
 //! Work is bounded by the visible window: each note locates its first visible
 //! occurrence by binary search over the constant-time plan, then walks only
-//! the visible repeats. `MAX_VISIBLE_OCCURRENCES` matches the project-wide
-//! occurrence admission limit, so an admitted clip is never truncated. Notes
-//! of one pitch and activity that touch within one display pixel are merged, which bounds
+//! visible detail. Within a constant tempo, a run whose gaps are smaller
+//! than one pixel can jump straight to its last visible gate. Merging
+//! same-pitch intervals with the same activity across runs bounds
 //! painted quads by visible pixels and pitches rather than by repeats.
 //! `VisibleNotesCache` reuses a clip's result while its project snapshot and
 //! visible window are unchanged, so resting repaints skip the walk.
@@ -25,13 +25,11 @@
 //! reproduces playback's cuts at the clip start (offset) and end (partial
 //! last repeat). The first pass before the loop repeats stays per-occurrence.
 //! Other clips (tempo change inside, reversed, content-windowed, sub-2px or
-//! very wide periods) draw every visible occurrence instead.
+//! very wide periods) use the interval path instead.
 use super::midi_thumbnail::{PitchFit, note_rows};
 use hex_project::{BeatTime, ClipId, Invalid, MidiClip, MidiNoteOccurrencePlan, Project, TempoMap};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
-/// Per-clip visible-occurrence walk bound (the admission limit).
-pub(super) const MAX_VISIBLE_OCCURRENCES: usize = 65_536;
 /// Cached windows per clip: the resting body plus the few gesture fragments
 /// (time-move residuals, a moved copy, a drop ghost) one frame draws.
 const WINDOWS_PER_CLIP: usize = 4;
@@ -225,8 +223,7 @@ fn walk(
 
 /// Visible `(frame_start, frame_gate_end, row)` intervals of `plans`, whose
 /// occurrences are relative to `timeline_start`, sorted by activity, pitch and onset.
-/// Refuses rather than truncates past `MAX_VISIBLE_OCCURRENCES`. With
-/// `first_pass_only`, only each plan's first-pass (iteration 0) occurrence.
+/// With `first_pass_only`, include only each plan's first pass (iteration 0).
 pub(super) fn visible_occurrences(
     tempo: &TempoMap,
     timeline_start: BeatTime,
@@ -237,13 +234,13 @@ pub(super) fn visible_occurrences(
     first_pass_only: bool,
 ) -> Result<Vec<(u64, u64, NoteRow)>, Invalid> {
     let clip_start = timeline_start.raw();
-    // Clip-local beat window, widened by one raw beat for frame rounding; the
-    // exact frame cull below decides membership.
-    let local = |frame: u64| -> Result<u64, Invalid> {
-        Ok(tempo.frame_to_beat(frame)?.raw().saturating_sub(clip_start))
+    // Exact half-open onset and gate bounds, including frame-rounding ties.
+    let local = |frame| -> Result<u64, Invalid> {
+        let beat = tempo.beat_lower_bound_for_frame(frame)?;
+        Ok(u64::try_from(beat.saturating_sub(u128::from(clip_start))).unwrap_or(u64::MAX))
     };
-    let window_start = local(visible_start)?.saturating_sub(1);
-    let window_end = local(visible_end)?.saturating_add(1);
+    let first_gate_end = local(visible_start.saturating_add(1))?;
+    let window_end = local(visible_end)?;
     let frame = |local_beat: u64| -> Result<u64, Invalid> {
         let beat = clip_start
             .checked_add(local_beat)
@@ -251,6 +248,7 @@ pub(super) fn visible_occurrences(
         tempo.beat_to_frame(BeatTime::from_raw(beat))
     };
     let mut intervals = Vec::new();
+    let mut compact_at = 4096;
     for (plan, pitch) in plans {
         let count = if first_pass_only {
             u64::from(plan.iter().next().is_some_and(|hit| hit.iteration() == 0))
@@ -263,56 +261,98 @@ pub(super) fn visible_occurrences(
         // Occurrences of one note never overlap and ascend in timeline order
         // (also when reversed), so the first one ending after the window
         // start is a partition point. `nth` is constant-time on the plan.
-        let end_of = |ordinal: u64| -> Option<u64> {
-            let hit = plan.iter().nth(usize::try_from(ordinal).ok()?)?;
-            hit.timeline_start()
-                .raw()
-                .checked_add(hit.gate_duration().raw())
+        let at = |i: u64| {
+            let index =
+                usize::try_from(i).map_err(|_| Invalid("midi occurrence index overflow"))?;
+            plan.iter()
+                .nth(index)
+                .ok_or(Invalid("missing midi occurrence"))
         };
         let (mut low, mut high) = (0_u64, count);
         while low < high {
             let middle = low + (high - low) / 2;
-            if end_of(middle).is_some_and(|end| end <= window_start) {
+            let hit = at(middle)?;
+            if hit.timeline_start().raw() + hit.gate_duration().raw() < first_gate_end {
                 low = middle + 1;
             } else {
                 high = middle;
             }
         }
-        let skip = usize::try_from(low).map_err(|_| Invalid("midi occurrence index overflow"))?;
-        let take = usize::try_from(count - low).unwrap_or(usize::MAX);
-        for hit in plan.iter().skip(skip).take(take) {
+        while low < count {
+            let hit = at(low)?;
             let start = hit.timeline_start().raw();
             if start >= window_end {
                 break;
             }
-            if intervals.len() >= MAX_VISIBLE_OCCURRENCES {
-                return Err(Invalid(
-                    "visible midi occurrences exceed the admission limit",
-                ));
-            }
-            let end = start
-                .checked_add(hit.gate_duration().raw())
+            let gate = hit.gate_duration().raw();
+            let mut end = start
+                .checked_add(gate)
                 .ok_or(Invalid("midi note gate overflow"))?;
+            // Only the two endpoints can be cropped or part of the intro,
+            // including when the plan plays backwards.
+            if merge_frames > 0 && low > 0 && count - low > 2 {
+                let next = at(low + 1)?;
+                let period = next.timeline_start().raw() - start;
+                let steps = merged_steps(tempo, clip_start, start, gate, period, merge_frames)
+                    .min((window_end - 1 - start) / period)
+                    .min(count - low - 2);
+                end += steps * period;
+                low += steps;
+            }
+            low += 1;
             let (start, end) = (frame(start)?, frame(end)?);
             if start < visible_end && end > visible_start && end > start {
                 intervals.push((start, end, pitch));
+                // Bound scratch space by distinct visible geometry, even
+                // when many authored notes paint the same row.
+                if merge_frames > 0 && intervals.len() >= compact_at {
+                    merge_intervals(&mut intervals, merge_frames);
+                    compact_at = 4096.max(intervals.len() * 2);
+                }
             }
         }
     }
+    merge_intervals(&mut intervals, merge_frames);
+    Ok(intervals)
+}
+
+/// Number of additional periods before a tempo boundary. A gap of at most
+/// pixel - 1 frames stays strictly below a pixel after endpoint rounding.
+/// Keep sub-frame gates individual since rounding can make them silent.
+fn merged_steps(
+    tempo: &TempoMap,
+    clip_start: u64,
+    start: u64,
+    gate: u64,
+    period: u64,
+    pixel: u64,
+) -> u64 {
+    let onset = clip_start + start;
+    let points = tempo.points();
+    let next = points.partition_point(|p| p.beat().raw() <= onset);
+    let factor = u128::from(tempo.sample_rate()) * 60_000_000;
+    let frame = u128::from(points[next - 1].tempo().micro_bpm()) * u128::from(BeatTime::ONE.raw());
+    if u128::from(gate) * factor < frame
+        || u128::from(period - gate) * factor > u128::from(pixel - 1) * frame
+    {
+        return 0;
+    }
+    let boundary = points.get(next).map_or(u64::MAX, |p| p.beat().raw());
+    (boundary - onset).saturating_sub(gate) / period
+}
+
+fn merge_intervals(intervals: &mut Vec<(u64, u64, NoteRow)>, merge_frames: u64) {
     intervals.sort_unstable_by_key(|&(start, end, pitch)| (pitch, start, end));
     if merge_frames > 0 {
-        let mut merged: Vec<(u64, u64, NoteRow)> = Vec::with_capacity(intervals.len());
-        for (start, end, pitch) in intervals {
-            match merged.last_mut() {
-                Some(last) if last.2 == pitch && start < last.1.saturating_add(merge_frames) => {
-                    last.1 = last.1.max(end);
-                }
-                _ => merged.push((start, end, pitch)),
+        intervals.dedup_by(|next, prev| {
+            if next.2 == prev.2 && next.0 < prev.1.saturating_add(merge_frames) {
+                prev.1 = prev.1.max(next.1);
+                true
+            } else {
+                false
             }
-        }
-        intervals = merged;
+        });
     }
-    Ok(intervals)
 }
 
 /// Repeats of `clip` as one tiled period, or `None` when repeats may differ
@@ -909,6 +949,53 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "ui-test-support"))]
+    fn long_midi_overview_preserves_rows_and_late_detail() {
+        let (mut editor, id) = looped_clip();
+        editor
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
+                clip: id,
+                source_length: beats(4),
+                source_start: beats(1),
+                loop_start: beats(1),
+                loop_end: beats(3),
+                looping: true,
+                length: beats(2_000_000),
+            }))
+            .unwrap();
+        for reverse in [false, true] {
+            if reverse {
+                editor
+                    .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                        id,
+                    ])))
+                    .unwrap();
+            }
+            let project = editor.project();
+            let clip = project.midi_clip(id).unwrap();
+            let end = project.tempo_map().beat_to_frame(beats(2_000_002)).unwrap();
+            let pixel = merge_frames(end, 1200., 2.);
+            let overview = visible_notes_tiled(project, clip, 0, end, pixel).unwrap();
+            assert_eq!(overview.intervals.len(), 2);
+            let detail = visible_notes(project, clip, end - 64_000, end, 1).unwrap();
+            assert_eq!(detail.intervals.len(), 2);
+            for (index, pitch) in [64, 67].into_iter().enumerate() {
+                let (start, stop, row) = overview.intervals[index];
+                assert_eq!(row.pitch, pitch);
+                assert!(start < pixel && end - stop < pixel);
+                let offset = if reverse {
+                    16_000 + (1 - index) * 32_000
+                } else {
+                    index * 32_000
+                };
+                let onset = end - 64_000 + offset as u64;
+                assert_eq!(detail.intervals[index], (onset, onset + 16_000, row));
+                assert_eq!(stop, onset + 16_000);
+            }
+        }
+    }
+
+    #[test]
     #[cfg(all(test, not(feature = "ui-test-support")))]
     fn same_pitch_notes_within_one_pixel_merge_into_one_quad() {
         let (editor, id) = looped_clip();
@@ -923,6 +1010,14 @@ mod tests {
         let coarse = visible_notes(project, clip, start, end, end - start).unwrap();
         assert!(coarse.intervals.len() < exact.intervals.len());
         assert_eq!(coarse.intervals.len(), 2, "one span per sounding pitch");
+
+        // The 1.5-beat gap grows from 36,000 to exactly 48,000 frames.
+        // At one full pixel the next note must stay separate.
+        let stepped = visible_notes(project, clip, start, end, 48_000).unwrap();
+        let change = tempo.beat_to_frame(beats(30)).unwrap();
+        assert_eq!(stepped.intervals[0].1, change + 16_000);
+        assert_eq!(stepped.intervals[1].0, change + 64_000);
+        assert_eq!(stepped.intervals[1].1, change + 80_000);
     }
 
     #[test]
