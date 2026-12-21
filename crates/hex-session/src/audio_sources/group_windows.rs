@@ -9,7 +9,10 @@
 use super::{DocumentAudioMode, MediaBank, VerifiedAudioFile};
 use hex_engine::{
     Audio, Frame, Invalid,
-    audio_transform::{AudioTransformPreparation, PreparedAudioWindow, group_leaf_source_window},
+    audio_transform::{
+        AudioTransformPreparation, PreparedAudioWindow, group_leaf_source_window,
+        merge_source_windows, source_window_staging_frames,
+    },
 };
 use hex_media::{ImportError, ResampleKernel, ResamplePlan, ResampleVersion, VerifiedWavReader};
 use hex_project::{AssetId, MAX_AUDIO_DOMAIN_FRAMES, Project};
@@ -28,12 +31,6 @@ fn window_cache_bytes(derived_limit: usize) -> usize {
 }
 
 const MAX_GROUP_WINDOW_CACHE_ENTRIES: usize = 256;
-// Allow verified staging up to one quarter of the derived budget. Keep
-// individual file bounds in sync with engine recovery and opening checks.
-fn group_window_frames() -> u64 {
-    (hex_engine::audio_transform::retained_audio_limit_bytes() / 4 / std::mem::size_of::<Frame>())
-        as u64
-}
 const COALESCE_GAP_FRAMES: u64 = 4_096;
 
 struct CachedWindow {
@@ -245,7 +242,7 @@ pub(crate) fn prepare_group_source_windows(
         return Ok(None);
     }
 
-    coalesce_group_ranges(&mut ranges, group_window_frames())?;
+    coalesce_group_ranges(&mut ranges, source_window_staging_frames())?;
 
     // A miss must not evict later hits in this pass. Stage only cacheable
     // references to the decoded windows, without holding the lock during I/O.
@@ -305,37 +302,20 @@ pub(crate) fn prepare_group_source_windows(
 
 type WindowRanges = BTreeMap<AssetId, Vec<(u64, u64)>>;
 
-fn coalesce_group_ranges(ranges: &mut WindowRanges, mut spare: u64) -> Result<(), Invalid> {
+fn coalesce_group_ranges(ranges: &mut WindowRanges, staging_frames: u64) -> Result<(), Invalid> {
     // Charge the union of required reads across all files before spending any
     // spare frames on gaps. Optional read-ahead must never make a valid group fail.
+    let mut spare = staging_frames;
     for list in ranges.values_mut() {
-        if list.iter().any(|&(start, end)| start > end) {
-            return Err(Invalid("grouped audio window range reversed"));
-        }
-        list.sort_unstable();
-        list.dedup_by(|next, previous| {
-            if next.0 <= previous.1 {
-                previous.1 = previous.1.max(next.1);
-                true
-            } else {
-                false
-            }
-        });
-        let mut available = MAX_AUDIO_DOMAIN_FRAMES;
-        for &(start, end) in list.iter() {
-            let length = end - start;
-            available = available.checked_sub(length).ok_or(Invalid(
-                "audio source windows exceed the per-file preparation limit",
-            ))?;
-            spare = spare.checked_sub(length).ok_or(Invalid(
-                "grouped audio source window exceeds bounded preparation length",
-            ))?;
-        }
+        let required = merge_source_windows(list, staging_frames)?;
+        spare = spare.checked_sub(required).ok_or(Invalid(
+            "grouped audio source window exceeds bounded preparation length",
+        ))?;
     }
     for list in ranges.values_mut() {
         // Required intervals were validated and charged in the first pass.
         let mut available =
-            MAX_AUDIO_DOMAIN_FRAMES - list.iter().map(|&(start, end)| end - start).sum::<u64>();
+            staging_frames / 2 - list.iter().map(|&(start, end)| end - start).sum::<u64>();
         list.dedup_by(|next, previous| {
             let gap = next.0 - previous.1;
             if gap <= COALESCE_GAP_FRAMES && gap <= spare.min(available) {
@@ -624,7 +604,12 @@ mod tests {
         assert_eq!(ordinary[&a], [(0, 14)]);
         resized.insert(c, vec![(0, MAX_AUDIO_DOMAIN_FRAMES)]);
         assert!(coalesce_group_ranges(&mut resized, 2 * MAX_AUDIO_DOMAIN_FRAMES).is_err());
-        // A 24 GiB host admits the third file without relaxing the per-file bound.
+        let n = MAX_AUDIO_DOMAIN_FRAMES;
+        let mut crops = WindowRanges::from([(a, vec![(0, n), (n + 10_000, n * 2 + 10_000)])]);
+        assert!(coalesce_group_ranges(&mut crops, 2 * n).is_err());
+        coalesce_group_ranges(&mut crops, 6 * n).expect("two valid crops fit on a 24 GiB host");
+        assert_eq!(crops[&a].len(), 2);
+        // A 24 GiB host also admits the third file.
         coalesce_group_ranges(&mut resized, 6 * MAX_AUDIO_DOMAIN_FRAMES).unwrap();
         // Global spare capacity cannot fund a gap beyond one file's limit.
         let mut full = WindowRanges::from([(a, vec![(0, 1), (2, MAX_AUDIO_DOMAIN_FRAMES + 1)])]);
@@ -632,6 +617,7 @@ mod tests {
         assert_eq!(full[&a].len(), 2);
         let mut oversized = WindowRanges::from([(a, vec![(0, MAX_AUDIO_DOMAIN_FRAMES + 1)])]);
         assert!(coalesce_group_ranges(&mut oversized, 2 * MAX_AUDIO_DOMAIN_FRAMES).is_err());
+        assert!(coalesce_group_ranges(&mut oversized, 6 * n).is_err());
         let mut reversed = WindowRanges::from([(a, vec![(0, 10), (4, 3)])]);
         assert!(coalesce_group_ranges(&mut reversed, 2 * MAX_AUDIO_DOMAIN_FRAMES).is_err());
     }

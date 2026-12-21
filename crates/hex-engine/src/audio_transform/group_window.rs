@@ -156,12 +156,26 @@ pub fn group_leaf_source_window(
     Ok(Some((start, end)))
 }
 
-/// True when the deduplicated union of `ranges` fits within
-/// [`hex_project::MAX_AUDIO_DOMAIN_FRAMES`], matching `hex-session`'s window
-/// coalescing budget.
-fn intervals_fit_bounded_budget(mut ranges: Vec<(u64, u64)>) -> bool {
-    if ranges.is_empty() {
-        return true;
+/// Maximum stereo frames staged across verified files. A single file may
+/// consume half of staging, matching the optional verified window cache.
+pub fn source_window_staging_frames() -> u64 {
+    (retained_audio_limit_bytes() / 4 / std::mem::size_of::<crate::Frame>()) as u64
+}
+
+/// Merge required reads for one asset and return its charge before read-ahead.
+/// Each edit must fit the processing domain independently. Separate edits
+/// share the host allowance, with overlapping samples charged only once.
+pub fn merge_source_windows(
+    ranges: &mut Vec<(u64, u64)>,
+    staging_frames: u64,
+) -> Result<u64, Invalid> {
+    for &(start, end) in ranges.iter() {
+        let length = end
+            .checked_sub(start)
+            .ok_or(Invalid("grouped audio window range reversed"))?;
+        if length > hex_project::MAX_AUDIO_DOMAIN_FRAMES {
+            return Err(Invalid("audio source window exceeds one processing domain"));
+        }
     }
     ranges.sort_unstable();
     ranges.dedup_by(|next, previous| {
@@ -172,20 +186,18 @@ fn intervals_fit_bounded_budget(mut ranges: Vec<(u64, u64)>) -> bool {
             false
         }
     });
-    let mut total = 0u64;
-    for (start, end) in ranges {
-        let Some(len) = end.checked_sub(start) else {
-            return false;
-        };
-        let Some(next) = total
-            .checked_add(len)
-            .filter(|frames| *frames <= hex_project::MAX_AUDIO_DOMAIN_FRAMES)
-        else {
-            return false;
-        };
-        total = next;
-    }
-    true
+    ranges.iter().try_fold(0u64, |total, &(start, end)| {
+        total
+            .checked_add(end - start)
+            .filter(|&frames| frames <= staging_frames / 2)
+            .ok_or(Invalid(
+                "audio source windows exceed the per-file preparation limit",
+            ))
+    })
+}
+
+fn intervals_fit_bounded_budget(mut ranges: Vec<(u64, u64)>) -> bool {
+    merge_source_windows(&mut ranges, source_window_staging_frames()).is_ok()
 }
 
 /// True when `clip` streams directly without requiring a bounded resident
@@ -221,10 +233,8 @@ fn grouped_clip_has_offline_asset(project: &CanonicalProject, clip: &hex_project
             .any(|root| project.asset_offline(root.clip.asset()))
 }
 
-/// True when `clip` is a grouped clip whose retained audio roots referencing
-/// `asset` can all be prepared from bounded playback-rate windows (`<=
-/// MAX_AUDIO_DOMAIN_FRAMES` merged union), allowing `asset` to stay file-backed
-/// on recovery/open instead of decoding the entire file into resident memory.
+/// True when a grouped clip's retained reads of this asset fit the per-file
+/// allowance and the asset can stay file-backed during recovery or opening.
 pub fn group_clip_uses_bounded_source_windows(
     project: &CanonicalProject,
     clip: &hex_project::Clip,
@@ -258,11 +268,8 @@ pub fn group_clip_uses_bounded_source_windows(
     intervals_fit_bounded_budget(ranges)
 }
 
-/// True when every arrangement clip referencing `asset` (both grouped roots and
-/// non-grouped processed clips) fits within bounded playback-rate windows (`<=
-/// MAX_AUDIO_DOMAIN_FRAMES` merged union), allowing a file-backed asset to
-/// remain streamed on recovery/open instead of decoding the entire file into
-/// resident RAM.
+/// True when all arrangement reads of this asset, including grouped roots,
+/// fit the per-file allowance and the asset can stay file-backed on opening.
 pub fn asset_clips_use_bounded_source_windows(
     project: &CanonicalProject,
     asset: hex_project::AssetId,
@@ -318,9 +325,8 @@ pub fn asset_clips_use_bounded_source_windows(
     intervals_fit_bounded_budget(ranges)
 }
 
-/// Precompute in a single `O(clips)` pass the set of assets whose arrangement
-/// clips do *not* fit within bounded playback-rate windows (`<= MAX_AUDIO_DOMAIN_FRAMES`
-/// merged union). For any asset present in `project.assets()`,
+/// Collect the assets exceeding the per-file allowance in one arrangement
+/// traversal. For any asset present in `project.assets()`,
 /// `!assets_with_unbounded_source_windows(project).contains(&asset)` is equivalent
 /// to [`asset_clips_use_bounded_source_windows`].
 pub fn assets_with_unbounded_source_windows(

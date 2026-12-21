@@ -34,7 +34,7 @@ pub(crate) use group_window::ResolvedGroupAudio;
 pub use group_window::{
     PreparedAudioWindow, asset_clips_use_bounded_source_windows,
     assets_with_unbounded_source_windows, group_clip_uses_bounded_source_windows,
-    group_leaf_source_window,
+    group_leaf_source_window, merge_source_windows, source_window_staging_frames,
 };
 mod instance_fade;
 pub(crate) use instance_fade::materializes_musical_outer_fade;
