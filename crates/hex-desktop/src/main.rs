@@ -8,7 +8,7 @@
 //! Reads hex-plugin-catalog's copied source metadata at hex-preferences' existing
 //! application-support location; neither grants native source admission.
 //! Uses fs2, sha2 and nix on control workers for local update custody, receipt identity,
-//! startup open-file limit configuration and bounded owned-helper cancellation; none is used by
+//! startup open-file limits, executable read-ahead and bounded owned-helper cancellation; none is used by
 //! an audio callback.
 //!
 //! # Does not own
@@ -24,6 +24,8 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+#[cfg(target_os = "macos")]
+mod executable_cache;
 mod managed_worker;
 #[cfg(any(unix, test))]
 mod nofile_limit;
@@ -140,6 +142,13 @@ fn main() -> ExitCode {
     }
     if let Some(warning) = limit_warning {
         record_startup_warning(log_handle.as_ref().ok(), &warning);
+    }
+    #[cfg(target_os = "macos")]
+    if let Err(error) = executable_cache::prefetch() {
+        record_startup_warning(
+            log_handle.as_ref().ok(),
+            &format!("executable read-ahead unavailable: {error}"),
+        );
     }
     let midi_worker = match hex_midi::Worker::start() {
         Ok(worker) => Some(worker),
