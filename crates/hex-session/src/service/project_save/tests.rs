@@ -753,3 +753,51 @@ fn tempo_builds_keep_the_folder_title_and_sequence_across_tempo_changes() {
         Some(&root.join(format!("Studio_54_b{next_number}.hex")))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn repeated_saves_reuse_only_unchanged_source_fingerprints() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let files = Files::new();
+    let path = files.0.join("take.wav");
+    fs::write(&path, b"aaaa").unwrap();
+    let modified = path.metadata().unwrap().modified().unwrap();
+    let request = super::RequestCancellation::new(
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicU64::new(0)),
+        0,
+    );
+    let mut cache = super::SaveFingerprints::new();
+    let mut read = || {
+        let (reply, result) = std::sync::mpsc::sync_channel(1);
+        super::FingerprintRead {
+            path: path.clone(),
+            limit: 4,
+            cancellation: request.clone(),
+            reply,
+        }
+        .run(&mut cache);
+        let (charged, digest) = result.recv().unwrap();
+        let digest = digest.unwrap();
+        assert_eq!(
+            digest,
+            hex_media::source_file_fingerprint(&path, 4, || false).unwrap()
+        );
+        charged
+    };
+    assert_eq!(read(), 4);
+    assert_eq!(read(), 0, "an unchanged save should not read PCM again");
+    let other = files.0.join("replacement.wav");
+    fs::write(&other, b"bbbb").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    fs::rename(&other, &path).unwrap();
+    assert_eq!(read(), 4);
+    fs::write(&path, b"cccc").unwrap();
+    assert_eq!(read(), 4);
+    assert_eq!(read(), 0);
+}

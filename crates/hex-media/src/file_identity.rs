@@ -103,6 +103,22 @@ impl SourceFileIdentity {
         self.modified
     }
 
+    /// Local save cache key for regular files with inode and subsecond
+    /// change time. Skip observations indistinguishable from whole-second
+    /// timestamps to avoid stale reuse on coarse filesystems.
+    pub fn save_cache_key(metadata: &Metadata) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.is_file() && metadata.ino() != 0 && metadata.ctime_nsec() != 0 {
+                return Observation::of(metadata).identity();
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = metadata;
+        None
+    }
+
     /// Current metadata identity of the file at `path`, for
     /// recognising an unchanged file before reading it. `None` when the
     /// platform reports no modification time. Like every identity here, this

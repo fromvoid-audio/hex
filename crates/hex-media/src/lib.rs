@@ -25,7 +25,7 @@ mod flac;
 mod media;
 mod normalize;
 pub use file_identity::SourceFileIdentity;
-pub use fingerprint::source_file_fingerprint;
+pub use fingerprint::{source_file_fingerprint, source_file_fingerprint_with_identity};
 pub use media::{MediaFormat, detect_format};
 pub use normalize::normalize_sample_file;
 mod preview;

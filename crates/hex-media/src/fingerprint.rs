@@ -12,8 +12,18 @@ use std::{io::Read, path::Path};
 pub fn source_file_fingerprint(
     path: &Path,
     max_bytes: u64,
-    mut cancelled: impl FnMut() -> bool,
+    cancelled: impl FnMut() -> bool,
 ) -> Result<AssetFingerprint, ImportError> {
+    source_file_fingerprint_with_identity(path, max_bytes, cancelled).map(|(digest, _)| digest)
+}
+
+/// Return the observation from the same open handle that supplied the bytes.
+/// This allows local save preparation to reuse the digest of unchanged media.
+pub fn source_file_fingerprint_with_identity(
+    path: &Path,
+    max_bytes: u64,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<(AssetFingerprint, Option<crate::SourceFileIdentity>), ImportError> {
     if cancelled() {
         return Err(ImportError::Cancelled);
     }
@@ -39,14 +49,15 @@ pub fn source_file_fingerprint(
         hash.update(&buffer[..read]);
         remaining -= read;
     }
-    stable_identity(
+    let identity = stable_identity(
         before,
         Observation::of(&file.metadata()?),
         usize::try_from(len).map_err(|_| ImportError::SourceChanged)?,
     )?;
     before.confirm_path(path)?;
-    AssetFingerprint::new(len, hash.finalize().into())
-        .map_err(|error| ImportError::Invalid(error.0))
+    let digest = AssetFingerprint::new(len, hash.finalize().into())
+        .map_err(|error| ImportError::Invalid(error.0))?;
+    Ok((digest, identity))
 }
 
 #[cfg(test)]
