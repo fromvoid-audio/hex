@@ -183,3 +183,37 @@ fn audio_diagnostics_optimized_callback_overhead() {
         }
     }
 }
+
+#[test]
+fn miss_trace_keeps_only_strictly_over_budget_callbacks() {
+    let (mut control, mut callback) = channel(44_100).unwrap();
+    control.set_audio_diagnostics("misses".parse().expect("miss-only tracing"));
+    let budget = 2_902_494;
+    let measured = allocation_counter::measure(|| {
+        for elapsed in [budget - 1, budget, budget + 1] {
+            callback.trace_callback_timing(elapsed, budget, 128, Some(2_900_000), None);
+        }
+        callback.trace_callback_timing(12, 0, 128, None, None);
+    });
+    assert_eq!(
+        (
+            measured.count_total,
+            measured.bytes_total,
+            measured.count_current,
+            measured.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    let event = control.take_audio_diagnostic().expect("late callback");
+    assert_eq!(event.frames, 128);
+    assert_eq!(
+        event.kind,
+        AudioDiagnosticKind::CallbackTiming {
+            elapsed_ns: budget + 1,
+            deadline_ns: budget,
+            start_interval_ns: Some(2_900_000),
+            phases: None,
+        }
+    );
+    assert!(control.take_audio_diagnostic().is_none());
+}
