@@ -264,6 +264,10 @@ pub(in super::super) struct ThemeSettingsState {
 }
 
 impl ThemeSettingsState {
+    pub(in super::super) fn audio_tab_visible(&self) -> bool {
+        self.open && self.tab == SettingsTab::Audio
+    }
+
     pub(super) fn numeric_controls(&self) -> impl Iterator<Item = &Entity<NumericControl>> {
         self.controls
             .values()
