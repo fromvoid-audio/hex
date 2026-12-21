@@ -551,6 +551,39 @@ on that volume before the normal local-CI command. For an existing populated
 target, retain the ordinary ownership checks; do not adopt or delete another
 executor's cache merely to bypass a refusal.
 
+Before allocating another target on the Mac, check internal SSD headroom.
+Run these read-only commands in the checkout that owns the build, with the
+same environment as the build. Cargo metadata resolves target overrides.
+Repeat for other executors only when their checkout and target are on the
+internal SSD.
+
+```sh
+git worktree list
+git status --short --branch
+target_dir="$(cargo metadata --offline --locked --no-deps --format-version 1 |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')" &&
+  df -h "$target_dir" &&
+  du -sh "$target_dir"/debug/incremental "$target_dir"/debug/deps "$target_dir"/release
+```
+
+A missing profile directory can be skipped. Count each resolved target once.
+Use `df` for available space. Sizes from `du` can include shared APFS blocks,
+so the space recovered may be smaller than the reported cache size.
+
+- Reuse the executor's existing target for sequential work. If space is tight,
+  defer a second concurrent build and leave room for project saves and recovery.
+- For an idle executor, consider its generated `debug/incremental` cache first.
+  Confirm the owner has finished, stop its watcher, and check for active builds
+  and open files. A clean checkout or an idle lock alone cannot establish that
+  a target is unused. Preserve uncertain or shared targets.
+- If cleanup is authorized, verify the cache is a real directory inside the
+  owned target with no symlink redirects, tracked files or user data. Remove
+  only that verified compiler cache while the executor is offline. Expect a
+  slower next build. Recheck free space before considering another cache.
+  Keep target ownership records, release outputs, signing and test evidence,
+  worktrees, project files, media and recovery data intact. Never sweep
+  `artifacts/` for space, even when it contains a Cargo target.
+
 The dev and release guards identify the nearest existing target ancestor's local
 device with `df -P`, then read `diskutil info -plist`. Each subprocess has a
 five-second timeout. Missing, failed or malformed macOS volume metadata refuses
