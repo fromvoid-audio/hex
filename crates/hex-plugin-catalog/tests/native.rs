@@ -486,7 +486,12 @@ fn folder_batch_publishes_known_failures_and_actual_types_then_preserves_restart
         hex_plugin_catalog::CATALOG_VERSION
     );
     let next_scan = Cancellation::default();
-    let second = worker::scan_folders(&f.catalog(), &app(), &[root], next_scan.token());
+    let second = worker::scan_folders(
+        &f.catalog(),
+        &app(),
+        std::slice::from_ref(&root),
+        next_scan.token(),
+    );
     assert!(
         second.status.contains(
             "0 discovered · 0 failed · 1 unchanged failures skipped · 2 unchanged plug-ins reused"
@@ -494,6 +499,38 @@ fn folder_batch_publishes_known_failures_and_actual_types_then_preserves_restart
         "{}",
         second.status
     );
+
+    // Removing a vendor folder and a remembered failure leaves only a cache hit.
+    fs::remove_dir_all(root.join("vendor")).unwrap();
+    fs::remove_dir_all(&bad).unwrap();
+    let owner = Cancellation::default();
+    let cleaned = worker::scan_folders(
+        &f.catalog(),
+        &app(),
+        std::slice::from_ref(&root),
+        owner.token(),
+    );
+    assert!(!owner.has_started_scanner());
+    let catalog = cleaned
+        .catalog
+        .expect("quick scan should publish deletions");
+    assert_eq!(catalog.entries.len(), 1, "{}", cleaned.status);
+    assert_eq!(catalog.entries[0].path, effect);
+    assert!(cleaned.status.contains("2 removed"));
+    assert_eq!(
+        Catalog::load(&f.catalog()).unwrap().rows(""),
+        catalog.rows("")
+    );
+
+    fs::remove_dir_all(effect).unwrap();
+    let empty = worker::scan_folders(
+        &f.catalog(),
+        &app(),
+        &[root],
+        Cancellation::default().token(),
+    );
+    assert!(empty.catalog.unwrap().entries.is_empty());
+    assert!(Catalog::load(&f.catalog()).unwrap().entries.is_empty());
 }
 #[test]
 #[ignore = "explicit original signed package and native fixtures required"]
@@ -509,6 +546,11 @@ fn cancelled_folder_batch_retires_current_chain_without_publishing_pending_resul
             .catalog
             .is_some()
     );
+    // A cancelled scan must not publish the pending removal either.
+    hex_plugin_catalog::storage::update(&f.catalog(), |catalog| {
+        catalog.record(root.join("Deleted.vst3"), Err("previous failure".into()))
+    })
+    .unwrap();
     let before = fs::read(f.catalog()).unwrap();
     copy(&module("entry-hang"), &first);
     copy(&module("factory2-effect"), &root.join("B-not-started.vst3"));
