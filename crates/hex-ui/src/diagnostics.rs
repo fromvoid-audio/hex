@@ -113,6 +113,16 @@ pub fn install_action_diagnostics(cx: &mut App, enabled: bool) {
     cx.global_mut::<SessionDiagnostics>().action_observer = observer;
 }
 
+pub(crate) fn record_plugin_scan(cx: &App, status: &str) {
+    if let Some(Ok(handle)) = cx.try_global::<SessionDiagnostics>().map(|d| &d.handle) {
+        let _ = handle.record_typed(
+            Level::Info,
+            Category::Plugin,
+            &format!("vst3 scan · {status}"),
+        );
+    }
+}
+
 pub(crate) fn attach_service(cx: &App, service: &hex_session::service::Service) {
     if let Some(observer) = cx
         .try_global::<SessionDiagnostics>()
