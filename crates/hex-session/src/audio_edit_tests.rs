@@ -94,6 +94,19 @@ fn mixed_reverse_prepare_refusal_preserves_project_history_and_accepted_pcm() {
 #[test]
 fn bounded_audio_placement_refusal_preserves_session_project_history_and_audio() {
     let (mut session, clip, previous) = fixture();
+    // Force a processed root. An unprocessed tail now streams directly.
+    let (_, previous) = session
+        .command_prepared_revision(
+            Command::from(hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![hex_project::SourceGainPoint {
+                    frame: 0,
+                    gain_q16: 32_768,
+                }],
+            }),
+            Some(&previous),
+        )
+        .unwrap();
     let before_resize = session.project().snapshot();
     let (_, previous) = session
         .command_prepared_revision(
@@ -111,7 +124,7 @@ fn bounded_audio_placement_refusal_preserves_session_project_history_and_audio()
     let before = session.project().snapshot();
     let history = (session.can_undo(), session.can_redo());
     let resident_frames = session.resident_frames;
-    // A once-only gate with a silent tail still needs a bounded materialized placement.
+    // A processed once-only gate still needs a bounded materialized placement.
     let long_end = hex_project::MAX_AUDIO_DOMAIN_FRAMES + 1;
     let result = session.command_prepared_revision(
         Command::from(hex_project::ClipCommand::ResizeAudioClipView {
@@ -172,7 +185,10 @@ fn bounded_audio_placement_refusal_preserves_session_project_history_and_audio()
     renderer.play();
     renderer.render(&mut output).unwrap();
     for (offset, frame) in output.iter().enumerate() {
-        assert_eq!(*frame, source[(start as usize + offset) % 2_000]);
+        assert_eq!(
+            *frame,
+            source[(start as usize + offset) % 2_000].map(|s| s * 0.5)
+        );
     }
 }
 
