@@ -406,21 +406,21 @@ impl ArrangementRootAssembly {
                 .iter()
                 .flat_map(|t| &t.clips)
                 .any(Clip::is_streamed);
-            let audible_end_frame =
-                self.tracks
-                    .iter()
-                    .flat_map(|track| {
-                        track.clips.iter().map(|clip| clip.end).chain(
-                            track.instrument.iter().flat_map(|instrument| {
-                                instrument
-                                    .timeline_end
-                                    .into_iter()
-                                    .chain(instrument.spans.iter().map(|span| span.end))
-                            }),
-                        )
-                    })
-                    .max()
-                    .or(scalars.audible_end_frame);
+            let audible_end_frame = self
+                .tracks
+                .iter()
+                .flat_map(|track| {
+                    track.clips.iter().map(|clip| clip.index_bounds().1).chain(
+                        track.instrument.iter().flat_map(|instrument| {
+                            instrument
+                                .timeline_end
+                                .into_iter()
+                                .chain(instrument.spans.iter().map(|span| span.end))
+                        }),
+                    )
+                })
+                .max()
+                .or(scalars.audible_end_frame);
             self.project = Some(Project {
                 project_track_ids: crate::project_output::ProjectTrackIds::prepare(&self.tracks),
                 audio_clip_views: Vec::new(),

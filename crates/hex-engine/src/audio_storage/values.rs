@@ -49,6 +49,7 @@ impl<'a> AudioRootStorageLedger<'a> {
             streamed: _,
             sparse,
             frame_view: _,
+            section_cycle: _,
             musical_repeat,
         } = metadata;
         self.bytes(

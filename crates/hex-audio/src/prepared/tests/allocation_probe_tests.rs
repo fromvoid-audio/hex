@@ -892,3 +892,91 @@ fn synced_preview_tracks_seek_and_wrap_without_callback_allocation() {
     callback.render(&mut output).unwrap();
     assert_eq!(output, [[0.0; 2]; 4]);
 }
+
+#[cfg(feature = "allocation-probe")]
+#[test]
+fn repeated_section_wraps_without_callback_allocation() {
+    use hex_project::{
+        BounceAdoption, BounceTarget, ClipCommand, Command, Created, Editor, Project,
+    };
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported {
+        asset, mut clip, ..
+    } = editor
+        .execute(Command::from(ClipCommand::ImportAudioTrack {
+            name: "pass".into(),
+            path: "pass.wav".into(),
+            sample_rate: 48_000,
+            frames: 32,
+        }))
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    for pass in 0..2 {
+        let Created::Clip(copy) = editor
+            .execute(Command::from(ClipCommand::DuplicateClip(clip)))
+            .unwrap()
+        else {
+            panic!("copy")
+        };
+        if pass == 0 {
+            editor
+                .execute(Command::from(ClipCommand::SetClipFades {
+                    clip,
+                    fade_in: 4,
+                    fade_out: 0,
+                }))
+                .unwrap();
+        }
+        let Created::Clip(joined) = editor
+            .execute(Command::from(ClipCommand::CommitArrangementBounce {
+                target: BounceTarget::Consolidate {
+                    clips: vec![clip, copy],
+                    range: None,
+                },
+                in_place: true,
+                adoption: BounceAdoption::NewTracks,
+                files: vec![],
+            }))
+            .unwrap()
+        else {
+            panic!("join")
+        };
+        clip = joined;
+    }
+    assert!(editor.project().clip(clip).unwrap().repeats());
+    let audio = hex_engine::Audio::new(48_000, vec![[0.5, -0.25]; 32]).unwrap();
+    let revision = hex_engine::PreparedRevision::prepare(
+        editor.project(),
+        &std::collections::BTreeMap::from([(asset, audio)]),
+        Arc::new(hex_devices::SineTable::new()),
+        None,
+    )
+    .unwrap();
+    let (mut control, mut callback) = channel(48_000).unwrap();
+    control
+        .publish(Playback::try_from_prepared_with_session(Arc::new(revision)).unwrap())
+        .unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    let mut output = [[0.0; 2]; 128];
+    let allocations = allocation_counter::measure(|| {
+        callback.begin_block();
+        callback.render(&mut output).unwrap();
+    });
+    assert_eq!(
+        (
+            allocations.count_total,
+            allocations.bytes_total,
+            allocations.count_current,
+            allocations.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(output[0], [0.0; 2]);
+    assert_eq!(output[32], [0.5, -0.25]);
+    assert_eq!(output[..64], output[64..]);
+    control.request_shutdown();
+    callback.begin_block();
+    control.reclaim();
+}

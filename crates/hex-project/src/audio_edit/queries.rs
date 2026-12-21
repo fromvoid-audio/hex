@@ -579,9 +579,12 @@ impl AudioClipEdit {
     }
 
     pub(crate) fn frame_event_root_shape(&self) -> bool {
+        self.placement.is_none() && self.frame_event_content_shape()
+    }
+
+    pub(crate) fn frame_event_content_shape(&self) -> bool {
         matches!(self.domain.clock, AudioDomainClock::Frames(_))
             && matches!(self.timing, AudioClipTiming::Frames)
-            && self.placement.is_none()
             && self.content_view.is_none()
             && self.processing_projection.is_none()
             && !self.domain.warp_enabled

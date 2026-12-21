@@ -59,7 +59,7 @@ impl Clip {
     }
 
     /// Playback positions for complete sections. The validated events cover
-    /// the parent exactly, even if a copy retains an earlier processing clock.
+    /// one pass exactly, even if a copy retains an earlier processing clock.
     pub fn audio_section_placements(
         &self,
     ) -> Option<impl ExactSizeIterator<Item = (u64, &RetainedAudioRoot)>> {
@@ -98,12 +98,23 @@ impl crate::AudioClipEdit {
     pub(crate) fn sections(&self, clip: &Clip) -> Option<&[RetainedAudioRoot]> {
         clip.start.checked_add(clip.duration)?;
         let sequence = self.domain.events.as_deref()?;
-        if !self.plain_frame_event_root()
+        let period = self.domain.clock.length();
+        let complete_pass = match self.placement {
+            None => clip.duration == period,
+            Some(placement) => {
+                placement.mode == crate::AudioViewMode::Repeat
+                    && placement.cycle_phase == 0
+                    && period > 0
+                    && clip.duration > period
+                    && placement.outer_length == crate::AudioDomainClock::Frames(clip.duration)
+            }
+        };
+        if !self.frame_event_content_shape()
             || !self.domain.fade.is_neutral()
             || !self.domain.source_gain.is_empty()
             || self.view_start != 0
-            || self.view_end != clip.duration
-            || self.domain.clock.length() != clip.duration
+            || self.view_end != period
+            || !complete_pass
             || clip.gain() != crate::ClipGain::UNITY
             || self.repeat_period.is_some()
             || sequence.events.len() < 2
@@ -113,7 +124,7 @@ impl crate::AudioClipEdit {
         }
         // Plain groups keep their composite root. Independent reads are
         // needed for tempo-dependent placement, fades and long repeat spans.
-        let mut independent = clip.duration > crate::MAX_AUDIO_DOMAIN_FRAMES;
+        let mut independent = period > crate::MAX_AUDIO_DOMAIN_FRAMES;
         let mut cursor = 0;
         for (event, source) in sequence.events.iter().zip(&sequence.sources) {
             let child = &source.clip;
@@ -126,6 +137,7 @@ impl crate::AudioClipEdit {
                 || event.fade.is_some()
                 || event.gain != crate::ClipGain::UNITY
                 || event.active != child.active()
+                || (self.placement.is_some() && child.active() != sequence.sources[0].clip.active())
             {
                 return None;
             }
@@ -135,7 +147,7 @@ impl crate::AudioClipEdit {
                 });
             cursor = event.end;
         }
-        (independent && cursor == clip.duration).then_some(&sequence.sources)
+        (independent && cursor == period).then_some(&sequence.sources)
     }
 }
 impl RetainedAudioRoot {

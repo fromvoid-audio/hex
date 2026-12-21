@@ -216,6 +216,7 @@ impl Clip {
                 streamed: None,
                 sparse: None,
                 frame_view: None,
+                section_cycle: None,
                 musical_repeat: None,
             }))
         };
@@ -281,6 +282,7 @@ impl Clip {
                 streamed: Some(source),
                 sparse: None,
                 frame_view: None,
+                section_cycle: None,
                 musical_repeat: None,
             })),
         })

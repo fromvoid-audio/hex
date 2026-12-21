@@ -98,6 +98,7 @@ impl AudioTransformPreparation {
         )?;
         let mut table = PreparedEventSources::admit_with_storage(sections.len(), budget, storage)?;
         let frames = usize::try_from(parent.duration()).ok()?;
+        let period = parent.audio_edit()?.domain.clock.length();
         let limit = if frames as u64 > MAX_AUDIO_DOMAIN_FRAMES {
             8192
         } else {
@@ -108,7 +109,7 @@ impl AudioTransformPreparation {
         let mut offset = 0usize;
         for (root, compiled) in sections.iter().zip(clips) {
             let length = usize::try_from(root.clip.duration()).ok()?;
-            let bins = ((length as u128 * limit as u128).div_ceil(frames as u128) as usize).max(1);
+            let bins = ((length as u128 * limit as u128).div_ceil(period as u128) as usize).max(1);
             let peaks = PreparedEventSourcePeaks::capture_bins(
                 length,
                 bins,
@@ -645,7 +646,13 @@ fn same_group_program(old: &AudioClipEdit, edit: &AudioClipEdit, root_only: bool
 impl PreparedEventSources {
     /// Query one display sample, with the original prepared repeat clock and fades.
     pub fn section_frame(&self, frame: usize) -> Option<crate::Frame> {
-        let position = self.sections.first()?.start.checked_add(frame as u64)?;
+        let start = self.sections.first()?.start;
+        let last = self.sections.last()?;
+        let offset = frame as u64;
+        if offset >= last.index_bounds().1.checked_sub(start)? {
+            return None;
+        }
+        let position = start + offset.checked_rem(last.end.checked_sub(start)?)?;
         let clip = self
             .sections
             .get(self.sections.partition_point(|c| c.end <= position))?;

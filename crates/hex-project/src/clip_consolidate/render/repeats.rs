@@ -131,6 +131,28 @@ fn continuous(project: &Project, clips: &[&Clip], first: &Clip, end: u64) -> Opt
             return Some(merged);
         }
     }
+    // A copy retains the complete processing clock, event order and fades.
+    // Compare the underlying pass independently of its outer repeat count.
+    if first.audio_sections().is_some() {
+        let domain = &first.audio_edit()?.domain;
+        let period = domain.clock.length();
+        if !clips.iter().all(|clip| {
+            clip.duration().is_multiple_of(period)
+                && clip.audio_sections().is_some()
+                && clip.audio_edit().is_some_and(|edit| &edit.domain == domain)
+        }) {
+            return None;
+        }
+        let mut merged = first.clone();
+        merged.duration = end - merged.start;
+        merged.fade = ClipFade::neutral(merged.duration).ok()?;
+        Arc::make_mut(merged.edit.as_mut()?).placement = Some(crate::AudioViewPlacement {
+            mode: crate::AudioViewMode::Repeat,
+            outer_length: AudioDomainClock::Frames(merged.duration),
+            cycle_phase: 0,
+        });
+        return Some(merged);
+    }
     if !first.repeats() {
         return None;
     }
@@ -229,6 +251,11 @@ fn sections(
             return Ok(None);
         }
         if let Some(parts) = clip.audio_section_placements() {
+            // This iterator describes one pass only. A different program
+            // cannot be appended by silently dropping its later passes.
+            if clip.repeats() {
+                return Ok(None);
+            }
             for (position, part) in parts {
                 if part.clip.active() != clip.active()
                     || part.clip.source_offset() != first.source_offset()

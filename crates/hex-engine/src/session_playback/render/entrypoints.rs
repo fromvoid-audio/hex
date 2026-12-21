@@ -163,7 +163,7 @@ impl SessionPlayback {
                         &track.clip_index,
                         &track.clips,
                         arrangement_frame,
-                        |clip| clip.active.then_some((clip.start, clip.end)),
+                        |clip| clip.active.then(|| clip.index_bounds()),
                     );
                     has_audio
                         || track.instrument.as_ref().is_some_and(|inst| {
