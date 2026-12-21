@@ -1,6 +1,6 @@
 //! Generate from the original clip on every roll. Locked fields retain
 //! the last proposal, including when a note misses the next chance draw.
-use super::{ArrangementVariationAudition, ClipVariation, Panel};
+use super::{ClipVariation, Panel};
 use crate::editor::midi::quantize::preserve_gates;
 use hex_project::{BeatTime, Invalid, MidiClip, MidiNoteUpdate, Project};
 
@@ -28,11 +28,6 @@ impl Panel {
             return Err(Invalid("unlink the clip before generating variations"));
         }
         if let Some(clip) = project.midi_clip(self.clip) {
-            if clip.notes().len() > ArrangementVariationAudition::MAX_NOTES {
-                return Err(Invalid(
-                    "split the clip into at most 4096 notes per variation",
-                ));
-            }
             return self
                 .notes(clip, &mut draw)
                 .map(|notes| ClipVariation::Midi(notes.into()));
@@ -81,6 +76,9 @@ impl Panel {
         };
         let amount = u64::from(self.amount);
         let mut updates = Vec::new();
+        updates
+            .try_reserve_exact(clip.notes().len())
+            .map_err(|_| Invalid("could not reserve MIDI variation updates"))?;
         let mut changed = false;
         for (i, n) in clip.notes().iter().filter(|n| n.active()).enumerate() {
             let base = MidiNoteUpdate {
