@@ -73,7 +73,8 @@ pub(crate) fn sparse_group_plan(
 
 impl AudioTransformPreparation {
     /// Reuse the bounded group summary budget without materializing group PCM.
-    /// Each frame is read once for both the event and destination overview.
+    /// Divide the summary budget across authored sections. Retain the shared
+    /// playback reads for sample detail at any distance from the first pass.
     pub(crate) fn section_preview(
         &self,
         parent: &hex_project::Clip,
@@ -82,36 +83,50 @@ impl AudioTransformPreparation {
     ) -> Option<crate::PreparedAudioClipView> {
         if self.entry_limit == 0
             || sections.len() != clips.len()
-            || parent.duration() > MAX_AUDIO_DOMAIN_FRAMES
             || clips.iter().any(|clip| clip.audio.is_none())
         {
             return None;
         }
         let budget = preview_peaks::event_source_budget();
-        let mut table = PreparedEventSources::admit(sections.len(), budget)?;
-        let mut overview = preview_peaks::PeakBins::new(
-            usize::try_from(parent.duration()).ok()?,
-            MAX_PREPARED_PEAK_BINS,
+        let storage = std::mem::size_of_val(clips).checked_add(
+            clips
+                .iter()
+                .filter(|c| c.metadata.is_some())
+                .count()
+                .checked_mul(std::mem::size_of::<crate::clip::ClipMetadata>())?,
         )?;
+        let mut table = PreparedEventSources::admit_with_storage(sections.len(), budget, storage)?;
+        let frames = usize::try_from(parent.duration()).ok()?;
+        let limit = if frames as u64 > MAX_AUDIO_DOMAIN_FRAMES {
+            8192
+        } else {
+            MAX_PREPARED_PEAK_BINS
+        };
+        table.sections.try_reserve_exact(clips.len()).ok()?;
+        table.sections.extend_from_slice(clips);
+        let mut offset = 0usize;
         for (root, compiled) in sections.iter().zip(clips) {
-            let offset = usize::try_from(compiled.start.checked_sub(parent.start())?).ok()?;
-            let peaks = PreparedEventSourcePeaks::capture_with(
-                usize::try_from(root.clip.duration()).ok()?,
+            let length = usize::try_from(root.clip.duration()).ok()?;
+            let bins = ((length as u128 * limit as u128).div_ceil(frames as u128) as usize).max(1);
+            let peaks = PreparedEventSourcePeaks::capture_bins(
+                length,
+                bins,
+                Some(offset),
                 None,
                 budget,
-                |i| {
-                    let frame = child_sample(compiled, i as u64).ok()?;
-                    overview.observe(
-                        offset + i,
-                        if root.clip.active() { frame } else { [0.0; 2] },
-                    );
-                    Some(frame)
-                },
+                |i| child_sample(compiled, i as u64).ok(),
                 || self.cancelled(),
             )?;
             table.push(root.id, peaks);
+            offset = offset.checked_add(length)?;
         }
-        let summary = overview.into_summary();
+        let summary = preview_peaks::PeakBins::summarize(
+            frames,
+            frames.min(limit),
+            true,
+            |i| table.section_frame(i),
+            || self.cancelled(),
+        )?;
         Some(crate::PreparedAudioClipView {
             clip: parent.id(),
             audio: clips.first()?.audio.clone()?,
@@ -624,4 +639,18 @@ fn same_group_program(old: &AudioClipEdit, edit: &AudioClipEdit, root_only: bool
     (Arc::ptr_eq(&old.domain, &edit.domain) || old.domain == edit.domain)
         && old.timing == edit.timing
         && old.processing_projection == edit.processing_projection
+}
+
+impl PreparedEventSources {
+    /// Query one display sample, with the original prepared repeat clock and fades.
+    pub fn section_frame(&self, frame: usize) -> Option<crate::Frame> {
+        let position = self.sections.first()?.start.checked_add(frame as u64)?;
+        let clip = self
+            .sections
+            .get(self.sections.partition_point(|c| c.end <= position))?;
+        if !clip.active {
+            return Some([0.0; 2]);
+        }
+        child_sample(clip, position.checked_sub(clip.start)?).ok()
+    }
 }
