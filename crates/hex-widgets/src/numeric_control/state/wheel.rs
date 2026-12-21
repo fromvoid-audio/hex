@@ -26,6 +26,16 @@ impl NumericControl {
         }
     }
 
+    /// Absolute CCs select a scaled position independently of the current draft.
+    pub fn set_from_controller(&mut self, position: u8, cx: &mut Context<Self>) {
+        if self.can_adjust_burst()
+            && position <= 127
+            && let Ok(next) = self.spec.from_normalized(f64::from(position) / 127.)
+        {
+            self.apply_burst(next, cx);
+        }
+    }
+
     fn can_adjust_burst(&self) -> bool {
         self.availability.interactive()
             && !self.editing.is_editing()
