@@ -984,6 +984,71 @@ fn v_paste_in_place_jams_audio_clip_quantized_and_unquantized_across_tracks(
             1
         );
     });
+
+    // A track press can still be down when the playhead paste key arrives.
+    let lane = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", target.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let press = point(
+        lane.left() + lane.size.width * 0.8,
+        lane.top() + lane.size.height * 0.8,
+    );
+    editor.update(&mut visual, |view, _| {
+        view.audio_pub.offline_cursor = 120_000;
+    });
+    visual.simulate_mouse_down(press, MouseButton::Left, Modifiers::default());
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view
+                .interaction
+                .time_selection_gesture
+                .as_ref()
+                .unwrap()
+                .moved
+        );
+    });
+    visual.simulate_keystrokes("v");
+    visual.simulate_mouse_up(press, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let starts: Vec<_> = project
+            .track(target)
+            .unwrap()
+            .clips()
+            .iter()
+            .map(|clip| clip.start())
+            .collect();
+        assert_eq!(starts, [36_000, 120_000], "{:?}", view.error);
+    });
+
+    // Once the pointer draws a range, the gesture keeps ownership.
+    let end = point(lane.left() + lane.size.width * 0.5, press.y);
+    visual.simulate_mouse_down(press, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_keystrokes("v");
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.interaction
+                .time_selection_gesture
+                .as_ref()
+                .unwrap()
+                .moved
+        );
+        assert!(
+            view.error
+                .as_deref()
+                .is_some_and(|error| error.contains("arrangement is busy"))
+        );
+    });
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(project.track(target).unwrap().clips().len(), 2);
+    });
 }
 
 #[gpui::test]

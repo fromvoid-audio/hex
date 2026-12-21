@@ -111,6 +111,24 @@ impl EditorView {
                 || browser_sample))
     }
 
+    fn selection_blocks_playhead_paste(&self) -> bool {
+        let Some(press) = &self.interaction.time_selection_gesture else {
+            return false;
+        };
+        press.moved
+            || press.mute_brush
+            || press.tail_press.is_some()
+            || press.locator_strip_press
+            || self.interaction.time_selection_project_scope
+            || self.browser.marked_sample.is_some()
+            || press.selection.anchor_track != self.selected_track
+            || press.generation != self.project_generation
+            || self
+                .state
+                .as_ref()
+                .is_none_or(|state| state.revision != press.revision)
+    }
+
     pub(in super::super) fn paste_in_place(&mut self, window: &Window, cx: &Context<Self>) -> bool {
         if !self.paste_shortcut_allowed(window, cx, self.marked_browser_sample_focused(window)) {
             return false;
@@ -126,7 +144,7 @@ impl EditorView {
             || self.device_panel.active_native_drag.is_some()
             || self.interaction.active_trim_drag.is_some()
             || self.interaction.active_fade_drag.is_some()
-            || self.interaction.time_selection_gesture.is_some()
+            || self.selection_blocks_playhead_paste()
             || self.interaction.time_range_move_gesture.is_some()
             || self.recording.audio.pending_commit_path.is_some()
         {
@@ -174,6 +192,9 @@ impl EditorView {
                     transport_epoch: epoch,
                 })
         });
+        // A lane press already selected the track. End that point gesture
+        // before submission so release cannot turn it into a range edit.
+        self.finish_time_selection_gesture();
         self.error = None;
         self.enqueue_arrangement_paste(Request::PasteInPlace {
             track,
