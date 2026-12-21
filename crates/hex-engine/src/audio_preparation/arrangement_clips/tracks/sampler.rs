@@ -15,6 +15,7 @@ use crate::{
 /// where the implementation can use its stack buffer. Sort does not overlap
 /// density validation; summing those phase bounds is conservative.
 pub(crate) fn compiler_quote(
+    tempo: &hex_project::TempoMap,
     track: &hex_project::Track,
 ) -> Result<(usize, usize), AudioStorageError> {
     let notes = track
@@ -22,20 +23,12 @@ pub(crate) fn compiler_quote(
         .iter()
         .filter(|clip| clip.active())
         .try_fold(0usize, |total, clip| {
-            let playback = clip
-                .source_playback()
-                .map_err(|_| AudioStorageError::UnsupportedGraph)?;
             clip.notes()
                 .iter()
                 .filter(|note| note.active())
                 .try_fold(total, |total, note| {
-                    let count = usize::try_from(
-                        playback
-                            .note_occurrences(note.start(), note.duration())
-                            .map_err(|_| AudioStorageError::UnsupportedGraph)?
-                            .count(),
-                    )
-                    .map_err(|_| AudioStorageError::Overflow)?;
+                    let count = crate::midi_compile::stored_count(tempo, clip, note)
+                        .map_err(|_| AudioStorageError::UnsupportedGraph)?;
                     total
                         .checked_add(count)
                         .filter(|n| *n <= crate::midi_compile::MAX_COMPILED_MIDI_OCCURRENCES)
@@ -76,13 +69,17 @@ pub(crate) fn compiler_workspace_quote(
     let sort_bytes = sort_slots
         .checked_mul(mem::size_of::<crate::midi_compile::CompiledNoteSpan>())
         .ok_or(AudioStorageError::Overflow)?;
-    let density_stride = mem::size_of::<u64>()
-        .checked_add(
-            mem::size_of::<(u64, bool)>()
-                .checked_mul(2)
+    // Periodic admission holds source pointers and two four-edge sweeps.
+    let density_stride = (8 * mem::size_of::<(u64, bool, usize)>() + 4 * mem::size_of::<usize>())
+        .max(
+            mem::size_of::<u64>()
+                .checked_add(
+                    mem::size_of::<(u64, bool)>()
+                        .checked_mul(2)
+                        .ok_or(AudioStorageError::Overflow)?,
+                )
                 .ok_or(AudioStorageError::Overflow)?,
-        )
-        .ok_or(AudioStorageError::Overflow)?;
+        );
     // NoteKeys is Vec<u16>, appended once per emitted authored note. Pinned
     // RawVec grows from min4 slots, then doubles; max(4,3N) also covers old+new
     // allocation overlap during growth, before the old key buffer is freed.

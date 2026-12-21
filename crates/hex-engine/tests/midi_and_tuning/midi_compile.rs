@@ -516,7 +516,7 @@ fn looping_preview_is_evenly_sampled_and_includes_empty_clips() {
 }
 
 #[test]
-fn project_wide_occurrence_budget_rejects_before_edges_or_spans_are_emitted() {
+fn subframe_loops_are_rejected_on_routed_and_incremental_preparation() {
     let (mut editor, track) = setup();
     let clip = add_clip(&mut editor, track, BeatTime::ZERO, beat(4, 1));
     let Created::Track(destination) = editor
@@ -563,10 +563,8 @@ fn project_wide_occurrence_budget_rejects_before_edges_or_spans_are_emitted() {
             length: BeatTime::from_raw(length),
         })
     };
-    for (length, expected) in [
-        (32_769, "routed midi occurrence limit reached"),
-        (65_538, "compiled midi occurrence limit reached"),
-    ] {
+    for length in [32_769, 65_538] {
+        let expected = "midi note duration quantizes to zero frames";
         editor.execute(expand(length)).unwrap();
         assert_eq!(
             compile::project(editor.project(), &BTreeMap::new()).unwrap_err(),
@@ -2215,4 +2213,92 @@ fn transpose_repeated_operator_notes_in_long_arrangement() {
     let moved = render(next);
     assert_ne!(moved, render(previous));
     assert_eq!(moved, render(full));
+}
+
+#[test]
+fn long_arrangement_loop_keeps_one_pattern_and_seeks_after_tempo_changes() {
+    let (mut editor, track) = setup();
+    let clip = add_clip(&mut editor, track, BeatTime::ZERO, BeatTime::ONE);
+    editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: beat(1, 4),
+            duration: beat(1, 4),
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+            beat: beat(7, 2),
+            tempo: Tempo::new(137_000_000).unwrap(),
+        }))
+        .unwrap();
+    let Created::Track(destination) = editor
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "routed".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("destination")
+    };
+    editor
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
+            destination,
+            source: Some(track),
+        }))
+        .unwrap();
+    let source = editor.project_arc();
+    let previous =
+        PreparedRevision::prepare(&source, &BTreeMap::new(), Arc::new(SineTable::new()), None)
+            .unwrap();
+    editor
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
+            clip,
+            source_length: BeatTime::ONE,
+            source_start: BeatTime::ZERO,
+            loop_start: BeatTime::ZERO,
+            loop_end: BeatTime::ONE,
+            looping: true,
+            length: beat(1_000_000, 1),
+        }))
+        .unwrap();
+    let project = editor.project();
+    let (compiled, preview) =
+        compile::project_with_midi_preview(project, &BTreeMap::new()).unwrap();
+    assert!(compiled.midi_note_sampler_reference_count().unwrap() < 10);
+    let summary = preview.get(clip).unwrap();
+    assert_eq!(summary.occurrence_count, 1_000_000);
+    let onset = project
+        .tempo_map()
+        .beat_to_frame(beat(3_999_997, 4))
+        .unwrap();
+    assert_eq!(summary.samples.last().unwrap().frame_start, onset);
+    let incremental = PreparedRevision::try_prepare_incremental(&source, project, &previous)
+        .unwrap()
+        .unwrap();
+    assert_eq!(incremental.midi_preview().as_ref(), &preview);
+    let audio = rendered_excerpt(project, onset - 16);
+    assert_eq!(&audio[..16], &[[0.0; 2]; 16]);
+    assert!(audio[16..].iter().any(|f| f[0] != 0.0));
+    assert_eq!(rendered_excerpt(project, onset + 24_000), [[0.0; 2]; 64]);
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
+    let project = editor.project();
+    let reversed = project
+        .tempo_map()
+        .beat_to_frame(beat(1_999_999, 2))
+        .unwrap();
+    let audio = rendered_excerpt(project, reversed - 16);
+    assert_eq!(&audio[..16], &[[0.0; 2]; 16]);
+    assert!(audio[16..].iter().any(|f| f[0] != 0.0));
 }

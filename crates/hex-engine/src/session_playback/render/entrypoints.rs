@@ -167,9 +167,16 @@ impl SessionPlayback {
                     );
                     has_audio
                         || track.instrument.as_ref().is_some_and(|inst| {
-                            inst.spans.iter().any(|span| {
-                                span.start <= arrangement_frame && arrangement_frame < span.gate_end
-                            })
+                            let mut active = false;
+                            inst.for_each_intersecting(
+                                arrangement_frame,
+                                arrangement_frame.saturating_add(1),
+                                None,
+                                |span| {
+                                    active |= arrangement_frame < span.gate_end;
+                                },
+                            );
+                            active
                         })
                 }
                 RouteOwner::Session { .. } | RouteOwner::SessionAudio { .. } => true,

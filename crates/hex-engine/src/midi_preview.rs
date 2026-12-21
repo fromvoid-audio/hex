@@ -144,7 +144,7 @@ pub fn midi_clip_preview(
 
 /// Evenly spaced occurrence ordinals, always including the first and last when
 /// the clip has at least two occurrences. u128 keeps the product checked for
-/// future cap changes as well as today's project-wide 65,536 occurrence limit.
+/// long clips regardless of the number of cycles.
 pub(crate) fn sample_ordinals(occurrence_count: usize) -> Result<Vec<usize>, Invalid> {
     let sample_count = occurrence_count.min(MAX_MIDI_PREVIEW_SAMPLES_PER_CLIP);
     let mut ordinals = Vec::new();

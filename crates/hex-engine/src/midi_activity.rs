@@ -159,6 +159,15 @@ pub(crate) fn visit_arrangement_spans(
     mut visit: impl FnMut(&crate::midi_compile::CompiledNoteSpan),
 ) {
     let Some(root) = root else { return };
+    // A block intersects at most the carried release ledger plus the
+    // admitted onsets. Sort compact references, never whole note payloads.
+    // Wide control-only density queries collect their own sorted edges.
+    const CAPACITY: usize =
+        crate::mutable_instrument::MAX_AUTHORED_PROOFS + crate::midi_compile::MAX_ONSETS_PER_WINDOW;
+    let ordered = nodes[root].has_repeats
+        && end.saturating_sub(start) <= crate::midi_compile::RENDER_QUERY_FRAMES;
+    let mut hits = [(0u64, 0usize, 0u64); CAPACITY];
+    let mut len = 0;
     let mut stack = [(0_usize, false); 64];
     let mut size = 1;
     stack[0] = (root, false);
@@ -168,12 +177,14 @@ pub(crate) fn visit_arrangement_spans(
         let node = &nodes[index];
         if emit {
             let span = &spans[node.span_index];
-            if span.start < end
-                && span.end > start
-                && minimum_start_exclusive.is_none_or(|floor| span.start > floor)
-            {
-                visit(span);
-            }
+            span.visit_window(start, end, minimum_start_exclusive, |hit| {
+                if ordered && let Some(slot) = hits.get_mut(len) {
+                    *slot = (hit.start, node.span_index, hit.iteration);
+                    len += 1;
+                } else {
+                    visit(hit);
+                }
+            });
             continue;
         }
         // A median onset beyond the query end only rules out this node and
@@ -186,7 +197,7 @@ pub(crate) fn visit_arrangement_spans(
                 stack[size] = (right, false);
                 size += 1;
             }
-            if node.span_start < end && spans[node.span_index].end > start {
+            if node.span_start < end && spans[node.span_index].last_end() > start {
                 stack[size] = (index, true);
                 size += 1;
             }
@@ -197,5 +208,14 @@ pub(crate) fn visit_arrangement_spans(
                 size += 1;
             }
         }
+    }
+
+    let hits = &mut hits[..len];
+    hits.sort_unstable_by_key(|&(start, index, iteration)| {
+        let span = &spans[index];
+        (start, span.clip.value(), span.note.value(), iteration)
+    });
+    for &(_, index, iteration) in hits.iter() {
+        visit(&spans[index].at_iteration(iteration));
     }
 }

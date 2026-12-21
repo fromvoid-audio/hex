@@ -75,73 +75,106 @@ fn admit_streams(
     let mut intro = Vec::new();
     let mut repeats = Vec::new();
     let mut arithmetic_failure = false;
+    // The compiler already proves the linear interior. Only notes within
+    // release/query reach of a wrap (including chased gates) can add overlap.
+    let sources = || {
+        tracks
+            .iter()
+            .filter_map(|t| t.instrument.as_ref())
+            .filter(|i| i.mutable)
+            .flat_map(|i| i.spans.iter())
+    };
+    let periodic = sources().any(|s| s.repeat.is_some());
+    let interior = if periodic {
+        crate::midi_compile::envelope(sources()).map_err(|_| SessionPlaybackError::Allocation)?
+    } else {
+        Default::default()
+    };
+    let reach = release_tail_frames.max(QUERY_FRAMES);
+    let head_end = region.start().saturating_add(reach).min(region.end());
+    let tail_start = region.end().saturating_sub(reach);
     for track in tracks {
-        track
-            .for_each_mutable_midi_span(0, region.end(), |span| {
-                if span.start >= region.end() {
-                    return;
-                }
-                let gate_end = span.gate_end.min(region.end());
-                if span.start > gate_end {
-                    arithmetic_failure = true;
-                    return;
-                }
-                let Some(end) = gate_end.checked_add(release_tail_frames) else {
-                    arithmetic_failure = true;
-                    return;
-                };
-                push_bounded(
-                    &mut intro,
-                    crate::midi_template::TransportDensitySpan {
-                        start: span.start,
-                        gate_end,
-                        raw_end: u128::from(end),
-                    },
-                    &mut span_overflow,
-                    &mut allocation_failure,
-                );
-                let chased_at_start = span.start < region.start() && span.gate_end > region.start();
-                if span.start < region.start() && !chased_at_start {
-                    return;
-                }
-                let repeat_start = if chased_at_start {
-                    region.start()
-                } else {
-                    span.start
-                };
-                let Some(gate_end_relative) = gate_end.checked_sub(region.start()) else {
-                    arithmetic_failure = true;
-                    return;
-                };
-                let repeat_start = repeat_start - region.start();
-                if repeat_start > gate_end_relative || gate_end_relative > period {
-                    arithmetic_failure = true;
-                    return;
-                }
-                let Some(repeat_end) = gate_end_relative.checked_add(release_tail_frames) else {
-                    arithmetic_failure = true;
-                    return;
-                };
-                push_bounded(
-                    &mut onsets,
-                    PeriodicSpan {
-                        start: repeat_start,
-                    },
-                    &mut span_overflow,
-                    &mut allocation_failure,
-                );
-                push_bounded(
-                    &mut repeats,
-                    crate::midi_template::TransportDensitySpan {
-                        start: repeat_start,
-                        gate_end: gate_end_relative,
-                        raw_end: u128::from(repeat_end),
-                    },
-                    &mut span_overflow,
-                    &mut allocation_failure,
-                );
-            })
-            .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
+        let mut collect = |span: &crate::midi_compile::CompiledNoteSpan| {
+            if span.start >= region.end() {
+                return;
+            }
+            let gate_end = span.gate_end.min(region.end());
+            if span.start > gate_end {
+                arithmetic_failure = true;
+                return;
+            }
+            let Some(end) = gate_end.checked_add(release_tail_frames) else {
+                arithmetic_failure = true;
+                return;
+            };
+            push_bounded(
+                &mut intro,
+                crate::midi_template::TransportDensitySpan {
+                    start: span.start,
+                    gate_end,
+                    raw_end: u128::from(end),
+                },
+                &mut span_overflow,
+                &mut allocation_failure,
+            );
+            let chased_at_start = span.start < region.start() && span.gate_end > region.start();
+            if span.start < region.start() && !chased_at_start {
+                return;
+            }
+            let repeat_start = if chased_at_start {
+                region.start()
+            } else {
+                span.start
+            };
+            let Some(gate_end_relative) = gate_end.checked_sub(region.start()) else {
+                arithmetic_failure = true;
+                return;
+            };
+            let repeat_start = repeat_start - region.start();
+            if repeat_start > gate_end_relative || gate_end_relative > period {
+                arithmetic_failure = true;
+                return;
+            }
+            let Some(repeat_end) = gate_end_relative.checked_add(release_tail_frames) else {
+                arithmetic_failure = true;
+                return;
+            };
+            push_bounded(
+                &mut onsets,
+                PeriodicSpan {
+                    start: repeat_start,
+                },
+                &mut span_overflow,
+                &mut allocation_failure,
+            );
+            push_bounded(
+                &mut repeats,
+                crate::midi_template::TransportDensitySpan {
+                    start: repeat_start,
+                    gate_end: gate_end_relative,
+                    raw_end: u128::from(repeat_end),
+                },
+                &mut span_overflow,
+                &mut allocation_failure,
+            );
+        };
+        let begin = if periodic { region.start() } else { 0 };
+        if periodic && head_end < tail_start {
+            track
+                .for_each_mutable_midi_span(begin, head_end, &mut collect)
+                .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
+            track
+                .for_each_mutable_midi_span(tail_start, region.end(), |s| {
+                    if s.start >= head_end {
+                        collect(s);
+                    }
+                })
+                .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
+        } else {
+            track
+                .for_each_mutable_midi_span(begin, region.end(), &mut collect)
+                .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
+        }
     }
     if arithmetic_failure {
         return Err(SessionPlaybackError::ArithmeticOverflow);
@@ -199,11 +232,20 @@ fn admit_streams(
     } else {
         max_voices
     };
-    if first_seam_edge_max > event_limit || admitted_voices > voice_limit {
+    let linear_voices = if steals_releasing_voices {
+        interior.held
+    } else {
+        interior.voices
+    };
+    if first_seam_edge_max > event_limit
+        || admitted_voices.max(linear_voices) > voice_limit
+        || interior.events > event_limit
+        || interior.onsets > MAX_ONSETS
+    {
         return Err(SessionPlaybackError::MutableInstrumentLoopDensity);
     }
     // The envelope keeps releases: live input shares the proof ledger.
-    Ok(max_voices)
+    Ok(max_voices.max(interior.voices))
 }
 
 fn maximum_linear_event_edges(
