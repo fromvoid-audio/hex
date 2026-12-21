@@ -107,13 +107,14 @@ impl ActiveView<'_> {
 
     /// Cover one extra short block on a stopped start so a page boundary
     /// immediately after the first block need not interrupt audible playback.
-    /// Keep the existing 256-frame transaction limit and fall back to required
-    /// demand after eight callbacks (about 23 ms at 128 frames and 44.1 kHz).
+    /// Give that optional page two callback intervals (5.8 ms at 128 frames
+    /// and 44.1 kHz). Then require only the current block. Missing current
+    /// audio still holds the clock until its pages are verified.
     pub(in super::super) fn prepare_render_transition(
         &mut self,
         request: &mut StreamInstall<'_>,
     ) -> Result<Option<hex_engine::StreamChunkWindow>, hex_engine::Invalid> {
-        const MAX_PREROLL_ATTEMPTS: u8 = 8;
+        const MAX_PREROLL_ATTEMPTS: u8 = 2;
         let frames = request.frames;
         let stopped_play = request.pending_play
             && self
