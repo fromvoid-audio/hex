@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 /// Absolute mode accumulates differences independently per port, channel and CC.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KnobMode {
-    #[default]
     Relative = 1,
     Offset,
     Signed,
     Absolute,
+    #[default]
+    Auto,
 }
 
 #[derive(Default)]
@@ -21,11 +22,43 @@ pub(crate) struct Activity {
     motion: AtomicU64,
 }
 
+/// A single value cannot identify a controller format. Recognize common
+/// unit ticks immediately, then follow position once a knob sends other values.
+/// Explicit formats bypass detection, including accelerated relative encoders.
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Clone, Copy)]
+enum Position {
+    Unknown,
+    Tick(u8),
+    Absolute(u8),
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl Position {
+    fn travel(&mut self, value: u8, auto: bool) -> i32 {
+        let tick = match value {
+            1 | 65 => 1,
+            127 | 63 => -1,
+            _ => 0,
+        };
+        let previous = *self;
+        if auto && !matches!(previous, Self::Absolute(_)) && tick != 0 {
+            *self = Self::Tick(value);
+            return tick;
+        }
+        *self = Self::Absolute(value);
+        match previous {
+            Self::Unknown => 0,
+            Self::Tick(old) | Self::Absolute(old) => i32::from(value) - i32::from(old),
+        }
+    }
+}
+
 #[cfg(any(test, target_os = "macos"))]
 pub(crate) struct Reader {
     decoder: Decoder,
     config: u32,
-    positions: [[Option<u8>; 128]; 16],
+    positions: [[Position; 128]; 16],
 }
 
 // Single editor writer. The upper word fences old callbacks on focus changes.
@@ -54,7 +87,7 @@ impl Default for Reader {
         Self {
             decoder: Decoder::default(),
             config: 0,
-            positions: [[None; 128]; 16],
+            positions: [[Position::Unknown; 128]; 16],
         }
     }
 }
@@ -70,7 +103,7 @@ impl Reader {
         }
         if config != self.config {
             self.config = config;
-            self.positions.fill([None; 128]);
+            self.positions.fill([Position::Unknown; 128]);
             self.decoder = Decoder::default();
         }
         let channel = (config >> 3) & 31;
@@ -84,10 +117,9 @@ impl Reader {
                 continue;
             }
             let v = i32::from(value);
-            delta += if mode == KnobMode::Absolute as u32 {
+            delta += if mode == KnobMode::Absolute as u32 || mode == KnobMode::Auto as u32 {
                 self.positions[usize::from(ch)][usize::from(cc)]
-                    .replace(value)
-                    .map_or(0, |old| v - i32::from(old))
+                    .travel(value, mode == KnobMode::Auto as u32)
             } else if mode == KnobMode::Offset as u32 {
                 v - 64
             } else if mode == KnobMode::Signed as u32 && v >= 64 {
@@ -123,6 +155,51 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn default_follows_mpk_cc1_through_both_endpoints() {
+        let activity = Activity::default();
+        let mut reader = Reader::default();
+        activity.configure(Some(KnobMode::default()), ChannelFilter::Omni);
+        reader.observe(&activity, &[0xb0, 1, 92]);
+        assert_eq!(activity.take(), 0);
+        for (sweep, step) in [(93..=127, 1), (1..=127, -1), (1..=127, 1)] {
+            for position in sweep {
+                let value = if step < 0 { 127 - position } else { position };
+                reader.observe(&activity, &[0xb0, 1, value]);
+                assert_eq!(activity.take(), step, "cc1 value {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn default_tracks_independent_positions_and_relative_ticks() {
+        let activity = Activity::default();
+        let mut reader = Reader::default();
+        activity.configure(Some(KnobMode::default()), ChannelFilter::Omni);
+        for (cc, value, expected) in [
+            (70, 64, 0),
+            (70, 63, -1),
+            (70, 62, -1),
+            (70, 63, 1),
+            (70, 64, 1),
+            (70, 65, 1),
+            (70, 66, 1),
+            (71, 95, 0),
+            (71, 96, 1),
+            (71, 93, -3),
+            (72, 1, 1),
+            (72, 1, 1),
+            (72, 127, -1),
+            (73, 63, -1),
+            (73, 63, -1),
+            (73, 65, 1),
+            (70, 65, -1),
+        ] {
+            reader.observe(&activity, &[0xb0, cc, value]);
+            assert_eq!(activity.take(), expected, "cc {cc} value {value}");
+        }
+    }
+
     #[test]
     fn selected_ports_sum_motion_and_fence_target_changes() {
         let a = Activity::default();
