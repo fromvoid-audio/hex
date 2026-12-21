@@ -2081,6 +2081,204 @@ fn subframe_carry_fallback_keeps_other_crossing_gates_balanced() {
     assert!(edges[0].0 < frame && edges[3].0 > frame);
 }
 
+fn operator_resources(
+    project: &Project,
+) -> hex_engine::native_device_resources::PreparedDeviceResources {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+
+    hex_engine::native_device_resources::PreparedDeviceResources::prepare_on_control(
+        &Default::default(),
+        project,
+        20_000_000,
+        &cancel,
+    )
+    .unwrap()
+}
+
+fn prepare_live_operator(
+    project: &Project,
+    resources: &hex_engine::native_device_resources::PreparedDeviceResources,
+) -> PreparedRevision {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    // Desktop playback arms every live control, including Operator release.
+    let targets = hex_engine::global_native_parameter_targets(project).unwrap();
+    PreparedRevision::prepare_with_device_resources_and_effect_registry_and_inputs(
+        project,
+        &BTreeMap::new(),
+        hex_engine::PreparedDeviceResourcesInputs {
+            sine_table: Arc::new(SineTable::new()),
+            previous_session: None,
+            transforms: &Default::default(),
+            resources,
+            max_scan_frames: 0,
+            cancel: &cancel,
+        },
+        &hex_devices::native_registry().unwrap(),
+        None,
+        &targets,
+    )
+    .unwrap()
+}
+
+#[test]
+fn adjacent_operator_notes_in_extended_clip_survive_transport_loop_playback() {
+    use hex_project::{MidiCommand, MidiNoteInsert, TrackCommand};
+    let (mut editor, track) = setup_with_instrument(
+        44_100,
+        hex_devices::operator_state::OPERATOR_METADATA
+            .default_state()
+            .unwrap(),
+    );
+    editor
+        .execute(
+            TrackCommand::SetTempoPoint {
+                beat: BeatTime::ZERO,
+                tempo: Tempo::new(143_000_000).unwrap(),
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 296_056,
+                enabled: true,
+            }
+            .into(),
+        )
+        .unwrap();
+    let clip = add_clip(&mut editor, track, BeatTime::ZERO, beat(2, 1));
+    editor
+        .execute(
+            MidiCommand::TrimMidiClipEdge {
+                clip,
+                edge: hex_project::TrimEdge::Right,
+                beat: beat(16, 1),
+            }
+            .into(),
+        )
+        .unwrap();
+    let add = |start| MidiCommand::AddMidiNote {
+        clip,
+        start,
+        duration: BeatTime::ONE,
+        pitch: 33,
+        channel: 0,
+        velocity: 100,
+    };
+    editor.execute(add(BeatTime::ZERO).into()).unwrap();
+    let before = editor.project().clone();
+    let resources = operator_resources(&before);
+    let previous = Arc::new(prepare_live_operator(&before, &resources));
+    hex_engine::SessionPlayback::new_with_device_resources(Arc::clone(&previous), &resources)
+        .expect("one note");
+    for command in [
+        add(BeatTime::ONE),
+        MidiCommand::EditMidiNotesWithSourceExtent {
+            clip,
+            remove: vec![],
+            insert: vec![MidiNoteInsert {
+                active: true,
+                start: BeatTime::ONE,
+                duration: BeatTime::ONE,
+                pitch: 33,
+                channel: 0,
+                velocity: 100,
+            }],
+        },
+    ] {
+        editor.execute(command.into()).unwrap();
+        let next = PreparedRevision::try_prepare_resident_incremental(
+            &before,
+            editor.project(),
+            &previous,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(next.midi_preview().get(clip).unwrap().occurrence_count, 2);
+        let mut playback =
+            hex_engine::SessionPlayback::new_with_device_resources(Arc::new(next), &resources)
+                .expect("two consecutive notes");
+        playback
+            .apply(hex_engine::SessionPlaybackCommand::Play)
+            .unwrap();
+        let mut frames = [[0.0; 2]; 128];
+        playback.render(&mut frames).unwrap();
+        assert!(frames.iter().any(|frame| frame[0] != 0.0));
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().midi_clip(clip).unwrap(),
+            before.midi_clip(clip).unwrap()
+        );
+    }
+}
+
+#[test]
+fn thousands_of_sequential_operator_notes_play_past_the_voice_count() {
+    let (mut editor, track) = setup_with_instrument(
+        44_100,
+        hex_devices::operator_state::OPERATOR_METADATA
+            .default_state()
+            .unwrap(),
+    );
+    let clip = add_clip(&mut editor, track, BeatTime::ZERO, beat(128, 1));
+    editor
+        .execute(
+            hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
+                clip,
+                remove: vec![],
+                insert: (0..2048)
+                    .map(|i| hex_project::MidiNoteInsert {
+                        active: true,
+                        start: beat(i, 32),
+                        duration: beat(1, 32),
+                        pitch: 33,
+                        channel: 0,
+                        velocity: 100,
+                    })
+                    .collect(),
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 44_100,
+                enabled: true,
+            }
+            .into(),
+        )
+        .unwrap();
+    let resources = operator_resources(editor.project());
+    let revision = prepare_live_operator(editor.project(), &resources);
+    assert_eq!(
+        revision.midi_preview().get(clip).unwrap().occurrence_count,
+        2048
+    );
+    let mut playback =
+        hex_engine::SessionPlayback::new_with_device_resources(Arc::new(revision), &resources)
+            .unwrap();
+    playback
+        .apply(hex_engine::SessionPlaybackCommand::Play)
+        .unwrap();
+    // Cross the loop after 64 notes without waiting for the live control's
+    // maximum possible release. The next attack must still sound.
+    let mut heard_after_wrap = false;
+    for block in 0..200 {
+        let mut frames = [[0.0; 2]; 256];
+        playback
+            .render(&mut frames)
+            .unwrap_or_else(|e| panic!("block {block}: {e:?}"));
+        if block * 256 >= 44_100 {
+            heard_after_wrap |= frames.iter().any(|frame| frame[0] != 0.0);
+        }
+    }
+    assert!(heard_after_wrap);
+}
+
 #[test]
 fn transpose_repeated_operator_notes_in_long_arrangement() {
     let (mut editor, track) = setup_with_instrument(
@@ -2134,37 +2332,8 @@ fn transpose_repeated_operator_notes_in_long_arrangement() {
         }))
         .unwrap();
     let before = editor.project().clone();
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    let resources =
-        hex_engine::native_device_resources::PreparedDeviceResources::prepare_on_control(
-            &Default::default(),
-            &before,
-            20_000_000,
-            &cancel,
-        )
-        .unwrap();
-    // Desktop playback arms every live control, including Operator release.
-    // The saved patch uses a short release even on this long looping clip.
-    let prepare = |project: &Project| {
-        let targets = hex_engine::global_native_parameter_targets(project).unwrap();
-        PreparedRevision::prepare_with_device_resources_and_effect_registry_and_inputs(
-            project,
-            &BTreeMap::new(),
-            hex_engine::PreparedDeviceResourcesInputs {
-                sine_table: Arc::new(SineTable::new()),
-                previous_session: None,
-                transforms: &Default::default(),
-                resources: &resources,
-                max_scan_frames: 0,
-                cancel: &cancel,
-            },
-            &hex_devices::native_registry().unwrap(),
-            None,
-            &targets,
-        )
-        .unwrap()
-    };
-    let previous = prepare(&before);
+    let resources = operator_resources(&before);
+    let previous = prepare_live_operator(&before, &resources);
     editor
         .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
@@ -2178,7 +2347,7 @@ fn transpose_repeated_operator_notes_in_long_arrangement() {
     let preview = next.midi_preview().get(clip).unwrap();
     assert_eq!(preview.occurrence_count, 648);
     assert!(preview.samples.iter().all(|sample| sample.pitch == 56));
-    let full = prepare(editor.project());
+    let full = prepare_live_operator(editor.project(), &resources);
     assert_eq!(next.midi_preview(), full.midi_preview());
     assert_eq!(
         next.arrangement().audible_end_frame(),

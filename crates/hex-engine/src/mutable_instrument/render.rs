@@ -310,6 +310,24 @@ impl MutableInstrumentTrackRuntime {
                 push_event(events, native, has_expression_prefix)?;
             }
         }
+        // A live control can reserve a much longer release than the patch
+        // actually plays. Reclaim only released notes whose retirement
+        // the instrument confirms. Keep held gates and all
+        // sounding tails, and leave the committed ledger intact on rollback.
+        if onsets.len != 0
+            && !context.steals_releasing
+            && self.scratch.len() + context.live + onsets.len > context.max_active
+            && self.pair.supports_active_occurrence_ids()
+        {
+            let mut ids = [0; super::MAX_MUTABLE_OCCURRENCE_PROOFS];
+            let count = self
+                .pair
+                .active_occurrence_ids(&mut ids)
+                .map_err(map_runtime_error)?;
+            self.scratch.retain(|voice| {
+                !voice.note_off_sent || ids[..count].binary_search(&voice.id).is_ok()
+            });
+        }
         let supports_pressure = self.supports_note_pressure();
         authored_gate::stage_authored_gates(
             &mut self.scratch,
