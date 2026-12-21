@@ -207,6 +207,42 @@ fn flat_wave_reclaims_all_chains_and_finishes_wave_when_inline_track_fails() {
 }
 
 #[test]
+fn cold_compensated_wave_splits_delayed_stages_at_first_arrival() {
+    let mut f = fixture(&[&[7, 9], &[16], &[3, 5, 8], &[1, 15]], 1024);
+    fill_distinct_media(&mut f, 1024);
+    let revision = crate::signal_graph::tests::prepare(&f).unwrap();
+    let mut parallel = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut serial = SessionPlayback::new(revision).unwrap();
+    for runtime in [&mut parallel, &mut serial] {
+        runtime.apply(SessionPlaybackCommand::Play).unwrap();
+    }
+
+    // The short seek block leaves partial history, requiring inline processing
+    // on the next block until the full 16-frame latency has elapsed.
+    for (start, count, next_tasks) in [(0, 128, 4), (191, 8, 0)] {
+        if start != 0 {
+            for runtime in [&mut parallel, &mut serial] {
+                runtime.apply(SessionPlaybackCommand::Seek(start)).unwrap();
+            }
+        }
+        let mut exec = CountingWaveExecutor::new(2);
+        for (frames, tasks) in [(count, 4), (128, next_tasks)] {
+            let before = exec.tasks_reclaimed;
+            let mut actual = vec![[0.0; 2]; frames];
+            let mut reference = actual.clone();
+            parallel
+                .render_with_wave_executor(&mut actual, &mut exec)
+                .unwrap();
+            serial.render(&mut reference).unwrap();
+            for (a, b) in actual.iter().zip(&reference) {
+                assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits));
+            }
+            assert_eq!(exec.tasks_reclaimed - before, tasks);
+        }
+    }
+}
+
+#[test]
 fn compensated_wave_reclaims_all_chains_and_finishes_wave_when_inline_track_fails() {
     let mut f = fixture(&[&[], &[], &[], &[], &[]], 1024);
     fill_distinct_media(&mut f, 1024);

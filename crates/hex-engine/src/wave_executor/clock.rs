@@ -388,9 +388,8 @@ impl WaveClockWindow {
         if let Some(upcoming) = offset.checked_sub(delay_usize) {
             (upcoming < self.incoming_len && upcoming < inc.len).then_some((inc, upcoming))
         } else {
-            let hist_index = delay_usize - offset - 1;
             let hist = self.uniform_history.as_ref()?;
-            (hist_index < hist.len).then_some((hist, hist.len - 1 - hist_index))
+            Some((hist, hist.len.checked_sub(delay_usize - offset)?))
         }
     }
 

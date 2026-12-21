@@ -98,6 +98,12 @@ impl SessionPlayback {
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let base_limit_u32 = crate::wave_executor::WAVE_CLOCK_HISTORY_FRAMES as u32;
             let horizon = compensation.horizon();
+            // A fresh uniform run has exactly one arrival per stage clock.
+            // Partial history and external automation need the inline splitter.
+            let cold_start = !history_ready
+                && external.is_none()
+                && matches!(ctx.stamps, IncomingStamps::Uniform(_))
+                && compensation.delays.valid_stamp_len() == 0;
             let check_stage_delays =
                 |devices: &[usize],
                  high_delays: &mut [u32; crate::wave_executor::WAVE_CLOCK_HIGH_DELAY_WINDOWS],
@@ -145,9 +151,7 @@ impl SessionPlayback {
                     crate::signal_graph::Owner::Track(index) => {
                         let is_pure = precompute.track_static_eligible(index);
                         let is_hybrid = precompute.track_hybrid_eligible(index);
-                        // Zero-delay native stages read only incoming stamps.
-                        // Keep delayed and hybrid chains on the inline transition path.
-                        if !history_ready && (!is_pure || !precompute.track_zero_delay(index)) {
+                        if !history_ready && !is_pure {
                             continue;
                         }
                         if (!is_pure && !is_hybrid)
@@ -196,13 +200,17 @@ impl SessionPlayback {
                         if keyboard_track {
                             continue;
                         }
+                        // Leave the clock lookback empty on a fresh start. The
+                        // worker splits at each arrival against incoming stamps.
                         let delays_ok = precompute.track_zero_delay(index)
-                            || check_stage_delays(
-                                &compensation.graph.tracks[index].devices,
-                                &mut high_delays,
-                                &mut high_delay_count,
-                                &mut base_max_delay,
-                            );
+                            || cold_start
+                            || (history_ready
+                                && check_stage_delays(
+                                    &compensation.graph.tracks[index].devices,
+                                    &mut high_delays,
+                                    &mut high_delay_count,
+                                    &mut base_max_delay,
+                                ));
                         if delays_ok {
                             owners[local] = Some(owner);
                             if is_hybrid {

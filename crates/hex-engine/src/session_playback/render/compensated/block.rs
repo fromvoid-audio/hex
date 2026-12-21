@@ -87,8 +87,8 @@ impl SessionPlayback {
     ///
     /// Stage clocks partition any pre-roll or transport-state transition into
     /// exact uniform sub-runs without falling back to per-sample graph
-    /// traversal. Until stamp history is uniform, only native tracks with
-    /// zero arrival delay can use workers during playback. Track-owned MIDI
+    /// traversal. Native tracks can use workers with an empty uniform start
+    /// or zero arrival delay while history warms up. Track-owned MIDI
     /// releases are summed into their generators before source effects.
     pub(in super::super) fn can_block_compensated_route(&self, count: usize) -> bool {
         if count <= 1

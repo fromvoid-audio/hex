@@ -114,26 +114,53 @@ impl WaveTaskSlot {
         }
         for (offset, stage) in (self.stage_start..self.stage_end).enumerate() {
             let arrival = self.stage_arrivals[offset];
-            let input_clock = WaveUniformStageClock {
-                uniform: clock,
-                delay: arrival.input_delay,
-            };
-            let output_clock = WaveUniformStageClock {
-                uniform: clock,
-                delay: arrival.output_delay,
-            };
-            let result = self.chain.process_range_tapped_with_context(
-                stage..stage + 1,
-                frames,
-                hex_lattice::StageProcessContext::new(
-                    self.frame_offset,
-                    Some(&input_clock),
-                    Some(&output_clock),
+            let mut process = |uniform: &WaveUniformClock, start: usize, audio: &mut [Frame]| {
+                let input_clock = WaveUniformStageClock {
+                    uniform,
+                    delay: arrival.input_delay,
+                };
+                let output_clock = WaveUniformStageClock {
+                    uniform,
+                    delay: arrival.output_delay,
+                };
+                self.chain.process_range_tapped_with_context(
+                    stage..stage + 1,
+                    audio,
+                    hex_lattice::StageProcessContext::new(
+                        self.frame_offset
+                            .checked_add(start)
+                            .ok_or(DeviceContractError::InvalidDescriptor)?,
+                        Some(&input_clock),
+                        Some(&output_clock),
+                    )
+                    .with_foreign(&mut hex_lattice::foreign::RefuseForeign),
+                    &mut ignore_observer,
                 )
-                .with_foreign(&mut hex_lattice::foreign::RefuseForeign),
-                &mut ignore_observer,
-            );
-            if let Err(err) = result {
+            };
+            if clock.uniform_history.is_none() && arrival.output_delay != 0 {
+                // Match inline pre-roll: process even missing origins to advance DSP,
+                // then silence unavailable output before the next stage consumes it.
+                let mut start = 0;
+                for boundary in [
+                    arrival.input_delay as usize,
+                    arrival.output_delay as usize,
+                    frames.len(),
+                ] {
+                    let end = boundary.min(frames.len());
+                    if start >= end {
+                        continue;
+                    }
+                    let sub = clock.startup_window(start);
+                    if let Err(err) = process(&sub, start, &mut frames[start..end]) {
+                        self.error = Some(err);
+                        return;
+                    }
+                    if start < arrival.output_delay as usize {
+                        frames[start..end].fill([0.0; 2]);
+                    }
+                    start = end;
+                }
+            } else if let Err(err) = process(clock, 0, frames) {
                 self.error = Some(err);
                 return;
             }

@@ -376,6 +376,8 @@ fn wave_clock_window_uniform_fast_path_matches_materialized_stamps() {
     slow.fill_from_compensated_delays(&runtime, IncomingStamps::Slice(&materialized), 128, &mut []);
     assert!(slow.uniform_incoming.is_none());
 
+    let before_history = WaveStageClock::for_test(&fast, 130);
+    assert_eq!(before_history.transport_is_running(), None);
     for delay in [0u32, 32, 64, 128] {
         let cf = WaveStageClock {
             window: &fast,
@@ -567,6 +569,32 @@ fn wave_uniform_clock_delta_and_stage_queries_match_full_window() {
     let mut w0 = WaveClockWindow::default();
     w0.fill_from_compensated_delays(&runtime, IncomingStamps::Uniform(inc0), 128, &mut []);
     let u0 = w0.uniform_clock().expect("pure uniform clock");
+
+    // At a cold boundary the consumed prefix is the only available history.
+    let cold = WaveUniformClock {
+        uniform_history: None,
+        ..u0
+    };
+    for start in [0, 7, 16] {
+        let window = cold.startup_window(start);
+        for delay in [0, 7, 16] {
+            let stage = WaveUniformStageClock {
+                uniform: &window,
+                delay,
+            };
+            for offset in 0..inc0.len - start {
+                let expected = (start + offset).checked_sub(delay as usize);
+                assert_eq!(
+                    stage.arrangement_frame_at_offset(offset),
+                    expected.map(|i| inc0.start_frame + i as u64)
+                );
+                assert_eq!(
+                    stage.beat_at_offset(offset),
+                    expected.map(|i| inc0.perf_beats().beat_raw_at(i))
+                );
+            }
+        }
+    }
 
     // Advance one block of 64 frames in compensation history + incoming.
     runtime.begin_transaction().unwrap();
