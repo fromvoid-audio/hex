@@ -103,11 +103,13 @@ pub(in crate::session_playback::render) fn render_route_source_chunk<
         stage,
     )?;
     if let SourceStage::Audition(audition) = stage
-        && !matches!(route.owner, RouteOwner::Arrangement)
         && let Some(track) = revision.arrangement().tracks().get(index)
         && track.audio_content_enabled()
     {
-        audition.add(track, performance_frame, output);
+        if !matches!(route.owner, RouteOwner::Arrangement) {
+            audition.add_committed(track, performance_frame, output);
+        }
+        audition.add_early(revision.arrangement(), performance_frame, output);
     }
     let Some(release) = route.audio_release else {
         return Ok(());

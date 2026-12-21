@@ -17,6 +17,7 @@ struct Pending {
 #[derive(Clone, Copy)]
 struct Early {
     tap: LivePaste,
+    source_index: usize,
     launch: u64,
     finish: u64,
 }
@@ -117,7 +118,13 @@ impl SessionPlayback {
         {
             return false;
         }
-        let Some(audio) = audition_clip(project, tap.track, tap.source_start)
+        let Some(source_index) = track_index(project, tap.source_track) else {
+            return false;
+        };
+        let Some(audio) = project
+            .tracks()
+            .get(source_index)
+            .and_then(|track| clip_at(track, tap.source_start))
             .and_then(|clip| clip.audio.as_ref())
             .filter(|audio| audio.frames().as_ptr().addr() == tap.pcm_identity)
         else {
@@ -135,6 +142,7 @@ impl SessionPlayback {
         self.aux_routers.browser_audition.voices.completed = None;
         self.aux_routers.browser_audition.voices.early = Some(Early {
             tap,
+            source_index,
             launch,
             finish,
         });
@@ -493,14 +501,14 @@ impl Voices {
         if let Some(fade) = fade {
             fade.apply(arrangement, output);
         }
-        self.add(track, performance, output);
+        self.add_committed(track, performance, output);
         Ok(())
     }
 
-    pub(super) fn add(self, track: &Track, performance: u64, output: &mut [Frame]) {
-        self.add_committed(track, performance, output);
+    pub(super) fn add_early(self, project: &Project, performance: u64, output: &mut [Frame]) {
         if let Some(early) = self.early
             && performance < early.finish
+            && let Some(track) = project.tracks().get(early.source_index)
             && let Some(audio) =
                 clip_at(track, early.tap.source_start).and_then(|c| c.audio.as_ref())
         {
@@ -514,7 +522,7 @@ impl Voices {
         }
     }
 
-    fn add_committed(self, track: &Track, performance: u64, output: &mut [Frame]) {
+    pub(super) fn add_committed(self, track: &Track, performance: u64, output: &mut [Frame]) {
         let Some(voice) = self.active else { return };
         let offset =
             usize::try_from(voice.launch.saturating_sub(performance)).unwrap_or(usize::MAX);

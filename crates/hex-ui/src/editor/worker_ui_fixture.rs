@@ -19,6 +19,7 @@ use std::{
 pub(super) struct WorkerUiFixture {
     pub handle: gpui::AnyWindowHandle,
     pub editor: Entity<EditorView>,
+    pub publication_gate: Arc<std::sync::Mutex<()>>,
     pub backend: hex_audio::worker_fixture::HeadlessBackend,
     consume_next_inherited_candidate: Arc<AtomicBool>,
     pub section_wait_observed: Option<Arc<AtomicU64>>,
@@ -233,6 +234,7 @@ pub(super) fn open_with_setup(
     }
     let section_wait_observed = section_fixture.then(|| Arc::new(AtomicU64::new(0)));
     let (events, receiver) = sync_channel(64);
+    let publication_gate = Arc::new(std::sync::Mutex::new(()));
     let consume_next_inherited_candidate = Arc::new(AtomicBool::new(false));
     let service = Service::with_audio_sink_and_native_reservation(
         16,
@@ -242,6 +244,7 @@ pub(super) fn open_with_setup(
             output,
             events,
             audition_ready,
+            Arc::clone(&publication_gate),
             Arc::clone(&consume_next_inherited_candidate),
             section_wait_observed.clone(),
             paused_monitor_enabled,
@@ -279,6 +282,7 @@ pub(super) fn open_with_setup(
         handle,
         editor,
         backend,
+        publication_gate,
         consume_next_inherited_candidate,
         section_wait_observed,
         cleanup_app: Some(cx.to_async()),

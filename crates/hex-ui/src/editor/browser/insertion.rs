@@ -306,15 +306,31 @@ impl EditorView {
             else {
                 return None;
             };
-            let clip = state
-                .project
-                .track(insertion.track)?
-                .clips()
-                .iter()
-                .rev()
-                .find(|clip| clip.asset() == *asset)?;
+            let destination = state.project.track(insertion.track)?;
+            if destination.is_group() || destination.frozen().is_some() {
+                return None;
+            }
+            // Prefer a local read, then borrow the same installed sample from
+            // another track. Only the destination's mixer and effects apply.
+            let (source_track, clip) = std::iter::once(destination)
+                .chain(
+                    state
+                        .project
+                        .tracks()
+                        .iter()
+                        .filter(|t| t.id() != insertion.track),
+                )
+                .find_map(|track| {
+                    track
+                        .clips()
+                        .iter()
+                        .rev()
+                        .find(|clip| clip.asset() == *asset)
+                        .map(|clip| (track.id(), clip))
+                })?;
             Some((
                 hex_engine::playback::LivePaste {
+                    source_track,
                     track: insertion.track,
                     start: insertion.start,
                     source_start: clip.start(),
