@@ -2246,8 +2246,8 @@ fn bounded_source_window_checks_union_overlapping_clips_and_skip_direct_streamed
             .contains(&long_asset)
     );
 
-    // 3. Disjoint edited windows whose merged union genuinely exceeds MAX_AUDIO_DOMAIN_FRAMES
-    // must still be reported as unbounded.
+    // 3. Separate processed crops can share one file even when their union
+    // exceeds one transform. Check the first refusal as well as every fit.
     let disjoint_len = MAX_AUDIO_DOMAIN_FRAMES / 2 + 1_000;
     let mut disjoint_editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported {
@@ -2260,7 +2260,7 @@ fn bounded_source_window_checks_union_overlapping_clips_and_skip_direct_streamed
             name: "track 1".into(),
             path: "disjoint-long.wav".into(),
             sample_rate: 48_000,
-            frames: huge_frames,
+            frames: 8 * (disjoint_len + 10_000),
         }))
         .unwrap()
     else {
@@ -2287,36 +2287,45 @@ fn bounded_source_window_checks_union_overlapping_clips_and_skip_direct_streamed
             cents: 100,
         }))
         .unwrap();
-    let Created::Clip(right_clip) = disjoint_editor
-        .execute(Command::from(ClipCommand::PlaceClip {
-            track: disjoint_track,
-            asset: disjoint_asset,
-            start: disjoint_len + 10_000,
-            duration: disjoint_len,
-            source_offset: disjoint_len + 10_000,
-            source_length: disjoint_len,
-            looping: false,
-        }))
-        .unwrap()
-    else {
-        panic!("expected right clip");
-    };
-    disjoint_editor
-        .execute(Command::from(ClipCommand::SetAudioClipPitch {
-            clip: right_clip,
-            cents: -100,
-        }))
-        .unwrap();
-    assert!(
-        !crate::audio_transform::asset_clips_use_bounded_source_windows(
-            disjoint_editor.project(),
-            disjoint_asset,
-        )
-    );
-    assert!(
-        crate::audio_transform::assets_with_unbounded_source_windows(disjoint_editor.project())
-            .contains(&disjoint_asset)
-    );
+    let limit = crate::audio_transform::source_window_staging_frames() / 2;
+    for index in 1..8 {
+        let start = index * (disjoint_len + 10_000);
+        let Created::Clip(right_clip) = disjoint_editor
+            .execute(Command::from(ClipCommand::PlaceClip {
+                track: disjoint_track,
+                asset: disjoint_asset,
+                start,
+                duration: disjoint_len,
+                source_offset: start,
+                source_length: disjoint_len,
+                looping: false,
+            }))
+            .unwrap()
+        else {
+            panic!("expected right clip")
+        };
+        disjoint_editor
+            .execute(Command::from(ClipCommand::SetAudioClipPitch {
+                clip: right_clip,
+                cents: -100,
+            }))
+            .unwrap();
+        let fits = (index + 1) * disjoint_len <= limit;
+        let project = disjoint_editor.project();
+        assert_eq!(
+            crate::audio_transform::asset_clips_use_bounded_source_windows(project, disjoint_asset),
+            fits
+        );
+        assert_eq!(
+            !crate::audio_transform::assets_with_unbounded_source_windows(project)
+                .contains(&disjoint_asset),
+            fits
+        );
+        if !fits {
+            return;
+        }
+    }
+    panic!("expected to exceed the per-file allowance");
 }
 
 #[path = "group_outer_fade.rs"]
