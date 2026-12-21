@@ -27,7 +27,10 @@ impl AudioDiagnosticsFlags {
     pub const TRANSPORT: Self = Self(2);
     pub const READINESS: Self = Self(4);
     pub const TIMING: Self = Self(8);
-    pub const ALL: Self = Self(15);
+    /// Capture callback phases and cadence but publish only deadline misses.
+    pub const MISSES: Self = Self(16);
+    pub const ALL: Self = Self(31);
+    pub(crate) const TIMING_OR_MISSES: Self = Self(Self::TIMING.0 | Self::MISSES.0);
 
     pub(crate) const fn bits(self) -> u32 {
         self.0
@@ -35,6 +38,7 @@ impl AudioDiagnosticsFlags {
     pub(crate) const fn from_bits(bits: u32) -> Self {
         Self(bits & Self::ALL.0)
     }
+    /// True if any requested category is enabled.
     pub const fn contains(self, category: Self) -> bool {
         self.0 & category.0 != 0
     }
@@ -61,9 +65,10 @@ impl std::str::FromStr for AudioDiagnosticsFlags {
                 "transport" => Self::TRANSPORT.0,
                 "readiness" => Self::READINESS.0,
                 "timing" => Self::TIMING.0,
+                "misses" => Self::MISSES.0,
                 _ => {
                     return Err(
-                        "unknown audio diagnostics category; use publication,transport,readiness,timing,all or off",
+                        "unknown audio diagnostics category; use publication,transport,readiness,timing,misses,all or off",
                     );
                 }
             };
@@ -130,6 +135,8 @@ pub enum AudioDiagnosticKind {
     },
 }
 impl AudioDiagnosticKind {
+    /// Categories that subscribe to this event. Late timing records match
+    /// both timing modes, but still consume just one trace slot.
     pub const fn category(self) -> AudioDiagnosticsFlags {
         match self {
             Self::StreamPreflightFailed { .. } | Self::PublicationWaiting { .. } => {
@@ -137,6 +144,13 @@ impl AudioDiagnosticKind {
             }
             Self::CommandDequeued { .. } | Self::PriorityStop { .. } => {
                 AudioDiagnosticsFlags::TRANSPORT
+            }
+            Self::CallbackTiming {
+                elapsed_ns,
+                deadline_ns,
+                ..
+            } if deadline_ns != 0 && elapsed_ns > deadline_ns => {
+                AudioDiagnosticsFlags::TIMING_OR_MISSES
             }
             Self::CallbackTiming { .. } => AudioDiagnosticsFlags::TIMING,
             _ => AudioDiagnosticsFlags::PUBLICATION,

@@ -74,9 +74,11 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
     let start_ns = callback_clock.try_now_ns();
     let start = callback_clock.now_instant().unwrap_or_else(Instant::now);
     callback.with_host_callback_entry(start, |callback| {
+        // Miss-only tracing needs the preceding entry and both phases even
+        // though the deadline result is known only after the final chunk.
         let timing = status
             .audio_diagnostics_flags()
-            .contains(AudioDiagnosticsFlags::TIMING);
+            .contains(AudioDiagnosticsFlags::TIMING_OR_MISSES);
         let start_interval_ns = callback_start_interval(
             previous_callback_start,
             (timing && start_ns.is_some()).then_some(start),

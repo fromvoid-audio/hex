@@ -509,7 +509,7 @@ fn diagnostic_options(
     arguments: impl Iterator<Item = std::ffi::OsString>,
 ) -> Result<(hex_audio::audio_diagnostics::AudioDiagnosticsFlags, bool), &'static str> {
     use hex_audio::audio_diagnostics::AudioDiagnosticsFlags;
-    let recommended = "publication,transport,readiness".parse::<AudioDiagnosticsFlags>()?;
+    let recommended = "publication,transport,readiness,misses".parse::<AudioDiagnosticsFlags>()?;
     let mut flags = recommended;
     let mut actions = true;
     for argument in arguments {
@@ -768,6 +768,7 @@ mod diagnostics_flag_tests {
             assert!(flags.contains(Flags::PUBLICATION));
             assert!(flags.contains(Flags::TRANSPORT));
             assert!(flags.contains(Flags::READINESS));
+            assert!(flags.contains(Flags::MISSES));
             assert!(!flags.contains(Flags::TIMING));
         }
     }
@@ -805,7 +806,10 @@ mod diagnostics_flag_tests {
         );
         assert_eq!(
             diagnostic_options(["--diagnostics=off".into(), "--diagnostics".into()].into_iter()),
-            Ok(("publication,transport,readiness".parse().unwrap(), true))
+            Ok((
+                "publication,transport,readiness,misses".parse().unwrap(),
+                true
+            ))
         );
         assert!(diagnostic_options(["--diagnostics=wat".into()].into_iter()).is_err());
     }

@@ -280,7 +280,7 @@ fn timing_distinguishes_stopped_start_and_stop_without_changing_deadline_account
 
     let (mut control, mut callback) = prepared::channel(48_000).unwrap();
     control.publish(original_graph()).unwrap();
-    control.set_audio_diagnostics(AudioDiagnosticsFlags::TIMING);
+    control.set_audio_diagnostics(AudioDiagnosticsFlags::MISSES);
     let info = cpal::OutputCallbackInfo::new(cpal::OutputStreamTimestamp {
         callback: cpal::StreamInstant::new(1, 0),
         playback: cpal::StreamInstant::new(1, 100),
@@ -288,7 +288,7 @@ fn timing_distinguishes_stopped_start_and_stop_without_changing_deadline_account
     let mut previous = None;
     let mut misses = 0;
     let clock = CallbackClock::prewarm_monotonic();
-    for (index, (before, after)) in [(false, false), (false, true), (true, false)]
+    for (index, (before, after)) in [(false, false), (false, false), (false, true), (true, false)]
         .into_iter()
         .enumerate()
     {
@@ -312,6 +312,15 @@ fn timing_distinguishes_stopped_start_and_stop_without_changing_deadline_account
             },
             &mut previous,
         );
+        if index == 0 {
+            // A suppressed on-time record must still seed the following interval.
+            assert!(previous.is_some());
+            control.set_audio_diagnostics(AudioDiagnosticsFlags::TIMING);
+            if control.status.deadline_misses.load(Acquire) == 0 {
+                assert!(control.take_audio_diagnostic().is_none());
+                continue;
+            }
+        }
         let event = control.take_audio_diagnostic().unwrap();
         let AudioDiagnosticKind::CallbackTiming {
             elapsed_ns,
