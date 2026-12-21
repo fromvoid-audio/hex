@@ -45,7 +45,7 @@ play a rhythm into the arrangement, turn it into a pattern, then build a song ar
 | what you want to play | what to press | where it lands |
 | --- | --- | --- |
 | [a browser sample](#play-samples-from-the-browser-with-enter) | `enter` on a sample row | at the playhead on the selected track |
-| [a copied hit or phrase](#play-the-clipboard-with-v) | `command+c` once, then tap `v` | at the playhead on each tap |
+| [a cut or copied hit or phrase](#play-the-clipboard-with-v) | `command+c` or `command+x`, then tap `v` | at the playhead on each tap |
 | [a repeating pattern](#fill-a-time-selection-with-a-pattern) | `command+c`, select a range, then `command+v` | across the selected time |
 
 ## play samples from the browser with enter
@@ -59,20 +59,20 @@ play a rhythm into the arrangement, turn it into a pattern, then build a song ar
 
 these are edits you can keep without arming a track. use short sounds and clear space because a new placement can replace audio underneath it. if `return` does nothing, check that a sample row has focus and the cursor is out of the search field.
 
-**keep a sample ready while changing tracks.** focus a sample in the browser and press `c` to mark it. select a destination track and tap `v` during playback. switch tracks and tap `v` again to place the same sound there. the mark stays with the sample when you browse elsewhere. press `c` on the marked sample to clear it. copying an arrangement clip returns `v` to clipboard placement.
+**keep a sample ready while changing tracks.** focus a sample in the browser and press `c` to mark it. select a destination track and tap `v` during playback. switch tracks and tap `v` again to place the same sound there. the mark stays with the sample when you browse elsewhere. press `c` on the marked sample to clear it. cutting or copying an arrangement clip returns `v` to clipboard placement.
 
 ## play the clipboard with v
 
 ![a selected bass phrase in the demo. click the clip header to copy the whole phrase, or hold 2 and drag across a shorter passage.](images/clipboard-source.png){width=100%}
 
-1. pick a short arrangement clip, or hold `2` and drag over a hit and the silence that follows it. release `2` and press `command+c` once. **let go of command.**
+1. pick a short arrangement clip, or hold `2` and drag over a hit and the silence that follows it. release `2`. press `command+c` to copy or `command+x` to cut and leave a gap. **let go of command.**
 2. choose the destination track by clicking its header. for midi, choose a track with an instrument. start playback if it is stopped.
 3. tap plain `v` in rhythm. try a hit on beat one, another on the **and** of two, then two close together at the end of the bar. each tap places the same material again. use `command+z` once to take back the last tap.
 4. try the same gesture with a longer phrase. leave room for it to finish between taps. change tracks between phrases to hear the same notes through another instrument.
 
 **choose the feel.** `v` and browser `enter` share the [input grid](#input-quantization). try **1/16** for tighter subdivisions or **off** to keep your timing. the neighboring launch setting controls scenes. even with a time range highlighted, plain `v` follows the playhead. use `command+v` for the range.
 
-**check the sample mark first.** when a browser sample is marked, `v` places that sample. copy an arrangement clip again to resume playing the clipboard.
+**check the sample mark first.** when a browser sample is marked, `v` places that sample. cut or copy an arrangement clip or time range to clear the mark and play the clipboard.
 
 **keep the attack of a hit.** when you tap `v` during playback, hex preserves the start of the sound. try marking a short percussion sample with `c` and tapping `v` repeatedly to build a rhythm.
 
@@ -463,7 +463,7 @@ drag inside an arrangement clip to select the same time in its audio editor or p
   - midi changes the velocity of notes that start under the stroke, from 1 to 127. loops share their source, so edits repeat. paint one linked instance at a time. consolidate event or directed audio first.
 - **momentary mute brush (`5`)**: in arrangement, hold `5` and drag a time selection across one or more tracks (even starting over clip headers or handles) to split and mute—or unmute when already muted—the painted range on release, matching `c` in one undo step. press `escape` during the drag to cancel without editing.
 - **power-of-two indicator**: a dark dot follows a time selection's dragged corner whenever its musical length is a power of two (such as 2 or 4 beats).
-- **paste while playing.** copy clips or a time range with `command+c`. tap [plain `v`](#play-the-clipboard-with-v) to place each copy as the playhead moves.
+- **paste while playing.** copy clips or a time range with `command+c` or cut them with `command+x`. tap [plain `v`](#play-the-clipboard-with-v) to place each copy as the playhead moves.
 - **paste into a destination.** press `command+v` at an edit cursor for one copy, or [fill a time selection](#fill-a-time-selection-with-a-pattern) with repeats up to its right edge.
 - **zooming and navigation**:
   - small arrows at the edges of the arrangement and piano roll point toward selected clips or notes outside the visible area. pan or zoom to bring them back into view.
@@ -1343,7 +1343,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | toggle object and time selection / momentary time-selection tool | `y` / hold `2` |
 | paste into the time range covered by the arrangement selection, including gaps | `command+y` |
 | insert a selected browser sample at the playhead | `return` on the sample row |
-| play the arrangement clipboard at the playhead | `command+c` once, then tap `v` |
+| play the arrangement clipboard at the playhead | `command+c` or `command+x`, then tap `v` |
 | fill a selected time range with repeats | `command+v` with the range selected |
 | copy / cut / paste selection | `command+c` / `command+x` / `command+v` |
 | copy / cut / ripple-paste / duplicate / delete song-wide time | `command+shift+c` / `command+shift+x` / `command+shift+v` / `command+shift+d` / `command+shift+backspace` |
