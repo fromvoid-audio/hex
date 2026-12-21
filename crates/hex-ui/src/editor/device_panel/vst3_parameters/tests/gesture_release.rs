@@ -166,6 +166,14 @@ fn exercise_knob(cx: &mut gpui::TestAppContext, latch: bool) {
                 previous = value;
             });
         }
+        editor.update(&mut visual, |view, _| {
+            view.map_plugin_knob(device, 7, Some(binding));
+            assert!(!view.device_panel.gesture.has_pending_terminal());
+            view.map_plugin_knob(device, 8, Some(binding));
+            assert!(view.device_panel.gesture.has_pending_terminal());
+            let motion = view.drain_mapped_motion(|| panic!("must wait for the first take"));
+            assert_eq!(motion, hex_midi::KnobMotion::Steps(0));
+        });
         return;
     }
     visual.simulate_mouse_down(down, MouseButton::Left, mods);

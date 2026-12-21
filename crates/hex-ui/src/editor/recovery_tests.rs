@@ -1413,6 +1413,45 @@ fn a_changed_output_route_restarts_audio_once_its_guards_allow(cx: &mut gpui::Te
     output.publication.close();
 }
 impl WorkerAudioSink for Sink {
+    fn device_automation_source(
+        &mut self,
+        context: hex_engine::AudioSourceContext,
+        target: hex_session::service::DeviceCaptureTarget,
+        submission: Option<hex_session::service::ResidentGraphSubmission>,
+    ) -> Result<Option<hex_session::service::DeviceAutomationSource>, String> {
+        let control = self
+            .output
+            .publication
+            .control()
+            .ok_or("fixture output closed")?;
+        let status = &control.status;
+        let Some(source) = status.recording_source() else {
+            return Ok(None);
+        };
+        let expected = hex_session::service::ResidentGraphSubmission {
+            context,
+            audio_revision: source.audio_revision,
+            output_identity: source.output_identity,
+        };
+        if !matches!(target, hex_session::service::DeviceCaptureTarget::Native(_))
+            || source.context != context
+            || submission != Some(expected)
+            || !status.playing.load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Ok(None);
+        }
+        Ok(Some(hex_session::service::DeviceAutomationSource {
+            target,
+            sample_rate: 48_000,
+            output_identity: source.output_identity,
+            audio_revision: source.audio_revision,
+            transport_epoch: status
+                .transport_epoch
+                .load(std::sync::atomic::Ordering::Acquire),
+            section_loop: None,
+        }))
+    }
+
     fn begin_section_edit(
         &mut self,
         context: hex_engine::AudioSourceContext,

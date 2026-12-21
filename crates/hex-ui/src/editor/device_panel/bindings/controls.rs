@@ -126,6 +126,9 @@ pub(super) fn create_parameter_control(
                         return;
                     }
                     if event.phase == NumericEventPhase::Begin {
+                        if view.finishing_mapped_plugin() {
+                            return;
+                        }
                         view.remember_automation_parameter(
                             key.device,
                             automation_target(key.parameter),
@@ -133,6 +136,7 @@ pub(super) fn create_parameter_control(
                     }
                     let value = ParameterValue::Float(event.value as f32);
                     if event.phase == NumericEventPhase::Commit
+                        && event.gesture.is_none()
                         && event_lease.get().is_none()
                         && view.device_panel.gesture.snapshot().is_none()
                     {

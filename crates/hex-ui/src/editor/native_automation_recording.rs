@@ -31,6 +31,7 @@ use editor_input::{EditorArm, EditorCapture, EditorGroupSelection};
 mod preview;
 pub(in crate::editor) use preview::History;
 use preview::{DeferredTake, Trace};
+mod latch;
 mod view;
 
 // A refused writer batch can coexist with an entire endpoint window. Reserve
@@ -64,6 +65,7 @@ enum ArmTarget {
 pub(super) struct Recorder {
     arm: Option<Arm>,
     touch: Option<Touch>,
+    next: Option<NextTouch>,
     deferred_takes: std::collections::VecDeque<DeferredTake>,
     deferred_in_flight: Option<u64>,
     serial: u64,
@@ -85,6 +87,7 @@ impl Recorder {
             || self.editor_take.is_some();
         self.arm = None;
         self.touch = None;
+        self.next = None;
         self.deferred_takes.clear();
         self.deferred_in_flight = None;
         self.plugin_take = None;
@@ -118,7 +121,19 @@ enum End {
     Cancel,
 }
 
+/// Session owns one writer. While it seals, retain the new control's latest
+/// intent and lease. Only callback receipts become recorded automation.
+struct NextTouch {
+    gesture: GestureTarget,
+    key: GestureKey,
+    latest: ParameterValue,
+    end: Option<End>,
+    stamp: DraftProvenance,
+}
+
 struct Touch {
+    latch: bool,
+    switching: bool,
     gesture: GestureTarget,
     audio: Target,
     scope: DeviceAutomationTakeScope,
@@ -313,7 +328,13 @@ impl Touch {
         }
         // A Clear admitted in the same callback as the final Set would
         // supersede it before the processor ever hears the intended value.
-        if self.release_ready() {
+        if self.switching
+            && self.delivered_sequence == self.issued_sequence
+            && self.pending.is_none()
+        {
+            client.native_parameter_flush_owner(self.audio.input.identity().owner())?;
+            self.end_sent = Some(End::Release);
+        } else if self.release_ready() {
             client.native_parameter_release()?;
             self.end_sent = Some(End::Release);
         }
@@ -375,7 +396,7 @@ impl Recorder {
         Ok(self.request)
     }
     pub(super) fn busy(&self) -> bool {
-        self.touch.is_some() || self.editor_take.is_some()
+        self.touch.is_some() || self.next.is_some() || self.editor_take.is_some()
     }
 
     #[cfg(all(test, not(feature = "ui-test-support")))]
@@ -452,12 +473,20 @@ impl Recorder {
     }
 
     pub(super) fn owns(&self, target: GestureTarget, key: Option<GestureKey>) -> bool {
+        if let Some(next) = &self.next {
+            return next.gesture == target && Some(next.key) == key && next.end.is_none();
+        }
         self.touch.as_ref().is_some_and(|touch| {
             touch.gesture == target && Some(touch.key()) == key && touch.end.is_none()
         })
     }
 
     pub(super) fn value(&self, target: GestureTarget) -> Option<ParameterValue> {
+        if let Some(next) = &self.next
+            && next.gesture == target
+        {
+            return Some(next.latest);
+        }
         self.touch
             .as_ref()
             .filter(|touch| {
@@ -508,6 +537,8 @@ fn touch() -> Touch {
         gesture_serial: 5,
     };
     Touch {
+        latch: false,
+        switching: false,
         gesture: GestureTarget::DeviceParameter {
             device,
             parameter: hex_engine::DEVICE_OUTPUT_GAIN.id,
@@ -1007,3 +1038,6 @@ mod tests {
         });
     }
 }
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod latch_tests;

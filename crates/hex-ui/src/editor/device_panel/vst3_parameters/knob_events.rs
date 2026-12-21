@@ -305,6 +305,9 @@ pub(in crate::editor) fn knob_event(
         return Err("close is pending · automation recording is unavailable");
     }
     if event.phase == NumericEventPhase::Begin {
+        if view.recording.native_automation.switching_latch() || view.finishing_mapped_plugin() {
+            return Ok(());
+        }
         let key = view.begin_vst3_parameter_gesture(origin)?;
         *drag = Some((event.gesture.clone(), key));
         view.pump_device_gesture();
