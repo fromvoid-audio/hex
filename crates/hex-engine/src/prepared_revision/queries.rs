@@ -160,19 +160,13 @@ impl PreparedRevision {
                     else {
                         return true;
                     };
-                    let mut exposed = false;
-                    if track
-                        .for_each_mutable_midi_span(
-                            old_clip.end_frame,
-                            new_clip.end_frame,
-                            |span| {
-                                exposed |=
-                                    span.clip == old_clip.id && span.start >= old_clip.end_frame;
-                            },
-                        )
-                        .is_err()
-                        || exposed
-                    {
+                    if track.instrument.as_ref().is_some_and(|instrument| {
+                        instrument.mutable
+                            && instrument.spans.iter().any(|s| {
+                                s.clip == old_clip.id
+                                    && s.has_onset(old_clip.end_frame, new_clip.end_frame)
+                            })
+                    }) {
                         return true;
                     }
                 }

@@ -101,7 +101,7 @@ pub(crate) fn sampler_compiler_quote(
         .iter()
         .filter(|t| t.instrument().is_some())
         .try_fold((0usize, 0usize), |(retained, scratch), track| {
-            let (r, s) = tracks::sampler_compiler_quote(track)?;
+            let (r, s) = tracks::sampler_compiler_quote(project.tempo_map(), track)?;
             Ok((
                 retained.checked_add(r).ok_or(AudioStorageError::Overflow)?,
                 scratch.max(s),

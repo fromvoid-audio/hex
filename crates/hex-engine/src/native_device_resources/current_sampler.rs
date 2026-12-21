@@ -264,7 +264,7 @@ pub(crate) fn validate_project_with_effects(
     }
     // Finite Arrangement sources, including repeats and directed views, use
     // the same admitted occurrence compiler and exact constructor byte quote.
-    crate::midi_compile::count_project_occurrences(project)
+    crate::midi_compile::validate_arrangement_occurrences(project)
         .map_err(|_| AudioStorageError::UnsupportedGraph)?;
     for track in project.tracks() {
         if !track.gain_lane().spans().is_empty()

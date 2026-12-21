@@ -1219,3 +1219,80 @@ fn selected_session_note_chase_off_handoff_and_pause_allocate_nothing() {
     control.reclaim();
     oracle_control.reclaim();
 }
+
+#[test]
+fn long_midi_pattern_seeks_and_wraps_without_callback_allocation()
+-> Result<(), Box<dyn std::error::Error>> {
+    use hex_lattice_contract::NativeDeviceMetadata;
+    use hex_project::{MidiCommand, TrackCommand};
+    let mut editor = Editor::new(Project::new(48000)?, 8)?;
+    let Created::Track(track) =
+        editor.execute(Command::from(TrackCommand::InsertTrackWithDevice {
+            name: "keys".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_devices::operator_state::OPERATOR_METADATA.default_state()?,
+        }))?
+    else {
+        return Err("track".into());
+    };
+    let Created::Clip(clip) = editor.execute(Command::from(MidiCommand::PlaceMidiClip {
+        track,
+        start: BeatTime::ZERO,
+        length: BeatTime::ONE,
+    }))?
+    else {
+        return Err("clip".into());
+    };
+    editor.execute(Command::from(MidiCommand::AddMidiNote {
+        clip,
+        start: BeatTime::ZERO,
+        duration: BeatTime::from_ratio(1, 4)?,
+        pitch: 60,
+        channel: 0,
+        velocity: 100,
+    }))?;
+    editor.execute(Command::from(MidiCommand::SetMidiClipSource {
+        clip,
+        source_length: BeatTime::ONE,
+        source_start: BeatTime::ZERO,
+        loop_start: BeatTime::ZERO,
+        loop_end: BeatTime::ONE,
+        looping: true,
+        length: BeatTime::from_quarters(100_000)?,
+    }))?;
+    let end = 90_000 * 24_000;
+    editor.execute(Command::from(TrackCommand::SetLoopRegion {
+        start: 24_000,
+        end,
+        enabled: true,
+    }))?;
+    let revision = PreparedRevision::prepare(
+        editor.project(),
+        &BTreeMap::new(),
+        Arc::new(SineTable::new()),
+        None,
+    )?;
+    let playback = Playback::try_from_prepared_with_session(Arc::new(revision))?;
+    let (mut control, mut callback) = prepared::channel(48_000)?;
+    control
+        .publish_with_policy_and_context_generation(
+            playback,
+            prepared::PublicationPolicy::InheritRuntime,
+            1,
+        )
+        .map_err(|_| "publish")?;
+    for frame in [end - 24_000, end - 32] {
+        control
+            .command(PlaybackCommand::PlayFrom(frame))
+            .map_err(|_| "seek")?;
+        let mut output = [[0.0; 2]; 256];
+        measured(|| {
+            callback.begin_block();
+            callback.render(&mut output).unwrap();
+        });
+        assert!(output[32..].iter().any(|f| f[0] != 0.0));
+        control.reclaim();
+    }
+    Ok(())
+}

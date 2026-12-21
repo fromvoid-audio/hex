@@ -1005,7 +1005,7 @@ fn midi_edge_resize_compiles_before_commit_and_undo_restores_source_window() {
 }
 
 #[test]
-fn rejected_loop_expansion_preserves_committed_graph_revision_dirty_state_and_redo() {
+fn rejected_subframe_loop_preserves_committed_graph_revision_dirty_state_and_redo() {
     let service = Service::new(48_000, 8, 0).expect("service");
     let initial = next_event(&service);
     assert_eq!(initial.state.revision, 0);
@@ -1100,13 +1100,13 @@ fn rejected_loop_expansion_preserves_committed_graph_revision_dirty_state_and_re
                 length: hex_project::BeatTime::from_raw(65_538),
             },
         )))
-        .expect("submit over-budget local loop");
+        .expect("submit subframe local loop");
     let refused = next_event(&service);
     assert!(
         refused
             .error
             .as_deref()
-            .is_some_and(|error| error.ends_with("compiled midi occurrence limit reached"))
+            .is_some_and(|error| error.ends_with("midi note duration quantizes to zero frames"))
     );
     assert_eq!(refused.state.revision, saved_revision);
     assert_eq!(refused.state.project.as_ref(), &saved_project);
