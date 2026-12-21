@@ -14,6 +14,7 @@ impl EditorView {
         if !matches!(action, PlaybackAction::SetMetronome(_)) {
             self.audio_pub.latency_rebuild = None;
             self.device_panel.sampler_edit_resume = None;
+            self.audio_pub.deferred_record_pause = None;
             self.audio_pub.deferred_play = None;
         }
         if self.section_install_pending()
@@ -243,10 +244,14 @@ impl EditorView {
         let playing = self
             .audio_status()
             .is_some_and(|status| status.playing.load(Acquire));
-        if playing && self.desired_playing(playing) && !self.has_output_fault_requiring_recovery() {
+        if playing
+            && self.desired_playing(playing)
+            && !self.has_output_fault_requiring_recovery()
+            && self.audio_pub.deferred_record_pause.is_none()
+        {
             self.pause_from_play_toggle();
             // Fall back to the priority path if the pause was refused.
-            if !self.desired_playing(playing) {
+            if self.audio_pub.deferred_record_pause.is_some() || !self.desired_playing(playing) {
                 return;
             }
         }
@@ -389,6 +394,7 @@ impl EditorView {
         self.audio_pub.pending_play_start_retry = None;
         self.session_grid.pending_session_ticket = None;
         self.audio_pub.play_intent.priority_stop();
+        self.audio_pub.deferred_record_pause = None;
         self.audio_pub.deferred_play = None;
         self.audio_pub.deferred_toggle_play = None;
         self.audio_pub.deferred_metadata_seek = None;

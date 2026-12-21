@@ -1329,7 +1329,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn host_parameter_requires_both_flags_without_track_arm(cx: &mut TestAppContext) {
+    fn host_parameter_requires_both_flags_without_track_arm_and_finishes_before_pause(
+        cx: &mut TestAppContext,
+    ) {
         let (project, _, midi_track, _) = hybrid_project();
         let instrument_id = project
             .track(midi_track)
@@ -1401,28 +1403,79 @@ mod tests {
                 .unwrap();
             assert!(!view.owns_vst3_recording(stopped_key));
 
-            let mut playing_client = hex_session::device_gesture::GestureClient::default();
+            let enabled = view.device_writes_live_automation(origin.device).is_some();
             let playing_key = view
                 .recording
                 .native_automation
                 .begin_plugin_for_mode(
-                    &mut playing_client,
+                    &mut view.device_panel.gesture,
                     origin,
                     Some([0x2a; 16]),
                     true,
                     true,
-                    view.device_writes_live_automation(origin.device).is_some(),
+                    enabled,
                 )
                 .unwrap();
             assert!(view.owns_vst3_recording(playing_key));
             assert_eq!(
-                playing_client.next_request(),
+                view.device_panel.gesture.next_request(),
                 Some(hex_session::device_gesture::GestureRequest::BeginPlugin {
                     key: playing_key,
                     origin,
                     recording: true,
                 })
             );
+            view.device_panel.gesture.mark_submitted();
+            view.pause_from_play_toggle();
+            assert!(view.device_panel.gesture.has_pending_terminal());
+            assert_eq!(
+                view.test_probes.last_transport_command, None,
+                "pause must not invalidate an outstanding recorded release"
+            );
+            let now = std::time::Instant::now();
+            let pending = view.audio_pub.deferred_record_pause;
+            // Exercise the stalled-worker deadline independently of the prompt reply.
+            assert!(view.tick_record_pause(now + std::time::Duration::from_secs(1)));
+            assert_eq!(
+                view.test_probes.last_transport_command,
+                Some(hex_engine::PlaybackCommand::Pause)
+            );
+            view.test_probes.last_transport_command = None;
+            view.audio_pub.deferred_record_pause = pending;
+            assert!(!view.tick_record_pause(now));
+            use hex_session::device_gesture::{GestureAck, GesturePhase};
+            let acknowledge = |phase, sequence| GestureAck {
+                key: playing_key,
+                phase,
+                sequence,
+                accepted: true,
+                preview_retained: false,
+                source_lost: false,
+                reason: None,
+            };
+            let client = &mut view.device_panel.gesture;
+            assert!(client.acknowledge(&acknowledge(GesturePhase::Begin, 0)));
+            let commit = client.next_request().unwrap();
+            assert_eq!(commit.phase(), GesturePhase::Commit);
+            client.mark_submitted();
+            assert!(!view.tick_record_pause(now));
+            assert!(
+                view.device_panel
+                    .gesture
+                    .acknowledge(&acknowledge(GesturePhase::Commit, commit.sequence()))
+            );
+            assert!(view.tick_record_pause(now));
+            assert_eq!(
+                view.test_probes.last_transport_command,
+                Some(hex_engine::PlaybackCommand::Pause)
+            );
+            assert!(!view.tick_record_pause(now));
+
+            // A new transport action supersedes a pending pause.
+            view.test_probes.last_transport_command = None;
+            view.audio_pub.deferred_record_pause = pending;
+            view.stop();
+            assert!(!view.tick_record_pause(now + std::time::Duration::from_secs(1)));
         });
     }
 
