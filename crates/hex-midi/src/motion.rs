@@ -122,17 +122,21 @@ impl Reader {
             }
             let v = i32::from(value);
             let absolute = &mut self.absolute[usize::from(ch)][usize::from(cc)];
-            // Unit ticks are ambiguous until a position-only value arrives.
+            // MPK mini 3 relative encoders also send double ticks on fast turns.
             if mode == KnobMode::Absolute as u32
                 || (mode == KnobMode::Auto as u32
-                    && (*absolute || !matches!(value, 1 | 127 | 63 | 65)))
+                    && (*absolute || !matches!(value, 1 | 2 | 126 | 127 | 63 | 65)))
             {
                 *absolute = true;
                 packet = KnobMotion::Position(value);
                 continue;
             }
             let delta = if mode == KnobMode::Auto as u32 {
-                if matches!(value, 1 | 65) { 1 } else { -1 }
+                match value {
+                    63 | 65 => v - 64,
+                    126 | 127 => v - 128,
+                    _ => v,
+                }
             } else if mode == KnobMode::Offset as u32 {
                 v - 64
             } else if mode == KnobMode::Signed as u32 && v >= 64 {
@@ -173,6 +177,17 @@ impl Reader {
 mod tests {
     use super::*;
     use KnobMotion::{Position, Steps};
+    #[test]
+    fn mpk_accelerated_turns_stay_relative_across_frames() {
+        let activity = Activity::default();
+        let mut reader = Reader::default();
+        activity.configure(Some(KnobMode::Auto), ChannelFilter::Omni);
+        for (value, delta) in [(1, 1), (126, -2), (127, -1), (1, 1), (2, 2), (1, 1)] {
+            reader.observe(&activity, &[0xb0, 1, value]);
+            assert_eq!(activity.take(), Steps(delta));
+        }
+    }
+
     #[test]
     fn absolute_sweep_replaces_the_starting_offset_even_when_frames_skip() {
         let a = Activity::default();
