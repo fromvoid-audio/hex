@@ -6,7 +6,7 @@ impl Playback {
         revision: Arc<PreparedRevision>,
     ) -> Result<Self, crate::AudioStorageError> {
         let runtime = SessionPlayback::new_audio_candidate(Arc::clone(&revision))?;
-        Ok(Self::from_parts(revision, Some(Box::new(runtime)), None))
+        Ok(Self::from_parts(revision, Some(runtime), None))
     }
     pub(crate) fn new_current_sampler_candidate(
         revision: Arc<PreparedRevision>,
@@ -14,7 +14,7 @@ impl Playback {
     ) -> Result<Self, crate::AudioStorageError> {
         let runtime =
             SessionPlayback::new_current_sampler_candidate(Arc::clone(&revision), sources)?;
-        Ok(Self::from_parts(revision, Some(Box::new(runtime)), None))
+        Ok(Self::from_parts(revision, Some(runtime), None))
     }
     pub(crate) fn current_sampler_console_available(&self) -> bool {
         self.runtime
