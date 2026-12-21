@@ -70,6 +70,7 @@ fn accepted_concealment_reports_exact_pair_and_bounded_overflow() {
                     worker_phase: DeadlineWorkerPhase::Processing
                 },
                 overflowed: true,
+                concealed_quanta: 2,
             })
         );
         assert!(control.take_concealed_output().is_none());
@@ -83,6 +84,36 @@ fn accepted_concealment_reports_exact_pair_and_bounded_overflow() {
         ),
         (0, 0, 0, 0)
     );
+}
+
+#[test]
+fn concurrent_concealment_drains_account_for_every_accepted_quantum() {
+    let (control, _callback, _worker) =
+        native_pcm_channel_from_completed_prefix(BINDING, 8, 0).unwrap();
+    let producer = Arc::clone(&control.revoked);
+    const TOTAL: u64 = 10_000;
+    let writer = std::thread::spawn(move || {
+        for reply_sequence in 0..TOTAL {
+            producer.publish_concealment(DeadlineMiss {
+                reply_sequence,
+                worker_phase: DeadlineWorkerPhase::Processing,
+            });
+        }
+    });
+    let mut drained = 0;
+    let mut drain = || {
+        if let Some(batch) = control.take_concealed_output() {
+            assert_eq!(batch.miss.reply_sequence, drained);
+            assert_eq!(batch.overflowed, batch.concealed_quanta > 1);
+            drained += batch.concealed_quanta;
+        }
+    };
+    while !writer.is_finished() {
+        drain();
+    }
+    writer.join().unwrap();
+    drain();
+    assert_eq!(drained, TOTAL);
 }
 
 #[test]
@@ -898,6 +929,12 @@ fn transient_42ms_burst_recovers_without_missing_output_on_128_frame_bridge() {
             callback.finish(true).unwrap();
         }
         assert!(!control.is_revoked());
+        // The first reply was on time. All remaining gaps share one report.
+        let burst = control.take_concealed_output().unwrap();
+        assert_eq!(burst.miss.reply_sequence, 8_249);
+        assert_eq!(burst.miss.worker_phase, DeadlineWorkerPhase::Processing);
+        assert_eq!(burst.concealed_quanta, 15);
+        assert!(burst.overflowed);
         // Worker completes the slow block and catches up the queued backlog
         // across two callbacks (simulating non-instant catch-up).
         worker.complete(slow).unwrap();
@@ -909,6 +946,10 @@ fn transient_42ms_burst_recovers_without_missing_output_on_128_frame_bridge() {
         callback.stage(&[[19.0; 2]; 128], &[], &mut output).unwrap();
         callback.finish(true).unwrap();
         assert!(!control.is_revoked());
+        let next = control.take_concealed_output().unwrap();
+        assert_eq!(next.miss.reply_sequence, 8_264);
+        assert_eq!(next.concealed_quanta, 1);
+        assert!(!next.overflowed);
         for seq in 8_258..8_267 {
             let req = worker.receive().unwrap().unwrap();
             assert_eq!(req.sequence, seq);

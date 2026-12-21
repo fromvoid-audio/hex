@@ -41,13 +41,15 @@ pub struct TerminalDeadlineMiss {
     pub last_processed_sequence: Option<u64>,
 }
 
-/// Best-effort observation of an accepted concealed quantum. An overflow flag
-/// means at least one other accepted gap could not occupy the single slot.
+/// Accepted concealed quanta since the previous drain of this transport pair.
+/// Only the first miss has sequence and phase information. The remaining
+/// quanta need not be consecutive or have the same worker phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConcealedOutput {
     pub binding: Binding,
     pub miss: DeadlineMiss,
     pub overflowed: bool,
+    pub concealed_quanta: u64,
 }
 
 /// The callback's last accepted state within its copied transport quantum.
@@ -151,10 +153,10 @@ pub(super) struct Revocation {
     pub(super) missed_received_prefix: AtomicU64,
     pub(super) missed_processed_prefix: AtomicU64,
     pub(super) missed_phase: AtomicU8,
-    pub(super) concealed_slot: AtomicU8,
+    pub(super) concealed_count: AtomicU64,
     pub(super) concealed_reply: AtomicU64,
     pub(super) concealed_phase: AtomicU8,
-    pub(super) concealed_overflow: AtomicBool,
+    pub(super) concealed_ready: AtomicBool,
     pub(super) quantum_serial: AtomicU64,
     pub(super) quantum_program: AtomicU64,
     pub(super) quantum_state: AtomicU8,
@@ -186,10 +188,10 @@ impl Revocation {
             missed_received_prefix: AtomicU64::new(0),
             missed_processed_prefix: AtomicU64::new(0),
             missed_phase: AtomicU8::new(0),
-            concealed_slot: AtomicU8::new(0),
+            concealed_count: AtomicU64::new(0),
             concealed_reply: AtomicU64::new(0),
             concealed_phase: AtomicU8::new(0),
-            concealed_overflow: AtomicBool::new(false),
+            concealed_ready: AtomicBool::new(false),
             quantum_serial: AtomicU64::new(0),
             quantum_program: AtomicU64::new(0),
             quantum_state: AtomicU8::new(0),
@@ -348,20 +350,16 @@ impl Revocation {
         self.missed_phase.store(phase as u8, Release);
     }
 
-    // Single callback producer and single control consumer. Neither side
-    // retries or waits when the other owns the slot.
+    // Only the single callback producer can open a batch. Acquire pairs
+    // with the drain's release of the previous payload. Each accepted gap
+    // consumes a distinct transport sequence, so the count cannot wrap.
     pub(super) fn publish_concealment(&self, miss: DeadlineMiss) {
-        if self
-            .concealed_slot
-            .compare_exchange(0, 1, Acquire, Relaxed)
-            .is_err()
-        {
-            self.concealed_overflow.store(true, Relaxed);
+        if self.concealed_count.fetch_add(1, Acquire) != 0 {
             return;
         }
         self.concealed_reply.store(miss.reply_sequence, Relaxed);
         self.concealed_phase.store(miss.worker_phase as u8, Relaxed);
-        self.concealed_slot.store(2, Release);
+        self.concealed_ready.store(true, Release);
     }
 
     pub(super) fn decode_fault(code: u8) -> Option<Fault> {

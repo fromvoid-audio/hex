@@ -90,9 +90,9 @@ impl Plugins {
                             hex_diagnostics::Level::Warn,
                             hex_diagnostics::Category::Audio,
                             &format!(
-                                "vst3 v=1 stage=concealed_output generation={generation} output={output} device={} binding={:?} reply_sequence={} worker_phase={:?} overflowed={}",
+                                "vst3 v=1 stage=concealed_output generation={generation} output={output} device={} binding={:?} reply_sequence={} worker_phase={:?} overflowed={} concealed_quanta={}",
                                 source.device, sample.binding, sample.miss.reply_sequence,
-                                sample.miss.worker_phase, sample.overflowed
+                                sample.miss.worker_phase, sample.overflowed, sample.concealed_quanta
                             ),
                         );
                     }
