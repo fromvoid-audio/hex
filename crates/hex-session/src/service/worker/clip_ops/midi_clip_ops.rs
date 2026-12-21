@@ -282,9 +282,22 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.worker.media.resident_seek.as_ref(),
                 ctx.worker.media.resident_preview.as_ref(),
             );
-            let mut switch_phases = (ctx.meta.track_switch_request
-                && ctx.worker.io.events.observing_request())
-            .then(super::super::diagnostics::SectionPhases::default);
+            use super::super::diagnostics::{SectionPhases, TimedEdit};
+            let mut timing = if !ctx.worker.io.events.observing_request() {
+                None
+            } else if ctx.meta.track_switch_request {
+                Some((TimedEdit::TrackSwitch, SectionPhases::default()))
+            } else if matches!(
+                command.as_clip(),
+                Some(
+                    hex_project::ClipCommand::DuplicateClips(_)
+                        | hex_project::ClipCommand::DuplicateAliasClips(_)
+                )
+            ) {
+                Some((TimedEdit::Duplicate, SectionPhases::default()))
+            } else {
+                None
+            };
             let result = ctx
                 .worker
                 .io
@@ -375,14 +388,14 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 admission,
                             },
                             ctx.worker.media.resident_snapshot.as_ref(),
-                            switch_phases.as_mut(),
+                            timing.as_mut().map(|(_, phases)| phases),
                         )
                         .map(Some)
                 });
             if matches!(result, Ok(Some(_)))
-                && let Some(phases) = switch_phases
+                && let Some((kind, phases)) = timing
             {
-                ctx.worker.io.events.record_track_switch_phases(phases);
+                ctx.worker.io.events.record_command_phases(kind, phases);
             }
             match result {
                 Ok(None) => {

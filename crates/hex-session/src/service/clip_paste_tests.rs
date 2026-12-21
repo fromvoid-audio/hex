@@ -960,3 +960,70 @@ fn ordinary_paste_reports_preparation_and_publication_separately() {
         1
     );
 }
+
+#[test]
+fn duplicate_reports_resident_phases_for_raw_and_pitched_audio() {
+    use super::service_tests::{TestDir, wav_mono};
+    use crate::service::diagnostics::{DiagnosticObserver, DiagnosticStage};
+    let dir = TestDir::new();
+    let source = dir.0.join("duplicate.wav");
+    std::fs::write(&source, wav_mono(&[8192; 4800])).unwrap();
+    let (service, _) = paste_service();
+    let (tx, rx) = std::sync::mpsc::channel();
+    service
+        .set_diagnostic_observer(Arc::new(DiagnosticObserver::new(move |event| {
+            if matches!(event.stage, DiagnosticStage::OutcomeReady { .. })
+                && event.request.is_some_and(|r| r.kind == "duplicate_clips")
+            {
+                tx.send(event.details.clone()).unwrap();
+            }
+        })))
+        .unwrap();
+    let mut before = run(&service, Request::Import(source));
+    let clip = before.state.project.tracks()[0].clips()[0].id();
+    for cents in [0, 100] {
+        if cents != 0 {
+            before = run(
+                &service,
+                Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                    clip,
+                    cents,
+                })),
+            );
+        }
+        let duplicated = run(
+            &service,
+            Request::DuplicateClips {
+                project_generation: 0,
+                revision: before.state.revision,
+                clips: vec![clip],
+            },
+        );
+        let details = rx.try_recv().unwrap();
+        assert!(!details.contains("track_switch_prepare_us="));
+        assert!(!details.contains("paste_edit_us="));
+        for field in [
+            "duplicate_edit_us=",
+            "duplicate_prepare_us=",
+            "duplicate_publish_us=",
+            "duplicate_finish_us=",
+            "duplicate_view_us=",
+        ] {
+            assert!(
+                details.split_whitespace().any(|token| token
+                    .strip_prefix(field)
+                    .is_some_and(|v| v.parse::<u64>().is_ok())),
+                "{field} missing from {details}"
+            );
+        }
+        let clips = duplicated.state.project.tracks()[0].clips();
+        assert_eq!(clips.len(), 2);
+        assert_eq!(clips[1].start(), clips[0].duration());
+        let undone = run(&service, Request::Undo);
+        assert_eq!(
+            undone.state.project.tracks()[0].clips(),
+            before.state.project.tracks()[0].clips()
+        );
+        before = undone;
+    }
+}
