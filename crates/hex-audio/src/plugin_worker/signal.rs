@@ -1,6 +1,16 @@
 //! Cross-thread worker completion, offline progress, and editor-plan signaling.
 use super::*;
 
+// Keep short bursts in arrival order. Inline storage is charged by the
+// existing Signal reservation. Neither worker nor control waits for the lock.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[derive(Default)]
+pub(super) struct SlowExchanges {
+    samples: [Option<SlowPluginExchange>; 8],
+    read: usize,
+    write: usize,
+}
+
 // Original completion allocation, shared only by joining control and worker.
 // The callback never sees the capture mailbox or takes its mutex.
 pub(super) struct Signal {
@@ -26,7 +36,7 @@ pub(super) struct Signal {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) deadline_leave_failures: AtomicU64,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    pub(super) slow_exchange: std::sync::Mutex<Option<SlowPluginExchange>>,
+    pub(super) slow_exchange: std::sync::Mutex<SlowExchanges>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) slow_exchange_dropped: AtomicU64,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -96,7 +106,7 @@ impl Signal {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             deadline_leave_failures: AtomicU64::new(0),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            slow_exchange: std::sync::Mutex::new(None),
+            slow_exchange: std::sync::Mutex::default(),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             slow_exchange_dropped: AtomicU64::new(0),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -165,10 +175,12 @@ impl Signal {
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn publish_slow_exchange(&self, sample: SlowPluginExchange) {
-        if let Ok(mut slot) = self.slow_exchange.try_lock()
-            && slot.is_none()
+        if let Ok(mut queue) = self.slow_exchange.try_lock()
+            && queue.samples[queue.write].is_none()
         {
-            *slot = Some(sample);
+            let write = queue.write;
+            queue.samples[write] = Some(sample);
+            queue.write = (write + 1) % queue.samples.len();
         } else {
             let _ = self.slow_exchange_dropped.fetch_update(
                 std::sync::atomic::Ordering::Relaxed,
@@ -180,8 +192,10 @@ impl Signal {
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn take_slow_exchange(&self) -> Option<SlowPluginExchange> {
-        let mut slot = self.slow_exchange.try_lock().ok()?;
-        let mut sample = slot.take()?;
+        let mut queue = self.slow_exchange.try_lock().ok()?;
+        let read = queue.read;
+        let mut sample = queue.samples[read].take()?;
+        queue.read = (read + 1) % queue.samples.len();
         sample.dropped = self
             .slow_exchange_dropped
             .swap(0, std::sync::atomic::Ordering::Relaxed);
