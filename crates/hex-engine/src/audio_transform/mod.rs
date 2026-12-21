@@ -32,7 +32,7 @@ pub use granular_requirements::{StreamedGranularRequirement, StreamedGranularReq
 pub(crate) use group::{GroupSource, arrangement_parts, sparse_group_plan};
 pub(crate) use group_window::ResolvedGroupAudio;
 pub use group_window::{
-    PreparedAudioWindow, asset_clips_use_bounded_source_windows,
+    PreparedAudioWindow, SourceWindows, asset_clips_use_bounded_source_windows,
     assets_with_unbounded_source_windows, group_clip_uses_bounded_source_windows,
     group_leaf_source_window, merge_source_windows, source_window_staging_frames,
 };
@@ -96,7 +96,7 @@ pub struct AudioTransformPreparation {
     musical_peak_capture: RefCell<Option<MusicalPeakCapture>>,
     shutdown: Arc<AtomicBool>,
     preview_cancel: RefCell<Option<Arc<AtomicBool>>>,
-    group_source_windows: RefCell<Option<Arc<group_window::GroupWindowMap>>>,
+    group_source_windows: RefCell<Option<SourceWindows>>,
     budget: Arc<budget::Budget>,
     cache_limit: usize,
     source_limit: usize,

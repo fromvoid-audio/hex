@@ -71,7 +71,7 @@ impl PreparedAudioWindow {
     }
 }
 
-pub(super) type GroupWindowMap = BTreeMap<hex_project::AssetId, Vec<PreparedAudioWindow>>;
+type GroupWindowMap = BTreeMap<hex_project::AssetId, Vec<PreparedAudioWindow>>;
 
 /// Compute the half-open playback-rate frame range `[start, end)` of
 /// `clip.asset()` required to compile a leaf retained audio root inside a
@@ -388,9 +388,29 @@ pub fn assets_with_unbounded_source_windows(
     unbounded
 }
 
+/// Control-only source resolution for one synchronous compilation.
+pub enum SourceWindows {
+    Prepared(Arc<GroupWindowMap>),
+    Deferred(Box<WindowLoader>),
+}
+
+type WindowLoader = dyn Fn(
+        &AudioTransformPreparation,
+        hex_project::AssetId,
+        Option<(u64, u64)>,
+    ) -> Result<Option<PreparedAudioWindow>, Invalid>
+    + Send
+    + Sync;
+
+impl From<Arc<GroupWindowMap>> for SourceWindows {
+    fn from(map: Arc<GroupWindowMap>) -> Self {
+        Self::Prepared(map)
+    }
+}
+
 struct WindowScopeGuard<'a> {
-    slot: &'a RefCell<Option<Arc<GroupWindowMap>>>,
-    previous: Option<Arc<GroupWindowMap>>,
+    slot: &'a RefCell<Option<SourceWindows>>,
+    previous: Option<SourceWindows>,
 }
 
 impl Drop for WindowScopeGuard<'_> {
@@ -404,10 +424,10 @@ impl AudioTransformPreparation {
     /// during one synchronous control compilation or preview pass.
     pub fn with_group_source_windows<T>(
         &self,
-        windows: Arc<GroupWindowMap>,
+        windows: impl Into<SourceWindows>,
         prepare: impl FnOnce() -> T,
     ) -> T {
-        let previous = self.group_source_windows.replace(Some(windows));
+        let previous = self.group_source_windows.replace(Some(windows.into()));
         let _guard = WindowScopeGuard {
             slot: &self.group_source_windows,
             previous,
@@ -421,43 +441,13 @@ impl AudioTransformPreparation {
         asset: &Asset,
         project_rate: u32,
     ) -> Result<Option<PreparedAudioWindow>, Invalid> {
-        let borrow = self
-            .group_source_windows
-            .try_borrow()
-            .map_err(|_| Invalid("grouped audio source windows are already borrowed"))?;
-        let Some(map) = borrow.as_ref() else {
-            return Ok(None);
-        };
-        let Some(windows) = map.get(&asset.id()) else {
-            return Ok(None);
-        };
-        if root.clip.has_retained_audio_roots() {
-            return windows
-                .iter()
-                .find(|window| {
-                    window.audio.sample_rate() == project_rate
-                        && window.end() <= asset.playback_frames()
-                })
-                .cloned()
-                .map(Some)
-                .ok_or(Invalid(
-                    "grouped audio source window differs from project media",
-                ));
-        }
-        let needed = group_leaf_source_window(&root.clip, &root.tempo, asset.playback_frames())?;
-        let found = match needed {
-            Some((start, end)) => windows
-                .iter()
-                .find(|window| window.covers(start, end, project_rate, asset.playback_frames())),
-            None => windows.iter().find(|window| {
-                window.audio.sample_rate() == project_rate
-                    && window.end() <= asset.playback_frames()
-            }),
-        };
-        found
-            .cloned()
-            .map(Some)
-            .ok_or(Invalid("grouped audio source window does not cover clip"))
+        self.resolve_window(asset, project_rate, || {
+            if root.clip.has_retained_audio_roots() {
+                Ok(None)
+            } else {
+                group_leaf_source_window(&root.clip, &root.tempo, asset.playback_frames())
+            }
+        })
     }
 
     /// Resolve a scoped bounded playback-rate source window for a non-grouped
@@ -473,28 +463,65 @@ impl AudioTransformPreparation {
         if clip.has_retained_audio_roots() {
             return Ok(None);
         }
+        self.resolve_window(asset, tempo.sample_rate(), || {
+            group_leaf_source_window(clip, tempo, asset.playback_frames())
+        })
+    }
+
+    /// Charge deferred source PCM before decoding and keep the reservation
+    /// with the samples even when a group or a transform outlives the read.
+    pub fn load_source_window(
+        &self,
+        rate: u32,
+        start: u64,
+        len: usize,
+        decode: impl FnOnce() -> Result<Vec<crate::Frame>, Invalid>,
+    ) -> Result<PreparedAudioWindow, Invalid> {
+        let bytes = len
+            .checked_mul(std::mem::size_of::<crate::Frame>())
+            .ok_or(Invalid("source window byte count overflow"))?;
+        let charge = self.reserve_with_eviction(bytes)?;
+        let frames = decode()?;
+        if frames.len() != len || frames.capacity() != len {
+            return Err(Invalid("source window size differs from reservation"));
+        }
+        PreparedAudioWindow::new(start, crate::audio_from_derived(rate, frames, charge)?)
+    }
+
+    fn resolve_window(
+        &self,
+        asset: &Asset,
+        rate: u32,
+        range: impl FnOnce() -> Result<Option<(u64, u64)>, Invalid>,
+    ) -> Result<Option<PreparedAudioWindow>, Invalid> {
         let borrow = self
             .group_source_windows
             .try_borrow()
             .map_err(|_| Invalid("grouped audio source windows are already borrowed"))?;
-        let Some(map) = borrow.as_ref() else {
+        let Some(source) = borrow.as_ref() else {
             return Ok(None);
         };
-        let Some(windows) = map.get(&asset.id()) else {
-            return Ok(None);
+        let covers = |window: &PreparedAudioWindow, needed: Option<(u64, u64)>| match needed {
+            Some((start, end)) => window.covers(start, end, rate, asset.playback_frames()),
+            None => window.audio.sample_rate() == rate && window.end() <= asset.playback_frames(),
         };
-        let needed = group_leaf_source_window(clip, tempo, asset.playback_frames())?;
-        let found = match needed {
-            Some((start, end)) => windows.iter().find(|window| {
-                window.covers(start, end, tempo.sample_rate(), asset.playback_frames())
-            }),
-            None => windows.iter().find(|window| {
-                window.audio.sample_rate() == tempo.sample_rate()
-                    && window.end() <= asset.playback_frames()
-            }),
+        let found = match source {
+            SourceWindows::Prepared(map) => {
+                let Some(windows) = map.get(&asset.id()) else {
+                    return Ok(None);
+                };
+                let needed = range()?;
+                windows.iter().find(|w| covers(w, needed)).cloned()
+            }
+            SourceWindows::Deferred(load) => {
+                let needed = range()?;
+                let Some(window) = load(self, asset.id(), needed)? else {
+                    return Ok(None);
+                };
+                covers(&window, needed).then_some(window)
+            }
         };
         found
-            .cloned()
             .map(Some)
             .ok_or(Invalid("grouped audio source window does not cover clip"))
     }
