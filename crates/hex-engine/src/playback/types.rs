@@ -104,6 +104,17 @@ impl BrowserAuditionTiming {
     }
 }
 
+/// A live tap borrows PCM only from the already installed track. The
+/// address is an identity check, never dereferenced or converted back.
+#[derive(Clone, Copy, Debug)]
+pub struct LivePaste {
+    pub track: hex_project::TrackId,
+    pub source_start: u64,
+    pub start: u64,
+    pub launch_frame: u64,
+    pub pcm_identity: usize,
+}
+
 /// Fixed-size action passed through the native callback command ring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackAction {

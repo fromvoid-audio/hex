@@ -30,6 +30,7 @@ pub(in crate::editor) struct PendingBrowserInsertion {
     track: hex_project::TrackId,
     start: u64,
     audition_timing: Option<BrowserAuditionTiming>,
+    live_launch: Option<u64>,
 }
 
 pub(in crate::editor) enum BrowserInsertionFlight {
@@ -193,7 +194,7 @@ impl EditorView {
         };
         if self.session_grid.focused_return.is_some() {
             self.error = Some("sample insertion refused · select an arrangement track".into());
-        } else if let Err(error) = self.admit_browser_insertion(source, cx) {
+        } else if let Err(error) = self.admit_browser_insertion(source, true, cx) {
             self.error = Some(error.into());
         }
         true
@@ -217,7 +218,11 @@ impl EditorView {
             if !self.browser_project_sample_importable(state, asset) {
                 return Err("sample insertion refused · source is unavailable".into());
             }
-            self.admit_browser_insertion(PendingBrowserInsertionSource::ProjectSample(asset), cx)
+            self.admit_browser_insertion(
+                PendingBrowserInsertionSource::ProjectSample(asset),
+                false,
+                cx,
+            )
         })();
         if let Err(error) = result {
             self.error = Some(error.into());
@@ -229,7 +234,7 @@ impl EditorView {
         if self.browser_place_unavailable() {
             self.error = Some("sample insertion refused · source is unavailable".into());
         } else if let Err(error) =
-            self.admit_browser_insertion(PendingBrowserInsertionSource::AudioFile(path), cx)
+            self.admit_browser_insertion(PendingBrowserInsertionSource::AudioFile(path), false, cx)
         {
             self.error = Some(error.into());
         }
@@ -288,6 +293,40 @@ impl EditorView {
         } else {
             insertion.source
         };
+        let tap = audition_timing.as_ref().and_then(|timing| {
+            let launch_frame = insertion.live_launch?;
+            let PendingBrowserInsertionSource::ProjectSample(asset) = &source else {
+                return None;
+            };
+            if insertion.warp != hex_project::AudioImportWarp::Off {
+                return None;
+            }
+            let snapshot = state.canonical_audio_source.as_ref()?;
+            let hex_session::AudioSourceBinding::Resident(audio) = snapshot.sources().get(asset)?
+            else {
+                return None;
+            };
+            let clip = state
+                .project
+                .track(insertion.track)?
+                .clips()
+                .iter()
+                .rev()
+                .find(|clip| clip.asset() == *asset)?;
+            Some((
+                hex_engine::playback::LivePaste {
+                    track: insertion.track,
+                    start: insertion.start,
+                    source_start: clip.start(),
+                    launch_frame,
+                    pcm_identity: audio.frames().as_ptr().addr(),
+                },
+                timing.transport_epoch,
+                // Capture before enqueue. A fast worker may publish before
+                // the UI sends the tap, in which case only the edit plays.
+                self.audio_status()?.applied_revision.load(Acquire),
+            ))
+        });
         let (request, flight) = match source {
             PendingBrowserInsertionSource::AudioFile(path) => {
                 let context = AudioBatchContext {
@@ -357,6 +396,11 @@ impl EditorView {
             self.browser.insertion_flight = None;
             return;
         }
+        if let Some((tap, epoch, applied)) = tap
+            && let Some(audio) = self.audio.as_mut()
+        {
+            audio.control.trigger_live_paste(tap, epoch, applied);
+        }
         match &self.browser.insertion_flight {
             Some(BrowserInsertionFlight::AudioFile { control, .. }) => {
                 self.persistence.audio_batch = Some(Arc::clone(control));
@@ -402,6 +446,7 @@ impl EditorView {
     fn admit_browser_insertion(
         &mut self,
         source: PendingBrowserInsertionSource,
+        live_paste: bool,
         cx: &gpui::App,
     ) -> Result<(), String> {
         if self.mode != EditorMode::Arrangement {
@@ -436,8 +481,12 @@ impl EditorView {
         let grid = self.resolve_input_grid()?;
         let status = self.audio_status();
         let transport_epoch = status.map(|status| status.transport_epoch.load(Acquire));
+        let cursor = self.cursor_position();
+        let live_launch = live_paste
+            .then(|| grid.next_frame(state.project.tempo_map(), cursor).ok())
+            .flatten();
         let start = grid
-            .snap_frame(state.project.tempo_map(), self.cursor_position())
+            .snap_frame(state.project.tempo_map(), cursor)
             .map_err(|_| "sample insertion refused · cannot resolve input grid")?;
         let audition_timing = status.zip(transport_epoch).and_then(|(status, epoch)| {
             let output_identity = self.audio.as_ref()?.control.output_identity()?;
@@ -451,6 +500,7 @@ impl EditorView {
                 })
         });
         let insertion = PendingBrowserInsertion {
+            live_launch,
             project_generation: self.project_generation,
             source,
             warp: self.settings.audio_import.arrangement_policy()?,

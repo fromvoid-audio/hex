@@ -3,6 +3,7 @@
 //! clock for audio. MIDI uses a temporary clip offset until a transport
 //! discontinuity, leaving the canonical notes and subsequent passes intact.
 use super::{SessionPlayback, TrackRoute};
+use crate::playback::LivePaste;
 use crate::{Clip, Frame, Invalid, MediaPages, Project, Track, playback::BrowserAuditionTiming};
 use hex_project::TrackId;
 
@@ -11,6 +12,13 @@ struct Pending {
     track: TrackId,
     start: u64,
     timing: BrowserAuditionTiming,
+}
+
+#[derive(Clone, Copy)]
+struct Early {
+    tap: LivePaste,
+    launch: u64,
+    finish: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -33,6 +41,7 @@ struct PromotedRetired {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Voices {
+    early: Option<Early>,
     active: Option<Voice>,
     pending_start: Option<u64>,
     retired_start: Option<u64>,
@@ -41,6 +50,10 @@ pub(super) struct Voices {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct VoiceState {
+    early: Option<Early>,
+    // A short hit can finish before its canonical graph arrives. Keep its
+    // launch for handoff without forcing the audition render path afterward.
+    completed: Option<Early>,
     active: Option<Voice>,
     /// Future-quantized audition waiting for its launch frame while `active`
     /// keeps sounding uninterrupted until that exact sample.
@@ -84,6 +97,50 @@ impl BrowserAudition {
 }
 
 impl SessionPlayback {
+    pub(crate) fn trigger_live_paste(&mut self, tap: LivePaste) -> bool {
+        if !self.clocks.playing
+            || self.active_loop_region().is_some_and(|region| {
+                tap.launch_frame >= region.end() || tap.launch_frame < region.start()
+            })
+        {
+            return false;
+        }
+        let project = self.revision.arrangement();
+        let Some(index) = track_index(project, tap.track) else {
+            return false;
+        };
+        if !self
+            .route_state
+            .routes
+            .get(index)
+            .is_some_and(|route| matches!(route.owner, super::RouteOwner::Arrangement))
+        {
+            return false;
+        }
+        let Some(audio) = audition_clip(project, tap.track, tap.source_start)
+            .and_then(|clip| clip.audio.as_ref())
+            .filter(|audio| audio.frames().as_ptr().addr() == tap.pcm_identity)
+        else {
+            return false;
+        };
+        let delay = tap
+            .launch_frame
+            .saturating_sub(self.clocks.arrangement_frame);
+        let Some(launch) = self.clocks.performance_frame.checked_add(delay) else {
+            return false;
+        };
+        let Some(finish) = launch.checked_add(audio.frames().len() as u64) else {
+            return false;
+        };
+        self.aux_routers.browser_audition.voices.completed = None;
+        self.aux_routers.browser_audition.voices.early = Some(Early {
+            tap,
+            launch,
+            finish,
+        });
+        true
+    }
+
     pub(crate) fn browser_audition_retained_bytes(&self) -> Option<usize> {
         self.aux_routers.browser_audition.retained_bytes()
     }
@@ -242,9 +299,18 @@ impl SessionPlayback {
             } else {
                 Some(0)
             };
-            if let Some(launch) =
+            // The edit can arrive after the entire sample has played. Keep
+            // the original performance clock even then to avoid a second hit.
+            let started = prior.early.or(prior.completed).filter(|early| {
+                early.tap.track == pending.track
+                    && early.tap.start == pending.start
+                    && clip.audio.as_ref().is_some_and(|audio| {
+                        audio.frames().as_ptr().addr() == early.tap.pcm_identity
+                    })
+            });
+            if let Some(launch) = started.map(|early| early.launch).or_else(|| {
                 delay.and_then(|delay| self.clocks.performance_frame.checked_add(delay))
-                && let Some(finish) = launch.checked_add(clip.end - clip.start)
+            }) && let Some(finish) = launch.checked_add(clip.end - clip.start)
             {
                 let next_voice = Voice {
                     track: pending.track,
@@ -306,6 +372,9 @@ impl VoiceState {
     }
 
     pub(super) fn settle(&mut self, performance: u64, arrangement: u64, pass: u64) {
+        if self.early.is_some_and(|early| performance >= early.finish) {
+            self.completed = self.early.take();
+        }
         if let Some(next) = self.pending
             && performance >= next.launch
         {
@@ -363,6 +432,7 @@ impl VoiceState {
 
     pub(super) fn for_track(self, route: &TrackRoute) -> Voices {
         Voices {
+            early: self.early.filter(|early| early.tap.track == route.id),
             active: self.active.filter(|voice| voice.track == route.id),
             pending_start: self
                 .pending
@@ -381,7 +451,8 @@ impl VoiceState {
     }
 
     pub(super) fn is_empty(self) -> bool {
-        self.active.is_none()
+        self.early.is_none()
+            && self.active.is_none()
             && self.pending.is_none()
             && self.promoted_retired.is_none()
             && self.retired_until == 0
@@ -390,7 +461,8 @@ impl VoiceState {
 
 impl Voices {
     pub(super) fn is_empty(self) -> bool {
-        self.active.is_none()
+        self.early.is_none()
+            && self.active.is_none()
             && self.pending_start.is_none()
             && self.retired_start.is_none()
             && self.promoted_retired_start.is_none()
@@ -426,6 +498,23 @@ impl Voices {
     }
 
     pub(super) fn add(self, track: &Track, performance: u64, output: &mut [Frame]) {
+        self.add_committed(track, performance, output);
+        if let Some(early) = self.early
+            && performance < early.finish
+            && let Some(audio) =
+                clip_at(track, early.tap.source_start).and_then(|c| c.audio.as_ref())
+        {
+            let from = early
+                .launch
+                .saturating_sub(performance)
+                .min(output.len() as u64) as usize;
+            let source = performance.saturating_sub(early.launch) as usize;
+            let len = (output.len() - from).min(audio.frames().len() - source);
+            output[from..from + len].copy_from_slice(&audio.frames()[source..source + len]);
+        }
+    }
+
+    fn add_committed(self, track: &Track, performance: u64, output: &mut [Frame]) {
         let Some(voice) = self.active else { return };
         let offset =
             usize::try_from(voice.launch.saturating_sub(performance)).unwrap_or(usize::MAX);
