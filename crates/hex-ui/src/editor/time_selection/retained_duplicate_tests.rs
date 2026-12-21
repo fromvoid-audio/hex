@@ -1565,3 +1565,30 @@ fn leading_silence_copy_with_a_note_on_the_destination_edge_survives_real_worker
         });
     }
 }
+
+#[gpui::test]
+fn cut_inside_audio_then_plain_v_places_the_fragment_at_the_playhead(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, tracks, _) = fixture_with_audio(cx, true);
+    let range = pointer_range_frames(&mut visual, &editor, &tracks[..1], 12_000, 24_000);
+    editor.update(&mut visual, |view, _| {
+        view.set_input_quantization(hex_project::InputQuantization::Off);
+        view.audio_pub.offline_cursor = 54_000;
+    });
+    visual.simulate_keystrokes("cmd-x v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let project = &view.state.as_ref().unwrap().project;
+        let clips = project.track(tracks[0]).unwrap().clips();
+        assert!(
+            clips.iter().all(|clip| clip.start() >= range.end()
+                || clip.start() + clip.duration() <= range.start())
+        );
+        let pasted = clips
+            .iter()
+            .find(|clip| clip.start() == 54_000)
+            .expect("paste at playhead");
+        assert_eq!(pasted.duration(), range.duration());
+        assert_eq!(pasted.source_offset(), range.start());
+    });
+}
