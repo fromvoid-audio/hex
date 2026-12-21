@@ -883,7 +883,7 @@ fn stale_pending_invalid_and_over_cap_strokes_cannot_emit_partial_commands() {
             channel: 0,
             velocity: 100,
         };
-        MAX_NOTES + 1
+        midi_note_capacity() + 1
     ]
     .into();
     assert_eq!(

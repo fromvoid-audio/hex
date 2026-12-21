@@ -77,7 +77,7 @@ fn counts(project: &Project) -> Result<(usize, usize), Invalid> {
                 .ok_or(Invalid("authored MIDI evidence clip limit exceeded"))?;
             let notes = notes
                 .checked_add(source.notes().len())
-                .filter(|count| *count <= hex_project::MAX_NOTES)
+                .filter(|count| *count <= hex_project::midi_note_capacity())
                 .ok_or(Invalid("authored MIDI evidence note limit exceeded"))?;
             Ok((clips, notes))
         },
@@ -113,7 +113,7 @@ pub(super) fn prepare(project: &Project) -> Result<Vec<Source>, Invalid> {
         notes
             .try_reserve_exact(source.notes().len())
             .map_err(|_| Invalid("could not reserve authored MIDI note identity index"))?;
-        if notes.capacity() > hex_project::MAX_NOTES {
+        if notes.capacity() > hex_project::midi_note_capacity() {
             return Err(Invalid(
                 "authored MIDI identity capacity exceeds note limit",
             ));

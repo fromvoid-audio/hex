@@ -11,11 +11,9 @@ use crate::{
 /// One per-track bank cannot contain more than every valid MIDI velocity for
 /// every pitch. The project-wide authored-note limit is tighter in practice.
 pub(crate) const MAX_NOTE_BANK_ENTRIES_PER_TRACK: usize = 128 * 127;
-pub(crate) const MAX_NOTE_BANK_ENTRIES_PER_PROJECT: usize = hex_project::MAX_NOTES;
-pub(crate) const MAX_ARRANGEMENT_NOTE_BANK_REFERENCES: usize =
-    crate::midi_compile::MAX_COMPILED_MIDI_OCCURRENCES;
-pub(crate) const MAX_SESSION_NOTE_BANK_REFERENCES: usize = 2 * hex_project::MAX_NOTES;
-
+pub(crate) fn session_note_bank_references() -> usize {
+    2 * hex_project::midi_note_capacity()
+}
 /// Key bytes are part of each entry; the `u16` span references are budgeted by
 /// the Arrangement and Session compilers against their independent source caps.
 #[derive(Clone, Copy, Debug)]
@@ -581,7 +579,7 @@ impl PreparedMidiNoteBank {
         index_count: usize,
         max_index_count: usize,
     ) -> Result<(), Invalid> {
-        let max_bank_bytes = MAX_NOTE_BANK_ENTRIES_PER_PROJECT
+        let max_bank_bytes = hex_project::midi_note_capacity()
             .checked_mul(std::mem::size_of::<BankEntry>())
             .and_then(|bytes| {
                 let owner_bytes = hex_project::MAX_TRACKS.checked_mul(
@@ -642,7 +640,7 @@ impl PreparedMidiNoteBank {
 }
 
 fn complete_revision_limits() -> Result<(usize, usize), Invalid> {
-    let max_entries = MAX_NOTE_BANK_ENTRIES_PER_PROJECT
+    let max_entries = hex_project::midi_note_capacity()
         .checked_mul(2)
         .ok_or(Invalid("combined midi bank entry budget overflow"))?;
     let max_bank_bytes = max_entries
@@ -658,8 +656,8 @@ fn complete_revision_limits() -> Result<(usize, usize), Invalid> {
             bytes.checked_add(owners)?.checked_add(session_handles)
         })
         .ok_or(Invalid("combined midi bank byte budget overflow"))?;
-    let max_index_count = MAX_ARRANGEMENT_NOTE_BANK_REFERENCES
-        .checked_add(MAX_SESSION_NOTE_BANK_REFERENCES)
+    let max_index_count = hex_project::midi_note_capacity()
+        .checked_add(session_note_bank_references())
         .ok_or(Invalid("combined midi bank index budget overflow"))?;
     Ok((max_bank_bytes, max_index_count))
 }
@@ -762,16 +760,16 @@ mod tests {
         assert!(
             PreparedMidiNoteBank::validate_project_budget(
                 0,
-                MAX_SESSION_NOTE_BANK_REFERENCES,
-                MAX_SESSION_NOTE_BANK_REFERENCES,
+                session_note_bank_references(),
+                session_note_bank_references(),
             )
             .is_ok()
         );
         assert!(
             PreparedMidiNoteBank::validate_project_budget(
                 0,
-                MAX_SESSION_NOTE_BANK_REFERENCES + 1,
-                MAX_SESSION_NOTE_BANK_REFERENCES,
+                session_note_bank_references() + 1,
+                session_note_bank_references(),
             )
             .is_err()
         );
@@ -804,14 +802,16 @@ mod tests {
             PreparedMidiNoteBank::validate_complete_revision_budget(0, usize::MAX),
             Err(Invalid("combined midi bank index size overflow"))
         );
-        assert_eq!(MAX_NOTE_BANK_ENTRIES_PER_PROJECT * 2, 131_072);
-        assert_eq!(max_indices, 196_608);
+
+        assert_eq!(max_indices, 3 * hex_project::midi_note_capacity());
         let per_revision = max_bank_bytes
             .checked_add(max_indices * std::mem::size_of::<u16>())
             .unwrap();
         // One static continuation authority pointer adds eight bytes per entry.
-        assert_eq!(per_revision, 48_140_288);
-        assert_eq!(per_revision.checked_mul(2).unwrap(), 96_280_576);
+        let extra = (hex_project::midi_note_capacity() - 65_536)
+            * (2 * size_of::<BankEntry>() + 3 * size_of::<u16>());
+        assert_eq!(per_revision, 48_140_288 + extra);
+        assert_eq!(per_revision.checked_mul(2).unwrap(), 96_280_576 + 2 * extra);
     }
 
     #[test]

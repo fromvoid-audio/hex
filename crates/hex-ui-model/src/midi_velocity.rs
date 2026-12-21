@@ -32,7 +32,7 @@ pub struct Scene {
 impl Scene {
     pub fn build(key: SceneKey, notes: &[MidiNote]) -> Result<Self, &'static str> {
         let end = key.end().ok_or("invalid velocity viewport")?;
-        if notes.len() > hex_project::MAX_NOTES {
+        if notes.len() > hex_project::midi_note_capacity() {
             return Err("velocity lane exceeds the note limit");
         }
         let visible = |note: &&MidiNote| (key.start..end).contains(&i128::from(note.start().raw()));
@@ -193,7 +193,7 @@ impl Gesture {
         if !context.valid()
             || !start_y.is_finite()
             || originals.is_empty()
-            || originals.len() > hex_project::MAX_NOTES
+            || originals.len() > hex_project::midi_note_capacity()
         {
             return Err("invalid velocity gesture");
         }

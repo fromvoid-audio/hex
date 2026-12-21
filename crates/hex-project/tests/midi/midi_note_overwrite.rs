@@ -528,14 +528,14 @@ fn current_format_overlaps_refuse_and_exact_adjacency_roundtrips_without_rewrite
 
 #[test]
 fn overwrite_at_full_note_capacity_charges_only_the_actual_final_set() {
-    use hex_project::{MAX_NOTES, MidiNoteSnapshot, TrackContentSnapshot};
+    use hex_project::{MidiNoteSnapshot, TrackContentSnapshot, midi_note_capacity};
     let (editor, clip) = fixture(false);
     let mut snapshot = editor.project().snapshot();
     let first = snapshot.next_id;
     let TrackContentSnapshot::Hybrid { midi_clips, .. } = &mut snapshot.tracks[0].content else {
         panic!("hybrid")
     };
-    midi_clips[0].notes = (0..MAX_NOTES)
+    midi_clips[0].notes = (0..midi_note_capacity())
         .map(|index| MidiNoteSnapshot {
             active: true,
             id: first + index as u64,
@@ -548,7 +548,7 @@ fn overwrite_at_full_note_capacity_charges_only_the_actual_final_set() {
             expression_points: Vec::new(),
         })
         .collect();
-    snapshot.next_id = first + MAX_NOTES as u64;
+    snapshot.next_id = first + midi_note_capacity() as u64;
     let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 4).unwrap();
     let before = editor.project().midi_source(clip).unwrap().clone();
     let expected_id = editor.project().snapshot().next_id;
@@ -569,7 +569,7 @@ fn overwrite_at_full_note_capacity_charges_only_the_actual_final_set() {
         panic!("replacement identity")
     };
     let after = editor.project().midi_source(clip).unwrap();
-    assert_eq!(after.notes().len(), MAX_NOTES);
+    assert_eq!(after.notes().len(), midi_note_capacity());
     assert_eq!(created.value(), expected_id);
     assert!(
         after
@@ -578,7 +578,10 @@ fn overwrite_at_full_note_capacity_charges_only_the_actual_final_set() {
             .all(|note| note.id() != before.notes()[1].id())
     );
     assert_eq!(after.notes()[0], before.notes()[0]);
-    assert_eq!(after.notes()[1..MAX_NOTES - 1], before.notes()[2..]);
+    assert_eq!(
+        after.notes()[1..midi_note_capacity() - 1],
+        before.notes()[2..]
+    );
     assert!(editor.undo());
     assert_eq!(editor.project().midi_source(clip), Some(&before));
     assert!(editor.redo());

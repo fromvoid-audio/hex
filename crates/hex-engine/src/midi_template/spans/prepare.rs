@@ -215,7 +215,9 @@ impl PreparedMidiInstrumentTemplate {
         let mut repeats = repeats;
         intro.sort_unstable_by_key(|span| (span.start, span.note));
         repeats.sort_unstable_by_key(|span| (span.start, span.note));
-        if intro.len() > MIDI_SPAN_MAX_SOURCE_NOTES || repeats.len() > MIDI_SPAN_MAX_SOURCE_NOTES {
+        if intro.len() > hex_project::midi_note_capacity()
+            || repeats.len() > hex_project::midi_note_capacity()
+        {
             return Err(MidiTemplateError::TooManySourceNotes);
         }
         let max_active_voices = admit_voice_density(
@@ -381,7 +383,7 @@ fn prepare_spans(
     bank: &crate::midi_note_bank::PreparedMidiNoteBank,
     event_release_frames: Option<u64>,
 ) -> Result<Vec<VoiceSpan>, MidiTemplateError> {
-    if source.len() > MIDI_SPAN_MAX_SOURCE_NOTES {
+    if source.len() > hex_project::midi_note_capacity() {
         return Err(MidiTemplateError::TooManySourceNotes);
     }
     let mut result = Vec::new();

@@ -190,7 +190,7 @@ pub(super) fn prepare_arrangement_midi(
     crate::midi_note_bank::PreparedMidiNoteBank::validate_project_budget(
         arr_bytes,
         total_arr_refs,
-        crate::midi_note_bank::MAX_ARRANGEMENT_NOTE_BANK_REFERENCES,
+        hex_project::midi_note_capacity(),
     )?;
     let midi_bank_bytes = arr_bytes
         .checked_add(session.midi_note_bank_storage_bytes())

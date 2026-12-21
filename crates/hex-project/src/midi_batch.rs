@@ -1,7 +1,7 @@
 //! Shared atomic admission, compaction and append logic for MIDI batch edits.
 use crate::{
-    BeatTime, ClipId, Created, Invalid, MAX_NOTES, MidiNote, MidiNoteInsert, NoteId, Project,
-    midi::note_count,
+    BeatTime, ClipId, Created, Invalid, MidiNote, MidiNoteInsert, NoteId, Project,
+    midi::note_count, midi_note_capacity,
 };
 
 pub(crate) fn edit(
@@ -48,7 +48,7 @@ pub(crate) fn edit_range_expressive(
         }
         return Ok(Created::None);
     }
-    if insert.len() > MAX_NOTES {
+    if insert.len() > midi_note_capacity() {
         return Err(Invalid("midi note batch exceeds note limit"));
     }
     for note in &insert {
@@ -86,7 +86,7 @@ pub(crate) fn extended_source_length(
     length: BeatTime,
     insert: &[MidiNoteInsert],
 ) -> Result<BeatTime, Invalid> {
-    if insert.len() > MAX_NOTES {
+    if insert.len() > midi_note_capacity() {
         return Err(Invalid("midi note batch exceeds note limit"));
     }
     insert.iter().try_fold(length, |length, note| {
@@ -129,7 +129,7 @@ fn apply_notes<N>(
     if remove.is_empty() && insert.is_empty() {
         return Err(Invalid("midi note edit batch must not be empty"));
     }
-    if remove.len() > MAX_NOTES || insert.len() > MAX_NOTES {
+    if remove.len() > midi_note_capacity() || insert.len() > midi_note_capacity() {
         return Err(Invalid("midi note batch exceeds note limit"));
     }
 
@@ -152,7 +152,7 @@ fn apply_notes<N>(
         .ok_or(Invalid("note count underflow"))?
         .checked_add(final_clip_len)
         .ok_or(Invalid("note count overflow"))?;
-    if final_count > MAX_NOTES {
+    if final_count > midi_note_capacity() {
         return Err(Invalid("note limit reached"));
     }
 
@@ -209,7 +209,7 @@ pub(crate) fn edit_expressive(
     remove: Vec<NoteId>,
     insert: Vec<crate::MidiExpressiveNoteInsert>,
 ) -> Result<Created, Invalid> {
-    if insert.len() > MAX_NOTES || remove.len() > MAX_NOTES {
+    if insert.len() > midi_note_capacity() || remove.len() > midi_note_capacity() {
         return Err(Invalid("midi note batch exceeds note limit"));
     }
     for note in &insert {

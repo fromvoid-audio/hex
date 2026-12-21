@@ -3,8 +3,8 @@
 //! MIDI fragments retain the source law through elapsed windows. Crossing gates
 //! retrigger with their remaining duration; envelope/phase continuity is not promised.
 use crate::{
-    BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, MidiClip, Project,
-    SessionCellContent, TimeRange, TrackContent, TrackSelectionIds,
+    BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MidiClip, Project, SessionCellContent,
+    TimeRange, TrackContent, TrackSelectionIds, midi_note_capacity,
 };
 use std::collections::BTreeSet;
 
@@ -206,7 +206,7 @@ fn charge(clips: &mut usize, notes: &mut usize, more_notes: usize) -> Result<(),
         .ok_or(Invalid("clip limit reached"))?;
     *notes = notes
         .checked_add(more_notes)
-        .filter(|count| *count <= MAX_NOTES)
+        .filter(|count| *count <= midi_note_capacity())
         .ok_or(Invalid("midi note limit reached"))?;
     Ok(())
 }

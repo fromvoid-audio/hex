@@ -52,7 +52,7 @@ impl Command {
                     notes,
                     active,
                 } => {
-                    if notes.is_empty() || notes.len() > crate::MAX_NOTES {
+                    if notes.is_empty() || notes.len() > crate::midi_note_capacity() {
                         return Err(Invalid("invalid midi activation batch size"));
                     }
                     notes.sort_unstable();
@@ -118,7 +118,7 @@ impl Command {
                 }
                 MidiCommand::UpdateMidiNotes { clip, notes }
                 | MidiCommand::UpdateMidiNotesWithSourceExtent { clip, notes } => {
-                    if notes.is_empty() || notes.len() > crate::MAX_NOTES {
+                    if notes.is_empty() || notes.len() > crate::midi_note_capacity() {
                         return Err(Invalid("invalid midi update batch size"));
                     }
                     notes.sort_unstable_by_key(|n| n.note);

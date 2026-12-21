@@ -169,7 +169,8 @@ impl SceneTimeline {
     }
     pub(super) fn assign_ids(&mut self, project: &mut Project) -> Result<(), Invalid> {
         let mut clips = crate::MAX_CLIPS.saturating_sub(crate::midi::clip_count(project));
-        let mut notes = crate::MAX_NOTES.saturating_sub(crate::midi::note_count(project));
+        let mut notes =
+            crate::midi_note_capacity().saturating_sub(crate::midi::note_count(project));
         for lane in self.lanes.values_mut() {
             clips = clips
                 .checked_sub(lane.audio_clips.len() + lane.midi_clips.len())

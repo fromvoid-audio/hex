@@ -9,13 +9,13 @@ use hex_project::{
     AudioFadeProjection, AudioProcessingProjection, AudioViewMode, AudioViewPlacement, BeatTime,
     BeatsPreserve, BeatsTail, Clip, ClipAliasesSnapshot, ClipFade, ClipFlavor, ClipGain,
     ClipSnapshot, ContentWindow, FadeCurveLaw, MAX_AUDIO_EVENTS, MAX_AUDIO_POINTS, MAX_CLIPS,
-    MAX_MIDI_VOLUME_POINTS_PER_CLIP, MAX_NOTES, MAX_RETAINED_AUDIO_DEPTH, MAX_SCENES,
-    MAX_SESSION_CELLS, MAX_TEMPO_POINTS, MidiClip, MidiClipGain, MidiClipSnapshot, MidiClipVolume,
+    MAX_MIDI_VOLUME_POINTS_PER_CLIP, MAX_RETAINED_AUDIO_DEPTH, MAX_SCENES, MAX_SESSION_CELLS,
+    MAX_TEMPO_POINTS, MidiClip, MidiClipGain, MidiClipSnapshot, MidiClipVolume,
     MidiClipVolumePoint, MidiNote, MidiNoteSnapshot, MidiOneShotBoundary, MidiSource,
     MidiSourceSnapshot, MusicalEventSource, Project, RetainedAudioRoot, SceneSnapshot,
     SessionAudioClipSnapshot, SessionAudioLoop, SessionCellContent, SessionCellContentSnapshot,
     SessionCellSnapshot, SessionMidiClipSnapshot, SessionSnapshot, SourceGainPoint, Tempo,
-    TempoMap, TempoPoint, WarpMarker, WarpMode, WarpSettings,
+    TempoMap, TempoPoint, WarpMarker, WarpMode, WarpSettings, midi_note_capacity,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;

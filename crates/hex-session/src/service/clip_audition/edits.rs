@@ -738,8 +738,6 @@ pub enum ClipVariation {
 }
 
 impl ArrangementVariationAudition {
-    pub const MAX_NOTES: usize = hex_project::MAX_NOTES;
-
     pub fn command(&self) -> Command {
         match &self.edit {
             ClipVariation::Audio { cents, millidb } => hex_project::ClipCommand::EditClips {

@@ -1,6 +1,6 @@
 use hex_project::{
-    BeatTime, ClipId, Command, Created, Editor, Invalid, MAX_NOTES, MidiNoteInsert,
-    MidiNoteSnapshot, Project, TrackContentSnapshot,
+    BeatTime, ClipId, Command, Created, Editor, Invalid, MidiNoteInsert, MidiNoteSnapshot, Project,
+    TrackContentSnapshot, midi_note_capacity,
 };
 fn beat(n: u64) -> BeatTime {
     BeatTime::from_quarters(n).unwrap()
@@ -389,8 +389,8 @@ fn malformed_overflow_failed_prepare_and_note_capacity_are_atomic() {
         panic!("hybrid")
     };
     let source = &mut midi_clips[0];
-    source.source_length_raw = beat(MAX_NOTES as u64 + 1).raw();
-    source.notes = (0..MAX_NOTES)
+    source.source_length_raw = beat(midi_note_capacity() as u64 + 1).raw();
+    source.notes = (0..midi_note_capacity())
         .map(|i| MidiNoteSnapshot {
             active: true,
             id: first + i as u64,
@@ -403,7 +403,7 @@ fn malformed_overflow_failed_prepare_and_note_capacity_are_atomic() {
             expression_points: Vec::new(),
         })
         .collect();
-    snapshot.next_id = first + MAX_NOTES as u64;
+    snapshot.next_id = first + midi_note_capacity() as u64;
     let mut full = Editor::new(Project::from_snapshot(snapshot).unwrap(), 4).unwrap();
     let unchanged = full.project().clone();
     assert!(

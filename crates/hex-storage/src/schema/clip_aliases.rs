@@ -114,19 +114,20 @@ struct Sources(#[serde(deserialize_with = "bounded_sources")] Vec<Source>);
 #[derive(Deserialize)]
 struct Members(#[serde(deserialize_with = "bounded_members")] Vec<Member>);
 fn bounded_sources<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Source>, D::Error> {
-    bounded::<D, Source, { hex_project::MAX_CLIPS }>(d)
+    bounded::<D, Source>(d, hex_project::MAX_CLIPS)
 }
 fn bounded_members<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Member>, D::Error> {
-    bounded::<D, Member, { hex_project::MAX_CLIPS }>(d)
+    bounded::<D, Member>(d, hex_project::MAX_CLIPS)
 }
 fn bounded_notes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Note>, D::Error> {
-    bounded::<D, Note, { hex_project::MAX_NOTES }>(d)
+    bounded::<D, Note>(d, hex_project::midi_note_capacity())
 }
-fn bounded<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>, const MAX: usize>(
+fn bounded<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
+    limit: usize,
 ) -> Result<Vec<T>, D::Error> {
-    struct Rows<T, const MAX: usize>(std::marker::PhantomData<T>);
-    impl<'de, T: Deserialize<'de>, const MAX: usize> serde::de::Visitor<'de> for Rows<T, MAX> {
+    struct Rows<T>(std::marker::PhantomData<T>, usize);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Rows<T> {
         type Value = Vec<T>;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str("bounded clip alias inventory")
@@ -134,7 +135,7 @@ fn bounded<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>, const MAX: usi
         fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
             let mut rows = Vec::new();
             while let Some(row) = seq.next_element()? {
-                if rows.len() == MAX {
+                if rows.len() == self.1 {
                     return Err(serde::de::Error::custom(
                         "clip alias inventory limit reached",
                     ));
@@ -144,7 +145,7 @@ fn bounded<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>, const MAX: usi
             Ok(rows)
         }
     }
-    d.deserialize_seq(Rows::<T, MAX>(std::marker::PhantomData))
+    d.deserialize_seq(Rows::<T>(std::marker::PhantomData, limit))
 }
 
 pub(crate) fn require_legacy_compatible(project: &Project) -> Result<(), StorageError> {

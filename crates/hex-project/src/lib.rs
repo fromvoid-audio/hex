@@ -325,7 +325,8 @@ pub use timebase::{
 pub const MAX_TRACKS: usize = 256;
 pub const MAX_ASSETS: usize = 4_096;
 pub const MAX_CLIPS: usize = 16_384;
-pub const MAX_NOTES: usize = 65_536;
+mod midi_capacity;
+pub use midi_capacity::midi_note_capacity;
 pub const MAX_NAME_BYTES: usize = 1_024;
 pub const MAX_SCENES: usize = 256;
 pub const MAX_SESSION_CELLS: usize = 65_536;

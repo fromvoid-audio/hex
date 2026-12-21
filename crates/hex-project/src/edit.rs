@@ -73,7 +73,9 @@ impl Project {
                 remove,
                 insert,
             } => {
-                if insert.len() > crate::MAX_NOTES || remove.len() > crate::MAX_NOTES {
+                if insert.len() > crate::midi_note_capacity()
+                    || remove.len() > crate::midi_note_capacity()
+                {
                     return Err(Invalid("invalid midi edit batch size"));
                 }
                 crate::midi_source_prefix::prepend(

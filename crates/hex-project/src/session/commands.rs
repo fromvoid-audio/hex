@@ -290,7 +290,7 @@ pub(super) fn ensure_note_room(project: &crate::Project, additional: usize) -> R
     let current = crate::midi::note_count(project);
     if current
         .checked_add(additional)
-        .filter(|count| *count <= MAX_NOTES)
+        .filter(|count| *count <= midi_note_capacity())
         .is_none()
     {
         Err(Invalid("note limit reached"))

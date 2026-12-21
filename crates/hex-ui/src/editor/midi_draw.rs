@@ -55,7 +55,7 @@ impl EditorView {
         else {
             return false;
         };
-        if clip.notes().len() > hex_project::MAX_NOTES {
+        if clip.notes().len() > hex_project::midi_note_capacity() {
             self.error = Some("midi clip exceeds the draw stroke note limit".into());
             return false;
         }
@@ -342,7 +342,7 @@ pub(super) fn created_range_ids(
         .checked_sub(first.value())
         .and_then(|count| count.checked_add(1))
         .and_then(|count| usize::try_from(count).ok())
-        .filter(|count| *count <= hex_project::MAX_NOTES)
+        .filter(|count| *count <= hex_project::midi_note_capacity())
         .ok_or("created midi note range is invalid")?;
     let mut created = Vec::new();
     created

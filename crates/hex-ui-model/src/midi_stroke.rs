@@ -13,11 +13,12 @@ use self::{
     traversal::validate_point,
 };
 use crate::midi_drag::{MidiGrid, creation_start_aligned, last_grid_at_or_before};
-use hex_project::{ClipId, Command, MAX_NOTES, MidiNoteInsert, NoteId};
+use hex_project::{ClipId, Command, MidiNoteInsert, NoteId, midi_note_capacity};
 use std::{collections::HashMap, sync::Arc};
 
-const MAX_STROKE_CELLS: usize = MAX_NOTES;
-const MAX_BASELINE_PROBES: usize = MAX_NOTES * 16;
+// Bound work in one pointer gesture independently of the project size.
+const MAX_STROKE_CELLS: usize = 65_536;
+const MAX_BASELINE_PROBES: usize = MAX_STROKE_CELLS * 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasBounds {
@@ -199,7 +200,7 @@ impl MidiStroke {
             .and_then(|length| length.checked_add(prefix))
             .ok_or(StrokeError::InvalidContext)?;
         validate_point(down, clip_length)?;
-        if baseline.len() > MAX_NOTES {
+        if baseline.len() > midi_note_capacity() {
             return Err(StrokeError::TooManyNotes);
         }
 
@@ -383,7 +384,7 @@ impl MidiStroke {
         }
         remove.sort_unstable();
         remove.dedup();
-        if remove.len() > MAX_NOTES || insert.len() > MAX_NOTES {
+        if remove.len() > midi_note_capacity() || insert.len() > midi_note_capacity() {
             return Err(StrokeError::TooManyNotes);
         }
         if remove.is_empty() && insert.is_empty() {

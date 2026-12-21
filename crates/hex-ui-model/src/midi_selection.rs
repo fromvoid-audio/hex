@@ -286,7 +286,7 @@ impl MidiSelection {
     ) -> Result<bool, &'static str> {
         let mut next = Vec::new();
         for id in ids {
-            if next.len() >= hex_project::MAX_NOTES {
+            if next.len() >= hex_project::midi_note_capacity() {
                 return Err("midi selection exceeds note limit");
             }
             next.try_reserve(1)
@@ -322,7 +322,7 @@ impl MidiSelection {
         }
         let mut valid = Vec::new();
         for id in valid_ids {
-            if valid.len() >= hex_project::MAX_NOTES {
+            if valid.len() >= hex_project::midi_note_capacity() {
                 return Err("project midi note count exceeds note limit");
             }
             valid
@@ -348,7 +348,7 @@ impl MidiSelection {
     }
 
     fn replace(&mut self, ids: Vec<NoteId>, primary: Option<NoteId>) -> Result<bool, &'static str> {
-        if ids.len() > hex_project::MAX_NOTES {
+        if ids.len() > hex_project::midi_note_capacity() {
             return Err("midi selection exceeds note limit");
         }
         if self.ids.as_ref() == ids.as_slice() && self.primary == primary {
@@ -399,7 +399,7 @@ pub fn marquee_hits(
         first[1].max(last[1]),
     ];
     let mut hits = Vec::new();
-    hits.try_reserve(notes.len().min(hex_project::MAX_NOTES))
+    hits.try_reserve(notes.len().min(hex_project::midi_note_capacity()))
         .map_err(|_| "could not reserve midi marquee hits")?;
     for note in notes {
         let (left, right) =

@@ -1,6 +1,6 @@
 //! Complete selection projection and canonical atomic history; no media/backend fixture.
 use super::*;
-use crate::{ClipFlavor, Command, Editor, MAX_NAME_BYTES, MAX_NOTES, NoteId};
+use crate::{ClipFlavor, Command, Editor, MAX_NAME_BYTES, NoteId, midi_note_capacity};
 
 struct Fixture {
     editor: Editor,
@@ -1450,7 +1450,7 @@ fn group_final_note_capacity_includes_session_and_real_preparation_refusal_keeps
             _ => panic!("session"),
         };
         let mut notes = Vec::new();
-        for index in 0..MAX_NOTES - 2 + usize::from(excess) {
+        for index in 0..midi_note_capacity() - 2 + usize::from(excess) {
             let mut n = template.clone();
             n.id = NoteId(p.allocate_id().unwrap());
             n.start = BeatTime::from_raw(index as u64);
@@ -1473,7 +1473,7 @@ fn group_final_note_capacity_includes_session_and_real_preparation_refusal_keeps
         });
         let result = editor.execute_validated(command, |candidate| {
             calls += 1;
-            assert_eq!(crate::midi::note_count(candidate), MAX_NOTES);
+            assert_eq!(crate::midi::note_count(candidate), midi_note_capacity());
             // Refuse after the complete candidate/ID plan actually exists.
             Err::<(), Invalid>(Invalid("complete candidate preparation refused"))
         });
@@ -1541,7 +1541,7 @@ fn group_bounds_occurrence_enumeration_for_minimum_retained_tail() {
             loop_end: length,
             looping: true,
         });
-        assert!(crate::midi::overwrite_occurrence_count(victim).unwrap() > MAX_NOTES);
+        assert!(crate::midi::overwrite_occurrence_count(victim).unwrap() > midi_note_capacity());
         assert_eq!(Project::from_snapshot(p.snapshot()).unwrap(), p);
         let mut editor = Editor::new(p.clone(), 8).unwrap();
         let mut calls = 0;

@@ -341,12 +341,12 @@ fn push_bounded<T>(
     overflow: &mut bool,
     allocation_failure: &mut bool,
 ) {
-    if target.len() >= crate::midi_compile::MAX_COMPILED_MIDI_OCCURRENCES {
+    if target.len() >= hex_project::midi_note_capacity() {
         *overflow = true;
         return;
     }
     if target.len() == target.capacity() {
-        let additional = 64.min(crate::midi_compile::MAX_COMPILED_MIDI_OCCURRENCES - target.len());
+        let additional = 64.min(hex_project::midi_note_capacity() - target.len());
         if target.try_reserve_exact(additional).is_err() {
             *allocation_failure = true;
             return;

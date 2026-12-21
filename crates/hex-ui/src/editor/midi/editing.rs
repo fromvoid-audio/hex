@@ -12,7 +12,7 @@ impl EditorView {
     ) {
         if self.edit_pending()
             || self.midi_editor.selection.len() < 2
-            || self.midi_editor.selection.len() > hex_project::MAX_NOTES
+            || self.midi_editor.selection.len() > hex_project::midi_note_capacity()
             || self.detail_midi_clip_data() != Some(expected_clip)
             || self.project_generation != expected_generation
             || self.midi_editor.selection.epoch() != expected_selection_epoch

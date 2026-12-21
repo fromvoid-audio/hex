@@ -220,7 +220,9 @@ fn check_capacity(project: &Project, clipboard: &TrackClipboard) -> Result<(), I
     if clips != 0 && crate::midi::clip_count(project).saturating_add(clips) > crate::MAX_CLIPS {
         return Err(Invalid("clip limit reached"));
     }
-    if notes != 0 && crate::midi::note_count(project).saturating_add(notes) > crate::MAX_NOTES {
+    if notes != 0
+        && crate::midi::note_count(project).saturating_add(notes) > crate::midi_note_capacity()
+    {
         return Err(Invalid("midi note limit reached"));
     }
     Ok(())

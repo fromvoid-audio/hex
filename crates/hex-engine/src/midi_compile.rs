@@ -25,9 +25,10 @@ use density::{build_interval_tree, validate_density};
 pub(crate) use envelope::envelope;
 pub(crate) use runs::stored_count;
 
-pub const MAX_MIDI_EVENT_EDGES: usize = 131_072;
-/// Maximum retained note spans across the project, or occurrences for an explicit flat event list.
-pub const MAX_COMPILED_MIDI_OCCURRENCES: usize = 65_536;
+/// A flat query emits one attack and one release per occurrence.
+pub fn midi_event_capacity() -> usize {
+    2 * hex_project::midi_note_capacity()
+}
 
 /// Device-specific limits copied from the prepared mutable factory before
 /// Arrangement span compilation. The copy keeps admission independent of
@@ -100,7 +101,7 @@ pub fn midi_events(project: &Project) -> Result<Vec<CompiledMidiEvent>, Invalid>
     let edge_count = occurrence_count
         .checked_mul(2)
         .ok_or(Invalid("midi event count overflow"))?;
-    if edge_count > MAX_MIDI_EVENT_EDGES {
+    if edge_count > midi_event_capacity() {
         return Err(Invalid("midi event edge limit reached"));
     }
     let mut ordered = Vec::new();
@@ -158,7 +159,7 @@ fn count_project_occurrences(project: &Project, flat: bool) -> Result<usize, Inv
             total = total
                 .checked_add(count)
                 .ok_or(Invalid("compiled midi occurrence count overflow"))?;
-            if total > MAX_COMPILED_MIDI_OCCURRENCES {
+            if total > hex_project::midi_note_capacity() {
                 return Err(Invalid("compiled midi occurrence limit reached"));
             }
         }
@@ -184,7 +185,7 @@ pub(crate) fn validate_arrangement_occurrences(project: &Project) -> Result<(), 
             for note in clip.notes().iter().filter(|note| note.active()) {
                 routed_occurrences = routed_occurrences
                     .checked_add(stored_count(project.tempo_map(), clip, note)?)
-                    .filter(|n| *n <= MAX_COMPILED_MIDI_OCCURRENCES)
+                    .filter(|n| *n <= hex_project::midi_note_capacity())
                     .ok_or(Invalid("routed midi occurrence limit reached"))?;
             }
         }
@@ -478,7 +479,7 @@ fn compile_instrument_track_with_empty_bank(
             }
             span_count = span_count
                 .checked_add(count)
-                .filter(|n| *n <= MAX_COMPILED_MIDI_OCCURRENCES)
+                .filter(|n| *n <= hex_project::midi_note_capacity())
                 .ok_or(Invalid("compiled midi occurrence limit reached"))?;
         }
     }

@@ -4,7 +4,7 @@ use hex_devices::{
 };
 use hex_engine::{
     Audio, Invalid, PreparedRevision, PreparedSessionInventory, Renderer, compile,
-    midi_compile::{MAX_MIDI_EVENT_EDGES, MidiEventKind, midi_events},
+    midi_compile::{MidiEventKind, midi_event_capacity, midi_events},
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice::NativeDeviceDefinition;
@@ -563,7 +563,8 @@ fn subframe_loops_are_rejected_on_routed_and_incremental_preparation() {
             length: BeatTime::from_raw(length),
         })
     };
-    for length in [32_769, 65_538] {
+    let capacity = hex_project::midi_note_capacity() as u64;
+    for length in [capacity / 2 + 1, capacity + 2] {
         let expected = "midi note duration quantizes to zero frames";
         editor.execute(expand(length)).unwrap();
         assert_eq!(
@@ -1556,7 +1557,7 @@ fn adjacent_same_pitch_gates_keep_distinct_release_tails_and_count_toward_voice_
 
 #[test]
 fn empty_midi_clip_has_no_edges_and_event_capacity_is_two_per_note() {
-    assert_eq!(MAX_MIDI_EVENT_EDGES, 131_072);
+    assert_eq!(midi_event_capacity(), 2 * hex_project::midi_note_capacity());
     let (mut editor, track) = setup();
     let clip = add_clip(&mut editor, track, BeatTime::ZERO, beat(4, 1));
     assert!(midi_events(editor.project()).unwrap().is_empty());
@@ -1733,7 +1734,15 @@ fn absent_and_bypassed_instruments_keep_midi_extent_and_preview() {
 #[test]
 fn maximum_valid_project_compiles_exactly_the_bounded_edge_count() {
     let (mut editor, track) = setup();
-    let clip = add_clip(&mut editor, track, BeatTime::ZERO, beat(4, 1));
+    let clip = add_clip(
+        &mut editor,
+        track,
+        BeatTime::ZERO,
+        beat(
+            hex_project::midi_note_capacity().div_ceil(24_000) as u64 + 1,
+            1,
+        ),
+    );
     let mut snapshot = editor.project().snapshot();
     let first_note = snapshot.next_id;
     let hex_project::TrackSnapshot { content, .. } = &mut snapshot.tracks[0];
@@ -1744,7 +1753,7 @@ fn maximum_valid_project_compiles_exactly_the_bounded_edge_count() {
         panic!("instrument snapshot")
     };
     let frame_beat = beat(1, 24_000).raw();
-    clips[0].notes = (0..hex_project::MAX_NOTES)
+    clips[0].notes = (0..hex_project::midi_note_capacity())
         .map(|index| MidiNoteSnapshot {
             active: true,
             id: first_note + index as u64,
@@ -1757,10 +1766,10 @@ fn maximum_valid_project_compiles_exactly_the_bounded_edge_count() {
             expression_points: Vec::new(),
         })
         .collect();
-    snapshot.next_id = first_note + hex_project::MAX_NOTES as u64;
+    snapshot.next_id = first_note + hex_project::midi_note_capacity() as u64;
     let project = Project::from_snapshot(snapshot).expect("maximum valid note count");
     let events = midi_events(&project).expect("exact maximum event count");
-    assert_eq!(events.len(), MAX_MIDI_EVENT_EDGES);
+    assert_eq!(events.len(), midi_event_capacity());
     for (index, pair) in events.chunks_exact(2).enumerate() {
         assert_eq!(pair[0].kind, MidiEventKind::NoteOn);
         assert_eq!(pair[0].frame, index as u64);

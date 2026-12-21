@@ -105,7 +105,7 @@ fn randomized(
 ) -> Result<Option<Vec<MidiNoteUpdate>>, &'static str> {
     if amount > 126
         || originals.is_empty()
-        || originals.len() > hex_project::MAX_NOTES
+        || originals.len() > hex_project::midi_note_capacity()
         || length == 0
     {
         return Err("invalid velocity randomizer input");

@@ -311,7 +311,7 @@ impl AudioCandidateReservationQuote {
             (Kind::Device, hex_project::MAX_DEVICES),
             (Kind::ReverbRings, hex_lattice::MAX_STATEFUL_PROCESSORS),
             (Kind::Sampler, hex_project::MAX_TRACKS),
-            (Kind::MidiNote, hex_project::MAX_NOTES),
+            (Kind::MidiNote, hex_project::midi_note_capacity()),
             (Kind::Cell, hex_project::MAX_SESSION_CELLS),
             (Kind::Scene, hex_project::MAX_SCENES),
             (Kind::Point, hex_project::MAX_GAIN_POINTS),
@@ -321,7 +321,7 @@ impl AudioCandidateReservationQuote {
             counts.add(kind, count)?;
         }
         counts.session_clips = hex_project::MAX_SESSION_CELLS;
-        counts.session_notes = hex_project::MAX_NOTES;
+        counts.session_notes = hex_project::midi_note_capacity();
         let mut quote = Self::from_counts(
             counts,
             hex_project::MAX_TRACKS,

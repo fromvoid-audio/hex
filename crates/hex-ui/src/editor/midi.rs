@@ -380,7 +380,7 @@ impl EditorView {
     fn nudge_selected_group(&mut self, time_delta: i128, pitch_delta: i16) {
         if self.edit_pending()
             || self.midi_editor.selection.is_empty()
-            || self.midi_editor.selection.len() > hex_project::MAX_NOTES
+            || self.midi_editor.selection.len() > hex_project::midi_note_capacity()
         {
             return;
         }

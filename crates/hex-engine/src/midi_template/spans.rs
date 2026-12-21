@@ -24,12 +24,10 @@ use std::num::NonZeroU32;
 
 /// Maximum sounding note spans returned for one 256-frame window.
 pub const MIDI_SPAN_BUFFER_CAPACITY: usize = 192;
-const MIDI_SPAN_MAX_SOURCE_NOTES: usize = 65_536;
-// At most 192 admitted intervals can intersect a 256-frame raw query window.
-// The balanced index has height <=17; 327 trees (intro + 326 repeat windows)
-// charge one root-to-hit path per match plus two boundary paths per tree:
-// 17 * (192 + 2 * 327) = 14,382, below this fixed query-work cap.
-const MIDI_SPAN_MAX_QUERY_VISITS: usize = 16_384;
+// A balanced tree of at most 2^20 notes has height <= 21. Charge one
+// path per match and two boundary paths per intro or repeat window.
+const MIDI_SPAN_MAX_QUERY_VISITS: usize =
+    21 * (MIDI_SPAN_BUFFER_CAPACITY + 2 * (1 + MIDI_SPAN_MAX_PERIOD_WINDOWS as usize));
 const MIDI_SPAN_MAX_PERIOD_WINDOWS: u128 = 326;
 const Q32: u128 = 1_u128 << 32;
 const FRAME_DENOMINATOR: u128 = 60_000_000;

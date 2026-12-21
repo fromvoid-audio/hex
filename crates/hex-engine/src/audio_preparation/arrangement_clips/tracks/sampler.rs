@@ -31,7 +31,7 @@ pub(crate) fn compiler_quote(
                         .map_err(|_| AudioStorageError::UnsupportedGraph)?;
                     total
                         .checked_add(count)
-                        .filter(|n| *n <= crate::midi_compile::MAX_COMPILED_MIDI_OCCURRENCES)
+                        .filter(|n| *n <= hex_project::midi_note_capacity())
                         .ok_or(AudioStorageError::UnsupportedGraph)
                 })
         })?;

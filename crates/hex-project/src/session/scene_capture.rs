@@ -360,7 +360,7 @@ pub(crate) fn publish_timeline(
             clips.sort_by_key(|clip| (clip.start(), clip.id()));
             let count = clips.iter().try_fold(0usize, |sum, clip| {
                 sum.checked_add(crate::midi::overwrite_occurrence_count(clip)?)
-                    .filter(|n| *n <= crate::MAX_NOTES)
+                    .filter(|n| *n <= crate::midi_note_capacity())
                     .ok_or(Invalid("scene exceeds midi note limit"))
             })?;
             let merged = crate::clip_consolidate::midi_span(clips, 0, timeline.length(), count)?;
@@ -369,7 +369,7 @@ pub(crate) fn publish_timeline(
     }
     candidate.session.scenes[index].timeline = Some(timeline);
     if crate::midi::clip_count(&candidate) > crate::MAX_CLIPS
-        || crate::midi::note_count(&candidate) > crate::MAX_NOTES
+        || crate::midi::note_count(&candidate) > crate::midi_note_capacity()
     {
         return Err(Invalid("captured scene exceeds project limits"));
     }
