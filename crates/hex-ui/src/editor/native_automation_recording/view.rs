@@ -303,7 +303,10 @@ impl EditorView {
             return Err("close is pending · automation recording is unavailable");
         }
         let latch = self.automation_write_mode() == Some(hex_project::AutomationMode::Latch);
-        if reserved.is_none() && self.recording.native_automation.busy() {
+        if reserved.is_none()
+            && (self.recording.native_automation.native_busy()
+                || (!latch && self.recording.native_automation.busy()))
+        {
             if latch && end.is_none() && matches!(gesture, GestureTarget::DeviceParameter { .. }) {
                 return self.resume_native_latch(gesture, value).map(Some);
             }
@@ -524,6 +527,22 @@ impl EditorView {
         let Some(completion) = event.device_automation_take_complete.as_ref() else {
             return;
         };
+        if self
+            .recording
+            .native_automation
+            .plugin_response(completion.request_id, Some(&completion.progress))
+        {
+            if let Progress::Retained(path) = &completion.progress {
+                self.error = Some(
+                    format!(
+                        "automation take retained at {}",
+                        hex_session::service::text::verbatim(path.display())
+                    )
+                    .into(),
+                );
+            }
+            return;
+        }
         if self.plugin_editor_take_completion(event, completion) {
             return;
         }
@@ -536,7 +555,8 @@ impl EditorView {
                 {
                     edit.committed_revision = edit
                         .committed_revision
-                        .and_then(|revision| revision.checked_add(1))
+                        .unwrap_or(edit.stamp.editor_revision)
+                        .checked_add(1)
                         .filter(|&revision| {
                             completion.progress == Progress::Committed
                                 && event.error.is_none()
@@ -630,7 +650,7 @@ impl EditorView {
                     .deferred_takes
                     .push_back(DeferredTake {
                         scope: touch.scope,
-                        trace: touch.trace,
+                        trace: preview::DeferredTrace::Native(Box::new(touch.trace)),
                     });
                 self.status = "device automation captured · commits when recording ends".into();
                 return;
@@ -711,6 +731,13 @@ impl EditorView {
         let Request::DeviceAutomationTake { request_id, .. } = request else {
             return;
         };
+        if self
+            .recording
+            .native_automation
+            .plugin_response(*request_id, None)
+        {
+            return;
+        }
         if self.recording.native_automation.deferred_in_flight == Some(*request_id) {
             self.recording.native_automation.deferred_in_flight = None;
             if worker_closed {
@@ -746,6 +773,8 @@ impl EditorView {
     pub(in crate::editor) fn tick_native_automation_recording(&mut self) -> bool {
         let mut changed = self.tick_plugin_editor_recording();
         changed |= self.tick_plugin_preview();
+        changed |= self.tick_plugin_latches();
+        changed |= self.paint_plugin_latches();
         changed |= self.finish_editor_input(false);
         self.recording
             .native_automation
@@ -756,6 +785,7 @@ impl EditorView {
             rec.touch = rec.held.pop();
         }
         if self.recording.native_automation.edit.is_some()
+            && self.recording.native_automation.plugins.is_empty()
             && !self.recording.native_automation.has_deferred()
             && self
                 .recording
@@ -766,7 +796,8 @@ impl EditorView {
         {
             return self.settle_latch_edit() || changed;
         }
-        let defer_commit = self.midi_editor.recorder.capture_active_on_audio()
+        let defer_commit = !self.recording.native_automation.plugins.is_empty()
+            || self.midi_editor.recorder.capture_active_on_audio()
             || self.recording.audio.capture_active_on_audio();
         let Some(mut touch) = self.recording.native_automation.touch.take() else {
             if self.recording.native_automation.next.is_some() {

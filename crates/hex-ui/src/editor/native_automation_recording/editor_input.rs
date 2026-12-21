@@ -92,21 +92,29 @@ impl Recorder {
         })
     }
 
-    pub(in crate::editor) fn writing_device(&self) -> Option<DeviceId> {
-        if let Some(touch) = &self.touch {
-            return (touch.phase == Phase::Delivering
-                && touch.terminal.is_none()
-                && touch.end != Some(End::Cancel))
-            .then_some(touch.audio.input.device());
-        }
-        if let Some((_, arm)) = self.plugin_take
-            && let ArmTarget::Vst3 { device, .. } = arm.target
-        {
-            return Some(device);
-        }
-        self.editor_take
+    pub(in crate::editor) fn writing_devices(&self) -> impl Iterator<Item = DeviceId> + '_ {
+        let native = self
+            .touch
+            .iter()
+            .chain(&self.held)
+            .filter(|touch| {
+                touch.phase == Phase::Delivering
+                    && touch.terminal.is_none()
+                    && touch.end != Some(End::Cancel)
+            })
+            .map(|touch| touch.audio.input.device());
+        let host = self.plugin_take.and_then(|(_, arm)| match arm.target {
+            ArmTarget::Vst3 { device, .. } => Some(device),
+            _ => None,
+        });
+        let editor = self
+            .editor_take
             .filter(|take| !take.cancelling)
-            .map(|take| take.arm.target.device())
+            .map(|take| take.arm.target.device());
+        native
+            .chain(host)
+            .chain(editor)
+            .chain(self.plugins.iter().map(|lane| lane.origin.device))
     }
 
     pub(in crate::editor) fn permits_original_editor_window(&self, request: &Request) -> bool {

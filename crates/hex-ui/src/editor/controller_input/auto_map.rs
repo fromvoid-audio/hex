@@ -114,7 +114,6 @@ impl EditorView {
     ) {
         if source.is_some() {
             self.finish_other_mapped_plugin(Some((device, parameter)));
-            self.recording.native_automation.flush_latch();
         }
         self.recording.controller_input.select_mapping(
             self.project_generation,

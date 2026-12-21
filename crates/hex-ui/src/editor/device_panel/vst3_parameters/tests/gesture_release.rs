@@ -57,8 +57,24 @@ fn latched_controller_resumes_after_pointer_and_quiet_release(cx: &mut gpui::Tes
 
 fn exercise_knob(cx: &mut gpui::TestAppContext, latch: bool) {
     let _serial = hex_audio::worker_fixture::serial_output();
-    let (mut output, _backend) =
+    let (mut output, mut backend) =
         hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    if latch {
+        output
+            .publication
+            .control()
+            .unwrap()
+            .configure_device_resource_publication_on_control(
+                hex_engine::AudioStorageLedgerReservation {
+                    data_rows: 512,
+                    handle_rows: 256,
+                    root_rows: 128,
+                    max_retained_bytes: 32000000,
+                    max_construction_peak_bytes: 32000000,
+                },
+            )
+            .unwrap();
+    }
     let client = output.take_client().unwrap();
     let root = client.output_identity().unwrap();
     let (project, track, device) = parameter_project();
@@ -92,7 +108,14 @@ fn exercise_knob(cx: &mut gpui::TestAppContext, latch: bool) {
             .unwrap();
         panel.cache_loading = false;
         panel.source = Some(binding);
-        panel.result = Some(Arc::new(vec![row.clone()]));
+        let mut rows = vec![row.clone()];
+        if latch {
+            rows.push(PluginParameterRow {
+                id: 8,
+                ..row.clone()
+            });
+        }
+        panel.result = Some(Arc::new(rows));
         panel.refilter(false);
     };
     editor.update(&mut visual, |view, cx| {
@@ -120,6 +143,7 @@ fn exercise_knob(cx: &mut gpui::TestAppContext, latch: bool) {
     let release = gpui::point(down.x + px(8.0), down.y);
     let mods = Modifiers::default();
     if latch {
+        let release = gpui::point(down.x, down.y - px(16.0));
         editor.update(&mut visual, |view, _| {
             // Keep the synthetic panel independent of the offline worker while
             // the controller's quiet timer runs.
@@ -127,25 +151,59 @@ fn exercise_knob(cx: &mut gpui::TestAppContext, latch: bool) {
             view.recording.mode.set_normal_record(true);
             view.recording.mode.set_automation_record(true);
             view.recording.console_automation.latch_for_test();
+            // Supply a real playback clock to the synthetic parameter panel.
+            // Signed desktop fixtures separately verify the SDK and draft.
+            let context = current_context(view).unwrap();
+            let graph = hex_engine::PreparedRevision::prepare(
+                &hex_project::Project::new(48000).unwrap(),
+                &Default::default(),
+                Arc::new(hex_devices::SineTable::new()),
+                None,
+            )
+            .unwrap();
+            let control = output.publication.control().unwrap();
+            control
+                .publish_with_admission_and_source_on_control(
+                    hex_engine::playback::Playback::try_from_prepared_with_session(Arc::new(graph))
+                        .unwrap(),
+                    hex_audio::prepared::PublicationPolicy::InheritRuntime,
+                    context,
+                    |_| Ok::<_, ()>(()),
+                )
+                .unwrap();
             view.audio
-                .as_ref()
+                .as_mut()
                 .unwrap()
-                .status()
-                .unwrap()
-                .playing
-                .store(true, std::sync::atomic::Ordering::Release);
+                .control
+                .command(hex_engine::PlaybackCommand::Play)
+                .unwrap();
+            backend
+                .render_direct(&mut [[0.0; 2]; 16], &mut [0.0; 32])
+                .unwrap();
+            assert_eq!(
+                view.audio_status()
+                    .unwrap()
+                    .recording_source()
+                    .unwrap()
+                    .context,
+                context
+            );
         });
         visual.simulate_mouse_down(down, MouseButton::Left, mods);
         visual.simulate_mouse_move(release, MouseButton::Left, mods);
         visual.simulate_mouse_up(release, MouseButton::Left, mods);
-        let first = editor.read_with(&visual, |view, _| {
-            let active = view.device_panel.gesture.snapshot().expect("latched take");
-            assert!(view.owns_vst3_recording(active.key));
-            assert!(!view.device_panel.gesture.has_pending_terminal());
-            assert!(active.plugin_value.unwrap().normalized() > 0.0);
-            active
+        let painted = |view: &EditorView| {
+            view.device_panel.vst3_parameters.panels[&device].painted_value(view, device, &row)
+        };
+        let mut previous = editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.recording.native_automation.latch_count(),
+                1,
+                "expected one latched SDK writer, error {:?}",
+                view.error
+            );
+            painted(view)
         });
-        let mut previous = first.plugin_value.unwrap().normalized();
         for steps in [-12, 24, -6] {
             editor.update(&mut visual, |view, cx| {
                 view.mapped_knob()
@@ -158,21 +216,32 @@ fn exercise_knob(cx: &mut gpui::TestAppContext, latch: bool) {
                 .advance_clock(std::time::Duration::from_millis(300));
             visual.run_until_parked();
             editor.read_with(&visual, |view, _| {
-                let active = view.device_panel.gesture.snapshot().expect("latched take");
-                assert_eq!(first.key, active.key);
-                assert!(!view.device_panel.gesture.has_pending_terminal());
-                let value = active.plugin_value.unwrap().normalized();
-                assert!((value - previous) * f64::from(steps) > 0.0, "{active:?}");
+                assert_eq!(view.recording.native_automation.latch_count(), 1);
+                let value = painted(view);
+                assert!(
+                    (value - previous) * f64::from(steps) > 0.0,
+                    "{previous} -> {value}"
+                );
                 previous = value;
             });
         }
-        editor.update(&mut visual, |view, _| {
+        editor.update(&mut visual, |view, cx| {
             view.map_plugin_knob(device, 7, Some(binding));
             assert!(!view.device_panel.gesture.has_pending_terminal());
             view.map_plugin_knob(device, 8, Some(binding));
-            assert!(view.device_panel.gesture.has_pending_terminal());
-            let motion = view.drain_mapped_motion(|| panic!("must wait for the first take"));
-            assert_eq!(motion, hex_midi::KnobMotion::Steps(0));
+            assert_eq!(view.recording.native_automation.latch_count(), 1);
+            let motion = view.drain_mapped_motion(|| hex_midi::KnobMotion::Steps(3));
+            assert_eq!(motion, hex_midi::KnobMotion::Steps(3));
+            assert_eq!(painted(view), previous);
+            view.mapped_knob()
+                .unwrap()
+                .update(cx, |knob, cx| knob.adjust_from_controller(3, cx));
+        });
+        visual.run_until_parked();
+        editor.update(&mut visual, |view, _| {
+            assert_eq!(view.recording.native_automation.latch_count(), 2);
+            view.map_plugin_knob(device, 7, Some(binding));
+            assert_eq!(painted(view), previous);
         });
         return;
     }
