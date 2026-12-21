@@ -17,6 +17,23 @@ pub struct WaveUniformClock {
 }
 
 impl WaveUniformClock {
+    /// Rebase an initially empty clock at a stage boundary. Only the consumed
+    /// prefix is available as history, so earlier origins remain absent.
+    pub(super) fn startup_window(&self, start: usize) -> Self {
+        if start == 0 {
+            return *self;
+        }
+        let remaining = self.incoming_len.saturating_sub(start);
+        Self {
+            incoming_len: remaining,
+            uniform_incoming: self.uniform_incoming.tail(remaining),
+            uniform_history: Some(crate::compensation::UniformStampRun {
+                len: start,
+                ..self.uniform_incoming
+            }),
+        }
+    }
+
     #[inline]
     fn uniform_lookup(
         &self,
@@ -28,9 +45,8 @@ impl WaveUniformClock {
             (upcoming < self.incoming_len && upcoming < self.uniform_incoming.len)
                 .then_some((&self.uniform_incoming, upcoming))
         } else {
-            let hist_index = delay_usize - offset - 1;
             let hist = self.uniform_history.as_ref()?;
-            (hist_index < hist.len).then_some((hist, hist.len - 1 - hist_index))
+            Some((hist, hist.len.checked_sub(delay_usize - offset)?))
         }
     }
 
