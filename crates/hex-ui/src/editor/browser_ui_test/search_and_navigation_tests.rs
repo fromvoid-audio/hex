@@ -52,6 +52,7 @@ fn browser_audition_stage_diagnostics_capture_windowed_and_fallback_timings_with
         crate::diagnostics::install_session_log(cx, Ok(log.handle()));
         crate::diagnostics::install_action_diagnostics(cx, true);
     });
+    let dispatcher = cx.dispatcher.clone();
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let client = output.take_client().unwrap();
@@ -67,6 +68,15 @@ fn browser_audition_stage_diagnostics_capture_windowed_and_fallback_timings_with
         view.browser.section = BrowserSection::Samples;
         view.play_browser_sample_from(wav_path.clone(), 0.25, cx);
     });
+    // Hold the foreground queue until the file worker has had a chance to run.
+    while dispatcher.tick(true) {}
+    log.flush().unwrap();
+    assert!(
+        std::fs::read_to_string(log.path())
+            .unwrap()
+            .contains("stage=worker_start generation=1 "),
+        "opening the preview must not wait for another foreground turn"
+    );
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
     loop {
         visual.run_until_parked();

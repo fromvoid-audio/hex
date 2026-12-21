@@ -12,23 +12,22 @@ impl EditorView {
         self.browser.playback_in_flight = Some(cancel.clone());
         #[cfg(test)]
         let test_environment = Arc::clone(&self.test_environment);
+        // Submit the file probe during selection, before the next UI turn.
+        // Output ownership is still checked on the foreground before publication.
+        let open_cancel = cancel.flag();
+        let open_trace = request.trace.clone();
+        let rate = request.sample_rate;
+        let open = cx.background_executor().spawn(async move {
+            if let Some(trace) = &open_trace {
+                trace.record_worker_start("windowed");
+            }
+            PreviewWindowSource::open(path, rate, &open_cancel)
+        });
         let this = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             #[cfg(test)]
             let _test_environment = test_environment;
-            let open_cancel = cancel.flag();
-            let open_trace = request.trace.clone();
-            let rate = request.sample_rate;
-            let opened = cx
-                .background_executor()
-                .spawn(async move {
-                    if let Some(trace) = &open_trace {
-                        trace.record_worker_start("windowed");
-                    }
-                    PreviewWindowSource::open(path, rate, &open_cancel)
-                })
-                .await;
-            let mut source = match opened {
+            let mut source = match open.await {
                 Ok(source) => source,
                 Err(PreviewFailure::Cancelled) => {
                     let _ = this.update(cx, |view, cx| {
