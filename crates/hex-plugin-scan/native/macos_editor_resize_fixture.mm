@@ -298,11 +298,25 @@ static void check_deferred_editor_size() {
         }
     };
     EditorWindow editor(0);
+    NSWindow* key=[NSApp keyWindow];
+    editor.prepare_panel();
+    editor.prepare_panel();
+    HexVSTEditorPanel* prepared=nil;
+    for(NSWindow* candidate in [NSApp windows]) {
+        if([candidate isKindOfClass:[HexVSTEditorPanel class]]) {
+            assert(!prepared);
+            prepared=static_cast<HexVSTEditorPanel*>(candidate);
+        }
+    }
+    assert(prepared && ![prepared isVisible] && ![prepared canBecomeKeyWindow]);
+    assert(!editor.is_open() && !editor.position() && [NSApp keyWindow]==key);
+    assert(editor.close()); // A toggle checks and closes any older view first.
     for(int width:{720,800,0,4097}) {
         DeferredView view(width);
         const auto opened=editor.open(&view,false);
         if(width==720 || width==800) {
             assert(opened==EditorState::Open);
+            if(width==720) assert([prepared isVisible]);
             const auto position=editor.position();
             assert(position && position->width==width && position->height==380);
             assert(view.calls==1);

@@ -13,6 +13,7 @@ pub struct Source {
     pub(super) executable_fingerprint: Option<FileFingerprint>,
     pub(super) grouped_editor_callbacks: bool,
     pub(super) transport_space: bool,
+    pub(super) prepare_editor_panel: bool,
     pub(super) live_deadline: bool,
     pub(super) discrete_aux_output_limit: Option<u8>,
 }
@@ -71,6 +72,7 @@ impl Source {
             executable_fingerprint,
             grouped_editor_callbacks: false,
             transport_space: false,
+            prepare_editor_panel: false,
             live_deadline: false,
             discrete_aux_output_limit: None,
         })
@@ -79,6 +81,11 @@ impl Source {
     /// its component handler. This enables callbacks, not recording custody.
     pub fn with_grouped_editor_callbacks(mut self) -> Self {
         self.grouped_editor_callbacks = true;
+        self
+    }
+    /// Set only for a new interactive insert that will open after graph acceptance.
+    pub fn with_editor_panel_preparation(mut self) -> Self {
+        self.prepare_editor_panel = true;
         self
     }
     pub fn with_transport_space(mut self) -> Self {

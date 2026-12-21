@@ -183,7 +183,7 @@ impl Plugins {
                 .host
                 .as_ref()
                 .ok_or("qualified vst3 helper unavailable")?
-                .begin_on_control(
+                .begin_insert_on_control(
                     control,
                     hex_audio::plugin_effects::BeginEffectRequest {
                         selection: EffectSelection {
@@ -201,6 +201,7 @@ impl Plugins {
                         restore: None,
                         timings: timing.as_mut().map(|(_, timings)| timings),
                     },
+                    input.insertion.control.opens_editor(),
                 );
             let binding = match begin {
                 Ok(binding) => binding,
