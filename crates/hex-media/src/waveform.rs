@@ -37,6 +37,12 @@ pub struct Peak {
     pub min: f32,
     pub max: f32,
 }
+/// An immutable, allocation-free control-side read for a virtual waveform.
+/// Implementations use prepared memory only and never fetch or decode files.
+pub trait WaveformReader: std::fmt::Debug + Send + Sync {
+    fn frame(&self, index: usize) -> Option<[f32; 2]>;
+}
+
 /// A bin summarizes a nonempty, disjoint interval of the original PCM. The full
 /// source is covered exactly once, even when its length is not divisible by bins.
 #[derive(Debug, Clone)]
@@ -55,6 +61,7 @@ pub struct Waveform {
     /// Flattened frame-count-weighted mean-square pyramid above `rms_bins`,
     /// sharing `level_offsets[..=level_count]`.
     rms_levels: Vec<[f32; 2]>,
+    reader: Option<Arc<dyn WaveformReader>>,
     samples: Option<Audio>,
     sparse: Option<Arc<SparseFrameMap>>,
     /// Present when summary frame `f` reads `samples[offset + (phase + f) % period]`.

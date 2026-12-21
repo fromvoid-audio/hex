@@ -857,3 +857,95 @@ fn consolidate_clip_on_non_last_track_inside_group_preserves_hierarchy() {
     assert_eq!(iso.tracks()[0].id(), child_a);
     assert_eq!(iso.tracks()[0].parent_group(), None);
 }
+
+#[test]
+fn consolidate_long_sections_keeps_waveforms_through_the_last_repeat() {
+    use hex_project::{ClipCommand, Tempo, TrackCommand};
+    let (folder, mut session, _, _, clip, _) = audio_fixture(48_000);
+    let settings = hex_project::default_audio_warp(
+        session.project().clip(clip).unwrap(),
+        session.project().tempo_map(),
+        hex_project::WarpMode::RePitch,
+    )
+    .unwrap();
+    session
+        .command(Command::from(ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(settings),
+        }))
+        .unwrap();
+    session
+        .command(Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::RepeatOuterEnd {
+                project_frame: 355 + 37 * 20_000_000,
+            },
+        }))
+        .unwrap();
+    let Created::Clip(copy) = session
+        .command(Command::from(ClipCommand::DuplicateClip(clip)))
+        .unwrap()
+    else {
+        panic!("copy")
+    };
+    session
+        .command(Command::from(TrackCommand::SetTempoPoint {
+            beat: BeatTime::ONE,
+            tempo: Tempo::new(90_000_000).unwrap(),
+        }))
+        .unwrap();
+    for (clip, fade_in, fade_out) in [(clip, 7, 9), (copy, 19, 13)] {
+        session
+            .command(Command::from(ClipCommand::SetClipFades {
+                clip,
+                fade_in,
+                fade_out,
+            }))
+            .unwrap();
+    }
+    let target = BounceTarget::Consolidate {
+        clips: vec![clip, copy],
+        range: None,
+    };
+    let (Created::Clip(id), revision) = session
+        .bounce_arrangement(
+            target,
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap()
+    else {
+        panic!("consolidated")
+    };
+    let result = session.project().clip(id).unwrap();
+    assert!(result.duration() > 1_000_000_000);
+    let views = session.audio_clip_waveforms.borrow();
+    let view = views.get(&id).expect("long section waveform");
+    let end = result.duration() as usize;
+    assert_eq!(view.waveform.source_frames(), end);
+    assert!(view.waveform.peaks_for_frames(end - 128, end).unwrap()[0].max > 0.1);
+    let mut renderer = hex_engine::Renderer::new(revision.arrangement());
+    renderer.seek(result.start() + result.duration() - 1);
+    renderer.play();
+    let mut last = [[0.0; 2]];
+    renderer.render(&mut last).unwrap();
+    assert_eq!(
+        view.waveform
+            .bounded_exact_peaks_for_frames(end - 1, end, 1)
+            .unwrap()[0]
+            .max,
+        last[0][0]
+    );
+    let sources = view.event_sources.as_ref().unwrap();
+    for root in result.audio_sections().unwrap() {
+        let w = sources.waveform(root.id).unwrap();
+        let n = root.clip.duration() as usize;
+        assert_eq!(w.source_frames(), n);
+        for at in [0, n / 2, n - 128] {
+            let peaks = w.peaks_for_frames(at, at + 128).unwrap();
+            assert!(peaks[0].min < -0.1 && peaks[0].max > 0.1, "{at} {peaks:?}");
+        }
+    }
+}

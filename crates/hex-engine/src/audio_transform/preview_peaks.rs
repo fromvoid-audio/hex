@@ -22,19 +22,30 @@ pub(super) fn event_source_budget() -> &'static Arc<Budget> {
 /// original musical clock and have a distinct pre-event waveform.
 #[derive(Debug)]
 pub struct PreparedEventSources {
+    pub(super) sections: Vec<crate::Clip>,
     sources: Vec<(u64, Arc<PreparedEventSourcePeaks>)>,
     _reservation: Reservation,
 }
 
 impl PreparedEventSources {
     pub(super) fn admit(count: usize, budget: &Arc<Budget>) -> Option<Self> {
+        Self::admit_with_storage(count, budget, 0)
+    }
+
+    pub(super) fn admit_with_storage(
+        count: usize,
+        budget: &Arc<Budget>,
+        extra: usize,
+    ) -> Option<Self> {
         let storage = count
             .checked_mul(std::mem::size_of::<(u64, Arc<PreparedEventSourcePeaks>)>())?
+            .checked_add(extra)?
             .checked_add(std::mem::size_of::<Self>() + 2 * std::mem::size_of::<usize>())?;
         let reservation = budget.reserve(storage).ok()?;
         let mut sources = Vec::new();
         sources.try_reserve_exact(count).ok()?;
         Some(Self {
+            sections: Vec::new(),
             sources,
             _reservation: reservation,
         })
@@ -129,6 +140,8 @@ impl PreparedEventOccurrences {
 /// processing root clock.
 #[derive(Debug)]
 pub struct PreparedEventSourcePeaks {
+    /// Start within the composite, for exact display reads over retained clips.
+    pub section_offset: Option<usize>,
     frames: usize,
     bins: Vec<PreparedAudioPeak>,
     mean_squares: Vec<Frame>,
@@ -231,13 +244,33 @@ impl PreparedEventSourcePeaks {
         frames: usize,
         musical_clock: Option<PreparedMusicalEventSourceClock>,
         budget: &Arc<Budget>,
-        mut sample: impl FnMut(usize) -> Option<Frame>,
+        sample: impl FnMut(usize) -> Option<Frame>,
         mut cancelled: impl FnMut() -> bool,
     ) -> Option<Arc<Self>> {
         if frames == 0 || frames as u64 > hex_project::MAX_AUDIO_DOMAIN_FRAMES || cancelled() {
             return None;
         }
-        let mut count = EVENT_SOURCE_BINS.min(frames);
+        Self::capture_bins(
+            frames,
+            EVENT_SOURCE_BINS,
+            None,
+            musical_clock,
+            budget,
+            sample,
+            cancelled,
+        )
+    }
+
+    pub(super) fn capture_bins(
+        frames: usize,
+        limit: usize,
+        section_offset: Option<usize>,
+        musical_clock: Option<PreparedMusicalEventSourceClock>,
+        budget: &Arc<Budget>,
+        sample: impl FnMut(usize) -> Option<Frame>,
+        cancelled: impl FnMut() -> bool,
+    ) -> Option<Arc<Self>> {
+        let mut count = limit.min(frames);
         let reservation = loop {
             if let Ok(reservation) = budget.reserve(Self::storage_bytes(count)) {
                 break reservation;
@@ -247,15 +280,10 @@ impl PreparedEventSourcePeaks {
             }
             count = (count / 2).max(EVENT_SOURCE_MIN_FALLBACK_BINS);
         };
-        let mut bins = PeakBins::new(frames, count)?;
-        for index in 0..frames {
-            if index % 4_096 == 0 && cancelled() {
-                return None;
-            }
-            bins.observe(index, sample(index)?);
-        }
-        let summary = bins.into_summary();
+        let summary =
+            PeakBins::summarize(frames, count, section_offset.is_some(), sample, cancelled)?;
         Some(Arc::new(Self {
+            section_offset,
             frames,
             bins: summary.peaks,
             mean_squares: summary.mean_squares,
@@ -316,6 +344,53 @@ pub(super) struct PeakBins {
 }
 
 impl PeakBins {
+    /// Full resolution for short reads. For a virtual timeline bound the
+    /// overview by its bin count. Read adjacent frames as well as distributed
+    /// positions so a regular sampling stride cannot lock onto a loop seam.
+    /// Zoomed columns read the actual playback program independently.
+    pub(super) fn summarize(
+        frames: usize,
+        count: usize,
+        virtual_read: bool,
+        mut sample: impl FnMut(usize) -> Option<Frame>,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Option<PeakSummary> {
+        let mut bins = Self::new(frames, count)?;
+        if !virtual_read {
+            for i in 0..frames {
+                if i % 4096 == 0 && cancelled() {
+                    return None;
+                }
+                bins.observe(i, sample(i)?);
+            }
+            return Some(bins.into_summary());
+        }
+        let mut start = 0;
+        for bin in 0..count {
+            if cancelled() {
+                return None;
+            }
+            let width = bins.width + usize::from(bin < bins.extra);
+            for i in 0..width.min(64) {
+                let offset = if width <= 64 || i < 16 {
+                    i
+                } else {
+                    // Vary the phase between bins even for power-of-two periods.
+                    let phase = (bin * 37 + i * 19) % 97;
+                    16 + (((i - 16) * 97 + phase) as u128 * (width - 16) as u128 / (48 * 97))
+                        as usize
+                };
+                bins.observe(start + offset, sample(start + offset)?);
+            }
+            start += width;
+        }
+        let mut summary = bins.into_summary();
+        if frames > count.saturating_mul(64) {
+            summary.identical_channels = false;
+        }
+        Some(summary)
+    }
+
     pub(super) fn into_summary(mut self) -> PeakSummary {
         if self.bin_frames > 0 {
             let len = self.bin_frames as f64;

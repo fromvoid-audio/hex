@@ -299,9 +299,16 @@ pub(crate) fn prepare_with_waveforms_using_options(
                         &peaks.peaks,
                         &peaks.mean_squares,
                         peaks.identical_channels,
-                        old.get(&view.clip).map(|w| &w.waveform),
+                        None,
                     )
                     .ok_or(hex_engine::Invalid("section waveform preparation failed"))?;
+                    let waveform = with_section_reader(
+                        waveform,
+                        view.event_sources
+                            .as_ref()
+                            .ok_or(hex_engine::Invalid("section sources unavailable"))?,
+                        0,
+                    );
                     next.insert(
                         view.clip,
                         service::AudioClipWaveform {
@@ -682,6 +689,29 @@ fn event_occurrence_waveforms(
     }))
 }
 
+#[derive(Debug)]
+struct SectionReader {
+    sources: Arc<hex_engine::audio_transform::PreparedEventSources>,
+    offset: usize,
+}
+impl hex_media::waveform::WaveformReader for SectionReader {
+    fn frame(&self, index: usize) -> Option<[f32; 2]> {
+        self.sources.section_frame(self.offset.checked_add(index)?)
+    }
+}
+fn with_section_reader(
+    waveform: Arc<Waveform>,
+    sources: &Arc<hex_engine::audio_transform::PreparedEventSources>,
+    offset: usize,
+) -> Arc<Waveform> {
+    Arc::new(
+        Arc::unwrap_or_clone(waveform).with_reader(Arc::new(SectionReader {
+            sources: Arc::clone(sources),
+            offset,
+        })),
+    )
+}
+
 fn event_source_waveforms(
     prepared: &Arc<hex_engine::audio_transform::PreparedEventSources>,
     previous: Option<&Arc<service::AudioEventSourceWaveforms>>,
@@ -702,13 +732,19 @@ fn event_source_waveforms(
         let mut waveforms = Vec::new();
         waveforms.try_reserve_exact(prepared.sources().len()).ok()?;
         for (id, source) in prepared.sources() {
-            waveforms.push(prepared_peak_waveform(
+            let waveform = prepared_peak_waveform(
                 source.source_frames(),
                 source.bins(),
                 source.mean_squares(),
                 source.identical_channels(),
-                previous.and_then(|entry| entry.waveform(*id)),
-            )?);
+                previous
+                    .filter(|_| source.section_offset.is_none())
+                    .and_then(|entry| entry.waveform(*id)),
+            )?;
+            waveforms.push(match source.section_offset {
+                Some(offset) => with_section_reader(waveform, prepared, offset),
+                None => waveform,
+            });
         }
         Arc::new(service::AudioEventSourceWaveforms {
             prepared: Arc::clone(prepared),
@@ -734,7 +770,8 @@ pub(crate) fn prepared_peak_waveform(
     };
     let has_rms = mean_squares.len() == peaks.len();
     if let Some(previous) = previous.filter(|previous| {
-        previous.source_frames() == length
+        !previous.has_reader()
+            && previous.source_frames() == length
             && previous.has_identical_channels() == identical_channels
             && previous.rms_for_frames(0, length).is_some() == has_rms
             && previous
