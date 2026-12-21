@@ -130,6 +130,9 @@ fn vst3_knob_release_after_refresh_unblocks_automation(cx: &mut gpui::TestAppCon
         key
     });
     visual.simulate_mouse_up(release, MouseButton::Left, mods);
+    use hex_midi::KnobMotion::Steps;
+    let waiting = std::cell::Cell::new(Steps(9));
+    let take = || waiting.replace(Steps(0));
     editor.update(&mut visual, |view, cx| {
         let acknowledge = |phase, sequence| GestureAck {
             key,
@@ -155,17 +158,25 @@ fn vst3_knob_release_after_refresh_unblocks_automation(cx: &mut gpui::TestAppCon
             (key, GesturePhase::Commit)
         );
         view.device_panel.gesture.mark_submitted();
+        install_row(view);
+        assert_eq!(view.drain_mapped_motion(take), Steps(0));
         assert!(
             view.device_panel
                 .gesture
                 .acknowledge(&acknowledge(GesturePhase::Commit, terminal.sequence()))
         );
         view.worker_requests_pending = 0;
+        refresh(view);
+        assert_eq!(view.drain_mapped_motion(take), Steps(0));
         install_row(view);
         cx.notify();
     });
     visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
     visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.drain_mapped_motion(take), Steps(9));
+        assert_eq!(view.drain_mapped_motion(take), Steps(0));
+    });
     visual.simulate_keystrokes("a");
     editor.read_with(&visual, |view, _| {
         assert!(view.tracks.automation_view.enabled)
