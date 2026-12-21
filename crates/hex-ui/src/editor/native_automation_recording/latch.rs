@@ -110,6 +110,18 @@ impl EditorView {
 }
 
 impl Recorder {
+    pub(in crate::editor) fn editable_latch(&self) -> Option<DraftProvenance> {
+        let t = self.touch.as_ref()?;
+        (t.latch
+            && !t.switching
+            && t.end != Some(End::Cancel)
+            && matches!(t.phase, Phase::Starting | Phase::Delivering)
+            && t.terminal.is_none()
+            && !self.has_deferred()
+            && self.edit.is_none())
+        .then_some(t.scope.stamp)
+    }
+
     pub(in crate::editor) fn flush_latch(&mut self) {
         if let Some(touch) = self.touch.as_mut()
             && touch.latch
@@ -121,6 +133,8 @@ impl Recorder {
     }
 
     pub(in crate::editor) fn switching_latch(&self) -> bool {
-        self.next.is_some() || self.touch.as_ref().is_some_and(|t| t.switching)
+        self.edit.is_some()
+            || self.next.is_some()
+            || self.touch.as_ref().is_some_and(|t| t.switching)
     }
 }

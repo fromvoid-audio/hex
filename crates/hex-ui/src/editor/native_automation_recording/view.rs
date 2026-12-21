@@ -611,6 +611,12 @@ impl EditorView {
                 return;
             }
             (Submission::Poll, Progress::Committed) => {
+                if let Some(edit) = &mut self.recording.native_automation.edit {
+                    edit.committed = event.error.is_none()
+                        && !event.project_replaced
+                        && edit.stamp == touch.scope.stamp
+                        && edit.stamp.editor_revision.checked_add(1) == Some(event.state.revision);
+                }
                 if let Some(next) = &mut self.recording.native_automation.next {
                     next.stamp.editor_revision = event.state.revision;
                 }
@@ -715,6 +721,16 @@ impl EditorView {
             .native_automation
             .deferred_takes
             .retain(|take| take.scope.stamp.project_generation == self.project_generation);
+        if self.recording.native_automation.edit.is_some()
+            && self
+                .recording
+                .native_automation
+                .touch
+                .as_ref()
+                .is_none_or(|t| matches!(t.phase, Phase::Retained | Phase::Orphaned))
+        {
+            return self.settle_latch_edit() || changed;
+        }
         let defer_commit = self.midi_editor.recorder.capture_active_on_audio()
             || self.recording.audio.capture_active_on_audio();
         let Some(mut touch) = self.recording.native_automation.touch.take() else {

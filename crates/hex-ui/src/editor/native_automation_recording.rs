@@ -66,6 +66,7 @@ pub(super) struct Recorder {
     arm: Option<Arm>,
     touch: Option<Touch>,
     next: Option<NextTouch>,
+    pub(super) edit: Option<Box<super::device_gesture::LatchEdit>>,
     deferred_takes: std::collections::VecDeque<DeferredTake>,
     deferred_in_flight: Option<u64>,
     serial: u64,
@@ -88,6 +89,7 @@ impl Recorder {
         self.arm = None;
         self.touch = None;
         self.next = None;
+        self.edit = None;
         self.deferred_takes.clear();
         self.deferred_in_flight = None;
         self.plugin_take = None;
@@ -396,7 +398,10 @@ impl Recorder {
         Ok(self.request)
     }
     pub(super) fn busy(&self) -> bool {
-        self.touch.is_some() || self.next.is_some() || self.editor_take.is_some()
+        self.touch.is_some()
+            || self.next.is_some()
+            || self.edit.is_some()
+            || self.editor_take.is_some()
     }
 
     #[cfg(all(test, not(feature = "ui-test-support")))]

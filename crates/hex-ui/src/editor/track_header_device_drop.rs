@@ -140,18 +140,24 @@ impl EditorView {
     }
 
     pub(super) fn check_device_append_ready(&self, cx: &App) -> Result<(), &'static str> {
+        let recording_plugin = self
+            .device_panel
+            .gesture
+            .snapshot()
+            .is_some_and(|s| self.owns_vst3_recording(s.key));
+        let latch = self.can_queue_latch_edit();
         if self.persistence.save_dialog_open
             || self.persistence.export_dialog_open
             || self.persistence.export_pending
-            || self.worker_requests_pending != 0
+            || self.worker_requests_pending > usize::from(latch || recording_plugin)
             || !self.pending_requests.is_empty()
             || !self.device_panel.gesture_barriers.is_empty()
-            || self.device_panel.gesture.snapshot().is_some()
+            || (self.device_panel.gesture.snapshot().is_some() && !recording_plugin)
             || self.device_panel.has_pending_draft(cx)
             || self.tracks.gain_controls.has_pending_draft(cx)
             || self.gain_numeric_editing(cx)
             || self.tracks.gain_lane.draft.is_some()
-            || self.any_recording_blocks_edits()
+            || (self.any_recording_blocks_edits() && !latch)
         {
             return Err("finish pending edits before dropping a device");
         }

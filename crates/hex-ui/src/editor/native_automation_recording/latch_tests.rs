@@ -24,7 +24,7 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
         view.toggle_play();
         view.state.as_ref().unwrap().project.main_devices()[0].id()
     });
-    let mut step = 0;
+    let mut step: usize = 0;
     let mut first = None;
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
@@ -104,6 +104,156 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
             view.update_native_automation_touch(NumericEventPhase::Commit, value)
                 .unwrap();
             assert_eq!(view.recording.native_automation.value(gesture), Some(value));
+            step += 1;
+            false
+        });
+        if done {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out at step {step}");
+        std::thread::yield_now();
+    }
+}
+
+#[gpui::test]
+fn latch_across_device_edits(cx: &mut gpui::TestAppContext) {
+    exercise_device_edits(cx, false);
+}
+
+#[gpui::test]
+fn cancel_device_insert_during_latch_flush(cx: &mut gpui::TestAppContext) {
+    exercise_device_edits(cx, true);
+}
+
+fn exercise_device_edits(cx: &mut gpui::TestAppContext, cancel: bool) {
+    use hex_project::DeviceCommand;
+    let env = super::super::test_environment::Environment::new().unwrap();
+    let insert = || {
+        Command::from(DeviceCommand::InsertMainDevice {
+            before: None,
+            state: hex_engine::default_native_device_state(hex_devices::delay::TYPE_ID).unwrap(),
+        })
+    };
+    let mut fixture = super::super::worker_ui_fixture::open_with_section_and_recovery(
+        cx,
+        vec![insert()],
+        false,
+        true,
+        Some(env.root().join("devices.hex-journal")),
+    );
+    let editor = fixture.editor.clone();
+    let original = editor.update(cx, |view, _| {
+        view.recording.console_automation.latch_for_test();
+        view.toggle_play();
+        view.state.as_ref().unwrap().project.main_devices()[0].id()
+    });
+    let mut step: usize = 0;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        fixture
+            .backend
+            .render_direct(&mut [[0.0; 2]; 64], &mut [0.0; 128])
+            .unwrap();
+        let done = editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "step {step}: {:?}", view.error);
+            let audio = view.audio_status().unwrap();
+            if !audio.playing.load(Acquire) {
+                assert_eq!(step, 0, "playback stopped");
+                return false;
+            }
+            let state = view.state.as_ref().unwrap();
+            if audio
+                .recording_source()
+                .is_none_or(|s| s.context.editor_revision != state.revision)
+            {
+                return false;
+            }
+            if step == 0 {
+                view.recording.mode.set_normal_record(true);
+                view.recording.mode.set_automation_record(true);
+            }
+            assert!(view.automation_record_armed());
+            let devices = state.project.main_devices();
+            let device = devices.last().unwrap().id();
+            if step == 2 && cancel {
+                if view.recording.native_automation.busy()
+                    || view.device_panel.pending_plugin_effect.is_some()
+                {
+                    return false;
+                }
+                assert_eq!(devices.len(), 1);
+                assert!(
+                    devices[0]
+                        .automation_target(automation_target(DRY_WET))
+                        .is_some()
+                );
+                return true;
+            }
+            if step.is_multiple_of(2) {
+                if view.recording.native_automation.busy()
+                    || devices.len() != if step == 2 { 2 } else { 1 }
+                {
+                    return false;
+                }
+                if step == 6 {
+                    assert_eq!(device, original);
+                    let lane = devices[0]
+                        .automation_target(automation_target(DRY_WET))
+                        .unwrap();
+                    for value in [0.2, 0.8] {
+                        assert!(
+                            lane.points
+                                .iter()
+                                .any(|p| (p.value.get() - value).abs() < 1e-6)
+                        );
+                    }
+                    return true;
+                }
+                let gesture = GestureTarget::DeviceParameter {
+                    device,
+                    parameter: DRY_WET,
+                };
+                let value = ParameterValue::Float([0.2, 0.5, 0.8][step / 2]);
+                view.begin_native_automation_touch(gesture, value)
+                    .unwrap()
+                    .unwrap();
+                view.update_native_automation_touch(NumericEventPhase::Commit, value)
+                    .unwrap();
+            } else {
+                if !view
+                    .recording
+                    .native_automation
+                    .touch
+                    .as_ref()
+                    .is_some_and(|t| t.end_sent == Some(End::Release))
+                {
+                    return false;
+                }
+                if step == 5 {
+                    view.finish_automation_pass_before_stop();
+                } else {
+                    let admitted = if step == 1 {
+                        view.enqueue_catalog_device(Request::InsertEffectBusDevice {
+                            project_generation: view.project_generation,
+                            revision: state.revision,
+                            destination: hex_session::service::EffectBusDestination::Main,
+                            class: hex_engine::NativeDeviceClass::Effect,
+                            type_id: hex_devices::delay::TYPE_ID,
+                            before: None,
+                            control: None,
+                        })
+                    } else {
+                        view.enqueue_device_barrier(Request::Edit(Command::from(
+                            DeviceCommand::RemoveDevice(device),
+                        )))
+                    };
+                    assert!(admitted, "{:?}", view.error);
+                    if cancel {
+                        view.cancel_plugin_effect();
+                    }
+                }
+            }
             step += 1;
             false
         });

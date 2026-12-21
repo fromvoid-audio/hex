@@ -290,13 +290,16 @@ pub(super) fn remove_selected_device(
     }
     // Refuse unrelated work; an active numeric gesture may be finalized
     // through its existing terminal barrier before this exact removal.
+    let latch = view.can_queue_latch_edit();
     if view.persistence.opening_project
         || view.persistence.close_prompt_open
-        || view.any_recording_blocks_edits()
+        || (view.any_recording_blocks_edits() && !latch)
         || !view.pending_requests.is_empty()
         || !view.device_panel.gesture_barriers.is_empty()
         || view.worker_requests_pending > 1
-        || (view.worker_requests_pending != 0 && view.device_panel.gesture.snapshot().is_none())
+        || (view.worker_requests_pending != 0
+            && view.device_panel.gesture.snapshot().is_none()
+            && !latch)
     {
         view.error = Some("finish pending edits before removing the selected device".into());
         suspend_until_release(view, intent, focus, window, cx);
