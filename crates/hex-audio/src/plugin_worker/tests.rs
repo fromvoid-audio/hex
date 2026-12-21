@@ -14,6 +14,7 @@ fn slow_exchange_sample_is_bounded_and_preserves_its_original_source() {
         sequence: 7,
         queue_to_pickup_ns: Some(250),
         empty_poll_to_pickup_ns: Some(300),
+        park_return_to_pickup_ns: Some(25),
         exchange_ns: 900,
         sdk_process_ns: Some(400),
         sdk_thread_cpu_ns: Some(150),
@@ -104,14 +105,13 @@ fn gated_source_bound_instrument_correlates_queue_delay_exchange_and_adjacent_re
         .unwrap();
     // Hold worker for 6 ms while request 0 sits in the bounded queue.
     thread::sleep(Duration::from_millis(6));
-    gate_tx.send(()).unwrap();
-
-    // Queue a second slow block before control drains slot 0 to verify bounded overflow.
+    // Queue both blocks before releasing the worker so neither follows a park.
     callback.stage(&[[0.5; 2]; 8], &[], &mut output).unwrap();
     callback
         .finish_with_publish_timestamp(true, clock.try_now_ns())
         .unwrap();
 
+    gate_tx.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     while signal.blocks.load(Acquire) < 2 {
         assert!(Instant::now() < deadline, "worker did not finish 2 blocks");
@@ -140,6 +140,8 @@ fn gated_source_bound_instrument_correlates_queue_delay_exchange_and_adjacent_re
         (binding, 1, 0)
     );
     assert!(second.exchange_ns >= 4_000_000);
+    assert_eq!(sample.park_return_to_pickup_ns, None);
+    assert_eq!(second.park_return_to_pickup_ns, None);
     assert!(signal.take_slow_exchange().is_none());
 
     // Clean retirement leaves callback refused and no leaked thread.
@@ -162,6 +164,16 @@ fn gated_source_bound_instrument_correlates_queue_delay_exchange_and_adjacent_re
         spawn_transport,
     )
     .unwrap_or_else(|failure| panic!("transport spawn: {}", failure.error));
+    // Observe a completed idle wait before submitting the request. Worker
+    // intervals remain measurable even without the shared callback clock.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while signal2.wakeups.load(Acquire) == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "worker never returned from idle wait"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
     callback2.stage(&[[0.1; 2]; 8], &[], &mut output).unwrap();
     callback2
         .finish_with_publish_timestamp(true, unavailable.try_now_ns())
@@ -173,6 +185,10 @@ fn gated_source_bound_instrument_correlates_queue_delay_exchange_and_adjacent_re
     }
     let sample2 = signal2.take_slow_exchange().expect("exchange sample");
     assert_eq!(sample2.queue_to_pickup_ns, None);
+    let after_return = sample2
+        .park_return_to_pickup_ns
+        .expect("observed wait return");
+    assert!(after_return <= sample2.empty_poll_to_pickup_ns.unwrap());
     assert!(sample2.exchange_ns >= 2_000_000);
     assert_eq!(sample2.sdk_process_ns, None);
     reaper2.join_on_control().expect("reaper2 join");

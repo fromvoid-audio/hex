@@ -42,6 +42,9 @@ pub struct SlowPluginExchange {
     /// Wall time between this worker's last empty live poll and the return of
     /// the next accepted pickup. No empty observation means no sample.
     pub empty_poll_to_pickup_ns: Option<u64>,
+    /// Worker wall time from the last live park call returning to pickup.
+    /// The call can return immediately, so this does not prove a kernel wake.
+    pub park_return_to_pickup_ns: Option<u64>,
     pub exchange_ns: u64,
     /// Native SDK processing duration in nanoseconds, or `None` when SDK-side
     /// timing is absent/unavailable (logged explicitly as `unavailable`).
