@@ -887,3 +887,21 @@ fn late_callbacks_keep_only_complete_recent_misses_since_reset() {
         );
     }
 }
+
+#[test]
+fn stereo_float_output_preserves_bits_and_rejects_nonfinite_vector_and_tail_samples() {
+    let mut source = [[f32::from_bits(1), -0.0]; 129];
+    source[127] = [f32::MAX, f32::MIN];
+    let mut output = [0.0_f32; 258];
+    assert!(copy_host_chunk(&mut output, &source, 2));
+    for (sample, expected) in output.iter().zip(source.as_flattened()) {
+        assert_eq!(sample.to_bits(), expected.to_bits());
+    }
+    for index in [0, 15, 16, 255, 257] {
+        let mut invalid = source;
+        invalid.as_flattened_mut()[index] = f32::INFINITY;
+        output.fill(1.0);
+        assert!(!copy_host_chunk(&mut output, &invalid, 2));
+        assert_eq!(output, [0.0; 258]);
+    }
+}

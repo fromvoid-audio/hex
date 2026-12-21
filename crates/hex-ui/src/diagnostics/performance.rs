@@ -77,8 +77,12 @@ impl History {
             if let Some(p) = phases {
                 let _ = write!(
                     text,
-                    " playing={}->{} begin_block_ns={:?} render_ns={:?}",
-                    p.playing_at_entry, p.playing_at_exit, p.begin_block_ns, p.render_ns
+                    " playing={}->{} begin_block_ns={:?} render_ns={:?} post_render_ns={:?}",
+                    p.playing_at_entry,
+                    p.playing_at_exit,
+                    p.begin_block_ns,
+                    p.render_ns,
+                    p.post_render_ns
                 );
             }
             text.push('\n');
@@ -123,7 +127,7 @@ mod tests {
             commands_pending: 0,
             retirement_slots: 10,
             kind: AudioDiagnosticKind::CallbackTiming {
-                elapsed_ns: 3100000,
+                elapsed_ns: 4100000,
                 deadline_ns: 2902494,
                 start_interval_ns: Some(3500000),
                 phases: Some(CallbackPhases {
@@ -131,6 +135,7 @@ mod tests {
                     playing_at_exit: true,
                     begin_block_ns: Some(200000),
                     render_ns: Some(2700000),
+                    post_render_ns: Some(1100000),
                 }),
             },
         };
@@ -150,6 +155,7 @@ mod tests {
         assert!(!text.contains("seq=0 "));
         assert!(text.contains("seq=16 "));
         assert!(text.contains("render_ns=Some(2700000)"));
+        assert!(text.contains("post_render_ns=Some(1100000)"));
         assert!(text.contains("start_interval_ns=Some(3500000)"));
         assert!(text.contains("gap_ms=300"));
         assert!(!history.summary(Some(2), now).contains("seq="));

@@ -74,7 +74,7 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
     let start_ns = callback_clock.try_now_ns();
     let start = callback_clock.now_instant().unwrap_or_else(Instant::now);
     callback.with_host_callback_entry(start, |callback| {
-        // Miss-only tracing needs the preceding entry and both phases even
+        // Miss-only tracing needs the preceding entry and all phases even
         // though the deadline result is known only after the final chunk.
         let timing = status
             .audio_diagnostics_flags()
@@ -86,6 +86,7 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
         let playing_at_entry = timing && status.playing.load(Relaxed);
         let mut begin_block_ns = timing.then_some(0);
         let mut render_ns = timing.then_some(0);
+        let mut post_render_ns = timing.then_some(0);
         measure_phase(callback_clock, &mut begin_block_ns, || {
             callback.begin_block()
         });
@@ -162,24 +163,30 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
             let rendered = measure_phase(callback_clock, &mut render_ns, || {
                 callback.render(&mut block[..frames])
             });
-            let clock = sample_output_clock(info, offset_frames, origin);
-            callback.set_sample_recording_output_clock(clock);
-            if !finish_host_chunk(
-                callback,
-                chunk,
-                &mut block[..frames],
-                channels,
-                &rendered,
-                block_start_frame,
-                start,
-            ) {
+            let delivered = measure_phase(callback_clock, &mut post_render_ns, || {
+                let clock = sample_output_clock(info, offset_frames, origin);
+                callback.set_sample_recording_output_clock(clock);
+                if !finish_host_chunk(
+                    callback,
+                    chunk,
+                    &mut block[..frames],
+                    channels,
+                    &rendered,
+                    block_start_frame,
+                    start,
+                ) {
+                    return false;
+                }
+                for stereo in &block[..frames] {
+                    for channel in 0..2 {
+                        peaks[channel] = peaks[channel].max(stereo[channel].abs());
+                    }
+                }
+                true
+            });
+            if !delivered {
                 data[end_sample..complete].fill(T::from_sample(0.0));
                 break;
-            }
-            for stereo in &block[..frames] {
-                for channel in 0..2 {
-                    peaks[channel] = peaks[channel].max(stereo[channel].abs());
-                }
             }
             offset_frames += frames;
         }
@@ -198,6 +205,7 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
                     playing_at_exit: status.playing.load(Relaxed),
                     begin_block_ns,
                     render_ns,
+                    post_render_ns,
                 }),
             );
         }

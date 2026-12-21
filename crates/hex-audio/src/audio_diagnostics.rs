@@ -88,7 +88,7 @@ pub enum PublicationWaitReason {
 }
 
 /// Wall time across all chunks of one physical callback, including any
-/// descheduling. Neither phase is a measure of thread CPU time. Missing or
+/// descheduling. No phase is a measure of thread CPU time. Missing or
 /// regressing clock reads invalidate only the affected phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallbackPhases {
@@ -98,6 +98,8 @@ pub struct CallbackPhases {
     pub begin_block_ns: Option<u64>,
     /// Prepared rendering, including stream transitions and worker waits.
     pub render_ns: Option<u64>,
+    /// Host conversion, transport delivery, recording, analysis and chunk peaks.
+    pub post_render_ns: Option<u64>,
 }
 
 /// Copy-only payloads retain exact static/typed causes, never graphs or strings.

@@ -338,6 +338,7 @@ fn timing_distinguishes_stopped_start_and_stop_without_changing_deadline_account
         );
         assert_eq!(start_interval_ns.is_some(), index != 0);
         assert_eq!(deadline_ns, 2_666_666);
+        assert!(phases.post_render_ns.unwrap() <= elapsed_ns);
         misses += u64::from(elapsed_ns > deadline_ns);
         assert_eq!(control.status.deadline_misses.load(Acquire), misses);
     }
@@ -561,7 +562,12 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
         assert!(phases.playing_at_exit);
         assert_eq!(start_interval_ns.is_some(), playing);
         assert_eq!(deadline_ns, frames as u64 * 1_000_000_000 / 48_000);
-        assert!(phases.begin_block_ns.unwrap() + phases.render_ns.unwrap() <= elapsed_ns);
+        assert!(
+            phases.begin_block_ns.unwrap()
+                + phases.render_ns.unwrap()
+                + phases.post_render_ns.unwrap()
+                <= elapsed_ns
+        );
     }
     assert!(bridge_control.take_audio_diagnostic().is_none());
     assert!(host_1024.chunks_exact(2).all(|frame| frame == [0.75, -0.5]));
