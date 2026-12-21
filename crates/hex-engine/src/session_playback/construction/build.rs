@@ -164,6 +164,20 @@ impl SessionPlayback {
                 let Some(factory) = revision.session().mutable_instrument_factory(id) else {
                     continue;
                 };
+                // Arming live controls can extend the factory's worst-case tail.
+                // Match the compiler's saved patch, automation and modulation when
+                // the runtime can identify retired voices before reusing a slot.
+                let release_frames = if factory.supports_active_occurrence_ids()
+                    && !factory.steals_releasing_voices()
+                {
+                    revision
+                        .session()
+                        .authored_instrument_limits(id)
+                        .ok_or(SessionPlaybackError::RevisionTrackMismatch)?
+                        .max_release_tail_frames
+                } else {
+                    factory.max_release_tail_frames()
+                };
                 if source_routing.is_shared(receiver_index) {
                     if source_routing.receiver_index(receiver_index) != Some(receiver_index) {
                         continue;
@@ -187,7 +201,7 @@ impl SessionPlayback {
                             transport_loop_admission::admit_track(
                                 contributor_track,
                                 region,
-                                factory.max_release_tail_frames(),
+                                release_frames,
                                 factory.max_events_per_block(),
                                 factory.max_active_occurrences(),
                                 false,
@@ -200,7 +214,7 @@ impl SessionPlayback {
                     transport_loop_admission::admit_tracks(
                         &contributors,
                         region,
-                        factory.max_release_tail_frames(),
+                        release_frames,
                         factory.max_events_per_block(),
                         factory.max_active_occurrences(),
                     )?;
@@ -220,7 +234,7 @@ impl SessionPlayback {
                     let loop_voices = transport_loop_admission::admit_track(
                         track,
                         region,
-                        factory.max_release_tail_frames(),
+                        release_frames,
                         factory.max_events_per_block(),
                         factory.max_active_occurrences(),
                         factory.steals_releasing_voices(),
