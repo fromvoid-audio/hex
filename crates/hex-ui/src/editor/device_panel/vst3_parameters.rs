@@ -573,14 +573,16 @@ pub(in crate::editor) use render::{test_state, test_touch_state};
 use touch::*;
 pub(in crate::editor) use touch::{hosted_control_is_discrete, touched};
 
-pub(in crate::editor) fn mapped_knob(
+fn mapped_control(
     view: &EditorView,
     device: DeviceId,
     parameter: u32,
     source: hex_lattice_contract::ForeignProcessorBinding,
-) -> Option<Entity<NumericControl>> {
+) -> Option<(&Panel, &Knob)> {
     let panel = view.device_panel.vst3_parameters.panels.get(&device)?;
-    if panel.source != Some(source) || Some(panel.owner) != view.device_panel.owner {
+    if panel.source.is_some_and(|current| current != source)
+        || Some(panel.owner) != view.device_panel.owner
+    {
         return None;
     }
     let knob = panel.knobs.get(&parameter).or_else(|| {
@@ -590,9 +592,35 @@ pub(in crate::editor) fn mapped_knob(
             .filter(|(id, _)| *id == parameter)
             .map(|(_, knob)| knob)
     })?;
-    if knob.source != source || knob.output != panel.query.output_identity {
-        return None;
+    (knob.source == source && knob.output == panel.query.output_identity).then_some((panel, knob))
+}
+
+pub(in crate::editor) fn mapped_knob_syncing(
+    view: &EditorView,
+    device: DeviceId,
+    parameter: u32,
+    source: hex_lattice_contract::ForeignProcessorBinding,
+) -> bool {
+    let Some((panel, knob)) = mapped_control(view, device, parameter, source) else {
+        return false;
+    };
+    let gesture = &view.device_panel.gesture;
+    if let Some(active) = gesture.snapshot() {
+        return knob.owns(active.key) && gesture.has_pending_terminal();
     }
+    // A committed value is display-only until its page and control renew.
+    panel.retry_count < MAX_AUTOMATIC_RETRIES
+        && (panel.source.is_none() || knob.origin.get().context != panel.query.context)
+}
+
+pub(in crate::editor) fn mapped_knob(
+    view: &EditorView,
+    device: DeviceId,
+    parameter: u32,
+    source: hex_lattice_contract::ForeignProcessorBinding,
+) -> Option<Entity<NumericControl>> {
+    let (panel, knob) = mapped_control(view, device, parameter, source)?;
+    panel.source?;
     knob.control.as_numeric().cloned()
 }
 

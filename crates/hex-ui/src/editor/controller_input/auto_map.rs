@@ -112,16 +112,36 @@ impl EditorView {
         }
     }
 
+    pub(in crate::editor) fn drain_mapped_motion(
+        &self,
+        take: impl FnOnce() -> KnobMotion,
+    ) -> KnobMotion {
+        // Leave motion in the bounded MIDI accumulator while this exact knob
+        // is renewing. Changing target resets the accumulator's epoch.
+        if let Some((generation, Target::Plugin(device, parameter, source))) =
+            &self.recording.controller_input.mapping.target
+            && *generation == self.project_generation
+            && super::super::device_panel::vst3_parameters::mapped_knob_syncing(
+                self, *device, *parameter, *source,
+            )
+        {
+            return KnobMotion::Steps(0);
+        }
+        take()
+    }
+
     pub(in crate::editor) fn tick_auto_mapping(&mut self, cx: &mut Context<Self>) {
         let input = &self.recording.controller_input;
         if input.mapping.target.is_none() {
             return;
         }
         let Some(handle) = &input.handle else { return };
-        let motion = handle.take_knob_motion();
+        if !input.has_selected_ports() || self.has_strict_blocking_modal() {
+            let _ = handle.take_knob_motion();
+            return;
+        }
+        let motion = self.drain_mapped_motion(|| handle.take_knob_motion());
         if motion != KnobMotion::Steps(0)
-            && input.has_selected_ports()
-            && !self.has_strict_blocking_modal()
             && let Some(control) = self.mapped_knob()
         {
             control.update(cx, |knob, cx| match motion {
