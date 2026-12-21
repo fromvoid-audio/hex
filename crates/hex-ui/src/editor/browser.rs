@@ -239,6 +239,17 @@ enum BrowserItemKey {
     ProjectSample(u64, u64, hex_project::AssetId),
 }
 
+impl BrowserItemKey {
+    fn content_tag(&self) -> &'static str {
+        match self {
+            Self::Entry(_, kind) => content::file(*kind),
+            Self::ProjectSample(..) => "sample",
+            Self::Device(..) => "device",
+            Self::Plugin(path, class) => content::plugin(class, path),
+        }
+    }
+}
+
 /// Canonical persistent tag identity for any browser item (file/folder/preset/project
 /// path or non-path native device / VST3 / CLAP plug-in key).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

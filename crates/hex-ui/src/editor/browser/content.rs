@@ -1,5 +1,5 @@
 //! Built-in browser tags come from typed rows and never change the user's catalog.
-use super::{BrowserItemKey, EntryKind};
+use super::EntryKind;
 use hex_engine::NativeDeviceClass;
 use hex_plugin_catalog::{PluginRole, RowClass};
 use std::borrow::Cow;
@@ -58,17 +58,6 @@ pub(super) fn plugin_role(role: PluginRole) -> &'static str {
     match role {
         PluginRole::Instrument => "instrument",
         PluginRole::Effect => "audio effect",
-    }
-}
-
-impl BrowserItemKey {
-    pub(super) fn content_tag(&self) -> &'static str {
-        match self {
-            Self::Entry(_, kind) => file(*kind),
-            Self::ProjectSample(..) => "sample",
-            Self::Device(..) => "device",
-            Self::Plugin(path, class) => plugin(class, path),
-        }
     }
 }
 
