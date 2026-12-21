@@ -203,6 +203,41 @@ fn current_format_requires_exact_valid_arrangement_name_inventory() {
 }
 
 #[test]
+fn split_loop_restores_its_source_phase_after_reopening() {
+    let (mut editor, _, _, clip) = fixture();
+    editor
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
+            clip,
+            source_length: BeatTime::ONE,
+            source_start: BeatTime::ZERO,
+            loop_start: BeatTime::ZERO,
+            loop_end: BeatTime::ONE,
+            looping: true,
+            length: BeatTime::from_quarters(1_000_000).unwrap(),
+        }))
+        .unwrap();
+    let Created::Clip(right) = editor
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
+            clip,
+            beat: BeatTime::from_ratio(19, 2).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("right clip")
+    };
+    let restored = decode(&encode(editor.project()).unwrap()).unwrap();
+    assert_eq!(restored, *editor.project());
+    let tail = restored.midi_clip(right).unwrap();
+    assert!(tail.looping());
+    assert_eq!(
+        tail.source_playback()
+            .unwrap()
+            .source_phase_at_elapsed(BeatTime::ZERO),
+        Some(BeatTime::from_ratio(1, 2).unwrap())
+    );
+}
+
+#[test]
 fn range_split_roundtrips_complete_mixed_state_and_history() {
     let (mut builder, track, audio, midi) = fixture();
     builder

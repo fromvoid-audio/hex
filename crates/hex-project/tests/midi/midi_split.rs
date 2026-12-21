@@ -110,45 +110,50 @@ fn one_shot_split_materializes_a_carried_gate_into_a_finite_right_source() {
 }
 
 #[test]
-fn loop_split_materializes_carry_and_later_loop_onsets_without_repeating_the_carry() {
-    let (mut intro, intro_clip) = editor_with_clip(true, 1, 8, 12);
-    let Created::Clip(right) = intro
-        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
-            clip: intro_clip,
-            beat: beat(14),
-        }))
-        .expect("split in intro then loop")
-    else {
-        panic!("right clip id")
-    };
-    let right = intro.project().midi_clip(right).expect("right");
-    assert_eq!(right.source_start(), BeatTime::ZERO);
-    assert_eq!(right.source_length(), beat(8));
-    assert!(!right.looping());
-    assert_eq!(right.notes().len(), 2);
-    assert_eq!(right.notes()[0].start(), BeatTime::ZERO);
-    assert_eq!(right.notes()[0].duration(), beat(1));
-    assert_eq!(right.notes()[1].start(), beat(5));
-    assert_eq!(right.notes()[1].duration(), beat(2));
-
-    let (mut repeating, repeating_clip) = editor_with_clip(true, 3, 8, 16);
-    let Created::Clip(right) = repeating
-        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
-            clip: repeating_clip,
-            beat: beat(18),
-        }))
-        .expect("split after loop phase advance")
-    else {
-        panic!("right clip id")
-    };
-    let right = repeating.project().midi_clip(right).expect("right");
-    assert_eq!(right.source_length(), beat(8));
-    assert!(!right.looping());
-    assert_eq!(right.notes().len(), 2);
-    assert_eq!(right.notes()[0].start(), BeatTime::ZERO);
-    assert_eq!(right.notes()[0].duration(), beat(1));
-    assert_eq!(right.notes()[1].start(), beat(5));
-    assert_eq!(right.notes()[1].duration(), beat(2));
+fn loop_split_chases_a_carry_once_in_the_intro_and_in_later_cycles() {
+    for (source_start, length, cut) in [(1, 12, 14), (3, 16, 18)] {
+        let (mut editor, clip) = editor_with_clip(true, source_start, 8, length);
+        let Created::Clip(right) = editor
+            .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
+                clip,
+                beat: beat(cut),
+            }))
+            .unwrap()
+        else {
+            panic!("right clip id")
+        };
+        let right = editor.project().midi_clip(right).unwrap();
+        assert_eq!(right.source_start(), beat(source_start));
+        assert_eq!(right.source_length(), beat(8));
+        assert!(right.looping());
+        assert_eq!(right.notes().len(), 2);
+        let playback = right.source_playback().unwrap();
+        let gates: Vec<_> = right
+            .notes()
+            .iter()
+            .flat_map(|note| {
+                playback
+                    .note_occurrences(note.start(), note.duration())
+                    .unwrap()
+                    .iter()
+                    .map(move |hit| {
+                        (
+                            note.pitch(),
+                            hit.timeline_start(),
+                            hit.gate_duration(),
+                            hit.starts_inside_gate(),
+                        )
+                    })
+            })
+            .collect();
+        assert_eq!(
+            gates,
+            [
+                (67, BeatTime::ZERO, beat(1), true),
+                (67, beat(5), beat(2), false)
+            ]
+        );
+    }
 }
 
 #[test]
@@ -358,7 +363,7 @@ fn exhausted_id_space_refuses_split_without_mutating_history() {
 }
 
 #[test]
-fn split_limit_counts_only_the_repeats_materialized_on_the_right() {
+fn long_loop_split_preserves_one_pattern_notes_and_controllers() {
     let length = MAX_NOTES as u64 + 2;
     let (mut editor, clip) = editor_with_clip(true, 0, 1, length);
     let kind = hex_project::MidiLaneKind::PitchBend;
@@ -395,15 +400,53 @@ fn split_limit_counts_only_the_repeats_materialized_on_the_right() {
         editor.project().midi_clip(clip).unwrap().length(),
         beat(length)
     );
+    let Created::Clip(right) = editor
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
+            clip,
+            beat: beat(11),
+        }))
+        .expect("split near the start of a long loop")
+    else {
+        panic!("right clip")
+    };
+    let split = editor.project().snapshot();
+    let tail = editor.project().midi_clip(right).unwrap();
+    assert!(tail.looping());
+    assert_eq!(tail.notes().len(), 1);
+    assert_eq!(tail.expression_lane(kind).unwrap().points, [point]);
+    assert_eq!(
+        tail.source_playback()
+            .unwrap()
+            .note_occurrences(BeatTime::ZERO, beat(1))
+            .unwrap()
+            .count(),
+        length - 1
+    );
+    assert_eq!(
+        Project::from_snapshot(split.clone()).unwrap(),
+        *editor.project()
+    );
+    let note = tail.notes()[0].id();
+    editor
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiNotes {
+            clip: right,
+            notes: vec![note],
+        }))
+        .unwrap();
     assert!(
         editor
-            .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
-                clip,
-                beat: beat(11)
-            }))
-            .is_err()
+            .project()
+            .midi_clip(right)
+            .unwrap()
+            .notes()
+            .is_empty()
     );
-    assert!(editor.can_redo());
+    assert_eq!(editor.project().midi_clip(clip).unwrap().notes().len(), 1);
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), split);
+    assert!(editor.undo());
+    assert!(editor.redo());
+    assert_eq!(editor.project().snapshot(), split);
 }
 
 #[test]

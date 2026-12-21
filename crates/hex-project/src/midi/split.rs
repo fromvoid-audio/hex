@@ -1,4 +1,4 @@
-//! Bounded materialization of the right-hand MIDI clip and its expression.
+//! Split looped sources by playback window. Materialize only one-shot tails.
 use super::{
     MidiClip, MidiNote, MidiSource, clip_count,
     expression::{materialize_expression_lanes, materialize_note_expression},
@@ -100,15 +100,23 @@ fn split_halves(
     if let Some(window) = original.content_view {
         return directed_halves(original, window, beat, left_length, right_length);
     }
-    // Materialize the finite playback that belongs in the right
-    // region. This includes a clipped occurrence already sounding at
-    // the cut and every later loop onset, without repeating the carry
-    // note at subsequent loop iterations.
     let right_offset = original
         .playback_offset
         .raw()
         .checked_add(left_length.raw())
         .ok_or(Invalid("midi split source window overflow"))?;
+    if original.looping() {
+        // The same elapsed window as a left trim chases a crossing gate
+        // once and keeps notes, expression and volume on their source clock.
+        // split_clip assigns independent note identities to the new pattern.
+        let left = original.retained_prefix(left_length)?;
+        let mut right = original;
+        right.start = beat;
+        right.length = right_length;
+        right.playback_offset = BeatTime::from_raw(right_offset);
+        right.source_playback()?;
+        return Ok((left, right));
+    }
     let playback = original
         .source()
         .playback_for_duration(right_length)?

@@ -575,8 +575,7 @@ fn aggregate_volume_budget_refuses_a_copy_atomically_with_ids_history_and_redo_i
 }
 
 #[test]
-fn split_and_arrangement_overwrite_materialize_real_loop_seam_limits_without_changing_left_source()
-{
+fn split_and_arrangement_overwrite_preserve_loop_seam_gains_without_changing_left_source() {
     let (mut editor, track, clip) = fixture();
     editor
         .execute(Command::from(
@@ -608,7 +607,16 @@ fn split_and_arrangement_overwrite_materialize_real_loop_seam_limits_without_cha
     else {
         panic!("split")
     };
-    let right_volume = editor.project().midi_clip_volume(right).unwrap();
+    let right = editor.project().midi_clip(right).unwrap();
+    assert_eq!(right.volume(), &volume());
+    let right_volume = right
+        .volume()
+        .materialized(
+            right.source_playback().unwrap(),
+            BeatTime::ZERO,
+            right.length(),
+        )
+        .unwrap();
     assert_eq!(right_volume.gain_at(BeatTime::ZERO).linear(), 3.0);
     assert_eq!(right_volume.gain_before(beat(1)).linear(), 2.0);
     assert_eq!(right_volume.gain_at(beat(1)).linear(), 1.0);
