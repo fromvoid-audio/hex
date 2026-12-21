@@ -533,6 +533,7 @@ impl Session {
                 ..self.resident_seek_inputs(admission, current, None)?
             };
             let media = self.media_bank();
+            let prepare_start = Instant::now();
             let mut snapshot = inputs.prepare_transition(
                 self.project(),
                 edit.project(),
@@ -546,6 +547,7 @@ impl Session {
                 },
                 context,
             )?;
+            let prepare_time = prepare_start.elapsed();
             snapshot.source_origin = ResidentSourceOrigin::CanonicalCandidate;
             if plugin
                 .or(proposal_control)
@@ -554,6 +556,7 @@ impl Session {
                 return Err(SessionError::Invalid("device insertion was cancelled"));
             }
             let metadata = canonical_metadata(&snapshot, context);
+            let publish_start = Instant::now();
             inputs.publish_tagged_with_policy(
                 &mut snapshot,
                 edit.project(),
@@ -572,6 +575,8 @@ impl Session {
             Ok(Some(Pending {
                 edit,
                 prepared: Prepared::Resident(Box::new(Resident {
+                    prepare_time,
+                    publish_time: publish_start.elapsed(),
                     snapshot,
                     receipt: Receipt(receipt),
                     predecessor: installed,

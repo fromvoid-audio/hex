@@ -1427,7 +1427,37 @@ fn refusal_and_expiry_keep_the_predecessor_and_leave_no_undo() {
 #[test]
 fn confirmed_device_insert_commits_only_the_second_exact_receipt() {
     let (service, fixture, initial) = service();
+    use crate::service::diagnostics::{DiagnosticObserver, DiagnosticStage};
+    let (send, outcomes) = std::sync::mpsc::channel();
+    service
+        .set_diagnostic_observer(Arc::new(DiagnosticObserver::new(move |event| {
+            if matches!(event.stage, DiagnosticStage::OutcomeReady { .. }) {
+                send.send(event.details.clone()).unwrap();
+            }
+        })))
+        .unwrap();
     let offer = offer_insert(&service, &fixture);
+    let staged = outcomes.try_recv().unwrap();
+    let offered = outcomes.try_recv().unwrap();
+    for field in ["device_prepare_us=", "device_publish_us="] {
+        assert!(
+            staged.split_whitespace().any(|token| token
+                .strip_prefix(field)
+                .is_some_and(|v| v.parse::<u64>().is_ok())),
+            "{field} missing from {staged}"
+        );
+        assert!(!offered.contains(field));
+    }
+    for line in [&staged, &offered] {
+        assert!(
+            line.contains(&format!(
+                "device_revision={}",
+                offer.submission().audio_revision
+            )),
+            "{line}"
+        );
+    }
+    assert!(offered.contains("device_confirmation=true"));
     let files = SavedFile::new();
     let path = files.0.join("session.hex");
     service.submit(Request::SaveNew(path.clone())).unwrap();
@@ -1474,6 +1504,10 @@ fn confirmed_device_insert_commits_only_the_second_exact_receipt() {
         thread::sleep(Duration::from_millis(1));
     };
     let committed = receive(&service);
+    let terminal = outcomes.try_iter().last().unwrap();
+    assert!(terminal.contains("device_outcome=Installed"), "{terminal}");
+    assert!(terminal.contains(&format!("device_revision={}", submission.audio_revision)));
+    assert!(!terminal.contains("device_prepare_us="));
     assert_eq!(
         committed.device_insert_complete,
         Some(DeviceInsertCompletion {

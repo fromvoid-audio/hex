@@ -159,6 +159,7 @@ pub(super) enum TimedEdit {
     Section,
     TrackSwitch,
     Paste,
+    DeviceInsert(super::ResidentGraphSubmission),
 }
 
 pub(super) struct Hooks {
@@ -358,6 +359,25 @@ impl Hooks {
         if let Some(worker) = worker {
             description.field("worker_us", format_args!("{}", worker.as_micros()));
         }
+        // The initial worker outcome precedes the audio receipt. A confirmed
+        // retry uses a different revision, so report each exact submission.
+        if !received {
+            let submission = if let Some(offer) = &event.device_insert_confirmation {
+                description.field("device_confirmation", format_args!("true"));
+                Some(offer.submission())
+            } else if let Some(done) = &event.device_insert_complete {
+                description.field("device_outcome", format_args!("{:?}", done.outcome));
+                Some(done.submission)
+            } else if let Some((TimedEdit::DeviceInsert(submission), _)) = edit {
+                Some(submission)
+            } else {
+                None
+            };
+            if let Some(id) = submission {
+                description.field("device_output", format_args!("{}", id.output_identity));
+                description.field("device_revision", format_args!("{}", id.audio_revision));
+            }
+        }
         if let Some((kind, phases)) = edit {
             let fields: &[(&str, Duration)] = match kind {
                 TimedEdit::Section => &[
@@ -368,6 +388,10 @@ impl Hooks {
                     ("section_publish_us", phases.publish),
                     ("section_finish_us", phases.finish),
                     ("section_view_us", phases.view),
+                ],
+                TimedEdit::DeviceInsert(_) => &[
+                    ("device_prepare_us", phases.prepare),
+                    ("device_publish_us", phases.publish),
                 ],
                 TimedEdit::Paste => &[
                     ("paste_edit_us", phases.edit),
