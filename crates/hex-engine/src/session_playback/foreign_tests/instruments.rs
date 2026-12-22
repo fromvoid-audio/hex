@@ -6617,3 +6617,55 @@ fn live_v_paste_restarts_audio_history_without_cutting_a_held_vst3_note() {
     assert_eq!(endpoint.notes.len(), 1);
     assert_eq!(endpoint.notes[0].2.kind, Off);
 }
+
+#[test]
+fn keyboard_selection_preserves_both_vst3_gates_and_routes_new_keys() {
+    use crate::playback::{Playback, PlaybackCommand};
+    let (mut editor, first) = fixture();
+    let a = editor.project().tracks()[0].id();
+    let (b, second) = add_second_synth(&mut editor);
+    let revision = prepare_instruments(&editor, first, Some(second), true, 1).unwrap();
+    let mut active = Playback::from_prepared(Arc::clone(&revision));
+    active.apply(PlaybackCommand::Play);
+    let mut endpoint = MultiEndpoint::default();
+    let mut frames = [[0.0; 2]; 128];
+    active
+        .render_with_foreign_processors(&mut frames, None, None, None, &mut endpoint)
+        .unwrap();
+    assert_eq!(endpoint.notes.len(), 2);
+    for track in [a, b, a, b] {
+        let keys = Arc::new(hex_live_input::ComputerKeyboardInput::default());
+        let mut next = Playback::from_prepared(Arc::clone(&revision));
+        next.prepare_computer_keyboard(editor.project(), track, Arc::clone(&keys))
+            .unwrap();
+        next.request_keyboard_selection();
+        next.try_inherit_runtime_in_control_context(&mut active, Some(1), Some(1))
+            .unwrap();
+        active.cancel_computer_keyboard();
+        endpoint.notes.clear();
+        next.render_with_foreign_processors(&mut frames, None, None, None, &mut endpoint)
+            .unwrap();
+        assert!(endpoint.notes.is_empty());
+        assert!(frames.iter().all(|frame| frame[0] > 0.0));
+        let device = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id()
+            .value();
+        for (key, kind) in [(Some((73, 100, 1)), On), (None, Off)] {
+            keys.set_key(0, key).unwrap();
+            endpoint.notes.clear();
+            next.render_with_foreign_processors(&mut frames, None, None, None, &mut endpoint)
+                .unwrap();
+            assert_eq!(endpoint.notes.len(), 1);
+            let (owner, _, note) = endpoint.notes[0];
+            assert_eq!(owner, device);
+            assert_eq!(note.pitch, 73);
+            assert_eq!(note.kind, kind);
+        }
+        active = next;
+    }
+}

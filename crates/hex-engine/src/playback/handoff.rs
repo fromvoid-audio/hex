@@ -406,13 +406,20 @@ impl Playback {
         generation: Option<u64>,
         previous_generation: Option<u64>,
     ) -> Result<(), PlaybackHandoffError> {
-        self.try_inherit_runtime_impl(
-            previous,
-            generation.is_some() && generation == previous_generation,
-            false,
-            false,
-            None,
-        )
+        let same_generation = generation.is_some() && generation == previous_generation;
+        if same_generation
+            && self.can_switch_keyboard_from(previous)
+            && let (PlaybackRuntime::Session(next), PlaybackRuntime::Session(old)) =
+                (&mut self.runtime, &mut previous.runtime)
+        {
+            next.swap_keyboard_inputs(old);
+            std::mem::swap(next, old);
+            previous.cancel_computer_keyboard();
+            self.inherit_metronome(previous);
+            std::mem::swap(&mut self.transport_fade, &mut previous.transport_fade);
+            return Ok(());
+        }
+        self.try_inherit_runtime_impl(previous, same_generation, false, false, None)
     }
 
     /// Use the graph-owned comparison data; the publication owner must validate

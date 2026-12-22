@@ -378,6 +378,26 @@ impl SessionPlayback {
         Ok((window, report))
     }
 
+    pub(crate) fn preview_keyboard_selection(
+        &self,
+        maximum_frames: usize,
+        playing: Option<bool>,
+        visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
+    ) -> Result<(StreamChunkWindow, SessionHandoffReport), SessionPlaybackError> {
+        let window = self
+            .visit_ordinary_stream_chunk(maximum_frames, playing, visit)
+            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+        Ok((
+            window,
+            SessionHandoffReport {
+                cancelled_pending: [None; MAX_TRACKS],
+                cancelled_pending_len: 0,
+                running_audio_restart: false,
+                restarted_midi_chase: false,
+            },
+        ))
+    }
+
     /// Enumerate the next chunk's streamed page coverage without mutation.
     /// Visitors borrow metadata only and must use preallocated storage on audio.
     /// A visitor refusal leaves this runtime unchanged; partial visitor storage

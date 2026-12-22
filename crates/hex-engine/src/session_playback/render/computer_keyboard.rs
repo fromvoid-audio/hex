@@ -2,6 +2,49 @@
 use super::*;
 
 impl SessionPlayback {
+    pub(crate) fn can_switch_keyboard_from(&self, old: &Self) -> bool {
+        old.playing()
+            && self.handoff_policy.candidate_admission_open
+            && self.capture_gain.capture_epoch < u64::MAX
+            && old.capture_gain.capture_epoch < u64::MAX
+            && Arc::ptr_eq(&self.revision, &old.revision)
+            && self.loop_region() == old.loop_region()
+            && !self.handoff_policy.live_restart
+            && !self.handoff_policy.require_continuous_insert
+            && !self.handoff_policy.current_sampler_console
+            && !old.handoff_policy.current_sampler_console
+            && self.aux_routers.browser_audition.pending_track().is_none()
+            && !old.midi_capture_active()
+            && !old.foreign_arrangement.has_live_gates()
+            && old
+                .live_input
+                .computer_keyboard
+                .as_ref()
+                .is_none_or(|k| !k.has_performance_voices())
+            && (self.live_input.computer_keyboard.is_some()
+                || self.foreign_arrangement.has_keyboard())
+    }
+
+    /// Keep all authored voices, delay lines and processor clocks on the
+    /// running owner. The unused candidate retires the old input on control.
+    pub(crate) fn swap_keyboard_inputs(&mut self, old: &mut Self) {
+        // Invalidate pre-publication capture plans on both owners, just as
+        // the general handoff does, even though the mixer stays in place.
+        self.capture_gain.capture_epoch += 1;
+        old.capture_gain.capture_epoch += 1;
+        self.handoff_policy.candidate_admission_open = false;
+        std::mem::swap(
+            &mut self.live_input.computer_keyboard,
+            &mut old.live_input.computer_keyboard,
+        );
+        std::mem::swap(
+            &mut self.live_input.live_expression,
+            &mut old.live_input.live_expression,
+        );
+        self.foreign_arrangement
+            .swap_keyboard(&mut old.foreign_arrangement);
+    }
+
     pub(crate) fn prepare_foreign_keyboard(
         &mut self,
         track: hex_project::TrackId,
