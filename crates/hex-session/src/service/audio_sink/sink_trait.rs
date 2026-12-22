@@ -207,7 +207,8 @@ pub trait WorkerAudioSink: Send {
         ))
     }
     /// Wait for the exact audio terminal of an edit that changes a revision
-    /// with active source effects. A submission alone cannot commit history.
+    /// with active source effects or a hosted mixer/history transition.
+    /// A submission alone cannot commit history.
     fn confirm_source_effect_publication(
         &mut self,
         _context: AudioSourceContext,

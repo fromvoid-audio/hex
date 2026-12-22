@@ -579,6 +579,11 @@ impl Session {
             &transition,
             Transition::SectionCommand { .. } | Transition::SectionHistory { .. }
         );
+        // A rejected hosted handoff must leave history and the visible mixer
+        // on the graph that is still audible.
+        let history_or_switch = matches!(&transition, Transition::History { .. })
+            || matches!(&transition, Transition::Command(command)
+                if crate::service::worker::is_track_switch(command));
         let plugin_parameter = matches!(&transition, Transition::PluginParameter(_))
             || matches!(
                 &transition,
@@ -728,9 +733,11 @@ impl Session {
                         })?;
                 } else if changed
                     && [source, project].into_iter().any(|project| {
-                        project.native_sources().iter().any(|unit| {
-                            unit.receiver().is_some() && !unit.post_instrument_effects().is_empty()
-                        })
+                        (history_or_switch && project_has_vst3_devices(project))
+                            || project.native_sources().iter().any(|unit| {
+                                unit.receiver().is_some()
+                                    && !unit.post_instrument_effects().is_empty()
+                            })
                     })
                 {
                     sink.confirm_source_effect_publication(context, accepted)
