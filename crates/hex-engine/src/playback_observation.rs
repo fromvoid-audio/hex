@@ -75,6 +75,9 @@ struct SessionGates {
 #[derive(Debug)]
 pub struct PreparedMidiActivity {
     tracks: Vec<TrackGates>,
+    // Keep render-work iteration in graph order while serving display-rate
+    // queries from a compact index sorted by canonical track ID.
+    track_index: Vec<(TrackId, usize)>,
     session: Vec<SessionGates>,
     timing: PreparedTempoMap,
     periodic: Option<PreparedPeriodicSessionTempo>,
@@ -205,11 +208,11 @@ impl PreparedPlaybackObservation {
         )?;
         add(
             &mut bytes,
-            revision
-                .arrangement()
-                .tracks()
-                .len()
-                .checked_mul(std::mem::size_of::<TrackGates>() + meter_backing_bytes()),
+            revision.arrangement().tracks().len().checked_mul(
+                std::mem::size_of::<TrackGates>()
+                    + std::mem::size_of::<(TrackId, usize)>()
+                    + meter_backing_bytes(),
+            ),
         )?;
         for track in revision.arrangement().tracks() {
             if let Some(source) = &track.instrument {
@@ -301,6 +304,9 @@ impl PreparedPlaybackObservation {
                 has_instrument: track.instrument.is_some(),
             });
         }
+        let mut track_index = reserved(tracks.len())?;
+        track_index.extend(tracks.iter().enumerate().map(|(i, item)| (item.track, i)));
+        track_index.sort_unstable_by_key(|&(id, _)| id);
         let mut session = reserved(midi.activity_midi_clips().count())?;
         for clip in midi.activity_midi_clips() {
             session.push(SessionGates {
@@ -323,6 +329,7 @@ impl PreparedPlaybackObservation {
             native_parameter_input: revision.native_parameter_input_target(),
             activity: PreparedMidiActivity {
                 tracks,
+                track_index,
                 session,
                 timing: revision.session().timing().observation_copy()?,
                 periodic,
@@ -358,11 +365,7 @@ impl PreparedPlaybackObservation {
     /// Admitted algorithmic facts. Correlate this observation with the actual
     /// applied audio revision before displaying them.
     pub fn track_latency(&self, track: TrackId) -> Option<OutputLatency> {
-        self.activity
-            .tracks
-            .iter()
-            .find(|item| item.track == track)?
-            .latency
+        self.activity.track(track)?.latency
     }
     pub fn return_latency(&self, id: hex_project::ReturnId) -> Option<OutputLatency> {
         self.returns.iter().find(|item| item.id == id)?.latency
@@ -394,9 +397,7 @@ impl PreparedPlaybackObservation {
     /// The caller must match this observation to the applied audio revision.
     pub fn track_output_meter(&self, track: TrackId) -> Option<&hex_lattice::DeviceMeter> {
         self.activity
-            .tracks
-            .iter()
-            .find(|item| item.track == track)
+            .track(track)
             .map(|item| item.output_meter.as_ref())
     }
     /// Borrow a return's independently drained post-fader peak.
@@ -452,6 +453,12 @@ impl PreparedPlaybackObservation {
             .checked_add(self.returns.len().checked_mul(meter_backing_bytes())?)?
             .checked_add(
                 self.activity
+                    .track_index
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<(TrackId, usize)>())?,
+            )?
+            .checked_add(
+                self.activity
                     .tracks
                     .capacity()
                     .checked_mul(std::mem::size_of::<TrackGates>())?,
@@ -495,10 +502,16 @@ impl PreparedPlaybackObservation {
     }
 }
 impl PreparedMidiActivity {
+    fn track(&self, id: TrackId) -> Option<&TrackGates> {
+        let index = self
+            .track_index
+            .binary_search_by_key(&id, |&(track, _)| track)
+            .ok()?;
+        self.tracks.get(self.track_index[index].1)
+    }
+
     pub fn route_track(&self, track: TrackId) -> Result<TrackId, Invalid> {
-        self.tracks
-            .iter()
-            .find(|candidate| candidate.track == track)
+        self.track(track)
             .map(|candidate| candidate.route)
             .ok_or(Invalid("midi activity track is unavailable"))
     }
@@ -580,9 +593,7 @@ impl PreparedMidiActivity {
         match owner {
             SessionPlaybackOwner::Arrangement => {
                 let source = self
-                    .tracks
-                    .iter()
-                    .find(|source| source.track == track)
+                    .track(track)
                     .ok_or(Invalid("midi activity track is unavailable"))?;
                 if !source.has_instrument {
                     return Ok((keys, velocities));
@@ -748,6 +759,40 @@ mod tests {
     use super::*;
     use crate::signal_graph::tests::{fixture, prepare};
     use hex_project::Command;
+
+    #[test]
+    fn reordered_tracks_keep_meter_latency_and_route_identity() {
+        let mut f = fixture(&[&[3], &[7], &[5]], 32);
+        let [a, b, c] = f.tracks[..] else {
+            panic!("three tracks")
+        };
+        f.editor
+            .execute(Command::from(hex_project::TrackCommand::MoveTrackBefore {
+                track: c,
+                before: Some(a),
+            }))
+            .unwrap();
+        let revision = prepare(&f).unwrap();
+        let observation = PreparedPlaybackObservation::prepare_on_control(&revision).unwrap();
+        let mut meters = observation.render_work_meters();
+        for (track, latency) in [(c, 5), (a, 3), (b, 7)] {
+            let (owner, work) = meters.next().unwrap();
+            assert_eq!(owner, crate::OutputCaptureId::Track(track));
+            assert!(std::ptr::eq(
+                work,
+                observation.track_output_meter(track).unwrap().render_work()
+            ));
+            assert_eq!(
+                observation.track_latency(track).unwrap().local_frames,
+                latency
+            );
+            assert_eq!(observation.activity().route_track(track).unwrap(), track);
+        }
+        let missing = fixture(&[&[], &[], &[], &[]], 32).tracks[3];
+        assert!(observation.track_output_meter(missing).is_none());
+        assert!(observation.track_latency(missing).is_none());
+        assert!(observation.activity().route_track(missing).is_err());
+    }
 
     #[test]
     fn processor_observation_resolves_generator_identity_and_charges_scalar_storage() {
