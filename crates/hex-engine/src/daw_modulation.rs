@@ -1395,10 +1395,10 @@ mod tests {
         assert!((ducked[15000][0] - baseline[15000][0]).abs() < 1e-5);
     }
 
-    #[test]
-    fn mixer_modulation_covers_all_six_targets_and_renders_audibly() {
-        let frames = 1_024;
-        let (mut editor, track, assets) = constant_audio_project(frames, 0.5);
+    fn add_return_and_host(
+        editor: &mut Editor,
+        track: TrackId,
+    ) -> (ReturnId, hex_project::DeviceId) {
         let Created::ReturnTrack(ret) = editor
             .execute(Command::from(TrackCommand::AddReturnTrack {
                 name: "ret".into(),
@@ -1417,6 +1417,84 @@ mod tests {
         else {
             panic!("host");
         };
+        (ret, host)
+    }
+
+    #[test]
+    fn send_modulation_preserves_track_gain_ramp() {
+        let frames = 1_024;
+        let (mut editor, track, assets) = constant_audio_project(frames, 0.5);
+        let (ret, host) = add_return_and_host(&mut editor, track);
+
+        let next = editor.project().next_identity();
+        let source = ModulationSourceId::new(next).unwrap();
+        let modulation = DeviceModulation::new(
+            vec![Modulator {
+                id: source,
+                color: ElementColor::default(),
+                enabled: true,
+                state: lfo_state(48.0),
+            }],
+            vec![DeviceModulationRoute {
+                id: ModulationRouteId::new(next + 1).unwrap(),
+                source,
+                output: ModulationOutputId::MAIN,
+                destination: ModulationDestination::Mixer(MixerModulationTarget::TrackSend {
+                    track,
+                    return_track: ret,
+                }),
+                amount: ModulationAmount::new(1.0).unwrap(),
+                range: ModulationRange::default(),
+                enabled: true,
+            }],
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+                device: host,
+                modulation,
+            }))
+            .unwrap();
+        // Isolate the dry output while the send remains modulated.
+        editor
+            .execute(Command::from(TrackCommand::ToggleReturnMute(ret)))
+            .unwrap();
+        let prepare = |project: &Project| {
+            SessionPlayback::new(Arc::new(
+                PreparedRevision::prepare(project, &assets, Arc::new(SineTable::new()), None)
+                    .unwrap(),
+            ))
+            .unwrap()
+        };
+        let mut old = prepare(editor.project());
+        old.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut before = [[0.0; 2]; 64];
+        old.render(&mut before).unwrap();
+        let level = before[63][0];
+        assert!(level > 0.1);
+        editor
+            .execute(Command::from(TrackCommand::Gain { track, gain: 0.0 }))
+            .unwrap();
+        let mut next = prepare(editor.project());
+        next.try_inherit_state_from(&mut old).unwrap();
+        let mut output = [[0.0; 2]; 256];
+        for block in output.chunks_mut(32) {
+            next.render(block).unwrap();
+        }
+        for (i, frame) in output.iter().enumerate() {
+            let expected = level * (1.0 - (i + 1) as f32 / 240.0).max(0.0);
+            assert!(
+                frame.iter().all(|sample| (sample - expected).abs() < 1e-5),
+                "frame {i}: {frame:?}, expected {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn mixer_modulation_covers_all_six_targets_and_renders_audibly() {
+        let frames = 1_024;
+        let (mut editor, track, assets) = constant_audio_project(frames, 0.5);
+        let (ret, host) = add_return_and_host(&mut editor, track);
 
         let next = editor.project().next_identity();
         let source_id = ModulationSourceId::new(next).unwrap();

@@ -298,11 +298,12 @@ impl SessionPlayback {
                 .iter()
                 .any(|k| k.track() == self.scratch.routes[index].id);
         let shared_source = ctx.revision.source_routing().is_shared(index);
+        // A modulated send still needs the dry fader ramp. The mixer follows
+        // per-frame gain or pan overrides before consulting this ramp.
         let smoothing = self.scratch.track_faders[index].active()
             && !track.has_gain_automation()
             && recording_override.is_none()
-            && !mixer_recording_track
-            && !daw_modulated_track;
+            && !mixer_recording_track;
         let has_source_effects = self.source_effects.has_chain(index);
         let power_off_slot = self.tails.receiver_power_off_slots[index]
             .map(usize::from)
