@@ -138,7 +138,8 @@ class LaunchTests(unittest.TestCase):
                         ARTIFACT_EVENT=str(artifact_event), BUNDLE_TRACE=str(self.bundle_trace),
                         TOOLS_TRACE=str(self.tools_trace), PREPARE_TRACE=str(self.prepare_trace),
                         TOOLS_APP=str(self.tools_app), INSTANCE_APP=str(self.instance_app),
-                        HEX_LAUNCH_DISCOVERY_APP="", HEX_LAUNCH_INSTANCE_APP="")
+                        HEX_LAUNCH_DISCOVERY_APP="", HEX_LAUNCH_INSTANCE_APP="",
+                        HEX_CLAP_SDK=str(self.root / "clap sdk"))
         self.env.pop("HEX_DEV_APP_PATH", None)
         self.env.pop("HOST_OS", None)
 
@@ -242,6 +243,14 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(self.tools_trace.read_text().splitlines(), [
             str(self.tools_app), str(self.instance_app),
         ])
+
+    def test_source_launch_prepares_clap_from_explicit_sdk(self):
+        sdk = Path(self.env["HEX_CLAP_SDK"])
+        (sdk / "include/clap").mkdir(parents=True)
+        (sdk / "include/clap/clap.h").touch()
+        result = self.run_launch("--source")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"build_live_macos.py --sdk {sdk} --output", self.prepare_trace.read_text())
 
     def test_runs_the_desktop_script_installed_by_pull(self):
         (self.root / RUNNER).write_text("#!/bin/sh\nexit 19\n")

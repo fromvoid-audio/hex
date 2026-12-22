@@ -42,6 +42,40 @@ pub use vst3_worker::{
     scan_folders_with_mode, scan_standard, scan_standard_with_deadline, scan_with_deadline,
 };
 
+/// Resolve an application-owned helper on control. Only a source launch
+/// can supply its build path. A packaged application uses its own tools.
+pub fn clap_helper_path() -> Result<PathBuf, String> {
+    let executable =
+        std::env::current_exe().map_err(|_| "clap helper unavailable · cannot locate hex")?;
+    let launch = std::env::var_os("HEX_LAUNCH_CLAP_HELPER").map(PathBuf::from);
+    let helper = clap_helper_for(&executable, launch.as_deref())?;
+    if !helper.is_file() {
+        return Err("clap helper unavailable · rebuild or reinstall hex".into());
+    }
+    Ok(helper)
+}
+
+fn clap_helper_for(executable: &Path, launch: Option<&Path>) -> Result<PathBuf, String> {
+    if executable
+        .file_name()
+        .is_some_and(|name| name == "hex-desktop")
+    {
+        return launch
+            .filter(|path| path.is_absolute())
+            .map(Path::to_owned)
+            .ok_or_else(|| {
+                "clap helper unavailable · check the pinned clap sdk and restart with ./launch"
+                    .into()
+            });
+    }
+    executable
+        .parent()
+        .and_then(Path::parent)
+        .filter(|dir| dir.file_name().is_some_and(|name| name == "Contents"))
+        .map(|contents| contents.join("Helpers/hex-clap-live"))
+        .ok_or_else(|| "clap helper unavailable · reinstall hex".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +91,13 @@ mod tests {
         assert_eq!(discovery_app_path(local, Some(tools)).unwrap(), tools);
         assert!(discovery_app_path(local, None).is_err());
         let packaged = Path::new("/Applications/hex.app/Contents/MacOS/hex");
+        let clap = Path::new("/checkout/target/hex-clap-tools/hex-clap-live");
+        assert_eq!(clap_helper_for(raw, Some(clap)).unwrap(), clap);
+        assert!(clap_helper_for(local, Some(Path::new("relative"))).is_err());
+        assert_eq!(
+            clap_helper_for(packaged, Some(clap)).unwrap(),
+            Path::new("/Applications/hex.app/Contents/Helpers/hex-clap-live")
+        );
         assert_eq!(
             discovery_app_path(packaged, Some(tools)).unwrap(),
             Path::new("/Applications/hex.app")

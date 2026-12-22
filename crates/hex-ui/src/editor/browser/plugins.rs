@@ -1,4 +1,4 @@
-//! Explicit trusted VST3 discovery. Blocking process/catalog work stays off UI.
+//! Explicit trusted VST3 and CLAP discovery. Blocking process/catalog work stays off UI.
 //!
 //! One browser owner selects a trusted bundle or explicitly scans standard user/system
 //! folders through the bounded catalog worker. Cancellation discards pending folder
@@ -12,7 +12,7 @@
 //! Native interaction acceptance remains separate.
 use super::*;
 use gpui::AnimationExt;
-use hex_plugin_catalog::{Catalog, PluginRole, Row};
+use hex_plugin_catalog::{Catalog, PluginFormat, PluginRole, Row};
 use hex_preferences::BrowserCollectionPlugin;
 use std::{cell::OnceCell, collections::HashSet};
 
@@ -22,6 +22,7 @@ use hex_plugin_catalog::worker::ScanMode;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 enum PluginScan {
+    Clap,
     #[cfg(all(test, feature = "ui-test-support"))]
     Selected(PathBuf),
     Configured(hex_preferences::Vst3ScanSources, ScanMode),
@@ -50,6 +51,7 @@ pub(super) struct Plugins {
     pub(super) status: String,
     pub(super) loading: bool,
     pub(super) busy: bool,
+    active_format: Option<PluginFormat>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) diagnostics: Option<hex_plugin_catalog::worker::ScanDiagnostics>,
     picking: bool,
@@ -256,13 +258,14 @@ fn scan_button_label(busy: bool, can_scan: bool, option_held: bool) -> &'static 
     }
 }
 
-fn scan_progress_text(module: Option<&std::path::Path>) -> String {
+fn scan_progress_text(format: PluginFormat, module: Option<&std::path::Path>) -> String {
     match module.and_then(std::path::Path::file_stem) {
         Some(name) => format!(
-            "scanning vst3 · {}",
+            "scanning {} · {}",
+            format.as_str(),
             hex_session::service::text::verbatim(name.to_string_lossy())
         ),
-        None => "scanning vst3…".into(),
+        None => format!("scanning {}…", format.as_str()),
     }
 }
 
@@ -288,7 +291,10 @@ impl EditorView {
             .and_then(|scan| scan.current_module());
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let module: Option<PathBuf> = None;
-        Some(scan_progress_text(module.as_deref()))
+        Some(scan_progress_text(
+            state.active_format.unwrap_or(PluginFormat::Vst3),
+            module.as_deref(),
+        ))
     }
 
     pub(super) fn activate_browser_plugin(
@@ -587,6 +593,37 @@ impl EditorView {
             .px_1()
             .py_1()
             .child(scan_button)
+            .when(
+                cfg!(all(target_os = "macos", target_arch = "aarch64")) && !cancelling,
+                |row| {
+                    let enabled = (state.loading || state.writable) && !state.picking;
+                    let button = div()
+                        .id("scan-clap")
+                        .debug_selector(|| "browser-clap-scan".into())
+                        .text_xs()
+                        .tooltip(|_, cx| {
+                            layout::browser_label_tooltip(
+                                "scan standard clap folders · executes trusted plugin code",
+                                cx,
+                            )
+                        })
+                        .text_color(rgb(active_theme.color(if enabled {
+                            theme::PaletteRole::Text
+                        } else {
+                            theme::PaletteRole::Muted
+                        })))
+                        .when(enabled, |button| {
+                            button.cursor_pointer().on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|_view, _, _, _cx| {
+                                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                                    _view.start_plugin_scan(PluginScan::Clap, _cx);
+                                }),
+                            )
+                        });
+                    row.child(button.child(theme::text("scan clap")))
+                },
+            )
             .when(state.busy, |row| {
                 row.children([div()
                     .debug_selector(|| "browser-vst3-scan-activity".into())
@@ -621,12 +658,16 @@ mod tests {
     fn scan_progress_preserves_native_module_names_at_final_display() {
         let path = Path::new("PlugIns/MiXeD\u{2068}Room\u{2069}.vst3");
         assert_eq!(
-            theme::text(scan_progress_text(Some(path))).as_ref(),
+            theme::text(scan_progress_text(PluginFormat::Vst3, Some(path))).as_ref(),
             "scanning vst3 · MiXeD\u{2068}Room\u{2069}"
+        );
+        assert_eq!(
+            scan_progress_text(PluginFormat::Clap, None),
+            "scanning clap…"
         );
         for module in [None, Some(Path::new("/"))] {
             assert_eq!(
-                theme::text(scan_progress_text(module)).as_ref(),
+                theme::text(scan_progress_text(PluginFormat::Vst3, module)).as_ref(),
                 "scanning vst3…"
             );
         }

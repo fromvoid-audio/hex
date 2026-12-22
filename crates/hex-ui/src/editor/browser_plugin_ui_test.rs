@@ -2498,3 +2498,33 @@ fn browser_vst3_scan_during_catalog_load_can_be_cancelled_or_run_after_restore(
         );
     }
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+fn browser_clap_scan_without_helper_preserves_catalog(cx: &mut TestAppContext) {
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let root = directory.0.canonicalize().unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    wait_for_plugin_scan(&mut visual, &editor);
+    editor.update(&mut visual, |view, cx| {
+        view.set_plugin_test_app(None, root.join("browser.json"));
+        view.select_browser_source(BrowserSection::Plugins, cx);
+        view.apply_plugin_catalog(original_plugin_catalog(root.join("Keep.vst3")), cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let scan = visual
+        .debug_bounds("browser-clap-scan")
+        .expect("scan clap button");
+    visual.simulate_click(scan.center(), Modifiers::default());
+    wait_for_plugin_scan(&mut visual, &editor);
+    editor.read_with(&visual, |view, cx| {
+        assert!(
+            view.browser
+                .plugins
+                .status
+                .contains("clap helper unavailable")
+        );
+        assert!(!view.browser_visible_plugins(cx).is_empty());
+    });
+}

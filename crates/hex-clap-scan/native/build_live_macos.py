@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import platform
 import subprocess
+import tempfile
 
 from build_macos import PIN, NATIVE, query
 
@@ -17,12 +18,16 @@ def build(sdk: Path, output: Path) -> None:
     if (sdk / "LICENSE").read_bytes() != (NATIVE / "CLAP-LICENSE.txt").read_bytes():
         raise SystemExit("clap license differs")
     output.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        ["xcrun", "clang++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-         "-arch", "arm64", "-DHEX_CLAP_LIVE", "-I", sdk / "include",
-         NATIVE / "persistent_helper.cpp", "-pthread", "-o", output / "hex-clap-live"],
-        check=True, timeout=90,
-    )
+    # A running source launch may still have the prior helper mapped.
+    with tempfile.TemporaryDirectory(dir=output) as scratch:
+        binary = Path(scratch) / "hex-clap-live"
+        subprocess.run(
+            ["xcrun", "clang++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+             "-arch", "arm64", "-DHEX_CLAP_LIVE", "-I", sdk / "include",
+             NATIVE / "persistent_helper.cpp", "-pthread", "-o", binary],
+            check=True, timeout=90,
+        )
+        binary.replace(output / binary.name)
 
 
 if __name__ == "__main__":

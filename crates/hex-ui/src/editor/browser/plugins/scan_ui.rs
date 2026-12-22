@@ -233,15 +233,21 @@ impl EditorView {
             }));
             self.browser.plugins.busy = true;
             self.browser.plugins.diagnostics = None;
+            let format = if matches!(request, PluginScan::Clap) {
+                PluginFormat::Clap
+            } else {
+                PluginFormat::Vst3
+            };
+            self.browser.plugins.active_format = Some(format);
             let status = if request.is_full() {
                 "rescanning all vst3…".into()
             } else {
-                "scanning vst3…".into()
+                scan_progress_text(format, None)
             };
             self.browser.plugins.report(status, cx);
             let this = cx.entity().downgrade();
             cx.spawn(async move |_, cx| {
-                let result = cx
+                let (result, helper_error) = cx
                     .background_executor()
                     .spawn(async move {
                         let scan_folders = |roots: &[PathBuf], mode, token| match app.as_deref() {
@@ -255,7 +261,21 @@ impl EditorView {
                             ),
                             None => worker::refresh_vst3_folders(&catalog, roots, token),
                         };
+                        let mut helper_error = None;
                         let mut update = match request {
+                            PluginScan::Clap => match worker::clap_helper_path() {
+                                Ok(helper) => {
+                                    worker::discover_clap_standard(&catalog, &helper, token)
+                                }
+                                Err(status) => {
+                                    helper_error = Some(status.clone());
+                                    worker::Update {
+                                        catalog: None,
+                                        diagnostics: None,
+                                        status,
+                                    }
+                                }
+                            },
                             #[cfg(all(test, feature = "ui-test-support"))]
                             PluginScan::Selected(path) => worker::scan_with_deadline(
                                 &catalog,
@@ -291,16 +311,20 @@ impl EditorView {
                             update.catalog = None;
                             update.status = format!("plugin source inspection failed · {error}");
                         }
-                        update
+                        (update, helper_error)
                     })
                     .await;
                 let _ = this.update(cx, |view, cx| {
                     view.browser.plugins.busy = false;
+                    view.browser.plugins.active_format = None;
                     view.browser.plugins.scan_progress = None;
                     view.browser.plugins.cancellation = None;
                     view.browser.plugins.diagnostics = result.diagnostics;
                     if let Some(catalog) = result.catalog {
                         view.apply_plugin_catalog(catalog, cx);
+                    }
+                    if let Some(error) = helper_error {
+                        view.error = Some(error.into());
                     }
                     view.browser.plugins.report(result.status, cx);
                     cx.notify();
