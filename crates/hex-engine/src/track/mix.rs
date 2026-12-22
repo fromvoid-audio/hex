@@ -10,7 +10,8 @@ use crate::{Frame, Invalid};
 /// alongside regular solos in other groups. Group ancestors of any effectively
 /// soloed track remain audible — overriding explicit mute on those ancestor
 /// group heads so soloed children still play through the group's processing
-/// chain — and a soloed group includes its unmuted descendants. Shared-source
+/// chain — and a soloed group includes its unmuted descendants. Soloed buses
+/// also include unmuted tracks routed exclusively into them. Shared-source
 /// receiver ancestors are admitted without enabling receiver-local content.
 /// Un-soloed, non-muted tracks that feed an active sidechain key (directly or
 /// through a solo-silenced upstream bus) are marked `sidechain_key_only` so
@@ -102,6 +103,36 @@ impl TrackSoloSelection {
                 cursor = parents[current];
             }
         }
+        // A group opened only to pass a soloed child must not admit siblings.
+        // Follow dry outputs to an actual solo, keeping input mutes intact.
+        let track_index =
+            |id: hex_project::TrackId| tracks.iter().position(|candidate| candidate.id() == id);
+        let mut effective_target = parents;
+        let mut has_track_output = false;
+        for (index, track) in tracks.iter().enumerate() {
+            use hex_project::TrackOutputDestination;
+            effective_target[index] = match track.output_destination() {
+                TrackOutputDestination::Default => parents[index],
+                TrackOutputDestination::Track(id) => {
+                    has_track_output = true;
+                    track_index(id)
+                }
+                _ => None,
+            };
+        }
+        if has_track_output {
+            for (index, included) in selected[..tracks.len()].iter_mut().enumerate() {
+                let mut cursor = effective_target[index];
+                for _ in 0..tracks.len() {
+                    let Some(target) = cursor else { break };
+                    if effective_solo[target] {
+                        *included = true;
+                        break;
+                    }
+                    cursor = effective_target[target];
+                }
+            }
+        }
         // Source contributors are ordinary tracks. Their own selected flags
         // remain unchanged when admitting the receiver's group path.
         for (index, track) in tracks.iter().enumerate() {
@@ -133,8 +164,6 @@ impl TrackSoloSelection {
             }
         }
         if !project.sidechains().is_empty() {
-            let track_index =
-                |id: hex_project::TrackId| tracks.iter().position(|candidate| candidate.id() == id);
             let mut audible_selected = [false; hex_project::MAX_TRACKS];
             let mut key_eligible = [false; hex_project::MAX_TRACKS];
             for (index, track) in tracks.iter().enumerate() {
@@ -184,13 +213,6 @@ impl TrackSoloSelection {
             // (groups, exclusive track outputs, audio feeds, chained sidechains,
             // and shared-source peers) without ever unmuting into an audible bus.
             if sidechain_key_only[..tracks.len()].iter().any(|&v| v) {
-                let mut effective_target = [None; hex_project::MAX_TRACKS];
-                for (index, track) in tracks.iter().enumerate() {
-                    effective_target[index] = match project.effective_track_output(track.id()) {
-                        Some(Some(hex_project::RoutingOwner::Track(id))) => track_index(id),
-                        _ => None,
-                    };
-                }
                 for _ in 0..tracks.len() {
                     let mut changed = false;
                     for index in 0..tracks.len() {
