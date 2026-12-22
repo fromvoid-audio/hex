@@ -88,6 +88,13 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
             }
             let now = Instant::now();
             if count == 256 {
+                let all = view.display_spectrum_ids();
+                assert_eq!(all.len(), count);
+                view.tracks.selection.replace(&ids[..1]);
+                let single = view.display_spectrum_ids();
+                assert_eq!(&*single, &[ids[0].value()]);
+                assert!(Rc::ptr_eq(&single, &view.display_spectrum_ids()));
+                view.tracks.selection.replace(&ids);
                 let mut comparison = result(view, now);
                 comparison.reference_frame = Some(Arc::new(comparison.frames[0].clone()));
                 comparison.reference_insight = Some(Arc::default());

@@ -60,7 +60,17 @@ struct RangeSpectrumSource {
     ids: Rc<[u64]>,
 }
 
+/// Reuse the canonical selection across poll, vsync and plot assembly.
+/// A revision change can remove selected IDs before selection reconciliation.
+struct SpectrumSelection {
+    generation: u64,
+    revision: u64,
+    selection: super::selection::TrackSelection,
+    ids: Rc<[u64]>,
+}
+
 pub(super) struct ProjectSpectrumState {
+    selection_cache: Option<SpectrumSelection>,
     range_source: Option<RangeSpectrumSource>,
     /// Visibility of the entire top workspace pane, including recorder mode.
     pub(super) visible: bool,
@@ -124,6 +134,7 @@ impl ProjectSpectrumState {
 impl Default for ProjectSpectrumState {
     fn default() -> Self {
         Self {
+            selection_cache: None,
             range_source: None,
             visible: true,
             expanded: true,
@@ -151,7 +162,7 @@ impl Default for ProjectSpectrumState {
 }
 
 struct PlotCache {
-    legend_ids: Vec<u64>,
+    legend_ids: Rc<[u64]>,
     tracks_match: bool,
     generation: u64,
     revision: u64,
