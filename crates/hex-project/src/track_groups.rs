@@ -587,13 +587,23 @@ impl Project {
                     .map(|_| source.id())
             })
             .collect::<Vec<_>>();
-        std::sync::Arc::make_mut(&mut self.track_sounds)
-            .retain(|v| !ids.iter().any(|id| id.value() == v.track));
-        for scene in &mut self.session.scenes {
-            if let Some(timeline) = &mut scene.timeline {
-                std::sync::Arc::make_mut(timeline)
-                    .lanes
-                    .retain(|track, _| !ids.contains(track));
+        // Undo retains the previous project. Check membership before taking
+        // mutable access so unrelated edits share even large scene timelines.
+        let removed_sound =
+            |sound: &crate::TrackSound| ids.iter().any(|id| id.value() == sound.track);
+        if self.track_sounds.iter().any(removed_sound) {
+            std::sync::Arc::make_mut(&mut self.track_sounds).retain(|sound| !removed_sound(sound));
+        }
+        for index in 0..self.session.scenes.len() {
+            if self.session.scenes[index]
+                .timeline()
+                .is_some_and(|timeline| ids.iter().any(|id| timeline.lanes.contains_key(id)))
+                && let Some(timeline) = &mut self.session.scenes[index].timeline
+            {
+                let lanes = &mut std::sync::Arc::make_mut(timeline).lanes;
+                for id in ids {
+                    lanes.remove(id);
+                }
             }
         }
         self.tracks.retain(|track| !ids.contains(&track.id()));
@@ -614,9 +624,16 @@ impl Project {
         });
         self.midi_routes
             .retain(|route| !ids.contains(&route.source()) && !ids.contains(&route.destination()));
-        self.session
+        if self
+            .session
             .cells
-            .retain(|cell| !ids.contains(&cell.track()));
+            .iter()
+            .any(|cell| ids.contains(&cell.track()))
+        {
+            self.session
+                .cells
+                .retain(|cell| !ids.contains(&cell.track()));
+        }
         Ok(())
     }
 }
