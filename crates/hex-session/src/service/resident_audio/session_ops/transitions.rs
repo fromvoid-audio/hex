@@ -608,6 +608,7 @@ impl Session {
         );
         let mut finish_context = context;
         let mut incremental = None;
+        let mut source_confirmation = Duration::ZERO;
         let mut prepare = |source: &Project, project: &Project| {
             let changed = !std::ptr::eq(source, project);
             let context = if !changed {
@@ -740,8 +741,10 @@ impl Session {
                             })
                     })
                 {
-                    sink.confirm_source_effect_publication(context, accepted)
-                        .map_err(SessionError::NativeAudio)?;
+                    let started = Instant::now();
+                    let confirmation = sink.confirm_source_effect_publication(context, accepted);
+                    source_confirmation = started.elapsed();
+                    confirmation.map_err(SessionError::NativeAudio)?;
                 }
             }
             publish_time = publish_started.elapsed();
@@ -789,6 +792,7 @@ impl Session {
         if let Some(phases) = phases {
             phases.finish = finish_started.elapsed();
             phases.incremental = incremental;
+            phases.source_confirmation = source_confirmation;
             phases.prepare = prepare_time;
             phases.publish = publish_time;
             phases.edit = (finish_started - started)

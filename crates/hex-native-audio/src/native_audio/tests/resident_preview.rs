@@ -3590,6 +3590,14 @@ impl WorkerAudioSink for ResidentSink {
         }
         self.inner.prepare_resident_effects(input, prepare)
     }
+    fn can_reuse_resident_effects_for_incremental(
+        &mut self,
+        input: hex_session::service::ResidentEffectPreparation<'_>,
+        current: &hex_engine::PreparedRevision,
+    ) -> Result<bool, String> {
+        self.inner
+            .can_reuse_resident_effects_for_incremental(input, current)
+    }
     fn begin_stopped_foreign_history(
         &mut self,
         predecessor: hex_session::service::ResidentGraphSubmission,
