@@ -6,6 +6,22 @@ use super::{ForeignArrangement, FrameContext, Handoff, HeldInstrumentCut, INCOMP
 use crate::Track;
 use hex_project::TrackId;
 
+fn unchanged_instrument(
+    old: &hex_lattice::PreparedRuntimeInstance,
+    next: &hex_lattice::PreparedRuntimeInstance,
+) -> bool {
+    let (Some(state), Some(binding), Ok(identity)) = (
+        old.configuration.as_deref(),
+        old.foreign_processor()
+            .and_then(|processor| processor.binding()),
+        crate::ProcessorInstanceIdentity::new(old.owner, old.device_id),
+    ) else {
+        return false;
+    };
+    hex_lattice::ForeignConfigurationContinuation::new(identity, binding, state, state)
+        .is_ok_and(|exact| exact.matches_instrument(old, next))
+}
+
 fn direct_replacement_predecessor<'a>(
     track: TrackId,
     index: usize,
@@ -267,24 +283,22 @@ impl ForeignArrangement {
                                     )
                                 },
                             ));
-                let proof = if muted {
-                    None
-                } else {
-                    Some(parameter_continuation.ok_or(INCOMPATIBLE_HANDOFF)?)
-                };
+                let old = old_tracks
+                    .get(old_index)
+                    .and_then(|track| track.foreign_instrument.as_ref())
+                    .ok_or(INCOMPATIBLE_HANDOFF)?;
+                // A mixer edit does not need a state-change authorization. Match
+                // both slots against the donor's exact state and worker. The
+                // route planner still validates the held clip and its timing.
+                if !muted
+                    && !unchanged_instrument(old, node)
+                    && parameter_continuation
+                        .is_none_or(|proof| !proof.matches_instrument(old, node))
+                {
+                    return Err(INCOMPATIBLE_HANDOFF);
+                }
                 if candidate.has_authored_automation || donor.has_authored_automation {
-                    let next = tracks
-                        .get(index)
-                        .and_then(|track| track.foreign_instrument.as_ref());
-                    let old = old_tracks
-                        .get(old_index)
-                        .and_then(|track| track.foreign_instrument.as_ref());
-                    let (old, next) = old
-                        .zip(next)
-                        .filter(|(old, next)| {
-                            proof.is_none_or(|proof| proof.matches_instrument(old, next))
-                        })
-                        .ok_or(INCOMPATIBLE_HANDOFF)?;
+                    let next = node;
                     let (old_program, next_program) = old
                         .automation
                         .foreign()
