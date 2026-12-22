@@ -268,17 +268,24 @@ impl<'a> ForeignConfigurationContinuation<'a> {
             }
     }
 
-    /// Compare both enabled instrument slots against the exact state and
-    /// worker identities. Automation history is checked by the gate owner.
+    /// Compare instrument slots against the exact state and worker identities.
+    /// A bypassed worker may keep its clock only across an unchanged slot.
+    /// Automation history is checked by the gate owner.
     pub fn matches_instrument(
         &self,
         previous: &PreparedRuntimeInstance,
         candidate: &PreparedRuntimeInstance,
     ) -> bool {
+        if previous.bypassed != candidate.bypassed
+            || (previous.bypassed
+                && !(self.previous.shares_payload_storage_with(self.candidate)
+                    && self.previous == self.candidate))
+        {
+            return false;
+        }
         let matches_slot = |node: &PreparedRuntimeInstance, expected: &NativeDeviceState| {
             node.owner == self.identity.owner()
                 && node.device_id == self.identity.device_id()
-                && !node.bypassed
                 && node.modulation.is_none()
                 && node.configuration.as_deref().is_some_and(|state| {
                     state.shares_payload_storage_with(expected) && state == expected

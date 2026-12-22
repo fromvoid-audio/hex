@@ -904,3 +904,36 @@ fn foreign_auxiliary_stage_delivers_aligned_stereo_sidechain_key() {
     assert!((frames[0][0] - 0.025_f32).abs() < 1e-5);
     assert!((frames[0][1] + 0.0375_f32).abs() < 1e-5);
 }
+
+#[test]
+fn bypassed_instrument_clock_requires_shared_state_even_with_a_continuation() {
+    let owner = ProcessorChainOwner::Track(1);
+    let binding = hex_lattice_contract::ForeignProcessorBinding {
+        root: 1,
+        instance: 17,
+        graph: 2,
+        epoch: 3,
+    };
+    let identity = crate::ProcessorInstanceIdentity::new(owner, 17).unwrap();
+    let slot = |configuration| {
+        let mut node = declaration(owner, true);
+        node.configuration = Some(configuration);
+        node.definition = Some(PreparedProcessorFactory::Foreign(
+            PreparedForeignProcessor::new(8, 3, 16)
+                .unwrap()
+                .with_binding(binding)
+                .unwrap()
+                .with_instrument_profile(),
+        ));
+        node
+    };
+    let original = state();
+    let previous = slot(Arc::clone(&original));
+    for (next, expected) in [(Arc::clone(&original), true), (state(), false)] {
+        let candidate = slot(Arc::clone(&next));
+        let proof =
+            crate::ForeignConfigurationContinuation::new(identity, binding, &original, &next)
+                .unwrap();
+        assert_eq!(proof.matches_instrument(&previous, &candidate), expected);
+    }
+}
