@@ -30,6 +30,7 @@ pub(in crate::session_playback) struct Handoff {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::session_playback) enum HeldInstrumentCut {
     Unsupported,
+    FadedTrack(hex_project::TrackId),
     Offer,
     Confirmed,
 }

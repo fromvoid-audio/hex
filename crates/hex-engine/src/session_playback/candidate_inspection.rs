@@ -20,11 +20,19 @@ impl SessionPlayback {
     pub(super) fn foreign_runtime_bindings(
         &self,
     ) -> impl Iterator<Item = Option<hex_lattice_contract::ForeignProcessorBinding>> + '_ {
+        self.foreign_runtime_bindings_except_instrument(None)
+    }
+
+    pub(super) fn foreign_runtime_bindings_except_instrument(
+        &self,
+        retired: Option<hex_project::TrackId>,
+    ) -> impl Iterator<Item = Option<hex_lattice_contract::ForeignProcessorBinding>> + '_ {
         let instruments = self
             .revision
             .arrangement()
             .tracks()
             .iter()
+            .filter(move |track| retired.is_none_or(|id| track.canonical_track_id() != Some(id)))
             .filter_map(|track| track.foreign_instrument.as_ref())
             .filter(|node| !node.bypassed)
             .filter_map(|node| match node.definition {

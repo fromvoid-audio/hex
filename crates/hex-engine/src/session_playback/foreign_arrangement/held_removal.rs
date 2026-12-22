@@ -13,18 +13,19 @@ pub(in crate::session_playback) fn candidate(
 ) -> Option<TrackId> {
     let before = previous.revision.arrangement();
     let after = next.revision.arrangement();
-    if before.tracks().len() != after.tracks().len()
-        || ![previous, next].into_iter().all(|playback| {
-            playback.revision.gain_recording_track().is_none()
-                && playback.revision.native_parameter_input_target().is_none()
-                && playback
-                    .route_state
-                    .routes
-                    .iter()
-                    .all(|route| route.pending.is_none())
-        })
-    {
+    if ![previous, next].into_iter().all(|playback| {
+        playback.revision.gain_recording_track().is_none()
+            && playback.revision.native_parameter_input_target().is_none()
+            && playback
+                .route_state
+                .routes
+                .iter()
+                .all(|route| route.pending.is_none())
+    }) {
         return None;
+    }
+    if before.tracks().len() != after.tracks().len() {
+        return previous.direct_hosted_removal(next.removed_track_index(previous)?);
     }
     let mut removed = None;
     for (index, (old, new)) in before.tracks().iter().zip(after.tracks()).enumerate() {
