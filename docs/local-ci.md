@@ -1089,6 +1089,40 @@ save/reopen with prior-schema fixtures. Test commands without GPUI first,
 then cover focus, pointer and repaint behavior with deterministic UI fixtures.
 Keep visual and listening acceptance distinct from automated evidence.
 
+### Cold graph replacement on macOS
+
+Match the desktop startup path before interpreting an optimized headless
+profile. The desktop calls `executable_cache::prefetch` once before opening
+audio. This asks macOS to read ahead up to 64 MiB from the executable.
+A standalone example skips that step by default. Check whether the advisory
+request succeeded and report a no-advice control separately. Use a fresh
+APFS clone of the same executable for each cold run. Relaunching the same
+file can reuse cached pages.
+
+Measure initial Play separately from the first and subsequent replacements.
+Compare republishing an unchanged graph with pasting at the playback cursor
+and a reference with the same placements authored in advance. Verify the
+applied revision, identical PCM and callback allocation and retirement
+invariants. Report wall and callback-thread CPU time for `begin_block` and
+render separately. Worker collection is included in render. A wall versus
+CPU gap alone cannot identify scheduling or page faults.
+
+For example, on Apple Silicon at 44.1 kHz and 128 frames, a 47-track
+headless run with 32 initial buffers and replacements 112 buffers apart
+gave these median times in milliseconds across four fresh processes per
+condition. Each replacement includes both installation and render.
+
+| Graph | Executable read-ahead | First Play | First replacement | Second replacement |
+| --- | --- | ---: | ---: | ---: |
+| Paste | Off | 4.58 | 2.76 | 1.64 |
+| Paste | Desktop | 2.15 | 1.95 | 1.64 |
+| Unchanged | Off | 4.43 | 2.79 | 1.61 |
+| Unchanged | Desktop | 2.19 | 1.88 | 1.60 |
+
+These measurements illustrate the effect of startup conditions. They do
+not establish physical device deadlines or explain misses many buffers
+after an edit.
+
 ## Audit retained sessions
 
 Run `python3 scripts/session_logs.py ~/Library/Logs/hex` on the Mac that
