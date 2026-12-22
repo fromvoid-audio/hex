@@ -427,3 +427,43 @@ fn dense_controller_lane_click_edits_exact_point_and_undo_restores_both(cx: &mut
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| assert_eq!(read(v), [previous, target]));
 }
+
+#[gpui::test]
+fn unselected_expression_click_requires_one_matching_note(cx: &mut TestAppContext) {
+    let (mut visual, editor, _env, clip) = fixture(cx);
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |v, cx| {
+        v.midi_editor.velocity.mode = ExpressionLaneMode::NotePressure;
+        v.midi_editor.selection.clear();
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds("midi-expression-lane").unwrap();
+    let at = |fraction: f32| {
+        point(
+            bounds.origin.x + bounds.size.width * fraction,
+            bounds.origin.y + px(8.0),
+        )
+    };
+    visual.simulate_mouse_down(at(0.75), MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| assert!(!v.edit_pending()));
+    visual.simulate_mouse_down(at(0.125), MouseButton::Left, Modifiers::none());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let source = v.state.as_ref().unwrap().project.midi_source(clip).unwrap();
+        assert_eq!(source.notes()[0].expression_points().len(), 1);
+    });
+}

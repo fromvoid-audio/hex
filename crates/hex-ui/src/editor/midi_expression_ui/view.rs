@@ -9,7 +9,6 @@ use gpui::{
 use hex_project::Command;
 use hex_session::service::Request;
 
-#[derive(Clone)]
 struct NoteExprVisual {
     x_ratio: f32,
     end_x_ratio: f32,
@@ -235,8 +234,6 @@ impl EditorView {
         };
 
         let active_theme = theme::ActiveTheme::get(cx);
-        let paint_points = lane_points.clone();
-        let paint_notes = note_visuals.clone();
 
         Some(
             div()
@@ -297,7 +294,7 @@ impl EditorView {
 
                             if let Some(kind) = mode.clip_lane_kind() {
                                 let mut prev_xy: Option<(f32, f32)> = None;
-                                for pt in &paint_points {
+                                for pt in &lane_points {
                                     let raw = i128::from(pt.beat.raw());
                                     let x = ((raw - beat_start) as f64 / beat_span.max(1) as f64)
                                         as f32
@@ -338,7 +335,7 @@ impl EditorView {
                                     prev_xy = Some((x, y));
                                 }
                             } else if mode.is_mpe_note_mode() {
-                                for note in &paint_notes {
+                                for note in &note_visuals {
                                     let Some(y) = y_for_note_expr(mode, note.expression, height)
                                     else {
                                         continue;
@@ -591,24 +588,20 @@ impl EditorView {
                 }
                 note
             } else {
-                let mut matches: Vec<&hex_project::MidiNote> = source
-                    .notes()
-                    .iter()
-                    .filter(|note| {
-                        let start = note.start().raw();
-                        let end = start.saturating_add(note.duration().raw());
-                        clicked_beat.raw().saturating_add(hit_beats) >= start
-                            && clicked_beat.raw() <= end.saturating_add(hit_beats)
-                    })
-                    .collect();
-                if matches.len() > 1 {
+                let mut matches = source.notes().iter().filter(|note| {
+                    let start = note.start().raw();
+                    let end = start.saturating_add(note.duration().raw());
+                    clicked_beat.raw().saturating_add(hit_beats) >= start
+                        && clicked_beat.raw() <= end.saturating_add(hit_beats)
+                });
+                let Some(note) = matches.next() else {
+                    return;
+                };
+                if matches.next().is_some() {
                     self.status =
                         "overlapping notes · select one note to edit per-note expression".into();
                     return;
                 }
-                let Some(note) = matches.pop() else {
-                    return;
-                };
                 note
             };
             let note_id = target_note.id();
