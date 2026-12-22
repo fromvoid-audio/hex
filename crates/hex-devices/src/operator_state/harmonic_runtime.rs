@@ -44,7 +44,7 @@ pub(super) struct Factory {
     // Identical authored machine laws start equal and receive the same
     // per-voice age, clock observations and note-off. Active history may only
     // transfer across compatible companion and envelope laws. Per-operator
-    // machine events would require invalidating this proof.
+    // machine events invalidate this proof for the affected voice.
     uniform_companion: bool,
     companion_sources: [u8; 4],
     partial_companion: bool,
@@ -189,9 +189,7 @@ impl Factory {
                     },
                 )
                 .map(|mut machine| {
-                    if self.envelope_groups & (1 << i) != 0 {
-                        machine.set_time_scale(settings.companion.time_scale(i, velocity));
-                    }
+                    machine.set_time_scale(settings.companion.time_scale(i, velocity));
                     Some(machine)
                 })
             });
@@ -270,7 +268,7 @@ impl Factory {
             && self.modulated_release == other.modulated_release
             && self.settings.companion == other.settings.companion
             && self.settings.osc_env_shape == other.settings.osc_env_shape
-            && compatible_base(&self.base, &other.base, self.settings.global.active)
+            && compatible_base(&self.base, &other.base, self.settings.global.active, false)
     }
     pub(super) fn effective_time_rate(&self, voice_time_rate: f64) -> f64 {
         let global_time = self.settings.performance.time_rate();
@@ -289,6 +287,7 @@ fn compatible_base(
     a: &[u8; ENABLE_PAYLOAD_BYTES],
     b: &[u8; ENABLE_PAYLOAD_BYTES],
     allow_routing: bool,
+    allow_envelopes: bool,
 ) -> bool {
     // An unrelated graph edit commonly inherits an unchanged instrument.
     // Compare its prepared bytes in bulk before checking retargetable fields.
@@ -309,7 +308,10 @@ fn compatible_base(
         // target prepares all new phase steps before preserving voice history.
         let pitch_mode = (WAVEFORM_PAYLOAD_BYTES..TUNING_PAYLOAD_BYTES).contains(&i)
             && (i - WAVEFORM_PAYLOAD_BYTES) % 12 < 4;
-        routing
+        let envelope =
+            allow_envelopes && (CORE_FIELDS * size_of::<f32>()..LEGACY_PAYLOAD_BYTES).contains(&i);
+        envelope
+            || routing
             || levels
             || carriers
             || waveforms
@@ -361,6 +363,8 @@ pub(super) struct Voice {
     pub effective: super::modulation::Effective,
     pub modulated_filter: Option<FilterTrajectory>,
     pub envelope_age: f64,
+    pub envelope_ramp: EnvelopeRamp,
+    pub released_envelopes: Option<crate::operator_envelope::PreparedOperatorEnvelopes>,
     pub envelope_gate: Option<u64>,
     pub drain: u32,
     pub pitch_steps: [u64; 4],
@@ -369,6 +373,7 @@ pub(super) struct Voice {
     pub filters: [crate::operator_filter::Carrier; 4],
     pub lfo_fraction: f64,
     pub lfo_cycle: u64,
+    pub independent_machines: bool,
     pub machines: [Option<companion::Machine>; 4],
     pub pitch_offset_cents: i16,
     pub timbre: u8,
@@ -444,6 +449,8 @@ pub(super) trait VoiceHistory {
     }
 }
 
+mod envelope_edit;
+use envelope_edit::EnvelopeRamp;
 mod events;
 mod legacy;
 mod render;

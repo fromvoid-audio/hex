@@ -367,3 +367,60 @@ fn mixed_trigger_and_loop_release_admission_reuses_capacity_at_the_exact_finish_
         assert!(runtime.is_quiescent());
     }
 }
+
+#[test]
+fn live_envelope_edits_keep_release_history_and_update_held_levels() {
+    for active in [false, true] {
+        for looping in [false, true] {
+            for released in [false, true] {
+                let mut patch = settings();
+                patch.global.active = active;
+                if looping {
+                    patch.companion.words[0][5] = 1;
+                }
+                let old = factory(patch);
+                let mut source = old.create_runtime();
+                render(source.as_mut(), &[on(1, 0)], 49, None);
+                if released {
+                    render(source.as_mut(), &[off(1, 0)], 3, None);
+                }
+                patch.fields[CORE_FIELDS..CORE_FIELDS + 3].fill(0.0);
+                for op in 0..4 {
+                    patch.fields[CORE_FIELDS + op * ENVELOPE_FIELDS + 5] = 0.001;
+                }
+                let next = factory(patch);
+                let InstrumentHistoryRetargetPreparation::Prepared(proof) =
+                    next.prepare_history_retarget_target().unwrap()
+                else {
+                    panic!("no proof")
+                };
+                let mut target = next.create_runtime();
+                assert!(target.can_retarget_history_from(source.as_ref(), proof.as_ref()));
+                target.retarget_history_from(source.as_ref(), proof.as_ref());
+                if !released && !active && !looping {
+                    // A note-off in the ramp must not leave the old level
+                    // audible until abrupt retirement at the 8-frame cutoff.
+                    let mut short = next.create_runtime();
+                    short.retarget_history_from(source.as_ref(), proof.as_ref());
+                    let tail = render(short.as_mut(), &[off(1, 0)], 9, None);
+                    assert!(tail[0][0].abs() > 0.01);
+                    assert!(
+                        tail[7][0].abs() < 0.001,
+                        "last release sample {:?}",
+                        tail[7]
+                    );
+                }
+                let expected = render(source.as_mut(), &[], 96, None);
+                let actual = render(target.as_mut(), &[], 96, None);
+                assert_eq!(actual[0], expected[0]);
+                if released {
+                    assert_eq!(actual, expected);
+                } else {
+                    assert_ne!(actual, expected);
+                    assert!(actual[80..].iter().flatten().all(|v| v.abs() < 1e-5));
+                    render(target.as_mut(), &[off(1, 0)], 32, None);
+                }
+            }
+        }
+    }
+}

@@ -1045,3 +1045,57 @@ fn selected_session_off_imports_only_the_admitted_boundary_voice() {
         "import must not reconstruct the skipped clipped intro"
     );
 }
+
+#[test]
+fn vector_envelope_drag_preserves_the_sounding_voice_and_reaches_the_new_level() {
+    use parameter::EnvelopeField::{Initial, Peak, Sustain};
+    for session in [false, true] {
+        let project = edit(
+            &fixture(1, 8 << 32),
+            &[(parameter::feedback(1), ParameterValue::Float(0.1))],
+        );
+        let edits = [0.25, 0.75, 0.0].map(|level| {
+            edit(
+                &project,
+                &[Initial, Peak, Sustain]
+                    .map(|field| (parameter::envelope(1, field), ParameterValue::Float(level))),
+            )
+        });
+        let apply = |playing: &mut SessionPlayback, edited: &Project| {
+            let mut next =
+                SessionPlayback::new(prepared(edited, Some(playing.revision.session()))).unwrap();
+            let report = next.try_inherit_state_from(playing).unwrap();
+            assert!(!report.restarted_midi_chase);
+            next
+        };
+        let begin = || {
+            let mut runtime = start(&project, session);
+            runtime.render(&mut [[0.0; 2]; 173]).unwrap();
+            runtime
+        };
+        let mut playing = begin();
+        for (index, edit) in edits.iter().enumerate() {
+            // Replay only the prior previews to sample the uninterrupted boundary.
+            let mut reference = begin();
+            for previous in &edits[..index] {
+                reference = apply(&mut reference, previous);
+                reference.render(&mut [[0.0; 2]; 37]).unwrap();
+            }
+            let mut expected = [[0.0; 2]; 1];
+            reference.render(&mut expected).unwrap();
+            assert!(expected[0][0].abs() > 1e-4);
+            playing = apply(&mut playing, edit);
+            let mut block = [[0.0; 2]; 37];
+            playing.render(&mut block).unwrap();
+            assert!(
+                (block[0][0] - expected[0][0]).abs() < 2e-5,
+                "boundary {:?} vs {:?}",
+                block[0],
+                expected[0]
+            );
+        }
+        let mut tail = [[0.0; 2]; 512];
+        playing.render(&mut tail).unwrap();
+        assert!(tail[384..].iter().flatten().all(|v| v.abs() < 1e-6));
+    }
+}

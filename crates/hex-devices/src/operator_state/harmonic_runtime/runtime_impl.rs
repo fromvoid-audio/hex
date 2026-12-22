@@ -118,6 +118,7 @@ impl MutableInstrumentRuntime for Runtime {
                 &self.factory.base,
                 &base,
                 self.factory.settings.global.active,
+                false,
             )
             || !std::ptr::eq(self.factory.table, source.sine_table)
             || history.voices.len() > self.factory.capacity()
@@ -516,6 +517,7 @@ impl MutableInstrumentRuntime for Runtime {
                         &self.factory.base,
                         &p.base,
                         self.factory.settings.global.active,
+                        previous.as_any().is::<Self>(),
                     )
                     && p.admission_voices().filter(|(id, _)| *id != 0).count()
                         <= self.factory.capacity()
@@ -577,6 +579,13 @@ impl MutableInstrumentRuntime for Runtime {
                 }
             }
             if let Some(old) = previous.as_any().downcast_ref::<Self>() {
+                let envelopes_changed = old.factory.settings.fields[CORE_FIELDS..]
+                    != self.factory.settings.fields[CORE_FIELDS..];
+                if envelopes_changed {
+                    for voice in self.voices.iter_mut().filter(|v| v.id != 0) {
+                        voice.retarget_envelopes(&old.factory, &self.factory);
+                    }
+                }
                 self.channel_pitch_bend = old.channel_pitch_bend;
                 self.cc_timbre = old.cc_timbre;
                 self.tone_filter = old.tone_filter;
@@ -591,6 +600,9 @@ impl MutableInstrumentRuntime for Runtime {
                             } else {
                                 continue;
                             }
+                        }
+                        if envelopes_changed {
+                            copied.voice.retarget_envelopes(&old.factory, &self.factory);
                         }
                         *target = copied;
                     }
