@@ -149,6 +149,7 @@ impl PeakMode {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct DisplayOptions {
+    pub(super) view: super::bass::View,
     pub(super) slope: SlopePreset,
     pub(super) smoothing: SmoothingPreset,
     pub(super) range: RangePreset,

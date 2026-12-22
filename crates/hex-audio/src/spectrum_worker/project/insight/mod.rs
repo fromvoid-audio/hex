@@ -69,6 +69,8 @@ pub struct MainWaveformColumn {
 /// Published snapshot of Main multiband waveform history and stereo metering.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MainInsight {
+    /// Last completed low-frequency analysis, absent during window warmup.
+    pub bass: Option<crate::spectrum::BassProfile>,
     pub sample_rate_hz: u32,
     /// Five-second exponential RMS per raw spectrum band, in the same scale as SpectrumFrame.
     pub rms_dbfs: [f32; SPECTRUM_BANDS],
@@ -106,6 +108,7 @@ pub struct MainInsight {
 impl Default for MainInsight {
     fn default() -> Self {
         Self {
+            bass: None,
             sample_rate_hz: 48_000,
             rms_dbfs: [FLOOR_DBFS; SPECTRUM_BANDS],
             waveform: [MainWaveformColumn::default(); MAIN_WAVEFORM_COLUMNS],

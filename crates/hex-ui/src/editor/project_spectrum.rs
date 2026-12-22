@@ -25,6 +25,7 @@ use hex_widgets::{
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
+mod bass;
 mod canvas;
 mod controller;
 mod layout;

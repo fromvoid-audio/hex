@@ -387,6 +387,17 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
     visual.run_until_parked();
     assert!(visual.debug_bounds("project-spectrum-compare").is_some());
     assert!(visual.debug_bounds("project-spectrum-ab").is_some());
+    for mode in ["harmonics", "sub", "spectrum"] {
+        let button = visual.debug_bounds("project-spectrum-view").unwrap();
+        visual.simulate_click(button.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+        if mode != "spectrum" {
+            assert!(visual.debug_bounds(mode).is_some());
+            let mix = visual.debug_bounds("bass-mix").unwrap();
+            let reference = visual.debug_bounds("bass-ref").unwrap();
+            assert!(mix.size.height > px(12.) && mix.bottom() <= reference.top());
+        }
+    }
 
     let now = Instant::now();
     editor.update(&mut visual, |view, cx| {

@@ -361,7 +361,8 @@ impl EditorView {
             let (layers, legend) = self.project_spectrum_layers_and_legend(now, active_theme);
             let config = self.project_spectrum_config(legend);
             any_changed |= canvas.update(cx, |view, cx| {
-                let changed = view.sync(layers, config, style);
+                let bass_changed = view.bass.sync(self, !layers.is_empty(), now);
+                let changed = view.sync(layers, config, style) || bass_changed;
                 if changed && notify {
                     cx.notify();
                 }
@@ -554,6 +555,12 @@ impl EditorView {
         self.device_panel.project_spectrum.plot_cache = None;
         self.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
         cx.notify();
+    }
+
+    pub(super) fn cycle_spectrum_view(&mut self, cx: &mut Context<Self>) {
+        let options = &mut self.device_panel.project_spectrum.options;
+        options.view = options.view.next();
+        self.notify_project_spectrum_options(cx);
     }
 
     pub(super) fn cycle_project_spectrum_slope(&mut self, cx: &mut Context<Self>) {

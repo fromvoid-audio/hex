@@ -615,3 +615,48 @@ fn transient_decay_and_onset_have_no_cliff_or_split_across_crossover() {
         );
     }
 }
+
+#[test]
+fn bass_profile_separates_fundamental_harmonics_and_unrelated_energy() {
+    for rate in [44100, 48000, 96000] {
+        let measure = |tones: &[(f64, f64)]| {
+            let mut input = vec![[0.; 2]; rate as usize / 2];
+            for &(hz, amp) in tones {
+                for (frame, x) in input
+                    .iter_mut()
+                    .zip(tone(rate, hz, amp, -1., rate as usize / 2))
+                {
+                    frame[0] += x[0];
+                    frame[1] += x[1];
+                }
+            }
+            let mut window = SpectrumWindow::new(rate).unwrap();
+            window.push(&input).unwrap();
+            let mut kernel = SpectrumKernel::new(rate).unwrap();
+            kernel.analyze(&window).unwrap();
+            kernel.bass_profile()
+        };
+        assert!(measure(&[]).fundamental.is_none());
+        assert!(measure(&[(45., 0.4), (65., 0.4)]).fundamental.is_none());
+        let octave = measure(&[(35., 0.3), (70., 0.5)]).fundamental.unwrap();
+        assert!((octave.hz - 35.).abs() < 1. && octave.share < 0.3);
+        let pure = measure(&[(45., 0.5)]);
+        let rich = measure(&[(45., 0.5), (90., 0.5), (135., 0.25)]);
+        let peak = pure.fundamental.unwrap();
+        assert!((peak.hz - 45.).abs() < 1. && peak.share > 0.99);
+        assert!((rich.fundamental.unwrap().share - 4. / 9.).abs() < 0.04);
+        assert!(
+            (rich.bands_db[0] + 6.02).abs() < 0.3
+                && (rich.bands_db[1] + 6.02).abs() < 0.3
+                && (rich.bands_db[2] + 12.04).abs() < 0.3
+        );
+        assert!(rich.density > pure.density);
+        assert!(
+            measure(&[(45., 0.5), (107., 0.5)])
+                .fundamental
+                .unwrap()
+                .share
+                > 0.99
+        );
+    }
+}

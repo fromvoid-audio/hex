@@ -347,6 +347,7 @@ impl ProjectCore {
                 return None;
             };
             if layer == 0 {
+                self.insight.bass = window.bass_ready().then(|| self.kernel.bass_profile());
                 self.insight.observe_spectrum(&frame.bins_dbfs);
             }
             ballistics.apply(&mut frame, pending.elapsed);
@@ -362,6 +363,10 @@ impl ProjectCore {
                     .analyze(&self.reference_window)
                     .ok()
                     .map(|mut frame| {
+                        self.reference_insight.bass = self
+                            .reference_window
+                            .bass_ready()
+                            .then(|| self.kernel.bass_profile());
                         self.reference_insight.observe_spectrum(&frame.bins_dbfs);
                         self.reference_ballistics.apply(&mut frame, pending.elapsed);
                         Arc::new(frame)
