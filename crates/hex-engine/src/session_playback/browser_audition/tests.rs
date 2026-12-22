@@ -411,8 +411,8 @@ fn replacement_onset_is_found_after_both_overwrite_fragments() {
     )
     .unwrap();
     assert_eq!(
-        clip_at(&track, 128).map(Clip::index_bounds),
-        Some((128, 256))
+        clip_at(&track, 128).map(|(slot, clip)| (slot, clip.index_bounds())),
+        Some((2, (128, 256)))
     );
     assert!(clip_at(&track, 129).is_none());
 }
@@ -487,7 +487,9 @@ fn live_v_starts_before_publication_and_hands_off_without_retrigger() {
             pcm_identity: media[&asset_a].frames().as_ptr().addr(),
         }));
         let mut before = [[0.0; 2]; 128];
+        ONSET_SEARCHES.set(0);
         old.render(&mut before).unwrap();
+        let early_searches = ONSET_SEARCHES.get();
         assert_eq!(before[delay], first_attack);
         assert!(
             before
@@ -509,7 +511,11 @@ fn live_v_starts_before_publication_and_hands_off_without_retrigger() {
         next.try_inherit_runtime_in_control_context(&mut old, Some(1), Some(1))
             .unwrap();
         let mut after = [[0.0; 2]; 128];
-        next.render(&mut after).unwrap();
-        assert!(after.iter().all(|f| *f == first_signal));
+        ONSET_SEARCHES.set(0);
+        for _ in 0..32 {
+            next.render(&mut after).unwrap();
+            assert!(after.iter().all(|f| *f == first_signal));
+        }
+        assert_eq!((early_searches, ONSET_SEARCHES.get()), (0, 0));
     }
 }
