@@ -47,11 +47,18 @@ impl PersistentClapSession {
         if command_timeout.is_zero() || command_timeout > MAX_COMMAND_TIMEOUT {
             return Err(PersistentError::InvalidTimeout);
         }
-        let helper_path = root.helper_path()?;
-        let allowed_root = root.root().to_path_buf();
+        Self::spawn_scoped(&root.helper_path()?, root.root(), command_timeout)
+    }
+
+    fn spawn_scoped(
+        helper_path: &Path,
+        root: &Path,
+        command_timeout: Duration,
+    ) -> Result<Self, PersistentError> {
+        let allowed_root = root.to_path_buf();
         let policy = MacosContainmentPolicy::new(vec![allowed_root.clone()]);
         let (mut profile, canonical_helper) = policy
-            .render_profile_for_canonical(&helper_path, &[allowed_root])
+            .render_profile_for_canonical(helper_path, &[allowed_root])
             .map_err(PersistentError::Containment)?;
         // The helper redirects stray plug-in stdout to the null device before
         // loading a module. No regular file may be opened for writing.
@@ -100,6 +107,95 @@ impl PersistentClapSession {
             last_exit_code: None,
             captured_stderr: String::new(),
         })
+    }
+
+    /// Discover a single installed bundle in a fresh helper without creating an instance.
+    pub fn discover_installed(
+        helper: &Path,
+        bundle: &crate::user_folder::ClapBundleIdentity,
+    ) -> Result<Vec<crate::Descriptor>, PersistentError> {
+        const DISCOVER: u8 = 22;
+        let (mut child, executable) = Self::installed_helper(helper, bundle)?;
+        let op = child.next_op_gen()?;
+        let mut w = WireWriter::new(child.instance_gen, op, DISCOVER);
+        w.push_blob(executable.as_os_str().as_encoded_bytes())?;
+        w.push_blob(&[])?;
+        let descriptors = child.rpc_call(op, DISCOVER, w.into_framed()?, |r| {
+            let count = r.u32()?;
+            if !(1..=1024).contains(&count) {
+                return Err(PersistentError::Protocol("invalid descriptor count".into()));
+            }
+            let mut ids = std::collections::BTreeSet::new();
+            let mut descriptors = Vec::with_capacity(count as usize);
+            for _ in 0..count {
+                let api = [r.u32()?, r.u32()?, r.u32()?];
+                let id = r.text(512)?;
+                let name = r.text(512)?;
+                if api[0] != 1
+                    || id.trim().is_empty()
+                    || name.trim().is_empty()
+                    || !ids.insert(id.clone())
+                {
+                    return Err(PersistentError::Protocol(
+                        "invalid or duplicate clap descriptor".into(),
+                    ));
+                }
+                descriptors.push(crate::Descriptor {
+                    api,
+                    id,
+                    name,
+                    vendor: r.text(512)?,
+                    url: r.text(512)?,
+                    manual_url: r.text(512)?,
+                    support_url: r.text(512)?,
+                    version: r.text(512)?,
+                    description: r.text(512)?,
+                    features: r.string_list(64, 128)?,
+                });
+            }
+            Ok(descriptors)
+        })?;
+        let receipt = child.destroy_and_unload(child.token())?;
+        if !receipt.direct_reaped || receipt.exit_code != Some(0) || !receipt.unloaded_cleanly {
+            return Err(PersistentError::Protocol(
+                "clap scan helper failed during shutdown".into(),
+            ));
+        }
+        bundle.unchanged().map_err(PersistentError::Validation)?;
+        Ok(descriptors)
+    }
+
+    fn installed_helper(
+        helper: &Path,
+        bundle: &crate::user_folder::ClapBundleIdentity,
+    ) -> Result<(Self, std::path::PathBuf), PersistentError> {
+        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            return Err(PersistentError::UnsupportedPlatform);
+        }
+        bundle.unchanged().map_err(PersistentError::Validation)?;
+        let executable = bundle.canonical_path.join(&bundle.executable_relative_path);
+        let child = Self::spawn_scoped(helper, &bundle.canonical_path, DEFAULT_COMMAND_TIMEOUT)?;
+        Ok((child, executable))
+    }
+
+    /// Initialize only the chosen descriptor from the revalidated catalog entry.
+    pub fn open_installed(
+        helper: &Path,
+        bundle: &crate::user_folder::ClapBundleIdentity,
+        id: &str,
+    ) -> Result<Self, PersistentError> {
+        if id.trim().is_empty() {
+            return Err(PersistentError::Validation(
+                "missing clap descriptor id".into(),
+            ));
+        }
+        let (mut child, executable) = Self::installed_helper(helper, bundle)?;
+        let actual = child.create_and_init(child.token(), &executable, Some(id))?;
+        if actual.plugin_id != id {
+            return Err(PersistentError::Protocol("clap descriptor changed".into()));
+        }
+        bundle.unchanged().map_err(PersistentError::Validation)?;
+        Ok(child)
     }
 
     pub fn token(&self) -> SessionToken {
