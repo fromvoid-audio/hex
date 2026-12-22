@@ -230,6 +230,8 @@ select individual nodes and press `h` to switch between step and curve behavior.
 
 the listening bands leave recordings and exports at full range. the separate **mono** control also affects the main mix export.
 
+**compare the fundamental and its harmonics.** click **spectrum** to reach **harmonics** and enable **cmp** to see separate mix and reference rows. switch to **sub** to follow the fundamental and upper partials across four beats. align the reference cue by ear before comparing the rhythm. see [reference track player and spectrum comparison](#reference-track-player-and-spectrum-comparison).
+
 ## control a device with a midi knob
 
 1. choose your midi input and channel in settings. **auto map** starts on with no target selected.
@@ -471,6 +473,8 @@ after deleting a track from its header, focus moves to the next visible track.
 **check very short edits.** arrangement resizes and splits have a minimum length of `1/64` of a whole note. overwriting material discards shorter remnants in the same edit. undo restores the original material.
 
 **split a repeating midi phrase.** press `e` at the desired division. both sides retain their repeating structure and can be edited independently. try changing the notes in the second half while keeping the first half intact.
+
+**keep the lead-in.** select a passage inside an existing loop and press `shift+d`. the material before the selection stays attached to the clip and plays once. only the selected passage repeats.
 
 ## time selection, momentary tool, paste, and zoom
 
@@ -730,6 +734,8 @@ press `command+shift+t` to add a track and `command+shift+m` to create a midi cl
 
 **write across a clip edge.** in the arrangement piano roll, double-click or draw a note before the beginning or beyond the end of the clip. you can also drag notes across the clip boundaries. use `command+z` to undo the edit. moving a note across the playhead keeps playback running.
 
+**duplicate notes or a passage.** select notes or a time range in the piano roll and press `d` without holding `command`. use a time selection when the space around the notes is part of the rhythm.
+
 # recording and retrospective capture
 
 ## input quantization
@@ -803,6 +809,8 @@ click **`reference`** in the top waveform view to open the reference player besi
 **adjust a listening band.** select a band and drag its cutoff edges on the spectrum. the response curve and shaded regions show which frequencies you are hearing. click a modified preset to restore its original cutoffs. hold `command` while clicking other bands to combine them. choose **full** to return to full-range monitoring.
 
 when you drop browser audio onto the reference player, the browser preview stops once the player accepts the file.
+
+**inspect a reference loop closely.** zoom into the waveform until you can see individual samples. drag either loop handle to refine the boundary. hold the middle mouse button and drag horizontally to inspect another part of the waveform without changing the loop.
 
 ## retrospective capture midi and capture automation
 
@@ -1039,6 +1047,8 @@ approved packages can also supply drum rack and midi rack templates, hardware pr
 
 compatible installed devices share native editing controls, including sampler waveform gestures, eq graph editing, filter spectra and dynamics displays. compatible installed instruments and effects can also run inside drum rack pads.
 
+**load a preset from the browser.** drag a `.hexpreset` file onto an arrangement track to load the saved device there, or drop it in a gap between tracks to create a track with that device. the preset restores its saved settings and a/b comparison slots. dropping an instrument preset onto a track with an instrument replaces that instrument.
+
 # modulation and modulators `[early / underdeveloped]`
 
 > [early / underdeveloped] hex supports device-local modulation, routes to other devices and selected mixer controls. available destinations depend on the source and receiving device. check the mapping choices before building a patch around a particular route.
@@ -1092,6 +1102,8 @@ open the device panel `+` picker to choose an instrument. use presets and a/b co
 - **pitch & modulation**: bipolar pitch envelope, extended lfo with envelope, global voice count, time scaling, tone, transpose, and volume, plus full automation and device-local modulator bank support.
 - **modulating envelopes** — activate **map** on a modulator and select attack, decay, sustain or release on an oscillator, filter, pitch or lfo envelope. for the filter, turn it on and set **env st** above or below zero to hear the envelope. release time is taken at note-off, so later changes leave the ringing note alone.
 - *note*: the custom harmonic-drawing toolbar inside `vector` is currently disabled in the ui while its interaction contract is finalized.
+
+**edit a sounding note.** hold a note while adjusting an oscillator envelope. vector keeps the voice running through the edit so you can hear the change without retriggering the note.
 
 ## sampler
 
@@ -1450,6 +1462,12 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | place the marked sample on the selected arrangement track | `v` |
 | raise or lower the selected item's rating | `+` / `-` |
 
+**piano roll shortcuts**
+
+| action | shortcut |
+| --- | --- |
+| duplicate selected notes or a time range | `d` |
+
 # development maturity, known limitations and roadmap gaps
 
 hex is active alpha software. macos on apple silicon is the primary platform. windows support remains experimental.
@@ -1510,6 +1528,35 @@ click the changelog icon or press `command+shift+l` to see the installed hex ver
 # what's new in hex
 
 every tagged hex release records its user-visible additions, improvements, and fixes below, newest version first. this chapter is maintained automatically during every `ship` release via `scripts/sync-manual.py`.
+
+## what's new in 0.1.10
+
+### highlights
+
+- press `shift+d` to extend an arrangement audio or midi clip as a loop. keep holding `shift` and tap `d` to add the original length each time.
+- select time inside an existing loop and press `shift+d` to repeat just that passage. the lead-in stays attached and plays once.
+- press `d` to duplicate selected piano roll notes or a time range.
+- drag a `.hexpreset` file from the browser onto an arrangement track or into a gap to create a new track with the saved device.
+
+### reference player and insight
+
+- switch the spectrum to **harmonics** to compare fundamental and upper harmonic levels, or **sub** to follow their movement across four beats. enable **cmp** for separate mix and reference rows.
+- zoom the reference waveform down to individual samples, drag the loop handles to refine boundaries and middle-drag to pan.
+- spot unsaved reference loop edits by the rose highlight and `loop *` label. `shift`-click **loop** to store the edit or click a saved slot to recall it.
+
+### instruments and playback
+
+- adjust vector oscillator envelopes while notes sound without restarting the voices.
+- move looping midi passages to dyadra more reliably. larger midi loops can use more of the available midi memory budget.
+- keep held vst3 notes playing through compatible mixer and solo changes, native device insertions and live control edits. deleting a vst3 track fades it out while unaffected voices continue.
+- keep live `v` placements audible when vst3 instruments remain active during playback.
+
+### fixes and stability
+
+- prevent a second piano roll preview when releasing the mouse and improve chord audition when earlier previews have finished.
+- fix loop playback limits that counted some note releases twice at the first wrap.
+- improve reliability when adjusting reference gain and cues during playback or making successive midi edits.
+- allow progressive imports to finish after their original edits leave the undo history. prevent overlapping project replacements from interfering with recovery.
 
 ## what's new in 0.1.9
 
