@@ -18,6 +18,7 @@
 //! sustained idle and re-entering off the synchronous `BeginWave` critical path
 //! after completing a wave.
 
+use crate::{audio_diagnostics::WorkerTiming, callback_clock::CallbackClock};
 use crossbeam_queue::ArrayQueue;
 use hex_engine::{
     Frame, Invalid,
@@ -141,6 +142,7 @@ pub struct AudioWorkerPool {
     stall_budget: Duration,
     live_worker_recovery_budget: Duration,
     last_wave_epoch: u64,
+    timing: Option<(CallbackClock, WorkerTiming)>,
     // LPT core-affinity planner state (fixed inline storage, zero callback allocation).
     lpt_wave_count: u64,
     owner_ewma_ns: [u32; MAX_WAVE_TASKS],
@@ -248,6 +250,7 @@ impl AudioWorkerPool {
             stall_budget: DEFAULT_STALL_BUDGET,
             live_worker_recovery_budget: DEFAULT_LIVE_WORKER_RECOVERY_BUDGET,
             last_wave_epoch: 0,
+            timing: None,
             lpt_wave_count: 0,
             owner_ewma_ns: [0; MAX_WAVE_TASKS],
             coord_plan_len: 0,
@@ -292,7 +295,27 @@ impl AudioWorkerPool {
         self.sample_rate
     }
 
+    pub(crate) fn begin_callback_timing(&mut self, clock: Option<CallbackClock>) {
+        self.timing = clock.map(|clock| {
+            (
+                clock,
+                WorkerTiming {
+                    parallel_waves: 0,
+                    inline_waves: 0,
+                    join_ns: clock.is_available().then_some(0),
+                },
+            )
+        });
+    }
+
+    pub(crate) fn callback_timing(&self) -> Option<WorkerTiming> {
+        self.timing.map(|(_, timing)| timing)
+    }
+
     fn execute_inline(&mut self) {
+        if let Some((_, timing)) = &mut self.timing {
+            timing.inline_waves = timing.inline_waves.saturating_add(1);
+        }
         let clock = &self.clocks[self.active_clock];
         if let Some(uniform) = clock.uniform_clock() {
             for slot in self.slots[..self.staged].iter_mut().flatten() {

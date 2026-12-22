@@ -339,6 +339,7 @@ fn timing_distinguishes_stopped_start_and_stop_without_changing_deadline_account
         assert_eq!(start_interval_ns.is_some(), index != 0);
         assert_eq!(deadline_ns, 2_666_666);
         assert!(phases.post_render_ns.unwrap() <= elapsed_ns);
+        assert_eq!(phases.workers, None);
         misses += u64::from(elapsed_ns > deadline_ns);
         assert_eq!(control.status.deadline_misses.load(Acquire), misses);
     }
@@ -490,7 +491,8 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
     // PluginBridge profile (bridge_quantum = Some(256)) also sub-slices 1024-frame
     // (4 x 256) and non-multiple 513-frame (256 + 256 + 1) physical callbacks
     // without faulting or allocating.
-    let (mut bridge_control, mut bridge_callback) = prepared::channel(48_000).unwrap();
+    let (mut bridge_control, mut bridge_callback) =
+        prepared::channel_with_worker_pool(48_000, 0).unwrap();
     bridge_control.set_audio_diagnostics(crate::audio_diagnostics::AudioDiagnosticsFlags::TIMING);
     bridge_control
         .configure_plugin_callback_quantum(&mut bridge_callback, 256)
@@ -559,6 +561,11 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
             panic!("expected host timing, got {:?}", event.kind);
         };
         assert_eq!(phases.playing_at_entry, playing);
+        let workers = phases
+            .workers
+            .expect("attached pool must report this callback");
+        assert_eq!(workers.parallel_waves, 0);
+        assert_eq!(workers.join_ns, Some(0));
         assert!(phases.playing_at_exit);
         assert_eq!(start_interval_ns.is_some(), playing);
         assert_eq!(deadline_ns, frames as u64 * 1_000_000_000 / 48_000);

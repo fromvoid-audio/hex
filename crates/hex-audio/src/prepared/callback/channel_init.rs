@@ -229,6 +229,19 @@ impl Callback {
         self.transport.set_wave_pool(Some(pool));
     }
 
+    pub(crate) fn begin_worker_timing(
+        &mut self,
+        clock: Option<crate::callback_clock::CallbackClock>,
+    ) {
+        if let Some(pool) = self.transport.wave_pool_mut() {
+            pool.begin_callback_timing(clock);
+        }
+    }
+
+    pub(crate) fn worker_timing(&self) -> Option<crate::audio_diagnostics::WorkerTiming> {
+        self.transport.wave_pool()?.callback_timing()
+    }
+
     #[cfg(test)]
     pub(crate) fn wave_pool_waves_executed(&self) -> usize {
         self.transport

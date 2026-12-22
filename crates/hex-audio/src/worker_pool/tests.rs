@@ -137,6 +137,8 @@ fn worker_pool_matches_serial_bit_for_bit_on_flat_and_grouped_graphs() {
         let mut serial_exec = SerialWaveExecutor::default();
         let mut pool = AudioWorkerPool::new(3, 48_000).unwrap();
 
+        assert_eq!(pool.callback_timing(), None);
+        pool.begin_callback_timing(Some(CallbackClock::prewarm_monotonic()));
         for _block in 0..8 {
             let mut expected = [[0.0_f32; 2]; 256];
             let mut actual = [[0.0_f32; 2]; 256];
@@ -158,6 +160,17 @@ fn worker_pool_matches_serial_bit_for_bit_on_flat_and_grouped_graphs() {
                 );
             }
         }
+        let totals = pool.callback_timing().unwrap();
+        assert!(totals.parallel_waves > 0);
+        assert!(totals.join_ns.is_some());
+        pool.begin_callback_timing(Some(CallbackClock::unavailable()));
+        let reset = pool.callback_timing().unwrap();
+        assert_eq!(
+            (reset.parallel_waves, reset.inline_waves, reset.join_ns),
+            (0, 0, None)
+        );
+        pool.begin_callback_timing(None);
+        assert_eq!(pool.callback_timing(), None);
     }
 }
 
@@ -205,8 +218,10 @@ fn callback_with_worker_pool_allocates_zero_bytes_during_parallel_wave_render() 
     }
     assert!(output.iter().flatten().any(|s| s.abs() > 1e-6));
 
+    let clock = CallbackClock::prewarm_monotonic();
     let info = allocation_counter::measure(|| {
         for _ in 0..4 {
+            callback.begin_worker_timing(Some(clock));
             callback.begin_block();
             callback.render(&mut output).unwrap();
         }
