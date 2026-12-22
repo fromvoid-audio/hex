@@ -307,3 +307,144 @@ fn refused_values_roll_back_prior_segments_and_oversized_segments_refuse_before_
     runtime.rollback_block();
     assert!(runtime.committed_is_quiescent());
 }
+
+#[test]
+fn shifted_block_classifies_only_lanes_constant_through_the_segment_end() {
+    struct Mixed;
+    impl NativeParameterAutomation for Mixed {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &IDS[..2]
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            Some(ParameterValue::Bool(id == IDS[0] || offset >= 64))
+        }
+        fn classify_block_lanes(
+            &self,
+            frames: usize,
+            output: &mut [Option<ParameterValue>],
+            flags: &mut [bool],
+        ) -> Result<(), DeviceContractError> {
+            flags.copy_from_slice(&[true, frames <= 64]);
+            output.copy_from_slice(&[self.value_at(IDS[0], 0), self.value_at(IDS[1], 0)]);
+            Ok(())
+        }
+    }
+    let shifted = OffsetValues {
+        values: &Mixed,
+        offset: 48,
+    };
+    let mut output = [None; 2];
+    let mut flags = [false; 2];
+    shifted
+        .classify_block_lanes(16, &mut output, &mut flags)
+        .unwrap();
+    assert_eq!(flags, [true, true]);
+    assert_eq!(
+        output,
+        [shifted.value_at(IDS[0], 15), shifted.value_at(IDS[1], 15)]
+    );
+    shifted
+        .classify_block_lanes(17, &mut output, &mut flags)
+        .unwrap();
+    assert_eq!(flags, [true, false]);
+    assert_ne!(shifted.value_at(IDS[1], 15), shifted.value_at(IDS[1], 16));
+    assert!(
+        shifted
+            .classify_block_lanes(1, &mut output[..1], &mut flags)
+            .is_err()
+    );
+    shifted
+        .classify_block_lanes(usize::MAX, &mut output, &mut flags)
+        .unwrap();
+    assert_eq!(flags, [false; 2]);
+}
+
+#[test]
+fn segmented_dyadra_reads_static_controls_once_and_matches_scalar_rendering() {
+    struct Controls {
+        ids: Vec<ParameterId>,
+        reads: std::cell::Cell<usize>,
+        classify: bool,
+    }
+    impl NativeParameterAutomation for Controls {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
+            self.reads.set(self.reads.get() + 1);
+            (id == ParameterId::from_static(8)).then_some(ParameterValue::Float(0.37))
+        }
+        fn constant_block_values(
+            &self,
+            _: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            if self.classify {
+                self.values_at(0, output)?;
+            }
+            Ok(self.classify)
+        }
+    }
+    let registry = hex_devices::native_instrument_registry().unwrap();
+    let state = registry
+        .default_state(hex_devices::dyadra::TYPE_ID)
+        .unwrap();
+    let instrument = registry
+        .prepare_instrument(
+            &state,
+            &hex_lattice::DevicePreparationContext {
+                sample_rate: 48000,
+                tuning: hex_lattice::TuningTable::neutral(),
+                resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            },
+        )
+        .unwrap();
+    let factory = instrument.prepare_mutable_runtime().unwrap().unwrap();
+    let descriptors = factory.parameter_automation_descriptors();
+    let render = |classify| {
+        let controls = Controls {
+            ids: descriptors.iter().map(|d| d.id).collect(),
+            reads: std::cell::Cell::new(0),
+            classify,
+        };
+        let shifted = OffsetValues {
+            values: &controls,
+            offset: 32,
+        };
+        let mut runtime = factory.create_runtime();
+        let mut out = [[0.0; 2]; 128];
+        let events = [NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        }];
+        let automation = runtime.parameter_automation().unwrap();
+        automation
+            .preflight(
+                &events,
+                out.len(),
+                None,
+                &[],
+                &shifted,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        controls.reads.set(0);
+        automation.process(
+            &events,
+            &mut out,
+            None,
+            &[],
+            &shifted,
+            &hex_lattice::EMPTY_DEVICE_RESOURCES,
+        );
+        (out, controls.reads.get())
+    };
+    let (expected, scalar) = render(false);
+    let (actual, reads) = render(true);
+    assert_eq!(actual, expected);
+    assert!(actual.iter().flatten().any(|&v| v != 0.0));
+    assert_eq!(reads, descriptors.len());
+    assert_eq!(scalar, reads * actual.len());
+}

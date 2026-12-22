@@ -7,7 +7,8 @@
 use super::*;
 use hex_lattice::NativeParameterAutomation;
 use hex_lattice_contract::{
-    MAX_PARAMETERS_PER_DEVICE, ParameterDescriptor, ParameterId, ParameterValue,
+    DeviceContractError, MAX_PARAMETERS_PER_DEVICE, ParameterDescriptor, ParameterId,
+    ParameterValue,
 };
 
 #[derive(Default)]
@@ -119,6 +120,21 @@ impl NativeParameterAutomation for FrozenParameters {
     fn parameter_ids(&self) -> &[ParameterId] {
         &self.ids
     }
+    fn constant_block_values(
+        &self,
+        _frames: usize,
+        output: &mut [Option<ParameterValue>],
+    ) -> Result<bool, DeviceContractError> {
+        if output.len() != self.ids.len() {
+            return Err(DeviceContractError::InvalidParameterValue);
+        }
+        if !self.ready {
+            return Ok(false);
+        }
+        output.copy_from_slice(&self.values);
+        Ok(true)
+    }
+
     fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
         self.ids
             .binary_search(&id)
@@ -320,6 +336,18 @@ mod tests {
         runtime
             .with_frozen_parameters(|_, values| {
                 let values = values.unwrap();
+                let mut output = vec![None; expected_ids.len()];
+                let mut flags = vec![false; expected_ids.len()];
+                values
+                    .classify_block_lanes(128, &mut output, &mut flags)
+                    .unwrap();
+                assert!(flags.iter().all(|&constant| constant));
+                assert_eq!(output, before);
+                let shifted = super::super::automation::OffsetValues { values, offset: 64 };
+                output.fill(None);
+                assert!(shifted.constant_block_values(64, &mut output).unwrap());
+                assert_eq!(output, before);
+                assert!(values.constant_block_values(128, &mut output[..1]).is_err());
                 for (id, expected) in expected_ids.iter().zip(&before) {
                     assert_eq!(values.value_at(*id, 0), *expected);
                 }

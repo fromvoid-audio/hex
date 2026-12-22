@@ -114,3 +114,64 @@ fn remove_tracks_invalid_selection_is_atomic_and_preserves_redo() {
     assert!(editor.redo());
     assert!(editor.project().track(stale).is_some());
 }
+
+#[test]
+fn removal_shares_unaffected_scene_and_sound_storage_until_the_owner_is_deleted() {
+    use std::sync::Arc;
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let owner = track(&mut editor, "saved");
+    let other = track(&mut editor, "other");
+    editor
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+            track: owner,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::AddScene {
+            name: "saved".into(),
+        }))
+        .unwrap();
+    let mut project = editor.project().clone();
+    let timeline = crate::SceneTimeline::capture(
+        &mut project,
+        BeatTime::ZERO,
+        BeatTime::ONE,
+        crate::ElementColor::Amber,
+    )
+    .unwrap();
+    project.session.scenes[0].timeline = Some(Arc::new(timeline));
+    project
+        .capture_track_sound(owner, crate::DeviceVariant::A, false)
+        .unwrap();
+    let mut editor = Editor::new(project.clone(), 8).unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveTrack(other)))
+        .unwrap();
+    let after = editor.project().clone();
+    assert!(std::ptr::eq(
+        after.scenes()[0].timeline().unwrap(),
+        project.scenes()[0].timeline().unwrap()
+    ));
+    assert!(Arc::ptr_eq(&after.session.0, &project.session.0));
+    assert!(Arc::ptr_eq(&after.track_sounds, &project.track_sounds));
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveTrack(owner)))
+        .unwrap();
+    assert!(editor.project().track_sounds().is_empty());
+    assert!(
+        editor.project().scenes()[0]
+            .timeline()
+            .unwrap()
+            .lane(owner)
+            .is_none()
+    );
+    assert!(after.scenes()[0].timeline().unwrap().lane(owner).is_some());
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &after);
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &project);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &after);
+}

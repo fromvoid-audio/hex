@@ -409,6 +409,15 @@ impl ForeignArrangement {
                         Some(RouteOwner::Arrangement | RouteOwner::Silence) | None
                     )
                 };
+                // Preflight may predict the cut, but final transfer also
+                // requires the outgoing fader and alignment history to be silent.
+                if hosted_cut == HeldInstrumentCut::FadedTrack(generator.track)
+                    && old.can_retire_direct_move(index)
+                    && generator.processor.binding().is_some()
+                {
+                    plan.retired_instruments[index] = true;
+                    continue;
+                }
                 if held_removal == Some(generator.track)
                     && displaced_index.is_none()
                     && !held_edit_needs_cut
