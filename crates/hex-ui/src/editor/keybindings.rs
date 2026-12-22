@@ -168,11 +168,11 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         // `'` (track marks brush mode toggle / hold-`'` brush selector) is
         // handled directly in `capture_key_down`/`capture_key_up` (`focal_points`)
         // so tapping `'` toggles brush mode on/off and holding `'` picks the active brush.
-        KeyBinding::new("cmd-d", DuplicateAliasClip, Some("hex_editor")),
+        KeyBinding::new("cmd-d", DuplicateAliasClip, Some("hex_editor && !hex_midi")),
         KeyBinding::new("cmd-d", DuplicateClip, Some("hex_audio_events")),
         KeyBinding::new("d", DuplicateAudioEvent, Some("hex_audio_events && !hex_text_editing && !hex_text_input")),
         KeyBinding::new("shift-d", DuplicateTracksWithoutClips, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control && !hex_midi && !hex_audio_events && !hex_device_selection")),
-        KeyBinding::new("d", DuplicateClip, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
+        KeyBinding::new("d", DuplicateClip, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("i", AddLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("cmd-alt-left", PreviousLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("cmd-alt-right", NextLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
