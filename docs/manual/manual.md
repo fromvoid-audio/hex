@@ -971,6 +971,12 @@ select a track, press `command+shift+p` and choose **open / focus device chain**
 
 hex no longer applies a single project-wide processor count limit when inserting devices. individual chain limits and available processing resources still matter. the project-wide cutoff for native automation targets has also been removed.
 
+## blend a group with a parallel effects chain
+
+select the group, click the trailing `+` and insert **container**. use **↳** on its header to add nested effects. for a vst3 or clap effect, first insert it on the same group, then drag its title onto the container’s nested arrow. keep any effects that should process the combined signal after the container, outside its nested chain.
+
+try a compressor followed by an eq inside the container. turn **mix** to 100% to hear both effects in series. pull it back to blend in the original group signal. 50% gives both paths equal weight and 0% plays the original. the dry path follows the chain’s reported latency, up to 4096 frames. folding the nested chain leaves mix available.
+
 ## shape a kick with drum bus
 
 loop a kick and leave a little headroom with **trim**. turn up **bass**, then raise **solo** to 100% to hear just the added tone. tune it in hz. at 100%, **snap** pulls the frequency to the nearest equal-tempered note. the line shows the bass return and the columns show the output over the last two seconds.

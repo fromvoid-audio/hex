@@ -464,7 +464,8 @@ pub(crate) fn compile_effect_devices_reusing_previous(
             devices.push(prev);
             continue;
         }
-        if !is_foreign_effect_type(device.state().type_id())
+        if device.state().type_id() != hex_devices::container::TYPE_ID
+            && !is_foreign_effect_type(device.state().type_id())
             && let Some(((old_device, old_bypassed, old_bypass_override), prev)) = previous_entry
             && can_reuse_unchanged_native_instance(
                 (old_device, old_bypassed, &old_bypass_override),
@@ -554,7 +555,19 @@ pub(crate) fn compile_effect_devices_reusing_previous(
         let prepared_device = registry
             .prepare_runtime_from_prepared(&prepared_state, context, parameters)
             .map_err(|_| Invalid("native device state or automation could not be prepared"))?;
-        let processor = prepared_device.processor;
+        let processor = if device.state().type_id() == hex_devices::container::TYPE_ID {
+            let prepared = hex_devices::container::prepare_owned(
+                prepared_state.state(),
+                parameters,
+                source_devices.current_descendants(),
+            )
+            .map_err(|_| Invalid("invalid container mix"))?;
+            Some(hex_lattice::PreparedProcessorFactory::Owned(
+                std::sync::Arc::new(prepared),
+            ))
+        } else {
+            prepared_device.processor
+        };
         if retained
             && !matches!(&processor, Some(hex_lattice::PreparedProcessorFactory::Foreign(facts))
                 if !facts.is_instrument_profile()

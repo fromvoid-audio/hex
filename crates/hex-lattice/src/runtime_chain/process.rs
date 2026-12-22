@@ -65,7 +65,7 @@ impl NativeRuntimeChain {
 
     /// Process the summed track signal through all registered stateful entries.
     pub fn process_block(&mut self, frames: &mut [StereoFrame]) -> Result<(), DeviceContractError> {
-        Self::process_entries(&mut self.entries, frames, None, None)
+        self.process_range_with_clock(0..self.len(), frames, None, None)
     }
 
     /// Process the full chain while observing each entry's output in order.
@@ -78,8 +78,8 @@ impl NativeRuntimeChain {
         frame_offset: usize,
         observer: &mut impl FnMut(ProcessorChainOwner, u64, DeviceTypeId, usize, &[StereoFrame]),
     ) -> Result<(), DeviceContractError> {
-        Self::process_entries_observed(
-            &mut self.entries,
+        self.process_range_observed_with_clock(
+            0..self.len(),
             frames,
             frame_offset,
             None,
@@ -114,6 +114,15 @@ impl NativeRuntimeChain {
         clock: Option<&dyn NativeInstrumentClock>,
         output_clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
+        if self.has_containers {
+            return self.process_tapped(
+                range,
+                frames,
+                None,
+                StageProcessContext::new(0, clock, output_clock),
+                &mut |_, _, _, _, _, _| {},
+            );
+        }
         let entries = self
             .entries
             .get_mut(range)
@@ -148,6 +157,19 @@ impl NativeRuntimeChain {
         output_clock: Option<&dyn NativeInstrumentClock>,
         observer: &mut impl FnMut(ProcessorChainOwner, u64, DeviceTypeId, usize, &[StereoFrame]),
     ) -> Result<(), DeviceContractError> {
+        if self.has_containers {
+            return self.process_tapped(
+                range,
+                frames,
+                None,
+                StageProcessContext::new(frame_offset, clock, output_clock),
+                &mut |owner, id, ty, phase, offset, buf| {
+                    if phase == NodeSignalPhase::Output {
+                        observer(owner, id, ty, offset, buf)
+                    }
+                },
+            );
+        }
         let entries = self
             .entries
             .get_mut(range)
@@ -178,8 +200,8 @@ impl NativeRuntimeChain {
             &[StereoFrame],
         ),
     ) -> Result<(), DeviceContractError> {
-        Self::process_entries_tapped(
-            &mut self.entries,
+        self.process_range_tapped_with_clock(
+            0..self.len(),
             frames,
             frame_offset,
             None,
@@ -225,6 +247,15 @@ impl NativeRuntimeChain {
             &[StereoFrame],
         ),
     ) -> Result<(), DeviceContractError> {
+        if self.has_containers {
+            return self.process_tapped(
+                range,
+                frames,
+                None,
+                StageProcessContext::new(frame_offset, clock, output_clock),
+                observer,
+            );
+        }
         let entries = self
             .entries
             .get_mut(range)
@@ -499,6 +530,7 @@ impl NativeRuntimeChain {
         let requested = transient.as_ref().map(|context| context.input);
         let mut applied = None;
         let result = (|| {
+            let start = range.start;
             let entries = self
                 .entries
                 .get_mut(range)
@@ -554,7 +586,8 @@ impl NativeRuntimeChain {
                     }
                 }
             }
-            for entry in entries {
+            for index in start..start + entries.len() {
+                let entry = &mut self.entries[index];
                 let input = requested
                     .filter(|requested| {
                         !entry.automation_frozen
@@ -667,6 +700,14 @@ impl NativeRuntimeChain {
                     frame_offset,
                     frames,
                 );
+                let mut close = entry.close_container;
+                while let Some(parent) = close {
+                    let root = &mut self.entries[parent.get() as usize - 1];
+                    root.container_mut()
+                        .ok_or(DeviceContractError::InvalidDescriptor)?
+                        .finish(frames)?;
+                    close = root.close_outer;
+                }
             }
             Ok(())
         })();
@@ -968,6 +1009,45 @@ mod tests {
                     commits: Arc::clone(commits),
                 },
             ))),
+        }
+    }
+
+    #[test]
+    fn container_blends_the_complete_unit_before_the_next_sibling() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let probe = |id| probe_instance(id, false, &count, &count);
+        let mut parent = probe(1);
+        parent.definition = Some(PreparedProcessorFactory::Owned(Arc::new(
+            crate::container::PreparedContainer::new(50.0, 2).unwrap(),
+        )));
+        for split in [false, true] {
+            let mut chain = NativeRuntimeChain::new_prepared(vec![
+                parent.clone(),
+                probe(2),
+                probe(3),
+                probe(4),
+            ])
+            .unwrap();
+            let mut frames = [[1.0, -1.0]];
+            chain.begin_block();
+            if split {
+                for stage in 0..4 {
+                    chain
+                        .process_range_tapped_with_context(
+                            stage..stage + 1,
+                            &mut frames,
+                            StageProcessContext::new(0, None, None),
+                            &mut |_, _, _, _, _, _| {},
+                        )
+                        .unwrap();
+                }
+            } else {
+                chain.process_block(&mut frames).unwrap();
+            }
+            // Each probe adds a quarter of its left input to both channels.
+            let wet = 1.25 * 1.25;
+            let blended = 0.5 + wet * 0.5;
+            assert_eq!(frames, [[blended * 1.25, blended * 1.25 - 2.0]]);
         }
     }
 

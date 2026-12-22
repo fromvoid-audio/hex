@@ -583,8 +583,16 @@ fn coincident_chain_ends_offer_each_parent_from_inside_out(cx: &mut TestAppConte
 
 #[gpui::test]
 fn existing_eq_drops_into_saturator_with_undo(cx: &mut TestAppContext) {
-    let (service, _, track, saturator) =
-        actor_native_effect_fixture(hex_devices::saturator::SATURATOR_TYPE_ID);
+    exercise_nested_effects(cx, hex_devices::saturator::SATURATOR_TYPE_ID);
+}
+
+#[gpui::test]
+fn container_accepts_two_nested_effects_and_undo(cx: &mut TestAppContext) {
+    exercise_nested_effects(cx, hex_devices::container::TYPE_ID);
+}
+
+fn exercise_nested_effects(cx: &mut TestAppContext, host: hex_lattice_contract::DeviceTypeId) {
+    let (service, _, track, parent_id) = actor_native_effect_fixture(host);
     let insert = |type_id| {
         let state = hex_engine::default_native_device_state(type_id).unwrap();
         service
@@ -631,7 +639,7 @@ fn existing_eq_drops_into_saturator_with_undo(cx: &mut TestAppContext) {
         });
     };
     for (device, suffix) in [(eq, "add-nested"), (utility, "append-nested")] {
-        drop_on(&mut visual, device, saturator, suffix);
+        drop_on(&mut visual, device, parent_id, suffix);
         settle(cx);
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
@@ -639,7 +647,7 @@ fn existing_eq_drops_into_saturator_with_undo(cx: &mut TestAppContext) {
             let effect = view.state.as_ref().unwrap().project.device(device).unwrap();
             assert_eq!(
                 effect.parent(),
-                Some(saturator),
+                Some(parent_id),
                 "{:?}",
                 view.device_panel.message
             );
@@ -649,7 +657,7 @@ fn existing_eq_drops_into_saturator_with_undo(cx: &mut TestAppContext) {
     let nested = editor.read_with(&visual, |view, _| {
         view.state.as_ref().unwrap().project.clone()
     });
-    drop_on(&mut visual, saturator, eq, "add-nested");
+    drop_on(&mut visual, parent_id, eq, "add-nested");
     settle(cx);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, nested);

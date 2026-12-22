@@ -14,6 +14,7 @@ mod aux_input;
 mod bypass_ramp;
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
+pub mod container;
 pub use aux_input::{AuxiliaryBlockError, StereoAuxiliaryBlock};
 mod foreign_modulation;
 mod foreign_processor;

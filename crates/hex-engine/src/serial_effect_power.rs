@@ -81,6 +81,20 @@ impl<'a> EffectPower<'a> {
         Ok(power)
     }
 
+    /// Count the contiguous descendants of the entry just yielded. Project
+    /// validation guarantees preorder, so the first outside parent ends it.
+    pub(crate) fn current_descendants(&self) -> usize {
+        let start = self.cursor.saturating_sub(1);
+        let mut end = self.cursor;
+        while let Some(parent) = self.devices.get(end).and_then(Device::parent) {
+            if !self.devices[start..end].iter().any(|d| d.id() == parent) {
+                break;
+            }
+            end += 1;
+        }
+        end - self.cursor
+    }
+
     pub(crate) fn remaining(&self) -> usize {
         self.devices.len() - self.cursor
     }

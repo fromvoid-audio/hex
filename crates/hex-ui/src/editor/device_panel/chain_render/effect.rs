@@ -362,7 +362,33 @@ pub(in crate::editor::device_panel) fn effect_body(
 ) -> Stateful<Div> {
     let device_id = device.id();
     let panel = hex_devices::effect_panel_type(device_view.type_id);
-    if panel.as_str() == Ok("hex.utility") {
+    if panel == hex_devices::container::TYPE_ID
+        && let [mix] = device_view.parameters.as_slice()
+    {
+        let control = parameter_control_with_presentation(
+            view,
+            cx,
+            device_id,
+            DeviceControlIdentity {
+                class: NativeDeviceClass::Effect,
+                type_id: device_view.type_id,
+            },
+            mix,
+            ControlPresentation::CompactDial,
+            ControlText::default(),
+        );
+        div()
+            .id(ElementId::Name(
+                format!("device-body-{}", device_id.value()).into(),
+            ))
+            .debug_selector(move || format!("device-body-{}", device_id.value()))
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child(control)
+    } else if panel.as_str() == Ok("hex.utility") {
         utility_panel::render_body(view, cx, device_id, device_view)
     } else if panel.as_str() == Ok("hex.limiter") {
         limiter_panel::render_body(view, cx, device, device_view)

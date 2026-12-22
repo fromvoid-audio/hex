@@ -196,7 +196,12 @@ impl ChainCustody {
                         .ok_or(AudioStorageError::UnsupportedGraph)?,
                 )
             };
-            let migrated = if eq {
+            let container = device.state().type_id() == hex_devices::container::TYPE_ID;
+            let migrated = if container {
+                hex_devices::container::DEFINITION
+                    .migrate_state(device.state())
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?
+            } else if eq {
                 EQ_DEFINITION
                     .migrate_state(device.state())
                     .and_then(|state| state.with_host_metadata_from(device.state()))
@@ -410,6 +415,7 @@ impl ChainCustody {
                 EffectModulation::parameter_ids,
             );
             let matrix = if !native
+                || container
                 || !parameters.is_empty()
                 || saturator
                 || auto_pan
@@ -460,7 +466,19 @@ impl ChainCustody {
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?;
             }
             let mut processor_backing_bytes = 0;
-            let processor = if eq_three {
+            let processor = if container {
+                Some(
+                    OwnedShared::new_owned(
+                        hex_devices::container::prepare_owned(
+                            &migrated,
+                            parameters,
+                            power.current_descendants(),
+                        )
+                        .map_err(|_| AudioStorageError::UnsupportedGraph)?,
+                    )
+                    .into_owned_processor_parts_on_control(),
+                )
+            } else if eq_three {
                 Some(
                     OwnedShared::new_owned(
                         hex_devices::eq_three::EqThreeDefinition::prepare_owned(

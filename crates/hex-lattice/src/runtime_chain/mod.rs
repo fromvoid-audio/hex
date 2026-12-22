@@ -95,6 +95,8 @@ pub(crate) struct EntryProcessContext<'a> {
 }
 
 pub(crate) struct RuntimeEntry {
+    close_container: Option<NonZeroU32>,
+    close_outer: Option<NonZeroU32>,
     pub(crate) modulation: Option<ModulationRuntime>,
     pub(crate) automation: PreparedParameterAutomation,
     pub(crate) automation_frozen: bool,
@@ -146,6 +148,13 @@ pub(crate) struct RuntimeEntry {
 }
 
 impl RuntimeEntry {
+    fn container_mut(&mut self) -> Option<&mut crate::container::ContainerRuntime> {
+        let RuntimeOwnership::Owned(provider) = &mut self.runtime else {
+            return None;
+        };
+        provider.as_any_mut()?.downcast_mut()
+    }
+
     pub(crate) fn direct_fast_eligible(&self) -> bool {
         self.direct_commit
             && self.modulation.is_none()
@@ -260,6 +269,7 @@ impl RuntimeEntry {
 /// prepared initial phase/rate; graph handoff matches source IDs within a stable
 /// device owner/id/type/rate independently of the provider's DSP layout version.
 pub struct NativeRuntimeChain {
+    has_containers: bool,
     pub(crate) entries: Vec<RuntimeEntry>,
     pub(crate) stateful_count: usize,
     pub(crate) declared_pair_bytes: usize,
