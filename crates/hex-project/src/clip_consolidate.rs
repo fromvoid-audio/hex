@@ -889,6 +889,46 @@ impl Project {
     }
 }
 
+/// Fresh groups have a zero-based source ending at the selection end.
+/// Set the brace before extending so the prefix plays exactly once.
+fn set_loop_after_intro(
+    project: &mut Project,
+    clip: ClipId,
+    frame: u64,
+    beat: BeatTime,
+) -> Result<(), Invalid> {
+    let command = if let Some(audio) = project.clip(clip) {
+        crate::Command::from(crate::ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: crate::AudioViewResizeOperation::ScopeRange {
+                start: frame
+                    .checked_sub(audio.start())
+                    .ok_or(Invalid("invalid audio loop start"))?,
+                end: audio.duration(),
+                looping: true,
+            },
+        })
+    } else {
+        let midi = project
+            .midi_clip(clip)
+            .ok_or(Invalid("missing midi loop"))?;
+        crate::Command::from(crate::MidiCommand::ResizeMidiClipView {
+            clip,
+            operation: crate::MidiViewResizeOperation::ScopeRange {
+                start: BeatTime::from_raw(
+                    beat.raw()
+                        .checked_sub(midi.start().raw())
+                        .ok_or(Invalid("invalid midi loop start"))?,
+                ),
+                end: midi.length(),
+                looping: true,
+            },
+        })
+    };
+    project.apply(command)?;
+    Ok(())
+}
+
 /// Use the ordinary split owners so retained source windows, processing and MIDI
 /// gates follow the same law as explicit cuts. Each populated row spans the full
 /// selection, including empty margins. Publish only after every row groups.
@@ -912,15 +952,24 @@ pub(crate) fn time_range(
             let row = candidate
                 .track(*track)
                 .ok_or(Invalid("selected track no longer exists"))?;
-            // A continuation only targets loops anchored at the original selection.
+            // A fresh group starts at source zero, possibly with a one-shot
+            // lead-in before the selected cycle. Match its brace in that clock.
             let audio = row.clips().iter().find(|c| {
                 c.repeats()
-                    && c.start() == range.start()
+                    && (c.start() == range.start()
+                        || (c.start() < range.start()
+                            && c.audio_edit().is_some_and(|edit| {
+                                edit.loop_bounds()
+                                    == (range.start() - c.start(), range.end() - c.start())
+                            })))
                     && c.start().saturating_add(c.duration()) >= range.end()
             });
             let midi = row.midi_clips().iter().find(|c| {
                 c.looping()
-                    && c.start() == left
+                    && (c.start() == left
+                        || (c.start() < left
+                            && c.loop_start().raw() == left.raw() - c.start().raw()
+                            && c.loop_end().raw() == right.raw() - c.start().raw()))
                     && c.start().raw().saturating_add(c.length().raw()) >= right.raw()
             });
             if let Some(id) = audio.map(|c| c.id()).or_else(|| midi.map(|c| c.id())) {
@@ -929,6 +978,9 @@ pub(crate) fn time_range(
             }
             continue;
         }
+        // Only a selection contained in a single loop inherits its prefix.
+        // Leave the left edge intact so notes crossing it keep their gates.
+        let mut lead_in = false;
         for (frame, beat) in [(range.start(), left), (range.end(), right)] {
             let row = candidate
                 .track(*track)
@@ -940,6 +992,10 @@ pub(crate) fn time_range(
                     .checked_add(clip.duration())
                     .ok_or(Invalid("clip end overflow"))?;
                 if clip.start() < frame && frame < end {
+                    if duplicate && frame == range.start() && clip.repeats() && end >= range.end() {
+                        lead_in = true;
+                        continue;
+                    }
                     cuts.push(crate::Command::from(crate::ClipCommand::SplitClip {
                         clip: clip.id(),
                         frame,
@@ -953,6 +1009,10 @@ pub(crate) fn time_range(
                     .checked_add(clip.length().raw())
                     .ok_or(Invalid("midi clip end overflow"))?;
                 if clip.start() < beat && beat.raw() < end {
+                    if duplicate && frame == range.start() && clip.looping() && end >= right.raw() {
+                        lead_in = true;
+                        continue;
+                    }
                     cuts.push(crate::Command::from(crate::MidiCommand::SplitMidiClip {
                         clip: clip.id(),
                         beat,
@@ -968,17 +1028,29 @@ pub(crate) fn time_range(
             .ok_or(Invalid("selected track no longer exists"))?;
         let mut ids = Vec::new();
         for clip in row.clips() {
-            if clip.start() >= range.start() && clip.start() < range.end() {
+            if clip.start().saturating_add(clip.duration()) > range.start()
+                && clip.start() < range.end()
+            {
                 ids.push(clip.id());
             }
         }
         for clip in row.midi_clips() {
-            if clip.start() >= left && clip.start() < right {
+            if clip.start().raw().saturating_add(clip.length().raw()) > left.raw()
+                && clip.start() < right
+            {
                 ids.push(clip.id());
             }
         }
         match ids.as_slice() {
             [] => continue,
+            [_] if lead_in => {
+                let Created::Clip(id) = group(&mut candidate, ids, None, true)? else {
+                    return Err(Invalid("missing grouped clip"));
+                };
+                set_loop_after_intro(&mut candidate, id, range.start(), left)?;
+                result = Some(Created::Clip(id));
+            }
+            _ if lead_in => return Err(Invalid("another clip overlaps the loop")),
             // An exact single-clip selection already has the requested bounds.
             // Preserve its source representation, including directed/processed groups.
             [id] if !duplicate

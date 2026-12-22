@@ -320,7 +320,8 @@ pub enum ClipCommand {
     /// Repeat the selected audio through the end of the loop crossing its right edge.
     RegroupAudioLoop(crate::TimeRange),
     /// Start a fresh cycle per populated lane, or advance the loops created
-    /// by the same held shortcut by one more selection length.
+    /// by the same held shortcut by one more selection length. Inside an
+    /// existing loop, keep the prefix attached as a one-shot lead-in.
     LoopTimeRange {
         range: crate::TimeRange,
         extend: bool,
