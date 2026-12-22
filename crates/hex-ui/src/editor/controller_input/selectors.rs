@@ -519,12 +519,12 @@ impl EditorView {
             return true;
         }
         if expression_cancelled && !delivery_fault {
-            // Suppress re-probing this exact (target, revision) until target or revision
-            // advances (e.g. while an edit that retired the lease is delivering R+1, or
-            // after an actual PrepareLiveExpression failure on this revision).
-            if same_target && let Some((generation, track, instrument)) = target {
-                self.recording.controller_input.failed_expression_revision =
-                    Some((generation, track, instrument, revision));
+            let route = &mut self.recording.controller_input;
+            if same_target
+                && let Some(((generation, track, instrument), submitted)) =
+                    route.target.zip(route.expression_revision)
+            {
+                route.failed_expression_revision = Some((generation, track, instrument, submitted));
             }
             self.recording.controller_input.cancel();
             return true;
@@ -624,6 +624,7 @@ impl EditorView {
             // Preparation must complete before opening a hardware port. The tick
             // below observes the same lease only after the worker's event returns.
             self.recording.controller_input.target = target;
+            self.recording.controller_input.expression_revision = Some(revision);
             self.recording.controller_input.input = Some(input);
             return true;
         }

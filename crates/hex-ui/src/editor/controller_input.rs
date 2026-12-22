@@ -67,6 +67,7 @@ pub(super) struct ControllerInput {
     connected: bool,
     connecting: bool,
     expression_prepared: bool,
+    expression_revision: Option<u64>,
     note_only: bool,
     note_only_state: Option<hex_lattice_contract::NativeDeviceState>,
     failed_expression_revision: Option<(u64, hex_project::TrackId, hex_project::DeviceId, u64)>,
@@ -284,6 +285,7 @@ impl ControllerInput {
     fn cancel(&mut self) {
         self.connecting = false;
         self.expression_prepared = false;
+        self.expression_revision = None;
         self.note_only = false;
         self.note_only_state = None;
         if let Some(capture) = self.note_capture.take() {
