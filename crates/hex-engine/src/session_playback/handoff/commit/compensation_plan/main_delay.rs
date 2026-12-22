@@ -349,13 +349,20 @@ impl SessionPlayback {
             && running_restart
             && same_base_timing
             && old_loop_region == new_loop_region;
-        let mixer_restart = restart == Restart::Ordinary
-            && running_restart
+        // The retry after a refused native history transfer must preserve the
+        // same generator ledger in stream demand and at the actual cut.
+        let retained_restart = force_restart
             && foreign_handoff.requires_clock_continuity
-            && foreign_handoff.retains_mixer_instruments(&previous.revision, &self.revision);
+            && ((restart == Restart::Ordinary && running_restart)
+                || (confirmed_insert && mapped_main_clock && same_periodic_timing))
+            && foreign_handoff.retains_instrument_clocks(
+                &previous.revision,
+                &self.revision,
+                confirmed_insert,
+            );
         let keep_foreign_gates = foreign_handoff.requires_clock_continuity
             && (baked_foreign_clock
-                || mixer_restart
+                || retained_restart
                 || !force_restart
                     && source_transfer.is_none()
                     && (confirmed_insert
@@ -409,7 +416,7 @@ impl SessionPlayback {
             ));
         }
         if foreign_handoff.requires_clock_continuity
-            && ((force_restart && !baked_foreign_clock && !mixer_restart)
+            && ((force_restart && !baked_foreign_clock && !retained_restart)
                 || (relocate && !keep_foreign_gates)
                 || (!compatible_instrument_loop_edit
                     && carried_cut.is_none()

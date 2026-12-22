@@ -23,34 +23,40 @@ fn unchanged_instrument(
 }
 
 impl Handoff {
-    /// A native history reset can accompany an incremental mixer edit. Keep
-    /// the instrument clocks only if every generator stays in its own slot,
-    /// with the same worker, state, and prepared MIDI and routing inputs.
-    pub(in crate::session_playback) fn retains_mixer_instruments(
+    /// Native history can reset without restarting an unchanged generator.
+    /// The caller validates transport and loop clocks. A confirmed device cut
+    /// may rebuild the routing graph, while live control edits must reuse it.
+    pub(in crate::session_playback) fn retains_instrument_clocks(
         &self,
         old: &PreparedRevision,
         new: &PreparedRevision,
+        confirmed_insert: bool,
     ) -> bool {
         use std::sync::Arc;
-        if !Arc::ptr_eq(old.session(), new.session())
-            || !Arc::ptr_eq(old.midi_preview(), new.midi_preview())
-            || !old
-                .arrangement()
-                .signal_graph
-                .as_ref()
-                .zip(new.arrangement().signal_graph.as_ref())
-                .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+        if !confirmed_insert
+            && (!Arc::ptr_eq(old.session(), new.session())
+                || !Arc::ptr_eq(old.midi_preview(), new.midi_preview())
+                || !old
+                    .arrangement()
+                    .signal_graph
+                    .as_ref()
+                    .zip(new.arrangement().signal_graph.as_ref())
+                    .is_some_and(|(a, b)| Arc::ptr_eq(a, b)))
         {
             return false;
         }
         let old = old.arrangement().tracks();
         let new = new.arrangement().tracks();
-        let mut gate_changed = false;
         if old.len() != new.len() {
             return false;
         }
         for (index, (a, b)) in old.iter().zip(new).enumerate() {
-            gate_changed |= a.mix().muted() != b.mix().muted();
+            if a.canonical_track_id() != b.canonical_track_id()
+                || a.source_id != b.source_id
+                || a.source_receiver_index != b.source_receiver_index
+            {
+                return false;
+            }
             match (&a.foreign_instrument, &b.foreign_instrument) {
                 (None, None) => {}
                 (Some(a), Some(b))
@@ -59,7 +65,7 @@ impl Handoff {
                 _ => return false,
             }
         }
-        gate_changed
+        true
     }
 }
 
