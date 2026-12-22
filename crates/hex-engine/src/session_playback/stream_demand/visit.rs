@@ -245,6 +245,16 @@ impl SessionPlayback {
             .session()
             .audio_clip(clip)
             .ok_or(Invalid("stream demand clip missing"))?;
+        Self::visit_audio_pages(clip, launch_frame, performance_frame, frames, visit)
+    }
+
+    fn visit_audio_pages(
+        clip: &crate::PreparedSessionAudioClip,
+        launch_frame: u64,
+        performance_frame: u64,
+        frames: usize,
+        visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
+    ) -> Result<(), Invalid> {
         if !clip.active {
             return Ok(());
         }
@@ -327,7 +337,7 @@ impl SessionPlayback {
     /// - upcoming Arrangement clips entering within the lookahead horizon,
     /// - Arrangement loop wraps (`region.end() -> region.start()`),
     /// - clip-level loop wraps and reversed clips,
-    /// - active Session audio clips (including `clip.loop_range` wraps), and
+    /// - active and queued Session audio clips (including `clip.loop_range` wraps), and
     /// - streamed scalar automation lanes.
     pub(in super::super) fn prefetch_upcoming_stream_pages<P: crate::MediaPages + ?Sized>(
         &self,
@@ -406,11 +416,27 @@ impl SessionPlayback {
             }
         }
 
-        let session_horizon = usize::try_from(horizon).unwrap_or(usize::MAX);
-        for (index, route) in self.route_state.routes.iter().enumerate() {
-            let RouteOwner::SessionAudio { clip, launch_frame } = route.owner else {
-                continue;
+        let now = self.clocks.performance_frame;
+        let prefetch_end = now.saturating_add(horizon);
+        let mut prefetch_session = |clip, launch_frame: u64| {
+            let start = launch_frame.max(now);
+            let frames = usize::try_from(prefetch_end.saturating_sub(start)).unwrap_or(usize::MAX);
+            if frames == 0 {
+                return;
+            }
+            // Queued Session targets can also be MIDI.
+            let Some(clip) = self.revision.session().audio_clip(clip) else {
+                return;
             };
+            // Speculation never admits a route or replaces exact demand at the cut.
+            let _ = Self::visit_audio_pages(clip, launch_frame, start, frames, &mut |extent| {
+                if let crate::StreamResourceKey::Audio(source) = extent.source {
+                    pages.prefetch_exact_page(source, extent.page_index);
+                }
+                Ok(())
+            });
+        };
+        for (index, route) in self.route_state.routes.iter().enumerate() {
             if raw_audio
                 && !tracks
                     .get(index)
@@ -418,20 +444,20 @@ impl SessionPlayback {
             {
                 continue;
             }
-            let _ = self.visit_session_audio_demand(
-                clip,
-                launch_frame,
-                self.clocks.performance_frame,
-                session_horizon,
-                &mut |extent| {
-                    if let crate::StreamResourceKey::Audio(source) = extent.source {
-                        pages.prefetch_exact_page(source, extent.page_index);
-                    }
-                    Ok(())
-                },
-            );
+            if let RouteOwner::SessionAudio { clip, launch_frame } = route.owner {
+                prefetch_session(clip, launch_frame);
+            }
+            // A manual launch lives on its route until the quantized boundary.
+            // Use the committed pending target so cancellation needs no cache invalidation.
+            if let Some(PendingRoute {
+                target: RouteTarget::Session(clip),
+                frame,
+                ..
+            }) = route.pending
+            {
+                prefetch_session(clip, frame);
+            }
         }
-        let prefetch_end = self.clocks.performance_frame.saturating_add(horizon);
         if let Some(follow) = self
             .route_state
             .pending_scene_follow
@@ -439,9 +465,6 @@ impl SessionPlayback {
             && let Some((cell_start, cell_end)) =
                 self.revision.session().scene_cell_range(follow.next_scene)
         {
-            let follow_start = follow.trigger_frame.max(self.clocks.performance_frame);
-            let follow_frames =
-                usize::try_from(prefetch_end.saturating_sub(follow_start)).unwrap_or(usize::MAX);
             for scene_position in cell_start..cell_end {
                 let Some(cell_index) = self.revision.session().scene_cell_index(scene_position)
                 else {
@@ -453,33 +476,27 @@ impl SessionPlayback {
                 let crate::PreparedSessionCellContent::Audio(clip) = cell.content else {
                     continue;
                 };
-                let Some(track_index) = self
-                    .route_state
-                    .routes
-                    .iter()
-                    .position(|route| route.id == cell.track)
-                else {
-                    continue;
-                };
-                if raw_audio
-                    && !tracks
-                        .get(track_index)
+                if raw_audio {
+                    // Dense scenes usually follow route order. Sparse or reordered
+                    // cells must still match the stable track identity.
+                    let routes = &self.route_state.routes;
+                    let position = scene_position - cell_start;
+                    let index = if routes
+                        .get(position)
+                        .is_some_and(|route| route.id == cell.track)
+                    {
+                        Some(position)
+                    } else {
+                        routes.iter().position(|route| route.id == cell.track)
+                    };
+                    if !index
+                        .and_then(|i| tracks.get(i))
                         .is_some_and(crate::Track::audio_content_enabled)
-                {
-                    continue;
+                    {
+                        continue;
+                    }
                 }
-                let _ = self.visit_session_audio_demand(
-                    clip,
-                    follow.trigger_frame,
-                    follow_start,
-                    follow_frames,
-                    &mut |extent| {
-                        if let crate::StreamResourceKey::Audio(source) = extent.source {
-                            pages.prefetch_exact_page(source, extent.page_index);
-                        }
-                        Ok(())
-                    },
-                );
+                prefetch_session(clip, follow.trigger_frame);
             }
         }
 
