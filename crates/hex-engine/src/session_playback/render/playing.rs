@@ -187,26 +187,25 @@ impl SessionPlayback {
                 }
                 timing_run = Some((output_offset, arrangement_frame));
             }
-            let (captured_release, applied_route) = if self.handoff_policy.current_sampler_console
-                || next_route.is_some_and(|next| next <= performance_frame)
-            {
-                self.stage_due_scene_follow(performance_frame);
-                let result = self.apply_due_routes(
-                    performance_frame,
-                    arrangement_frame,
-                    arrangement_loop_pass,
-                    (arrangement_loop_pass == 0)
-                        .then_some(self.clocks.interactive_onset_floor)
-                        .flatten(),
-                )?;
-                next_route = next_pending_frame(&self.scratch.routes)
-                    .into_iter()
-                    .chain(self.scratch.pending_scene_follow.map(|f| f.trigger_frame))
-                    .min();
-                result
-            } else {
-                (false, false)
-            };
+            let (captured_release, applied_route) =
+                if next_route.is_some_and(|next| next <= performance_frame) {
+                    self.stage_due_scene_follow(performance_frame);
+                    let result = self.apply_due_routes(
+                        performance_frame,
+                        arrangement_frame,
+                        arrangement_loop_pass,
+                        (arrangement_loop_pass == 0)
+                            .then_some(self.clocks.interactive_onset_floor)
+                            .flatten(),
+                    )?;
+                    next_route = next_pending_frame(&self.scratch.routes)
+                        .into_iter()
+                        .chain(self.scratch.pending_scene_follow.map(|f| f.trigger_frame))
+                        .min();
+                    result
+                } else {
+                    (false, false)
+                };
             route_changed |= applied_route;
             if captured_release {
                 self.scratch.releases.sort_unstable_by_key(|entry| {
