@@ -3634,6 +3634,78 @@ fn frozen_track_retains_dormant_sidechain_until_unfrozen() {
 }
 
 #[test]
+fn solo_preserves_a_chain_of_inaudible_compressor_keys() {
+    const FRAMES: usize = 1024;
+    let mut f = fixture(&[&[], &[], &[]], FRAMES);
+    for &track in &f.tracks {
+        let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
+        f.media
+            .insert(asset, Audio::new(48_000, vec![[0.85; 2]; FRAMES]).unwrap());
+    }
+    for pair in f.tracks.windows(2) {
+        let Created::Device(device) = f
+            .editor
+            .execute(
+                hex_project::DeviceCommand::InsertDevice {
+                    track: pair[1],
+                    before: None,
+                    state: hex_devices::compressor::COMPRESSOR_DEFINITION
+                        .default_state()
+                        .unwrap(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("compressor")
+        };
+        f.editor
+            .execute(
+                hex_project::RoutingCommand::SetSidechain {
+                    device,
+                    source: Some(pair[0]),
+                }
+                .into(),
+            )
+            .unwrap();
+    }
+    let render = |f: &Fixture| session(prepare_with_compressor(f), FRAMES, 64);
+    // Both keys process normally but neither reaches Main.
+    for &track in &f.tracks[..2] {
+        f.editor
+            .execute(
+                hex_project::RoutingCommand::SetTrackOutput {
+                    track,
+                    destination: hex_project::TrackOutputDestination::SendsOnly,
+                }
+                .into(),
+            )
+            .unwrap();
+    }
+    let expected = render(&f);
+    assert!(f.editor.undo());
+    assert!(f.editor.undo());
+    f.editor
+        .execute(
+            hex_project::TrackCommand::ToggleSolo {
+                track: f.tracks[2],
+                exclusive: true,
+            }
+            .into(),
+        )
+        .unwrap();
+    assert_eq!(render(&f), expected);
+    f.editor
+        .execute(hex_project::TrackCommand::ToggleMute(f.tracks[0]).into())
+        .unwrap();
+    assert_ne!(
+        render(&f)[900],
+        expected[900],
+        "the upstream key must affect the signal"
+    );
+}
+
+#[test]
 fn soloing_sidechained_track_keeps_compressor_triggered_without_leaking_source_audio() {
     const FRAMES: usize = 1_024;
     const DELAY: usize = 7;
