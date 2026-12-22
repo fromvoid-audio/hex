@@ -22,6 +22,47 @@ fn unchanged_instrument(
         .is_ok_and(|exact| exact.matches_instrument(old, next))
 }
 
+impl Handoff {
+    /// A native history reset can accompany an incremental mixer edit. Keep
+    /// the instrument clocks only if every generator stays in its own slot,
+    /// with the same worker, state, and prepared MIDI and routing inputs.
+    pub(in crate::session_playback) fn retains_mixer_instruments(
+        &self,
+        old: &PreparedRevision,
+        new: &PreparedRevision,
+    ) -> bool {
+        use std::sync::Arc;
+        if !Arc::ptr_eq(old.session(), new.session())
+            || !Arc::ptr_eq(old.midi_preview(), new.midi_preview())
+            || !old
+                .arrangement()
+                .signal_graph
+                .as_ref()
+                .zip(new.arrangement().signal_graph.as_ref())
+                .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+        {
+            return false;
+        }
+        let old = old.arrangement().tracks();
+        let new = new.arrangement().tracks();
+        let mut gate_changed = false;
+        if old.len() != new.len() {
+            return false;
+        }
+        for (index, (a, b)) in old.iter().zip(new).enumerate() {
+            gate_changed |= a.mix().muted() != b.mix().muted();
+            match (&a.foreign_instrument, &b.foreign_instrument) {
+                (None, None) => {}
+                (Some(a), Some(b))
+                    if self.old_indices.get(index) == Some(&Some(index))
+                        && unchanged_instrument(a, b) => {}
+                _ => return false,
+            }
+        }
+        gate_changed
+    }
+}
+
 fn direct_replacement_predecessor<'a>(
     track: TrackId,
     index: usize,
