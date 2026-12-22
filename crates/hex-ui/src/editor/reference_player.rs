@@ -93,6 +93,8 @@ pub(in crate::editor) struct ReferencePlayerState {
     loop_start: u64,
     loop_end: u64,
     applied_gain_millidb: Option<i32>,
+    applied_slot: Option<ReferenceSlot>,
+    pending_track: Option<ReferenceTrack>,
     snapshot: Option<Snapshot>,
     error: Option<String>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -127,6 +129,8 @@ impl Default for ReferencePlayerState {
             loop_start: 0,
             loop_end: 0,
             applied_gain_millidb: None,
+            applied_slot: None,
+            pending_track: None,
             snapshot: None,
             error: None,
             bounds: Rc::new(Cell::new(None)),
@@ -199,6 +203,8 @@ impl ReferencePlayerState {
         self.loop_start = 0;
         self.loop_end = 0;
         self.applied_gain_millidb = None;
+        self.applied_slot = None;
+        self.pending_track = None;
         self.snapshot = None;
         self.monitor_reference = false;
         self.compare_spectrum = false;
@@ -229,7 +235,72 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn reference_track(&self) -> Option<&ReferenceTrack> {
-        self.state.as_ref()?.project.reference_track()
+        let track = self.state.as_ref()?.project.reference_track()?;
+        Some(
+            self.device_panel
+                .reference_player
+                .pending_track
+                .as_ref()
+                .filter(|pending| pending.asset == track.asset)
+                .unwrap_or(track),
+        )
+    }
+
+    pub(in crate::editor) fn is_reference_gain(request: &Request) -> bool {
+        let Request::Edit(command) = request else {
+            return false;
+        };
+        matches!(
+            command.as_track(),
+            Some(TrackCommand::SetReferenceGain { .. })
+        )
+    }
+
+    pub(in crate::editor) fn reference_edit_waits(&self, request: &Request) -> bool {
+        let ordered = match request {
+            Request::Edit(command) => matches!(
+                command.as_track(),
+                Some(
+                    TrackCommand::SetReferenceGain { .. }
+                        | TrackCommand::SetReferenceActiveSlot { .. }
+                        | TrackCommand::SetReferenceSlot { .. }
+                        | TrackCommand::CaptureReferenceSlot { .. }
+                )
+            ),
+            Request::Undo | Request::Redo => {
+                self.device_panel.reference_player.pending_track.is_some()
+            }
+            _ => false,
+        };
+        ordered && (self.worker_requests_pending != 0 || self.audio_publication_pending())
+    }
+
+    // Keep rapid relative edits and the audible controls on the latest admitted
+    // value until the ordered worker queue settles, including refusals and Undo.
+    fn enqueue_reference_edit(&mut self, command: TrackCommand) -> bool {
+        let Some(mut pending) = self.reference_track().cloned() else {
+            return false;
+        };
+        match &command {
+            TrackCommand::SetReferenceGain { gain_millidb } => pending.gain_millidb = *gain_millidb,
+            TrackCommand::SetReferenceActiveSlot { slot } => pending.active_slot = *slot,
+            TrackCommand::CaptureReferenceSlot { index, slot } => {
+                pending.slots[usize::from(*index)] = Some(slot.clone());
+                pending.active_slot = Some(*index);
+            }
+            TrackCommand::SetReferenceSlot { index, slot } => {
+                pending.slots[usize::from(*index)] = slot.clone();
+                if slot.is_none() && pending.active_slot == Some(*index) {
+                    pending.active_slot = None;
+                }
+            }
+            _ => return false,
+        }
+        if !self.enqueue(Request::Edit(Command::from(command))) {
+            return false;
+        }
+        self.device_panel.reference_player.pending_track = Some(pending);
+        true
     }
 
     /// Show the reference player in the waveform pane.
@@ -444,6 +515,17 @@ impl EditorView {
         end: u64,
         cx: &mut Context<Self>,
     ) {
+        self.set_reference_loop_range(enabled, start, end);
+        // Rematch the final range once, not the whole selection on every pointer event.
+        if self.device_panel.reference_player.volume_match_active
+            && self.device_panel.reference_player.drag.is_none()
+        {
+            let _ = self.apply_reference_lufs_match(cx);
+        }
+        cx.notify();
+    }
+
+    fn set_reference_loop_range(&mut self, enabled: bool, start: u64, end: u64) {
         let total = self.device_panel.reference_player.total_frames;
         let clamped_start = start.min(total);
         let clamped_end = if end == 0 { 0 } else { end.min(total) };
@@ -466,13 +548,6 @@ impl EditorView {
                 .reference_set_loop(enabled, final_start, final_end);
             self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
         }
-        // Rematch the final range once, not the whole selection on every pointer event.
-        if self.device_panel.reference_player.volume_match_active
-            && self.device_panel.reference_player.drag.is_none()
-        {
-            let _ = self.apply_reference_lufs_match(cx);
-        }
-        cx.notify();
     }
 
     pub(super) fn reference_seek_to(&mut self, frame: u64, cx: &mut Context<Self>) {
@@ -505,6 +580,13 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let clamped = gain_millidb.clamp(REFERENCE_GAIN_MIN_MILLIDB, REFERENCE_GAIN_MAX_MILLIDB);
+        if self.reference_track().map(|r| r.gain_millidb) != Some(clamped)
+            && !self.enqueue_reference_edit(TrackCommand::SetReferenceGain {
+                gain_millidb: clamped,
+            })
+        {
+            return;
+        }
         let rp = &mut self.device_panel.reference_player;
         rp.volume_match_active = from_volume_match;
         rp.volume_match_pending = false;
@@ -514,13 +596,6 @@ impl EditorView {
         if let Some(audio) = self.audio.as_mut() {
             let _ = audio.control.reference_set_gain(millidb_to_linear(clamped));
             self.device_panel.reference_player.applied_gain_millidb = Some(clamped);
-        }
-        if self.reference_track().map(|r| r.gain_millidb) != Some(clamped) {
-            self.enqueue(Request::Edit(Command::from(
-                TrackCommand::SetReferenceGain {
-                    gain_millidb: clamped,
-                },
-            )));
         }
         cx.notify();
     }
@@ -717,9 +792,12 @@ impl EditorView {
             loop_enabled,
             label: format!("cue {}", index + 1),
         };
-        self.enqueue(Request::Edit(Command::from(
-            TrackCommand::CaptureReferenceSlot { index, slot },
-        )));
+        if self.enqueue_reference_edit(TrackCommand::CaptureReferenceSlot {
+            index,
+            slot: slot.clone(),
+        }) {
+            self.device_panel.reference_player.applied_slot = Some(slot);
+        }
         cx.notify();
     }
 
@@ -733,12 +811,14 @@ impl EditorView {
             self.reference_store_slot(index, cx);
             return;
         };
+        if !self.enqueue_reference_edit(TrackCommand::SetReferenceActiveSlot { slot: Some(index) })
+        {
+            return;
+        }
+        self.device_panel.reference_player.applied_slot = Some(slot.clone());
         let loop_end = slot.end_frame.unwrap_or(0);
         self.apply_reference_loop(slot.loop_enabled, slot.start_frame, loop_end, cx);
         self.reference_seek_to(slot.start_frame, cx);
-        self.enqueue(Request::Edit(Command::from(
-            TrackCommand::SetReferenceActiveSlot { slot: Some(index) },
-        )));
         cx.notify();
     }
 
@@ -755,7 +835,14 @@ impl EditorView {
         let active = self
             .reference_track()
             .is_some_and(|r| r.active_slot == Some(index));
+        if !self.enqueue_reference_edit(TrackCommand::SetReferenceSlot {
+            index,
+            slot: Some(slot.clone()),
+        }) {
+            return;
+        }
         if active {
+            self.device_panel.reference_player.applied_slot = Some(slot.clone());
             self.apply_reference_loop(
                 slot.loop_enabled,
                 slot.start_frame,
@@ -763,12 +850,6 @@ impl EditorView {
                 cx,
             );
         }
-        self.enqueue(Request::Edit(Command::from(
-            TrackCommand::SetReferenceSlot {
-                index,
-                slot: Some(slot),
-            },
-        )));
         cx.notify();
     }
 
@@ -777,9 +858,7 @@ impl EditorView {
         if usize::from(index) >= REFERENCE_SLOT_COUNT || !self.has_reference_track() {
             return;
         }
-        self.enqueue(Request::Edit(Command::from(
-            TrackCommand::SetReferenceSlot { index, slot: None },
-        )));
+        self.enqueue_reference_edit(TrackCommand::SetReferenceSlot { index, slot: None });
         cx.notify();
     }
 
@@ -789,8 +868,14 @@ impl EditorView {
         if let Some(audio) = self.audio.as_mut() {
             audio.control.reclaim_reference_player();
         }
+        if self.worker_requests_pending == 0
+            && self.pending_requests.is_empty()
+            && self.device_panel.gesture_barriers.is_empty()
+        {
+            self.device_panel.reference_player.pending_track = None;
+        }
         let target = self.state.as_ref().and_then(|state| {
-            let reference = state.project.reference_track()?;
+            let reference = self.reference_track()?;
             let asset = state.project.asset(reference.asset)?;
             let offline = state.project.asset_offline(asset.id());
             let path = reference_audio::resolve_reference_asset_path(
@@ -868,6 +953,24 @@ impl EditorView {
             self.device_panel.reference_player.applied_gain_millidb = Some(gain_millidb);
         }
 
+        // A refused edit or history transition may change the saved cue without
+        // reloading its audio. Leave unsaved waveform drags alone between changes.
+        if self.device_panel.reference_player.loaded_key.as_ref() == Some(&key)
+            && self.device_panel.reference_player.applied_slot != active_slot
+        {
+            if let Some(slot) = &active_slot {
+                self.set_reference_loop_range(
+                    slot.loop_enabled,
+                    slot.start_frame,
+                    slot.end_frame.unwrap_or(0),
+                );
+                self.reference_seek_to(slot.start_frame, cx);
+            } else {
+                self.set_reference_loop_range(false, 0, 0);
+            }
+            self.device_panel.reference_player.applied_slot = active_slot.clone();
+        }
+
         let needs_load = self.device_panel.reference_player.loaded_key.as_ref() != Some(&key)
             && self.device_panel.reference_player.loading_key.as_ref() != Some(&key);
         if needs_load {
@@ -897,6 +1000,16 @@ impl EditorView {
                     view.device_panel.reference_player.loading_key = None;
                     match result {
                         Ok(loaded) => {
+                            let Some(track) = view
+                                .reference_track()
+                                .filter(|track| track.asset == key.asset)
+                            else {
+                                return;
+                            };
+                            let gain_millidb = track.gain_millidb;
+                            let active_slot = track
+                                .active_slot
+                                .and_then(|index| track.slots[usize::from(index)].clone());
                             let load_ok = view.audio.as_mut().map_or(Ok(1), |audio| {
                                 let res = audio.control.reference_load(Arc::clone(&loaded.audio));
                                 if res.is_ok() {
@@ -927,6 +1040,7 @@ impl EditorView {
                                     rp.view_start = 0;
                                     rp.view_end = loaded.total_frames;
                                     rp.applied_gain_millidb = Some(gain_millidb);
+                                    rp.applied_slot = active_slot.clone();
                                     if let Some(slot) = active_slot {
                                         rp.loop_enabled = slot.loop_enabled;
                                         rp.loop_start = slot.start_frame.min(loaded.total_frames);

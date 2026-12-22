@@ -729,7 +729,19 @@ impl EditorView {
         if let Some(kind) = self.recoverable_graph_edit(&request) {
             return self.recover_before_graph_edit(kind, request);
         }
-        if self.holds_stopped_vst3_requests() || !self.pending_requests.is_empty() {
+        // Preserve queue order across slot switches and Undo. Only contiguous
+        // gain changes that have not yet reached the worker can be combined.
+        if Self::is_reference_gain(&request)
+            && let Some(last) = self.pending_requests.back_mut()
+            && Self::is_reference_gain(last)
+        {
+            *last = request;
+            return true;
+        }
+        if self.holds_stopped_vst3_requests()
+            || !self.pending_requests.is_empty()
+            || self.reference_edit_waits(&request)
+        {
             if self.pending_requests.len() + self.device_panel.gesture_barriers.len()
                 < UI_REQUEST_CAPACITY
             {
