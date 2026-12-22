@@ -20,7 +20,7 @@ pub enum TimeRangeGrouping {
     Existing,
     CreateIfEmpty,
     Repeat,
-    LoopDuplicate,
+    LoopDuplicate { extend: bool },
 }
 
 // RepeatOuterEnd replaces overlapping placements. Only the continuation of
@@ -61,7 +61,7 @@ fn continuation_end(project: &Project, range: &crate::TimeRange) -> Result<u64, 
 }
 
 pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, Invalid> {
-    group(project, ids, None)
+    group(project, ids, None, false)
 }
 
 /// A time selection supplies the container bounds before source materialization,
@@ -70,6 +70,7 @@ fn group(
     project: &mut Project,
     ids: Vec<ClipId>,
     range: Option<&crate::TimeRange>,
+    fresh_cycle: bool,
 ) -> Result<Created, Invalid> {
     if ids.is_empty() || ids.len() > MAX_CLIPS {
         return Err(Invalid("invalid clip grouping selection count"));
@@ -150,7 +151,13 @@ fn group(
             .ok_or(Invalid("grouped midi bounds reversed"))?,
     );
     crate::midi::validate_clip(BeatTime::from_raw(start), length)?;
-    let pattern = repeated_pattern(&clips, start, end)?;
+    // A selected cycle may cut through the old pattern. Materialize just
+    // the selected occurrences instead of retaining the longer loop brace.
+    let pattern = if fresh_cycle {
+        None
+    } else {
+        repeated_pattern(&clips, start, end)?
+    };
     let count = if let Some(pattern) = &pattern {
         pattern.notes().len()
     } else {
@@ -821,57 +828,63 @@ pub(crate) fn event_range(
     Ok(Created::Clip(result))
 }
 
+/// One captured Shift+D displacement. Audio stays frame-exact and MIDI
+/// stays beat-exact across tempo changes and repeated key presses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LoopStep {
+    Audio { clip: ClipId, frames: u64 },
+    Midi { clip: ClipId, length: BeatTime },
+}
+
 impl Project {
-    /// Build the same right-edge repeat edit as an option-drag, using the
-    /// entire visible clip length as the displacement in its native clock.
-    pub fn duplicate_as_loop(&self, clip: ClipId) -> Result<crate::Command, Invalid> {
-        self.repeat_command(clip, None)
+    pub fn loop_step(&self, clip: ClipId) -> Option<LoopStep> {
+        if let Some(audio) = self.clip(clip) {
+            Some(LoopStep::Audio {
+                clip,
+                frames: audio.duration(),
+            })
+        } else {
+            Some(LoopStep::Midi {
+                clip,
+                length: self.midi_clip(clip)?.length(),
+            })
+        }
     }
 
-    fn repeat_command(
-        &self,
-        clip: ClipId,
-        range: Option<&crate::TimeRange>,
-    ) -> Result<crate::Command, Invalid> {
-        if let Some(audio) = self.clip(clip) {
-            let frames = range.map_or(audio.duration(), crate::TimeRange::duration);
-            let project_frame = audio
-                .start()
-                .checked_add(audio.duration())
-                .and_then(|end| end.checked_add(frames))
-                .ok_or(Invalid("audio loop end overflow"))?;
-            Ok(crate::Command::from(
-                crate::ClipCommand::ResizeAudioClipView {
-                    clip,
-                    operation: crate::AudioViewResizeOperation::RepeatOuterEnd { project_frame },
-                },
-            ))
-        } else {
-            let midi = self.midi_clip(clip).ok_or(Invalid("missing loop clip"))?;
-            let ticks = if let Some(range) = range {
-                let left = self.tempo_map().frame_to_beat(range.start())?;
-                let right = self.tempo_map().frame_to_beat(range.end())?;
-                right
+    pub fn duplicate_as_loop(&self, step: LoopStep) -> Result<crate::Command, Invalid> {
+        match step {
+            LoopStep::Audio { clip, frames } => {
+                let audio = self.clip(clip).ok_or(Invalid("missing loop clip"))?;
+                let project_frame = audio
+                    .start()
+                    .checked_add(audio.duration())
+                    .and_then(|end| end.checked_add(frames))
+                    .ok_or(Invalid("audio loop end overflow"))?;
+                Ok(crate::Command::from(
+                    crate::ClipCommand::ResizeAudioClipView {
+                        clip,
+                        operation: crate::AudioViewResizeOperation::RepeatOuterEnd {
+                            project_frame,
+                        },
+                    },
+                ))
+            }
+            LoopStep::Midi { clip, length } => {
+                let midi = self.midi_clip(clip).ok_or(Invalid("missing loop clip"))?;
+                let beat = midi
+                    .start()
                     .raw()
-                    .checked_sub(left.raw())
-                    .filter(|n| *n > 0)
-                    .ok_or(Invalid("select a longer midi range"))?
-            } else {
-                midi.length().raw()
-            };
-            let beat = midi
-                .start()
-                .raw()
-                .checked_add(midi.length().raw())
-                .and_then(|end| end.checked_add(ticks))
-                .map(BeatTime::from_raw)
-                .ok_or(Invalid("midi loop end overflow"))?;
-            Ok(crate::Command::from(
-                crate::MidiCommand::ResizeMidiClipView {
-                    clip,
-                    operation: crate::MidiViewResizeOperation::RepeatOuterEnd { beat },
-                },
-            ))
+                    .checked_add(midi.length().raw())
+                    .and_then(|end| end.checked_add(length.raw()))
+                    .map(BeatTime::from_raw)
+                    .ok_or(Invalid("midi loop end overflow"))?;
+                Ok(crate::Command::from(
+                    crate::MidiCommand::ResizeMidiClipView {
+                        clip,
+                        operation: crate::MidiViewResizeOperation::RepeatOuterEnd { beat },
+                    },
+                ))
+            }
         }
     }
 }
@@ -892,29 +905,29 @@ pub(crate) fn time_range(
     let right = project.tempo_map().frame_to_beat(range.end())?;
     let mut candidate = project.clone();
     let mut result = None;
-    let duplicate = mode == TimeRangeGrouping::LoopDuplicate;
+    let duplicate = matches!(mode, TimeRangeGrouping::LoopDuplicate { .. });
     let mut loops = Vec::new();
     for track in range.tracks() {
-        if duplicate {
+        if matches!(mode, TimeRangeGrouping::LoopDuplicate { extend: true }) {
             let row = candidate
                 .track(*track)
                 .ok_or(Invalid("selected track no longer exists"))?;
-            // Detect a containing loop before either split changes its identity.
+            // A continuation only targets loops anchored at the original selection.
             let audio = row.clips().iter().find(|c| {
                 c.repeats()
-                    && c.start() <= range.start()
+                    && c.start() == range.start()
                     && c.start().saturating_add(c.duration()) >= range.end()
             });
             let midi = row.midi_clips().iter().find(|c| {
                 c.looping()
-                    && c.start() <= left
+                    && c.start() == left
                     && c.start().raw().saturating_add(c.length().raw()) >= right.raw()
             });
             if let Some(id) = audio.map(|c| c.id()).or_else(|| midi.map(|c| c.id())) {
                 loops.push(id);
                 result = Some(Created::Clip(id));
-                continue;
             }
+            continue;
         }
         for (frame, beat) in [(range.start(), left), (range.end(), right)] {
             let row = candidate
@@ -968,7 +981,8 @@ pub(crate) fn time_range(
             [] => continue,
             // An exact single-clip selection already has the requested bounds.
             // Preserve its source representation, including directed/processed groups.
-            [id] if repeat_end.is_none()
+            [id] if !duplicate
+                && repeat_end.is_none()
                 && (row.clips().iter().any(|clip| {
                     clip.id() == *id
                         && clip.start() == range.start()
@@ -981,13 +995,18 @@ pub(crate) fn time_range(
             {
                 result = Some(Created::Clip(*id));
             }
-            _ => result = Some(group(&mut candidate, ids, Some(range))?),
+            _ => result = Some(group(&mut candidate, ids, Some(range), duplicate)?),
         }
         if duplicate && let Some(Created::Clip(id)) = &result {
             loops.push(*id);
         }
     }
-    if result.is_none() && (mode == TimeRangeGrouping::CreateIfEmpty || duplicate) {
+    if result.is_none()
+        && matches!(
+            mode,
+            TimeRangeGrouping::CreateIfEmpty | TimeRangeGrouping::LoopDuplicate { extend: false }
+        )
+    {
         let length = BeatTime::from_raw(right.raw() - left.raw());
         // Reuse the ordinary blank MIDI clip on hybrid lanes. Validate its
         // actual beat-to-frame projection before allowing placement to cut any
@@ -1022,7 +1041,23 @@ pub(crate) fn time_range(
         }
     }
     for id in loops {
-        candidate.apply(candidate.repeat_command(id, Some(range))?)?;
+        let step = if candidate.clip(id).is_some() {
+            LoopStep::Audio {
+                clip: id,
+                frames: range.duration(),
+            }
+        } else {
+            let ticks = right
+                .raw()
+                .checked_sub(left.raw())
+                .filter(|n| *n > 0)
+                .ok_or(Invalid("select a longer midi range"))?;
+            LoopStep::Midi {
+                clip: id,
+                length: BeatTime::from_raw(ticks),
+            }
+        };
+        candidate.apply(candidate.duplicate_as_loop(step)?)?;
     }
     let result = result.ok_or(Invalid("selected time range contains no clips"))?;
     if let Some(project_frame) = repeat_end {

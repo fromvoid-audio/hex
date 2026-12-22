@@ -839,7 +839,7 @@ fn plain_group_recognizes_the_engine_source_work_limit_without_retrying_other_fa
 }
 
 #[gpui::test]
-fn shift_d_extends_one_clip_and_preserves_its_cycle_for_a_shorter_range(cx: &mut TestAppContext) {
+fn shift_d_starts_a_fresh_cycle_inside_an_existing_loop(cx: &mut TestAppContext) {
     let (_files, handle, editor, clips) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     let id = clips[2];
@@ -853,6 +853,11 @@ fn shift_d_extends_one_clip_and_preserves_its_cycle_for_a_shorter_range(cx: &mut
         assert!(clip.repeats());
         assert_eq!(p.tracks()[0].clips().len(), 3);
         let track = p.tracks()[0].id();
+        v.interaction.edit_cursor = Some(crate::editor::edit_cursor::EditCursor::new(
+            Some(track),
+            150_000,
+            v.project_generation,
+        ));
         v.interaction.time_selection = Some(super::super::time_selection::TimeSelection {
             anchor_track: Some(track),
             end_track: Some(track),
@@ -864,15 +869,76 @@ fn shift_d_extends_one_clip_and_preserves_its_cycle_for_a_shorter_range(cx: &mut
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
-        let clip = p.clip(id).unwrap();
-        assert_eq!(clip.duration(), 54_000);
+        let clip = p.tracks()[0]
+            .clips()
+            .iter()
+            .find(|c| c.start() == 150_000)
+            .unwrap();
+        assert_ne!(clip.id(), id);
+        assert_eq!(clip.duration(), 12_000);
         assert_eq!(
             hex_project::AudioViewProjection::new(clip, p.tempo_map())
                 .unwrap()
                 .repeat_period(),
-            24_000
+            6_000
         );
     });
+    visual.simulate_keystrokes("shift-d");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        let clip = p.tracks()[0]
+            .clips()
+            .iter()
+            .find(|c| c.start() == 150_000)
+            .unwrap();
+        assert_eq!(clip.duration(), 18_000);
+    });
+    visual.simulate_event(gpui::ModifiersChangedEvent::default());
+    visual.simulate_keystrokes("shift-d");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        let clip = p.tracks()[0]
+            .clips()
+            .iter()
+            .find(|c| c.start() == 150_000)
+            .unwrap();
+        assert_eq!(clip.duration(), 36_000);
+        assert_eq!(
+            hex_project::AudioViewProjection::new(clip, p.tempo_map())
+                .unwrap()
+                .repeat_period(),
+            6_000
+        );
+    });
+}
+
+#[gpui::test]
+fn shift_d_adds_the_initial_length_until_shift_release(cx: &mut TestAppContext) {
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let id = clips[2];
+    click(&mut visual, id, false);
+    for expected in [48_000, 72_000, 96_000, 192_000] {
+        if expected == 192_000 {
+            visual.simulate_event(gpui::ModifiersChangedEvent::default());
+        }
+        visual.simulate_keystrokes("shift-d");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .clip(id)
+                    .unwrap()
+                    .duration(),
+                expected
+            );
+        });
+    }
 }
 
 #[gpui::test]
@@ -924,4 +990,47 @@ fn shift_d_loops_selected_audio_or_empty_time_with_one_undo(cx: &mut TestAppCont
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
         });
     }
+}
+
+#[gpui::test]
+fn shift_d_drains_rapid_presses_and_resets_after_focus_or_selection_changes(
+    cx: &mut TestAppContext,
+) {
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    let id = clips[2];
+    let length = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .clip(id)
+                .unwrap()
+                .duration()
+        })
+    };
+    click(&mut visual, id, false);
+    visual.simulate_keystrokes("shift-d shift-d shift-d");
+    pump(&editor, &mut visual);
+    assert_eq!(length(&visual), 96_000);
+    visual.update(|window, cx| editor.update(cx, |v, cx| v.search_browser(window, cx)));
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        editor.read_with(cx, |v, _| {
+            assert!(!v.focus.is_focused(window));
+            v.focus.focus(window);
+        });
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("shift-d");
+    pump(&editor, &mut visual);
+    assert_eq!(length(&visual), 192_000);
+    click(&mut visual, clips[0], false);
+    click(&mut visual, id, false);
+    visual.simulate_keystrokes("shift-d");
+    pump(&editor, &mut visual);
+    assert_eq!(length(&visual), 384_000);
 }

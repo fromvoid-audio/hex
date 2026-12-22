@@ -3,19 +3,48 @@ use super::{EditorMode, EditorView};
 use gpui::Window;
 use hex_session::service::Request;
 
+enum LoopTarget {
+    Clip(hex_project::LoopStep),
+    Time {
+        range: hex_project::TimeRange,
+        result: Option<hex_project::ClipId>,
+    },
+}
+
+// Only the first press samples the length. Each queued press waits for the
+// preceding edit to install its new right edge and owns a separate undo step.
+struct LoopRun {
+    target: LoopTarget,
+    revision: u64,
+    pending: bool,
+    queued: u8,
+    released: bool,
+}
+
 impl EditorView {
+    pub(super) fn reset_loop_run(&mut self) {
+        self.timeline_nav.group_selection_history.loop_run = None;
+    }
+
+    pub(super) fn release_loop_shift(&mut self) {
+        if let Some(run) = &mut self.timeline_nav.group_selection_history.loop_run {
+            if run.queued == 0 {
+                self.reset_loop_run();
+            } else {
+                run.released = true;
+            }
+        }
+    }
+
     pub(super) fn duplicate_as_loop(&mut self, window: &Window) -> bool {
         if self.mode != EditorMode::Arrangement || !self.focus.is_focused(window) {
             return false;
         }
-        if self.edit_pending() || self.persistence.close_prompt_open {
-            self.error = Some("finish the current edit before extending a loop".into());
-            return true;
-        }
         let Some(state) = &self.state else {
             return false;
         };
-        if self
+        let revision = state.revision;
+        let range = if self
             .interaction
             .time_selection
             .is_some_and(|s| s.anchor_frame != s.end_frame)
@@ -24,32 +53,131 @@ impl EditorView {
                 self.error = Some("time selection no longer belongs to current tracks".into());
                 return true;
             };
-            let request = Request::GroupTimeRange {
-                project_generation: self.project_generation,
-                revision: state.revision,
-                range,
-                mode: hex_project::TimeRangeGrouping::LoopDuplicate,
-            };
-            self.prepare_group_selection(true, None);
-            if !self.enqueue(request) {
-                self.retire_group_selection();
+            Some(range)
+        } else {
+            None
+        };
+        let ids = self.selected_clip_ids();
+        let held = self
+            .timeline_nav
+            .group_selection_history
+            .loop_run
+            .take()
+            .filter(|run| {
+                !run.released
+                    && run.revision == revision
+                    && match &run.target {
+                        LoopTarget::Time {
+                            range: original,
+                            result,
+                        } => {
+                            range.as_ref() == Some(original)
+                                || (range.is_none() && result.is_some_and(|id| ids == [id]))
+                        }
+                        LoopTarget::Clip(
+                            hex_project::LoopStep::Audio { clip, .. }
+                            | hex_project::LoopStep::Midi { clip, .. },
+                        ) => range.is_none() && ids == [*clip],
+                    }
+            });
+        if let Some(mut run) = held {
+            if run.pending && self.edit_pending() {
+                if run.queued < super::duplicate::MAX_QUEUED_REPEATS {
+                    run.queued += 1;
+                } else {
+                    self.error = Some("loop duplicate queue full".into());
+                }
+                self.timeline_nav.group_selection_history.loop_run = Some(run);
+            } else {
+                self.submit_loop_step(run, true);
             }
             return true;
         }
-        let ids = self.selected_clip_ids();
-        let [clip] = ids.as_slice() else {
-            if !ids.is_empty() {
-                self.error = Some("select one clip or a time range to loop".into());
+        let target = if let Some(range) = range {
+            LoopTarget::Time {
+                range,
+                result: None,
             }
-            return !ids.is_empty();
+        } else {
+            let [clip] = ids.as_slice() else {
+                if !ids.is_empty() {
+                    self.error = Some("select one clip or a time range to loop".into());
+                }
+                return !ids.is_empty();
+            };
+            let Some(step) = state.project.loop_step(*clip) else {
+                return false;
+            };
+            LoopTarget::Clip(step)
         };
-        match state.project.duplicate_as_loop(*clip) {
-            Ok(command) => {
-                self.enqueue(Request::Edit(command));
-            }
-            Err(error) => self.error = Some(error.to_string().into()),
-        }
+        self.submit_loop_step(
+            LoopRun {
+                target,
+                revision,
+                pending: false,
+                queued: 0,
+                released: false,
+            },
+            false,
+        );
         true
+    }
+
+    fn submit_loop_step(&mut self, mut run: LoopRun, extend: bool) {
+        if self.edit_pending() || self.persistence.close_prompt_open {
+            self.error = Some("finish the current edit before extending a loop".into());
+            return;
+        }
+        let Some(state) = &self.state else { return };
+        let request = match &run.target {
+            LoopTarget::Time { range, .. } => {
+                self.prepare_group_selection(true, None).select_result = true;
+                Request::GroupTimeRange {
+                    project_generation: self.project_generation,
+                    revision: run.revision,
+                    range: range.clone(),
+                    mode: hex_project::TimeRangeGrouping::LoopDuplicate { extend },
+                }
+            }
+            LoopTarget::Clip(step) => match state.project.duplicate_as_loop(*step) {
+                Ok(command) => Request::Edit(command),
+                Err(error) => {
+                    self.error = Some(error.to_string().into());
+                    return;
+                }
+            },
+        };
+        if self.enqueue(request) {
+            run.pending = true;
+            self.timeline_nav.group_selection_history.loop_run = Some(run);
+        } else if matches!(run.target, LoopTarget::Time { .. }) {
+            self.retire_group_selection();
+        }
+    }
+
+    // Admission requires an idle queue. Only the next ordered edit terminal
+    // can advance the run, after its canonical project has been installed.
+    pub(super) fn finish_loop_step(&mut self, success: bool) {
+        let Some(mut run) = self.timeline_nav.group_selection_history.loop_run.take() else {
+            return;
+        };
+        let Some(state) = &self.state else { return };
+        if !success || !run.pending || state.revision == run.revision {
+            return;
+        }
+        if let LoopTarget::Time { result, .. } = &mut run.target {
+            // Grouping can hand focus from the source range to its new clip.
+            // Keep the source interval as the step across that handoff.
+            *result = self.selected_clip;
+        }
+        run.revision = state.revision;
+        run.pending = false;
+        if run.queued > 0 {
+            run.queued -= 1;
+            self.submit_loop_step(run, true);
+        } else if !run.released {
+            self.timeline_nav.group_selection_history.loop_run = Some(run);
+        }
     }
 
     pub(super) fn group_selected_clips(&mut self, window: &Window, repeat: bool) {
@@ -325,10 +453,17 @@ mod ui_tests;
 // Canonical history has a maximum of 128 entries, so older receipts can expire.
 #[derive(Default)]
 pub(super) struct SelectionHistory {
+    loop_run: Option<LoopRun>,
     pending: Option<PendingGroup>,
-    receipts: std::collections::VecDeque<(hex_project::ClipId, Selection)>,
+    receipts: std::collections::VecDeque<GroupReceipt>,
+}
+struct GroupReceipt {
+    result: hex_project::ClipId,
+    before: Selection,
+    time_after: Option<super::time_selection::TimeSelection>,
 }
 struct PendingGroup {
+    select_result: bool,
     receipt: super::pending_edit::Receipt,
     time_range: bool,
     before: Selection,
@@ -403,13 +538,22 @@ impl Selection {
     }
 }
 impl EditorView {
-    fn prepare_group_selection(&mut self, time_range: bool, fallback_revision: Option<u64>) {
-        self.timeline_nav.group_selection_history.pending = Some(PendingGroup {
-            receipt: super::pending_edit::Receipt::new(self.project_generation),
-            time_range,
-            before: Selection::capture(self),
-            fallback_revision,
-        });
+    fn prepare_group_selection(
+        &mut self,
+        time_range: bool,
+        fallback_revision: Option<u64>,
+    ) -> &mut PendingGroup {
+        let before = Selection::capture(self);
+        self.timeline_nav
+            .group_selection_history
+            .pending
+            .insert(PendingGroup {
+                select_result: false,
+                receipt: super::pending_edit::Receipt::new(self.project_generation),
+                time_range,
+                before,
+                fallback_revision,
+            })
     }
     pub(super) fn pending_group_selection_matches(&self, request: &Request) -> bool {
         self.timeline_nav
@@ -471,6 +615,7 @@ impl EditorView {
             );
             if disposition != super::pending_edit::Disposition::Waiting {
                 let PendingGroup {
+                    select_result,
                     before,
                     fallback_revision,
                     time_range,
@@ -496,11 +641,24 @@ impl EditorView {
                     && let Some(hex_project::Created::Clip(result)) = event.created
                     && !before.ids.contains(&result)
                 {
+                    // Shift+D hands the selection to the new clip. Keep the
+                    // original range only in the held run and the undo receipt.
+                    let time_after = if select_result && before.matches(self) {
+                        self.interaction.time_selection = None;
+                        self.interaction.time_selection_project_scope = false;
+                        None
+                    } else {
+                        before.time
+                    };
                     let receipts = &mut self.timeline_nav.group_selection_history.receipts;
                     if receipts.len() == 128 {
                         receipts.pop_front();
                     }
-                    receipts.push_back((result, before));
+                    receipts.push_back(GroupReceipt {
+                        result,
+                        time_after,
+                        before,
+                    });
                 }
                 return None;
             }
@@ -516,7 +674,12 @@ impl EditorView {
             .receipts
             .iter()
             .rev()
-            .find_map(|(result, before)| {
+            .find_map(|receipt| {
+                let GroupReceipt {
+                    result,
+                    before,
+                    time_after,
+                } = receipt;
                 let has_clip = |project: &hex_project::Project, id| {
                     project.clip(id).is_some() || project.midi_clip(id).is_some()
                 };
@@ -526,7 +689,7 @@ impl EditorView {
                     && !present
                     && self.selected_clip == Some(*result)
                     && self.selected_clip_ids() == [*result]
-                    && self.interaction.time_selection == before.time
+                    && self.interaction.time_selection == *time_after
                     && before.ids.iter().all(|id| has_clip(project, *id))
                 {
                     Some(before.clone())
@@ -540,6 +703,7 @@ impl EditorView {
                         })?
                         .id();
                     let mut after = before.clone();
+                    after.time = *time_after;
                     after.track = Some(track);
                     after.primary = Some(*result);
                     after.clips.only(track, *result);
