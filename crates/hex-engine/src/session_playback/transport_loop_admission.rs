@@ -343,12 +343,13 @@ fn push_bounded<T>(
     overflow: &mut bool,
     allocation_failure: &mut bool,
 ) {
-    if target.len() >= hex_project::midi_note_capacity() {
+    let limit = hex_project::midi_note_capacity();
+    if target.len() >= limit {
         *overflow = true;
         return;
     }
     if target.len() == target.capacity() {
-        let additional = 64.min(hex_project::midi_note_capacity() - target.len());
+        let additional = target.len().max(64).min(limit - target.len());
         if target.try_reserve_exact(additional).is_err() {
             *allocation_failure = true;
             return;
@@ -414,6 +415,31 @@ fn maximum_periodic_onsets(
 #[cfg(test)]
 mod tests {
     use super::{PeriodicSpan, maximum_periodic_onsets};
+
+    #[test]
+    fn loop_span_storage_grows_geometrically_within_the_note_budget() {
+        let limit = hex_project::midi_note_capacity();
+        let mut values = Vec::new();
+        let mut overflow = false;
+        let mut allocation_failure = false;
+        let mut growths = 0;
+        for value in 0..limit {
+            let previous = values.capacity();
+            super::push_bounded(&mut values, value, &mut overflow, &mut allocation_failure);
+            growths += usize::from(values.capacity() != previous);
+        }
+        assert!(!overflow && !allocation_failure);
+        assert!(values.iter().copied().eq(0..limit));
+        assert!(values.capacity() <= limit);
+        super::push_bounded(&mut values, limit, &mut overflow, &mut allocation_failure);
+        assert!(overflow && !allocation_failure);
+        assert_eq!(values.len(), limit);
+        let max_growths = 1 + limit.div_ceil(64).next_power_of_two().ilog2() as usize;
+        assert!(
+            growths <= max_growths,
+            "{growths} growths for {limit} entries"
+        );
+    }
 
     fn brute(phases: &[u64], period: u64, width: u64) -> usize {
         (0..period)
