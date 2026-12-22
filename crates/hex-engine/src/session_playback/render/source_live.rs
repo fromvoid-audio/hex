@@ -81,6 +81,7 @@ pub(super) fn render_source_live_input(
         .is_some_and(|track| track.receives_source_audio() || track.source_input_enabled());
     if let Some(source) = source.as_ref() {
         keyboard.set_source_capacity(source.live_input_voice_capacity(input, authored));
+        keyboard.reclaim_audition_releases(source, input);
     }
     let release = keyboard.take_source_input_release();
     let clock = keyboard

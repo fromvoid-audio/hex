@@ -269,6 +269,15 @@ impl MutableInstrumentTrackRuntime {
             / 2;
         voices.min(events)
     }
+    pub(crate) fn retains_live_token(&self, input: LiveInputId, token: u64) -> bool {
+        self.live.as_ref().is_none_or(|live| {
+            live.scratch
+                .iter()
+                .flatten()
+                .any(|voice| voice.input == input && voice.token == token)
+        })
+    }
+
     pub(crate) fn live_input_voice_capacity(&self, input: LiveInputId, authored: usize) -> usize {
         let others = self.live.as_ref().map_or(0, |live| {
             live.scratch
