@@ -530,3 +530,55 @@ fn held_clip_only_needs_a_placement_fade_when_moved() {
         );
     }
 }
+
+#[test]
+fn play_start_fades_only_when_the_sample_at_the_cut_changes() {
+    use hex_project::{AudioViewResizeOperation, ClipCommand};
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    let Created::Imported { clip, asset, .. } = editor
+        .execute(
+            ClipCommand::ImportAudioTrack {
+                name: "source".into(),
+                path: "source.wav".into(),
+                sample_rate: 48_000,
+                frames: 4096,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("audio import")
+    };
+    let mut samples = vec![[0.25; 2]; 4096];
+    samples[2048..].fill([0.125; 2]);
+    let media = BTreeMap::from([(asset, Audio::new(48_000, samples).unwrap())]);
+    let table = Arc::new(crate::SineTable::new());
+    let prepare = |editor: &Editor| {
+        let revision =
+            PreparedRevision::prepare(editor.project(), &media, Arc::clone(&table), None).unwrap();
+        SessionPlayback::new(Arc::new(revision)).unwrap()
+    };
+    let mut old = prepare(&editor);
+    old.apply(SessionPlaybackCommand::Play).unwrap();
+    old.render(&mut [[0.0; 2]; 64]).unwrap();
+    for (position, expected) in [
+        (512, NativeRemovalProgress::NotApplicable),
+        (2048, NativeRemovalProgress::Fading),
+    ] {
+        editor
+            .execute(
+                ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::PlayStart { position },
+                }
+                .into(),
+            )
+            .unwrap();
+        assert_eq!(
+            prepare(&editor).advance_mute_fade_from(&mut old).unwrap(),
+            expected
+        );
+        assert!(editor.undo());
+    }
+}

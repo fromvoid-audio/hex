@@ -2118,6 +2118,7 @@ fn continuous_play_start_slip_coalesces_looped_phase_and_unlooped_trim_without_e
         looped_original
     );
     let _ = h.applied(phase_applied);
+    check_preview_fade(&h, 0.0, 0.25);
     render_level(&h, 0.25, "after phase undo");
 }
 
