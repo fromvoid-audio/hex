@@ -1486,6 +1486,56 @@ fn session_held_note_project() -> (Editor, ProcessorInstanceIdentity, hex_projec
 }
 
 #[test]
+fn gain_previews_preserve_a_held_session_instrument_until_its_original_release() {
+    let (mut editor, identity, clip) = session_held_note_project();
+    let track = editor.project().tracks()[0].id();
+    let mut playing = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    let mut endpoint = NoteEndpoint::default();
+    playing
+        .apply(SessionPlaybackCommand::LaunchClip {
+            clip,
+            quantization: LaunchQuantization::Immediate,
+        })
+        .unwrap();
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut playing, &mut [[0.0; 2]; 128]).unwrap();
+    let [(0, onset)] = endpoint.notes.as_slice() else {
+        panic!("one Session onset")
+    };
+    let onset = *onset;
+    let keys = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
+    for (i, gain) in [0.8, 0.5].into_iter().enumerate() {
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain,
+            }))
+            .unwrap();
+        let mut next = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+        next.foreign_arrangement
+            .attach_keyboard(track, Arc::clone(&keys))
+            .unwrap();
+        next.try_inherit_state_live_from(&mut playing).unwrap();
+        playing = next;
+        endpoint.render(&mut playing, &mut [[0.0; 2]; 128]).unwrap();
+        if i == 0 {
+            assert!(endpoint.notes.is_empty());
+        }
+    }
+    assert_eq!(
+        endpoint.notes,
+        [(
+            375 - 256,
+            hex_lattice::foreign::ForeignNote {
+                kind: Off,
+                value: 0,
+                ..onset
+            }
+        )]
+    );
+}
+
+#[test]
 fn guarded_handoff_keeps_the_session_gate_deadline_only_for_the_same_midi_source() {
     let (mut editor, identity, clip) = session_held_note_project();
     let revision = prepare(&editor, identity, true).unwrap();
@@ -1513,9 +1563,18 @@ fn guarded_handoff_keeps_the_session_gate_deadline_only_for_the_same_midi_source
     let onset = *onset;
     assert!(onset.kind == On);
 
-    let mut ordinary = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut ordinary =
+        SessionPlayback::new(prepare_epoch(&editor, identity, true, 2).unwrap()).unwrap();
     assert!(matches!(
         ordinary.try_inherit_state_live_from(&mut playing),
+        Err(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)
+    ));
+    // Even byte-identical state from a separate load lacks the donor's
+    // payload identity. The callback cannot authenticate it by scanning bytes.
+    let (reloaded, _) = session_held_note_fixture();
+    let mut changed_state = SessionPlayback::new(reloaded).unwrap();
+    assert!(matches!(
+        changed_state.try_inherit_state_live_from(&mut playing),
         Err(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)
     ));
     editor
