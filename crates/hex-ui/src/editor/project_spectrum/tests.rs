@@ -907,6 +907,34 @@ fn project_spectrum_control_clicks_do_not_bleed_into_plot_and_freeze_toggles_cle
     visual.simulate_resize(size(px(1280.0), px(800.0)));
     visual.run_until_parked();
 
+    for expected in ["harmonics", "sub", "spectrum"] {
+        let pos = visual
+            .debug_bounds("project-spectrum-view")
+            .expect("analyzer view selector")
+            .center();
+        visual.simulate_click(pos, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            editor.read_with(&visual, |view, _| view
+                .device_panel
+                .project_spectrum
+                .options
+                .view
+                .label()),
+            expected
+        );
+        if expected != "spectrum" {
+            assert!(visual.debug_bounds(expected).is_some());
+        }
+        assert_eq!(
+            visual.debug_bounds("project-spectrum-slope").is_some(),
+            expected == "spectrum"
+        );
+        editor.read_with(&visual, |view, _| {
+            assert!(!view.device_panel.project_spectrum.options.frozen)
+        });
+    }
+
     // Clicking smoothing, slope, range, and peak pills must change only their
     // own setting and never bleed through to the plot's freeze handler.
     let smooth_pos = visual

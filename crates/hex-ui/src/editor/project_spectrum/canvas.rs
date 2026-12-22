@@ -21,6 +21,7 @@ fn quantize_db_tenths(db: f32) -> i32 {
 /// crosshair hover repaint only this small panel instead of `EditorView`.
 pub(in crate::editor) struct ProjectSpectrumCanvas {
     editor: WeakEntity<EditorView>,
+    pub(super) bass: super::bass::BassDisplay,
     layers: SpectrumPlotLayers,
     config: SpectrumPlotConfig,
     style: ControlStyle,
@@ -34,6 +35,7 @@ impl ProjectSpectrumCanvas {
     pub(super) fn new(editor: WeakEntity<EditorView>, style: ControlStyle) -> Self {
         Self {
             editor,
+            bass: Default::default(),
             layers: SpectrumPlotLayers::default(),
             config: SpectrumPlotConfig {
                 show_axes: true,
@@ -303,6 +305,16 @@ pub(super) fn interactive_plot(
 
 impl Render for ProjectSpectrumCanvas {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(chart) = self.bass.render(self.style) {
+            let editor = self.editor.clone();
+            return chart
+                .id("project-spectrum-canvas")
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = editor.update(cx, |view, cx| view.toggle_project_spectrum_freeze(cx));
+                })
+                .into_any_element();
+        }
         let mut config = self.config.clone();
         config.crosshair = self.build_crosshair();
         let bounds_cell = Rc::clone(&self.bounds);
@@ -369,6 +381,7 @@ impl Render for ProjectSpectrumCanvas {
                     view.zoom_project_spectrum_range(dy > 0.0, cx);
                 });
             })
+            .into_any_element()
     }
 }
 
@@ -921,7 +934,19 @@ impl Render for ProjectSpectrumControlsCanvas {
                 .flex()
                 .items_center()
                 .gap(px(2.0))
-                .children([slope_btn, smooth_btn, range_btn, peak_btn, freeze_btn]);
+                .child(Self::pill_button(
+                    "project-spectrum-view",
+                    options.view.label(),
+                    "cycle spectrum, harmonic balance and four-beat sub history",
+                    options.view != super::bass::View::Spectrum,
+                    style,
+                    self.editor.clone(),
+                    |view, _, cx| view.cycle_spectrum_view(cx),
+                ))
+                .when(options.view == super::bass::View::Spectrum, |row| {
+                    row.children([slope_btn, smooth_btn, range_btn, peak_btn])
+                })
+                .child(freeze_btn);
             if let Some(monitor_reference) = self.monitor_reference {
                 let compare_btn = Self::pill_button(
                     "project-spectrum-compare",

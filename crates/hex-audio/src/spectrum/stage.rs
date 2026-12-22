@@ -14,7 +14,7 @@ pub(super) struct Stage {
     real: Box<[f64]>,
     imaginary: Box<[f64]>,
     /// One-sided, window-normalized stereo-mean power per bin.
-    power: Box<[f64]>,
+    pub(super) power: Box<[f64]>,
     /// Exact integral of the piecewise-linear power density up to each bin.
     linear_integral: Box<[f64]>,
     /// Plain power prefix sums for detector reference means.

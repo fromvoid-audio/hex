@@ -582,3 +582,6 @@ pub(crate) fn without_default_slope(frame: &SpectrumFrame) -> [f32; SPECTRUM_BAN
 
 #[cfg(test)]
 mod tests;
+
+mod bass;
+pub use bass::{BassPeak, BassProfile};
