@@ -160,7 +160,11 @@ impl AudibleClock {
     /// Audible Arrangement frame for the current scheduled `position` and
     /// `performance` frame, `latency` output frames behind.
     pub(super) fn audible(&self, position: u64, performance: u64, latency: u32) -> u64 {
-        let Some(newest) = self.newest_index().and_then(|i| self.blocks.get(i)) else {
+        let Some(newest) = self
+            .newest_index()
+            .and_then(|i| self.blocks.get(i))
+            .copied()
+        else {
             return position;
         };
         if latency == 0 || newest.performance_end() != Some(performance) {
