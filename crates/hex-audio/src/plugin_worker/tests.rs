@@ -752,20 +752,7 @@ fn installed_clap_worker() {
             .stage(&[[0.25, -0.1]; 128], &[], &mut output)
             .unwrap();
         callback.finish(true).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while worker.reaper.completed_blocks() <= sequence {
-            assert!(
-                !worker.is_revoked() && Instant::now() < deadline,
-                "missing clap reply"
-            );
-            worker
-                .reaper
-                .wait_for_blocks(
-                    sequence + 1,
-                    deadline.saturating_duration_since(Instant::now()),
-                )
-                .unwrap();
-        }
+        worker.wait_for_test(sequence + 1);
         assert_eq!(worker.reaper.completed_blocks(), sequence + 1);
         assert!(output.iter().flatten().all(|v| v.is_finite()));
         assert_eq!(output.iter().flatten().any(|v| *v != 0.0), sequence >= 2);

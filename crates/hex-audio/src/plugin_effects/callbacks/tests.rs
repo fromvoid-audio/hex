@@ -2114,3 +2114,94 @@ fn a_mismatched_graph_node_still_fails_the_whole_callback() {
             .all(|entry| !entry.transport_is_live())
     );
 }
+
+#[test]
+#[ignore = "explicit installed CLAP stereo effect and live helper required"]
+fn installed_clap_endpoint() {
+    use hex_lattice::{
+        DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry,
+        PreparedProcessorFactory,
+    };
+    use hex_plugin_host::clap::{InstalledClapSource, inspect_clap_bundle};
+    use std::path::PathBuf;
+    let path = PathBuf::from(std::env::var_os("HEX_TEST_CLAP_BUNDLE").unwrap());
+    let helper =
+        PathBuf::from(std::env::var_os("HEX_TEST_CLAP_TOOLS").unwrap()).join("hex-clap-live");
+    let id = std::env::var("HEX_TEST_CLAP_ID").unwrap();
+    let bundle = inspect_clap_bundle(&path).unwrap();
+    let source = InstalledClapSource {
+        helper: &helper,
+        bundle: &bundle,
+        plugin_id: &id,
+    };
+    let binding = Binding {
+        root: 1,
+        instance: 2,
+        graph: 3,
+        epoch: 4,
+    };
+    let effect = source.prepare(binding, 48000, 128, None).unwrap();
+    let state = effect.state().clone();
+    let identity = ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, 2).unwrap();
+    let mut effect = ClapEffect::new(identity, effect).unwrap();
+    let facts = Facts {
+        identity,
+        state,
+        prepared: effect.prepared(),
+    };
+    {
+        let definition = effect.definition().unwrap();
+        let definitions: [&dyn NativeDeviceDefinition; 1] = [&definition];
+        let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+        let context = DevicePreparationContext {
+            sample_rate: 48000,
+            tuning: &hex_lattice::TuningTable::default(),
+            resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+        };
+        let instance = registry
+            .prepare_runtime_instance(identity, &facts.state, &context)
+            .unwrap();
+        assert!(
+            matches!(instance.processor,Some(PreparedProcessorFactory::Foreign(p)) if p==facts.prepared)
+        );
+        assert!(
+            registry
+                .prepare_runtime_instance(
+                    ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, 3).unwrap(),
+                    &facts.state,
+                    &context
+                )
+                .is_err()
+        );
+    }
+    let callback = effect.loan().unwrap();
+    assert!(effect.loan().is_err());
+    let mut effect = *effect.into_worker().err().expect("retain loaned source");
+    let mut callbacks = NativeEffectCallbacks {
+        entries: vec![NativeEffectEntry::new(callback)],
+        quantum: 128,
+        cycle: NativeEffectCycle::default(),
+    };
+    for sequence in 0..4 {
+        let mut output = [[0.25, -0.1]; 128];
+        let counts = allocations_during(|| {
+            callbacks.begin_host_callback(128).unwrap();
+            callbacks
+                .process_segment(facts.node(), 0, &mut output, None)
+                .unwrap();
+            callbacks.finish_host_callback(true).unwrap();
+        });
+        assert_eq!(counts, [0; 4]);
+        effect.worker.wait_for_test(sequence + 1);
+        assert!(output.iter().flatten().all(|v| v.is_finite()));
+        assert_eq!(output.iter().flatten().any(|v| *v != 0.0), sequence >= 2);
+    }
+    let callback = callbacks.entries.pop().unwrap().into_callback();
+    assert!(effect.reunite(callback).is_ok());
+    effect
+        .into_worker()
+        .ok()
+        .expect("endpoint returned")
+        .finish()
+        .unwrap();
+}

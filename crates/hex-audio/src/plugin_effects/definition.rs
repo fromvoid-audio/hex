@@ -290,7 +290,7 @@ impl<'a> NativeEffectDefinition<'a> {
             .ok_or(DeviceContractError::ForeignProcessingUnavailable)
     }
 
-    fn exact_configuration(
+    pub(super) fn exact_configuration(
         &self,
         identity: ProcessorInstanceIdentity,
         state: &NativeDeviceState,

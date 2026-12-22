@@ -23,6 +23,8 @@ use hex_plugin_host::{
     },
 };
 
+mod clap;
+pub use clap::{ClapEffect, ClapEffectDefinition};
 mod automation;
 pub use automation::AuthoredSelection;
 mod bypass;

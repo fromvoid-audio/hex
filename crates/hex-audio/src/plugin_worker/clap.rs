@@ -70,6 +70,20 @@ impl ClapWorker {
             .map_err(|e| e.to_string())?;
         Ok((Self { reaper, editor }, callback))
     }
+    #[cfg(test)]
+    pub(crate) fn wait_for_test(&self, target: u64) {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while self.reaper.completed_blocks() < target {
+            assert!(
+                !self.is_revoked() && Instant::now() < deadline,
+                "missing clap reply"
+            );
+            self.reaper
+                .wait_for_blocks(target, deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+        }
+    }
+
     pub fn owns_callback(&self, callback: &Callback) -> bool {
         callback.matches_control(&self.reaper.control)
     }
