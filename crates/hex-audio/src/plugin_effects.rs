@@ -23,6 +23,7 @@ use hex_plugin_host::{
     },
 };
 
+pub use hex_plugin_host::clap::InstalledClapSource;
 mod clap;
 pub use clap::{ClapEffect, ClapEffectDefinition};
 mod automation;

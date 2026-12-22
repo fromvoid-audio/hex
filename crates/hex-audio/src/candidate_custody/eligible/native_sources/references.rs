@@ -106,6 +106,20 @@ impl Bank {
             {
                 return Err(NativeReferenceFailure::Unavailable);
             }
+            if let Some(Owner::Clap(effect)) = cell.owner.as_ref() {
+                if !effect.loaned() || effect.worker.is_revoked() {
+                    return Err(NativeReferenceFailure::Unavailable);
+                }
+                if slot.identity != Some(effect.identity())
+                    || slot.processor != Some(effect.prepared())
+                    || effect.binding() != binding
+                    || !effect.matches_prepared(node)
+                {
+                    return Err("clap graph configuration or original source differs".into());
+                }
+                references.insert(index)?;
+                continue;
+            }
             let Some(Owner::Loaned(control)) = cell.owner.as_ref() else {
                 return Err("native graph endpoint is not loaned".into());
             };

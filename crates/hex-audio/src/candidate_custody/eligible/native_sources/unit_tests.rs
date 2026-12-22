@@ -151,7 +151,8 @@ fn native_pool_reserves_handles_before_allocating_and_keeps_them_while_vacant() 
     );
     assert_eq!(per_source.per_source.source.ipc_handle_bound, 6);
     assert_eq!(per_source.per_source.source.native_child_lifetime_bound, 1);
-    assert_eq!(per_source.per_source.joining_thread_lifetime_bound, 1);
+    // One audio worker, plus the live CLAP helper's stderr drain.
+    assert_eq!(per_source.per_source.joining_thread_lifetime_bound, 2);
     for fits in [false, true] {
         let outer = CandidateRoot::new(2).unwrap();
         let root = &outer.0.eligible;
@@ -497,4 +498,77 @@ fn canonical_state_override_validates_restore_identity_and_accounts_bytes() {
         ..aliased
     };
     assert_eq!(overflow.data_bytes(), None);
+}
+
+#[test]
+#[ignore = "requires installed stereo CLAP effect and live helper"]
+fn installed_clap_root() {
+    use hex_plugin_host::clap::{InstalledClapSource, inspect_clap_bundle};
+    use std::path::PathBuf;
+    let path = PathBuf::from(std::env::var_os("HEX_TEST_CLAP_BUNDLE").unwrap());
+    let helper =
+        PathBuf::from(std::env::var_os("HEX_TEST_CLAP_TOOLS").unwrap()).join("hex-clap-live");
+    let id = std::env::var("HEX_TEST_CLAP_ID").unwrap();
+    let bundle = inspect_clap_bundle(&path).unwrap();
+    let source = || InstalledClapSource {
+        helper: &helper,
+        bundle: &bundle,
+        plugin_id: &id,
+    };
+    let identity =
+        ProcessorInstanceIdentity::new(hex_lattice::ProcessorChainOwner::Track(1), 2).unwrap();
+    let limits = crate::plugin_effects::Hosting::source_data_reservation().unwrap();
+    let root = super::super::tests::configured(limits.max_construction_peak_data_bytes * 2);
+    root.configure_native_sources(1, limits).unwrap();
+    let (binding, state) = root
+        .prepare_clap_source(identity, 1, source(), 48000, 128, None)
+        .unwrap();
+    assert!(
+        root.prepare_clap_source(identity, 2, source(), 48000, 128, None)
+            .is_err()
+    );
+    assert_eq!(binding.instance, 2);
+    assert_eq!(state.type_id(), hex_plugin_state::clap::TYPE_ID);
+    let endpoint = root.loan_native_endpoint(binding).unwrap();
+    assert!(root.loan_native_endpoint(binding).is_err());
+    root.with_native_effect_definition(&[binding], |d| {
+        d.with_candidate_effects(|_| Ok(()))
+            .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    {
+        let work = lock(&root.work);
+        let bank = lock(&root.bank);
+        let inventory = bank.sources.inventory(&work.sources, None).unwrap();
+        assert_eq!(
+            (inventory.workers, inventory.children, inventory.ipc),
+            (2, 1, 3)
+        );
+    }
+    assert!(root.retire_native_source(binding));
+    let advance = || root.advance_native_sources(&mut lock(&root.work).sources, false);
+    advance();
+    assert!(matches!(
+        root.native_source_progress(binding),
+        Some(NativeSourcePreparationProgress::Retiring)
+    ));
+    assert!(root.ingest_native_endpoint(endpoint).is_ok());
+    advance();
+    assert!(matches!(
+        root.native_source_progress(binding),
+        Some(NativeSourcePreparationProgress::Complete)
+    ));
+    let report = root.recover_native_source(binding).unwrap();
+    assert!(matches!(report.disposal,PreparationDisposal::Reaped(r) if r.status.success()));
+    assert!(root.native_source_progress(binding).is_none());
+    let (fresh, restored) = root
+        .prepare_clap_source(identity, 2, source(), 48000, 128, Some(&state))
+        .unwrap();
+    assert!(restored.processing_eq(&state));
+    assert_ne!(fresh.epoch, binding.epoch);
+    assert!(!root.retire_native_source(binding));
+    assert!(root.retire_native_source(fresh));
+    advance();
+    assert!(root.recover_native_source(fresh).is_some());
+    assert!(root.complete());
 }

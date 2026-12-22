@@ -148,6 +148,18 @@ pub struct InstalledClapEffect {
 }
 
 impl InstalledClapEffect {
+    /// Retire the actual live session after queue shutdown, including failed workers.
+    pub fn retire_on_control(&mut self) -> Option<std::process::ExitStatus> {
+        let token = self.session.token();
+        if self.close_editor().is_ok()
+            && self.session.stop_processing(token).is_ok()
+            && self.session.deactivate(token).is_ok()
+        {
+            let _ = self.session.destroy_and_unload(token);
+        }
+        self.session.reap_on_control()
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.rate
     }

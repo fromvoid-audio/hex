@@ -84,6 +84,39 @@ impl ClapWorker {
         }
     }
 
+    pub(crate) fn storage(&self, callback: &Callback) -> Option<NativeWorkerStorage> {
+        let transport = callback.constructor_storage_on_control(&self.reaper.control)?;
+        let worker = self.reaper.storage?;
+        // Reserve bounded stderr (including lossy UTF-8 expansion), profile digest,
+        // and the retained envelope. The session itself is in the worker Box.
+        Some(NativeWorkerStorage {
+            data_bytes: transport
+                .data_bytes
+                .checked_add(worker.data_bytes)?
+                .checked_add(512 * 1024)?
+                .checked_add(hex_plugin_state::clap::MAX_ENVELOPE_BYTES)?,
+            shared_groups: transport
+                .shared_groups
+                .checked_add(worker.shared_groups)?
+                .checked_add(1)?,
+            shared_handle_bound: transport
+                .shared_handle_bound
+                .checked_add(worker.shared_handles)?
+                .checked_add(1)?,
+            ipc_handle_bound: 3,
+            native_child_lifetime_bound: 1,
+            joining_thread_lifetime_bound: 2,
+        })
+    }
+    pub(crate) fn retire_on_control(&mut self) -> Option<std::process::ExitStatus> {
+        // Even a processing fault must return the original session for reaping.
+        let _ = self.reaper.join_on_control();
+        let Processor::Clap(instance) = self.reaper.worker.as_mut()?.processor.as_mut()? else {
+            return None;
+        };
+        instance.effect.retire_on_control()
+    }
+
     pub fn owns_callback(&self, callback: &Callback) -> bool {
         callback.matches_control(&self.reaper.control)
     }

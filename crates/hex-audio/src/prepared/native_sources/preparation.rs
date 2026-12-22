@@ -2,6 +2,37 @@
 use super::*;
 
 impl PublicationControl {
+    /// Queue a visibility change, or pass None to poll the same live helper.
+    pub fn clap_editor_on_control(
+        &self,
+        binding: Binding,
+        visible: Option<bool>,
+    ) -> Result<crate::plugin_worker::ClapEditorStatus, NativeControlError> {
+        if self.status.closing.load(Acquire) {
+            return Err(NativeControlError::failed("clap output closing"));
+        }
+        self.candidate_root.clap_editor_on_control(binding, visible)
+    }
+
+    /// Start an installed stereo effect on the control worker. Queue admission
+    /// and callback installation still require the normal endpoint handshake.
+    pub fn prepare_clap_source(
+        &mut self,
+        identity: ProcessorInstanceIdentity,
+        graph: u64,
+        source: crate::plugin_effects::InstalledClapSource<'_>,
+        restore: Option<&NativeDeviceState>,
+    ) -> Result<(Binding, NativeDeviceState), NativeControlError> {
+        if !self.native_custody || self.status.closing.load(Acquire) {
+            return Err(NativeControlError::failed("clap output is closing"));
+        }
+        let quantum = self
+            .plugin_callback_quantum
+            .ok_or_else(|| NativeControlError::failed("clap callback unavailable"))?;
+        self.candidate_root
+            .prepare_clap_source(identity, graph, source, self.rate, quantum, restore)
+    }
+
     /// Reserve fixed cells and per-cell variable DATA allowances before exposing
     /// the output. The whole pool's allowances remain charged, including vacant
     /// cells, so other admissions cannot spend that capacity. This is not actual

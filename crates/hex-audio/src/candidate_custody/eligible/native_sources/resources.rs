@@ -14,6 +14,8 @@ pub(super) struct PoolResources {
 impl PoolResources {
     pub(super) fn new(capacity: usize) -> Option<Self> {
         let mut per_source = NativeWorker::resource_bound_on_control()?;
+        // A live CLAP helper also owns a bounded stderr drain thread.
+        per_source.joining_thread_lifetime_bound = per_source.joining_thread_lifetime_bound.max(2);
         // Two retained Root cancellation aliases, two temporary startup aliases,
         // the one in-flight Root cancellation request (two handles), and the
         // callback's direct state alias, two endpoint-return signal handles,
@@ -188,7 +190,7 @@ impl Bank {
                     || cell.cleanup_error.is_some()
                     || cell.constructor_refused
                     || slot.cancellation_requested
-                    || slot.cancellation.is_none()
+                    || (slot.cancellation.is_none() && !matches!(cell.owner, Some(Owner::Clap(_))))
                 {
                     return None;
                 }
@@ -206,6 +208,17 @@ impl Bank {
                     )?);
                 }
                 let (binding, identity, prepared, inventory) = match cell.owner.as_ref()? {
+                    Owner::Clap(effect)
+                        if effect.loaned() == slot.endpoint_loaned
+                            && slot.endpoint_loaned == slot.endpoint_return.is_some() =>
+                    {
+                        (
+                            effect.binding(),
+                            effect.identity(),
+                            effect.prepared(),
+                            effect.storage,
+                        )
+                    }
                     Owner::Effect(effect)
                         if !slot.endpoint_loaned && slot.endpoint_return.is_none() =>
                     {

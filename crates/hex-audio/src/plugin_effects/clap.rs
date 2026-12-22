@@ -13,7 +13,8 @@ use hex_plugin_state::clap as codec;
 
 pub struct ClapEffect {
     pub(super) configuration: Configuration,
-    pub(super) worker: ClapWorker,
+    pub(crate) worker: ClapWorker,
+    pub(crate) storage: NativeEffectStorage,
     callback: Option<NativeEffectCallback>,
 }
 impl ClapEffect {
@@ -56,6 +57,19 @@ impl ClapEffect {
             .map_err(|_| "clap dry history unavailable")?;
         dry.resize(latency as usize, [0.0; 2]);
         let (worker, transport) = ClapWorker::start(effect)?;
+        let storage = NativeEffectStorage {
+            worker: worker
+                .storage(&transport)
+                .ok_or("clap worker inventory unavailable")?,
+            dry_data_bytes: dry
+                .capacity()
+                .checked_mul(std::mem::size_of::<[f32; 2]>())
+                .ok_or("clap dry storage overflow")?,
+            source_metadata_data_bytes: std::mem::size_of::<Self>()
+                + std::mem::size_of::<NativeEffectCallbackInner>(),
+            canonical_state_data_bytes: 0,
+            state_alias_handles: 2,
+        };
         let callback = NativeEffectCallback::prepared_endpoint(
             configuration.clone(),
             EffectTransport::Ordinary(transport),
@@ -66,8 +80,15 @@ impl ClapEffect {
         Ok(Self {
             configuration,
             worker,
+            storage,
             callback: Some(callback),
         })
+    }
+    pub(crate) fn loaned(&self) -> bool {
+        self.callback.is_none()
+    }
+    pub(crate) fn matches_prepared(&self, node: &hex_lattice::PreparedRuntimeInstance) -> bool {
+        self.configuration.matches_prepared(node)
     }
     pub fn prepared(&self) -> PreparedForeignProcessor {
         self.configuration.prepared
