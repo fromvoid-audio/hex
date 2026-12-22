@@ -21,6 +21,7 @@ pub struct ParameterAutomationBlock<'a> {
     pub(super) clock: Option<&'a dyn NativeInstrumentClock>,
     pub(super) frames: usize,
     pub(super) input: Option<(DeviceAutomationTarget, CanonicalValue)>,
+    pub(super) second_input: Option<(DeviceAutomationTarget, CanonicalValue)>,
     pub(super) external: Option<&'a dyn ExternalParameterAutomation>,
 }
 

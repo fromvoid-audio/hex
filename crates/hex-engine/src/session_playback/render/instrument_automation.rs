@@ -71,7 +71,7 @@ impl<'a> SourceAutomation<'a> {
     }
     pub(super) fn block_with_input_and_daw(
         &'a self,
-        input: Option<hex_lattice::NativeTransientInput>,
+        input: Option<crate::native_parameter_input::InstrumentInput>,
         daw: Option<&'a crate::daw_modulation::DawModulationRuntime>,
     ) -> Result<Option<hex_lattice::ParameterAutomationBlock<'a>>, SessionPlaybackError> {
         let external = daw
@@ -80,28 +80,29 @@ impl<'a> SourceAutomation<'a> {
         if let Some(input) = input {
             let program = self
                 .program
-                .filter(|program| program.supports_transient_input(input.operation.target()))
+                .filter(|program| program.supports_transient_input(input.first.operation.target()))
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let clock = self
                 .clock
                 .as_ref()
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
-            return if let Some(ext) = external {
-                program
-                    .block_with_external(
-                        Some(clock),
-                        self.frames,
-                        input.operation.value(),
-                        ext.values,
-                    )
-                    .map(Some)
-                    .map_err(|_| SessionPlaybackError::DeviceRuntime)
+            let mut block = if let Some(ext) = external {
+                program.block_with_external(
+                    Some(clock),
+                    self.frames,
+                    input.first.operation.value(),
+                    ext.values,
+                )
             } else {
-                program
-                    .block_with_input(Some(clock), self.frames, input.operation.value())
-                    .map(Some)
-                    .map_err(|_| SessionPlaybackError::DeviceRuntime)
-            };
+                program.block_with_input(Some(clock), self.frames, input.first.operation.value())
+            }
+            .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
+            if let Some(second) = input.second.and_then(|op| op.value()) {
+                block
+                    .set_second_parameter(second)
+                    .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
+            }
+            return Ok(Some(block));
         }
         if let (Some(program), Some(ext)) = (self.program, external) {
             return program

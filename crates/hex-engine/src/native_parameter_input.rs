@@ -575,6 +575,12 @@ pub(crate) enum ProcessingRef<'a> {
     Multi(&'a mut MultiProcessing),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct InstrumentInput {
+    pub(crate) first: NativeTransientInput,
+    pub(crate) second: Option<NativeTransientOperation>,
+}
+
 impl ProcessingRef<'_> {
     pub(crate) fn reborrow(&mut self) -> ProcessingRef<'_> {
         match self {
@@ -587,11 +593,33 @@ impl ProcessingRef<'_> {
         &self,
         source: Option<hex_project::SourceId>,
         device: Option<hex_project::DeviceId>,
-    ) -> Option<NativeTransientInput> {
-        match self {
+    ) -> Option<InstrumentInput> {
+        if let Self::Single(p) = self
+            && let ProcessingPayload::LivePreview(batch) = &p.payload
+            && batch.len() == 2
+        {
+            if source.map(|s| hex_lattice::ProcessorChainOwner::Source(s.value()))
+                != Some(batch.identity.owner())
+                || device.map(hex_project::DeviceId::value) != Some(batch.identity.device_id())
+            {
+                return None;
+            }
+            return Some(InstrumentInput {
+                first: NativeTransientInput {
+                    identity: batch.identity,
+                    operation: batch.get(0)?,
+                },
+                second: batch.get(1),
+            });
+        }
+        let first = match self {
             Self::Single(p) => p.for_source(source, device),
             Self::Multi(p) => p.for_source(source, device),
-        }
+        }?;
+        Some(InstrumentInput {
+            first,
+            second: None,
+        })
     }
 
     pub(crate) fn for_source_device_id(
