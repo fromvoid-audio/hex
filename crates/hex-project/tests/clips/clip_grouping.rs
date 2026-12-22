@@ -2235,3 +2235,40 @@ fn consolidation_keeps_played_lanes_and_projects_reversed_note_curves() {
     assert!(e.undo());
     assert_eq!(e.project().snapshot(), before);
 }
+
+#[test]
+fn loop_time_preserves_gaps_and_extends_existing_midi_cycles_atomically() {
+    let mut e = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let tracks = [track(&mut e), track(&mut e)];
+    midi(&mut e, tracks[0], 2);
+    midi(&mut e, tracks[0], 6);
+    midi(&mut e, tracks[1], 4);
+    let mut before = e.project().snapshot();
+    let repeat = |e: &mut Editor, start, end| {
+        let map = e.project().tempo_map();
+        let range = hex_project::TimeRange::new(
+            tracks.to_vec(),
+            map.beat_to_frame(b(start)).unwrap(),
+            map.beat_to_frame(b(end)).unwrap(),
+        )
+        .unwrap();
+        e.execute(Command::from(hex_project::ClipCommand::LoopTimeRange(
+            range,
+        )))
+        .unwrap();
+    };
+    repeat(&mut e, 1, 9);
+    repeat(&mut e, 3, 5);
+    for id in tracks {
+        let row = e.project().track(id).unwrap();
+        assert_eq!(row.midi_clips().len(), 1);
+        let clip = &row.midi_clips()[0];
+        assert!(clip.looping());
+        assert_eq!((clip.start(), clip.length()), (b(1), b(18)));
+        assert_eq!(clip.loop_end().raw() - clip.loop_start().raw(), b(8).raw());
+    }
+    before.next_id = e.project().next_identity();
+    assert!(e.undo());
+    assert!(e.undo());
+    assert_eq!(e.project().snapshot(), before);
+}

@@ -413,12 +413,12 @@ impl EditorView {
         .on_action(cx.trace(
             |view, _: &super::super::DuplicateTracksWithoutClips, window, cx| {
                 if !view.recording.computer_keyboard.accepts_key("d")
-                    && view.track_clipboard_shortcut(
+                    && (view.track_clipboard_shortcut(
                         window,
                         super::super::track_clipboard::Shortcut::Duplicate {
                             without_clips: true,
                         },
-                    )
+                    ) || view.duplicate_as_loop(window))
                 {
                     cx.notify();
                 }

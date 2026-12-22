@@ -4,6 +4,54 @@ use gpui::Window;
 use hex_session::service::Request;
 
 impl EditorView {
+    pub(super) fn duplicate_as_loop(&mut self, window: &Window) -> bool {
+        if self.mode != EditorMode::Arrangement || !self.focus.is_focused(window) {
+            return false;
+        }
+        if self.edit_pending() || self.persistence.close_prompt_open {
+            self.error = Some("finish the current edit before extending a loop".into());
+            return true;
+        }
+        let Some(state) = &self.state else {
+            return false;
+        };
+        if self
+            .interaction
+            .time_selection
+            .is_some_and(|s| s.anchor_frame != s.end_frame)
+        {
+            let Some(range) = self.content_time_selection() else {
+                self.error = Some("time selection no longer belongs to current tracks".into());
+                return true;
+            };
+            let request = Request::GroupTimeRange {
+                project_generation: self.project_generation,
+                revision: state.revision,
+                range,
+                mode: hex_project::TimeRangeGrouping::LoopDuplicate,
+            };
+            self.prepare_group_selection(true, None);
+            if !self.enqueue(request) {
+                self.retire_group_selection();
+            }
+            return true;
+        }
+        let ids = self.selected_clip_ids();
+        let [clip] = ids.as_slice() else {
+            if !ids.is_empty() {
+                self.error = Some("select one clip or a time range to loop".into());
+            }
+            return !ids.is_empty();
+        };
+        match state.project.duplicate_as_loop(*clip) {
+            Ok(command) => {
+                self.enqueue(Request::Edit(command));
+            }
+            Err(error) => self.error = Some(error.to_string().into()),
+        }
+        true
+    }
+
     pub(super) fn group_selected_clips(&mut self, window: &Window, repeat: bool) {
         if self.mode != EditorMode::Arrangement
             || !self.focus.is_focused(window)

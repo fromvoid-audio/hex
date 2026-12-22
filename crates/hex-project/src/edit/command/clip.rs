@@ -319,6 +319,9 @@ pub enum ClipCommand {
     GroupTimeRange(crate::TimeRange),
     /// Repeat the selected audio through the end of the loop crossing its right edge.
     RegroupAudioLoop(crate::TimeRange),
+    /// Repeat selected time once per lane. A selection inside an existing loop
+    /// advances its outer edge without redefining its source or phase.
+    LoopTimeRange(crate::TimeRange),
     /// Group populated lanes, or place blank MIDI clips if the entire range is empty.
     GroupTimeRangeOrCreate(crate::TimeRange),
     /// Extract a selected root-local audio span into one clip, retaining outer fragments.
