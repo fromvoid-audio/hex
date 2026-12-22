@@ -300,20 +300,23 @@ impl Status {
     pub(crate) fn gain_begin_committed(&self) {
         self.publication_pending.legacy_gain_started();
     }
-    pub(crate) fn reserve_native_parameter_input(&self) -> Result<(), &'static str> {
+    pub(crate) fn reserve_parameter_input(
+        &self,
+        owner: ParameterInputOwner,
+    ) -> Result<(), &'static str> {
         if self.device_fault.load(Acquire) || self.render_fault.load(Acquire) {
             return Err("native parameter input output has failed");
         }
         if self.closing.load(Acquire) {
             return Err("native parameter input output is closing");
         }
-        if !self.publication_pending.reserve_parameter_input() {
+        if !self.publication_pending.reserve_parameter_input(owner) {
             return Err("playback publication or live input is pending");
         }
         Ok(())
     }
-    pub(crate) fn native_parameter_input_end(&self) {
-        self.publication_pending.parameter_input_finished();
+    pub(crate) fn parameter_input_end(&self, owner: ParameterInputOwner) {
+        self.publication_pending.parameter_input_finished(owner);
     }
     pub(crate) fn revoke_native_parameter_input(&self, gesture: u64) {
         self.native_parameter_revoked_gesture

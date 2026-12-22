@@ -5,7 +5,21 @@ const PUBLICATION: u8 = 1;
 const GAIN: u8 = 2;
 const MIDI: u8 = 4;
 const NATIVE_EPOCH: u8 = 8;
-const PARAMETER_INPUT: u8 = 16;
+const NATIVE_INPUT: u8 = 16;
+const VST3_INPUT: u8 = 32;
+const PARAMETER_INPUT: u8 = NATIVE_INPUT | VST3_INPUT;
+
+/// Native latches and VST3 points have independent callback channels. An
+/// exclusive editor capture reserves both until its original reader retires.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub(crate) enum ParameterInputOwner {
+    Native = NATIVE_INPUT,
+    Vst3 = VST3_INPUT,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    Editor = PARAMETER_INPUT,
+}
+
 #[derive(Default)]
 pub(super) struct PublicationAdmission(AtomicU8);
 impl PublicationAdmission {
@@ -60,16 +74,16 @@ impl PublicationAdmission {
     pub(super) fn recording_active(&self) -> bool {
         self.0.load(Ordering::Acquire) & (GAIN | MIDI | PARAMETER_INPUT) != 0
     }
-    pub(super) fn reserve_parameter_input(&self) -> bool {
+    pub(super) fn reserve_parameter_input(&self, owner: ParameterInputOwner) -> bool {
+        let mask = owner as u8;
         self.0
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                (current & (PUBLICATION | NATIVE_EPOCH | PARAMETER_INPUT) == 0)
-                    .then_some(current | PARAMETER_INPUT)
+                (current & (PUBLICATION | NATIVE_EPOCH | mask) == 0).then_some(current | mask)
             })
             .is_ok()
     }
-    pub(super) fn parameter_input_finished(&self) {
-        self.0.fetch_and(!PARAMETER_INPUT, Ordering::Release);
+    pub(super) fn parameter_input_finished(&self, owner: ParameterInputOwner) {
+        self.0.fetch_and(!(owner as u8), Ordering::Release);
     }
     pub(super) fn reserve_midi(&self) -> bool {
         self.0
@@ -86,5 +100,28 @@ impl PublicationAdmission {
     }
     pub(super) fn gain_finished(&self) {
         self.0.fetch_and(!GAIN, Ordering::Release);
+    }
+}
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+mod tests {
+    use super::*;
+    #[test]
+    fn exclusive_editor_prevents_other_recorders_and_epoch_renewal() {
+        use ParameterInputOwner::{Editor, Native, Vst3};
+        let gate = PublicationAdmission::default();
+        for owner in [Native, Vst3] {
+            assert!(gate.reserve_parameter_input(owner));
+            assert!(gate.recording_active());
+            assert!(!gate.reserve_parameter_input(Editor));
+            assert!(!gate.reserve_parameter_input(owner));
+            assert!(!gate.reserve_native_epoch());
+            gate.parameter_input_finished(owner);
+            assert!(gate.reserve_parameter_input(Editor));
+            assert!(!gate.reserve_parameter_input(owner));
+            assert!(!gate.reserve_publication());
+            gate.parameter_input_finished(Editor);
+            assert!(!gate.recording_active());
+        }
     }
 }

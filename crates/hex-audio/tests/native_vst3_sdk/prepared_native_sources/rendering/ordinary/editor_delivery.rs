@@ -1,5 +1,6 @@
 //! A signed editor input is witnessed only on the final compensated Main sample.
 use super::*;
+use crate::prepared::ParameterInputOwner;
 use crate::foreign_parameter_delivery::editor::{AbortReason, Receipt, TouchPlan};
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 use hex_plugin_host::{protocol::ParameterEditKind, transport::ManualParameterOrigin};
@@ -117,7 +118,7 @@ fn verify_editor_delivery(reading: bool) {
         std::thread::yield_now();
     };
     if reading {
-        assert!(f.control.status.reserve_native_parameter_input().is_err());
+        assert!(f.control.status.reserve_parameter_input(ParameterInputOwner::Native).is_err());
     }
     std::fs::write(
         std::env::var_os("HEX_ORIGINAL_INSTANCE_RELEASE").unwrap(),
@@ -316,8 +317,8 @@ fn verify_editor_delivery(reading: bool) {
     );
     assert!(next().is_none());
     if reading {
-        f.control.status.reserve_native_parameter_input().unwrap();
-        f.control.status.native_parameter_input_end();
+        f.control.status.reserve_parameter_input(ParameterInputOwner::Native).unwrap();
+        f.control.status.parameter_input_end(ParameterInputOwner::Native);
     }
     dispose(f);
 }

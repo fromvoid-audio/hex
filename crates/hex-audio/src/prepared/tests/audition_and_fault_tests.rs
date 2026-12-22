@@ -550,7 +550,12 @@ fn render_fault_refuses_new_capture_admissions() {
     callback.report_render_fault(Some(&Invalid("injected failure")), 0);
     assert!(control.status.reserve_midi_begin().is_err());
     assert!(control.status.reserve_gain_begin().is_err());
-    assert!(control.status.reserve_native_parameter_input().is_err());
+    assert!(
+        control
+            .status
+            .reserve_parameter_input(crate::prepared::ParameterInputOwner::Native)
+            .is_err()
+    );
 }
 
 #[test]

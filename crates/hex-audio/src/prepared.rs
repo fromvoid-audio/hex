@@ -57,6 +57,7 @@ pub use action_outcomes::{
     Reader as ActionOutcomeReader, Receipt as ActionOutcomeReceipt,
 };
 mod admission;
+pub(crate) use admission::ParameterInputOwner;
 mod device_insert_cut;
 mod eligible_publication;
 #[cfg(target_os = "macos")]

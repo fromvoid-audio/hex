@@ -32,7 +32,10 @@ fn detached_original_receipt_survives_publication_drop_before_or_after_final_del
                 };
             }
             let publication = &mut prepared.publication;
-            publication.status.reserve_native_parameter_input().unwrap();
+            publication
+                .status
+                .reserve_parameter_input(crate::prepared::ParameterInputOwner::Vst3)
+                .unwrap();
             publication.foreign_parameter_delivery = Some(delivery);
             let source = Some((target.source, target.transport_epoch));
             if early {
@@ -97,7 +100,7 @@ fn abandoned_producer_retains_its_last_actual_receipt_or_reports_interruption_on
         prepared
             .publication
             .status
-            .reserve_native_parameter_input()
+            .reserve_parameter_input(crate::prepared::ParameterInputOwner::Vst3)
             .unwrap();
         prepared.publication.foreign_parameter_delivery = Some(delivery);
         let mut reader = prepared
