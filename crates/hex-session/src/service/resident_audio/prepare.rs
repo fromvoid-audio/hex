@@ -311,12 +311,20 @@ impl Inputs<'_> {
         options: PrepareOptions<'_>,
         context: hex_engine::AudioSourceContext,
     ) -> Result<Snapshot, SessionError> {
-        let CompileResources {
-            media,
-            table,
-            transforms,
-            waveforms,
-        } = compile;
+        self.prepare_with_deferred_resources(project, sink, || compile, options, context)
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    /// The incremental path reuses its predecessor's file set. Materialize
+    /// media and waveform inputs only if we actually need the full compiler.
+    pub(super) fn prepare_with_deferred_resources<'a>(
+        &self,
+        project: &Project,
+        sink: &mut dyn WorkerAudioSink,
+        compile: impl FnOnce() -> CompileResources<'a>,
+        options: PrepareOptions<'_>,
+        context: hex_engine::AudioSourceContext,
+    ) -> Result<(Snapshot, bool), SessionError> {
         let PrepareOptions {
             gain_recording,
             tuning_source,
@@ -336,8 +344,14 @@ impl Inputs<'_> {
                 context,
             )?
         {
-            return Ok(snapshot);
+            return Ok((snapshot, true));
         }
+        let CompileResources {
+            media,
+            table,
+            transforms,
+            waveforms,
+        } = compile();
         let resources = self.prepare_device_resources(project)?;
         let held = sink.native_sampler_hold();
         self.admit(
@@ -391,6 +405,7 @@ impl Inputs<'_> {
             },
         )?;
         self.finalize_snapshot(resources, file_sources, prepared, sink, held, context)
+            .map(|snapshot| (snapshot, false))
     }
 
     fn check_cancelled(&self) -> Result<(), SessionError> {

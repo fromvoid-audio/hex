@@ -267,6 +267,7 @@ pub(super) fn observed_device_operation(
             command_for_snapshot(session, draft)?,
             context,
             target,
+            phases,
         ),
         GesturePreparation::Restore(key) => {
             if target.preview.is_none()
@@ -313,6 +314,7 @@ pub(super) fn tuning_operation(
             Command::from(hex_project::TrackCommand::SetTuning(draft.tuning)),
             context,
             target,
+            None,
         ),
         TuningPreparation::Restore => {
             device_operation(session, GesturePreparation::Restore(None), context, target)
@@ -460,6 +462,7 @@ fn commit_preview(
     command: Command,
     context: hex_engine::AudioSourceContext,
     target: PreviewTarget<'_, '_>,
+    phases: Option<&mut super::diagnostics::SectionPhases>,
 ) -> crate::device_gesture::PreparedGesture {
     let PreviewTarget {
         current,
@@ -471,15 +474,19 @@ fn commit_preview(
         .editor_revision
         .checked_add(1)
         .ok_or(SessionError::Invalid("preview revision exhausted"))?;
-    let (_, snapshot) = session.command_resident_snapshot(
+    let (_, snapshot) = session.command_resident_snapshot_timed(
         command,
-        hex_engine::AudioSourceContext {
-            editor_revision: next,
-            ..context
+        None,
+        resident_audio::ResidentSinkContext {
+            context: hex_engine::AudioSourceContext {
+                editor_revision: next,
+                ..context
+            },
+            sink,
+            admission: with_preview(admission, preview.as_ref()),
         },
-        sink,
-        with_preview(admission, preview.as_ref()),
         current.as_ref(),
+        phases,
     )?;
     let prepared = Arc::clone(&snapshot.prepared);
     *current = Some(snapshot);

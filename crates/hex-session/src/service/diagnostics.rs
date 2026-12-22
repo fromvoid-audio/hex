@@ -152,6 +152,7 @@ pub struct SectionPhases {
     pub publish: Duration,
     pub finish: Duration,
     pub view: Duration,
+    pub incremental: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -423,6 +424,11 @@ impl Hooks {
             };
             for &(name, value) in fields {
                 description.field(name, format_args!("{}", value.as_micros()));
+            }
+            if matches!(kind, TimedEdit::Gesture)
+                && let Some(incremental) = phases.incremental
+            {
+                description.field("gesture_incremental", format_args!("{incremental}"));
             }
             if matches!(kind, TimedEdit::Section) {
                 description.field(

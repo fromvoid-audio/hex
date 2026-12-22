@@ -78,8 +78,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ctx.worker.media.resident_seek.as_ref(),
                         None,
                     );
-                    let mut phases = (is_change && ctx.worker.io.events.observing_request())
-                        .then(crate::service::diagnostics::SectionPhases::default);
+                    let mut phases = ((is_change
+                        || matches!(gesture_phase, crate::device_gesture::GesturePhase::Commit))
+                        && ctx.worker.io.events.observing_request())
+                    .then(crate::service::diagnostics::SectionPhases::default);
                     let mut outcome = ctx.worker.devices.device_gesture.handle_prepared(
                         &mut ctx.worker.doc.session,
                         gesture.clone(),

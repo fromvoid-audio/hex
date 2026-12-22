@@ -751,8 +751,13 @@ fn eq_creation_and_native_gesture_previews_and_commits_reuse_incremental_path_wi
             .filter(|row| row.contains("gesture_phase=Change "))
             .collect();
         assert_eq!(changes.len(), 6);
-        for row in changes {
-            eprintln!("{row}");
+        let commits: Vec<_> = records
+            .iter()
+            .filter(|row| row.contains("gesture_phase=Commit "))
+            .collect();
+        assert_eq!(commits.len(), 2);
+        for row in changes.into_iter().chain(commits) {
+            assert!(row.contains("gesture_incremental=true"), "{row}");
             for name in [
                 "gesture_edit_us=",
                 "gesture_prepare_us=",
@@ -790,6 +795,14 @@ fn eq_creation_and_native_gesture_previews_and_commits_reuse_incremental_path_wi
     }));
     assert!(commit_fb.error.is_none(), "{:?}", commit_fb.error);
     assert!(commit_fb.gesture_ack.unwrap().accepted);
+    assert!(
+        outcomes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|row| row.contains("gesture_phase=Commit ")
+                && row.contains("gesture_incremental=false"))
+    );
     assert_eq!(
         observed.effect_compilations.load(Ordering::Acquire),
         before_compiles + 1,
