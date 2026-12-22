@@ -404,6 +404,11 @@ pub(super) fn transport_runner_with_setup(
                 }
             }
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if let Some(Processor::Clap(instance)) = state.processor.as_mut() {
+                instance.service_editor();
+                continue;
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             if let Err(error) = state.publish_parameter_observations(&published) {
                 state.worker.revoke();
                 fault = Some(error);

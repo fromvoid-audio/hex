@@ -716,3 +716,67 @@ fn live_wait_for_blocks_wakes_immediately_on_completion_and_revoke() {
     );
     reaper.join_on_control().unwrap();
 }
+
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[ignore = "requires an explicitly supplied installed macOS CLAP effect"]
+fn installed_clap_worker() {
+    use hex_plugin_host::clap::{InstalledClapSource, inspect_clap_bundle};
+    use std::path::PathBuf;
+    let path = PathBuf::from(std::env::var_os("HEX_TEST_CLAP_BUNDLE").unwrap());
+    let helper =
+        PathBuf::from(std::env::var_os("HEX_TEST_CLAP_TOOLS").unwrap()).join("hex-clap-live");
+    let id = std::env::var("HEX_TEST_CLAP_ID").unwrap();
+    let bundle = inspect_clap_bundle(&path).unwrap();
+    let source = InstalledClapSource {
+        helper: &helper,
+        bundle: &bundle,
+        plugin_id: &id,
+    };
+    let binding = Binding {
+        root: 1,
+        instance: 2,
+        graph: 3,
+        epoch: 4,
+    };
+    let effect = source.prepare(binding, 48000, 128, None).unwrap();
+    let (worker, mut callback) = ClapWorker::start(effect).unwrap();
+    assert!(worker.owns_callback(&callback));
+    let (_, other, _) = channel(binding, 128).unwrap();
+    assert!(!worker.owns_callback(&other));
+    assert_eq!(worker.editor_status(), ClapEditorStatus::Closed);
+    worker.request_editor(false).unwrap();
+    let mut output = [[0.0; 2]; 128];
+    for sequence in 0..4 {
+        callback
+            .stage(&[[0.25, -0.1]; 128], &[], &mut output)
+            .unwrap();
+        callback.finish(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while worker.reaper.completed_blocks() <= sequence {
+            assert!(
+                !worker.is_revoked() && Instant::now() < deadline,
+                "missing clap reply"
+            );
+            worker
+                .reaper
+                .wait_for_blocks(
+                    sequence + 1,
+                    deadline.saturating_duration_since(Instant::now()),
+                )
+                .unwrap();
+        }
+        assert_eq!(worker.reaper.completed_blocks(), sequence + 1);
+        assert!(output.iter().flatten().all(|v| v.is_finite()));
+        assert_eq!(output.iter().flatten().any(|v| *v != 0.0), sequence >= 2);
+    }
+    drop(callback);
+    let captured = worker.finish().unwrap();
+    assert_eq!(
+        hex_plugin_state::clap::decode(&captured)
+            .unwrap()
+            .identity
+            .plugin_id,
+        id
+    );
+}

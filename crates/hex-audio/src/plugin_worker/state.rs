@@ -10,6 +10,8 @@ pub(super) enum Processor {
     Function(Box<dyn FnMut(Block) -> Result<Block, Fault> + Send>),
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     Native(Box<hex_plugin_host::native::Prepared>),
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    Clap(Box<clap::Instance>),
 }
 pub(super) struct State {
     pub(super) worker: Worker,
@@ -38,7 +40,8 @@ pub(super) struct State {
 impl State {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn has_ready_worker_control(&self, signal: &Signal) -> bool {
-        (signal.capture_requested.load(Acquire) && !self.capture.between_polls())
+        matches!(&self.processor,Some(Processor::Clap(instance)) if instance.pending())
+            || (signal.capture_requested.load(Acquire) && !self.capture.between_polls())
             || (signal.controller_requested.load(Acquire) && !self.controller.between_polls())
             || signal.edits_requested.load(Acquire)
             || signal.idle_parameter_change_requested.load(Acquire)
@@ -116,7 +119,10 @@ impl State {
         &mut self,
         set_class: impl FnOnce() -> std::io::Result<()>,
     ) -> Result<(), Fault> {
-        if matches!(self.processor, Some(Processor::Native(_))) {
+        if matches!(
+            self.processor,
+            Some(Processor::Native(_) | Processor::Clap(_))
+        ) {
             // The copied bridge is latency-sensitive IPC, not a real-time DSP
             // callback. Request macOS user-initiated QoS once on this joining
             // worker; retain its original source on any scheduling refusal.
@@ -162,6 +168,28 @@ impl State {
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let _ = (sidechain, manual_parameter, dense);
         match self.processor.as_mut() {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            Some(Processor::Clap(instance)) => {
+                if authored
+                    || observe_editor
+                    || manual_parameter.is_some()
+                    || dense.is_some()
+                    || sidechain.is_some()
+                    || editor_touch.is_some()
+                {
+                    return Err(Fault::Configuration);
+                }
+                instance
+                    .effect
+                    .process(block)
+                    .map(|block| hex_plugin_host::protocol::EditorPcm {
+                        block,
+                        performs: Default::default(),
+                        restorations: Default::default(),
+                        sdk_process_ns: None,
+                        sdk_thread_cpu_ns: None,
+                    })
+            }
             Some(Processor::Function(process)) if !authored && !observe_editor => process(block)
                 .map(|block| hex_plugin_host::protocol::EditorPcm {
                     block,
