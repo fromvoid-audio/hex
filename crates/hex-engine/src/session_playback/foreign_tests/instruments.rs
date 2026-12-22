@@ -6518,3 +6518,102 @@ fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_p
         )
         .unwrap();
 }
+
+#[test]
+fn live_v_paste_restarts_audio_history_without_cutting_a_held_vst3_note() {
+    let mut f = crate::signal_graph::tests::fixture_at_rate(&[&[]], 8192, 44_100);
+    let track = f.tracks[0];
+    let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
+    let mut pcm = vec![[0.0; 2]; 8192];
+    pcm[0] = [0.25, 0.0];
+    f.media
+        .insert(asset, crate::Audio::new(44_100, pcm).unwrap());
+    let (_, identity) = add_second_synth(&mut f.editor);
+    let prepare = |editor: &Editor, epoch| {
+        let revision =
+            prepare_instruments_with_media(editor, identity, None, true, epoch, &f.media).unwrap();
+        SessionPlayback::new(revision).unwrap()
+    };
+    let mut playing = prepare(&f.editor, 1);
+    let mut endpoint = MultiEndpoint::default();
+    playing
+        .play_from_with_note_chase(128, crate::NoteChase::On)
+        .unwrap();
+    let mut frames = [[0.0; 2]; 128];
+    endpoint.render(&mut playing, &mut frames).unwrap();
+    assert!(endpoint.notes.iter().any(|(_, _, n)| n.kind == On));
+    endpoint.notes.clear();
+
+    for start in [128, 256] {
+        f.editor
+            .execute_audio_imports_with_warp_prepared(
+                vec![Command::from(
+                    hex_project::ClipCommand::ImportExistingAudio {
+                        asset,
+                        placement: hex_project::ExistingAudioPlacement::Clip {
+                            track,
+                            start,
+                            overwrite: true,
+                        },
+                    },
+                )],
+                hex_project::AudioImportWarp::Off,
+                |_, _| Ok::<(), Invalid>(()),
+            )
+            .unwrap();
+        let candidate = |epoch| {
+            let mut next = prepare(&f.editor, epoch);
+            next.arm_browser_audition(
+                track,
+                start,
+                crate::playback::BrowserAuditionTiming {
+                    grid: hex_project::ResolvedInputGrid::off(),
+                    output_identity: 7,
+                    transport_epoch: 1,
+                },
+            );
+            next.bind_browser_audition_transport(7, 1);
+            next.request_live_restart();
+            next
+        };
+        let mut replacement = candidate(2);
+        assert!(matches!(
+            replacement.preview_stream_handoff_with_scope(
+                &mut playing,
+                128,
+                None,
+                &mut |_| Ok(()),
+                true
+            ),
+            Err(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)
+        ));
+        let mut next = candidate(1);
+        let cursor = playing.performance_frame();
+        next.preview_stream_handoff_with_scope(&mut playing, 128, None, &mut |_| Ok(()), true)
+            .unwrap();
+        next.try_inherit_state_live_from(&mut playing).unwrap();
+        next.inherit_browser_audition(&playing);
+        assert_eq!(next.performance_frame(), cursor);
+        endpoint.render(&mut next, &mut frames).unwrap();
+        // The pasted impulse is left-only and the instrument is centered.
+        // It must arrive exactly once at the compensated output frame.
+        let latency = next.main_output_latency_frames() as usize;
+        assert_eq!(latency, 19);
+        let attacks: Vec<_> = frames
+            .iter()
+            .enumerate()
+            .filter_map(|(i, [l, r])| (l > r).then_some(i))
+            .collect();
+        assert_eq!(attacks, [latency]);
+        assert!(endpoint.notes.is_empty(), "held instrument retriggered");
+        playing = next;
+    }
+    for _ in 0..256 {
+        endpoint.render(&mut playing, &mut frames).unwrap();
+        if !endpoint.notes.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(endpoint.notes.len(), 1);
+    assert_eq!(endpoint.notes[0].2.kind, Off);
+}
