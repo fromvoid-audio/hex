@@ -273,6 +273,62 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
         assert_eq!(view.reference_track().unwrap().active_slot, Some(0));
     });
 
+    // A refused recall cannot change the audible loop or the selected slot.
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.pending_requests.is_empty());
+        view.pending_requests
+            .resize_with(crate::editor::UI_REQUEST_CAPACITY, || Request::Undo);
+        view.reference_recall_slot(1, cx);
+        assert!(
+            view.error
+                .as_ref()
+                .is_some_and(|e| e.contains("queue full"))
+        );
+        assert_eq!(view.device_panel.reference_player.loop_start, 4_800);
+        assert_eq!(view.reference_track().unwrap().active_slot, Some(0));
+        view.pending_requests.clear();
+        view.error = None;
+    });
+
+    // Hold service feedback until a burst of gain and slot edits has finished.
+    editor.update(&mut visual, |view, cx| {
+        view.reference_adjust_gain_millidb(-1_000, cx);
+        view.reference_adjust_gain_millidb(-500, cx);
+        view.reference_adjust_gain_millidb(-500, cx);
+        view.reference_recall_slot(1, cx);
+        view.reference_set_gain_millidb(0, cx);
+        assert_eq!(view.worker_requests_pending, 1);
+        assert_eq!(view.pending_requests.len(), 3);
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.device_panel.reference_player.pending_track.is_none());
+        let track = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .reference_track()
+            .unwrap();
+        assert_eq!(track.gain_millidb, 0);
+        assert_eq!(track.active_slot, Some(1));
+        assert_eq!(view.device_panel.reference_player.loop_start, 24_000);
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, _| {
+        assert_eq!(view.reference_track().unwrap().gain_millidb, -2_000);
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        assert_eq!(view.reference_track().unwrap().active_slot, Some(0));
+        assert_eq!(view.device_panel.reference_player.loop_start, 4_800);
+        assert!(view.device_panel.reference_player.loop_enabled);
+        view.reference_set_gain_millidb(0, cx);
+    });
+    pump(&editor, &mut visual);
+
     // Edits are temporary until Shift-click overwrites the numbered slot.
     let wave = visual.debug_bounds("reference-waveform").unwrap();
     let at = |fraction: f32| gpui::point(wave.left() + wave.size.width * fraction, wave.center().y);
@@ -1003,5 +1059,67 @@ fn reference_audition_switches_waveform_stereo_insight_and_spectrum_to_ref_data(
         let (layers, _) = view.project_spectrum_layers_and_legend(now, active_theme);
         assert_eq!(layers.len(), 1);
         assert_eq!(layers[0].color, master_color);
+    });
+}
+
+#[gpui::test]
+fn reference_gain_and_slots_wait_for_callback_publication(cx: &mut TestAppContext) {
+    use crate::editor_backend::EditorAudio;
+    use hex_engine::playback::Playback;
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, mut backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    let (window, editor) = editor_window(cx, Project::new(48_000).unwrap(), Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let dir = TestDir::new("reference-delay");
+    let path = dir.path().join("delay.wav");
+    std::fs::write(&path, wav_mono(48_000, 4800)).unwrap();
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        view.import_reference_track_path(path, cx);
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        view.audio = Some(EditorAudio {
+            control: output.take_client().unwrap(),
+            sample_rate: 48_000,
+            label: "reference publication".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        output
+            .publication
+            .control()
+            .unwrap()
+            .publish(Playback::new(
+                hex_engine::Project::new(48_000, Vec::new()).unwrap(),
+            ))
+            .unwrap();
+        assert!(view.audio_publication_pending());
+        view.reference_set_gain_millidb(-3000, cx);
+        view.reference_store_slot(0, cx);
+        assert_eq!(view.worker_requests_pending, 0);
+        assert_eq!(view.pending_requests.len(), 2);
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.poll_tick(window, cx);
+            assert_eq!(view.pending_requests.len(), 2);
+        })
+    });
+    backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let track = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .reference_track()
+            .unwrap();
+        assert_eq!(track.gain_millidb, -3000);
+        assert_eq!(track.active_slot, Some(0));
+        view.audio = None;
     });
 }

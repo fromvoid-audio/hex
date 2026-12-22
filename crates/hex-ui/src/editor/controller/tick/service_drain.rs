@@ -277,8 +277,9 @@ impl EditorView {
             && !self.settings.tuning.client.is_recovery_pending()
         {
             while self.pending_requests.front().is_some_and(|request| {
-                !self.holds_stopped_vst3_requests()
-                    || matches!(request, Request::RestoreStoppedPlayback)
+                !self.reference_edit_waits(request)
+                    && (!self.holds_stopped_vst3_requests()
+                        || matches!(request, Request::RestoreStoppedPlayback))
             }) && let Some(request) = self.pending_requests.pop_front()
             {
                 let Err(refused) = self.submit_to_service(request) else {
