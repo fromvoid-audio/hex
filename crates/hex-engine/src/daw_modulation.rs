@@ -1229,15 +1229,22 @@ mod tests {
         (editor, track, assets)
     }
 
+    fn prepared_playback(
+        project: &Project,
+        assets: &BTreeMap<hex_project::AssetId, Audio>,
+    ) -> SessionPlayback {
+        let revision = Arc::new(
+            PreparedRevision::prepare(project, assets, Arc::new(SineTable::new()), None).unwrap(),
+        );
+        SessionPlayback::new(revision).unwrap()
+    }
+
     fn render_project(
         project: &Project,
         assets: &BTreeMap<hex_project::AssetId, Audio>,
         frames: usize,
     ) -> Vec<crate::Frame> {
-        let revision = Arc::new(
-            PreparedRevision::prepare(project, assets, Arc::new(SineTable::new()), None).unwrap(),
-        );
-        let mut playback = SessionPlayback::new(revision).unwrap();
+        let mut playback = prepared_playback(project, assets);
         playback.apply(SessionPlaybackCommand::Play).unwrap();
         let mut out = vec![[0.0; 2]; frames];
         playback.render(&mut out).unwrap();
@@ -1395,10 +1402,7 @@ mod tests {
         assert!((ducked[15000][0] - baseline[15000][0]).abs() < 1e-5);
     }
 
-    fn add_return_and_host(
-        editor: &mut Editor,
-        track: TrackId,
-    ) -> (ReturnId, hex_project::DeviceId) {
+    fn add_return_and_host(editor: &mut Editor, track: TrackId) -> (ReturnId, DeviceId) {
         let Created::ReturnTrack(ret) = editor
             .execute(Command::from(TrackCommand::AddReturnTrack {
                 name: "ret".into(),
@@ -1420,12 +1424,7 @@ mod tests {
         (ret, host)
     }
 
-    #[test]
-    fn send_modulation_preserves_track_gain_ramp() {
-        let frames = 1_024;
-        let (mut editor, track, assets) = constant_audio_project(frames, 0.5);
-        let (ret, host) = add_return_and_host(&mut editor, track);
-
+    fn modulate_mixer(editor: &mut Editor, host: DeviceId, target: MixerModulationTarget) {
         let next = editor.project().next_identity();
         let source = ModulationSourceId::new(next).unwrap();
         let modulation = DeviceModulation::new(
@@ -1439,10 +1438,7 @@ mod tests {
                 id: ModulationRouteId::new(next + 1).unwrap(),
                 source,
                 output: ModulationOutputId::MAIN,
-                destination: ModulationDestination::Mixer(MixerModulationTarget::TrackSend {
-                    track,
-                    return_track: ret,
-                }),
+                destination: ModulationDestination::Mixer(target),
                 amount: ModulationAmount::new(1.0).unwrap(),
                 range: ModulationRange::default(),
                 enabled: true,
@@ -1455,18 +1451,66 @@ mod tests {
                 modulation,
             }))
             .unwrap();
+    }
+
+    #[test]
+    fn track_gain_edit_keeps_main_lfo_in_phase() {
+        let (mut editor, track, assets) = constant_audio_project(1024, 0.5);
+        let (_, host) = add_return_and_host(&mut editor, track);
+        modulate_mixer(&mut editor, host, MixerModulationTarget::MainGain);
+        let reference = render_project(editor.project(), &assets, 512);
+        let mut playing = prepared_playback(editor.project(), &assets);
+        playing.apply(SessionPlaybackCommand::Play).unwrap();
+        // Publish mid-cycle, then republish the same edit partway through its ramp.
+        let mut warm = [[0.0; 2]; 192];
+        playing.render(&mut warm).unwrap();
+        assert_eq!(warm, reference[..192]);
+        let initial_gain = editor.project().track(track).unwrap().gain();
+        editor
+            .execute(Command::from(TrackCommand::Gain {
+                track,
+                gain: initial_gain * 0.5,
+            }))
+            .unwrap();
+        for block in 0..5 {
+            if block == 0 || block == 2 {
+                let mut next = prepared_playback(editor.project(), &assets);
+                next.try_inherit_state_from(&mut playing).unwrap();
+                playing = next;
+            }
+            let mut output = [[0.0; 2]; 64];
+            playing.render(&mut output).unwrap();
+            for (i, frame) in output.iter().enumerate() {
+                let elapsed = block * 64 + i;
+                let scale = 1.0 - 0.5 * ((elapsed + 1) as f32 / 240.0).min(1.0);
+                let expected = reference[warm.len() + elapsed][0] * scale;
+                assert!(
+                    (frame[0] - expected).abs() < 1e-5,
+                    "frame {elapsed}: {frame:?}, expected {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn send_modulation_preserves_track_gain_ramp() {
+        let frames = 1_024;
+        let (mut editor, track, assets) = constant_audio_project(frames, 0.5);
+        let (ret, host) = add_return_and_host(&mut editor, track);
+
+        modulate_mixer(
+            &mut editor,
+            host,
+            MixerModulationTarget::TrackSend {
+                track,
+                return_track: ret,
+            },
+        );
         // Isolate the dry output while the send remains modulated.
         editor
             .execute(Command::from(TrackCommand::ToggleReturnMute(ret)))
             .unwrap();
-        let prepare = |project: &Project| {
-            SessionPlayback::new(Arc::new(
-                PreparedRevision::prepare(project, &assets, Arc::new(SineTable::new()), None)
-                    .unwrap(),
-            ))
-            .unwrap()
-        };
-        let mut old = prepare(editor.project());
+        let mut old = prepared_playback(editor.project(), &assets);
         old.apply(SessionPlaybackCommand::Play).unwrap();
         let mut before = [[0.0; 2]; 64];
         old.render(&mut before).unwrap();
@@ -1475,7 +1519,7 @@ mod tests {
         editor
             .execute(Command::from(TrackCommand::Gain { track, gain: 0.0 }))
             .unwrap();
-        let mut next = prepare(editor.project());
+        let mut next = prepared_playback(editor.project(), &assets);
         next.try_inherit_state_from(&mut old).unwrap();
         let mut output = [[0.0; 2]; 256];
         for block in output.chunks_mut(32) {

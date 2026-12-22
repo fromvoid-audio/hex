@@ -550,6 +550,12 @@ impl SessionPlayback {
             runtime.delays.begin_authored_clock_epoch();
         }
 
+        // A mixer edit replaces the prepared graph mid-cycle. Carry compatible
+        // source histories just as we do for device-local modulation.
+        if let (Some(next), Some(old)) = (&mut self.daw_modulation, &previous.daw_modulation) {
+            next.inherit_committed(old);
+        }
+
         // All refusal checks precede these scalar ledger cuts. Keep each old
         // runtime/DSP owner, including tails from earlier publications; release
         // only proofs whose exact clip has become inactive in the candidate.
