@@ -13,16 +13,22 @@ struct PeriodicSpan {
     start: u64,
 }
 
-/// Admit one track's periodic stream. With `steals_releasing_voices` the
-/// declared slots bound held density only. The returned envelope still counts
-/// releases, because live input shares the per-track proof ledger with them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReleasePolicy {
+    CountAll,
+    Steal,
+    StealWithActiveIds,
+}
+
+/// Stealing instruments reserve physical slots for held gates. Their returned
+/// envelope still covers release records because live input shares the ledger.
 pub(super) fn admit_track(
     track: &Track,
     region: LoopRegion,
     release_tail_frames: u64,
     declared_max_events: usize,
     declared_max_voices: usize,
-    steals_releasing_voices: bool,
+    releases: ReleasePolicy,
 ) -> Result<usize, SessionPlaybackError> {
     admit_streams(
         &[track],
@@ -30,7 +36,7 @@ pub(super) fn admit_track(
         release_tail_frames,
         declared_max_events,
         declared_max_voices,
-        steals_releasing_voices,
+        releases,
     )
 }
 
@@ -51,7 +57,7 @@ pub(super) fn admit_tracks(
         release_tail_frames,
         declared_max_events,
         declared_max_voices,
-        false,
+        ReleasePolicy::CountAll,
     )
 }
 
@@ -61,7 +67,7 @@ fn admit_streams(
     release_tail_frames: u64,
     declared_max_events: usize,
     declared_max_voices: usize,
-    steals_releasing_voices: bool,
+    releases: ReleasePolicy,
 ) -> Result<usize, SessionPlaybackError> {
     let period = region
         .end()
@@ -218,32 +224,50 @@ fn admit_streams(
     }
     let first_seam_edge_max =
         maximum_first_seam_event_edges(&intro, &repeated_edges, first_pass, period, event_limit)?;
-    let max_voices = crate::midi_template::admit_transport_loop_density(
+    let peak_events = intro_edge_max
+        .max(periodic_edge_max)
+        .max(first_seam_edge_max)
+        .max(interior.events);
+    if peak_events > event_limit || interior.onsets > MAX_ONSETS {
+        return Err(SessionPlaybackError::MutableInstrumentLoopDensity);
+    }
+    let held = if releases != ReleasePolicy::CountAll {
+        let held = crate::midi_template::admit_held_transport_loop_density(
+            &intro, &repeats, first_pass, period,
+        )
+        .map_err(|_| SessionPlaybackError::MutableInstrumentLoopDensity)?
+        .max(interior.held);
+        if held > voice_limit {
+            return Err(SessionPlaybackError::MutableInstrumentLoopDensity);
+        }
+        held
+    } else {
+        0
+    };
+    let max_voices = match crate::midi_template::admit_transport_loop_density(
         &intro,
         &repeats,
         first_pass,
         period,
         release_tail_frames,
-    )
-    .map_err(|_| SessionPlaybackError::MutableInstrumentLoopDensity)?;
-    let admitted_voices = if steals_releasing_voices {
-        crate::midi_template::admit_held_transport_loop_density(
-            &intro, &repeats, first_pass, period,
-        )
-        .map_err(|_| SessionPlaybackError::MutableInstrumentLoopDensity)?
-    } else {
-        max_voices
+    ) {
+        Ok(voices) => voices,
+        Err(crate::midi_template::MidiTemplateError::TooManyVoices)
+            if releases == ReleasePolicy::StealWithActiveIds =>
+        {
+            // Before staging attacks the runtime can discard confirmed retired
+            // releases. Reserve all reported slots, a separate bank of held
+            // gates (even if already silent), and every edge in this query.
+            let proofs = voice_limit + held + peak_events;
+            if proofs > crate::mutable_instrument::MAX_AUTHORED_PROOFS {
+                return Err(SessionPlaybackError::MutableInstrumentLoopDensity);
+            }
+            // The runtime retains history until it needs this whole bank.
+            crate::mutable_instrument::MAX_AUTHORED_PROOFS
+        }
+        Err(_) => return Err(SessionPlaybackError::MutableInstrumentLoopDensity),
     };
-    let linear_voices = if steals_releasing_voices {
-        interior.held
-    } else {
-        interior.voices
-    };
-    if first_seam_edge_max > event_limit
-        || admitted_voices.max(linear_voices) > voice_limit
-        || interior.events > event_limit
-        || interior.onsets > MAX_ONSETS
-    {
+    if releases == ReleasePolicy::CountAll && max_voices.max(interior.voices) > voice_limit {
         return Err(SessionPlaybackError::MutableInstrumentLoopDensity);
     }
     // The envelope keeps releases: live input shares the proof ledger.

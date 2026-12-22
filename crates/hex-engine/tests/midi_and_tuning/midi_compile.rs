@@ -2590,3 +2590,102 @@ fn moving_a_sounding_vector_note_does_not_click_or_delay_the_cursor() {
         }
     }
 }
+
+#[test]
+fn move_midi_phrase_to_dyadra_keeps_playing_across_transport_wraps() {
+    // Keep the reported loop for admission, then compress the same phrase
+    // to exercise more than 128 attacks without rendering 17 seconds of DSP.
+    for (division, period, blocks) in [(4, 148_028, 1), (1024, 512, 24)] {
+        use hex_project::{MidiCommand, MidiNoteInsert, TrackCommand};
+        let (mut editor, track) = setup_with_instrument(
+            44_100,
+            hex_devices::dyadra::DEFINITION.default_state().unwrap(),
+        );
+        let Created::Track(source) = editor
+            .execute(
+                TrackCommand::AddTrack {
+                    name: "source".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("source")
+        };
+        editor
+            .execute(
+                TrackCommand::SetTempoPoint {
+                    beat: BeatTime::ZERO,
+                    tempo: Tempo::new(143_000_000).unwrap(),
+                }
+                .into(),
+            )
+            .unwrap();
+        let clip = add_clip(&mut editor, source, BeatTime::ZERO, beat(8, 1));
+        editor
+            .execute(
+                MidiCommand::EditMidiNotesWithSourceExtent {
+                    clip,
+                    remove: vec![],
+                    insert: (0..26)
+                        .map(|i| MidiNoteInsert {
+                            active: true,
+                            start: beat(i, division),
+                            duration: beat(1, division),
+                            pitch: 47,
+                            channel: 0,
+                            velocity: 100,
+                        })
+                        .collect(),
+                }
+                .into(),
+            )
+            .unwrap();
+        editor
+            .execute(
+                TrackCommand::SetLoopRegion {
+                    start: 0,
+                    end: period,
+                    enabled: true,
+                }
+                .into(),
+            )
+            .unwrap();
+        let before = editor.project().snapshot();
+        editor
+            .execute(
+                MidiCommand::MoveMidiClipWithOverwrite {
+                    clip,
+                    track,
+                    start: BeatTime::ZERO,
+                }
+                .into(),
+            )
+            .unwrap();
+        let resources = operator_resources(editor.project());
+        let revision = prepare_live_operator(editor.project(), &resources);
+        assert_eq!(
+            revision.midi_preview().get(clip).unwrap().occurrence_count,
+            26
+        );
+        let mut playback =
+            hex_engine::SessionPlayback::new_with_device_resources(Arc::new(revision), &resources)
+                .expect("admit moved clip");
+        playback
+            .apply(hex_engine::SessionPlaybackCommand::Play)
+            .unwrap();
+        let mut heard = false;
+        for block in 0..blocks {
+            let mut frames = [[0.0; 2]; 128];
+            playback
+                .render(&mut frames)
+                .unwrap_or_else(|e| panic!("block {block}: {e:?}"));
+            if block + 1 == blocks {
+                heard |= frames.iter().any(|frame| frame[0] != 0.0);
+            }
+        }
+        assert!(heard);
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), before);
+    }
+}
