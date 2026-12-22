@@ -274,6 +274,9 @@ pub(crate) fn apply(
             project.move_source_device(source, device, before)?;
             Ok(crate::Created::None)
         }
+        DeviceCommand::GroupDevices { selected, state } => {
+            unit_parent::group(project, &selected, state)
+        }
         DeviceCommand::ReparentDevice { device, parent } => {
             unit_parent::apply(project, device, parent)?;
             Ok(crate::Created::None)

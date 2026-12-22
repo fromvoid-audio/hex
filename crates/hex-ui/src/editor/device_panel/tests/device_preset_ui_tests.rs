@@ -75,6 +75,7 @@ fn sidebar_menu_keyboard_saves_default_to_configured_disk_and_retires_when_hidde
                 "save preset",
                 "save as default",
                 "capture loudness reference",
+                "group in container",
                 "capture sound a",
                 "capture sound b",
             ]
@@ -934,4 +935,90 @@ fn sound_menus_restore_one_parameter_then_the_whole_bank(cx: &mut TestAppContext
     assert_eq!(device_only.project.device(device), b.project.device(device));
     editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
     assert_eq!(settle(cx).project, all.project);
+}
+
+#[gpui::test]
+fn right_click_groups_selected_effects_at_full_mix(cx: &mut TestAppContext) {
+    let (service, _, track, first) =
+        actor_native_effect_fixture(hex_devices::utility::UTILITY_TYPE_ID);
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_devices::utility::UTILITY_TYPE_ID,
+                )
+                .unwrap(),
+            },
+        )))
+        .unwrap();
+    let event = receive_service_event(&service);
+    let Some(Created::Device(second)) = event.created else {
+        panic!("effect")
+    };
+    let (handle, editor) = actor_editor_window(cx, service, event.state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.), px(800.)));
+    visual.run_until_parked();
+    let mut title = |device: DeviceId| {
+        visual
+            .debug_bounds(Box::leak(
+                format!("device-drag-title-{}", device.value()).into_boxed_str(),
+            ))
+            .unwrap()
+            .center()
+    };
+    let a = title(first);
+    let b = title(second);
+    visual.simulate_click(a, Modifiers::default());
+    visual.simulate_click(
+        b,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    visual.run_until_parked();
+    visual.simulate_mouse_down(a, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(a, MouseButton::Right, Modifiers::default());
+    visual.run_until_parked();
+    let index = editor.read_with(cx, |view, _| {
+        assert!(view.device_panel.is_selected(first) && view.device_panel.is_selected(second));
+        view.interaction
+            .context_menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|item| item.label == "group in container")
+            .unwrap()
+    });
+    for _ in 0..index {
+        visual.simulate_keystrokes("down");
+    }
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    pump_until(&editor, cx, |view| {
+        view.pending_requests.is_empty() && view.worker_requests_pending == 0
+    });
+    editor.read_with(cx, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let group = project
+            .device(first)
+            .unwrap()
+            .parent()
+            .expect("grouped effect");
+        assert_eq!(project.device(second).unwrap().parent(), Some(group));
+        let state = project.device(group).unwrap().state();
+        assert_eq!(state.type_id(), hex_devices::container::TYPE_ID);
+        assert_eq!(
+            hex_engine::native_device_parameter(
+                state,
+                hex_lattice_contract::ParameterId::from_static(1)
+            )
+            .unwrap(),
+            ParameterValue::Float(100.0)
+        );
+    });
 }

@@ -103,17 +103,18 @@ impl WorkerAudioSink for Arc<Mutex<Fixture>> {
             .unwrap()
             .observed_power_on
             .push(input.power_on());
-        let mut vst3_devices = Vec::new();
-        let _ = input.visit_plugin_devices(|dest, device_id, _| {
+        let mut plugin_devices = Vec::new();
+        let _ = input.visit_plugin_devices(|dest, device_id, state| {
             let is_instrument = matches!(
                 dest,
                 crate::service::PluginEffectDestination::Instrument(_)
                     | crate::service::PluginEffectDestination::ReplaceInstrument { .. }
             );
-            vst3_devices.push((
+            plugin_devices.push((
                 dest.owner(),
                 device_id,
                 is_instrument,
+                state.type_id(),
                 hex_lattice_contract::ForeignProcessorBinding {
                     root: 1,
                     instance: device_id,
@@ -123,9 +124,9 @@ impl WorkerAudioSink for Arc<Mutex<Fixture>> {
             ));
             Ok(())
         });
-        if !vst3_devices.is_empty() {
+        if !plugin_devices.is_empty() {
             hex_engine::AudioCandidateEffects::with_test_foreign_devices(
-                &vst3_devices,
+                &plugin_devices,
                 std::num::NonZeroU64::new(1).unwrap(),
                 0,
                 prepare,
@@ -3213,6 +3214,7 @@ fn vst3_arrangement_workflow_covers_seamless_consent_cancel_undo_save_reopen_and
             bounce_owner,
             bounce_inst_id,
             true,
+            hex_lattice_contract::VST3_DEVICE_TYPE_ID,
             hex_lattice_contract::ForeignProcessorBinding {
                 root: 2,
                 instance: bounce_inst_id,
@@ -3224,6 +3226,7 @@ fn vst3_arrangement_workflow_covers_seamless_consent_cancel_undo_save_reopen_and
             bounce_owner,
             bounce_fx_id,
             false,
+            hex_lattice_contract::VST3_DEVICE_TYPE_ID,
             hex_lattice_contract::ForeignProcessorBinding {
                 root: 2,
                 instance: bounce_fx_id,
@@ -3532,4 +3535,68 @@ fn nesting_an_existing_effect_waits_for_the_exact_audio_receipt() {
         installed.state.project.device(device).unwrap().parent(),
         Some(parent)
     );
+}
+
+#[test]
+fn grouping_hosted_effects_keeps_their_ids_and_waits_for_install() {
+    let (service, fixture, _) = service();
+    service
+        .submit(Request::Edit(
+            hex_project::MidiCommand::AddMidiTrack { name: "fx".into() }.into(),
+        ))
+        .unwrap();
+    let track = receive(&service).state.project.tracks()[0].id();
+    let mut ids = Vec::new();
+    for format in [
+        hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+        hex_lattice_contract::CLAP_DEVICE_TYPE_ID,
+    ] {
+        let state = NativeDeviceState::new(format, 1, vec![2]).unwrap();
+        service
+            .submit(Request::Edit(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state,
+                }
+                .into(),
+            ))
+            .unwrap();
+        let pending = receive(&service);
+        assert!(!pending.request_complete, "{:?}", pending.error);
+        let installed = install_candidate(&service, &fixture);
+        ids.push(
+            installed
+                .state
+                .project
+                .track(track)
+                .unwrap()
+                .devices()
+                .last()
+                .unwrap()
+                .id(),
+        );
+    }
+    service
+        .submit(Request::Edit(
+            hex_project::DeviceCommand::GroupDevices {
+                selected: hex_project::DeviceSelectionIds::new(&ids).unwrap(),
+                state: hex_devices::container::group_state().unwrap(),
+            }
+            .into(),
+        ))
+        .unwrap();
+    let pending = receive(&service);
+    assert!(!pending.request_complete, "{:?}", pending.error);
+    let before = pending.state.project.track(track).unwrap().devices();
+    assert_eq!(before.len(), 2);
+    let installed = install_candidate(&service, &fixture);
+    let after = installed.state.project.track(track).unwrap().devices();
+    assert_eq!(after.len(), 3);
+    assert_eq!(after[0].state().type_id(), hex_devices::container::TYPE_ID);
+    for (old, new) in before.iter().zip(&after[1..]) {
+        assert_eq!(old.id(), new.id());
+        assert_eq!(old.state(), new.state());
+        assert_eq!(new.parent(), Some(after[0].id()));
+    }
 }

@@ -174,6 +174,11 @@ pub enum DeviceCommand {
         parent: DeviceId,
         state: hex_lattice_contract::NativeDeviceState,
     },
+    /// Wrap complete sibling effect units at the first selected position.
+    GroupDevices {
+        selected: crate::DeviceSelectionIds,
+        state: hex_lattice_contract::NativeDeviceState,
+    },
     /// Attach a complete local/Main/Return effect unit as the parent's last
     /// child. None detaches it immediately after its former top-level unit.
     /// Unbound source units use the same rule. An unchanged parent is a no-op;

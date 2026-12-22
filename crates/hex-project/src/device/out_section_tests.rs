@@ -450,3 +450,35 @@ fn retain_device_chain_out_sections_after_projection_tracks_surviving_chains() {
     assert_eq!(malformed.device_chain_out_sections[0].count, 99);
     assert!(Project::from_snapshot(malformed).is_err());
 }
+
+#[test]
+fn grouping_stays_inside_the_out_section() {
+    let (mut editor, track, ret) = editor_with_track_and_return();
+    for owner in [
+        DeviceChainOwner::Track(track),
+        DeviceChainOwner::Return(ret),
+        DeviceChainOwner::Main,
+    ] {
+        let main = insert_section(&mut editor, owner, DeviceChainSection::Main, None, "main");
+        let out = insert_section(&mut editor, owner, DeviceChainSection::Out, None, "out");
+        assert!(
+            !editor
+                .project()
+                .can_group_devices(&DeviceSelectionIds::new(&[main, out]).unwrap())
+        );
+        let Created::Device(group) = editor
+            .execute(
+                DeviceCommand::GroupDevices {
+                    selected: DeviceSelectionIds::new(&[out]).unwrap(),
+                    state: fx("host"),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("container")
+        };
+        assert_eq!(editor.project().chain_out_device_count(owner), Some(2));
+        assert_eq!(editor.project().device(out).unwrap().parent(), Some(group));
+    }
+}

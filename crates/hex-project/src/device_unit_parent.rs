@@ -199,6 +199,102 @@ pub(super) fn insert(
     Ok(crate::Created::Device(id))
 }
 
+struct Group {
+    owner: Owner,
+    section: crate::DeviceChainSection,
+    parent: Option<DeviceId>,
+    roots: Vec<DeviceId>,
+}
+
+fn plan_group(project: &Project, selected: &crate::DeviceSelectionIds) -> Result<Group, Invalid> {
+    let ids = selected.ids();
+    let (owner, _) = locate(project, *ids.first().ok_or(Invalid("select an effect"))?)?;
+    let chain = devices(project, owner);
+    let first = chain
+        .iter()
+        .position(|d| ids.contains(&d.id()))
+        .ok_or(Invalid("device is missing"))?;
+    let parent = chain[first].parent();
+    let split = out_section_start(project, owner);
+    let gap = match owner {
+        Owner::Track(i) => project.tracks[i].instrument_position,
+        _ => None,
+    };
+    let mut roots = Vec::new();
+    let mut end = first;
+    let mut found = 0;
+    for (index, device) in chain.iter().enumerate().skip(first) {
+        if !ids.contains(&device.id()) {
+            continue;
+        }
+        found += 1;
+        if index < end {
+            continue;
+        }
+        if device.parent() != parent
+            || (index < split) != (first < split)
+            || gap.is_some_and(|g| first < g && index >= g)
+        {
+            return Err(Invalid("select sibling effects in one chain section"));
+        }
+        roots.push(device.id());
+        end = crate::device_inventory::serial_unit_span(chain, index)?.end;
+    }
+    if found != ids.len() {
+        return Err(Invalid("select effects from one chain"));
+    }
+    let section = if first < split {
+        crate::DeviceChainSection::Main
+    } else {
+        crate::DeviceChainSection::Out
+    };
+    Ok(Group {
+        owner,
+        section,
+        parent,
+        roots,
+    })
+}
+
+impl Project {
+    /// Whether these IDs describe whole sibling units in a single effect section.
+    /// Final insertion still checks depth, capacity and provider admission.
+    pub fn can_group_devices(&self, selected: &crate::DeviceSelectionIds) -> bool {
+        plan_group(self, selected).is_ok()
+    }
+}
+
+pub(super) fn group(
+    project: &mut Project,
+    selected: &crate::DeviceSelectionIds,
+    state: hex_lattice_contract::NativeDeviceState,
+) -> Result<crate::Created, Invalid> {
+    let Group {
+        owner,
+        section,
+        parent,
+        roots,
+    } = plan_group(project, selected)?;
+    let command = crate::DeviceCommand::InsertDeviceInSection {
+        owner: chain_owner(project, owner),
+        section,
+        before: roots.first().copied(),
+        state,
+    };
+    let crate::Created::Device(id) = project.apply(command.into())? else {
+        return Err(Invalid("container insertion returned an invalid result"));
+    };
+    let wrapper = devices_mut(project, owner)
+        .iter_mut()
+        .find(|d| d.id() == id)
+        .ok_or(Invalid("inserted container is missing"))?;
+    wrapper.parent = parent;
+    for root in roots {
+        apply(project, root, Some(id))?;
+    }
+    Ok(crate::Created::Device(id))
+}
+
 #[cfg(test)]
 #[path = "device_unit_parent_tests.rs"]
 mod tests;

@@ -973,7 +973,9 @@ hex no longer applies a single project-wide processor count limit when inserting
 
 ## blend a group with a parallel effects chain
 
-select the group, click the trailing `+` and insert **container**. use **↳** on its header to add nested effects. for a vst3 or clap effect, first insert it on the same group, then drag its title onto the container’s nested arrow. keep any effects that should process the combined signal after the container, outside its nested chain.
+to wrap existing effects, select one or more effects at the same level, right-click a selected device title and choose **group in container**. the container starts at 100% mix. each selected effect keeps its nested chain. if you skip effects in the selection, hex gathers the selected effects at the first selected position in chain order. undo restores the previous order in one step.
+
+to start with an empty container, select the group, click the trailing `+` and insert **container**. use **↳** on its header to add nested effects. for a vst3 effect, first insert it on the same group, then drag its title onto the container’s nested arrow. clap browser insertion is still unavailable. keep any effects that should process the combined signal after the container, outside its nested chain.
 
 try a compressor followed by an eq inside the container. turn **mix** to 100% to hear both effects in series. pull it back to blend in the original group signal. 50% gives both paths equal weight and 0% plays the original. the dry path follows the chain’s reported latency, up to 4096 frames. folding the nested chain leaves mix available.
 

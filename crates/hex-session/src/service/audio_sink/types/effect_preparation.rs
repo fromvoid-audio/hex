@@ -414,7 +414,10 @@ fn authored_plugin_lanes(
 }
 
 fn is_plugin_effect(device: &hex_project::Device) -> bool {
-    device.state().type_id() == hex_lattice_contract::DeviceTypeId::from_static("hex.vst3")
+    matches!(
+        device.state().type_id(),
+        hex_lattice_contract::VST3_DEVICE_TYPE_ID | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+    )
 }
 
 pub(in crate::service) fn sole_hosted_return(

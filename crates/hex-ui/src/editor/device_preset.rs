@@ -25,24 +25,29 @@ pub(super) enum PresetSave {
     },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Action {
     Load,
     Package(usize),
     Save,
     SaveDefault,
     SaveChain,
+    Group(hex_project::DeviceSelectionIds),
     CaptureSound(DeviceVariant, bool),
     RecallSound(DeviceVariant, bool),
     CaptureReference,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Intent {
     target: Target,
     action: Action,
 }
 pub(super) fn current(view: &EditorView, intent: &Intent) -> bool {
     intent.target.current(view)
+        && match &intent.action {
+            Action::Group(ids) => view.device_panel.selection_ids().as_ref() == Some(ids),
+            _ => true,
+        }
 }
 
 pub(super) fn actions(
@@ -78,7 +83,7 @@ pub(super) fn actions(
     div().flex().flex_col().items_center().child(content)
 }
 
-/// The directly focused card opens its menu with Shift-F10. Descendant numeric,
+/// Right-click or Shift-F10 on a focused card opens its menu. Descendant numeric,
 /// text and graph input retains its keys. Measurements belong to this rendered
 /// frame, not a second persistent device/focus registry.
 pub(super) fn card(
@@ -97,33 +102,43 @@ pub(super) fn card(
     let content = gpui::canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| ())
         .absolute()
         .size_full();
-    card.relative().child(content).on_key_down(cx.listener(
-        move |view, event: &gpui::KeyDownEvent, window, cx| {
-            let modifiers = event.keystroke.modifiers;
-            if event.keystroke.key == "f10"
-                && modifiers.shift
-                && !modifiers.control
-                && !modifiers.alt
-                && !modifiers.platform
-                && focus.is_focused(window)
-            {
+    card.relative()
+        .child(content)
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                if !event.is_held && view.device_panel.selected_device == Some(device) {
-                    let bounds = bounds.get();
-                    view.open_device_preset_menu(
-                        target,
-                        gpui::point(
-                            bounds.left() + px(hex_widgets::DEVICE_FRAME_HEADER_WIDTH),
-                            bounds.top() + px(18.0),
-                        ),
-                        window,
-                        cx,
-                    );
-                    cx.notify();
+                view.open_device_preset_menu(target, event.position, window, cx);
+                cx.notify();
+            }),
+        )
+        .on_key_down(
+            cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if event.keystroke.key == "f10"
+                    && modifiers.shift
+                    && !modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.platform
+                    && focus.is_focused(window)
+                {
+                    cx.stop_propagation();
+                    if !event.is_held && view.device_panel.selected_device == Some(device) {
+                        let bounds = bounds.get();
+                        view.open_device_preset_menu(
+                            target,
+                            gpui::point(
+                                bounds.left() + px(hex_widgets::DEVICE_FRAME_HEADER_WIDTH),
+                                bounds.top() + px(18.0),
+                            ),
+                            window,
+                            cx,
+                        );
+                        cx.notify();
+                    }
                 }
-            }
-        },
-    ))
+            }),
+        )
 }
 
 impl EditorView {
@@ -179,11 +194,15 @@ impl EditorView {
             .device_panel
             .comparison_return_focus(target.owner.device, window, cx)
             .or_else(|| window.focused(cx));
-        let multi = self.device_panel.is_selected(target.owner.device)
-            && self.device_panel.chain_selection().is_some();
-        if !multi {
+        if !self.device_panel.is_selected(target.owner.device) {
             self.device_panel.select_only(Some(target.owner.device));
         }
+        let multi = self.device_panel.chain_selection().is_some();
+        let group = self.device_panel.selection_ids().filter(|ids| {
+            self.state
+                .as_ref()
+                .is_some_and(|state| state.project.can_group_devices(ids))
+        });
         let mut sounds = Vec::new();
         if let super::device_panel::DevicePanelOwner::Track(track) = target.panel
             && let Some(state) = self.state.as_ref()
@@ -247,6 +266,7 @@ impl EditorView {
             ]
             .into_iter()
             .chain(multi.then_some((Action::SaveChain, "save selected chain")))
+            .chain(group.map(|ids| (Action::Group(ids), "group in container")))
             .chain(sounds)
             .map(|(action, label)| MenuItem {
                 label,
@@ -273,6 +293,25 @@ impl EditorView {
         }
         let owner = intent.target.owner;
         match intent.action {
+            Action::Group(selected) => {
+                if self.any_recording_blocks_edits() {
+                    self.error = Some("finish recording before grouping devices".into());
+                } else if self
+                    .device_preset_ready(owner.device, owner.class, cx)
+                    .is_some()
+                {
+                    match hex_devices::container::group_state() {
+                        Ok(state) => {
+                            let command =
+                                hex_project::DeviceCommand::GroupDevices { selected, state };
+                            if self.enqueue_device_barrier(Request::Edit(command.into())) {
+                                self.error = None;
+                            }
+                        }
+                        Err(_) => self.error = Some("could not initialize container".into()),
+                    }
+                }
+            }
             Action::Load => self.load_device_preset_dialog(owner, cx),
             Action::Package(index) => {
                 if let Some(owner) = self.device_preset_ready(owner.device, owner.class, cx)
