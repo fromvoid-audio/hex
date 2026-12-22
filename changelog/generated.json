@@ -978,6 +978,84 @@
         ],
         "reason": ""
       }
+    },
+    {
+      "generated_at": "2026-12-22T13:08:28.090663+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "395f2a351fee8e6d9b5acc3699c9fe7c5fd76456",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "b8002dab51eae07f6ec0ce37d40cee6ff5770c7e423d9d6e5057183d1738a6e8",
+        "source": "9be84993cac5f8013dca30e72c7575dd48aae070",
+        "version": "0.1.10"
+      },
+      "input_sha256": "3713c23dceb7f92548aada267da32c407baa1c3dcb714456556576d41473405e",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "press shift+d to extend an arrangement audio or midi clip as a loop. keep holding shift and tap d to add the original length each time."
+          },
+          {
+            "category": "features",
+            "text": "select time inside an existing loop and press shift+d to repeat just that passage. the lead-in stays attached and plays once."
+          },
+          {
+            "category": "features",
+            "text": "press d to duplicate selected piano roll notes or a time range."
+          },
+          {
+            "category": "features",
+            "text": "drag a .hexpreset file from the browser onto an arrangement track or into a gap to create a new track with the saved device."
+          },
+          {
+            "category": "features",
+            "text": "switch the spectrum to harmonics to compare fundamental and upper harmonic levels, or sub to follow their movement across four beats. enable cmp for separate mix and reference rows."
+          },
+          {
+            "category": "features",
+            "text": "zoom the reference waveform down to individual samples, drag the loop handles to refine boundaries and middle-drag to pan."
+          },
+          {
+            "category": "features",
+            "text": "spot unsaved reference loop edits by the rose highlight and loop * label. shift-click loop to store the edit or click a saved slot to recall it."
+          },
+          {
+            "category": "features",
+            "text": "adjust vector oscillator envelopes while notes sound without restarting the voices."
+          },
+          {
+            "category": "features",
+            "text": "move looping midi passages to dyadra more reliably. larger midi loops can use more of the available midi memory budget."
+          },
+          {
+            "category": "features",
+            "text": "keep held vst3 notes playing through compatible mixer and solo changes, native device insertions and live control edits. deleting a vst3 track fades it out while unaffected voices continue."
+          },
+          {
+            "category": "features",
+            "text": "keep live v placements audible when vst3 instruments remain active during playback."
+          },
+          {
+            "category": "fixes",
+            "text": "prevent a second piano roll preview when releasing the mouse and improve chord audition when earlier previews have finished."
+          },
+          {
+            "category": "fixes",
+            "text": "fix loop playback limits that counted some note releases twice at the first wrap."
+          },
+          {
+            "category": "fixes",
+            "text": "improve reliability when adjusting reference gain and cues during playback or making successive midi edits."
+          },
+          {
+            "category": "fixes",
+            "text": "allow progressive imports to finish after their original edits leave the undo history. prevent overlapping project replacements from interfering with recovery."
+          }
+        ],
+        "reason": ""
+      }
     }
   ],
   "format": 1
