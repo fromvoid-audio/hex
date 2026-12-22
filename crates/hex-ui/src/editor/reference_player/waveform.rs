@@ -48,7 +48,7 @@ impl EditorView {
         cx.notify();
     }
 
-    fn reference_pan(&mut self, delta_fraction: f64, cx: &mut Context<Self>) {
+    fn reference_pan(&mut self, origin: u64, delta_fraction: f64, cx: &mut Context<Self>) {
         let rp = &mut self.device_panel.reference_player;
         if rp.total_frames == 0 {
             return;
@@ -58,11 +58,27 @@ impl EditorView {
             return;
         }
         let shift = (span as f64 * delta_fraction).round() as i64;
-        let max_start = rp.total_frames.saturating_sub(span) as i64;
-        let next_start = (rp.view_start as i64 + shift).clamp(0, max_start) as u64;
+        let next_start = origin
+            .saturating_add_signed(shift)
+            .min(rp.total_frames - span);
         rp.view_start = next_start;
         rp.view_end = next_start + span;
         cx.notify();
+    }
+
+    fn drag_reference_pan(&mut self, x: Pixels, release: bool, cx: &mut Context<Self>) {
+        let rp = &mut self.device_panel.reference_player;
+        let Some((anchor, origin)) = rp.pan_anchor else {
+            return;
+        };
+        if release {
+            rp.pan_anchor = None;
+        }
+        if let Some(bounds) = rp.bounds.get()
+            && bounds.size.width > px(1.0)
+        {
+            self.reference_pan(origin, f64::from((anchor - x) / bounds.size.width), cx);
+        }
     }
 
     fn pointer_to_reference_frame(&self, position: Point<Pixels>) -> Option<u64> {
@@ -229,6 +245,13 @@ impl EditorView {
         let view_end = rp.view_end.max(view_start + 1);
         let loop_enabled = rp.loop_enabled;
         let region = rp.loop_region();
+        let region_color = if self.reference_loop_modified() {
+            theme::element_colors(active_theme, ElementColor::Rose).accent
+        } else if loop_enabled {
+            amber
+        } else {
+            primary
+        };
         let playhead = rp.current_position();
         let slots: [Option<(u64, Option<u64>, bool)>; REFERENCE_SLOT_COUNT] = self
             .reference_track()
@@ -278,7 +301,6 @@ impl EditorView {
                     let x1 = frame_x(loop_end)
                         .clamp(f32::from(bounds.left()), f32::from(bounds.right()));
                     if x1 > x0 {
-                        let region_color = if loop_enabled { amber } else { primary };
                         window.paint_quad(fill(
                             Bounds::new(
                                 point(px(x0), bounds.top()),
@@ -389,7 +411,7 @@ impl EditorView {
                     })
                     .map(move |(frame, left)| {
                         let fraction = (frame - view_start) as f32 / (view_end - view_start) as f32;
-                        let color = rgb(if loop_enabled { amber } else { primary });
+                        let color = rgb(region_color);
                         div()
                             .absolute()
                             .left(gpui::relative(fraction))
@@ -430,10 +452,37 @@ impl EditorView {
                 MouseButton::Left,
                 cx.listener(|view, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    view.reference_waveform_mouse_down(event, cx);
+                    if view.device_panel.reference_player.pan_anchor.is_none() {
+                        view.reference_waveform_mouse_down(event, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|view, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let rp = &mut view.device_panel.reference_player;
+                    if rp.drag.is_none() {
+                        rp.pan_anchor = Some((event.position.x, rp.view_start));
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|view, event: &MouseUpEvent, _, cx| {
+                    view.drag_reference_pan(event.position.x, true, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Middle,
+                cx.listener(|view, event: &MouseUpEvent, _, cx| {
+                    view.drag_reference_pan(event.position.x, true, cx);
                 }),
             )
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button == Some(MouseButton::Middle) {
+                    view.drag_reference_pan(event.position.x, false, cx);
+                }
                 if event.pressed_button == Some(MouseButton::Left)
                     && view.device_panel.reference_player.drag.is_some()
                 {
@@ -457,13 +506,20 @@ impl EditorView {
             )
             .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
                 cx.stop_propagation();
+                if view.device_panel.reference_player.pan_anchor.is_some() {
+                    return;
+                }
                 let (dx, dy) = match event.delta {
                     ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
                     ScrollDelta::Lines(l) => (l.x * 16.0, l.y * 16.0),
                 };
                 if event.modifiers.shift || dx.abs() > dy.abs() {
                     let delta = if dx.abs() > dy.abs() { -dx } else { -dy };
-                    view.reference_pan(f64::from(delta) / 240.0, cx);
+                    view.reference_pan(
+                        view.device_panel.reference_player.view_start,
+                        f64::from(delta) / 240.0,
+                        cx,
+                    );
                 } else if dy.abs() > 0.5 {
                     let anchor = view.pointer_to_reference_frame(event.position);
                     view.reference_zoom(dy > 0.0, anchor, cx);
