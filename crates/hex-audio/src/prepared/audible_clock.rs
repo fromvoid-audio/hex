@@ -3,7 +3,7 @@
 //! `Status::position` is the scheduled cursor, the next content frame the graph
 //! renders. Main output trails it by the graph's Main latency L, so the frame
 //! the user hears is the one scheduled L output frames ago. The callback keeps a
-//! fixed history of rendered blocks and walks back L frames through it.
+//! fixed history of continuous runs and walks back L frames through it.
 //!
 //! Contract:
 //! - Continuous playback: the scheduled position L output frames ago. A loop
@@ -13,7 +13,7 @@
 //!   discarded and the value is the new scheduled position. While fewer than L
 //!   frames have played since, Main output is still silence after its reset
 //!   and the value stays at the frame playback started from.
-//! - History holds `CAPACITY` blocks. With blocks so short that L spans more,
+//! - History holds `CAPACITY` runs. If more discontinuities occur within L,
 //!   the value is the oldest retained block start: it lags by less than L.
 //!
 //! Bounded and allocation-free after control-side construction; recording and
@@ -22,8 +22,7 @@
 /// Enabled half-open content loop `(start, end)` in Arrangement frames.
 type LoopFrames = (u64, u64);
 
-/// Blocks retained. 1,024 blocks of 64 frames cover the 65,536-frame
-/// compensation limit; ordinary latency needs one or two blocks.
+/// Continuous playback occupies one slot regardless of buffer size.
 const CAPACITY: usize = 1_024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,8 +81,19 @@ impl AudibleClock {
         if frames == 0 {
             return;
         }
-        if self.newest().and_then(Block::performance_end) != Some(performance) {
-            self.len = 0;
+        if let Some(previous) = self.newest_index().and_then(|i| self.blocks.get_mut(i)) {
+            if previous.performance_end() != Some(performance) {
+                self.len = 0;
+            } else if previous.region == region
+                && content_frame(previous.position, previous.frames, region) == position
+                && let Some(total) = previous.frames.checked_add(frames)
+                && previous.position.checked_add(total).is_some()
+            {
+                // A section cut can keep performance time while changing the
+                // content cursor. Only join runs with the same mapping.
+                previous.frames = total;
+                return;
+            }
         }
         if let Some(slot) = self.blocks.get_mut(self.next) {
             *slot = Block {
@@ -97,12 +107,11 @@ impl AudibleClock {
         self.len = (self.len + 1).min(self.blocks.len());
     }
 
-    fn newest(&self) -> Option<Block> {
+    fn newest_index(&self) -> Option<usize> {
         if self.len == 0 {
             return None;
         }
-        let index = (self.next + self.blocks.len() - 1) % self.blocks.len();
-        self.blocks.get(index).copied()
+        Some((self.next + self.blocks.len() - 1) % self.blocks.len())
     }
 
     /// Walk the retained history once in output order, including loop wraps
@@ -151,7 +160,11 @@ impl AudibleClock {
     /// Audible Arrangement frame for the current scheduled `position` and
     /// `performance` frame, `latency` output frames behind.
     pub(super) fn audible(&self, position: u64, performance: u64, latency: u32) -> u64 {
-        let Some(newest) = self.newest() else {
+        let Some(newest) = self
+            .newest_index()
+            .and_then(|i| self.blocks.get(i))
+            .copied()
+        else {
             return position;
         };
         if latency == 0 || newest.performance_end() != Some(performance) {
@@ -288,14 +301,30 @@ mod tests {
     }
 
     #[test]
+    fn small_buffers_keep_delayed_preview_and_playhead_in_sync() {
+        let mut clock = AudibleClock::new();
+        let region = Some((100, 600));
+        for end in [40_000, 48_032, 49_024] {
+            clock.clear();
+            let (actual, expected) = play(&mut clock, 100, end, 32, 48_000, region);
+            assert_eq!(actual, expected);
+            for (offset, frame) in clock.output_frames(end, 32, 48_000).enumerate() {
+                let scheduled = (end - 32 + offset as u64).checked_sub(48_000);
+                assert_eq!(frame, scheduled.map(|at| 100 + at % 500));
+            }
+        }
+    }
+
+    #[test]
     fn history_capacity_bounds_the_lookback() {
         let mut clock = AudibleClock::new();
         for index in 0..(CAPACITY as u64 + 10) {
-            clock.push(index, index, 1, None);
+            // Each cut changes the content cursor at continuous performance time.
+            clock.push(index * 2, index, 1, None);
         }
         let now = CAPACITY as u64 + 10;
-        assert_eq!(clock.audible(now, now, 288), now - 288);
+        assert_eq!(clock.audible(now * 2, now, 288), (now - 288) * 2);
         // Beyond the retained blocks, the oldest retained start.
-        assert_eq!(clock.audible(now, now, 60_000), 10);
+        assert_eq!(clock.audible(now * 2, now, 60_000), 20);
     }
 }
