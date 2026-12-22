@@ -462,6 +462,67 @@ fn ready_vst3_preparation_waits_for_the_independent_eq_gesture_terminal() {
 }
 
 #[test]
+fn refused_vst3_undo_preserves_solo_and_the_next_switch_reaches_audio() {
+    let (service, observed, _) = service();
+    let submit = |request| {
+        service.submit(request).unwrap();
+        receive(&service)
+    };
+    let added = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "hosted".into(),
+        },
+    )));
+    let track = added.state.project.tracks()[0].id();
+    let inserted = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+                1,
+                vec![1, 2, 3, 4],
+            )
+            .unwrap(),
+        },
+    )));
+    assert!(inserted.error.is_none(), "{:?}", inserted.error);
+    *observed.incremental_vst3_reuse.lock().unwrap() = Some(Ok(true));
+    let solo = || {
+        Request::Edit(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track,
+            exclusive: true,
+        }))
+    };
+    let on = submit(solo());
+    assert!(on.state.project.tracks()[0].soloed());
+    observed
+        .refuse_source_confirmation
+        .store(true, Ordering::Release);
+    for request in [Request::Undo, solo()] {
+        let refused = submit(request);
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("fixture callback refused")),
+            "{:?}",
+            refused.error
+        );
+        assert_eq!(refused.state.revision, on.state.revision);
+        assert_eq!(refused.state.project, on.state.project);
+    }
+    observed
+        .refuse_source_confirmation
+        .store(false, Ordering::Release);
+    let undone = submit(Request::Undo);
+    assert_eq!(undone.state.project, inserted.state.project);
+    let switched = submit(solo());
+    assert!(switched.error.is_none(), "{:?}", switched.error);
+    assert!(switched.state.project.tracks()[0].soloed());
+}
+
+#[test]
 fn vst3_solo_and_mute_reuse_incremental_fast_path_and_respect_host_fallback_and_reopen_gate() {
     let (service, observed, _) = service();
     let submit = |request: Request| {

@@ -10,7 +10,7 @@ pub(super) fn control_lanes_pending(
     seek.is_some_and(resident_seek::Lane::pending) || export.pending()
 }
 
-pub(super) fn is_track_switch(command: &Command) -> bool {
+pub(in crate::service) fn is_track_switch(command: &Command) -> bool {
     use hex_project::TrackCommand;
     matches!(
         command.as_track(),

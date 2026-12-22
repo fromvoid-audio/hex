@@ -263,8 +263,8 @@ pub(super) struct WorkerDispatch<'a> {
     pub(super) outcome: RequestOutcome,
 }
 
-pub(in crate::service) use scheduling::defers_behind_resident_publication;
-use scheduling::{PendingExportEvents, control_lanes_pending, is_section_copy, is_track_switch};
+use scheduling::{PendingExportEvents, control_lanes_pending, is_section_copy};
+pub(in crate::service) use scheduling::{defers_behind_resident_publication, is_track_switch};
 pub(crate) use view_state::preview_view_state;
 use view_state::{view_state, view_state_bound};
 
