@@ -81,7 +81,60 @@ fn reported_kind(class: &hex_plugin_scan::Class) -> (&'static str, Option<Plugin
     }
 }
 
+/// Copied selection. The host must recheck the bundle before loading code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClapEffectSelection {
+    pub bundle: ClapBundleIdentity,
+    pub plugin_id: String,
+    pub name: String,
+}
+
+fn clap_role(descriptor: &ClapDescriptor) -> (&'static str, Option<PluginRole>) {
+    if descriptor
+        .features
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case("instrument"))
+    {
+        ("instrument", Some(PluginRole::Instrument))
+    } else if descriptor
+        .features
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case("audio-effect"))
+    {
+        ("effect", Some(PluginRole::Effect))
+    } else {
+        ("processor", None)
+    }
+}
+
 impl Catalog {
+    /// Resolve a current effect by exact bundle and descriptor ID. Last-good
+    /// metadata remains searchable after failed discovery, but cannot activate.
+    pub fn select_clap_effect(&self, path: &Path, id: &str) -> Result<ClapEffectSelection, String> {
+        self.validate()?;
+        let entry = self
+            .clap_entries
+            .iter()
+            .find(|e| {
+                e.path == path && e.failure.is_none() && !self.source_errors.contains_key(path)
+            })
+            .ok_or("clap source unavailable · rescan required")?;
+        let bundle = entry
+            .last_good
+            .as_ref()
+            .ok_or("clap bundle unavailable · rescan required")?;
+        let descriptor = entry
+            .descriptors
+            .iter()
+            .find(|d| d.id == id && clap_role(d).1 == Some(PluginRole::Effect))
+            .ok_or("select an available clap audio effect")?;
+        Ok(ClapEffectSelection {
+            bundle: bundle.clone(),
+            plugin_id: descriptor.id.clone(),
+            name: descriptor.name.clone(),
+        })
+    }
+
     /// Capture one explicit module/CID without filesystem work or code loading.
     /// Duplicate CIDs in different modules never select a replacement. Unknown
     /// type tokens, stale/error rows and dynamic inventories require a fresh
@@ -284,21 +337,7 @@ impl Catalog {
                 }
             } else {
                 for descriptor in &entry.descriptors {
-                    let (kind, reported_role) = if descriptor
-                        .features
-                        .iter()
-                        .any(|f| f.eq_ignore_ascii_case("instrument"))
-                    {
-                        ("instrument", Some(PluginRole::Instrument))
-                    } else if descriptor
-                        .features
-                        .iter()
-                        .any(|f| f.eq_ignore_ascii_case("audio-effect"))
-                    {
-                        ("effect", Some(PluginRole::Effect))
-                    } else {
-                        ("processor", None)
-                    };
+                    let (kind, reported_role) = clap_role(descriptor);
                     if !query.is_empty()
                         && !descriptor.name.to_lowercase().contains(&query)
                         && !descriptor.vendor.to_lowercase().contains(&query)

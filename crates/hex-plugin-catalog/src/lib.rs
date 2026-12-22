@@ -135,7 +135,7 @@ const CATALOG_VERSION_4: u32 = 4;
 #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
 pub(crate) use model::FailedScan;
 pub use model::{Catalog, ClapEntry, Entry};
-pub use projection::{PluginRole, PluginSelection, Row, RowClass};
+pub use projection::{ClapEffectSelection, PluginRole, PluginSelection, Row, RowClass};
 pub(crate) use validate::{digest, path_valid, sanitize_failure};
 pub use validate::{validate_discovery, validate_report};
 

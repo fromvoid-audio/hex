@@ -31,7 +31,7 @@ mod vst3_worker;
 
 use cancellation::CurrentModuleGuard;
 pub use cancellation::{Cancellation, ScanDeadline, ScanDiagnostics, ScanMode, Token, Update};
-pub use clap_worker::{scan_clap_folders, scan_clap_standard};
+pub use clap_worker::{discover_clap_standard, scan_clap_folders, scan_clap_standard};
 #[cfg(test)]
 use vst3_worker::{
     CachedResult, DiscoveryOutcome, ScannerChildPipes, cached_result, discover, discovery_app_path,
