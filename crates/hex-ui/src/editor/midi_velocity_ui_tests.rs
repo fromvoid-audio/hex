@@ -657,7 +657,7 @@ fn velocity_empty_drag_shares_time_range_and_duplicate_destination_after_ack(
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
             assert!(!v.edit_pending());
         });
-        visual.simulate_keystrokes("cmd-d");
+        visual.simulate_keystrokes("d");
         pump(&editor, &mut visual);
         editor.update(&mut visual, |_, cx| cx.notify());
         visual.run_until_parked();
@@ -828,7 +828,7 @@ fn velocity_shift_marquee_highlights_both_views_and_selects_hidden_pitch_for_gro
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
     });
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("d");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert_eq!(
