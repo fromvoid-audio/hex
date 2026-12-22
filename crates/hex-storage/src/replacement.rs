@@ -16,7 +16,7 @@ use crate::{
 use hex_project::Project;
 use std::{
     fs::{self, File, Metadata, OpenOptions, Permissions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -149,9 +149,9 @@ pub fn load_recovery(target: impl AsRef<Path>) -> Result<RecoveryDocument, Stora
 
 /// Replace an existing regular project only if its exact bytes still match `expected`.
 ///
-/// The old bytes are copied into a validated, target-bound sidecar before the target
-/// is atomically renamed. This narrows accidental-overwrite risk but is not a
-/// filesystem compare-and-swap: an uncooperative writer can race the final check.
+/// Hex holds an exclusive lock on the original file from validation through
+/// recovery publication and atomic replacement. A competing Hex save returns
+/// a conflict. An external writer ignoring the lock can still race the final check.
 ///
 /// The new file keeps the old permission mode and, best effort, its extended
 /// attributes such as Finder tags; attributes changed after they are copied and
@@ -235,7 +235,7 @@ fn replace_encoded_with_hooks(
 ) -> Result<ReplaceOutcome, StorageError> {
     let basename = target_basename(target)?;
     let recovery = recovery_path(target)?;
-    let (target_permissions, mut target_fingerprint) = check_target_initial(target, expected)?;
+    let (mut source, target_permissions, mut target_fingerprint) = lock_target(target, expected)?;
     let parent = target_parent(target);
     let old_recovery = match inspect_recovery_header(&recovery, &basename)? {
         SidecarHeaderState::Absent => None,
@@ -269,8 +269,8 @@ fn replace_encoded_with_hooks(
             use std::io::Read;
             file.write_all(&header)?;
             file.write_all(basename.as_bytes())?;
-            let (mut source, source_meta) = crate::files::open_regular_nofollow(target)?;
-            if source_meta.len() != expected.byte_len() as u64 {
+            source.rewind()?;
+            if source.metadata()?.len() != expected.byte_len() as u64 {
                 return Ok(());
             }
             let mut hasher = Sha256::new();
@@ -307,6 +307,7 @@ fn replace_encoded_with_hooks(
     // metadata fingerprints (falling back to full read only if target metadata changed).
     recheck_target_fast(
         target,
+        &mut source,
         expected,
         &target_permissions,
         &mut target_fingerprint,
@@ -329,6 +330,7 @@ fn replace_encoded_with_hooks(
     // not a lock against a noncooperating writer in the final syscall window.
     recheck_target_fast(
         target,
+        &mut source,
         expected,
         &target_permissions,
         &mut target_fingerprint,
@@ -386,10 +388,11 @@ thread_local! {
     static REPLACEMENT_FULL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn check_content(path: &Path, expected: &FileToken) -> Result<(), StorageError> {
+fn check_content(path: &Path, source: &mut File, expected: &FileToken) -> Result<(), StorageError> {
     #[cfg(test)]
     REPLACEMENT_FULL_READS.with(|count| count.set(count.get() + 1));
-    expected.check_unchanged(path)
+    source.rewind()?;
+    expected.check_open_document(path, source, &source.metadata()?)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -457,23 +460,34 @@ fn inspect_target_metadata(path: &Path) -> Result<Metadata, StorageError> {
     Ok(metadata)
 }
 
-fn check_target_initial(
+fn lock_target(
     path: &Path,
     expected: &FileToken,
-) -> Result<(Permissions, FileFingerprint), StorageError> {
+) -> Result<(File, Permissions, FileFingerprint), StorageError> {
+    inspect_target_metadata(path)?;
+    let (mut source, _) = crate::files::open_regular_nofollow(path)?;
+    source.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => StorageError::Conflict {
+            path: path.to_path_buf(),
+        },
+        std::fs::TryLockError::Error(error) => StorageError::from(error),
+    })?;
+    // The path could have been replaced between opening and locking. Validate
+    // the locked handle against both the token and the current directory entry.
     let metadata = inspect_target_metadata(path)?;
     if metadata.len() != expected.byte_len() as u64 {
         return Err(StorageError::Conflict {
             path: path.to_path_buf(),
         });
     }
-    check_content(path, expected)?;
+    check_content(path, &mut source, expected)?;
     let fingerprint = FileFingerprint::from_metadata(&metadata);
-    Ok((metadata.permissions(), fingerprint))
+    Ok((source, metadata.permissions(), fingerprint))
 }
 
 fn recheck_target_fast(
     path: &Path,
+    source: &mut File,
     expected: &FileToken,
     initial_permissions: &Permissions,
     initial_fingerprint: &mut FileFingerprint,
@@ -493,7 +507,7 @@ fn recheck_target_fast(
             path: path.to_path_buf(),
         });
     }
-    check_content(path, expected)?;
+    check_content(path, source, expected)?;
     *initial_fingerprint = current_fingerprint;
     Ok(())
 }
@@ -538,6 +552,41 @@ mod tests {
 
     fn project(rate: u32) -> Project {
         Project::new(rate).expect("project")
+    }
+
+    #[test]
+    fn overlapping_saves_from_one_token_cannot_both_commit() {
+        let directory = TestDir::new();
+        let target = directory.0.join("overlap.hex");
+        let previous = project(48_000);
+        let winner = project(44_100);
+        let competing = project(96_000);
+        save_new(&target, &previous).unwrap();
+        let (_, token) = load_with_token(&target).unwrap();
+        let prepared = prepare_replacement_within(&target, &token, &competing, usize::MAX).unwrap();
+
+        // Start the competing publication in the gap after the final check.
+        let mut raced = None;
+        let outcome = replace_with_hooks(
+            &target,
+            &token,
+            &winner,
+            |_| Ok(()),
+            |_| Ok(()),
+            || {
+                raced = Some(prepared.publish());
+                Ok(())
+            },
+            |_, _| Vec::new(),
+        )
+        .unwrap();
+        assert!(matches!(raced, Some(Err(StorageError::Conflict { path })) if path == target));
+        assert_eq!(load(&target).unwrap(), winner);
+        assert_eq!(load_recovery(&target).unwrap().project, previous);
+
+        replace_existing(&target, &outcome.token, &competing).unwrap();
+        assert_eq!(load(&target).unwrap(), competing);
+        assert_eq!(load_recovery(&target).unwrap().project, winner);
     }
 
     #[test]
