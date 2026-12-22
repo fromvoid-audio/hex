@@ -6739,3 +6739,77 @@ fn live_range_delete_updates_audio_without_cutting_a_held_vst3_note() {
     assert_eq!(endpoint.notes.len(), 1);
     assert_eq!(endpoint.notes[0].2.kind, Off);
 }
+
+#[test]
+fn live_restart_keeps_an_active_instrument_with_an_unchanged_bypassed_peer() {
+    let (mut editor, first) = fixture_at_rate(44_100, BeatTime::from_ratio(1, 32).unwrap());
+    let active = editor.project().tracks()[0].id();
+    let (peer, second) = add_second_synth(&mut editor);
+    let device = editor
+        .project()
+        .track(peer)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let toggle = || Command::from(hex_project::DeviceCommand::ToggleDeviceBypass { device });
+    editor.execute(toggle()).unwrap();
+    let prepare = |editor: &Editor, epoch| {
+        let revision = prepare_instruments(editor, first, Some(second), true, epoch).unwrap();
+        SessionPlayback::new(revision).unwrap()
+    };
+    let mut playing = prepare(&editor, 1);
+    let mut deadline = None;
+    playing.revision.arrangement().tracks()[0]
+        .for_each_mutable_midi_span(0, 1, |span| deadline = Some(span.gate_end))
+        .unwrap();
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut endpoint = MultiEndpoint {
+        left: Some(first.device_id()),
+        ..Default::default()
+    };
+    let mut frames = [[0.0; 2]; 128];
+    endpoint.render(&mut playing, &mut frames).unwrap();
+    assert_eq!(endpoint.notes.len(), 1);
+    let onset = endpoint.notes.pop().unwrap();
+    assert_eq!(onset.2.kind, On);
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track: active,
+            gain: 0.5,
+        }))
+        .unwrap();
+    let candidate = |editor: &Editor, epoch| {
+        let mut next = prepare(editor, epoch);
+        next.request_live_restart();
+        next
+    };
+    let mut next = candidate(&editor, 1);
+    let mut changed_epoch = candidate(&editor, 2);
+    editor.execute(toggle()).unwrap();
+    let mut powered = candidate(&editor, 1);
+    for invalid in [&mut changed_epoch, &mut powered] {
+        assert!(
+            invalid
+                .preview_stream_handoff_with_scope(&mut playing, 128, None, &mut |_| Ok(()), true)
+                .is_err()
+        );
+    }
+    next.preview_stream_handoff_with_scope(&mut playing, 128, None, &mut |_| Ok(()), true)
+        .unwrap();
+    next.try_inherit_state_live_from(&mut playing).unwrap();
+    assert_eq!(next.performance_frame(), 128);
+    endpoint.render(&mut next, &mut frames).unwrap();
+    assert_eq!(frames[127][0], 0.125);
+    assert!(endpoint.notes.is_empty());
+    let until_release = (deadline.unwrap() - next.performance_frame()) as usize;
+    endpoint
+        .render(&mut next, &mut vec![[0.0; 2]; until_release + 1])
+        .unwrap();
+    assert_eq!(endpoint.notes.len(), 1);
+    let release = endpoint.notes[0];
+    assert_eq!(release.0, onset.0);
+    assert_eq!(release.1 + usize::from(release.2.frame), until_release);
+    assert_eq!(release.2.kind, Off);
+    assert_eq!(release.2.note_id, onset.2.note_id);
+}
