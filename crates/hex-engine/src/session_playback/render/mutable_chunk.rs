@@ -14,7 +14,7 @@ pub(super) struct MutableInstrumentChunkContext<'a, T: ?Sized> {
     pub(super) performance_frame: u64,
     pub(super) arrangement_frame: u64,
     pub(super) arrangement_loop_pass: u64,
-    pub(super) transient: Option<hex_lattice::NativeTransientInput>,
+    pub(super) transient: Option<crate::native_parameter_input::InstrumentInput>,
     pub(super) chase_at_start: bool,
     pub(super) interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
     pub(super) pending_shared_chase: Option<super::PendingSharedChase>,

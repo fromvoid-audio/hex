@@ -539,3 +539,109 @@ fn selected_session_off_imports_only_the_admitted_boundary_voice() {
         "import must not reconstruct the skipped clipped intro"
     );
 }
+
+#[test]
+fn operator_live_envelope_pair_matches_authored_audio_and_clears() {
+    let source = enable(&fixture());
+    let track = &source.tracks()[0];
+    let instrument = track.instrument().unwrap();
+    let device = instrument.id();
+    let prepare = |project: &Project| {
+        Arc::new(
+            PreparedRevision::prepare_with_armed_automation_tracks(
+                project,
+                &BTreeMap::new(),
+                Arc::new(hex_devices::SineTable::new()),
+                None,
+                &crate::audio_transform::AudioTransformPreparation::default(),
+                &[track.id()],
+            )
+            .unwrap(),
+        )
+    };
+    let base = prepare(&source);
+    let params = [
+        (ParameterId::from_static(35), ParameterValue::Float(0.2)),
+        (ParameterId::from_static(37), ParameterValue::Float(0.005)),
+    ];
+    let analytic = fixture();
+    assert!(
+        crate::build_live_parameter_preview_batch(
+            &analytic,
+            Some(&prepare(&analytic)),
+            device,
+            &params
+        )
+        .unwrap()
+        .is_none()
+    );
+    let mut unsupported = params;
+    unsupported[1].0 = ParameterId::from_static(34);
+    assert!(
+        crate::build_live_parameter_preview_batch(&source, Some(&base), device, &unsupported)
+            .unwrap()
+            .is_none()
+    );
+    let batch = crate::build_live_parameter_preview_batch(&source, Some(&base), device, &params)
+        .unwrap()
+        .expect("both envelope coordinates should be live");
+    let mut state = instrument.state().clone();
+    for (id, value) in params {
+        state = OPERATOR_METADATA
+            .patch_parameter(&state, id, value)
+            .unwrap();
+    }
+    let mut editor = Editor::new(source.clone(), 16).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
+        .unwrap();
+    let start = |revision| {
+        let mut p = SessionPlayback::new(revision).unwrap();
+        p.apply(SessionPlaybackCommand::Play).unwrap();
+        p
+    };
+    let mut live = start(base.clone());
+    let mut original = start(base.clone());
+    let began = std::time::Instant::now();
+    let prepared = prepare(editor.project());
+    let full = began.elapsed();
+    let mut authored = start(prepared);
+    let mut build = std::time::Duration::ZERO;
+    let mut stage = std::time::Duration::ZERO;
+    for step in 0..8 {
+        let mut pair = params;
+        pair[0].1 = ParameterValue::Float(0.1 * step as f32);
+        let began = std::time::Instant::now();
+        let next = crate::build_live_parameter_preview_batch(&source, Some(&base), device, &pair)
+            .unwrap()
+            .unwrap();
+        build += began.elapsed();
+        let began = std::time::Instant::now();
+        live.set_live_parameter_preview(next).unwrap();
+        stage += began.elapsed();
+        assert_eq!(live.live_parameter_preview(), Some(next));
+    }
+    eprintln!(
+        "full prepare {full:?}, mean pair build {:?}, runtime stage {:?}",
+        build / 8,
+        stage / 8
+    );
+    live.set_live_parameter_preview(batch).unwrap();
+    let render = |p: &mut SessionPlayback| {
+        let mut out = [[0.0; 2]; 128];
+        p.render(&mut out).unwrap();
+        out
+    };
+    let changed = render(&mut live);
+    assert_ne!(changed, render(&mut original));
+    assert_eq!(changed, render(&mut authored));
+    live.clear_live_parameter_preview();
+    assert!(live.live_parameter_preview().is_none());
+    for p in [&mut live, &mut original] {
+        p.apply(SessionPlaybackCommand::Stop).unwrap();
+        p.apply(SessionPlaybackCommand::Play).unwrap();
+    }
+    assert_eq!(render(&mut live), render(&mut original));
+}

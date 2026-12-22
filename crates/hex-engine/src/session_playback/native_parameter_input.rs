@@ -718,12 +718,9 @@ impl crate::SessionPlayback {
         ) {
             return false;
         }
-        if batch.len() != 1 {
+        if !(1..=2).contains(&batch.len()) {
             return false;
         }
-        let Some(op) = batch.get(0) else {
-            return false;
-        };
         let Some(program) = self
             .revision
             .session()
@@ -731,8 +728,11 @@ impl crate::SessionPlayback {
         else {
             return false;
         };
-        program.supports_transient_input(op.target())
-            && program.block_with_input(None, 0, op.value()).is_ok()
+        batch.iter().all(|op| {
+            (batch.len() == 1 || op.target().provider_parameter().is_some())
+                && program.supports_transient_input(op.target())
+                && program.block_with_input(None, 0, op.value()).is_ok()
+        })
     }
 
     /// True when this active runtime can apply `batch` as a zero-swap live

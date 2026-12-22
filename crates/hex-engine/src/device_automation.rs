@@ -305,8 +305,8 @@ pub fn build_live_parameter_preview_batch(
         }
         let owner = ProcessorChainOwner::Source(source.id().value());
         if source.instrument().id() == device {
-            // Receiving instruments consume a single transient override per block.
-            if parameters.len() != 1 {
+            // The instrument block carries at most one two-coordinate gesture.
+            if parameters.len() > 2 {
                 return Ok(None);
             }
             (source.instrument(), owner, true)

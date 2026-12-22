@@ -722,6 +722,7 @@ impl PreparedParameterAutomation {
             clock,
             frames,
             input: None,
+            second_input: None,
             external: None,
         }
     }
