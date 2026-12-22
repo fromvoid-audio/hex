@@ -141,8 +141,7 @@ impl Machine {
     pub fn retarget(&mut self, fields: [f32; 6], rate: u32) {
         let [initial, peak, sustain, attack, decay, release] = fields;
         self.levels[0] = f64::from(initial);
-        self.levels[1] = f64::from(peak);
-        self.set_adsr([sustain, attack, decay, release], rate);
+        self.set_envelope([peak, sustain, attack, decay, release], rate);
         if self.first && matches!(self.mode, 2 | 3) {
             self.cycle = self.envelope;
         }
@@ -154,14 +153,14 @@ impl Machine {
 
     /// Keep the loop clock and retrigger level. A released voice retains the
     /// exact envelope captured on its note-off, even while the source moves.
-    pub fn set_adsr(&mut self, [sustain, attack, decay, release]: [f32; 4], rate: u32) {
+    pub fn set_envelope(&mut self, [peak, sustain, attack, decay, release]: [f32; 5], rate: u32) {
         if self.release.is_some() {
             return;
         }
         let scaled = |seconds: f32, limit: f64| (f64::from(seconds) * self.time_scale).min(limit);
         let Ok(next) = OperatorEnvelope::new(
             self.levels[0],
-            self.levels[1],
+            f64::from(peak),
             f64::from(sustain),
             scaled(attack, 20.0),
             scaled(decay, 60.0),
@@ -170,6 +169,7 @@ impl Machine {
         .and_then(|env| env.prepare(rate)) else {
             return;
         };
+        self.levels[1] = f64::from(peak);
         self.levels[2] = f64::from(sustain);
         self.envelope = next;
         if self.mode == 5 {

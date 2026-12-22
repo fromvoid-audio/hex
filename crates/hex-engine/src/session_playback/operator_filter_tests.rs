@@ -542,7 +542,38 @@ fn selected_session_off_imports_only_the_admitted_boundary_voice() {
 
 #[test]
 fn operator_live_envelope_pair_matches_authored_audio_and_clears() {
+    check_live_pair(enable(&fixture()), [(35, 0.2), (37, 0.005)]);
+}
+
+#[test]
+fn operator_live_peak_attack_matches_authored_audio_and_clears() {
+    check_live_pair(enable(&fixture()), [(34, 0.3), (36, 0.004)]);
+}
+
+#[test]
+fn operator_live_pitch_attack_peak_matches_authored_audio_and_clears() {
     let source = enable(&fixture());
+    let instrument = source.tracks()[0].instrument().unwrap();
+    let device = instrument.id();
+    let mut state = instrument.state().clone();
+    for (id, value) in [
+        (650, ParameterValue::Bool(true)),
+        (651, ParameterValue::Float(100.0)),
+    ] {
+        state = OPERATOR_METADATA
+            .patch_parameter(&state, ParameterId::from_static(id), value)
+            .unwrap();
+    }
+    let mut editor = Editor::new(source, 16).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
+        .unwrap();
+    check_live_pair(editor.project().clone(), [(657, 0.004), (654, 12.0)]);
+}
+
+fn check_live_pair(source: Project, coordinates: [(u32, f32); 2]) {
     let track = &source.tracks()[0];
     let instrument = track.instrument().unwrap();
     let device = instrument.id();
@@ -560,10 +591,8 @@ fn operator_live_envelope_pair_matches_authored_audio_and_clears() {
         )
     };
     let base = prepare(&source);
-    let params = [
-        (ParameterId::from_static(35), ParameterValue::Float(0.2)),
-        (ParameterId::from_static(37), ParameterValue::Float(0.005)),
-    ];
+    let params =
+        coordinates.map(|(id, value)| (ParameterId::from_static(id), ParameterValue::Float(value)));
     let analytic = fixture();
     assert!(
         crate::build_live_parameter_preview_batch(
@@ -576,7 +605,7 @@ fn operator_live_envelope_pair_matches_authored_audio_and_clears() {
         .is_none()
     );
     let mut unsupported = params;
-    unsupported[1].0 = ParameterId::from_static(34);
+    unsupported[1].0 = ParameterId::from_static(33);
     assert!(
         crate::build_live_parameter_preview_batch(&source, Some(&base), device, &unsupported)
             .unwrap()

@@ -23,9 +23,9 @@ impl Runtime {
             mask,
             base,
         } = inputs;
-        const LEVEL_MASK: u64 = (1 << 1) | (1 << 3) | (1 << 5) | (1 << 7);
-        const FEEDBACK_MASK: u64 = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11);
-        const PITCH_MASK: u64 = (1 << 0)
+        const LEVEL_MASK: automation::TargetMask = (1 << 1) | (1 << 3) | (1 << 5) | (1 << 7);
+        const FEEDBACK_MASK: automation::TargetMask = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11);
+        const PITCH_MASK: automation::TargetMask = (1 << 0)
             | (1 << 2)
             | (1 << 4)
             | (1 << 6)
@@ -33,21 +33,22 @@ impl Runtime {
             | (1 << (automation::FINE_OFFSET_BASE_IDX + 1))
             | (1 << (automation::FINE_OFFSET_BASE_IDX + 2))
             | (1 << (automation::FINE_OFFSET_BASE_IDX + 3));
-        const PAN_MASK: u64 = 1 << automation::PAN_IDX;
-        const FILTER_MASK: u64 = (1 << automation::FILTER_FREQ_IDX)
+        const PAN_MASK: automation::TargetMask = 1 << automation::PAN_IDX;
+        const FILTER_MASK: automation::TargetMask = (1 << automation::FILTER_FREQ_IDX)
             | (1 << automation::FILTER_RES_IDX)
             | (1 << automation::FILTER_MORPH_IDX);
-        const TIME_MASK: u64 = 1 << automation::TIME_IDX;
-        const TONE_MASK: u64 = 1 << automation::TONE_IDX;
-        const VOLUME_MASK: u64 = 1 << automation::VOLUME_IDX;
-        const TRANSPOSE_MASK: u64 = 1 << automation::TRANSPOSE_IDX;
-        const SPREAD_MASK: u64 = 1 << automation::SPREAD_IDX;
-        const GLIDE_TIME_MASK: u64 = 1 << automation::GLIDE_TIME_IDX;
-        const PITCH_ENV_AMOUNT_MASK: u64 = 1 << automation::PITCH_ENV_AMOUNT_IDX;
-        const FILTER_ENV_AMOUNT_MASK: u64 = 1 << automation::FILTER_ENV_AMOUNT_IDX;
-        const SHAPER_DRIVE_MASK: u64 = 1 << automation::SHAPER_DRIVE_IDX;
-        const SHAPER_DRY_WET_MASK: u64 = 1 << automation::SHAPER_DRY_WET_IDX;
-        const FILTER_DRIVE_MASK: u64 = 1 << automation::FILTER_DRIVE_IDX;
+        const TIME_MASK: automation::TargetMask = 1 << automation::TIME_IDX;
+        const TONE_MASK: automation::TargetMask = 1 << automation::TONE_IDX;
+        const VOLUME_MASK: automation::TargetMask = 1 << automation::VOLUME_IDX;
+        const TRANSPOSE_MASK: automation::TargetMask = 1 << automation::TRANSPOSE_IDX;
+        const SPREAD_MASK: automation::TargetMask = 1 << automation::SPREAD_IDX;
+        const GLIDE_TIME_MASK: automation::TargetMask = 1 << automation::GLIDE_TIME_IDX;
+        const PITCH_ENV_AMOUNT_MASK: automation::TargetMask = 1 << automation::PITCH_ENV_AMOUNT_IDX;
+        const FILTER_ENV_AMOUNT_MASK: automation::TargetMask =
+            1 << automation::FILTER_ENV_AMOUNT_IDX;
+        const SHAPER_DRIVE_MASK: automation::TargetMask = 1 << automation::SHAPER_DRIVE_IDX;
+        const SHAPER_DRY_WET_MASK: automation::TargetMask = 1 << automation::SHAPER_DRY_WET_IDX;
+        const FILTER_DRIVE_MASK: automation::TargetMask = 1 << automation::FILTER_DRIVE_IDX;
 
         let sub_len = sub_out.len();
         let law = self.factory.settings.lfo;
@@ -329,7 +330,7 @@ impl Runtime {
         }
     }
 
-    // Keep the 7 KiB envelope scratch off the stack for other patches.
+    // Keep the envelope scratch off the stack for other patches.
     #[inline(never)]
     fn render_envelope_subblock(
         &mut self,

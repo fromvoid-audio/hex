@@ -157,7 +157,7 @@ struct SubBlockVoiceState {
 struct NonUniformInputs<'a> {
     clock: Option<&'a dyn NativeInstrumentClock>,
     values: Option<&'a dyn NativeParameterAutomation>,
-    mask: u64,
+    mask: automation::TargetMask,
     base: &'a NonUniformBase,
 }
 
@@ -210,13 +210,13 @@ fn voice_is_finished(
 // Group order matches the private target catalog. Only a mapped patch
 // needs these values, shared across every voice at a given sample.
 #[derive(Clone, Copy, Default)]
-struct EnvelopeFrame([[f32; 4]; 7]);
+struct EnvelopeFrame([[f32; automation::GROUP_WIDTH]; 7]);
 
 impl EnvelopeFrame {
     fn read(
         groups: u8,
         values: Option<&dyn NativeParameterAutomation>,
-        mask: u64,
+        mask: automation::TargetMask,
         offset: usize,
         base: &[f32; automation::TARGET_COUNT],
     ) -> Self {
@@ -226,7 +226,7 @@ impl EnvelopeFrame {
                 continue;
             }
             for (field, value) in adsr.iter_mut().enumerate() {
-                let index = automation::CORE_COUNT + group * 4 + field;
+                let index = automation::CORE_COUNT + group * automation::GROUP_WIDTH + field;
                 *value = Runtime::read_target(values, mask, index, offset).unwrap_or(base[index]);
             }
         }
@@ -239,7 +239,7 @@ impl EnvelopeFrame {
             if groups & (1 << i) != 0
                 && let Some(machine) = machine
             {
-                machine.set_adsr(self.0[i], factory.rate);
+                machine.set_envelope(self.0[i], factory.rate);
             }
         }
         for (i, machine) in [
@@ -253,7 +253,7 @@ impl EnvelopeFrame {
             if groups & (1 << (i + OPERATORS)) != 0
                 && let Some(machine) = machine
             {
-                machine.set_adsr(self.0[i + OPERATORS], factory.rate);
+                machine.set_envelope(self.0[i + OPERATORS], factory.rate);
             }
         }
     }
@@ -274,11 +274,11 @@ impl Runtime {
 
     pub(super) fn read_target(
         values: Option<&dyn NativeParameterAutomation>,
-        mask: u64,
+        mask: automation::TargetMask,
         index: usize,
         offset: usize,
     ) -> Option<f32> {
-        if (mask & (1_u64 << index)) == 0 {
+        if (mask & (1_u128 << index)) == 0 {
             return None;
         }
         match values?.value_at(automation::TARGET_IDS[index], offset) {
@@ -294,11 +294,11 @@ impl Runtime {
         clock: Option<&dyn NativeInstrumentClock>,
         gains: &[hex_lattice::NativeInstrumentOccurrenceGain],
         values: Option<&dyn NativeParameterAutomation>,
-        mask: u64,
+        mask: automation::TargetMask,
     ) {
-        const TONE_MASK: u64 = 1 << automation::TONE_IDX;
-        const VOLUME_MASK: u64 = 1 << automation::VOLUME_IDX;
-        const SPREAD_MASK: u64 = 1 << automation::SPREAD_IDX;
+        const TONE_MASK: automation::TargetMask = 1 << automation::TONE_IDX;
+        const VOLUME_MASK: automation::TargetMask = 1 << automation::VOLUME_IDX;
+        const SPREAD_MASK: automation::TargetMask = 1 << automation::SPREAD_IDX;
         let base_time_scale = self.factory.settings.performance.time_rate();
         let base_tone_alpha = performance::tone_alpha_for(
             f64::from(self.factory.settings.performance.tone),

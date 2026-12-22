@@ -267,6 +267,18 @@ fn vector_attack_modulation_survives_callback_handoff_without_allocations() {
 }
 
 #[test]
+fn vector_peak_modulation_survives_callback_handoff_without_allocations() {
+    use hex_devices::operator_state::{OPERATOR_METADATA, parameter};
+    probe_saved_instrument_bank(
+        OPERATOR_METADATA.default_state().unwrap(),
+        hex_project::DeviceAutomationTarget::Parameter(parameter::envelope(
+            1,
+            parameter::EnvelopeField::Peak,
+        )),
+    );
+}
+
+#[test]
 fn operator_output_trim_renders_handoffs_and_detaches_without_callback_allocations() {
     probe_saved_instrument_bank(
         hex_devices::operator_state::OPERATOR_METADATA

@@ -483,11 +483,12 @@ impl PreparedMutableInstrumentRuntime for Factory {
         else {
             return;
         };
-        let group = index / 4;
+        let group = index / automation::GROUP_WIDTH;
         self.envelope_groups |= 1 << group;
         if group < OPERATORS {
             // Independent sample-rate envelopes invalidate all shared timing proofs.
-            self.modulated_release |= index % 4 == 3;
+            self.modulated_release |=
+                index % automation::GROUP_WIDTH == automation::GROUP_WIDTH - 1;
             self.companion_active = true;
             self.uniform_companion = false;
             self.partial_companion = false;
