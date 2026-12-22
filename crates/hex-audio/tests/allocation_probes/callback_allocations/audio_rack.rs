@@ -708,3 +708,35 @@ fn real_nested_audio_rack_macro_variation_recall_allocates_nothing_on_callback()
     drop(rt_dark);
     drop(rt_bright);
 }
+
+#[test]
+fn container_mix_with_limiter_retains_all_callback_storage() {
+    let registry = hex_devices::native_registry().unwrap();
+    let mut spec = AudioRackSpec::effect_container(id(77), RATE, [id(1), id(2)]);
+    spec.branches[1].devices.push(AudioRackDeviceSpec {
+        device_id: id(3),
+        state: registry
+            .default_state(hex_devices::limiter::TYPE_ID)
+            .unwrap(),
+        bypassed: false,
+    });
+    let mut rack = AudioRackRuntime::prepare_on_control(
+        ProcessorChainOwner::Track(1),
+        &spec,
+        &registry,
+        AudioRackLimits::default(),
+    )
+    .unwrap();
+    let mut frames = [[0.5, -0.5]; 128];
+    let wet: [f32; 128] = std::array::from_fn(|i| i as f32 / 127.0);
+    let info = measure(|| {
+        rack.begin_block();
+        rack.process_container_block(&mut frames, &wet).unwrap();
+        rack.rollback_block();
+        rack.begin_block();
+        rack.process_container_block(&mut frames, &wet).unwrap();
+        rack.commit_block();
+    });
+    assert_eq!((info.count_total, info.bytes_total), (0, 0));
+    assert_eq!((info.count_current, info.bytes_current), (0, 0));
+}

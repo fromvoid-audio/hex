@@ -2310,3 +2310,100 @@ fn macro_resolution_and_nested_rack_reencode_preserve_host_trims() {
         .is_ok()
     );
 }
+
+#[test]
+fn container_mix_follows_serial_effects_and_aligns_dry_audio() {
+    let registry = test_registry();
+    let mut spec = AudioRackSpec::effect_container(id(10), 48_000, [id(11), id(12)]);
+    let prepare = |spec: &AudioRackSpec| {
+        AudioRackRuntime::prepare_on_control(
+            ProcessorChainOwner::Track(1),
+            spec,
+            &registry,
+            AudioRackLimits::default(),
+        )
+        .unwrap()
+    };
+    let input = [[0.5, -0.25]; 6];
+    let mix = [0.0, 0.25, 0.5, 0.75, 1.0, 0.0];
+    let mut empty = prepare(&spec);
+    empty.begin_block();
+    let mut output = input;
+    empty.process_container_block(&mut output, &mix).unwrap();
+    assert_eq!(output, input);
+
+    spec.branches[1].devices = vec![
+        AudioRackDeviceSpec {
+            device_id: id(1),
+            state: latency_state(LATENCY_TYPE, 2),
+            bypassed: false,
+        },
+        AudioRackDeviceSpec {
+            device_id: id(2),
+            state: float_state(GAIN_TYPE, 2.0),
+            bypassed: false,
+        },
+        AudioRackDeviceSpec {
+            device_id: id(3),
+            state: float_state(CLIP_TYPE, 0.75),
+            bypassed: false,
+        },
+    ];
+    let recalled = AudioRackSpec::decode_state(&spec.encode_state().unwrap()).unwrap();
+    let mut rack = prepare(&recalled);
+    assert_eq!(render_all(&mut rack, &input, &[1, 3])[2], [0.625, -0.375]);
+    rack.reset();
+    rack.begin_block();
+    rack.process_container_block(&mut output, &mix).unwrap();
+    assert_eq!(
+        output,
+        [
+            [0.0; 2],
+            [0.0; 2],
+            [0.625, -0.375],
+            [0.6875, -0.4375],
+            [0.75, -0.5],
+            [0.5, -0.25]
+        ]
+    );
+}
+
+#[test]
+fn container_mix_edit_is_atomic_and_recalled() {
+    let spec = AudioRackSpec::effect_container(id(10), 48_000, [id(11), id(12)]);
+    let mut history = AudioRackHistory::new(spec.clone(), AudioRackLimits::default()).unwrap();
+    let mut runtime = AudioRackRuntime::prepare_on_control(
+        ProcessorChainOwner::Track(1),
+        &spec,
+        &test_registry(),
+        AudioRackLimits::default(),
+    )
+    .unwrap();
+    runtime.begin_block();
+    let mut frame = [[0.5, -0.5]];
+    assert_eq!(
+        runtime.process_container_block(&mut frame, &[]),
+        Err(AudioRackError::InvalidGain)
+    );
+    for wet in [-0.01, 1.01, f32::NAN] {
+        assert_eq!(
+            history.apply(AudioRackEdit::SetContainerMix { wet }),
+            Err(AudioRackError::InvalidGain)
+        );
+        assert_eq!(
+            runtime.process_container_block(&mut frame, &[wet]),
+            Err(AudioRackError::InvalidGain)
+        );
+    }
+    assert_eq!(frame, [[0.5, -0.5]]);
+    assert!(!history.can_undo());
+    let saved = history
+        .apply(AudioRackEdit::SetContainerMix { wet: 0.25 })
+        .unwrap()
+        .encode_state()
+        .unwrap();
+    let recalled = AudioRackSpec::decode_state(&saved).unwrap();
+    assert_eq!(recalled.branches.each_ref().map(|b| b.gain), [0.75, 0.25]);
+    assert_eq!(history.undo(), Some(&spec));
+    assert_eq!(history.redo(), Some(&recalled));
+}
