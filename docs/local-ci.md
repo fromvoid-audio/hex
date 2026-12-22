@@ -1089,6 +1089,17 @@ save/reopen with prior-schema fixtures. Test commands without GPUI first,
 then cover focus, pointer and repaint behavior with deterministic UI fixtures.
 Keep visual and listening acceptance distinct from automated evidence.
 
+## Audit retained sessions
+
+Run `python3 scripts/session_logs.py ~/Library/Logs/hex` on the Mac that
+produced the logs. The command groups rotated segments by session and reads
+the active header and up to 64 KiB of the tail. It prints only session IDs and
+status. A finish marker confirms the logger reached shutdown. A present PID
+may have been reused. Check the process identity before calling a session live.
+For an unfinished session, look for a matching OS termination or crash report
+before assigning a cause. A missing active segment can occur during rotation.
+Refresh after rotation before investigating a missing file.
+
 ## Focused commands
 
 For partial edit feedback, optionally select the owning library or named
