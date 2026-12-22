@@ -3131,6 +3131,69 @@ fn vst3_sidechain_delivers_latency_compensated_key_and_main_to_foreign_endpoint(
 }
 
 #[test]
+fn source_solo_passes_only_the_selected_input_through_chained_buses() {
+    use hex_project::{RoutingCommand, TrackCommand, TrackOutputDestination};
+    let mut f = fixture(&[&[], &[], &[], &[]], 64);
+    let [source, other, bus, output] = f.tracks[..] else {
+        panic!("four tracks")
+    };
+    for (track, target) in [(source, bus), (other, bus), (bus, output)] {
+        f.editor
+            .execute(
+                RoutingCommand::SetTrackOutput {
+                    track,
+                    destination: TrackOutputDestination::Track(target),
+                }
+                .into(),
+            )
+            .unwrap();
+    }
+    f.editor
+        .execute(
+            TrackCommand::Gain {
+                track: bus,
+                gain: 0.5,
+            }
+            .into(),
+        )
+        .unwrap();
+    let base = f.editor.project_arc();
+    let revision = prepare(&f).unwrap();
+    let toggle = TrackCommand::ToggleSolo {
+        track: source,
+        exclusive: true,
+    };
+    f.editor.execute(toggle.clone().into()).unwrap();
+    let incremental =
+        PreparedRevision::try_prepare_incremental(&base, f.editor.project(), &revision)
+            .unwrap()
+            .expect("solo is a mixer edit");
+    let check = |revision: Arc<PreparedRevision>, gain: f32| {
+        let expected = f
+            .samples
+            .iter()
+            .map(|frame| frame.map(|v| v * gain))
+            .collect::<Vec<_>>();
+        let mut offline = vec![[0.0; 2]; 64];
+        let mut renderer = Renderer::new(revision.arrangement());
+        renderer.play();
+        renderer.render(&mut offline).unwrap();
+        assert_eq!(offline, expected);
+        assert_eq!(session(revision, 64, 16), expected);
+    };
+    check(Arc::new(incremental), 0.5);
+    check(prepare(&f).unwrap(), 0.5);
+    for gain in [0.0, 0.5] {
+        f.editor
+            .execute(TrackCommand::ToggleMute(bus).into())
+            .unwrap();
+        check(prepare(&f).unwrap(), gain);
+    }
+    f.editor.execute(toggle.into()).unwrap();
+    check(prepare(&f).unwrap(), 2.5);
+}
+
+#[test]
 fn incremental_bus_solo_keeps_chained_inputs_and_excludes_unrelated_audio() {
     let mut f = fixture(&[&[], &[], &[], &[]], 64);
     for pair in f.tracks[..3].windows(2) {
