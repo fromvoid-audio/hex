@@ -1843,6 +1843,25 @@ fn mutable_transport_admission_counts_intro_releases_at_the_first_wrap_seam() {
 }
 
 #[test]
+fn mutable_transport_counts_each_boundary_release_once() {
+    let revision = prepare_mutable(&transport_loop_project(false));
+    let track = &revision.arrangement().tracks()[0];
+    // The fixture note runs from frame 24,000 to 72,000. Exercise both
+    // an authored release and a gate clipped by the end of the loop.
+    for (end, required) in [(72_000, 2), (49_024, 2), (48_128, 4)] {
+        let region = LoopRegion::new(48_000, end, true).unwrap();
+        let admit = |events| {
+            super::transport_loop_admission::admit_track(track, region, 0, events, 1, false)
+        };
+        assert_eq!(admit(required), Ok(1), "loop ending at {end}");
+        assert_eq!(
+            admit(required - 1),
+            Err(SessionPlaybackError::MutableInstrumentLoopDensity)
+        );
+    }
+}
+
+#[test]
 fn mutable_transport_admission_respects_lower_device_event_and_voice_limits() {
     let mut snapshot = transport_loop_project(false).snapshot();
     let duplicate_id = snapshot.next_id;
