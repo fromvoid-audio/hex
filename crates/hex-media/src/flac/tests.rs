@@ -1332,3 +1332,68 @@ fn seek_table_batches_bound_reads_and_validate_across_boundaries() {
         ));
     }
 }
+
+#[test]
+fn oversized_seek_table_keeps_cold_tail_reads_local() {
+    let count = 2 * super::MAX_SEEKPOINTS;
+    let mut samples = vec![0; count * 16];
+    samples[count * 16 - 1] = 8192;
+    let mut bytes = encode_test_flac(48_000, 1, 16, 16, &[samples], true, false);
+    let len = bytes.len() as u64;
+    let mut reader = CountedInput {
+        data: Cursor::new(&bytes),
+        cap: usize::MAX,
+        seeks: 0,
+        read: 0,
+        calls: 0,
+    };
+    let layout = scan(&mut reader, len, crate::MAX_RESIDENT_HEADER_COUNT).unwrap();
+    assert_eq!(layout.seektable.len(), super::MAX_SEEKPOINTS);
+    assert_eq!(reader.read as u64, layout.first_frame_offset);
+    assert!(reader.calls <= 4 + count.div_ceil(256));
+    reader.read = 0;
+    let mut blocks = 0;
+    let mut out = [[0.0; 2]];
+    read_window(
+        &mut reader,
+        &layout,
+        &mut FlacStreamCursor::default(),
+        len,
+        layout.total_samples - 1,
+        &mut out,
+        || {
+            blocks += 1;
+            false
+        },
+    )
+    .unwrap();
+    assert_eq!(out, [[0.25; 2]]);
+    assert!(
+        blocks <= 2 && reader.read <= 128,
+        "{blocks} blocks, {} bytes",
+        reader.read
+    );
+
+    // Check ordering even for points omitted from the retained index.
+    let last = 46 + (count - 1) * 18;
+    bytes[last..last + 8].fill(0);
+    assert!(matches!(
+        scan(
+            &mut Cursor::new(&bytes),
+            len,
+            crate::MAX_RESIDENT_HEADER_COUNT
+        ),
+        Err(ImportError::Invalid("unsorted FLAC SEEKTABLE"))
+    ));
+
+    // Padding alone must not thin the usable first half.
+    let padding = 46 + super::MAX_SEEKPOINTS * 18;
+    bytes[padding..layout.first_frame_offset as usize].fill(0xff);
+    let padded = scan(
+        &mut Cursor::new(&bytes),
+        len,
+        crate::MAX_RESIDENT_HEADER_COUNT,
+    )
+    .unwrap();
+    assert_eq!(padded.seektable.len(), super::MAX_SEEKPOINTS);
+}
