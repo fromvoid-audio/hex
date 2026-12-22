@@ -1039,7 +1039,7 @@ fn verified_hosted_removal_undo_installs_a_fresh_catalog_worker() {
     h.applied(h.context.unwrap());
     let submit = |h: &Harness, request| h.service.as_ref().unwrap().submit(request).unwrap();
     let mut insertion = request(&imported.state, PluginEffectDestination::Track(track));
-    insertion.selection = selection;
+    insertion.selection = selection.into();
     submit(&h, Request::InsertPluginEffect(insertion));
     let inserted = loop {
         let event = h.next_with_audio();

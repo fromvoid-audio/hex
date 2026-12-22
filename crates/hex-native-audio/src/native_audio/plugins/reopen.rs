@@ -396,40 +396,57 @@ impl Plugins {
         }
         // Catalog results are copied choices only. Drop the bounded catalog
         // before Host inspects files and starts its original restore protocol.
-        let selected = self
-            .saved_catalog_selection(state, destination)
-            .map_err(hex_audio::prepared::NativeControlError::failed);
-        let binding = selected.and_then(|selected| {
-            let authored = edits::requested_selection(&input, device)
-                .map_err(hex_audio::prepared::NativeControlError::failed)?;
-
-            let live = self
-                .restart_capture(generation, owner, device, state)
-                .map(|entry| entry.captured.clone());
-            let (restore_state, canonical) = edits::select_edit_restore_states(state, live);
-            self.host
-                .as_ref()
-                .ok_or_else(|| {
-                    hex_audio::prepared::NativeControlError::failed(
-                        "qualified vst3 helper unavailable",
-                    )
-                })?
-                .begin_with_canonical_state_on_control(
-                    control,
-                    hex_audio::plugin_effects::BeginEffectRequest {
-                        selection: catalog_selection(&selected),
+        let binding = if state.type_id() == hex_audio::plugin_effects::clap_state::TYPE_ID {
+            self.load_catalog_cached()
+                .and_then(|catalog| clap::saved(&catalog, state))
+                .map_err(hex_audio::prepared::NativeControlError::failed)
+                .and_then(|selection| {
+                    clap::begin(
+                        control,
+                        &selection,
                         owner,
-                        device_id: device,
-                        graph: restore.context.editor_revision.max(1),
-                        sample_rate: output.sample_rate,
-                        profile: hosting_profile(destination),
-                        restore: Some(restore_state),
-                        timings: None,
-                    },
-                    canonical,
-                )
-                .map(|binding| (binding, authored))
-        });
+                        device,
+                        restore.context.editor_revision.max(1),
+                        Some(state),
+                    )
+                })
+                .map(|binding| (binding, None))
+        } else {
+            let selected = self
+                .saved_catalog_selection(state, destination)
+                .map_err(hex_audio::prepared::NativeControlError::failed);
+            selected.and_then(|selected| {
+                let authored = edits::requested_selection(&input, device)
+                    .map_err(hex_audio::prepared::NativeControlError::failed)?;
+
+                let live = self
+                    .restart_capture(generation, owner, device, state)
+                    .map(|entry| entry.captured.clone());
+                let (restore_state, canonical) = edits::select_edit_restore_states(state, live);
+                self.host
+                    .as_ref()
+                    .ok_or_else(|| {
+                        hex_audio::prepared::NativeControlError::failed(
+                            "qualified vst3 helper unavailable",
+                        )
+                    })?
+                    .begin_with_canonical_state_on_control(
+                        control,
+                        hex_audio::plugin_effects::BeginEffectRequest {
+                            selection: catalog_selection(&selected),
+                            owner,
+                            device_id: device,
+                            graph: restore.context.editor_revision.max(1),
+                            sample_rate: output.sample_rate,
+                            profile: hosting_profile(destination),
+                            restore: Some(restore_state),
+                            timings: None,
+                        },
+                        canonical,
+                    )
+                    .map(|binding| (binding, authored))
+            })
+        };
         match binding {
             Ok((binding, authored)) => {
                 self.sources.push(Source {

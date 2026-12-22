@@ -360,7 +360,7 @@ fn running_hosted_replacement_releases_only_the_original_worker_after_install() 
         )));
         (applied, _) = h.applied(applied);
         let mut insertion = request(&note.state, PluginEffectDestination::Instrument(track));
-        insertion.selection = selected.clone();
+        insertion.selection = selected.clone().into();
         h.run(Request::InsertPluginEffect(insertion));
         let event = terminal(h);
         assert!(
@@ -442,7 +442,7 @@ fn running_hosted_replacement_releases_only_the_original_worker_after_install() 
                 instrument: original,
             },
         );
-        insertion.selection = selected.clone();
+        insertion.selection = selected.clone().into();
         Request::InsertPluginEffect(insertion)
     };
     let offer_replacement = |h: &mut ResidentHarness| {
@@ -845,7 +845,7 @@ fn native_vst3_instrument_bounces_to_new_track_and_in_place() {
     )));
     let (applied, _) = harness.applied(applied);
     let mut insertion = request(&note.state, PluginEffectDestination::Instrument(track));
-    insertion.selection = selected;
+    insertion.selection = selected.into();
     harness
         .service
         .submit(Request::InsertPluginEffect(insertion))
@@ -1416,7 +1416,8 @@ fn second_vst3_instrument_sounds_during_the_same_playback() {
             let catalog =
                 PathBuf::from(std::env::var_os("HEX_TEST_VST3_INSTRUMENT_CATALOG").unwrap());
             insertion.selection =
-                installed_selection(&catalog, bundle, hex_plugin_catalog::PluginRole::Instrument);
+                installed_selection(&catalog, bundle, hex_plugin_catalog::PluginRole::Instrument)
+                    .into();
         }
         harness
             .service
@@ -2126,7 +2127,8 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
                 &PathBuf::from(std::env::var_os("HEX_TEST_VST3_INSTRUMENT_CATALOG").unwrap()),
                 bundle,
                 hex_plugin_catalog::PluginRole::Instrument,
-            ),
+            )
+            .into(),
             destination: PluginEffectDestination::Instrument(track),
             before: None,
             track_device_name: None,
@@ -2139,7 +2141,8 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
                 &PathBuf::from(std::env::var_os("HEX_TEST_VST3_INSTRUMENT_CATALOG").unwrap()),
                 bundle,
                 hex_plugin_catalog::PluginRole::Instrument,
-            );
+            )
+            .into();
         }
         insertion
     };
@@ -2197,7 +2200,8 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
                 &PathBuf::from(std::env::var_os("HEX_TEST_VST3_INSTRUMENT_CATALOG").unwrap()),
                 installed.as_ref().unwrap(),
                 hex_plugin_catalog::PluginRole::Instrument,
-            );
+            )
+            .into();
             harness
                 .service
                 .submit(Request::InsertPluginEffect(insertion))
@@ -5573,7 +5577,7 @@ fn native_vst3_instrument_and_streamed_audio_export() {
     )));
     let (applied, _) = h.applied(applied);
     let mut insertion = request(&note.state, PluginEffectDestination::Instrument(track));
-    insertion.selection = selected;
+    insertion.selection = selected.into();
     h.service
         .submit(Request::InsertPluginEffect(insertion))
         .unwrap();
@@ -5847,7 +5851,7 @@ fn installed_instrument_and_effect_export_with_streamed_audio() {
         (imported, applied)
     };
     let mut insertion = request(&imported.state, PluginEffectDestination::Track(audio_track));
-    insertion.selection = effect;
+    insertion.selection = effect.into();
     h.service
         .submit(Request::InsertPluginEffect(insertion))
         .unwrap();
@@ -5958,7 +5962,7 @@ fn installed_instrument_and_effect_export_with_streamed_audio() {
         &instrument_destination.state,
         PluginEffectDestination::Instrument(track),
     );
-    insertion.selection = instrument.clone();
+    insertion.selection = instrument.clone().into();
     h.service
         .submit(Request::InsertPluginEffect(insertion))
         .unwrap();

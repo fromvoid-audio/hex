@@ -135,7 +135,7 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
         imported.state
     };
     let insert = request(&source_state, PluginEffectDestination::Main);
-    let class = insert.selection.cid;
+    let class = vst3_class(&insert.selection);
     h.run(Request::InsertPluginEffect(insert));
     let before = terminal(&mut h);
     assert!(before.error.is_none());

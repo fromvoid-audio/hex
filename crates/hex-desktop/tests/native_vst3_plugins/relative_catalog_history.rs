@@ -66,7 +66,7 @@ fn relative_catalog_undo_prepares_a_fresh_worker_after_stopped_delete() {
     let document = h.run(Request::Import(files.wav(RATE, 4096))).state;
     let (imported, _) = h.applied(initial);
     let insertion = request(&document, PluginEffectDestination::Main);
-    let class = insertion.selection.cid;
+    let class = vst3_class(&insertion.selection);
     h.service
         .submit(Request::InsertPluginEffect(insertion))
         .unwrap();

@@ -87,7 +87,7 @@ fn assert_running_verified_history(owner: HistoryOwner) {
         }
     };
     let mut insertion = request(&state, destination);
-    insertion.selection = selection.clone();
+    insertion.selection = selection.clone().into();
     submit(&h, Request::InsertPluginEffect(insertion));
     let inserted = loop {
         let event = h.next_with_audio();

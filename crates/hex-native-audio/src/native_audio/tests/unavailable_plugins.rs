@@ -30,7 +30,8 @@ fn unavailable_plugin_insertion_preserves_project_history_and_ordinary_output() 
                 cid: [1; 16],
                 executable_sha256: "01".repeat(32),
                 info_sha256: "02".repeat(32),
-            },
+            }
+            .into(),
             destination: PluginEffectDestination::Track(track),
             before: None,
             track_device_name: None,

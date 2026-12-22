@@ -107,7 +107,7 @@ fn verify_direct_vst3_cut(after_cut: AfterCut) {
     )));
     (applied, _) = h.applied(applied);
     let mut insert = request(&mixed.state, PluginEffectDestination::Instrument(donor));
-    insert.selection = selected;
+    insert.selection = selected.into();
     h.run(Request::InsertPluginEffect(insert));
     let before = terminal(&mut h);
     assert!(before.plugin_effect_complete[0].accepted);

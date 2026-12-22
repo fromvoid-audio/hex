@@ -97,7 +97,7 @@ fn direct_held_vst3_move_preserves_original_worker_on_cancel_and_refusal() {
     )));
     (applied, _) = h.applied(applied);
     let mut insertion = request(&mixed.state, PluginEffectDestination::Instrument(donor));
-    insertion.selection = selected;
+    insertion.selection = selected.into();
     h.run(Request::InsertPluginEffect(insertion));
     let before = terminal(&mut h);
     assert!(before.plugin_effect_complete[0].accepted);

@@ -230,9 +230,9 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
     };
     let mut insert = request(&event.state, PluginEffectDestination::Track(track));
     if with_instrument {
-        insert.selection = signed_effect_selection("tail");
+        insert.selection = signed_effect_selection("tail").into();
     }
-    let class = insert.selection.cid;
+    let class = vst3_class(&insert.selection);
     h.run(Request::InsertPluginEffect(insert));
     let before = terminal(&mut h);
     assert!(before.error.is_none());
