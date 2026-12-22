@@ -302,6 +302,7 @@ mod tests {
             hex_engine::ProcessorChainOwner::Track(track.value()),
             id,
             true,
+            hex_lattice_contract::VST3_DEVICE_TYPE_ID,
             hex_lattice_contract::ForeignProcessorBinding {
                 root: 1,
                 instance: id,

@@ -442,11 +442,15 @@ impl DevicePanelState {
         if self.selected_others.is_empty() {
             return None;
         }
+        Some((track, self.selection_ids()?))
+    }
+
+    pub(in crate::editor) fn selection_ids(&self) -> Option<hex_project::DeviceSelectionIds> {
         let mut ids = Vec::with_capacity(self.selected_others.len() + 1);
         ids.push(self.selected_device?);
         ids.extend(self.selected_others.iter().copied());
         ids.sort_unstable();
-        Some((track, hex_project::DeviceSelectionIds::new(&ids).ok()?))
+        hex_project::DeviceSelectionIds::new(&ids).ok()
     }
 
     pub(in crate::editor) fn is_selected(&self, device: DeviceId) -> bool {

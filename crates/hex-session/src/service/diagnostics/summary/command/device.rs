@@ -113,6 +113,9 @@ pub(super) fn device_command(value: &DeviceCommand) -> Description {
         } => {
             describe!("move_native_source_device"; ["source" => source.value(), "device" => device.value(), "before" => before.map(|id| id.value())]; omitted="")
         }
+        DeviceCommand::GroupDevices { selected, .. } => {
+            describe!("group_devices"; ["device_count" => selected.ids().len()]; omitted="")
+        }
         DeviceCommand::ReparentDevice { device, parent } => {
             describe!("reparent_device"; ["device" => device.value(), "parent" => parent.map(|id| id.value())]; omitted="")
         }

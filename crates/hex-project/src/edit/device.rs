@@ -182,6 +182,7 @@ impl Project {
             | DeviceCommand::InsertDeviceInSection { .. }
             | DeviceCommand::ReorderDevicesInSection { .. }
             | DeviceCommand::MoveNativeSourceDevice { .. }
+            | DeviceCommand::GroupDevices { .. }
             | DeviceCommand::ReparentDevice { .. }
             | DeviceCommand::InsertNestedDevice { .. }
             | DeviceCommand::ReplaceDeviceState { .. }

@@ -124,7 +124,7 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
         Self::with_host_definitions(&[&fixture], prepare)
     }
 
-    /// Test-only helper that exposes multiple synthetic VST3 instrument and
+    /// Test-only helper that exposes multiple synthetic VST3/CLAP instrument and
     /// effect bindings (each with one automated parameter revision) for
     /// `hex-session` boundary tests.
     pub fn with_test_foreign_devices<T>(
@@ -132,6 +132,7 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
             hex_lattice::ProcessorChainOwner,
             u64,
             bool,
+            hex_lattice_contract::DeviceTypeId,
             hex_lattice_contract::ForeignProcessorBinding,
         )],
         revision: std::num::NonZeroU64,
@@ -154,13 +155,14 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
             binding: hex_lattice_contract::ForeignProcessorBinding,
         }
         struct Fixture {
+            format: DeviceTypeId,
             entries: Vec<Entry>,
             revision: std::num::NonZeroU64,
             params: [ForeignParameterCapability; 1],
         }
         impl NativeDeviceMetadata for Fixture {
             fn type_id(&self) -> DeviceTypeId {
-                VST3_DEVICE_TYPE_ID
+                self.format
             }
             fn state_version(&self) -> u32 {
                 1
@@ -169,13 +171,13 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
                 &[]
             }
             fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
-                NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1])
+                NativeDeviceState::new(self.format, 1, vec![1])
             }
             fn migrate_state(
                 &self,
                 state: &NativeDeviceState,
             ) -> Result<NativeDeviceState, DeviceContractError> {
-                if state.type_id() == VST3_DEVICE_TYPE_ID && !state.payload().is_empty() {
+                if state.type_id() == self.format && !state.payload().is_empty() {
                     Ok(state.clone())
                 } else {
                     Err(DeviceContractError::MalformedState)
@@ -244,17 +246,9 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
             }
         }
 
-        let mut entries = Vec::with_capacity(devices.len());
-        for &(owner, device_id, is_instrument, binding) in devices {
-            entries.push(Entry {
-                identity: ProcessorInstanceIdentity::new(owner, device_id)
-                    .map_err(|_| crate::Invalid("invalid processor instance identity"))?,
-                is_instrument,
-                binding,
-            });
-        }
-        let fixture = Fixture {
-            entries,
+        let fixture = |format| Fixture {
+            format,
+            entries: Vec::new(),
             revision,
             params: [ForeignParameterCapability {
                 id: parameter_id,
@@ -262,6 +256,21 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
                 normalized_base_bits: 0.5_f64.to_bits(),
             }],
         };
-        Self::with_host_definitions(&[&fixture], prepare)
+        let mut vst3 = fixture(VST3_DEVICE_TYPE_ID);
+        let mut clap = fixture(hex_lattice_contract::CLAP_DEVICE_TYPE_ID);
+        for &(owner, device_id, is_instrument, format, binding) in devices {
+            let host = match format {
+                VST3_DEVICE_TYPE_ID => &mut vst3,
+                hex_lattice_contract::CLAP_DEVICE_TYPE_ID => &mut clap,
+                _ => return Err(crate::Invalid("unknown test plug-in format")),
+            };
+            host.entries.push(Entry {
+                identity: ProcessorInstanceIdentity::new(owner, device_id)
+                    .map_err(|_| crate::Invalid("invalid processor instance identity"))?,
+                is_instrument,
+                binding,
+            });
+        }
+        Self::with_host_definitions(&[&vst3, &clap], prepare)
     }
 }

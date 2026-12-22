@@ -289,6 +289,7 @@ pub(super) fn catalog_graph_edit_operation(
             | DeviceCommand::LoadInstrument { .. }
             | DeviceCommand::InsertMainDevice { .. }
             | DeviceCommand::InsertReturnDevice { .. }
+            | DeviceCommand::GroupDevices { .. }
             | DeviceCommand::InsertNestedDevice { .. } => Some(GraphEditOperation::InsertDevice),
             DeviceCommand::RemoveDevice(_)
             | DeviceCommand::RemoveDevices { .. }

@@ -879,6 +879,10 @@ impl BounceLock {
             | hex_project::DeviceCommand::ReparentDevice { device, .. } => {
                 device_owner_track(project, *device)
             }
+            hex_project::DeviceCommand::GroupDevices { selected, .. } => selected
+                .ids()
+                .first()
+                .and_then(|id| device_owner_track(project, *id)),
             hex_project::DeviceCommand::InsertNestedDevice { parent, .. } => {
                 device_owner_track(project, *parent)
             }

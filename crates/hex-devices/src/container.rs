@@ -36,6 +36,11 @@ fn encode(mix: f32) -> Result<NativeDeviceState, Error> {
     NativeDeviceState::new(TYPE_ID, 1, mix.to_le_bytes().to_vec())
 }
 
+/// Wrapping an existing chain should keep the entire processed signal.
+pub fn group_state() -> Result<NativeDeviceState, Error> {
+    encode(100.0)
+}
+
 pub fn prepare_owned(
     state: &NativeDeviceState,
     parameters: &[ParameterId],

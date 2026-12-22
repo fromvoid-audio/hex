@@ -412,8 +412,91 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
                     }))
                     .is_err()
             );
+            assert!(editor.execute(group_command(&[ids[0]])).is_err());
             assert_eq!(editor.project().snapshot(), limited);
             assert!(!editor.can_undo());
         }
+    }
+}
+
+fn group_command(ids: &[DeviceId]) -> Command {
+    crate::DeviceCommand::GroupDevices {
+        selected: crate::DeviceSelectionIds::new(ids).unwrap(),
+        state: crate::default_instrument_state().unwrap(),
+    }
+    .into()
+}
+
+fn wrap(editor: &mut Editor, ids: &[DeviceId]) -> DeviceId {
+    let Created::Device(id) = editor.execute(group_command(ids)).unwrap() else {
+        panic!("container")
+    };
+    id
+}
+
+#[test]
+fn grouping_wraps_complete_units_in_order_and_undoes_in_one_step() {
+    for kind in 0..3 {
+        let (mut editor, owner, ids, _) = fixture(kind);
+        let mut before = editor.project().snapshot();
+        let group = wrap(&mut editor, &[ids[6], ids[5], ids[4]]);
+        let devices = chain(editor.project(), owner);
+        assert_eq!(devices[4].id(), group);
+        assert_eq!(devices[5].parent(), Some(group));
+        assert_eq!(devices[6].parent(), Some(ids[4]));
+        assert_eq!(devices[7].parent(), Some(group));
+        assert_eq!(
+            devices
+                .iter()
+                .filter(|d| d.id() != group)
+                .map(Device::id)
+                .collect::<Vec<_>>(),
+            ids
+        );
+        let after = editor.project().snapshot();
+        before.next_id = after.next_id;
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), before);
+        assert!(editor.redo());
+        assert_eq!(editor.project().snapshot(), after);
+    }
+}
+
+#[test]
+fn grouping_one_nested_unit_keeps_its_parent_and_descendants() {
+    for kind in 0..3 {
+        let (mut editor, owner, ids, _) = fixture(kind);
+        let group = wrap(&mut editor, &[ids[1]]);
+        let devices = chain(editor.project(), owner);
+        assert_eq!(devices[1].id(), group);
+        assert_eq!(devices[1].parent(), Some(ids[0]));
+        assert_eq!(devices[2].parent(), Some(group));
+        assert_eq!(devices[3].parent(), Some(ids[1]));
+        assert_eq!(devices[4].parent(), Some(ids[0]));
+    }
+}
+
+#[test]
+fn grouping_gathers_siblings_at_first_position_and_rejects_mixed_selections() {
+    let (mut editor, owner, ids, _) = fixture(0);
+    let group = wrap(&mut editor, &[ids[6], ids[0]]);
+    let devices = chain(editor.project(), owner);
+    assert_eq!(
+        devices.iter().map(Device::id).collect::<Vec<_>>(),
+        [
+            group, ids[0], ids[1], ids[2], ids[3], ids[6], ids[4], ids[5]
+        ]
+    );
+    assert_eq!(devices[5].parent(), Some(group));
+    assert_eq!(devices[6].parent(), None);
+
+    let (mut editor, _, ids, instrument) = fixture(2);
+    let before = editor.project().snapshot();
+    for pair in [[ids[1], ids[4]], [ids[0], ids[4]], [instrument, ids[4]]] {
+        let selected = crate::DeviceSelectionIds::new(&pair).unwrap();
+        assert!(!editor.project().can_group_devices(&selected));
+        assert!(editor.execute(group_command(&pair)).is_err());
+        assert_eq!(editor.project().snapshot(), before);
+        assert!(!editor.can_undo());
     }
 }

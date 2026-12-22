@@ -336,6 +336,7 @@ impl Command {
                 | DeviceCommand::PasteDevicesInSection { .. }
                 | DeviceCommand::MoveNativeSourceDevice { .. }
                 | DeviceCommand::InsertNestedDevice { .. }
+                | DeviceCommand::GroupDevices { .. }
                 | DeviceCommand::ReparentDevice { .. }
                 | DeviceCommand::ReplaceDeviceModulation { .. }
                 | DeviceCommand::ManualDeviceEdit { .. }
