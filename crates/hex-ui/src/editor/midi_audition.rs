@@ -46,6 +46,14 @@ impl MidiAudition {
         }
     }
 
+    /// Only a preview still waiting to sound needs a fallback after the edit.
+    /// A finished gate no longer has a live trigger, but must not play twice.
+    pub(super) fn preview_pending(&self, clip: ClipId) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|intent| intent.origin == Origin::Clip(clip) && intent.epoch.is_none())
+    }
+
     pub(super) fn active_matches_bank(&self, clip: ClipId, notes: &[(u8, u8)]) -> bool {
         self.active.as_ref().is_some_and(|active| {
             active.intent.origin == Origin::Clip(clip)
