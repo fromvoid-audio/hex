@@ -2271,20 +2271,73 @@ fn loop_time_preserves_gaps_and_restarts_inside_midi_cycles_atomically() {
     repeat(&mut e, 3, 5);
     for id in tracks {
         let row = e.project().track(id).unwrap();
-        let clip = row.midi_clips().iter().find(|c| c.start() == b(3)).unwrap();
-        assert_eq!(clip.length(), b(4));
-        assert_eq!(clip.loop_end().raw() - clip.loop_start().raw(), b(2).raw());
-        assert!(
-            row.midi_clips()
-                .iter()
-                .any(|c| c.start() == b(1) && c.length() == b(2))
-        );
+        assert_eq!(row.midi_clips().len(), 2);
+        let clip = row.midi_clips().iter().find(|c| c.start() == b(1)).unwrap();
+        assert_eq!(clip.length(), b(6));
+        assert_eq!((clip.loop_start(), clip.loop_end()), (b(2), b(4)));
+        assert_eq!(clip.source_start(), BeatTime::ZERO);
         assert!(
             row.midi_clips()
                 .iter()
                 .any(|c| c.start() == b(7) && c.length() == b(10))
         );
     }
+    before.next_id = e.project().next_identity();
+    assert!(e.undo());
+    assert!(e.undo());
+    assert_eq!(e.project().snapshot(), before);
+}
+
+#[test]
+fn loop_time_keeps_audio_intro_once_across_an_old_repeat_boundary() {
+    let mut e = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported {
+        clip: original,
+        track,
+        ..
+    } = e
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "loop".into(),
+            path: "loop.wav".into(),
+            sample_rate: 48_000,
+            frames: 10_000,
+        }))
+        .unwrap()
+    else {
+        panic!()
+    };
+    let step = e.project().loop_step(original).unwrap();
+    e.execute(e.project().duplicate_as_loop(step).unwrap())
+        .unwrap();
+    let mut before = e.project().snapshot();
+    let range = hex_project::TimeRange::new(vec![track], 8_000, 11_000).unwrap();
+    let repeat = |extend| {
+        Command::from(hex_project::ClipCommand::LoopTimeRange {
+            range: range.clone(),
+            extend,
+        })
+    };
+    let Created::Clip(id) = e.execute(repeat(false)).unwrap() else {
+        panic!()
+    };
+    assert_ne!(id, original);
+    let clip = e.project().clip(id).unwrap();
+    assert_eq!((clip.start(), clip.duration()), (0, 14_000));
+    let projection = hex_project::AudioViewProjection::new(clip, e.project().tempo_map()).unwrap();
+    let first = projection.occurrence(0).unwrap();
+    let second = projection.occurrence(1).unwrap();
+    assert_eq!((first.root_start, first.root_end), (0, 11_000));
+    assert_eq!((second.root_start, second.root_end), (8_000, 11_000));
+    assert_eq!(e.execute(repeat(true)).unwrap(), Created::Clip(id));
+    assert_eq!(e.project().clip(id).unwrap().duration(), 17_000);
+    assert!(
+        e.project()
+            .track(track)
+            .unwrap()
+            .clips()
+            .iter()
+            .any(|c| c.start() == 17_000 && c.duration() == 3_000)
+    );
     before.next_id = e.project().next_identity();
     assert!(e.undo());
     assert!(e.undo());

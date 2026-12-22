@@ -872,10 +872,10 @@ fn shift_d_starts_a_fresh_cycle_inside_an_existing_loop(cx: &mut TestAppContext)
         let clip = p.tracks()[0]
             .clips()
             .iter()
-            .find(|c| c.start() == 150_000)
+            .find(|c| c.start() == 144_000)
             .unwrap();
         assert_ne!(clip.id(), id);
-        assert_eq!(clip.duration(), 12_000);
+        assert_eq!(clip.duration(), 18_000);
         assert_eq!(
             hex_project::AudioViewProjection::new(clip, p.tempo_map())
                 .unwrap()
@@ -890,9 +890,9 @@ fn shift_d_starts_a_fresh_cycle_inside_an_existing_loop(cx: &mut TestAppContext)
         let clip = p.tracks()[0]
             .clips()
             .iter()
-            .find(|c| c.start() == 150_000)
+            .find(|c| c.start() == 144_000)
             .unwrap();
-        assert_eq!(clip.duration(), 18_000);
+        assert_eq!(clip.duration(), 24_000);
     });
     visual.simulate_event(gpui::ModifiersChangedEvent::default());
     visual.simulate_keystrokes("shift-d");
@@ -902,9 +902,9 @@ fn shift_d_starts_a_fresh_cycle_inside_an_existing_loop(cx: &mut TestAppContext)
         let clip = p.tracks()[0]
             .clips()
             .iter()
-            .find(|c| c.start() == 150_000)
+            .find(|c| c.start() == 144_000)
             .unwrap();
-        assert_eq!(clip.duration(), 36_000);
+        assert_eq!(clip.duration(), 48_000);
         assert_eq!(
             hex_project::AudioViewProjection::new(clip, p.tempo_map())
                 .unwrap()
