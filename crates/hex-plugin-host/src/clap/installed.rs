@@ -266,7 +266,16 @@ impl InstalledClapEffect {
         Ok(block)
     }
 
-    /// Capture after the worker has stopped receiving blocks, then reap.
+    /// Capture on the owning worker, between serialized process requests.
+    pub fn capture_on_control(&mut self) -> Result<NativeDeviceState, String> {
+        let identity = clap::decode(&self.state)
+            .map_err(|e| e.to_string())?
+            .identity;
+        capture(&mut self.session, identity)?
+            .with_host_metadata_from(&self.state)
+            .map_err(|_| "clap host metadata changed".into())
+    }
+
     pub fn finish(mut self) -> Result<NativeDeviceState, String> {
         self.close_editor()?;
         let token = self.session.token();
@@ -274,12 +283,7 @@ impl InstalledClapEffect {
             .stop_processing(token)
             .map_err(|e| e.to_string())?;
         self.session.deactivate(token).map_err(|e| e.to_string())?;
-        let identity = clap::decode(&self.state)
-            .map_err(|e| e.to_string())?
-            .identity;
-        let state = capture(&mut self.session, identity)?
-            .with_host_metadata_from(&self.state)
-            .map_err(|_| "clap host metadata changed")?;
+        let state = self.capture_on_control()?;
         self.session
             .destroy_and_unload(token)
             .map_err(|e| e.to_string())?;

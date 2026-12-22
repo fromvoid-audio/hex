@@ -2,6 +2,19 @@
 use super::*;
 
 impl PublicationControl {
+    /// Control worker only. Wait for one bounded reply without suspending the graph.
+    pub fn capture_clap_on_control(
+        &self,
+        binding: Binding,
+    ) -> Result<NativeDeviceState, NativeControlError> {
+        if self.status.closing.load(Acquire) {
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
+        }
+        self.candidate_root.capture_clap_on_control(binding)
+    }
+
     /// Queue a visibility change, or pass None to poll the same live helper.
     pub fn clap_editor_on_control(
         &self,

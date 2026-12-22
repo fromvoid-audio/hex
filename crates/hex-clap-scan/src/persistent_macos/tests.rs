@@ -613,6 +613,7 @@ fn rpc_response_malformed_or_stale_faults_and_reaps_helper_for_any_opcode() {
             stdout,
             stderr_reader: None,
             direct_reaped: false,
+            live: false,
             exit_status: None,
             captured_stderr: String::new(),
         }

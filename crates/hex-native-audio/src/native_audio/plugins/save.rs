@@ -207,6 +207,9 @@ impl Plugins {
             if !edits::original_state(control, entry.binding, Some(cancellation))?
                 .processing_eq(&entry.expected)
             {
+                if entry.expected.type_id() == hex_audio::plugin_effects::clap_state::TYPE_ID {
+                    return Err("clap capture source differs from canonical device".into());
+                }
                 loop {
                     edits::check_cancel(Some(cancellation))?;
                     match control.native_source_approves_captured_state_on_control(
@@ -226,6 +229,29 @@ impl Plugins {
                 }
             }
         }
+        // CLAP snapshots need no VST3 parameter-reader or controller lease.
+        // Capture only after checking the original state of every requested device.
+        let mut captures = Vec::new();
+        captures
+            .try_reserve_exact(wanted.len())
+            .map_err(|_| "plugin capture inventory unavailable")?;
+        for entry in &wanted {
+            if entry.expected.type_id() == hex_audio::plugin_effects::clap_state::TYPE_ID {
+                edits::check_cancel(Some(cancellation))?;
+                let captured = control
+                    .capture_clap_on_control(entry.binding)
+                    .map_err(|e| e.to_string())?;
+                captures.push(PluginStateCapture {
+                    owner: entry.owner,
+                    device_id: entry.device,
+                    expected: entry.expected.clone(),
+                    captured,
+                });
+            }
+        }
+        wanted.retain(|entry| {
+            entry.expected.type_id() != hex_audio::plugin_effects::clap_state::TYPE_ID
+        });
         let idle_source = if input.flush_idle_editor_input() {
             self.flush_idle_editor_before_save(control, input.context(), cancellation, &mut wanted)?
         } else {
@@ -313,10 +339,6 @@ impl Plugins {
         if let Some(reason) = failure {
             return Err(reason);
         }
-        let mut captures = Vec::new();
-        captures
-            .try_reserve_exact(wanted.len())
-            .map_err(|_| "vst3 captured state allocation failed")?;
         let mut staged_frontiers = Vec::new();
         if input.flush_idle_editor_input() {
             let _ = staged_frontiers.try_reserve_exact(wanted.len());
