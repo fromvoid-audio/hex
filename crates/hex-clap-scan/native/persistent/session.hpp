@@ -2,6 +2,9 @@
 // Isolated CLAP plugin session ownership: dlopen/dlsym, port/param validation,
 // lifecycle log, GUI state, and clean teardown/unload.
 
+#ifdef HEX_CLAP_LIVE
+#import <AppKit/AppKit.h>
+#endif
 #include "audio_worker.hpp"
 #include "../macos_runtime.hpp"
 #include "../platform_identity.hpp"
@@ -38,6 +41,11 @@ struct Session {
   bool faulted = false;
 
   // Embedded Cocoa GUI lifecycle state (main thread only; zero pointers escape IPC)
+#ifdef HEX_CLAP_LIVE
+  NSWindow* editor = nil;
+  bool editor_close_requested = false;
+  bool editor_launched = false;
+#endif
   bool gui_created = false;
   bool gui_visible = false;
   bool gui_parent_attached = false;
@@ -101,6 +109,10 @@ struct Session {
     if (gui->destroy) {
       gui->destroy(plugin);
     }
+#ifdef HEX_CLAP_LIVE
+    [editor orderOut:nil];
+    editor = nil;
+#endif
     host.service_main(plugin);
     uint32_t refused = 0;
     {

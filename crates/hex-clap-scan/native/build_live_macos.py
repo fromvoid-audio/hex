@@ -24,6 +24,7 @@ def build(sdk: Path, output: Path) -> None:
         subprocess.run(
             ["xcrun", "clang++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
              "-arch", "arm64", "-DHEX_CLAP_LIVE", "-I", sdk / "include",
+             "-x", "objective-c++", "-fobjc-arc", "-framework", "AppKit",
              NATIVE / "persistent_helper.cpp", "-pthread", "-o", binary],
             check=True, timeout=90,
         )
