@@ -1088,33 +1088,37 @@ fn verbatim_matches_bitwise_output_at_every_channel_offset() {
 
 #[test]
 fn reordered_checksummed_frames_fail_import_and_random_access() {
-    let mut bytes = encode_test_flac(48_000, 1, 16, 16, &[vec![7; 32]], false, false);
-    let len = bytes.len() as u64;
-    let layout = scan(
-        &mut Cursor::new(&bytes),
-        len,
-        crate::MAX_RESIDENT_HEADER_COUNT,
-    )
-    .unwrap();
-    let frames = &mut bytes[layout.first_frame_offset as usize..];
-    frames.rotate_left(frames.len() / 2);
-    assert!(matches!(
-        super::decode(&bytes, 32, 32, &crate::NOT_CANCELLED),
-        Err(ImportError::Invalid("FLAC frame stream has sample gap"))
-    ));
-    // Starting at sample 16 used to mask the initial gap.
-    assert!(matches!(
-        read_window(
+    for min_block in [16_u16, 32] {
+        let mut bytes = encode_test_flac(48_000, 1, 16, 32, &[vec![7; 64]], false, false);
+        bytes[8..10].copy_from_slice(&min_block.to_be_bytes());
+        super::decode(&bytes, 64, 64, &crate::NOT_CANCELLED).unwrap();
+        let len = bytes.len() as u64;
+        let layout = scan(
             &mut Cursor::new(&bytes),
-            &layout,
-            &mut FlacStreamCursor::default(),
             len,
-            16,
-            &mut [[0.0; 2]; 1],
-            || false
-        ),
-        Err(ImportError::Invalid("FLAC frame stream has sample gap"))
-    ));
+            crate::MAX_RESIDENT_HEADER_COUNT,
+        )
+        .unwrap();
+        let frames = &mut bytes[layout.first_frame_offset as usize..];
+        frames.rotate_left(frames.len() / 2);
+        assert!(matches!(
+            super::decode(&bytes, 64, 64, &crate::NOT_CANCELLED),
+            Err(ImportError::Invalid("FLAC frame stream has sample gap"))
+        ));
+        // Starting at sample 32 used to mask the initial gap.
+        assert!(matches!(
+            read_window(
+                &mut Cursor::new(&bytes),
+                &layout,
+                &mut FlacStreamCursor::default(),
+                len,
+                32,
+                &mut [[0.0; 2]; 1],
+                || false
+            ),
+            Err(ImportError::Invalid("FLAC frame stream has sample gap"))
+        ));
+    }
 }
 
 #[test]

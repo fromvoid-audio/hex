@@ -90,7 +90,7 @@ fn sample_scale(bps: u16) -> f64 {
 pub(super) struct DecodedFrameInfo {
     pub(super) block_size: usize,
     pub(super) bits_per_sample: u16,
-    pub(super) sample_number: Option<u64>,
+    pub(super) sample_number: u64,
 }
 
 pub(super) fn decode_frame_into(
@@ -269,15 +269,13 @@ pub(super) fn decode_frame_into(
     }
 
     let sample_number = if variable_block_size {
-        Some(coded_num)
-    } else if layout.min_block_size == layout.max_block_size {
-        Some(
-            coded_num
-                .checked_mul(u64::from(layout.min_block_size))
-                .ok_or(ImportError::Invalid("FLAC sample position overflow"))?,
-        )
+        coded_num
     } else {
-        None
+        // Fixed frames are numbered by the nominal stride. A shorter final
+        // block can lower the reported minimum without changing that stride.
+        coded_num
+            .checked_mul(u64::from(layout.max_block_size))
+            .ok_or(ImportError::Invalid("FLAC sample position overflow"))?
     };
 
     Ok(DecodedFrameInfo {
