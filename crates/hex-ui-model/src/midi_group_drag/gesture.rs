@@ -1,6 +1,6 @@
 //! Interactive pointer-driven group move, edge-resize, and copy gestures.
 
-use super::batch::{GroupNote, nudge_updates, resize_delta, resolve_common_delta};
+use super::batch::{GroupLimits, GroupNote, nudge_updates};
 use crate::midi_drag::{self, HitKind, MidiGrid};
 use hex_project::{BeatTime, ClipId, MidiNoteUpdate, NoteId};
 use std::sync::Arc;
@@ -46,6 +46,7 @@ pub struct GroupGesture {
     clip: ClipId,
     selection_epoch: u64,
     originals: Arc<[GroupNote]>,
+    limits: GroupLimits,
     pointer_beat: u64,
     pointer_pitch: u8,
     bounds: [f32; 4],
@@ -69,30 +70,13 @@ impl GroupGesture {
     }
 
     pub fn begin(mut start: GroupStart) -> Option<Self> {
-        if start.originals.is_empty()
-            || (!start.copy && start.originals.len() < 2)
-            || start.originals.len() > hex_project::midi_note_capacity()
-            || start.beat_span == 0
-            || start.clip_length == 0
-        {
+        if (!start.copy && start.originals.len() < 2) || start.beat_span == 0 {
             return None;
         }
+        let limits = GroupLimits::for_drag(&start.originals, start.clip_length).ok()?;
         start.originals.sort_unstable_by_key(|note| note.id);
         for pair in start.originals.windows(2) {
             if pair[0].id == pair[1].id {
-                return None;
-            }
-        }
-        for note in &start.originals {
-            if note.duration == 0
-                || note.pitch > 127
-                || note.channel > 15
-                || !(1..=127).contains(&note.velocity)
-                || note
-                    .start
-                    .checked_add(note.duration)
-                    .is_none_or(|end| end > start.clip_length)
-            {
                 return None;
             }
         }
@@ -158,6 +142,7 @@ impl GroupGesture {
             clip: start.clip,
             selection_epoch: start.selection_epoch,
             originals: Arc::from(start.originals),
+            limits,
             pointer_beat,
             pointer_pitch,
             bounds: start.bounds,
@@ -217,12 +202,7 @@ impl GroupGesture {
         };
         let (desired_delta, source_prefix) =
             if matches!(self.kind, HitKind::Move | HitKind::ResizeLeading) {
-                let first = self
-                    .originals
-                    .iter()
-                    .map(|note| note.start)
-                    .min()
-                    .unwrap_or(0);
+                let first = self.limits.min_start;
                 let requested = i128::from(first) + desired_delta;
                 let requested = if self.kind == HitKind::ResizeLeading {
                     requested.max(self.beat_start.min(0))
@@ -242,26 +222,21 @@ impl GroupGesture {
             } else {
                 (desired_delta, 0)
             };
-        let resolved = if self.kind == HitKind::Move {
-            resolve_common_delta(
-                &self.originals,
-                u64::MAX,
+        let (delta, pitch_delta) = if self.kind == HitKind::Move {
+            self.limits.movement(
                 desired_delta + i128::from(source_prefix),
                 i16::from(pointer_pitch) - i16::from(self.pointer_pitch),
             )
         } else {
-            resize_delta(
-                &self.originals,
-                u64::MAX,
+            let Ok(delta) = self.limits.resize_delta(
                 self.kind,
                 desired_delta,
                 grid.minimum_gate(),
                 source_prefix,
-            )
-            .map(|delta| (delta, 0))
-        };
-        let Ok((delta, pitch_delta)) = resolved else {
-            return false;
+            ) else {
+                return false;
+            };
+            (delta, 0)
         };
         if self.delta == delta
             && self.pitch_delta == pitch_delta
@@ -343,6 +318,7 @@ impl GroupGesture {
             revision: note.revision,
             clip: note.clip,
             selection_epoch,
+            limits: GroupLimits::for_drag(&originals, note.clip_length)?,
             originals: Arc::from(originals),
             pointer_beat: pointer_beat_raw,
             pointer_pitch,
@@ -480,8 +456,9 @@ impl GroupGesture {
 
 #[cfg(test)]
 mod tests {
-    use super::{GroupContext, GroupGesture, GroupStart, HitKind, resolve_common_delta};
+    use super::{GroupContext, GroupGesture, GroupStart, HitKind};
     use crate::midi_drag::MidiGrid;
+    use crate::midi_group_drag::resolve_common_delta;
     use crate::midi_group_drag::test_support::{BOUNDS, CLIP, Fixture, fixture};
     use hex_project::BeatTime;
 

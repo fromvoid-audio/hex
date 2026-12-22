@@ -129,39 +129,98 @@ pub fn resolve_common_delta(
     requested_time: i128,
     requested_pitch: i16,
 ) -> Result<(i128, i16), &'static str> {
-    if originals.is_empty()
-        || originals.len() > hex_project::midi_note_capacity()
-        || clip_length == 0
-    {
-        return Err("invalid selected midi note set");
-    }
-    let mut min_start = u64::MAX;
-    let mut max_end = 0_u64;
-    let mut min_pitch = 127_u8;
-    let mut max_pitch = 0_u8;
-    for note in originals {
-        if note.duration == 0
-            || note.pitch > 127
-            || note.channel > 15
-            || !(1..=127).contains(&note.velocity)
+    Ok(GroupLimits::new(originals, clip_length)?.movement(requested_time, requested_pitch))
+}
+
+/// Extrema of an immutable selection. Only the shortest note constrains
+/// shrinking, even when the snap modifier changes the minimum gate mid-drag.
+#[derive(Clone, Copy)]
+pub(super) struct GroupLimits {
+    pub(super) min_start: u64,
+    room_after: u64,
+    shortest: u64,
+    min_pitch: u8,
+    max_pitch: u8,
+}
+
+impl GroupLimits {
+    fn new(originals: &[GroupNote], clip_length: u64) -> Result<Self, &'static str> {
+        if originals.is_empty()
+            || originals.len() > hex_project::midi_note_capacity()
+            || clip_length == 0
         {
-            return Err("invalid selected midi note");
+            return Err("invalid selected midi note set");
         }
-        let end = note
-            .start
-            .checked_add(note.duration)
-            .filter(|end| *end <= clip_length)
-            .ok_or("selected midi note exceeds clip bounds")?;
-        min_start = min_start.min(note.start);
-        max_end = max_end.max(end);
-        min_pitch = min_pitch.min(note.pitch);
-        max_pitch = max_pitch.max(note.pitch);
+        let mut min_start = u64::MAX;
+        let mut max_end = 0_u64;
+        let mut min_pitch = 127_u8;
+        let mut max_pitch = 0_u8;
+        let mut shortest = u64::MAX;
+        for note in originals {
+            if note.duration == 0
+                || note.pitch > 127
+                || note.channel > 15
+                || !(1..=127).contains(&note.velocity)
+            {
+                return Err("invalid selected midi note");
+            }
+            let end = note
+                .start
+                .checked_add(note.duration)
+                .filter(|end| *end <= clip_length)
+                .ok_or("selected midi note exceeds clip bounds")?;
+            shortest = shortest.min(note.duration);
+            min_start = min_start.min(note.start);
+            max_end = max_end.max(end);
+            min_pitch = min_pitch.min(note.pitch);
+            max_pitch = max_pitch.max(note.pitch);
+        }
+        Ok(Self {
+            min_start,
+            room_after: clip_length - max_end,
+            shortest,
+            min_pitch,
+            max_pitch,
+        })
     }
-    let minimum_time = -i128::from(min_start);
-    let maximum_time = i128::from(clip_length - max_end);
-    let time = requested_time.clamp(minimum_time, maximum_time);
-    let pitch = requested_pitch.clamp(-i16::from(min_pitch), i16::from(127 - max_pitch));
-    Ok((time, pitch))
+
+    /// Validate against the captured clip, then allow pointer edits to grow it.
+    pub(super) fn for_drag(
+        originals: &[GroupNote],
+        clip_length: u64,
+    ) -> Result<Self, &'static str> {
+        let mut limits = Self::new(originals, clip_length)?;
+        limits.room_after += u64::MAX - clip_length;
+        Ok(limits)
+    }
+
+    pub(super) fn movement(self, requested_time: i128, requested_pitch: i16) -> (i128, i16) {
+        let time = requested_time.clamp(-i128::from(self.min_start), i128::from(self.room_after));
+        let pitch =
+            requested_pitch.clamp(-i16::from(self.min_pitch), i16::from(127 - self.max_pitch));
+        (time, pitch)
+    }
+
+    pub(super) fn resize_delta(
+        self,
+        kind: HitKind,
+        requested: i128,
+        minimum: u64,
+        source_prefix: u64,
+    ) -> Result<i128, &'static str> {
+        if minimum == 0 {
+            return Err("invalid group resize");
+        }
+        let shrink = i128::from(self.shortest.saturating_sub(minimum));
+        Ok(match kind {
+            HitKind::Move => return Err("invalid group resize"),
+            HitKind::ResizeLeading => requested.clamp(
+                -i128::from(self.min_start) - i128::from(source_prefix),
+                shrink,
+            ),
+            HitKind::ResizeTrailing => requested.clamp(-shrink, i128::from(self.room_after)),
+        })
+    }
 }
 
 /// Build one validated batch for a keyboard nudge. A common zero delta is a
@@ -198,48 +257,11 @@ pub fn nudge_updates(
     Ok(Some(updates))
 }
 
-/// One common edge delta keeps each member's opposite edge anchored. The
-/// shortest member limits shrinking; preexisting sub-grid notes never jump to
-/// a longer gate merely because a resize begins. Only explicit pointer motion
-/// changes geometry; trailing edges may extend past the captured source and
-/// leading edges may extend into a validated `source_prefix`.
-pub(super) fn resize_delta(
-    originals: &[GroupNote],
-    length: u64,
-    kind: HitKind,
-    requested: i128,
-    minimum: u64,
-    source_prefix: u64,
-) -> Result<i128, &'static str> {
-    if kind == HitKind::Move || minimum == 0 {
-        return Err("invalid group resize");
-    }
-    // Reuse the same malformed note and source bounds checks as group movement.
-    resolve_common_delta(originals, length, 0, 0)?;
-    let mut lower = i128::MIN;
-    let mut upper = i128::MAX;
-    for note in originals {
-        let minimum = minimum.min(note.duration);
-        if kind == HitKind::ResizeLeading {
-            lower = lower.max(-i128::from(note.start) - i128::from(source_prefix));
-            upper = upper.min(i128::from(note.duration - minimum));
-        } else {
-            lower = lower.max(i128::from(minimum) - i128::from(note.duration));
-            let end = note
-                .start
-                .checked_add(note.duration)
-                .ok_or("invalid group resize end")?;
-            upper = upper.min(i128::from(length - end));
-        }
-    }
-    Ok(requested.clamp(lower, upper))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        GroupNote, GroupParameter, HitKind, capture_selected_notes, nudge_updates,
-        parameter_updates, resize_delta,
+        GroupLimits, GroupNote, GroupParameter, HitKind, capture_selected_notes, nudge_updates,
+        parameter_updates,
     };
     use crate::midi_group_drag::test_support::{CLIP, fixture};
     use hex_project::{BeatTime, Command};
@@ -248,69 +270,71 @@ mod tests {
     fn resize_delta_clamps_bounds_and_rejects_invalid_inputs() {
         let beat = BeatTime::ONE.raw();
         let f = fixture(&[(beat / 2, beat, 60), (2 * beat, beat / 8, 64)]);
+        let limits = GroupLimits::new(&f.notes, CLIP).unwrap();
         assert_eq!(
-            resize_delta(
-                &f.notes,
-                CLIP,
-                HitKind::ResizeLeading,
-                i128::MIN,
-                beat / 4,
-                0
-            )
-            .unwrap(),
+            limits
+                .resize_delta(HitKind::ResizeLeading, i128::MIN, beat / 4, 0)
+                .unwrap(),
             -i128::from(beat / 2)
         );
         assert_eq!(
-            resize_delta(
-                &f.notes,
-                CLIP,
-                HitKind::ResizeLeading,
-                i128::MAX,
-                beat / 4,
-                0
-            )
-            .unwrap(),
+            limits
+                .resize_delta(HitKind::ResizeLeading, i128::MAX, beat / 4, 0)
+                .unwrap(),
             0
         );
         assert_eq!(
-            resize_delta(
-                &f.notes,
-                CLIP,
-                HitKind::ResizeTrailing,
-                i128::MIN,
-                beat / 4,
-                0
-            )
-            .unwrap(),
+            limits
+                .resize_delta(HitKind::ResizeTrailing, i128::MIN, beat / 4, 0)
+                .unwrap(),
             0
         );
         assert_eq!(
-            resize_delta(
-                &f.notes,
-                u64::MAX,
-                HitKind::ResizeTrailing,
-                i128::MAX,
-                beat / 4,
-                0
-            )
-            .unwrap(),
+            GroupLimits::for_drag(&f.notes, CLIP)
+                .unwrap()
+                .resize_delta(HitKind::ResizeTrailing, i128::MAX, beat / 4, 0)
+                .unwrap(),
             i128::from(u64::MAX - 2 * beat - beat / 8)
         );
-        assert!(resize_delta(&f.notes, CLIP, HitKind::ResizeLeading, 0, 0, 0).is_err());
-        assert!(resize_delta(&[], CLIP, HitKind::ResizeLeading, 0, 1, 0).is_err());
         assert!(
-            resize_delta(
+            limits
+                .resize_delta(HitKind::ResizeLeading, 0, 0, 0)
+                .is_err()
+        );
+        assert!(GroupLimits::new(&[], CLIP).is_err());
+        assert!(
+            GroupLimits::new(
                 &[GroupNote {
                     start: u64::MAX,
                     ..f.notes[0]
                 }],
-                CLIP,
-                HitKind::ResizeTrailing,
-                1,
-                1,
-                0
+                CLIP
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn drag_limits_follow_the_earliest_shortest_and_latest_notes_independently() {
+        let f = fixture(&[(80, 5, 65), (10, 20, 100), (90, 30, 2)]);
+        let limits = GroupLimits::for_drag(&f.notes, CLIP).unwrap();
+        assert_eq!(limits.movement(i128::MIN, i16::MAX), (-10, 27));
+        assert_eq!(
+            limits.movement(i128::MAX, i16::MIN),
+            (i128::from(u64::MAX - 120), -2)
+        );
+        assert_eq!(
+            limits.resize_delta(HitKind::ResizeLeading, -50, 2, 7),
+            Ok(-17)
+        );
+        assert_eq!(limits.resize_delta(HitKind::ResizeLeading, 50, 2, 0), Ok(3));
+        assert_eq!(
+            limits.resize_delta(HitKind::ResizeTrailing, -50, 2, 0),
+            Ok(-3)
+        );
+        assert_eq!(
+            limits.resize_delta(HitKind::ResizeTrailing, -50, 8, 0),
+            Ok(0)
         );
     }
 
