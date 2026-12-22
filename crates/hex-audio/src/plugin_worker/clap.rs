@@ -18,18 +18,25 @@ pub enum ClapEditorStatus {
     Failed,
 }
 
+type CaptureResult = Result<hex_lattice_contract::NativeDeviceState, String>;
+type CaptureQueue = Arc<crossbeam_queue::ArrayQueue<std::sync::mpsc::SyncSender<CaptureResult>>>;
+
 pub(super) struct Instance {
     pub(super) effect: InstalledClapEffect,
     editor: Arc<AtomicU8>,
+    captures: CaptureQueue,
     last_poll: Instant,
 }
 
 impl Instance {
     pub(super) fn pending(&self) -> bool {
-        matches!(self.editor.load(Acquire), SHOW | HIDE)
+        !self.captures.is_empty() || matches!(self.editor.load(Acquire), SHOW | HIDE)
     }
 
     pub(super) fn service_editor(&mut self) {
+        if let Some(reply) = self.captures.pop() {
+            let _ = reply.try_send(self.effect.capture_on_control());
+        }
         let observed = self.editor.load(Acquire);
         let result = match observed {
             SHOW => self.effect.show_editor().map(|()| true),
@@ -55,20 +62,30 @@ impl Instance {
 pub struct ClapWorker {
     pub(super) reaper: Reaper,
     editor: Arc<AtomicU8>,
+    captures: CaptureQueue,
 }
 impl ClapWorker {
     pub fn start(effect: InstalledClapEffect) -> Result<(Self, Callback), String> {
         let (control, callback, worker) = channel(effect.binding(), effect.quantum_frames())
             .map_err(|e| format!("clap channel refused: {e:?}"))?;
         let editor = Arc::new(AtomicU8::new(CLOSED));
+        let captures = Arc::new(crossbeam_queue::ArrayQueue::new(1));
         let instance = Instance {
+            captures: Arc::clone(&captures),
             effect,
             editor: Arc::clone(&editor),
             last_poll: Instant::now(),
         };
         let reaper = spawn_processor(control, worker, Processor::Clap(Box::new(instance)))
             .map_err(|e| e.to_string())?;
-        Ok((Self { reaper, editor }, callback))
+        Ok((
+            Self {
+                reaper,
+                editor,
+                captures,
+            },
+            callback,
+        ))
     }
     #[cfg(test)]
     pub(crate) fn wait_for_test(&self, target: u64) {
@@ -88,21 +105,22 @@ impl ClapWorker {
         let transport = callback.constructor_storage_on_control(&self.reaper.control)?;
         let worker = self.reaper.storage?;
         // Reserve bounded stderr (including lossy UTF-8 expansion), profile digest,
-        // and the retained envelope. The session itself is in the worker Box.
+        // one retained envelope, a capture in flight and one queued reply.
+        // The extra 4 KiB covers bounded mailbox payloads outside the session Box.
         Some(NativeWorkerStorage {
             data_bytes: transport
                 .data_bytes
                 .checked_add(worker.data_bytes)?
                 .checked_add(512 * 1024)?
-                .checked_add(hex_plugin_state::clap::MAX_ENVELOPE_BYTES)?,
+                .checked_add(3 * hex_plugin_state::clap::MAX_ENVELOPE_BYTES + 4096)?,
             shared_groups: transport
                 .shared_groups
                 .checked_add(worker.shared_groups)?
-                .checked_add(1)?,
+                .checked_add(2)?,
             shared_handle_bound: transport
                 .shared_handle_bound
                 .checked_add(worker.shared_handles)?
-                .checked_add(1)?,
+                .checked_add(3)?,
             ipc_handle_bound: 3,
             native_child_lifetime_bound: 1,
             joining_thread_lifetime_bound: 2,
@@ -117,6 +135,19 @@ impl ClapWorker {
         instance.effect.retire_on_control()
     }
 
+    /// One waiting command and one worker-owned reply. Receiver cancellation
+    /// cannot stall the worker or redirect a late reply to another capture.
+    pub(crate) fn request_capture(
+        &self,
+    ) -> Result<std::sync::mpsc::Receiver<CaptureResult>, Fault> {
+        if self.is_revoked() {
+            return Err(Fault::Revoked);
+        }
+        let (reply, receiver) = std::sync::mpsc::sync_channel(1);
+        self.captures.push(reply).map_err(|_| Fault::Saturated)?;
+        self.reaper.wake_worker();
+        Ok(receiver)
+    }
     pub fn owns_callback(&self, callback: &Callback) -> bool {
         callback.matches_control(&self.reaper.control)
     }

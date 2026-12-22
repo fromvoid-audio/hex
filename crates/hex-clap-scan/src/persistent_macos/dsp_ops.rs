@@ -386,7 +386,9 @@ impl PersistentClapSession {
     pub fn save_state(&mut self, token: SessionToken) -> Result<SavedState, PersistentError> {
         self.verify_token(token)?;
         self.verify_alive()?;
-        if self.phase != SessionPhase::Initialized {
+        if self.phase != SessionPhase::Initialized
+            && !(self.live && self.phase == SessionPhase::Processing)
+        {
             return Err(PersistentError::InvalidPhase {
                 phase: self.phase,
                 operation: "save_state",

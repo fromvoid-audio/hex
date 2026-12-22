@@ -240,6 +240,29 @@ impl CandidateRoot {
         })
     }
 
+    pub(crate) fn capture_clap_on_control(
+        &self,
+        binding: Binding,
+    ) -> Result<NativeDeviceState, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        let reply = self.try_read_active_source(binding, |owner| {
+            let Owner::Clap(effect) = owner else {
+                return Err(NativeControlError::failed("clap capture source differs"));
+            };
+            effect
+                .worker
+                .request_capture()
+                .map_err(|_| NativeControlError::failed("clap capture unavailable"))
+        })?;
+        // Never hold Work or the bank across helper I/O. Only this request owns
+        // its reply, and the original binding must still be active afterwards.
+        let state = reply
+            .recv_timeout(std::time::Duration::from_secs(6))
+            .map_err(|_| NativeControlError::failed("clap state unavailable · retry save"))?
+            .map_err(NativeControlError::failed)?;
+        self.try_read_active_source(binding, |_| Ok(state))
+    }
+
     pub(crate) fn clap_editor_on_control(
         &self,
         binding: Binding,

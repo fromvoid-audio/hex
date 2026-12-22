@@ -338,8 +338,14 @@ inline bool handle_dsp_op(Session& session, Reader& r, const std::vector<uint8_t
 
         case OP_SAVE_STATE: {
           check(r.at == payload.size(), "trailing request bytes");
-          if (!session.initialized || session.active || session.processing ||
-              session.faulted) {
+          // Live RPCs execute on the helper main thread between completed
+          // process calls. Never deactivate the effect for a project snapshot.
+#ifdef HEX_CLAP_LIVE
+          const bool invalid_phase = session.active != session.processing;
+#else
+          const bool invalid_phase = session.active || session.processing;
+#endif
+          if (!session.initialized || invalid_phase || session.faulted) {
             write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
                         "save_state requires initialized inactive non-faulted instance");
             break;

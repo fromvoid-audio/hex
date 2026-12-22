@@ -1354,3 +1354,55 @@ fn clipboard_copy_cut_duplicate_preserve_live_vst3_state_and_keep_originals_on_c
     assert_eq!(e.state.project.tracks().len(), count_before_cut);
     assert_live(&e.state.project.tracks().last().unwrap().devices()[0]);
 }
+
+#[test]
+fn live_clap_save_preserves_owner_gains_and_rejects_descriptor_drift() {
+    use hex_plugin_state::clap::*;
+    let envelope = |plugin_id: &str, bytes: &[u8]| {
+        encode(ClapState {
+            identity: ClapIdentity {
+                plugin_id,
+                profile: "clap-stereo-effect-v1",
+                binary: ClapBinaryIdentity {
+                    executable_sha256: [1; 32],
+                    info_sha256: [2; 32],
+                },
+            },
+            state: Some(bytes),
+        })
+        .unwrap()
+    };
+    let original = envelope("org.hex.first", b"old")
+        .with_input_gain_millidb(-3000)
+        .unwrap();
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
+    let Created::Device(id) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: original.clone(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("expected device")
+    };
+    let project = editor.project();
+    let project_with = |captured| {
+        project_with_captures(
+            project.clone(),
+            vec![PluginStateCapture {
+                owner: ProcessorChainOwner::Main,
+                device_id: id.value(),
+                expected: original.clone(),
+                captured,
+            }],
+        )
+    };
+    assert!(project_with(envelope("org.hex.second", b"new")).is_err());
+    let saved = project_with(envelope("org.hex.first", b"new")).unwrap();
+    let state = saved.main_devices()[0].state();
+    assert_eq!(decode(state).unwrap().state, Some(b"new".as_slice()));
+    assert_eq!(state.input_gain_millidb(), -3000);
+    assert_eq!(project.main_devices()[0].state(), &original);
+}

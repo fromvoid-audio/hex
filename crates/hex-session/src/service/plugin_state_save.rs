@@ -83,10 +83,12 @@ impl PluginStateCaptureInput<'_> {
         mut visit: impl FnMut(ProcessorChainOwner, u64, &NativeDeviceState) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut device = |owner, device: &hex_project::Device| -> Result<(), String> {
-            if device.state().type_id() == hex_plugin_state::TYPE_ID
-                && self
-                    .device_filter
-                    .is_none_or(|devices| devices.contains_key(&device.id().value()))
+            if matches!(
+                device.state().type_id(),
+                hex_plugin_state::TYPE_ID | hex_plugin_state::clap::TYPE_ID
+            ) && self
+                .device_filter
+                .is_none_or(|devices| devices.contains_key(&device.id().value()))
             {
                 visit(owner, device.id().value(), device.state())?;
             }
@@ -212,7 +214,10 @@ pub(super) fn capture_devices_for_clipboard(
                         .is_some_and(|parent| included_ids.contains(&parent)));
             if selected_or_child {
                 included_ids.insert(device.id());
-                if device.state().type_id() == hex_plugin_state::TYPE_ID {
+                if matches!(
+                    device.state().type_id(),
+                    hex_plugin_state::TYPE_ID | hex_plugin_state::clap::TYPE_ID
+                ) {
                     devices.insert(device.id().value(), chain_owner);
                 }
             }
@@ -297,7 +302,10 @@ pub(super) fn capture_tracks_for_clipboard(
             .track(*id)
             .ok_or("selected track no longer exists")?;
         for device in track.devices().iter().chain(track.instrument()) {
-            if device.state().type_id() == hex_plugin_state::TYPE_ID {
+            if matches!(
+                device.state().type_id(),
+                hex_plugin_state::TYPE_ID | hex_plugin_state::clap::TYPE_ID
+            ) {
                 devices.insert(device.id().value(), ProcessorChainOwner::Track(id.value()));
             }
         }
@@ -508,6 +516,19 @@ pub(super) fn validate_capture(
     expected_state: &NativeDeviceState,
     captured: &NativeDeviceState,
 ) -> Result<(), &'static str> {
+    if expected_state.type_id() == hex_plugin_state::clap::TYPE_ID {
+        let expected = hex_plugin_state::clap::decode(expected_state)
+            .map_err(|_| "invalid original clap state")?;
+        hex_plugin_state::clap::available(captured, Some(&expected.identity))
+            .map_err(|_| "captured clap state differs from the original effect")?;
+        if expected.state.is_none()
+            || expected_state.require_asset_free_processing().is_err()
+            || captured.require_asset_free_processing().is_err()
+        {
+            return Err("invalid captured clap state");
+        }
+        return Ok(());
+    }
     let expected = hex_plugin_state::decode(expected_state)
         .map_err(|_| "captured source envelope is unavailable")?;
     expected_state

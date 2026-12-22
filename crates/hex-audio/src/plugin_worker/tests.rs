@@ -748,6 +748,17 @@ fn installed_clap_worker() {
     worker.request_editor(false).unwrap();
     let mut output = [[0.0; 2]; 128];
     for sequence in 0..4 {
+        if sequence == 2 {
+            let captured = worker
+                .request_capture()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap()
+                .unwrap();
+            let state = hex_plugin_state::clap::decode(&captured).unwrap();
+            assert_eq!(state.identity.plugin_id, id);
+            assert!(state.state.is_some());
+        }
         callback
             .stage(&[[0.25, -0.1]; 128], &[], &mut output)
             .unwrap();
