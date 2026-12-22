@@ -1161,8 +1161,13 @@ fn assert_saved_tracks(editor: &Entity<EditorView>, cx: &TestAppContext, count: 
     assert_eq!(hex_storage::load(path).unwrap().tracks().len(), count);
 }
 
-#[gpui::test]
-fn save_on_window_close_writes_the_edit_without_another_prompt(cx: &mut TestAppContext) {
+fn dirty_saved_window(
+    cx: &mut TestAppContext,
+) -> (
+    AnyWindowHandle,
+    Entity<EditorView>,
+    crate::test_temp::TestTempDir,
+) {
     let (handle, editor) = dirty_replaced_window(cx);
     let files = crate::test_temp::TestTempDir::new("hex-close-save");
     for request in [
@@ -1180,6 +1185,82 @@ fn save_on_window_close_writes_the_edit_without_another_prompt(cx: &mut TestAppC
             view.receive(event);
         });
     }
+    (handle, editor, files)
+}
+
+#[gpui::test]
+fn save_on_window_close_writes_the_edit_without_another_prompt(cx: &mut TestAppContext) {
+    let (handle, editor, _files) = dirty_saved_window(cx);
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| view.request_window_close(window, cx));
+    })
+    .unwrap();
+    settle_close(cx);
+    cx.simulate_prompt_answer("save");
+    settle_close(cx);
+    assert!(!cx.has_pending_prompt());
+    assert!(cx.windows().is_empty());
+    assert_saved_tracks(&editor, cx, 2);
+}
+
+#[gpui::test]
+fn late_plugin_close_ack_cannot_discard_edits_or_prevent_save_on_retry(cx: &mut TestAppContext) {
+    let (handle, editor, files) = dirty_saved_window(cx);
+    let request = cx
+        .update_window(handle, |_, window, cx| {
+            editor.update(cx, |view, cx| {
+                assert!(!view.request_window_close(window, cx));
+                assert!(view.tick_automation_close(cx));
+                let PreflightState::Waiting { request, .. } =
+                    view.persistence.automation_close_preflight.state
+                else {
+                    panic!("expected plug-in close query");
+                };
+                request
+            })
+        })
+        .unwrap();
+    // Hold the real worker response until the close deadline has expired.
+    let late = next_editor_service_event(&editor, cx);
+    assert_eq!(
+        late.device_automation_take_complete
+            .as_ref()
+            .unwrap()
+            .request_id,
+        request
+    );
+    editor.update(cx, |view, cx| {
+        let PreflightState::Waiting { deadline, .. } =
+            &mut view.persistence.automation_close_preflight.state
+        else {
+            panic!("close query should still be pending");
+        };
+        *deadline = Instant::now();
+        // The worker response can be drained before the next timer tick.
+        view.receive(late);
+        assert!(view.tick_automation_close(cx));
+        assert_eq!(
+            view.error.as_deref(),
+            Some("close safety check timed out · close cancelled")
+        );
+    });
+    settle_close(cx);
+    assert_eq!(cx.windows().len(), 1);
+    assert!(!cx.has_pending_prompt());
+    editor.read_with(cx, |view, _| {
+        assert!(!view.persistence.automation_close_preflight.frozen());
+        let state = view.state.as_ref().unwrap();
+        assert!(state.unsaved);
+        assert_eq!(state.project.tracks().len(), 2);
+    });
+    assert_eq!(
+        hex_storage::load(files.join("project.hex"))
+            .unwrap()
+            .tracks()
+            .len(),
+        1
+    );
+
     cx.update_window(handle, |_, window, cx| {
         editor.update(cx, |view, cx| view.request_window_close(window, cx));
     })
