@@ -16,6 +16,7 @@ pub(super) struct VoiceSampleParams {
     pub(super) timbre_boost: Option<f64>,
     pub(super) has_modulation: bool,
     pub(super) quality_sine: bool,
+    pub(super) drain_only: bool,
     pub(super) effective_filter_rate: u32,
     pub(super) completion_frame: Option<u64>,
     pub(super) gate_held: Option<[f64; 4]>,
@@ -92,6 +93,7 @@ fn render_voice_sample<const QUALITY_SINE: bool>(
         completion_frame,
         gate_held,
         quality_sine: _,
+        drain_only,
     } = params;
     let law = factory.settings.lfo;
     let quality = QUALITY_SINE || factory.settings.global.active;
@@ -374,7 +376,25 @@ fn render_voice_sample<const QUALITY_SINE: bool>(
         }
     }
     let initial_phases = voice.phases;
-    for subframe in 0..if quality { 2 } else { 1 } {
+    let subframes = if drain_only {
+        // The envelope has finished. Feed both zero subframes through the
+        // decimator so the audible tail and antialias history remain exact.
+        voice.decimator.sample(0.0);
+        let tail = voice.decimator.sample(0.0);
+        if factory.settings.global.antialias {
+            rendered = tail;
+        }
+        voice.previous = [0.0; 4];
+        for (phase, step) in voice.phases.iter_mut().zip(phase_steps) {
+            *phase = phase.wrapping_add(step);
+        }
+        0
+    } else if quality {
+        2
+    } else {
+        1
+    };
+    for subframe in 0..subframes {
         let (mut sample, previous) = factory.configuration.sample_with_waveform_sampler(
             &voice.note,
             crate::fm4::OperatorSampleFrame {
@@ -560,6 +580,7 @@ mod tests {
                 timbre_boost: None,
                 has_modulation: factory.configuration.has_modulation(),
                 quality_sine: false,
+                drain_only: false,
                 effective_filter_rate: if quality { 88_200 } else { 44_100 },
                 completion_frame: None,
                 gate_held: None,
@@ -609,6 +630,7 @@ mod tests {
             timbre_boost: None,
             has_modulation: factory.configuration.has_modulation(),
             quality_sine: true,
+            drain_only: false,
             effective_filter_rate: 96_000,
             completion_frame: None,
             gate_held: None,

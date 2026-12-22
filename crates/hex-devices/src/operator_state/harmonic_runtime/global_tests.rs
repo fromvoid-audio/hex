@@ -1460,3 +1460,51 @@ fn free_running_lfo_matches_per_frame_render_across_idle_wrap_and_note_entry() {
         assert!(heard);
     }
 }
+
+#[test]
+fn lfo_release_matches_per_frame_synthesis_through_decimator_tail_and_reentry() {
+    let mut s = settings();
+    s.global.active = true;
+    s.filter
+        .patch(ParameterId::from_static(20001), ParameterValue::Bool(true))
+        .unwrap();
+    s.lfo
+        .patch(parameter::LFO_ENABLED, ParameterValue::Bool(true));
+    s.lfo
+        .patch(parameter::LFO_RATE, ParameterValue::Float(40.0));
+    s.lfo
+        .patch(parameter::LFO_AMOUNT, ParameterValue::Float(65.0));
+    let mut fast = runtime(s);
+    let mut full = runtime(s);
+    let mut heard_tail = false;
+    for block in 0..38 {
+        let events: &[_] = match block {
+            0 => &[on(1, 60)],
+            2 => &[off(1)],
+            37 => &[on(2, 67)],
+            _ => &[],
+        };
+        let actual = process(&mut fast, events, 128);
+        let mut expected = [[0.0; 2]; 128];
+        full.preflight_events(events, 128, &hex_lattice::EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        full.process_inner(events, &mut expected, None, &[], None, 1 << 13);
+        assert_eq!(actual, expected, "block {block}");
+        for (a, b) in fast.voices.iter().zip(&full.voices) {
+            assert_eq!(
+                (a.id, a.age, a.phases, a.lfo_cycle, a.lfo_fraction, a.drain),
+                (b.id, b.age, b.phases, b.lfo_cycle, b.lfo_fraction, b.drain)
+            );
+        }
+        if block == 2 {
+            heard_tail = actual[48..].iter().any(|frame| *frame != [0.0; 2]);
+        }
+        if block == 36 {
+            assert!(active(&fast).is_empty());
+        }
+        if block == 37 {
+            assert!(actual.iter().any(|frame| *frame != [0.0; 2]));
+        }
+    }
+    assert!(heard_tail);
+}
