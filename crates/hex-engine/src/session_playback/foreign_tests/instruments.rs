@@ -218,8 +218,9 @@ fn prepare_instruments_with_media(
         instrument_profile,
         epoch,
     };
-    let definitions: [&dyn NativeDeviceDefinition; 4] = [
+    let definitions: [&dyn NativeDeviceDefinition; 5] = [
         &definition,
+        &hex_devices::utility::UTILITY_DEFINITION,
         &hex_devices::compressor::COMPRESSOR_DEFINITION,
         &hex_devices::delay::DelayDefinition,
         &hex_devices::limiter::LimiterDefinition,
@@ -4510,6 +4511,161 @@ fn add_second_synth(editor: &mut Editor) -> (hex_project::TrackId, ProcessorInst
         }))
         .unwrap();
     (track1, second_id)
+}
+
+#[test]
+fn live_utility_insert_and_gain_changes_preserve_grouped_vst3_playback() {
+    use hex_devices::utility::{UTILITY_DEFINITION, parameter::GAIN};
+    use hex_lattice_contract::NativeDeviceMetadata;
+    let (mut editor, identity) = fixture_at_rate(44_100, BeatTime::ONE);
+    let track = editor.project().tracks()[0].id();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap();
+    // A concurrent pitch correction on another native voice forces the
+    // confirmed insert through the unproven-chase fallback. Silence that
+    // track at the mixer so the PCM oracle measures only the VST3 chain.
+    let Created::Track(native) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "fm".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("native")
+    };
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: native,
+                state: hex_devices::fm4::device::Fm4Definition
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTrackGains {
+            gains: vec![(native, 0.0)],
+        }))
+        .unwrap();
+    let Created::Clip(clip) = editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: native,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        }))
+        .unwrap();
+    let note = editor.project().track(native).unwrap().midi_clips()[0].notes()[0].id();
+    let mut playing = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    let mut block = [[0.0; 2]; 128];
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut playing, &mut block).unwrap();
+    let onset = endpoint.notes[0].2;
+    assert_eq!(block[127], [0.25; 2]);
+    endpoint.notes.clear();
+
+    editor
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
+            note,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 61,
+            channel: 0,
+            velocity: 100,
+        }))
+        .unwrap();
+    let base = UTILITY_DEFINITION.default_state().unwrap();
+    let Created::Device(device) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: base.clone(),
+        }))
+        .unwrap()
+    else {
+        panic!("utility")
+    };
+    let mut next = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    let mut strict = SessionPlayback::new(Arc::clone(&next.revision)).unwrap();
+    assert_eq!(
+        strict.try_inherit_state_from(&mut playing),
+        Err(SessionPlaybackError::MutableInstrumentChase)
+    );
+    next.preview_stream_device_insert(&mut playing, 128, 256, true, &mut |_| Ok(()))
+        .unwrap();
+    endpoint.render(&mut playing, &mut block).unwrap();
+    playing.set_playing_at_device_insert_cut(false);
+    next.try_inherit_state_at_device_insert_cut(&mut playing)
+        .unwrap();
+    next.set_playing_at_device_insert_cut(true);
+    playing = next;
+    endpoint.render(&mut playing, &mut block).unwrap();
+    assert_eq!(block[127], [0.25; 2]);
+
+    for (gain, reset) in [(0.5, false), (0.125, true), (1.0, false)] {
+        let old = editor.project_arc();
+        let state = UTILITY_DEFINITION
+            .patch_parameter(&base, GAIN, ParameterValue::Float(gain))
+            .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
+            .unwrap();
+        let revision = PreparedRevision::try_prepare_resident_incremental(
+            &old,
+            editor.project(),
+            &playing.revision,
+        )
+        .unwrap()
+        .expect("native effect parameter delta");
+        let mut next = SessionPlayback::new(Arc::new(revision)).unwrap();
+        if reset {
+            next.request_live_restart();
+        }
+        let cursor = playing.performance_frame();
+        next.preview_stream_handoff_with_scope(&mut playing, 128, None, &mut |_| Ok(()), true)
+            .unwrap();
+        next.try_inherit_state_live_from(&mut playing).unwrap();
+        assert_eq!(next.performance_frame(), cursor);
+        for _ in 0..4 {
+            endpoint.render(&mut next, &mut block).unwrap();
+        }
+        assert!(
+            (block[127][0] - gain * 0.25).abs() < 1e-5,
+            "{gain}: {:?}",
+            block[127]
+        );
+        assert!(endpoint.notes.is_empty());
+        playing = next;
+    }
+    endpoint
+        .render(&mut playing, &mut vec![[0.0; 2]; 22_100])
+        .unwrap();
+    assert!(
+        endpoint
+            .notes
+            .iter()
+            .any(|(_, _, n)| n.kind == Off && n.note_id == onset.note_id)
+    );
+    assert!(!endpoint.notes.iter().any(|(_, _, n)| n.kind == On));
 }
 
 #[test]
