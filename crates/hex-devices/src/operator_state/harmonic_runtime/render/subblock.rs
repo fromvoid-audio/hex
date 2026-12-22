@@ -26,7 +26,6 @@ impl Runtime {
         let has_modulation = flags.has_modulation;
         let output_stage_active = flags.output_stage_active;
         let has_gains = flags.has_gains;
-        let release_frames = flags.release_frames;
         let effective_filter_rate = flags.effective_filter_rate;
 
         // Voice-outer, sample-inner render pass: keeps each voice's hot state
@@ -95,6 +94,7 @@ impl Runtime {
             } else {
                 base_steps
             };
+            let release_frames = voice.release_frames(flags.release_frames);
             let fixed_completion = if quality && !companion_active {
                 voice
                     .envelope_gate
@@ -122,6 +122,8 @@ impl Runtime {
             // (matches Operator default patch bit-for-bit without 4-op routing
             // dispatch or per-sample mode/filter/LFO/envelope-gate overhead).
             if can_fast_drain
+                && voice.envelope_ramp.remaining == 0
+                && voice.released_envelopes.is_none()
                 && let SubBlockSamples::Uniform(u) = samples
                 && voice.glide_semitones == 0.0
                 && u.transpose_st == 0.0

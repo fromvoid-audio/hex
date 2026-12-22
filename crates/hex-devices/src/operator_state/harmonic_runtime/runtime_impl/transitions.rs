@@ -24,9 +24,9 @@ impl Runtime {
                         .is_some_and(|machine| machine.finished(voice.age))
                 })
             } else {
-                voice
-                    .gate
-                    .is_some_and(|gate| voice.age >= gate.saturating_add(release))
+                voice.gate.is_some_and(|gate| {
+                    voice.age >= gate.saturating_add(voice.release_frames(release))
+                })
             };
             if finished {
                 *voice = Voice::default();

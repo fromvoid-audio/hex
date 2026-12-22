@@ -425,6 +425,7 @@ impl<const N: usize> super::super::harmonic_runtime::VoiceHistory for Runtime<N>
             lfo_rate_multiplier: 1.0,
             envelope_age: old.age as f64,
             envelope_gate: (old.gate != u64::MAX).then_some(old.gate),
+            ..Voice::default()
         })
     }
 }

@@ -28,7 +28,10 @@ impl EventVoice {
                     Some((relative.max(r), absolute.max(a)))
                 })
         } else {
-            Some((factory.configuration.release_frames(), 0))
+            Some((
+                voice.release_frames(factory.configuration.release_frames()),
+                0,
+            ))
         };
         Self {
             id: voice.id,

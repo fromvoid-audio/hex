@@ -3,6 +3,10 @@
 use super::*;
 
 impl PreparedOperatorConfiguration {
+    pub(crate) fn prepared_envelopes(&self) -> PreparedOperatorEnvelopes {
+        self.envelopes
+    }
+
     pub(crate) fn envelope_levels(&self, age: u64, gate: u64) -> [f64; 4] {
         self.envelopes.levels(age, gate)
     }

@@ -416,6 +416,9 @@ fn operator_modulation_with_volume(
         // when this fixture enables both; both release edits follow note-off.
         let lfo_release_edit = if harmonics { 50 } else { 48 };
         let edit = match block {
+            // Vector oscillator A sustain, including an interrupted ramp and a release edit.
+            12 | 52 if harmonics => Some((35, ParameterValue::Float(0.25))),
+            13 if harmonics => Some((35, ParameterValue::Float(0.75))),
             5 | 46 => Some((513, ParameterValue::Bool(false))),
             6 | 47 => Some((513, ParameterValue::Bool(true))),
             2 | 45 if harmonics => Some((156, ParameterValue::Float(0.75))),

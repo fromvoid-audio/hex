@@ -138,6 +138,16 @@ impl Machine {
             },
         )
     }
+    pub fn retarget(&mut self, fields: [f32; 6], rate: u32) {
+        let [initial, peak, sustain, attack, decay, release] = fields;
+        self.levels[0] = f64::from(initial);
+        self.levels[1] = f64::from(peak);
+        self.set_adsr([sustain, attack, decay, release], rate);
+        if self.first && matches!(self.mode, 2 | 3) {
+            self.cycle = self.envelope;
+        }
+    }
+
     pub fn set_time_scale(&mut self, scale: f64) {
         self.time_scale = scale;
     }
@@ -263,6 +273,15 @@ impl Machine {
             self.release = Some((age, level));
         }
     }
+    /// Weight of the latched level in a release, excluding the end level.
+    pub fn release_gain(&self, elapsed: u64) -> f64 {
+        self.envelope
+            .released_level_shaped(1.0, elapsed, self.shape)
+            - self
+                .envelope
+                .released_level_shaped(0.0, elapsed, self.shape)
+    }
+
     pub fn level(&self, age: u64) -> f64 {
         if self.mode == 4 {
             return self.envelope.level_shaped(

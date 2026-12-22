@@ -100,7 +100,10 @@ fn voice_completion_frame(voice: &Voice, factory: &Factory) -> Option<u64> {
                 Some((relative.max(r), absolute.max(a)))
             })?
     } else {
-        (factory.configuration.release_frames(), 0)
+        (
+            voice.release_frames(factory.configuration.release_frames()),
+            0,
+        )
     };
     Some(gate.saturating_add(relative).max(absolute))
 }
