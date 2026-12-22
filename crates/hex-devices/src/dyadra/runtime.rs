@@ -2,7 +2,7 @@
 //! Voice history is transferable across tuning changes because voices hold
 //! fractional key positions and phases, never cached frequency increments.
 use super::{
-    device::{AUTOMATED, CONTROLS, PARAMETERS, Settings, semantics},
+    device::{AUTOMATED, CONTROLS, PARAMETERS, Settings, automation_index, semantics},
     voices::{MAX_VOICES, Patch, Voices},
 };
 use hex_lattice::{
@@ -190,25 +190,59 @@ impl Runtime {
         clock: Option<&dyn NativeInstrumentClock>,
     ) {
         let mut events = events.iter().peekable();
-        let base = self.config.settings;
-        self.targets = base;
-        let mut patch = base.patch(self.config.rate);
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            if let Some(values) = automation {
-                let mut effective = base;
-                for &id in values.parameter_ids() {
-                    if let Some(i) = (id.value() as usize)
-                        .checked_sub(1)
-                        .filter(|i| *i < CONTROLS.len() && !(33..38).contains(i))
-                        && let Some(value) = values.value_at(id, offset)
-                        && CONTROLS[i].validate(value).is_ok()
+        self.targets = self.config.settings;
+        let mut varying = [0usize; AUTOMATED];
+        let mut count = 0;
+        if let Some(values) = automation.filter(|_| !frames.is_empty()) {
+            let ids = values.parameter_ids();
+            let ids = &ids[..ids.len().min(AUTOMATED)];
+            let mut constants = [None; AUTOMATED];
+            let mut fixed = [false; AUTOMATED];
+            // Preflight bounds the sorted IDs. An inconclusive provider must
+            // still see every sample, including gaps that restore the patch.
+            if values
+                .classify_block_lanes(
+                    frames.len(),
+                    &mut constants[..ids.len()],
+                    &mut fixed[..ids.len()],
+                )
+                .is_err()
+            {
+                fixed.fill(false);
+            }
+            for (lane, id) in ids.iter().enumerate() {
+                let Some(i) = automation_index(*id) else {
+                    continue;
+                };
+                if fixed[lane] {
+                    if let Some(value) =
+                        constants[lane].filter(|v| CONTROLS[i].validate(*v).is_ok())
                     {
-                        effective.0[i] = value;
+                        self.targets.0[i] = value;
+                    }
+                } else {
+                    varying[count] = i;
+                    count += 1;
+                }
+            }
+        }
+        let mut patch = self.targets.patch(self.config.rate);
+        for (offset, frame) in frames.iter_mut().enumerate() {
+            if let Some(values) = automation.filter(|_| count != 0) {
+                let mut changed = false;
+                for &i in &varying[..count] {
+                    let descriptor = CONTROLS[i];
+                    let value = values
+                        .value_at(descriptor.id, offset)
+                        .filter(|v| descriptor.validate(*v).is_ok())
+                        .unwrap_or(self.config.settings.0[i]);
+                    if self.targets.0[i] != value {
+                        self.targets.0[i] = value;
+                        changed = true;
                     }
                 }
-                if self.targets != effective {
-                    self.targets = effective;
-                    patch = effective.patch(self.config.rate);
+                if changed {
+                    patch = self.targets.patch(self.config.rate);
                 }
             }
             while let Some(&&e) = events.peek()
@@ -425,7 +459,7 @@ impl InstrumentParameterRuntime for Runtime {
         self.preflight_occurrence_gains(e, gains)?;
         let ids = values.parameter_ids();
         if ids.len() > AUTOMATED
-            || ids.iter().any(|id| semantics(*id).is_none())
+            || ids.iter().any(|id| automation_index(*id).is_none())
             || ids.windows(2).any(|w| w[0] >= w[1])
         {
             return Err(Error::InvalidParameterAutomation);

@@ -980,3 +980,84 @@ fn repeated_section_wraps_without_callback_allocation() {
     callback.begin_block();
     control.reclaim();
 }
+
+#[cfg(feature = "allocation-probe")]
+#[test]
+fn dyadra_stopped_monitor_with_live_controls_renders_without_allocation() {
+    use hex_lattice_contract::NativeDeviceMetadata;
+    use hex_project::{Created, Editor, Project, TrackCommand, TrackDeviceSlot};
+    let mut editor = Editor::new(Project::new(44_100).unwrap(), 1).unwrap();
+    let Created::Track(track) = editor
+        .execute(
+            TrackCommand::InsertTrackWithDevice {
+                name: "Dyadra".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_devices::dyadra::DEFINITION.default_state().unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("instrument track")
+    };
+    let project = editor.project();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let resources =
+        hex_engine::native_device_resources::PreparedDeviceResources::prepare_on_control(
+            &Default::default(),
+            project,
+            20_000_000,
+            &cancel,
+        )
+        .unwrap();
+    let revision =
+        hex_engine::PreparedRevision::prepare_with_device_resources_and_effect_registry_and_inputs(
+            project,
+            &Default::default(),
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &Default::default(),
+                resources: &resources,
+                max_scan_frames: 0,
+                cancel: &cancel,
+            },
+            &hex_devices::native_registry().unwrap(),
+            None,
+            &hex_engine::global_native_parameter_targets(project).unwrap(),
+        )
+        .unwrap();
+    let mut playback = hex_engine::playback::Playback::try_from_prepared_with_device_resources(
+        Arc::new(revision),
+        &resources,
+    )
+    .unwrap();
+    let keys = Arc::new(hex_live_input::ComputerKeyboardInput::default());
+    playback
+        .prepare_computer_keyboard(project, track, Arc::clone(&keys))
+        .unwrap();
+    let instrument = project.track(track).unwrap().instrument().unwrap().id();
+    playback
+        .prepare_live_expression(
+            project,
+            Arc::new(hex_engine::live_expression::LiveExpressionInput::new(
+                0, track, instrument,
+            )),
+        )
+        .unwrap();
+    playback
+        .prepare_resident_paused_source_monitor(Some(&resources))
+        .unwrap();
+    let mut output = [[0.0; 2]; 128];
+    for held in [false, true] {
+        if held {
+            keys.set_key(0, Some((60, 100, 1))).unwrap();
+        }
+        let allocations = allocation_counter::measure(|| {
+            playback.render(&mut output).unwrap();
+        });
+        assert_eq!((allocations.count_total, allocations.count_current), (0, 0));
+        assert_eq!(output.iter().flatten().any(|sample| *sample != 0.), held);
+    }
+}

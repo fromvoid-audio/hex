@@ -482,3 +482,85 @@ fn matrix_roundtrips_and_cross_layer_changes_audio() {
         Err(Error::MalformedState)
     );
 }
+
+#[test]
+fn live_controls_only_sample_varying_lanes_and_preserve_fallback() {
+    use super::device::{AUTOMATED, PARAMETERS};
+    use std::cell::Cell;
+    struct Controls {
+        ids: [ParameterId; AUTOMATED],
+        classify: bool,
+        varying: bool,
+        reads: Cell<usize>,
+    }
+    impl NativeParameterAutomation for Controls {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<Value> {
+            self.reads.set(self.reads.get() + 1);
+            if id == VOLUME && self.varying {
+                return (32..80).contains(&offset).then_some(Value::Float(0.));
+            }
+            (id == ParameterId::from_static(8)).then_some(Value::Float(0.37))
+        }
+        fn classify_block_lanes(
+            &self,
+            _: usize,
+            output: &mut [Option<Value>],
+            flags: &mut [bool],
+        ) -> Result<(), Error> {
+            for ((id, slot), flag) in self.ids.iter().zip(output).zip(flags) {
+                *flag = self.classify && !(*id == VOLUME && self.varying);
+                if *flag {
+                    *slot = self.value_at(*id, 0);
+                }
+            }
+            Ok(())
+        }
+    }
+    let ctx = DevicePreparationContext {
+        sample_rate: 44_100,
+        tuning: TuningTable::neutral(),
+        resources: &EMPTY,
+    };
+    let prepared = DEFINITION
+        .prepare_instrument(&DEFINITION.default_state().unwrap(), &ctx)
+        .unwrap();
+    let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+    let run = |classify: bool, varying: bool| {
+        let controls = Controls {
+            ids: PARAMETERS.map(|d| d.id),
+            classify,
+            varying,
+            reads: Cell::new(0),
+        };
+        let mut runtime = factory.create_runtime();
+        let mut out = [[0.; 2]; 128];
+        let mut targets = [None; AUTOMATED];
+        let events = [Event::NoteOn {
+            frame_offset: 4,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        }];
+        let automation = runtime.parameter_automation().unwrap();
+        automation
+            .preflight(&events, 128, None, &[], &controls, &EMPTY)
+            .unwrap();
+        automation.process(&events, &mut out, None, &[], &controls, &EMPTY);
+        automation.copy_targets(&mut targets).unwrap();
+        (out, targets, controls.reads.get())
+    };
+    for varying in [false, true] {
+        let (expected, targets, _) = run(false, varying);
+        let (actual, final_targets, reads) = run(true, varying);
+        assert_eq!(expected, actual);
+        assert_eq!(targets, final_targets);
+        assert!(actual[80..].iter().any(|frame| frame[0] != 0.));
+        assert!(
+            reads <= AUTOMATED + if varying { 128 } else { 0 },
+            "{reads} parameter reads"
+        );
+    }
+}

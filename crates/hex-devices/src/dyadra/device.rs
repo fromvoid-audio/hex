@@ -286,8 +286,15 @@ pub(super) static PARAMETERS: [Descriptor; AUTOMATED] = {
     }
     result
 };
+// Parameter IDs are one-based. The five performance switches are patch-only.
+pub(super) fn automation_index(id: ParameterId) -> Option<usize> {
+    (id.value() as usize)
+        .checked_sub(1)
+        .filter(|i| *i < N && !(33..38).contains(i))
+}
 pub(super) fn semantics(id: ParameterId) -> Option<ParameterSemantics> {
-    crate::parameter_binding::descriptor_modulation_semantics(&PARAMETERS, id)
+    automation_index(id)
+        .map(|i| crate::parameter_binding::descriptor_envelope_semantics(CONTROLS[i]))
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Settings(pub [Value; N], pub Matrix);
@@ -377,7 +384,7 @@ impl Settings {
         }
         NativeDeviceState::new(TYPE_ID, 5, bytes)
     }
-    pub(super) fn patch(self, rate: u32) -> Patch {
+    pub(super) fn patch(&self, rate: u32) -> Patch {
         let get = |i: usize| match self.0[i] {
             Value::Float(v) => f64::from(v),
             Value::Choice(v) => f64::from(v),
