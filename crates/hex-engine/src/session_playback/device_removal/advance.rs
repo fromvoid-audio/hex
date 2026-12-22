@@ -25,10 +25,19 @@ fn audio_placement(track: &crate::Track, frame: u64) -> Option<(&crate::Clip, u6
 fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
     let before = audio_placement(old, frame);
     let after = audio_placement(new, frame);
+    // Play-start edits can shift the first read inside the same source region.
+    let read_origin = |clip: &crate::Clip| {
+        let metadata = clip.metadata.as_deref();
+        (
+            clip.source_offset,
+            metadata.map_or(0, |m| m.source_phase),
+            metadata.and_then(|m| m.frame_view),
+        )
+    };
     match (before, after) {
         (None, None) => return false,
         (Some((a, x)), Some((b, y)))
-            if x == y && a.start == b.start && a.source_offset == b.source_offset =>
+            if x == y && a.start == b.start && read_origin(a) == read_origin(b) =>
         {
             return false;
         }
