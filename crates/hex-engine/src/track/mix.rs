@@ -212,84 +212,59 @@ impl TrackSoloSelection {
                 let explicitly_muted = !overrides_mute[index] && track.muted();
                 key_eligible[index] = !is_selected && !explicitly_muted;
             }
-            // Seed from every active sidechain whose destination is audible.
+            // Resolve explicit inputs once. One bit per source/destination pair
+            // bounds storage even when several devices share the same key.
+            let mut inputs =
+                [[0u64; hex_project::MAX_TRACKS.div_ceil(64)]; hex_project::MAX_TRACKS];
+            let mut connect = |source: usize, dest: usize| {
+                inputs[dest][source / 64] |= 1 << (source % 64);
+            };
             for route in project.sidechains() {
-                let Ok(dest) = project.sidechain_destination(route.device) else {
+                let Some(source) = track_index(route.source).filter(|&i| key_eligible[i]) else {
                     continue;
                 };
-                let dest_audible = match dest {
-                    hex_project::RoutingOwner::Main | hex_project::RoutingOwner::Return(_) => true,
-                    hex_project::RoutingOwner::Track(dest_id) => {
-                        track_index(dest_id).is_some_and(|dest_idx| {
-                            !tracks[dest_idx].is_frozen() && audible_selected[dest_idx]
-                        })
+                match project.sidechain_destination(route.device) {
+                    Ok(hex_project::RoutingOwner::Main | hex_project::RoutingOwner::Return(_)) => {
+                        sidechain_key_only[source] = true;
                     }
-                };
-                if dest_audible
-                    && let Some(src_idx) = track_index(route.source)
-                    && key_eligible[src_idx]
-                {
-                    sidechain_key_only[src_idx] = true;
+                    Ok(hex_project::RoutingOwner::Track(id)) => {
+                        let Some(dest) = track_index(id).filter(|&i| !tracks[i].is_frozen()) else {
+                            continue;
+                        };
+                        if audible_selected[dest] {
+                            sidechain_key_only[source] = true;
+                        } else {
+                            connect(source, dest);
+                        }
+                    }
+                    Err(_) => continue,
                 }
             }
-            // Propagate backwards across solo-silenced upstream routing edges
-            // (groups, exclusive track outputs, audio feeds, chained sidechains,
-            // and shared-source peers) without ever unmuting into an audible bus.
             if sidechain_key_only[..tracks.len()].iter().any(|&v| v) {
-                for _ in 0..tracks.len() {
-                    let mut changed = false;
-                    for index in 0..tracks.len() {
-                        if !sidechain_key_only[index]
-                            && key_eligible[index]
-                            && effective_target[index].is_some_and(|t| sidechain_key_only[t])
-                        {
-                            sidechain_key_only[index] = true;
-                            changed = true;
-                        }
+                for feed in project.audio_feeds() {
+                    if let hex_project::RoutingOwner::Track(id) = feed.source()
+                        && let Some(source) = track_index(id)
+                        && let Some(dest) = track_index(feed.destination())
+                    {
+                        connect(source, dest);
                     }
-                    for feed in project.audio_feeds() {
-                        if let hex_project::RoutingOwner::Track(src_id) = feed.source()
-                            && let Some(dest_idx) = track_index(feed.destination())
-                            && sidechain_key_only[dest_idx]
-                            && let Some(src_idx) = track_index(src_id)
-                            && !sidechain_key_only[src_idx]
-                            && key_eligible[src_idx]
+                }
+                // Visit each key once, including newly discovered upstream keys.
+                // Only solo-silenced, unmuted sources can join the key path.
+                let mut visited = [false; hex_project::MAX_TRACKS];
+                while let Some(dest) =
+                    (0..tracks.len()).find(|&i| sidechain_key_only[i] && !visited[i])
+                {
+                    visited[dest] = true;
+                    let shared = tracks[dest].source_id();
+                    for (source, track) in tracks.iter().enumerate() {
+                        if key_eligible[source]
+                            && (effective_target[source] == Some(dest)
+                                || inputs[dest][source / 64] & (1 << (source % 64)) != 0
+                                || (shared.is_some() && track.source_id() == shared))
                         {
-                            sidechain_key_only[src_idx] = true;
-                            changed = true;
+                            sidechain_key_only[source] = true;
                         }
-                    }
-                    for route in project.sidechains() {
-                        if let Ok(hex_project::RoutingOwner::Track(dest_id)) =
-                            project.sidechain_destination(route.device)
-                            && let Some(dest_idx) = track_index(dest_id)
-                            && !tracks[dest_idx].is_frozen()
-                            && sidechain_key_only[dest_idx]
-                            && let Some(src_idx) = track_index(route.source)
-                            && !sidechain_key_only[src_idx]
-                            && key_eligible[src_idx]
-                        {
-                            sidechain_key_only[src_idx] = true;
-                            changed = true;
-                        }
-                    }
-                    for (t_idx, track) in tracks.iter().enumerate() {
-                        if sidechain_key_only[t_idx]
-                            && let Some(source_id) = track.source_id()
-                        {
-                            for (u_idx, peer) in tracks.iter().enumerate() {
-                                if peer.source_id() == Some(source_id)
-                                    && !sidechain_key_only[u_idx]
-                                    && key_eligible[u_idx]
-                                {
-                                    sidechain_key_only[u_idx] = true;
-                                    changed = true;
-                                }
-                            }
-                        }
-                    }
-                    if !changed {
-                        break;
                     }
                 }
             }
