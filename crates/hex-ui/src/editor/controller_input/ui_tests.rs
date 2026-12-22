@@ -1769,3 +1769,61 @@ fn mpe_pitch_support_follows_the_selected_instrument(cx: &mut gpui::TestAppConte
         });
     }
 }
+
+#[gpui::test]
+fn cancelled_controller_preparation_does_not_block_the_next_revision(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap(),
+            })
+        )));
+    });
+    pump(&editor, &mut visual);
+    let previous = editor.update(&mut visual, |view, _| {
+        let previous = Arc::clone(view.state.as_ref().unwrap());
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::from(hex_project::TrackCommand::RenameTrack {
+                track: view.selected_track.unwrap(),
+                name: "keys".into(),
+            })
+        )));
+        previous
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        // Deliver the edit between submission and observation of the stale request.
+        let current = view.state.replace(previous).unwrap();
+        assert!(current.revision > view.state.as_ref().unwrap().revision);
+        view.recording.controller_input.selected_port = Some(hex_midi::Port {
+            id: 77,
+            name: "keys".into(),
+        });
+        assert!(view.tick_controller_input(cx));
+        let old = Arc::clone(view.recording.controller_input.input.as_ref().unwrap());
+        old.cancel();
+        view.state = Some(current);
+        assert!(view.tick_controller_input(cx));
+        view.tick_controller_input(cx);
+        let fresh = view
+            .recording
+            .controller_input
+            .input
+            .as_ref()
+            .expect("retry on new revision");
+        assert!(!Arc::ptr_eq(&old, fresh));
+        assert!(view.recording.controller_input.has_selected_ports());
+
+        // A failure of this very revision must not spin the worker.
+        fresh.cancel();
+        view.tick_controller_input(cx);
+        view.tick_controller_input(cx);
+        assert!(view.recording.controller_input.input.is_none());
+        view.recording.controller_input.clear_selection();
+    });
+}
