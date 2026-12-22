@@ -171,26 +171,35 @@ impl Editor {
                 .rposition(|entry| entry.track_import == Some(id))
         });
         let mut insert_before = None;
+        let mut history_start = edge.map(|index| index + 1);
         if edge.is_none()
-            && let Some((_, start)) = self
+            && let Some((_, position)) = self
                 .track_import_start
                 .as_ref()
                 .filter(|(id, _)| Some(*id) == track_group)
         {
-            let start = start
-                .as_ref()
-                .and_then(std::sync::Weak::upgrade)
-                .ok_or_else(|| E::from(Invalid("audio import is outside retained undo history")))?;
-            if !Arc::ptr_eq(&start, &self.project) {
-                insert_before = Some(
-                    self.undo
-                        .iter()
-                        .rposition(|e| Arc::ptr_eq(&start, &e.project))
-                        .ok_or_else(|| E::from(Invalid("audio import start was undone")))?,
-                );
+            match position {
+                TrackImportPosition::Evicted => history_start = Some(0),
+                // The user undid the import and branched, discarding redo.
+                TrackImportPosition::Committed => {
+                    return Err(E::from(Invalid("audio import was undone")));
+                }
+                TrackImportPosition::Pending(start) => {
+                    let start = start.upgrade().ok_or_else(|| {
+                        E::from(Invalid("audio import is outside retained undo history"))
+                    })?;
+                    if !Arc::ptr_eq(&start, &self.project) {
+                        let index = self
+                            .undo
+                            .iter()
+                            .rposition(|e| Arc::ptr_eq(&start, &e.project))
+                            .ok_or_else(|| E::from(Invalid("audio import start was undone")))?;
+                        insert_before = Some(index);
+                        history_start = Some(index);
+                    }
+                }
             }
         }
-        let history_start = edge.map(|index| index + 1).or(insert_before);
         let historical_commands = history_start
             .filter(|&index| index < self.undo.len() || !self.redo.is_empty())
             .map(|_| commands.clone());
@@ -296,7 +305,7 @@ impl Editor {
                         },
                     );
                     while self.undo.len() > self.capacity {
-                        self.undo.pop_front();
+                        self.expire_oldest_edit();
                     }
                 }
                 self.project = candidate;
@@ -310,12 +319,11 @@ impl Editor {
                     entry.track_import = track_group;
                 }
             }
-            if let Some((_, start)) = self
-                .track_import_start
-                .as_mut()
-                .filter(|(id, _)| Some(*id) == track_group)
+            if let Some((id, position)) = &mut self.track_import_start
+                && Some(*id) == track_group
+                && matches!(position, TrackImportPosition::Pending(_))
             {
-                *start = None;
+                *position = TrackImportPosition::Committed;
             }
             self.import_group = group;
         }

@@ -862,4 +862,63 @@ mod batch_tests {
         assert_eq!(editor.project(), &before);
         assert!(editor.can_redo());
     }
+
+    fn import_track(editor: &mut Editor, index: usize) -> Result<(), Invalid> {
+        editor.begin_track_import(1);
+        editor
+            .execute_grouped_audio_imports_prepared(
+                vec![Command::from(
+                    crate::ClipCommand::ImportPreparedAudioTrackAt {
+                        before_track: None,
+                        name: format!("stem {index}"),
+                        path: format!("stem-{index}.wav").into(),
+                        source_sample_rate: 48_000,
+                        source_frames: 128,
+                        playback_frames: 128,
+                        conversion_version: 0,
+                        start: 0,
+                    },
+                )],
+                crate::AudioImportWarp::Off,
+                None,
+                Some(1),
+                |_, _| Ok::<(), Invalid>(()),
+            )
+            .map(|_| ())
+    }
+
+    #[test]
+    fn progressive_import_survives_eviction_but_respects_undo_and_branching() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
+        let other = || {
+            Command::from(crate::TrackCommand::AddTrack {
+                name: "other".into(),
+            })
+        };
+        for index in 0..55 {
+            if index == 25 {
+                editor.execute(other()).unwrap();
+                editor.execute(other()).unwrap();
+                assert!(editor.undo());
+            }
+            import_track(&mut editor, index).unwrap();
+        }
+        assert_eq!(editor.project().tracks().len(), 56);
+        assert!(editor.redo());
+        assert_eq!(editor.project().tracks().len(), 57);
+        assert!(editor.undo());
+        assert!(editor.undo());
+        assert!(!editor.undo());
+        assert_eq!(editor.project().tracks().len(), 55);
+        assert_eq!(editor.project().assets().count(), 55);
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
+        import_track(&mut editor, 0).unwrap();
+        assert!(editor.undo());
+        assert!(import_track(&mut editor, 1).is_err());
+        editor.execute(other()).unwrap();
+        assert!(import_track(&mut editor, 1).is_err());
+        assert_eq!(editor.project().tracks().len(), 1);
+        assert_eq!(editor.project().assets().count(), 0);
+    }
 }
