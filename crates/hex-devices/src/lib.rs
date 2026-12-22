@@ -109,7 +109,6 @@ pub use installed::{
 };
 
 static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 29] = [
-    &container::DEFINITION,
     &utility::UTILITY_DEFINITION,
     &eq8::EQ8_DEFINITION,
     &eq::EQ_DEFINITION,
@@ -138,6 +137,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 29] = 
     &filter_delay::FILTER_DELAY_DEFINITION,
     &external_audio_effect::EXTERNAL_AUDIO_EFFECT_DEFINITION,
     &kiln::KILN_DEFINITION,
+    &container::DEFINITION,
 ];
 static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 9] = [
     &SINE_INSTRUMENT,
