@@ -703,6 +703,75 @@ fn degraded_plugin_track_pan_and_main_volume_recover_automatically(cx: &mut Test
 }
 
 #[gpui::test]
+fn held_volume_redrag_waits_for_previous_commit(cx: &mut TestAppContext) {
+    let (_browser, mut visual, editor, [track, _]) = actor_fixture(cx);
+    let selector = Box::leak(format!("track-volume-{}-slider", track.value()).into_boxed_str());
+    let rail = visual.debug_bounds(selector).unwrap();
+    let start = point(rail.left() + px(10.0), rail.center().y);
+    let up = point(start.x, start.y - px(24.0));
+    let down = point(start.x, start.y + px(12.0));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let first = editor.read_with(cx, |view, _| {
+        assert!(view.device_panel.gesture.has_pending_terminal());
+        view.device_panel
+            .gesture
+            .preview_track_gain(view.project_generation, track)
+            .unwrap()
+    });
+    assert!(first > 0.5);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(down, MouseButton::Left, Modifiers::default());
+    editor.read_with(cx, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error)
+    });
+    pump(&editor, cx, |view| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .gain()
+            == first
+    });
+    visual.run_until_parked();
+    let second = editor.read_with(cx, |view, _| {
+        view.device_panel
+            .gesture
+            .preview_track_gain(view.project_generation, track)
+            .unwrap()
+    });
+    assert!(second < first);
+    visual.simulate_mouse_up(down, MouseButton::Left, Modifiers::default());
+    // A third press released before acknowledgement must not replay later.
+    visual.run_until_parked();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+    pump(&editor, cx, |view| {
+        view.device_panel.gesture.snapshot().is_none() && view.worker_requests_pending == 0
+    });
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert!(view.device_panel.gesture.snapshot().is_none());
+        assert_eq!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .gain(),
+            second
+        );
+    });
+}
+
+#[gpui::test]
 fn volume_drag_targets_its_track_without_selection_resize_or_clip_drag_and_cancels(
     cx: &mut TestAppContext,
 ) {
