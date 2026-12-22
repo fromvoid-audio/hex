@@ -42,7 +42,6 @@ pub(super) struct FlacSeekPoint {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FlacLayout {
-    pub(super) min_block_size: u16,
     pub(super) max_block_size: u16,
     pub(super) sample_rate: u32,
     pub(super) channels: u16,
@@ -100,7 +99,7 @@ pub(super) fn scan<R: Read + Seek>(
 
     let mut cursor = 4_u64;
     let mut block_count = 0_usize;
-    let mut streaminfo: Option<(u16, u16, u32, u16, u16, u64)> = None;
+    let mut streaminfo: Option<(u16, u32, u16, u16, u64)> = None;
     let mut seen_seektable = false;
     let mut seektable = Vec::new();
 
@@ -171,7 +170,6 @@ pub(super) fn scan<R: Read + Seek>(
                 ));
             }
             streaminfo = Some((
-                min_bs,
                 max_bs,
                 sample_rate,
                 channels,
@@ -246,7 +244,7 @@ pub(super) fn scan<R: Read + Seek>(
         }
     }
 
-    let (min_block_size, max_block_size, sample_rate, channels, bits_per_sample, total_samples) =
+    let (max_block_size, sample_rate, channels, bits_per_sample, total_samples) =
         streaminfo.ok_or(ImportError::Invalid("missing FLAC STREAMINFO"))?;
 
     if cursor >= file_len {
@@ -254,7 +252,6 @@ pub(super) fn scan<R: Read + Seek>(
     }
 
     Ok(FlacLayout {
-        min_block_size,
         max_block_size,
         sample_rate,
         channels,
@@ -461,12 +458,14 @@ pub(super) fn read_window<R: Read + Seek>(
 }
 
 // Valid checksums alone cannot distinguish reordered or repeated blocks.
-fn check_position(sample: Option<u64>, expected: u64) -> Result<(), ImportError> {
-    match sample {
-        Some(at) if at > expected => Err(ImportError::Invalid("FLAC frame stream has sample gap")),
-        Some(at) if at < expected => {
+fn check_position(sample: u64, expected: u64) -> Result<(), ImportError> {
+    match sample.cmp(&expected) {
+        std::cmp::Ordering::Greater => {
+            Err(ImportError::Invalid("FLAC frame stream has sample gap"))
+        }
+        std::cmp::Ordering::Less => {
             Err(ImportError::Invalid("FLAC frame stream has sample overlap"))
         }
-        _ => Ok(()),
+        std::cmp::Ordering::Equal => Ok(()),
     }
 }
