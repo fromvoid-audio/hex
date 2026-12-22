@@ -358,7 +358,10 @@ impl SessionPlayback {
             && foreign_handoff.retains_instrument_clocks(
                 &previous.revision,
                 &self.revision,
-                confirmed_insert,
+                // Pasting rebuilds the arrangement even when the instrument
+                // voices and their clocks are unchanged. Only the matching
+                // output and transport epoch can authorize that live onset.
+                confirmed_insert || self.aux_routers.browser_audition.pending_track().is_some(),
             );
         let keep_foreign_gates = foreign_handoff.requires_clock_continuity
             && (baked_foreign_clock

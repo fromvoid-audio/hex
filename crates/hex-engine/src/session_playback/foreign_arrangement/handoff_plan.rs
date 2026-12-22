@@ -24,16 +24,16 @@ fn unchanged_instrument(
 
 impl Handoff {
     /// Native history can reset without restarting an unchanged generator.
-    /// The caller validates transport and loop clocks. A confirmed device cut
-    /// may rebuild the routing graph, while live control edits must reuse it.
+    /// A confirmed device cut or transport-matched paste can rebuild the graph.
+    /// Both still need identical source routing and exact instrument workers.
     pub(in crate::session_playback) fn retains_instrument_clocks(
         &self,
         old: &PreparedRevision,
         new: &PreparedRevision,
-        confirmed_insert: bool,
+        allow_rebuilt_graph: bool,
     ) -> bool {
         use std::sync::Arc;
-        if !confirmed_insert
+        if !allow_rebuilt_graph
             && (!Arc::ptr_eq(old.session(), new.session())
                 || !Arc::ptr_eq(old.midi_preview(), new.midi_preview())
                 || !old
