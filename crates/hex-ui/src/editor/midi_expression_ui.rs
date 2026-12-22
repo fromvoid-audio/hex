@@ -395,24 +395,16 @@ pub(super) fn remove_note_expression_point(
         .map(|(i, _)| i)
     {
         points.remove(index);
-        let next_initial = points
-            .first()
-            .map(|p| NoteExpression {
-                pitch_offset_cents: p.pitch_offset_cents,
-                timbre: p.timbre,
-                pressure: p.pressure,
-            })
-            .unwrap_or_else(|| {
-                let mut reset = initial;
-                match mode {
-                    ExpressionLaneMode::NotePitch => reset.pitch_offset_cents = 0,
-                    ExpressionLaneMode::NoteTimbre => reset.timbre = 0,
-                    ExpressionLaneMode::NotePressure => reset.pressure = 0,
-                    _ => {}
-                }
-                reset
-            });
-        return (next_initial, points);
+        if let Some(first) = points.first() {
+            let next_initial = NoteExpression {
+                pitch_offset_cents: first.pitch_offset_cents,
+                timbre: first.timbre,
+                pressure: first.pressure,
+            };
+            return (next_initial, points);
+        }
+    } else if !points.is_empty() {
+        return (initial, points);
     }
     let mut reset = initial;
     match mode {
@@ -427,6 +419,46 @@ pub(super) fn remove_note_expression_point(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_a_curve_point_preserves_all_dimensions() {
+        let initial = NoteExpression {
+            pitch_offset_cents: 320,
+            timbre: 42,
+            pressure: 80,
+        };
+        let point = NoteExpressionPoint {
+            offset: BeatTime::ONE,
+            pitch_offset_cents: 200,
+            timbre: 30,
+            pressure: 60,
+        };
+        for mode in [
+            ExpressionLaneMode::NotePitch,
+            ExpressionLaneMode::NoteTimbre,
+            ExpressionLaneMode::NotePressure,
+        ] {
+            let (value, points) =
+                remove_note_expression_point(initial, &[point], BeatTime::ZERO, mode, 1);
+            assert_eq!(value, initial);
+            assert_eq!(points, [point]);
+            let (reset, points) =
+                remove_note_expression_point(initial, &[point], BeatTime::ONE, mode, 1);
+            assert!(points.is_empty());
+            let mut expected = initial;
+            match mode {
+                ExpressionLaneMode::NotePitch => expected.pitch_offset_cents = 0,
+                ExpressionLaneMode::NoteTimbre => expected.timbre = 0,
+                ExpressionLaneMode::NotePressure => expected.pressure = 0,
+                _ => unreachable!(),
+            }
+            assert_eq!(reset, expected);
+            assert_eq!(
+                remove_note_expression_point(initial, &[], BeatTime::ZERO, mode, 1),
+                (expected, Vec::new())
+            );
+        }
+    }
 
     #[test]
     fn cc_and_pitch_bend_coordinate_round_trip() {

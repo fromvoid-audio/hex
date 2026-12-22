@@ -184,6 +184,18 @@ fn overlapping_note_expression_edit_uses_receipt_across_delayed_ack_and_produces
         assert!(n64.expression_points().is_empty());
     });
 
+    // A remove click inside the note but away from its point must not submit an edit.
+    visual.simulate_mouse_down(
+        point(click_x - px(18.0), high_y),
+        MouseButton::Right,
+        Modifiers::none(),
+    );
+    repaint(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.midi_editor.pending_drag.is_none());
+        assert_eq!(v.worker_requests_pending, 0);
+    });
+
     // 4. Select ONLY note_64 and click low pitch offset (-cents).
     let low_y = lane_bounds.origin.y + lane_bounds.size.height - px(8.0);
     editor.update(&mut visual, |v, cx| {
