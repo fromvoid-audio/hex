@@ -31,6 +31,50 @@ struct HostedCompileInputs<'a> {
 pub(super) struct AdmittedInventory {
     base_retained_bytes: usize,
     base_construction_bytes: usize,
+    additional: AdditionalStorage,
+}
+
+/// Space for fresh, unshared data declarations while the inspected owners,
+/// vector capacities and construction workspace remain unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AdditionalStorage {
+    rows: usize,
+    bytes: usize,
+}
+
+impl AdditionalStorage {
+    fn after_inspection(
+        inventory: &hex_engine::native_device_resources::DeviceResourceInventory,
+        limits: hex_engine::AudioStorageLedgerReservation,
+    ) -> Self {
+        let rows_used = inventory
+            .retained
+            .data_rows_used
+            .max(inventory.construction.data_rows_used);
+        let peak = inventory
+            .retained
+            .construction_peak_bytes
+            .max(inventory.construction.construction_peak_bytes);
+        // Both phases already passed the limits, including staged growth.
+        Self {
+            rows: limits.data_rows - rows_used,
+            bytes: (limits.max_retained_bytes - inventory.retained.retained_bytes)
+                .min(limits.max_construction_peak_bytes - peak),
+        }
+    }
+
+    fn check(self, rows: usize, bytes: usize) -> Result<(), SessionError> {
+        use hex_engine::{AudioStorageError, native_device_resources::ResourcePreparationError};
+        if rows > self.rows {
+            return Err(ResourcePreparationError::Storage(AudioStorageError::Capacity).into());
+        }
+        if bytes > self.bytes {
+            return Err(
+                ResourcePreparationError::Storage(AudioStorageError::ReservationExceeded).into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 impl AdmittedInventory {
@@ -202,6 +246,7 @@ impl Inputs<'_> {
                 "resident construction inventory underflow",
             ))?;
         Ok(AdmittedInventory {
+            additional: AdditionalStorage::after_inspection(&inventory, self.limits.storage),
             base_retained_bytes,
             base_construction_bytes,
         })
@@ -501,8 +546,45 @@ mod tests {
     }
 
     #[test]
+    fn derived_admission_uses_the_tightest_retained_staged_and_row_budgets() {
+        let inventory = hex_engine::native_device_resources::DeviceResourceInventory {
+            retained: hex_engine::AudioRootStorageSummary {
+                data_rows_used: 10,
+                retained_bytes: 1000,
+                construction_peak_bytes: 1200,
+                ..Default::default()
+            },
+            construction: hex_engine::AudioRootStorageSummary {
+                data_rows_used: 14,
+                retained_bytes: 1100,
+                construction_peak_bytes: 1500,
+                ..Default::default()
+            },
+            retained_frames: 0,
+            construction_frames: 0,
+        };
+        for reservation in [limits(1300, 2000), limits(1500, 1800)] {
+            let room = AdditionalStorage::after_inspection(&inventory, reservation);
+            room.check(2, 300).unwrap();
+            assert!(matches!(
+                room.check(3, 300),
+                Err(SessionError::NativeResource(
+                    ResourcePreparationError::Storage(AudioStorageError::Capacity)
+                ))
+            ));
+            assert!(matches!(
+                room.check(2, 301),
+                Err(SessionError::NativeResource(
+                    ResourcePreparationError::Storage(AudioStorageError::ReservationExceeded)
+                ))
+            ));
+        }
+    }
+
+    #[test]
     fn admitted_inventory_recheck_enforces_retained_peak_staged_and_overflow_limits() {
         let inventory = AdmittedInventory {
+            additional: AdditionalStorage { rows: 0, bytes: 0 },
             base_retained_bytes: 1_000,
             base_construction_bytes: 1_200,
         };

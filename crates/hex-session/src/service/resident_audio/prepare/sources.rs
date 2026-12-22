@@ -158,6 +158,7 @@ impl Inputs<'_> {
         let mut repitch_count = 0usize;
         let mut granular_count = 0usize;
         for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+            self.check_cancelled()?;
             let Some(edit) = clip.audio_edit() else {
                 continue;
             };
@@ -219,18 +220,8 @@ impl Inputs<'_> {
             hex_engine::audio_transform::StreamedRepitchRequirements::new(repitch_handles)?;
         let mut granulars =
             hex_engine::audio_transform::StreamedGranularRequirements::new(granular_handles)?;
-        for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+        if count != 0 {
             self.check_cancelled()?;
-            let Some(edit) = clip
-                .audio_edit()
-                .filter(|edit| edit.is_streamed_repitch_root() || edit.is_streamed_granular_root())
-            else {
-                continue;
-            };
-            let Some(file) = file_for(clip.asset()) else {
-                continue;
-            };
-            let raw = file.source_metadata(clip.asset(), media.epoch)?;
             let workspace = hex_engine::audio_transform::native_metadata_workspace_bytes()
                 .and_then(|bytes| {
                     bytes.checked_add(
@@ -241,7 +232,7 @@ impl Inputs<'_> {
                 .ok_or(SessionError::Invalid(
                     "derived construction allowance overflow",
                 ))?;
-            self.admit_with_requirements(
+            let inventory = self.admit_with_requirements_inventory(
                 resources,
                 None,
                 &sink.resident_admission(),
@@ -251,29 +242,54 @@ impl Inputs<'_> {
                     .with_repitch_requirements(&repitches)
                     .with_granular_requirements(&granulars),
             )?;
-            if edit.is_streamed_repitch_root() {
-                let requirement = hex_engine::audio_transform::StreamedRepitchRequirement::new(
-                    &raw,
-                    edit,
-                    project.tempo_map(),
-                    self.shutdown,
-                )?;
-                let key = requirement.metadata_for(&raw)?.key();
-                if let Err(index) = keys.binary_search(&key) {
-                    repitches.try_push(requirement)?;
-                    keys.insert(index, key);
-                }
-            } else {
-                let requirement = hex_engine::audio_transform::StreamedGranularRequirement::new(
-                    &raw,
-                    edit,
-                    project.tempo_map(),
-                    self.shutdown,
-                )?;
-                let key = requirement.metadata_for(&raw)?.key();
-                if let Err(index) = keys.binary_search(&key) {
-                    granulars.try_push(requirement)?;
-                    keys.insert(index, key);
+            // Both handle vectors and the key storage are preallocated. Each
+            // distinct key retains one fresh Arc and adds one ledger row.
+            let add_root = |total: usize, size: Option<usize>| {
+                size.and_then(|bytes| total.checked_add(bytes))
+                    .ok_or(SessionError::Invalid("derived root size overflow"))
+            };
+            let mut root_bytes = 0usize;
+            for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+                self.check_cancelled()?;
+                let Some(edit) = clip.audio_edit().filter(|edit| {
+                    edit.is_streamed_repitch_root() || edit.is_streamed_granular_root()
+                }) else {
+                    continue;
+                };
+                let Some(file) = file_for(clip.asset()) else {
+                    continue;
+                };
+                // Previous roots overlap this constructor's workspace. The last
+                // root instead participates in the full capture admission below.
+                inventory.additional.check(keys.len(), root_bytes)?;
+                let raw = file.source_metadata(clip.asset(), media.epoch)?;
+                if edit.is_streamed_repitch_root() {
+                    let requirement = hex_engine::audio_transform::StreamedRepitchRequirement::new(
+                        &raw,
+                        edit,
+                        project.tempo_map(),
+                        self.shutdown,
+                    )?;
+                    let key = requirement.metadata_for(&raw)?.key();
+                    if let Err(index) = keys.binary_search(&key) {
+                        root_bytes = add_root(root_bytes, requirement.retained_bytes())?;
+                        repitches.try_push(requirement)?;
+                        keys.insert(index, key);
+                    }
+                } else {
+                    let requirement =
+                        hex_engine::audio_transform::StreamedGranularRequirement::new(
+                            &raw,
+                            edit,
+                            project.tempo_map(),
+                            self.shutdown,
+                        )?;
+                    let key = requirement.metadata_for(&raw)?.key();
+                    if let Err(index) = keys.binary_search(&key) {
+                        root_bytes = add_root(root_bytes, requirement.retained_bytes())?;
+                        granulars.try_push(requirement)?;
+                        keys.insert(index, key);
+                    }
                 }
             }
         }
@@ -482,3 +498,6 @@ fn automation_writing_owners_changed(source: &Project, project: &Project) -> boo
                     || a.automation_mode().is_writing() != b.automation_mode().is_writing()
             })
 }
+
+#[cfg(test)]
+mod tests;
