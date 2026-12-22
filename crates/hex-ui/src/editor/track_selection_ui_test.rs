@@ -1582,6 +1582,20 @@ fn backslash_toggles_mute_on_selected_tracks_and_focused_return_except_in_text_i
     flush(&editor, &mut visual);
     assert!(!return_muted(&editor, &visual));
 
+    // Both requests leave before the editor can install either reply.
+    editor.update(&mut visual, |view, _| {
+        view.toggle_selected_tracks_mute();
+        view.toggle_selected_tracks_mute();
+    });
+    flush(&editor, &mut visual);
+    assert!(!return_muted(&editor, &visual));
+    visual.simulate_keystrokes("cmd-z");
+    flush(&editor, &mut visual);
+    assert!(return_muted(&editor, &visual));
+    visual.simulate_keystrokes("cmd-shift-z");
+    flush(&editor, &mut visual);
+    assert!(!return_muted(&editor, &visual));
+
     // 4. Text input guard: typing `\` while renaming a track does not change mute state.
     editor.update(&mut visual, |view, cx| {
         view.session_grid.focused_return = None;

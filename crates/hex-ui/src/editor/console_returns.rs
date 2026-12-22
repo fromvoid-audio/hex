@@ -341,10 +341,7 @@ impl EditorView {
                 {
                     super::device_panel::enqueue_return_edit(
                         view,
-                        hex_project::Command::from(hex_project::TrackCommand::ReturnMute {
-                            return_track: id,
-                            muted: !muted,
-                        }),
+                        hex_project::Command::from(hex_project::TrackCommand::ToggleReturnMute(id)),
                         cx,
                     );
                     cx.notify();

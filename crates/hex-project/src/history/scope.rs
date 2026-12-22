@@ -55,6 +55,7 @@ pub(super) fn command_validation_scope(
             | TrackCommand::ToggleMainMono
             | TrackCommand::ReturnGain { .. }
             | TrackCommand::SetReturnPreFader { .. }
+            | TrackCommand::ToggleReturnMute(_)
             | TrackCommand::ReturnMute { .. } => CommandValidationScope::PureMixer,
             // Only a level change on an existing send preserves routing topology.
             TrackCommand::SetReturnSend {

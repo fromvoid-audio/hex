@@ -128,6 +128,11 @@ pub(crate) fn apply_track(
             find_mut(project, return_track)?.pre_fader = pre_fader;
             Ok(crate::Created::None)
         }
+        TrackCommand::ToggleReturnMute(return_track) => {
+            let bus = find_mut(project, return_track)?;
+            bus.muted = !bus.muted;
+            Ok(crate::Created::None)
+        }
         TrackCommand::ReturnMute {
             return_track,
             muted,

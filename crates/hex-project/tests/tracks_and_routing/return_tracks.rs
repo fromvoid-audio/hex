@@ -240,6 +240,23 @@ fn return_mix_controls_validate_and_share_single_step_history() {
 }
 
 #[test]
+fn stale_return_toggle_is_refused_without_consuming_history() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let bus = created_return(&mut editor, "bus");
+    let toggle = Command::from(hex_project::TrackCommand::ToggleReturnMute(bus));
+    editor.execute(toggle.clone()).unwrap();
+    editor
+        .execute(hex_project::TrackCommand::RemoveReturnTrack(bus).into())
+        .unwrap();
+    assert!(editor.execute(toggle).is_err());
+    assert!(editor.project().return_tracks().is_empty());
+    assert!(editor.undo());
+    assert!(editor.project().return_tracks()[0].muted());
+    assert!(editor.undo());
+    assert!(!editor.project().return_tracks()[0].muted());
+}
+
+#[test]
 fn malformed_return_and_send_snapshots_are_rejected() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let track = created_track(&mut editor);

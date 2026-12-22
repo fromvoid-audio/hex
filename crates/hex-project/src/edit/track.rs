@@ -142,6 +142,7 @@ impl Project {
             | TrackCommand::RenameReturnTrack { .. }
             | TrackCommand::ReturnGain { .. }
             | TrackCommand::SetReturnPreFader { .. }
+            | TrackCommand::ToggleReturnMute(_)
             | TrackCommand::ReturnMute { .. }
             | TrackCommand::SetReturnSend { .. }) => crate::returns::apply_track(self, return_cmd),
             TrackCommand::SetTuning(tuning) => {
