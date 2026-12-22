@@ -41,7 +41,7 @@ impl Action {
                 | Clip::DuplicateAliasClipsToNewTracks { clips: ids, .. } => {
                     return Self::Clips("link", ids.len());
                 }
-                Clip::LoopTimeRange(_) => "loop selected time",
+                Clip::LoopTimeRange { .. } => "loop selected time",
                 Clip::RegroupAudioLoop(_) => "regroup audio loop",
                 Clip::GroupClips(ids) => return Self::Clips("group", ids.len()),
                 Clip::ReverseClips(ids) => return Self::Clips("reverse", ids.len()),

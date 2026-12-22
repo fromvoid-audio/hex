@@ -218,8 +218,9 @@ fn prepare_instruments_with_media(
         instrument_profile,
         epoch,
     };
-    let definitions: [&dyn NativeDeviceDefinition; 3] = [
+    let definitions: [&dyn NativeDeviceDefinition; 4] = [
         &definition,
+        &hex_devices::compressor::COMPRESSOR_DEFINITION,
         &hex_devices::delay::DelayDefinition,
         &hex_devices::limiter::LimiterDefinition,
     ];
@@ -4509,6 +4510,94 @@ fn add_second_synth(editor: &mut Editor) -> (hex_project::TrackId, ProcessorInst
         }))
         .unwrap();
     (track1, second_id)
+}
+
+#[test]
+fn isolate_solo_on_grouped_audio_preserves_unrelated_vst3_gates() {
+    use hex_lattice_contract::NativeDeviceMetadata;
+    use hex_project::TrackSelectionIds;
+    let mut f = crate::signal_graph::tests::fixture_at_rate(&[&[], &[], &[]], 8192, 44_100);
+    let [a, b, key] = [f.tracks[0], f.tracks[1], f.tracks[2]];
+    for (track, pcm) in [(a, [0.125, 0.0]), (b, [0.0, 0.125]), (key, [0.0625; 2])] {
+        let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
+        f.media
+            .insert(asset, crate::Audio::new(44_100, vec![pcm; 8192]).unwrap());
+    }
+    let editor = &mut f.editor;
+    editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&f.tracks).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap();
+    let Created::Device(device) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: a,
+            before: None,
+            state: hex_devices::compressor::COMPRESSOR_DEFINITION
+                .default_state()
+                .unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("compressor")
+    };
+    editor
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
+            device,
+            source: Some(key),
+        }))
+        .unwrap();
+    let (_, identity) = add_second_synth(editor);
+    let initial =
+        prepare_instruments_with_media(editor, identity, None, true, 1, &f.media).unwrap();
+    for restart in [false, true] {
+        let mut editor = Editor::new(editor.project().clone(), 8).unwrap();
+        let mut playing = SessionPlayback::new(Arc::clone(&initial)).unwrap();
+        let mut endpoint = MultiEndpoint::default();
+        playing
+            .play_from_with_note_chase(128, crate::NoteChase::On)
+            .unwrap();
+        let mut frames = [[0.0; 2]; 128];
+        endpoint.render(&mut playing, &mut frames).unwrap();
+        assert!(endpoint.notes.iter().any(|(_, _, n)| n.kind == On));
+        endpoint.notes.clear();
+        for (track, channel) in [(b, 1), (a, 0), (b, 1)] {
+            let previous = editor.project_arc();
+            editor
+                .execute(Command::from(
+                    hex_project::TrackCommand::IsolateSoloTracks {
+                        tracks: TrackSelectionIds::new(&[track]).unwrap(),
+                    },
+                ))
+                .unwrap();
+            let revision = PreparedRevision::try_prepare_resident_incremental(
+                &previous,
+                editor.project(),
+                &playing.revision,
+            )
+            .unwrap()
+            .unwrap();
+            let mut next = SessionPlayback::new(Arc::new(revision)).unwrap();
+            if restart {
+                // Exercise the same reset planner used when native history cannot transfer.
+                next.request_live_restart();
+            }
+            let cursor = playing.performance_frame();
+            next.preview_stream_handoff_with_scope(&mut playing, 128, None, &mut |_| Ok(()), true)
+                .unwrap();
+            next.try_inherit_state_live_from(&mut playing).unwrap();
+            assert_eq!(next.performance_frame(), cursor);
+            endpoint.render(&mut next, &mut frames).unwrap();
+            let sample = frames[127];
+            assert!(
+                sample[channel] > 0.0 && sample[1 - channel] == 0.0,
+                "{sample:?}"
+            );
+            assert!(endpoint.notes.is_empty(), "retriggered a held instrument");
+            playing = next;
+        }
+    }
 }
 
 #[test]

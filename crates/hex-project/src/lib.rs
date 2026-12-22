@@ -146,7 +146,7 @@ mod track_clipboard;
 pub use track_clipboard::TrackClipboard;
 mod clip_clipboard;
 mod clip_consolidate;
-pub use clip_consolidate::TimeRangeGrouping;
+pub use clip_consolidate::{LoopStep, TimeRangeGrouping};
 mod clip_copy;
 mod clip_duplicate;
 mod clip_group;

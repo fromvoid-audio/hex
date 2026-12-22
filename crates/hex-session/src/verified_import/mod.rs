@@ -149,7 +149,7 @@ impl Session {
             Command::Clip(clip) => match clip.as_ref() {
                 ClipCommand::CreateSessionMidiClip { .. }
                 | ClipCommand::ConvertAudioClipToMidi(_) => true,
-                ClipCommand::LoopTimeRange(_) => true,
+                ClipCommand::LoopTimeRange { .. } => true,
                 ClipCommand::GroupTimeRangeOrCreate(range) => {
                     self.group_time_range_or_create_adds_midi_clip(range)
                 }
