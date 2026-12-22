@@ -4415,6 +4415,7 @@ fn live_vst3_instrument_insert_on_existing_midi_track_and_native_synth_replaceme
 
 #[derive(Default)]
 struct MultiEndpoint {
+    left: Option<u64>,
     notes: Vec<(u64, usize, hex_lattice::foreign::ForeignNote)>,
 }
 
@@ -4440,7 +4441,11 @@ impl ForeignProcessors for MultiEndpoint {
     ) -> Result<(), DeviceContractError> {
         self.notes
             .extend(notes.iter().map(|note| (node.device_id, offset, *note)));
-        frames.fill([0.25; 2]);
+        frames.fill(match self.left {
+            Some(left) if left == node.device_id => [0.25, 0.0],
+            Some(_) => [0.0, 0.25],
+            None => [0.25; 2],
+        });
         Ok(())
     }
     fn reject_callback(&mut self) {}
@@ -4456,21 +4461,7 @@ impl MultiEndpoint {
     }
 }
 
-#[test]
-fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_on_multi_track_project()
- {
-    // 3-track project: track 0 has target VST3 instrument, track 1 has another
-    // VST3 instrument, track 2 has a native effect — exercises generalized
-    // `held_removal::candidate` beyond the minimal 2-track zero-effect fixture.
-    let (mut editor, first_id) = fixture();
-    let track0 = editor.project().tracks()[0].id();
-    let inst0 = editor
-        .project()
-        .track(track0)
-        .unwrap()
-        .instrument()
-        .unwrap()
-        .id();
+fn add_second_synth(editor: &mut Editor) -> (hex_project::TrackId, ProcessorInstanceIdentity) {
     let Created::Track(track1) = editor
         .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "second".into(),
@@ -4517,6 +4508,115 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
             velocity: 90,
         }))
         .unwrap();
+    (track1, second_id)
+}
+
+#[test]
+fn live_solo_switch_changes_rendered_instrument_during_sustained_notes() {
+    for session in [false, true] {
+        let (mut editor, first, clip) = session_held_note_project();
+        let a = editor.project().tracks()[0].id();
+        let left = editor
+            .project()
+            .track(a)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id()
+            .value();
+        let (b, second) = add_second_synth(&mut editor);
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 4096,
+                enabled: true,
+            }))
+            .unwrap();
+        let solo = |track| {
+            Command::from(hex_project::TrackCommand::ToggleSolo {
+                track,
+                exclusive: true,
+            })
+        };
+        editor.execute(solo(a)).unwrap();
+        let mut playing = SessionPlayback::new(
+            prepare_instruments(&editor, first, Some(second), true, 1).unwrap(),
+        )
+        .unwrap();
+        if session {
+            playing
+                .apply(SessionPlaybackCommand::LaunchClip {
+                    clip,
+                    quantization: LaunchQuantization::Immediate,
+                })
+                .unwrap();
+            playing.apply(SessionPlaybackCommand::Play).unwrap();
+        } else {
+            playing
+                .play_from_with_note_chase(128, crate::NoteChase::On)
+                .unwrap();
+        }
+        let mut endpoint = MultiEndpoint {
+            left: Some(left),
+            ..Default::default()
+        };
+        let mut frames = [[0.0; 2]; 128];
+        endpoint.render(&mut playing, &mut frames).unwrap();
+        assert_eq!(frames[127], [0.25, 0.0]);
+        let note = editor.project().track(b).unwrap().midi_clips()[0].notes()[0].id();
+        let shorten = Command::from(hex_project::MidiCommand::UpdateMidiNote {
+            note,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_ratio(1, 2).unwrap(),
+            pitch: 64,
+            channel: 0,
+            velocity: 90,
+        });
+        for (command, expected) in [
+            (shorten, [0.25, 0.0]),
+            (solo(b), [0.0, 0.25]),
+            (solo(a), [0.25, 0.0]),
+            (solo(a), [0.25, 0.25]),
+        ] {
+            let previous = editor.project_arc();
+            editor.execute(command).unwrap();
+            let revision = PreparedRevision::try_prepare_incremental(
+                &previous,
+                editor.project(),
+                &playing.revision,
+            )
+            .unwrap()
+            .unwrap();
+            let mut next = SessionPlayback::new(Arc::new(revision)).unwrap();
+            let cursor = playing.performance_frame();
+            next.preview_stream_handoff_with_scope(&mut playing, 128, None, &mut |_| Ok(()), true)
+                .unwrap();
+            let report = next.try_inherit_state_live_from(&mut playing).unwrap();
+            assert!(!report.running_audio_restart);
+            assert_eq!(next.performance_frame(), cursor);
+            endpoint.render(&mut next, &mut frames).unwrap();
+            assert_eq!(frames[127], expected, "session={session}");
+            playing = next;
+        }
+    }
+}
+
+#[test]
+fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_on_multi_track_project()
+ {
+    // 3-track project: track 0 has target VST3 instrument, track 1 has another
+    // VST3 instrument, track 2 has a native effect — exercises generalized
+    // `held_removal::candidate` beyond the minimal 2-track zero-effect fixture.
+    let (mut editor, first_id) = fixture();
+    let track0 = editor.project().tracks()[0].id();
+    let inst0 = editor
+        .project()
+        .track(track0)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let (track1, second_id) = add_second_synth(&mut editor);
     let Created::Track(track2) = editor
         .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "fx".into(),
@@ -4635,7 +4735,8 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
         .notes
         .iter()
         .find(|(device, _, note)| {
-            *device == inst1.value() && note.kind == hex_lattice::foreign::ForeignNoteKind::On
+            *device == second_id.device_id()
+                && note.kind == hex_lattice::foreign::ForeignNoteKind::On
         })
         .unwrap()
         .2;
@@ -4655,12 +4756,12 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
         .render(&mut baked, &mut vec![[0.0; 2]; 24_500])
         .unwrap();
     assert!(endpoint.notes.iter().any(|(device, _, note)| {
-        *device == inst1.value()
+        *device == second_id.device_id()
             && note.kind == hex_lattice::foreign::ForeignNoteKind::Off
             && note.note_id == retained_onset.note_id
     }));
     assert!(endpoint.notes.iter().all(|(device, _, note)| {
-        *device == inst1.value() && note.kind != hex_lattice::foreign::ForeignNoteKind::On
+        *device == second_id.device_id() && note.kind != hex_lattice::foreign::ForeignNoteKind::On
     }));
 
     // Candidate B: Replace target VST3 instrument with native sine.
