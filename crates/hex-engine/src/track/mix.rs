@@ -11,7 +11,8 @@ use crate::{Frame, Invalid};
 /// soloed track remain audible — overriding explicit mute on those ancestor
 /// group heads so soloed children still play through the group's processing
 /// chain — and a soloed group includes its unmuted descendants. Soloed buses
-/// also include unmuted tracks routed exclusively into them. Shared-source
+/// also include unmuted tracks routed exclusively into them. Downstream buses pass
+/// the selected signal without adding local clips or overriding bus mute. Shared-source
 /// receiver ancestors are admitted without enabling receiver-local content.
 /// Un-soloed, non-muted tracks that feed an active sidechain key (directly or
 /// through a solo-silenced upstream bus) are marked `sidechain_key_only` so
@@ -22,6 +23,7 @@ pub(crate) struct TrackSoloSelection {
     pub(crate) any: bool,
     effective_solo: [bool; hex_project::MAX_TRACKS],
     overrides_mute: [bool; hex_project::MAX_TRACKS],
+    route_only: [bool; hex_project::MAX_TRACKS],
     pub(crate) selected: [bool; hex_project::MAX_TRACKS],
     pub(crate) sidechain_key_only: [bool; hex_project::MAX_TRACKS],
 }
@@ -47,6 +49,7 @@ impl TrackSoloSelection {
             .any(|track| track.soloed() || track.solo_locked());
         let mut effective_solo = [false; hex_project::MAX_TRACKS];
         let mut overrides_mute = [false; hex_project::MAX_TRACKS];
+        let mut route_only = [false; hex_project::MAX_TRACKS];
         let mut selected = [false; hex_project::MAX_TRACKS];
         let mut sidechain_key_only = [false; hex_project::MAX_TRACKS];
         if !any {
@@ -54,6 +57,7 @@ impl TrackSoloSelection {
                 any,
                 effective_solo,
                 overrides_mute,
+                route_only,
                 selected,
                 sidechain_key_only,
             };
@@ -163,6 +167,24 @@ impl TrackSoloSelection {
                 cursor = parents[current];
             }
         }
+        // A downstream bus is a signal path, not another solo selection.
+        // Stop at an already traced path or a selected bus (its own walk
+        // covers the rest), so each unselected destination is visited once.
+        if has_track_output {
+            for (index, &target) in effective_target[..tracks.len()].iter().enumerate() {
+                if !selected[index] {
+                    continue;
+                }
+                let mut cursor = target;
+                while let Some(bus) = cursor {
+                    if selected[bus] || route_only[bus] {
+                        break;
+                    }
+                    route_only[bus] = true;
+                    cursor = effective_target[bus];
+                }
+            }
+        }
         if !project.sidechains().is_empty() {
             let mut audible_selected = [false; hex_project::MAX_TRACKS];
             let mut key_eligible = [false; hex_project::MAX_TRACKS];
@@ -185,6 +207,7 @@ impl TrackSoloSelection {
                 } else {
                     selected[index]
                 };
+                let is_selected = is_selected || route_only[index];
                 audible_selected[index] = is_selected;
                 let explicitly_muted = !overrides_mute[index] && track.muted();
                 key_eligible[index] = !is_selected && !explicitly_muted;
@@ -275,6 +298,7 @@ impl TrackSoloSelection {
             any,
             effective_solo,
             overrides_mute,
+            route_only,
             selected,
             sidechain_key_only,
         }
@@ -311,7 +335,9 @@ impl TrackSoloSelection {
                     .and_then(|id| project.track(id))
                     .is_some_and(hex_project::Track::retained_source_path)
         });
-        let excluded_by_solo = if track.receives_source_audio()
+        let excluded_by_solo = if self.route_only[index] {
+            false
+        } else if track.receives_source_audio()
             && let Some(source) = shared_source
         {
             self.any && !self.source_selected(project, source)?
@@ -326,7 +352,8 @@ impl TrackSoloSelection {
             excluded_by_solo,
             key_only,
             plays_clips,
-            local_content_enabled: (shared_source.is_none() || !input_muted || key_only)
+            local_content_enabled: !self.route_only[index]
+                && (shared_source.is_none() || !input_muted || key_only)
                 && plays_clips,
         })
     }
