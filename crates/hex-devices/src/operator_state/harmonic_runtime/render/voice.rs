@@ -196,21 +196,21 @@ fn render_voice_sample<const QUALITY_SINE: bool>(
     } else {
         voice.gate.unwrap_or(u64::MAX)
     };
-    let mut amplitudes = if factory.companion_active {
-        if factory.uniform_companion {
+    let mut amplitudes = if let Some(released) = &voice.released_envelopes {
+        released.levels(age, gate)
+    } else if factory.companion_active {
+        // Edited machines can retain distinct release or sync histories
+        // even when their new authored settings are identical.
+        if voice.independent_machines {
+            voice.machine_levels(age)
+        } else if factory.uniform_companion {
             [voice.machines[0]
                 .as_ref()
                 .map_or(0.0, |machine| machine.level(age)); 4]
         } else if factory.partial_companion {
             partial_levels(&voice.machines, factory.companion_sources, age)
         } else {
-            let independent = || {
-                std::array::from_fn(|i| {
-                    voice.machines[i]
-                        .as_ref()
-                        .map_or(0.0, |machine| machine.level(age))
-                })
-            };
+            let independent = || voice.machine_levels(age);
             if factory.shared_loop_timing {
                 companion::Machine::shared_loop_levels(&voice.machines, age)
                     .unwrap_or_else(independent)
@@ -231,6 +231,9 @@ fn render_voice_sample<const QUALITY_SINE: bool>(
     } else {
         factory.configuration.envelope_levels(age, gate)
     };
+    if voice.envelope_ramp.remaining != 0 {
+        voice.apply_envelope_ramp(factory, age, gate, &mut amplitudes);
+    }
     if quality && voice.drain > 0 {
         amplitudes = [0.0; 4];
     } else if let Some(boost) = timbre_boost {

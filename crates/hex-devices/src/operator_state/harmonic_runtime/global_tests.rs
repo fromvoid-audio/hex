@@ -551,13 +551,18 @@ fn uniform_companion_requires_bit_identical_authored_laws() {
     different_law.fields[CORE_FIELDS + 3 * ENVELOPE_FIELDS + 2] = 0.8;
     let mut previous = runtime(different_law);
     process(&mut previous, &[on(1, 60)], 64);
-    let target = runtime(s);
+    let mut target = runtime(s);
     let InstrumentHistoryRetargetPreparation::Prepared(proof) =
         target.factory.prepare_history_retarget_target().unwrap()
     else {
         panic!("prepared target")
     };
-    assert!(!target.can_retarget_history_from(&previous, proof.as_ref()));
+    // A live edit can converge to identical settings without permitting
+    // the holder's distinct histories to alias.
+    assert!(target.can_retarget_history_from(&previous, proof.as_ref()));
+    target.retarget_history_from(&previous, proof.as_ref());
+    assert!(target.voices[0].independent_machines);
+    assert_eq!(process(&mut target, &[], 1), process(&mut previous, &[], 1));
     for i in 0..4 {
         s.fields[CORE_FIELDS + i * ENVELOPE_FIELDS] = 0.0;
     }
