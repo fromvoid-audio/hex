@@ -369,3 +369,61 @@ fn overlapping_note_expression_edit_uses_receipt_across_delayed_ack_and_produces
         "distinct edited per-note pitch offsets must produce independent playback PCM (max_diff={max_diff})"
     );
 }
+
+#[gpui::test]
+fn dense_controller_lane_click_edits_exact_point_and_undo_restores_both(cx: &mut TestAppContext) {
+    use hex_project::{MidiLaneKind, MidiLanePoint};
+    let (mut visual, editor, _env, clip) = fixture(cx);
+    let kind = MidiLaneKind::ControlChange(1);
+    let previous = MidiLanePoint {
+        beat: BeatTime::from_raw(BeatTime::ONE.raw() - 1),
+        channel: 0,
+        value: 10,
+    };
+    let target = MidiLanePoint {
+        beat: BeatTime::ONE,
+        channel: 0,
+        value: 20,
+    };
+    editor.update(&mut visual, |v, cx| {
+        v.midi_editor.velocity.mode = ExpressionLaneMode::Cc1;
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind,
+                points: vec![previous, target],
+            }
+        ))));
+        cx.notify();
+    });
+    pump(&editor, &mut visual);
+    let bounds = visual.debug_bounds("midi-expression-lane").unwrap();
+    let at = point(
+        bounds.origin.x + bounds.size.width * 0.25,
+        bounds.origin.y + px(6.0),
+    );
+    visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    pump(&editor, &mut visual);
+    let read = |v: &EditorView| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .midi_source(clip)
+            .unwrap()
+            .expression_lane(kind)
+            .unwrap()
+            .points
+            .clone()
+    };
+    editor.update(&mut visual, |v, _| {
+        let points = read(v);
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0], previous);
+        assert_eq!(points[1].beat, target.beat);
+        assert!(points[1].value > target.value);
+        assert!(v.enqueue(Request::Undo));
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| assert_eq!(read(v), [previous, target]));
+}

@@ -184,33 +184,39 @@ pub(super) fn beat_for_x(
     Some(BeatTime::from_raw(clamped))
 }
 
-/// Insert or replace an expression point at `beat` (merging points within `merge_radius_raw`).
+/// Replace the nearest same-channel point or insert if the source has room.
 pub(super) fn upsert_lane_point(
     existing: &[MidiLanePoint],
     beat: BeatTime,
     channel: u8,
     value: i16,
     merge_radius_raw: u64,
-) -> Vec<MidiLanePoint> {
-    let mut points = existing.to_vec();
-    if let Some(index) = points
+    source_point_count: usize,
+) -> Option<Vec<MidiLanePoint>> {
+    let hit = existing
         .iter()
-        .position(|p| p.channel == channel && p.beat.raw().abs_diff(beat.raw()) <= merge_radius_raw)
-    {
-        points[index] = MidiLanePoint {
-            beat,
-            channel,
-            value,
-        };
-    } else if points.len() < MAX_MIDI_EXPRESSION_POINTS {
-        points.push(MidiLanePoint {
-            beat,
-            channel,
-            value,
-        });
+        .enumerate()
+        .filter(|(_, p)| {
+            p.channel == channel && p.beat.raw().abs_diff(beat.raw()) <= merge_radius_raw
+        })
+        .min_by_key(|(_, p)| p.beat.raw().abs_diff(beat.raw()))
+        .map(|(index, _)| index);
+    if hit.is_none() && source_point_count >= MAX_MIDI_EXPRESSION_POINTS {
+        return None;
     }
-    points.sort_by_key(|p| (p.beat.raw(), p.channel));
-    points
+    let mut points = existing.to_vec();
+    let point = MidiLanePoint {
+        beat,
+        channel,
+        value,
+    };
+    if let Some(index) = hit {
+        points[index] = point;
+    } else {
+        points.push(point);
+    }
+    points.sort_unstable_by_key(|p| (p.beat.raw(), p.channel));
+    Some(points)
 }
 
 /// Remove the point nearest to `(beat, channel)` within `hit_radius_raw`, if any.
@@ -421,6 +427,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dense_lane_edits_target_the_nearest_point_on_the_same_channel() {
+        let point = |beat, channel, value| MidiLanePoint {
+            beat: BeatTime::from_raw(beat),
+            channel,
+            value,
+        };
+        let existing = [point(10, 0, 1), point(14, 1, 2), point(15, 0, 3)];
+        assert!(
+            upsert_lane_point(
+                &existing,
+                BeatTime::ONE,
+                0,
+                90,
+                6,
+                MAX_MIDI_EXPRESSION_POINTS
+            )
+            .is_none()
+        );
+        for beat in [14, 15] {
+            let updated = upsert_lane_point(
+                &existing,
+                BeatTime::from_raw(beat),
+                0,
+                90,
+                6,
+                MAX_MIDI_EXPRESSION_POINTS,
+            )
+            .unwrap();
+            assert_eq!(updated[0], existing[0]);
+            assert!(updated.contains(&existing[1]));
+            assert!(updated.contains(&point(beat, 0, 90)));
+            assert_eq!(updated.len(), 3);
+        }
+    }
+
+    #[test]
     fn missing_a_curve_point_preserves_all_dimensions() {
         let initial = NoteExpression {
             pitch_offset_cents: 320,
@@ -499,7 +541,7 @@ mod tests {
         let timbre = note_expr_for_y(ExpressionLaneMode::NoteTimbre, base, 4.0, h).unwrap();
         assert_eq!(timbre.timbre, 127);
 
-        let p1 = upsert_lane_point(&[], BeatTime::ONE, 0, 64, 100);
+        let p1 = upsert_lane_point(&[], BeatTime::ONE, 0, 64, 100, 0).unwrap();
         assert_eq!(p1.len(), 1);
         let p2 = upsert_lane_point(
             &p1,
@@ -507,10 +549,20 @@ mod tests {
             0,
             100,
             100,
-        );
+            p1.len(),
+        )
+        .unwrap();
         assert_eq!(p2.len(), 1);
         assert_eq!(p2[0].value, 100);
-        let p3 = upsert_lane_point(&p2, BeatTime::from_raw(BeatTime::ONE.raw() * 2), 0, 32, 100);
+        let p3 = upsert_lane_point(
+            &p2,
+            BeatTime::from_raw(BeatTime::ONE.raw() * 2),
+            0,
+            32,
+            100,
+            p2.len(),
+        )
+        .unwrap();
         assert_eq!(p3.len(), 2);
         let removed = remove_nearest_lane_point(&p3, BeatTime::ONE, 100).unwrap();
         assert_eq!(removed.len(), 1);

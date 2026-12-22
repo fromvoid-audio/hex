@@ -548,7 +548,17 @@ impl EditorView {
                 .notes()
                 .first()
                 .map_or(0, hex_project::MidiNote::channel);
-            let points = upsert_lane_point(existing, beat, channel, value, hit_beats);
+            let point_count = source
+                .expression_lanes()
+                .iter()
+                .map(|lane| lane.points.len())
+                .sum();
+            let Some(points) =
+                upsert_lane_point(existing, beat, channel, value, hit_beats, point_count)
+            else {
+                self.status = "MIDI expression point limit reached for this source".into();
+                return;
+            };
             self.enqueue(Request::Edit(Command::from(
                 hex_project::MidiCommand::SetMidiExpressionLane { clip, kind, points },
             )));
