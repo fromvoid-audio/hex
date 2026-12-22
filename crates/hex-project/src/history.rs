@@ -100,12 +100,20 @@ impl StagedProjectHistory {
     }
 }
 
+enum TrackImportPosition {
+    Pending(std::sync::Weak<Project>),
+    Committed,
+    // The import is older than every retained snapshot. Later parts must
+    // extend all of them, including redo, without creating a new undo step.
+    Evicted,
+}
+
 pub struct Editor {
     default_track: Option<Arc<crate::TrackTemplate>>,
     import_group: Option<u64>,
     // Drop-time position for the one active progressive import. A weak marker
     // cannot retain an expired history snapshot or pin a canceled project.
-    track_import_start: Option<(u64, Option<std::sync::Weak<Project>>)>,
+    track_import_start: Option<(u64, TrackImportPosition)>,
     project: Arc<Project>,
     undo: VecDeque<HistoryEntry>,
     redo: Vec<HistoryEntry>,
@@ -192,7 +200,10 @@ impl Editor {
             .as_ref()
             .is_none_or(|(id, _)| *id != group)
         {
-            self.track_import_start = Some((group, Some(Arc::downgrade(&self.project))));
+            self.track_import_start = Some((
+                group,
+                TrackImportPosition::Pending(Arc::downgrade(&self.project)),
+            ));
         }
     }
 
@@ -370,6 +381,15 @@ impl Editor {
         );
     }
 
+    fn expire_oldest_edit(&mut self) {
+        if let Some(entry) = self.undo.pop_front()
+            && let Some((group, position)) = &mut self.track_import_start
+            && entry.track_import == Some(*group)
+        {
+            *position = TrackImportPosition::Evicted;
+        }
+    }
+
     fn push_undo(
         &mut self,
         previous: Arc<Project>,
@@ -379,7 +399,7 @@ impl Editor {
         action: Action,
     ) {
         while self.undo.len() >= self.capacity {
-            self.undo.pop_front();
+            self.expire_oldest_edit();
         }
         self.undo.push_back(HistoryEntry {
             action,

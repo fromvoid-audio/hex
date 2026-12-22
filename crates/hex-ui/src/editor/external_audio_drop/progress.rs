@@ -320,7 +320,7 @@ impl EditorView {
             return;
         }
         if display.installed == display.rows {
-            self.status = format!("{} tracks imported · one undo", display.rows);
+            self.status = format!("{} tracks imported", display.rows);
             return;
         }
         // A short file may finish between polls. Count its full weight at
