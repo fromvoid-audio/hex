@@ -314,9 +314,15 @@ impl MutableInstrumentTrackRuntime {
         // actually plays. Reclaim only released notes whose retirement
         // the instrument confirms. Keep held gates and all
         // sounding tails, and leave the committed ledger intact on rollback.
+        // Stealing a slot leaves its release proof available for handoff.
+        // Reclaim those records only under actual ledger pressure.
+        let proof_limit = if context.steals_releasing {
+            super::MAX_AUTHORED_PROOFS
+        } else {
+            context.max_active
+        };
         if onsets.len != 0
-            && !context.steals_releasing
-            && self.scratch.len() + context.live + onsets.len > context.max_active
+            && self.scratch.len() + context.live + onsets.len > proof_limit
             && self.pair.supports_active_occurrence_ids()
         {
             let mut ids = [0; super::MAX_MUTABLE_OCCURRENCE_PROOFS];
