@@ -7,6 +7,8 @@ use std::time::Instant;
 /// Answers the stopped Arrangement fence only after `remaining` polls;
 /// `usize::MAX` models a callback that never runs.
 struct StalledFence {
+    rejected: bool,
+    attempted: bool,
     inner: OfflineSink,
     remaining: Arc<AtomicUsize>,
     begun: Arc<AtomicUsize>,
@@ -39,7 +41,23 @@ impl WorkerAudioSink for StalledFence {
         _: hex_engine::AudioSourceContext,
         _: bool,
     ) -> Result<(), String> {
+        if self.rejected {
+            return Err("arrangement audio is not current or publication is pending".into());
+        }
         self.begun.fetch_add(1, Ordering::AcqRel);
+        Ok(())
+    }
+    fn begin_recoverable_section_edit(
+        &mut self,
+        context: hex_engine::AudioSourceContext,
+    ) -> Result<(), String> {
+        if !self.rejected {
+            return self.begin_section_edit(context, true);
+        }
+        // The rejected predecessor becomes terminal between admission and dispatch.
+        if !std::mem::replace(&mut self.attempted, true) {
+            return Err("publication pending".into());
+        }
         Ok(())
     }
     fn section_edit_ready(&mut self) -> Option<Result<ArrangementEditPosition, String>> {
@@ -51,7 +69,7 @@ impl WorkerAudioSink for StalledFence {
             self.remaining.store(remaining - 1, Ordering::Release);
             return None;
         }
-        Some(ArrangementEditPosition::from_frames(0, false, None))
+        Some(ArrangementEditPosition::from_frames(0, self.rejected, None))
     }
     fn cancel_section_edit(&mut self) {
         self.cancelled.fetch_add(1, Ordering::AcqRel);
@@ -78,6 +96,9 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_rejection(false)
+    }
+    fn with_rejection(rejected: bool) -> Self {
         let files = sampler_export::tests::Files::new(true);
         let root = files.source().parent().unwrap().to_owned();
         let remaining = Arc::new(AtomicUsize::new(0));
@@ -89,6 +110,8 @@ impl Fixture {
             2_000_000,
             Some(root.join("recovery/untitled.hex-journal")),
             Box::new(StalledFence {
+                rejected,
+                attempted: false,
                 inner: OfflineSink {
                     observed: Arc::default(),
                     pending: None,
@@ -770,6 +793,8 @@ fn undo_during_active_gesture_after_section_edit_succeeds_without_fence_conflict
     let begun = Arc::new(AtomicUsize::new(0));
     let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
     let sink = StalledFence {
+        rejected: false,
+        attempted: false,
         inner: OfflineSink {
             observed: Arc::clone(&observed),
             pending: None,
@@ -969,5 +994,30 @@ fn resident_recording_prepare_helpers_preserve_sibling_recording_targets() {
     assert_eq!(
         rearmed_gain.prepared.native_parameter_input_target(),
         Some(param_target)
+    );
+}
+
+#[test]
+fn live_scene_delete_recovers_when_predecessor_rejects_after_admission() {
+    let fixture = Fixture::with_rejection(true);
+    fixture
+        .service
+        .submit(Request::EditArrangementSection {
+            project_generation: 0,
+            revision: fixture.revision,
+            command: Command::from(hex_project::SectionCommand::DeleteArrangementSection(
+                fixture.section,
+            )),
+        })
+        .unwrap();
+    let result = fixture.receive();
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert!(
+        result
+            .state
+            .project
+            .arrangement_sections()
+            .iter()
+            .all(|section| section.id() != fixture.section)
     );
 }

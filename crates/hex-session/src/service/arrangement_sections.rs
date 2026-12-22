@@ -216,15 +216,26 @@ fn fenced_transition(
         .ok_or(SessionError::Invalid("native worker unavailable"))?;
     let mut phases = SectionPhases::default();
     let fence = Instant::now();
-    let position = super::stopped_arrangement::acquire_position(
-        sink,
-        source_context,
-        &shutdown,
-        &wake,
-        None,
-        true,
-        prefence,
-    );
+    // Admission may race the callback retiring a cancelled seek. Apply the
+    // same recovery checks on direct dispatch as on the parked worker path.
+    let position = if prefence.is_some() {
+        super::stopped_arrangement::acquire_position(
+            sink,
+            source_context,
+            &shutdown,
+            &wake,
+            None,
+            true,
+            prefence,
+        )
+    } else {
+        super::stopped_arrangement::acquire_recoverable_position(
+            sink,
+            source_context,
+            &shutdown,
+            &wake,
+        )
+    };
     phases.fence = fence.elapsed();
     phases.parked = parked;
     // A refused or timed-out lease is already cancelled by `acquire_position`.
