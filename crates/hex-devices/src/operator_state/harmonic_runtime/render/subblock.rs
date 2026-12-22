@@ -53,14 +53,19 @@ impl Runtime {
         let filter_circuit = factory.settings.filter.circuit();
         let shaper_type = factory.settings.filter_shaper.shaper_type;
         let nonlinear_active = (filter_enabled && filter_circuit != 0) || shaper_type != 0;
-        let can_fast_drain = quality
+        let can_drain = quality
             && !companion_active
             && !pitch_env_active
             && !filter_env_active
             && !lfo_env_active
-            && !factory.settings.lfo.active()
             && !nonlinear_active
             && !has_gains;
+        let can_fast_drain = can_drain && !factory.settings.lfo.active();
+        // An LFO needs its per-frame pitch and phase advancement even after
+        // release. Only the zero-gain operator graph can be omitted.
+        let lfo_tail = can_drain
+            && factory.settings.lfo.active()
+            && matches!(samples, SubBlockSamples::Uniform(_));
         let mut any_expired = false;
 
         for voice in self.voices.iter_mut().take(voice_state.voice_end) {
@@ -410,6 +415,10 @@ impl Runtime {
                         timbre_boost,
                         has_modulation,
                         quality_sine,
+                        drain_only: lfo_tail
+                            && voice.drain > 0
+                            && voice.envelope_ramp.remaining == 0
+                            && fixed_completion.is_some_and(|end| voice.envelope_frame() >= end),
                         effective_filter_rate,
                         completion_frame,
                         gate_held,
@@ -498,6 +507,7 @@ impl Runtime {
                             timbre_boost,
                             has_modulation,
                             quality_sine,
+                            drain_only: false,
                             effective_filter_rate,
                             completion_frame,
                             gate_held: None,
