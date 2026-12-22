@@ -275,6 +275,8 @@ shortcuts apply when the relevant workspace has focus. text fields, browser sear
 
 **record across playback stops.** press backtick (`` ` ``) to toggle **record** from the editor, including when a device or clip editor has focus. stopping or pausing playback leaves record armed. check the transport before starting again. a failed audio take switches record off.
 
+- when an edit to a sounding midi note requires playback to restart at the cursor, hex smooths the transition over one millisecond to reduce clicks.
+
 # hex concepts
 
 ## hybrid tracks
@@ -1497,6 +1499,14 @@ click the changelog icon or press `command+shift+l` to see the installed hex ver
 # what's new in hex
 
 every tagged hex release records its user-visible additions, improvements, and fixes below, newest version first. this chapter is maintained automatically during every `ship` release via `scripts/sync-manual.py`.
+
+## what's new in 0.1.9
+
+### midi editing and playback
+
+- work with larger midi projects. the note limit for editing and playback now scales with installed memory, from 65,536 to 1,048,576 notes. instrument polyphony remains unchanged.
+- preview and apply midi clip variations using the same note limit as the project.
+- reduce clicks when editing sounding midi notes during playback. hex smooths the transition when playback must restart at the cursor.
 
 ## what's new in 0.1.8
 
