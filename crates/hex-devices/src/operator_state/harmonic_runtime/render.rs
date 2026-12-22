@@ -260,6 +260,18 @@ impl EnvelopeFrame {
 }
 
 impl Runtime {
+    fn advance_constant_lfo(&mut self, delta: f64, frames: usize) {
+        if delta == 0.0 {
+            return;
+        }
+        // Keep the same rounding and wrap points across block partitions.
+        for _ in 0..frames {
+            let next = self.phase.0 + delta;
+            self.phase.1 = self.phase.1.wrapping_add(next.floor() as u64);
+            self.phase.0 = next.fract();
+        }
+    }
+
     pub(super) fn read_target(
         values: Option<&dyn NativeParameterAutomation>,
         mask: u64,
@@ -329,16 +341,25 @@ impl Runtime {
             has_fading: self.fading.iter().any(|fade| fade.remaining > 0),
         };
         let law = self.factory.settings.lfo;
+        let rate_f64 = f64::from(self.factory.rate);
+        let ext = self.factory.settings.lfo_ext;
+        let constant_lfo = !law.active() || (!law.sync() && !ext.is_sync() && !ext.is_high());
+        let delta = if law.active() && constant_lfo {
+            law.rate() / rate_f64
+        } else {
+            0.0
+        };
         if events.is_empty()
             && voice_state.voice_end == 0
             && !voice_state.has_fading
             && mask == 0
-            && !law.active()
+            && constant_lfo
             && !output_stage_active
             && self.elapsed >= self.frames
             && self.parameters.is_none()
             && self.filter.is_settled()
         {
+            self.advance_constant_lfo(delta, frames.len());
             self.filter.advance_by(frames.len() as u32);
             self.local_frame = self.local_frame.saturating_add(frames.len() as u64);
             if !frames.is_empty() {
@@ -374,7 +395,6 @@ impl Runtime {
                 .lfo_ext
                 .needs_running(self.factory.settings.lfo.active());
         let base_targets = automation::base_target_values(&self.factory.settings);
-        let rate_f64 = f64::from(self.factory.rate);
         let step_per_hz = (u64::MAX as f64 + 1.0) / rate_f64;
         let quality = self.factory.settings.global.active;
         let release_frames = self.factory.configuration.release_frames();
@@ -509,7 +529,10 @@ impl Runtime {
 
             let uniform_subblock = mask == 0
                 && self.factory.envelope_groups == 0
-                && !law.active()
+                // Only voice-local LFOs can share a single context. Legacy
+                // free-running voices read the global phase at each sample.
+                && constant_lfo
+                && (!law.active() || quality || law.retrigger())
                 && !needs_companion_beat
                 && !needs_companion_transport
                 && self.elapsed >= self.frames
@@ -536,7 +559,7 @@ impl Runtime {
                     filter_frame: self.filter.armed.then(|| self.filter.frame()),
                     phase: self.phase,
                     lfo_amount: law.amount(),
-                    delta: 0.0,
+                    delta,
                     time_scale: base_time_scale,
                     tone_alpha: base_tone_alpha,
                     volume_gain: base_volume_gain,
@@ -551,6 +574,7 @@ impl Runtime {
                     pan_override: None,
                     base_filter_triplet,
                 };
+                self.advance_constant_lfo(delta, sub_len);
                 self.filter.advance_by(sub_len as u32);
                 self.local_frame = self.local_frame.saturating_add(sub_len as u64);
                 self.render_subblock_slice(

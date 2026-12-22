@@ -1416,3 +1416,47 @@ fn mono_legato_resets_and_restores_per_note_mpe_pitch_and_timbre() {
     assert_eq!(r.voices[0].pitch_offset_cents, 200);
     assert_eq!(r.voices[0].timbre, 90);
 }
+
+#[test]
+fn free_running_lfo_matches_per_frame_render_across_idle_wrap_and_note_entry() {
+    for (quality, retrigger) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut s = settings();
+        s.global.active = quality;
+        s.lfo
+            .patch(parameter::LFO_RETRIGGER, ParameterValue::Bool(retrigger));
+        s.lfo
+            .patch(parameter::LFO_ENABLED, ParameterValue::Bool(true));
+        s.lfo
+            .patch(parameter::LFO_RATE, ParameterValue::Float(80.0));
+        s.lfo
+            .patch(parameter::LFO_AMOUNT, ParameterValue::Float(50.0));
+        s.lfo
+            .patch(parameter::LFO_SYNC, ParameterValue::Bool(false));
+        let mut fast = runtime(s);
+        let mut reference = runtime(s);
+        fast.phase = (0.975, 1);
+        reference.phase = fast.phase;
+        let mut heard = false;
+        for (events, count) in [
+            (&[][..], 128),
+            (&[on(1, 60)][..], 1),
+            (&[], 17),
+            (&[on(2, 67)], 64),
+            (&[off(1)], 128),
+            (&[off(2)], 128),
+        ] {
+            let actual = process(&mut fast, events, count);
+            let mut expected = vec![[0.0; 2]; count];
+            reference
+                .preflight_events(events, count, &hex_lattice::EMPTY_DEVICE_RESOURCES)
+                .unwrap();
+            // The amount lane forces the per-frame path with the same base value.
+            reference.process_inner(events, &mut expected, None, &[], None, 1 << 13);
+            heard |= actual.iter().any(|frame| *frame != [0.0; 2]);
+            assert_eq!(fast.phase, reference.phase);
+            assert_eq!(fast.local_frame, reference.local_frame);
+            assert_eq!(actual, expected);
+        }
+        assert!(heard);
+    }
+}

@@ -363,6 +363,17 @@ fn render_voice_sample<const QUALITY_SINE: bool>(
         bank: factory.bank,
         phase_table: factory.phase_table,
     };
+    // Pitch modulation is held over both oversampling subframes. Keep
+    // unmodulated steps for the spectrum policy's harmonic cap.
+    let mut phase_steps = steps;
+    if lfo_active {
+        for (i, step) in phase_steps.iter_mut().enumerate() {
+            if law.selected(i) {
+                *step = (*step as f64 * multiplier).round() as u64;
+            }
+        }
+    }
+    let initial_phases = voice.phases;
     for subframe in 0..if quality { 2 } else { 1 } {
         let (mut sample, previous) = factory.configuration.sample_with_waveform_sampler(
             &voice.note,
@@ -422,25 +433,15 @@ fn render_voice_sample<const QUALITY_SINE: bool>(
             sample
         };
         voice.previous = previous;
-        if quality && !lfo_active {
-            for (phase, step) in voice.phases.iter_mut().zip(steps) {
-                let step = step / 2 + if subframe == 1 { step % 2 } else { 0 };
-                *phase = phase.wrapping_add(step);
-            }
-        } else {
-            for (i, step) in steps.iter().enumerate() {
-                let step = if lfo_active && law.selected(i) {
-                    (*step as f64 * multiplier).round() as u64
-                } else {
-                    *step
-                };
-                let step = if quality {
-                    step / 2 + if subframe == 1 { step % 2 } else { 0 }
-                } else {
-                    step
-                };
-                voice.phases[i] = voice.phases[i].wrapping_add(step);
-            }
+        for ((phase, initial), step) in voice.phases.iter_mut().zip(initial_phases).zip(phase_steps)
+        {
+            // Derive both positions from the start to keep odd steps exact.
+            let offset = if quality && subframe == 0 {
+                step / 2
+            } else {
+                step
+            };
+            *phase = initial.wrapping_add(offset);
         }
     }
     let pan_gains = if let Some(pan) = ctx.pan_override {
@@ -514,6 +515,62 @@ fn render_voice_sample<const QUALITY_SINE: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pitch_lfo_advances_only_selected_operators_once_per_output_frame() {
+        for quality in [false, true] {
+            let mut settings = OperatorSettings::defaults();
+            settings.global.active = quality;
+            settings
+                .lfo
+                .patch(parameter::LFO_ENABLED, ParameterValue::Bool(true));
+            settings
+                .lfo
+                .patch(parameter::lfo_destination(2), ParameterValue::Bool(false));
+            let factory = Factory::new(
+                settings,
+                settings.prepare_configuration(44_100).unwrap(),
+                crate::shared_sine_table(),
+                44_100,
+            )
+            .unwrap();
+            let steps = [101, 103, 105, 107];
+            let mut voice = Voice {
+                note: factory.configuration.prepare_note(60, 110).unwrap(),
+                phases: [u64::MAX - 10; 4],
+                lfo_fraction: 0.25,
+                ..Voice::default()
+            };
+            // A quarter-cycle sine at full depth doubles the phase step.
+            let sample = SubBlockSample {
+                lfo_amount: 1.0,
+                phase: (0.25, 0),
+                parameters: factory.parameters,
+                ..SubBlockSample::default()
+            };
+            let source = VoiceRenderContext {
+                factory: &factory,
+                spectrum: &factory.target,
+                sample: &sample,
+            };
+            let params = VoiceSampleParams {
+                base_steps: steps,
+                static_steps: steps,
+                pitch_ratio: None,
+                timbre_boost: None,
+                has_modulation: factory.configuration.has_modulation(),
+                quality_sine: false,
+                effective_filter_rate: if quality { 88_200 } else { 44_100 },
+                completion_frame: None,
+                gate_held: None,
+            };
+            let start = voice.phases;
+            render_voice_sample_dispatch(&mut voice, source, params, &mut None);
+            let advances: [u64; 4] =
+                std::array::from_fn(|i| voice.phases[i].wrapping_sub(start[i]));
+            assert_eq!(advances, [202, 103, 210, 214]);
+        }
+    }
 
     #[test]
     fn quality_sine_preserves_feedback_and_phase_against_general_sampling() {
