@@ -441,30 +441,39 @@ fn source_only_midi_fanout_launch_release_relaunch_and_handoff_have_no_callback_
         callback.finish_gain_recording_quantum(true);
     });
     assert!(output.iter().flatten().any(|sample| *sample != 0.0));
-    control
-        .session_command_with_ticket(SessionPlaybackCommand::StopTrack {
-            track: root,
-            quantization: LaunchQuantization::Immediate,
-        })
-        .unwrap();
-    measured(|| {
-        callback.begin_block();
-        callback.render(&mut output).unwrap();
-        callback.finish_gain_recording_quantum(true);
-    });
-    assert!(output.iter().flatten().all(|sample| sample.is_finite()));
-    control
-        .session_command_with_ticket(SessionPlaybackCommand::LaunchClip {
-            clip,
-            quantization: LaunchQuantization::Immediate,
-        })
-        .unwrap();
-    measured(|| {
-        callback.begin_block();
-        callback.render(&mut output).unwrap();
-        callback.finish_gain_recording_quantum(true);
-    });
-    assert!(output.iter().flatten().any(|sample| *sample != 0.0));
+    // The second stop crosses the 1/32 deadline at frame 3000 inside
+    // a callback. Include both queue consumption and the deferred cut.
+    for (quantization, blocks) in [
+        (LaunchQuantization::Immediate, 1),
+        (LaunchQuantization::ThirtySecond, 10),
+    ] {
+        control
+            .session_command_with_ticket(SessionPlaybackCommand::StopTrack {
+                track: root,
+                quantization,
+            })
+            .unwrap();
+        for _ in 0..blocks {
+            measured(|| {
+                callback.begin_block();
+                callback.render(&mut output).unwrap();
+                callback.finish_gain_recording_quantum(true);
+            });
+            assert!(output.iter().flatten().all(|sample| sample.is_finite()));
+        }
+        control
+            .session_command_with_ticket(SessionPlaybackCommand::LaunchClip {
+                clip,
+                quantization: LaunchQuantization::Immediate,
+            })
+            .unwrap();
+        measured(|| {
+            callback.begin_block();
+            callback.render(&mut output).unwrap();
+            callback.finish_gain_recording_quantum(true);
+        });
+        assert!(output.iter().flatten().any(|sample| *sample != 0.0));
+    }
     editor
         .execute(Command::from(hex_project::TrackCommand::Gain {
             track: tracks[1],

@@ -2,6 +2,49 @@
 
 use super::*;
 
+/// Invert the prepared MIDI mapping once per due boundary. Each destination
+/// belongs to exactly one list, including tracks that use their own source.
+/// Prepending in reverse preserves the original ascending capture order.
+struct DueDestinations {
+    first: [u16; MAX_TRACKS],
+    next: [u16; MAX_TRACKS],
+}
+
+impl DueDestinations {
+    fn new(tracks: &[crate::Track]) -> Result<Self, SessionPlaybackError> {
+        const { assert!(MAX_TRACKS < u16::MAX as usize) };
+        let mut lists = Self {
+            first: [u16::MAX; MAX_TRACKS],
+            next: [u16::MAX; MAX_TRACKS],
+        };
+        let heads = lists
+            .first
+            .get_mut(..tracks.len())
+            .ok_or(SessionPlaybackError::InvalidCommand)?;
+        for (destination, track) in tracks.iter().enumerate().rev() {
+            let root = track.midi_source_index.unwrap_or(destination);
+            let head = heads
+                .get_mut(root)
+                .ok_or(SessionPlaybackError::InvalidCommand)?;
+            lists.next[destination] = *head;
+            *head = destination as u16;
+        }
+        Ok(lists)
+    }
+
+    fn for_root(&self, root: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut current = self.first[root];
+        std::iter::from_fn(move || {
+            if current == u16::MAX {
+                return None;
+            }
+            let destination = usize::from(current);
+            current = self.next[destination];
+            Some(destination)
+        })
+    }
+}
+
 pub(super) struct PlayingBlockCommit<'a, 'cap, 'p, P: MediaPages + ?Sized> {
     pub(super) output: &'a mut [Frame],
     pub(super) output_offset: usize,
@@ -392,6 +435,7 @@ impl SessionPlayback {
         let mut applied_route = false;
         self.preflight_current_due_routes(performance_frame, arrangement_frame)?;
         self.preflight_shared_due_routes(performance_frame)?;
+        let destinations = DueDestinations::new(self.revision.arrangement().tracks())?;
         // Validate every shared restart identity before cutting any speculative
         // gate. Selected MIDI roots may own several independent destinations.
         for (index, route) in self.scratch.routes.iter().enumerate() {
@@ -401,12 +445,9 @@ impl SessionPlayback {
             {
                 continue;
             }
-            for destination in 0..self.scratch.routes.len() {
+            for destination in destinations.for_root(index) {
                 if self.revision.source_routing().is_shared(destination)
-                    && self.revision.arrangement().tracks()[destination]
-                        .midi_source_index
-                        .unwrap_or(destination)
-                        == index
+                    || self.shared_source_runtime_index(destination).is_some()
                 {
                     self.scratch.routes[destination]
                         .current_incarnation
@@ -424,7 +465,11 @@ impl SessionPlayback {
                 continue;
             };
             let owner = self.scratch.routes[index].owner;
-            let current_plan = self.scratch.current_route_cut.get(index).copied().flatten();
+            let current_plan = self
+                .scratch
+                .current_route_cut
+                .get_mut(index)
+                .and_then(Option::take);
             if self.current_sampler_route_track(index) {
                 let plan = current_plan.ok_or(SessionPlaybackError::InvalidCommand)?;
                 if plan.current_sampler_cut {
@@ -471,22 +516,17 @@ impl SessionPlayback {
                 applied_route = true;
                 continue;
             }
-            for destination in 0..self.scratch.routes.len() {
-                if self.revision.arrangement().tracks()[destination]
-                    .midi_source_index
-                    .unwrap_or(destination)
-                    != index
-                {
-                    continue;
-                }
-                if self.revision.source_routing().is_shared(destination) {
+            for destination in destinations.for_root(index) {
+                // Match command admission even for a sole source owner. Its
+                // sounding voices must receive the same cut as an immediate stop.
+                let receiver = self.shared_source_runtime_index(destination);
+                if receiver.is_some() || self.revision.source_routing().is_shared(destination) {
                     self.scratch.routes[destination].current_incarnation = self.scratch.routes
                         [destination]
                         .current_incarnation
                         .checked_add(1)
                         .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
-                    if let Some(receiver) =
-                        self.revision.source_routing().receiver_index(destination)
+                    if let Some(receiver) = receiver
                         && let Some(runtime) = self
                             .mutable_instruments
                             .get_mut(receiver)
@@ -575,18 +615,12 @@ impl SessionPlayback {
                 );
             }
             applied_route = true;
-            if transition_captures(owner, pending.target) {
-                for destination in 0..self.scratch.routes.len() {
-                    if self.revision.arrangement().tracks()[destination]
-                        .midi_source_index
-                        .unwrap_or(destination)
-                        == index
-                    {
-                        let track = self.scratch.routes[destination].id;
-                        self.scratch
-                            .suppressions
-                            .retain(|entry| entry.track != track);
-                    }
+            if !self.scratch.suppressions.is_empty() && transition_captures(owner, pending.target) {
+                for destination in destinations.for_root(index) {
+                    let track = self.scratch.routes[destination].id;
+                    self.scratch
+                        .suppressions
+                        .retain(|entry| entry.track != track);
                 }
             }
         }

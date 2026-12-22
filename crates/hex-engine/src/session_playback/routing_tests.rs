@@ -199,6 +199,48 @@ fn assert_pcm(actual: &[Frame], expected: &[Frame], tolerance: f32) {
 }
 
 #[test]
+fn quantized_fanout_stop_matches_independent_destinations_at_the_cut() {
+    let routed = fixture(true);
+    let local = fixture(false);
+    let mut actual = start(prepare(&routed, None), &[]);
+    let mut expected = start(prepare(&local, None), &[]);
+    // At 120 bpm the first 1/32 boundary is frame 3000. Cut a sounding note
+    // inside a block and compare its release with separately stopped voices.
+    for (runtime, clips) in [
+        (&mut actual, &routed.clips[..1]),
+        (&mut expected, &local.clips[1..]),
+    ] {
+        render(runtime, 2944, 128);
+        for &clip in clips {
+            runtime
+                .apply(SessionPlaybackCommand::LaunchClip {
+                    clip,
+                    quantization: LaunchQuantization::Immediate,
+                })
+                .unwrap();
+        }
+    }
+    actual
+        .apply(SessionPlaybackCommand::StopTrack {
+            track: routed.tracks[0],
+            quantization: LaunchQuantization::ThirtySecond,
+        })
+        .unwrap();
+    let mut reference = render(&mut expected, 56, 56);
+    assert!(reference.iter().any(|frame| frame[0] != 0.0));
+    for &track in &local.tracks[1..] {
+        expected
+            .apply(SessionPlaybackCommand::StopTrack {
+                track,
+                quantization: LaunchQuantization::Immediate,
+            })
+            .unwrap();
+    }
+    reference.extend(render(&mut expected, 328, 128));
+    assert_pcm(&render(&mut actual, 384, 128), &reference, 1e-7);
+}
+
+#[test]
 fn routed_midi_arrangement_session_fanout_stop_relaunch_match_local_pcm_across_partitions() {
     let routed = fixture(true);
     let local = fixture(false);
