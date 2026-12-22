@@ -331,7 +331,7 @@ impl Control {
             return Err("native parameter input source changed");
         }
         if was_empty {
-            status.reserve_native_parameter_input()?;
+            status.reserve_parameter_input(crate::prepared::ParameterInputOwner::Native)?;
         }
         if self
             .commands
@@ -343,7 +343,7 @@ impl Control {
             .is_err()
         {
             if was_empty {
-                status.native_parameter_input_end();
+                status.parameter_input_end(crate::prepared::ParameterInputOwner::Native);
             }
             return Err("native parameter input command queue is full");
         }
@@ -569,7 +569,7 @@ impl Control {
                 && self.active_count() == 0
                 && let Some(status) = &self.status
             {
-                status.native_parameter_input_end();
+                status.parameter_input_end(crate::prepared::ParameterInputOwner::Native);
             }
         }
         Some(receipt)

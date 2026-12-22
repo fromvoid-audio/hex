@@ -175,6 +175,80 @@ impl Status {
 mod tests {
     use super::*;
     #[test]
+    fn native_latch_and_vst3_delivery_hold_publication_until_both_finish() {
+        use crate::foreign_parameter_delivery::{self as delivery, Receipt};
+        for native_first in [true, false] {
+            let status = Status::default();
+            let (_, _, target, marker) = delivery::tests::fixture();
+            let source = target.source;
+            status
+                .applied_revision
+                .store(source.audio_revision, Release);
+            status
+                .ordinary_native_revision
+                .store(source.audio_revision, Release);
+            status.recording_source.publish(Some(source));
+            status
+                .transport_epoch
+                .store(target.transport_epoch, Release);
+            status.playing.store(true, Release);
+            let (mut control, mut callback) = delivery::channel();
+            if native_first {
+                status
+                    .reserve_parameter_input(crate::prepared::ParameterInputOwner::Native)
+                    .unwrap();
+            }
+            let admitted = control
+                .begin(
+                    &status,
+                    source,
+                    target.binding,
+                    target.operation,
+                    target.parameter,
+                )
+                .unwrap();
+            assert_eq!(admitted, target);
+            if !native_first {
+                status
+                    .reserve_parameter_input(crate::prepared::ParameterInputOwner::Native)
+                    .unwrap();
+            }
+            assert!(
+                status
+                    .reserve_parameter_input(crate::prepared::ParameterInputOwner::Native)
+                    .is_err()
+            );
+            assert!(!status.publication_pending.reserve_publication());
+            if !native_first {
+                status.parameter_input_end(crate::prepared::ParameterInputOwner::Native);
+            }
+            assert!(!status.publication_pending.reserve_publication());
+            callback.prepare();
+            callback.finish(
+                Some(marker),
+                Some((source, target.transport_epoch)),
+                131,
+                30,
+                true,
+                true,
+            );
+            assert!(
+                matches!(control.try_receipt(&status), Some(Receipt::Delivered { target: seen, .. }) if seen == target)
+            );
+            if native_first {
+                assert!(!status.publication_pending.reserve_publication());
+                status.parameter_input_end(crate::prepared::ParameterInputOwner::Native);
+            }
+            assert!(status.publication_pending.reserve_publication());
+            assert!(
+                control
+                    .begin(&status, source, target.binding, 2, target.parameter)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn unchanged_source_stays_observable_at_callback_republication_frontier() {
         let status = Status::default();
         let source = AppliedAudioSource {

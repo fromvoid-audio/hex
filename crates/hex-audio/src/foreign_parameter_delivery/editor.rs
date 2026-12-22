@@ -124,7 +124,8 @@ pub(crate) enum TouchAdmission<'a> {
 struct Reservation(Arc<Status>);
 impl Drop for Reservation {
     fn drop(&mut self) {
-        self.0.native_parameter_input_end();
+        self.0
+            .parameter_input_end(crate::prepared::ParameterInputOwner::Editor);
     }
 }
 
@@ -265,7 +266,7 @@ impl Control {
         let reservation = exclusive
             .map(|status| {
                 status
-                    .reserve_native_parameter_input()
+                    .reserve_parameter_input(crate::prepared::ParameterInputOwner::Editor)
                     .map_err(NativeControlError::failed)?;
                 Ok::<_, NativeControlError>(Reservation(status))
             })

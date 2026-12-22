@@ -113,7 +113,8 @@ impl Retired {
             receipt = control.try_receipt(&self.status);
             if receipt.is_none() {
                 control.target = None;
-                self.status.native_parameter_input_end();
+                self.status
+                    .parameter_input_end(crate::prepared::ParameterInputOwner::Vst3);
             }
         }
         let outcome = receipt.map_or(
@@ -207,9 +208,9 @@ impl Control {
             parameter,
             serial,
         };
-        status.reserve_native_parameter_input()?;
+        status.reserve_parameter_input(crate::prepared::ParameterInputOwner::Vst3)?;
         if self.commands.push(target).is_err() {
-            status.native_parameter_input_end();
+            status.parameter_input_end(crate::prepared::ParameterInputOwner::Vst3);
             return Err("vst3 delivery witness is busy");
         }
         self.serial = serial;
@@ -227,7 +228,7 @@ impl Control {
         let receipt = self.receipts.pop().ok()?;
         if self.target == Some(receipt.target()) {
             self.target = None;
-            status.native_parameter_input_end();
+            status.parameter_input_end(crate::prepared::ParameterInputOwner::Vst3);
         }
         Some(receipt)
     }

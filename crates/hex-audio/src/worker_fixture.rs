@@ -581,7 +581,11 @@ mod tests {
         let status = client.status().unwrap();
         assert!(status.reserve_midi_begin().is_err());
         assert!(status.reserve_gain_begin().is_err());
-        assert!(status.reserve_native_parameter_input().is_err());
+        assert!(
+            status
+                .reserve_parameter_input(crate::prepared::ParameterInputOwner::Native)
+                .is_err()
+        );
         frames.fill([1.0; 2]);
         backend
             .data
