@@ -38,6 +38,38 @@ impl NativeParameterAutomation for OffsetValues<'_> {
     fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
         self.values.value_at(id, self.offset.checked_add(offset)?)
     }
+    // A constant prefix through the segment end proves constancy on the
+    // shifted interval. A shorter prefix could miss a change inside it.
+    fn constant_block_values(
+        &self,
+        frames: usize,
+        output: &mut [Option<ParameterValue>],
+    ) -> Result<bool, DeviceContractError> {
+        if output.len() != self.parameter_ids().len() {
+            return Err(DeviceContractError::InvalidParameterValue);
+        }
+        let Some(end) = self.offset.checked_add(frames) else {
+            return Ok(false);
+        };
+        self.values.constant_block_values(end, output)
+    }
+
+    fn classify_block_lanes(
+        &self,
+        frames: usize,
+        output: &mut [Option<ParameterValue>],
+        flags: &mut [bool],
+    ) -> Result<(), DeviceContractError> {
+        if output.len() != self.parameter_ids().len() || flags.len() != output.len() {
+            return Err(DeviceContractError::InvalidParameterValue);
+        }
+        let Some(end) = self.offset.checked_add(frames) else {
+            flags.fill(false);
+            return Ok(());
+        };
+        self.values.classify_block_lanes(end, output, flags)
+    }
+
     fn values_at(
         &self,
         offset: usize,
