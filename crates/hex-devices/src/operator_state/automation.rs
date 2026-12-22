@@ -16,12 +16,14 @@ pub const FILTER_RESONANCE: ParameterId =
 pub const FILTER_MORPH: ParameterId = ParameterId::from_static(crate::operator_filter::FIRST + 6);
 
 // Preserve the core render indices. Each optional ADSR group follows in
-// sustain, attack, decay, release order, matching the authored fields.
+// peak, sustain, attack, decay, release order, matching the authored fields.
 pub(super) const CORE_COUNT: usize = 33;
-pub(super) const ENV_COUNT: usize = 28;
+pub(super) const GROUP_WIDTH: usize = 5;
+pub(super) const ENV_COUNT: usize = 7 * GROUP_WIDTH;
+pub(super) type TargetMask = u128;
 pub(super) const TARGET_COUNT: usize = CORE_COUNT + ENV_COUNT;
-const _: () = assert!(TARGET_COUNT <= u64::BITS as usize);
-use parameter::EnvelopeField::{Attack, Decay, Release, Sustain};
+const _: () = assert!(TARGET_COUNT <= TargetMask::BITS as usize);
+use parameter::EnvelopeField::{Attack, Decay, Peak, Release, Sustain};
 pub(super) const PAN_IDX: usize = 14;
 pub(super) const FINE_OFFSET_BASE_IDX: usize = 15;
 pub(super) const TIME_IDX: usize = 19;
@@ -73,30 +75,37 @@ pub(super) const TARGET_IDS: [ParameterId; TARGET_COUNT] = [
     FILTER_FREQUENCY,               // 20_005
     FILTER_RESONANCE,               // 20_006
     FILTER_MORPH,                   // 20_007
+    parameter::envelope(1, Peak),
     parameter::envelope(1, Sustain),
     parameter::envelope(1, Attack),
     parameter::envelope(1, Decay),
     parameter::envelope(1, Release),
+    parameter::envelope(2, Peak),
     parameter::envelope(2, Sustain),
     parameter::envelope(2, Attack),
     parameter::envelope(2, Decay),
     parameter::envelope(2, Release),
+    parameter::envelope(3, Peak),
     parameter::envelope(3, Sustain),
     parameter::envelope(3, Attack),
     parameter::envelope(3, Decay),
     parameter::envelope(3, Release),
+    parameter::envelope(4, Peak),
     parameter::envelope(4, Sustain),
     parameter::envelope(4, Attack),
     parameter::envelope(4, Decay),
     parameter::envelope(4, Release),
+    parameter::PITCH_ENV_PEAK,
     parameter::PITCH_ENV_SUSTAIN,
     parameter::PITCH_ENV_ATTACK,
     parameter::PITCH_ENV_DECAY,
     parameter::PITCH_ENV_RELEASE,
+    parameter::FILTER_ENV_PEAK,
     parameter::FILTER_ENV_SUSTAIN,
     parameter::FILTER_ENV_ATTACK,
     parameter::FILTER_ENV_DECAY,
     parameter::FILTER_ENV_RELEASE,
+    parameter::LFO_ENV_PEAK,
     parameter::LFO_ENV_SUSTAIN,
     parameter::LFO_ENV_ATTACK,
     parameter::LFO_ENV_DECAY,
@@ -216,17 +225,26 @@ pub(super) fn base_target_values(settings: &OperatorSettings) -> [f32; TARGET_CO
         read_f32(settings.filter.read(FILTER_RESONANCE)),
         read_f32(settings.filter.read(FILTER_MORPH)),
     ]);
-    for (op, group) in values[CORE_COUNT..].chunks_exact_mut(4).enumerate() {
+    for (op, group) in values[CORE_COUNT..]
+        .chunks_exact_mut(GROUP_WIDTH)
+        .enumerate()
+    {
         if op < OPERATORS {
-            let start = CORE_FIELDS + op * ENVELOPE_FIELDS + 2;
-            group.copy_from_slice(&settings.fields[start..start + 4]);
+            let start = CORE_FIELDS + op * ENVELOPE_FIELDS + 1;
+            group.copy_from_slice(&settings.fields[start..start + GROUP_WIDTH]);
         } else {
             let spec = match op {
                 4 => settings.pitch_env.spec(),
                 5 => settings.filter_env.spec(),
                 _ => settings.lfo_ext.spec(),
             };
-            group.copy_from_slice(&[spec.sustain, spec.attack, spec.decay, spec.release]);
+            group.copy_from_slice(&[
+                spec.peak,
+                spec.sustain,
+                spec.attack,
+                spec.decay,
+                spec.release,
+            ]);
         }
     }
     values
@@ -429,6 +447,8 @@ mod tests {
         };
         let dry = render(&state, FILTER_FREQUENCY, vec![350.0; 1024]);
         for (id, value) in [
+            (parameter::envelope(1, Peak), 0.3),
+            (parameter::FILTER_ENV_PEAK, 30.0),
             (parameter::envelope(1, Attack), 0.02),
             (parameter::envelope(1, Decay), 0.001),
             (parameter::envelope(1, Sustain), 0.1),
@@ -446,6 +466,9 @@ mod tests {
             if id == parameter::envelope(1, Release) || id == parameter::FILTER_ENV_RELEASE {
                 values.fill(1.0);
                 values[511] = value;
+            }
+            if id == parameter::envelope(1, Peak) || id == parameter::FILTER_ENV_PEAK {
+                values[512..].fill(0.0);
             }
             let actual = render(&state, id, values);
             assert!(actual != dry, "inaudible target {id:?}");
