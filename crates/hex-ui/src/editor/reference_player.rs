@@ -96,6 +96,7 @@ pub(in crate::editor) struct ReferencePlayerState {
     snapshot: Option<Snapshot>,
     error: Option<String>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pan_anchor: Option<(Pixels, u64)>,
     drag: Option<WaveformDragKind>,
 }
 
@@ -129,6 +130,7 @@ impl Default for ReferencePlayerState {
             snapshot: None,
             error: None,
             bounds: Rc::new(Cell::new(None)),
+            pan_anchor: None,
             drag: None,
         }
     }
@@ -200,6 +202,7 @@ impl ReferencePlayerState {
         self.snapshot = None;
         self.monitor_reference = false;
         self.compare_spectrum = false;
+        self.pan_anchor = None;
         self.drag = None;
     }
 }
@@ -650,6 +653,37 @@ impl EditorView {
             TrackCommand::ClearReferenceTrack,
         )));
         cx.notify();
+    }
+
+    fn reference_loop_modified(&self) -> bool {
+        let rp = &self.device_panel.reference_player;
+        let stored = self
+            .reference_track()
+            .and_then(|track| track.slots.get(usize::from(track.active_slot?))?.as_ref());
+        stored.map_or(rp.loop_end > rp.loop_start, |slot| {
+            slot.start_frame != rp.loop_start
+                || slot.end_frame.unwrap_or(0) != rp.loop_end
+                || slot.loop_enabled != rp.loop_enabled
+        })
+    }
+
+    fn reference_store_current_loop(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.reference_track() else {
+            return;
+        };
+        let index = track.active_slot.or_else(|| {
+            track
+                .slots
+                .iter()
+                .position(Option::is_none)
+                .map(|i| i as u8)
+        });
+        if let Some(index) = index {
+            self.reference_store_slot(index, cx);
+        } else {
+            self.error = Some("shift-click a numbered slot to overwrite it".into());
+            cx.notify();
+        }
     }
 
     /// Store current playhead & active loop region into slot `index` (0..4).

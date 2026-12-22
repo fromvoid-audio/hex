@@ -288,6 +288,7 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
     }
     editor.read_with(&visual, |view, _| {
         let rp = &view.device_panel.reference_player;
+        assert!(view.reference_loop_modified());
         assert_eq!((rp.loop_start, rp.loop_end), (7_200, 24_000));
         let stored = view.reference_track().unwrap().slots[0].as_ref().unwrap();
         assert_eq!(
@@ -312,6 +313,33 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
         );
     });
 
+    editor.update(&mut visual, |view, cx| {
+        view.apply_reference_loop(true, 8_000, 24_000, cx);
+    });
+    let toggle = visual
+        .debug_bounds("reference-loop-toggle")
+        .unwrap()
+        .center();
+    visual.simulate_click(
+        toggle,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.reference_player.loop_enabled);
+        assert!(!view.reference_loop_modified());
+        assert_eq!(
+            view.reference_track().unwrap().slots[0]
+                .as_ref()
+                .unwrap()
+                .start_frame,
+            8_000
+        );
+    });
+
     // Zoom around the end. The clipped start must not become a false edge.
     editor.update(&mut visual, |view, cx| {
         for _ in 0..8 {
@@ -320,6 +348,19 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
     });
     visual.run_until_parked();
     assert!(visual.debug_bounds("reference-loop-start").is_none());
+    for (from, to, expected) in [(0.75, 0.25, 24_000), (0.25, 0.75, 23_872)] {
+        visual.simulate_mouse_down(at(from), MouseButton::Middle, Modifiers::default());
+        visual.simulate_mouse_move(at(to), MouseButton::Middle, Modifiers::default());
+        visual.simulate_mouse_up(at(to), MouseButton::Middle, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let rp = &view.device_panel.reference_player;
+            assert_eq!(rp.view_end - rp.view_start, 256);
+            assert_eq!(rp.view_start, expected);
+            assert!(rp.pan_anchor.is_none());
+            assert_eq!((rp.loop_start, rp.loop_end), (8_000, 24_000));
+        });
+    }
     let right = visual.debug_bounds("reference-loop-end").unwrap().center();
     visual.simulate_mouse_down(right, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(at(1.1), MouseButton::Left, Modifiers::default());
@@ -327,15 +368,26 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
     editor.read_with(&visual, |view, _| {
         let rp = &view.device_panel.reference_player;
         assert!(rp.drag.is_none());
-        assert_eq!(rp.loop_start, 7_200);
+        assert_eq!(rp.loop_start, 8_000);
         assert!(rp.loop_end.abs_diff(rp.view_end) <= 1);
     });
     visual.simulate_click(slot, Modifiers::default());
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         let rp = &view.device_panel.reference_player;
-        assert_eq!((rp.loop_start, rp.loop_end), (7_200, 24_000));
+        assert_eq!((rp.loop_start, rp.loop_end), (8_000, 24_000));
     });
+
+    for (outside, expected) in [(200.0, 0), (-200.0, 47_744)] {
+        visual.simulate_mouse_down(at(0.5), MouseButton::Middle, Modifiers::default());
+        visual.simulate_mouse_up(at(outside), MouseButton::Middle, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let rp = &view.device_panel.reference_player;
+            assert_eq!(rp.view_start, expected);
+            assert!(rp.pan_anchor.is_none());
+        });
+    }
 
     // Toggle slot 1 loop option and adjust trim gain.
     editor.update(&mut visual, |view, cx| {

@@ -16,6 +16,8 @@ impl EditorView {
         let monitoring_ref = rp.monitor_reference;
         let comparing = rp.compare_spectrum;
         let loop_enabled = rp.loop_enabled;
+        let modified = self.reference_loop_modified();
+        let edited = theme::element_colors(active_theme, ElementColor::Rose).accent;
         let amber = theme::element_colors(active_theme, ElementColor::Amber);
         let accent = active_theme.color(theme::PaletteRole::Primary);
         let bg = active_theme.color(theme::PaletteRole::Background);
@@ -137,15 +139,19 @@ impl EditorView {
                 .child(
                     pill(
                         "reference-loop-toggle",
-                        "loop".into(),
-                        "toggle reference loop playback",
+                        if modified { "loop *" } else { "loop" }.into(),
+                        "toggle reference loop · shift-click to store in the active or first empty slot",
                         loop_enabled,
-                        accent,
+                        if modified { edited } else { accent },
                         bg,
                     )
-                    .on_click(cx.listener(|view, _, _, cx| {
+                    .on_click(cx.listener(|view, event: &gpui::ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        view.reference_toggle_loop(cx);
+                        if event.modifiers().shift {
+                            view.reference_store_current_loop(cx);
+                        } else {
+                            view.reference_toggle_loop(cx);
+                        }
                     })),
                 )
                 .child(
@@ -195,12 +201,16 @@ impl EditorView {
                     2 => "reference-slot-2",
                     _ => "reference-slot-3",
                 };
-                let tooltip = if stored.is_some() {
+                let tooltip = if is_active && modified {
+                    "modified loop · shift-click to store · click to recall"
+                } else if stored.is_some() {
                     "click to recall · shift-click to overwrite · alt-click to toggle loop · right-click to clear"
                 } else {
-                    "empty cue/loop slot · click to store current position or loop"
+                    "empty cue/loop slot · shift-click to store current position or loop"
                 };
-                let slot_bg = if is_active {
+                let slot_bg = if is_active && modified {
+                    edited
+                } else if is_active {
                     amber.accent
                 } else if stored.is_some() {
                     active_theme.color(theme::PaletteRole::Surface)

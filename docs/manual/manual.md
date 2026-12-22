@@ -796,6 +796,8 @@ click **`reference`** in the top waveform view to open the reference player besi
 
 **load from the browser.** drag an audio file from the browser directly onto the reference player. press `shift+r` to compare it with your mix. the main insight display stays live when you select another track or drag and release an arrangement time selection.
 
+**navigate and store a reference loop.** scroll to zoom, then hold the middle mouse button and drag the waveform horizontally to pan. drag either loop edge to adjust the range. a rose highlight and an asterisk beside **loop** indicate an unsaved change. shift-click **loop** to store it in the active slot or the first empty slot. shift-click a numbered slot to choose where to save. click a stored slot to recall it and discard temporary changes.
+
 **adjust a listening band.** select a band and drag its cutoff edges on the spectrum. the response curve and shaded regions show which frequencies you are hearing. click a modified preset to restore its original cutoffs. hold `command` while clicking other bands to combine them. choose **full** to return to full-range monitoring.
 
 when you drop browser audio onto the reference player, the browser preview stops once the player accepts the file.
