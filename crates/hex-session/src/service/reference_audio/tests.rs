@@ -243,19 +243,26 @@ fn load_reference_audio_resamples_computes_peaks_and_honors_cancel() {
     let err = load_reference_audio(&path, 48_000, &cancelled).unwrap_err();
     assert!(err.contains("cancelled"), "{err}");
 
-    // Resamples 44.1 kHz -> 48 kHz and computes normalized peak bins.
+    // The waveform and playback PCM share the resampled frame clock.
     let cancel = AtomicBool::new(false);
     let loaded = load_reference_audio(&path, 48_000, &cancel).unwrap();
     assert_eq!(loaded.sample_rate, 48_000);
     assert_eq!(loaded.audio.sample_rate(), 48_000);
     assert_eq!(loaded.total_frames, loaded.audio.frames().len() as u64);
     assert_eq!(loaded.total_frames, 4_800);
-    assert_eq!(loaded.peaks.len(), REFERENCE_PEAK_BINS);
-    // First half peak ~ 0.5 (16384/32768), second half peak ~ 0.25 (8192/32768).
-    let first_mid = loaded.peaks[loaded.peaks.len() / 4];
-    let second_mid = loaded.peaks[(loaded.peaks.len() * 3) / 4];
-    assert!((first_mid - 0.5).abs() < 0.05, "first_mid={first_mid}");
-    assert!((second_mid - 0.25).abs() < 0.05, "second_mid={second_mid}");
+    assert_eq!(
+        loaded.waveform.bins().len(),
+        4_800,
+        "short references retain sample detail"
+    );
+    let first = loaded.waveform.peaks_for_frames(1200, 1201).unwrap()[0];
+    let second = loaded.waveform.peaks_for_frames(3600, 3601).unwrap()[0];
+    assert!((first.max - 0.5).abs() < 0.05);
+    assert!((second.min + 0.25).abs() < 0.05);
+    assert_eq!(
+        loaded.waveform.bounded_samples(2398..2402, 4).unwrap(),
+        &loaded.audio.frames()[2398..2402]
+    );
 }
 
 #[test]
@@ -321,4 +328,21 @@ fn reference_audio_lufs_measurement_ranges_and_gain_match_math() {
     assert_eq!(compute_lufs_match_gain_millidb(-14.0, f32::INFINITY), None);
     assert_eq!(compute_lufs_match_gain_millidb(-75.0, -14.0), None);
     assert_eq!(compute_lufs_match_gain_millidb(-14.0, -75.0), None);
+}
+
+#[test]
+fn reference_zoom_separates_adjacent_transients_inside_one_overview_bin() {
+    let dir = TestDir::new();
+    let path = dir.0.join("transients.wav");
+    let mut pcm = vec![0; 2 * waveform::MAX_BINS];
+    let start = waveform::MAX_BINS;
+    pcm[start] = 16384;
+    pcm[start + 1] = -8192;
+    std::fs::write(&path, wav_mono_at_rate(48_000, &pcm)).unwrap();
+    let loaded = load_reference_audio(&path, 48_000, &AtomicBool::new(false)).unwrap();
+    let wave = loaded.waveform;
+    let wide = wave.peaks_for_frames(0, pcm.len()).unwrap()[0];
+    assert_eq!((wide.min, wide.max), (-0.25, 0.5));
+    let detail = wave.bounded_samples(start..start + 2, 2).unwrap();
+    assert_eq!(detail, &[[0.5; 2], [-0.25; 2]]);
 }

@@ -273,6 +273,70 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
         assert_eq!(view.reference_track().unwrap().active_slot, Some(0));
     });
 
+    // Edits are temporary until Shift-click overwrites the numbered slot.
+    let wave = visual.debug_bounds("reference-waveform").unwrap();
+    let at = |fraction: f32| gpui::point(wave.left() + wave.size.width * fraction, wave.center().y);
+    for (id, fraction) in [("reference-loop-start", 0.1), ("reference-loop-end", 0.3)] {
+        let handle = visual.debug_bounds(id).expect("loop handle");
+        assert!(f32::from(handle.center().x - at(fraction).x).abs() <= 1.0);
+    }
+    for (edge, intermediate, release) in [(0.1, 0.125, 0.15), (0.3, 0.4, 0.5)] {
+        visual.simulate_mouse_down(at(edge), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(at(intermediate), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(at(release), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    }
+    editor.read_with(&visual, |view, _| {
+        let rp = &view.device_panel.reference_player;
+        assert_eq!((rp.loop_start, rp.loop_end), (7_200, 24_000));
+        let stored = view.reference_track().unwrap().slots[0].as_ref().unwrap();
+        assert_eq!(
+            (stored.start_frame, stored.end_frame),
+            (4_800, Some(14_400))
+        );
+    });
+    let slot = visual.debug_bounds("reference-slot-0").unwrap().center();
+    visual.simulate_click(
+        slot,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let stored = view.reference_track().unwrap().slots[0].as_ref().unwrap();
+        assert_eq!(
+            (stored.start_frame, stored.end_frame),
+            (7_200, Some(24_000))
+        );
+    });
+
+    // Zoom around the end. The clipped start must not become a false edge.
+    editor.update(&mut visual, |view, cx| {
+        for _ in 0..8 {
+            view.reference_zoom(true, Some(24_000), cx);
+        }
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("reference-loop-start").is_none());
+    let right = visual.debug_bounds("reference-loop-end").unwrap().center();
+    visual.simulate_mouse_down(right, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(at(1.1), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let rp = &view.device_panel.reference_player;
+        assert!(rp.drag.is_none());
+        assert_eq!(rp.loop_start, 7_200);
+        assert!(rp.loop_end.abs_diff(rp.view_end) <= 1);
+    });
+    visual.simulate_click(slot, Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let rp = &view.device_panel.reference_player;
+        assert_eq!((rp.loop_start, rp.loop_end), (7_200, 24_000));
+    });
+
     // Toggle slot 1 loop option and adjust trim gain.
     editor.update(&mut visual, |view, cx| {
         view.reference_toggle_slot_loop(0, cx);

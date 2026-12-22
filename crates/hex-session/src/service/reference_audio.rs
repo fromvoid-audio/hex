@@ -4,7 +4,7 @@ use crate::service::absolute_document_path;
 use crate::service::missing_media::verify_relink_fingerprint;
 use hex_engine::Audio;
 use hex_export::{ExportControl, measure_integrated_lufs};
-use hex_media::{Limits, ResampleLimits, ResampleVersion};
+use hex_media::{Limits, ResampleLimits, ResampleVersion, waveform};
 use hex_project::{
     Asset, AssetId, Command, IDENTITY_CONVERSION, Project, REFERENCE_GAIN_MAX_MILLIDB,
     REFERENCE_GAIN_MIN_MILLIDB, ReferenceTrackAssetImport, SINC_CONVERSION_V2, TrackCommand,
@@ -23,18 +23,14 @@ pub const MAX_REFERENCE_FILE_BYTES: usize = 256 * 1024 * 1024;
 /// Maximum decoded/resampled stereo frames admitted for a reference track
 /// (~11.1 minutes at 48 kHz).
 pub const MAX_REFERENCE_FRAMES: usize = 32_000_000;
-/// Maximum uniform peak columns computed for the reference player waveform.
-pub const REFERENCE_PEAK_BINS: usize = 2048;
-
-const CANCEL_CHECK_STRIDE: usize = 32_768;
 const LUFS_FLOOR_GATE: f32 = -70.0;
 
-/// Decoded output-rate stereo audio, downsampled peak overview, and BS.1770-4
+/// Decoded output-rate stereo audio, multiresolution waveform, and BS.1770-4
 /// integrated loudness for the UI reference player.
 #[derive(Clone, Debug)]
 pub struct LoadedReferenceAudio {
     pub audio: Arc<Audio>,
-    pub peaks: Arc<[f32]>,
+    pub waveform: Arc<waveform::Waveform>,
     pub total_frames: u64,
     pub sample_rate: u32,
     pub integrated_lufs: Option<f32>,
@@ -51,7 +47,7 @@ pub fn resolve_reference_asset_path(asset: &Asset, project_path: Option<&Path>) 
     }
 }
 
-/// Decode, resample to `output_rate`, and compute uniform waveform peaks for a
+/// Decode, resample to `output_rate`, and prepare signed waveform detail for a
 /// reference track file on a background thread.
 pub fn load_reference_audio(
     path: &Path,
@@ -98,7 +94,13 @@ pub fn load_reference_audio(
     }
     let total_frames = u64::try_from(audio.frames().len())
         .map_err(|_| "reference track frame count overflow".to_owned())?;
-    let peaks = compute_peaks(audio.frames(), REFERENCE_PEAK_BINS, cancel)?;
+    let waveform =
+        waveform::summarize_cancellable(&audio, waveform::MAX_BINS, cancel).map_err(|error| {
+            match error {
+                hex_media::ImportError::Cancelled => "reference track load cancelled".to_owned(),
+                _ => hex_storage::text::lowercase_outside_verbatim(&error.to_string()),
+            }
+        })?;
     if cancel.load(Ordering::Relaxed) {
         return Err("reference track load cancelled".into());
     }
@@ -113,7 +115,7 @@ pub fn load_reference_audio(
     }
     Ok(LoadedReferenceAudio {
         audio: Arc::new(audio),
-        peaks: Arc::from(peaks),
+        waveform: Arc::new(waveform),
         total_frames,
         sample_rate: output_rate,
         integrated_lufs,
@@ -173,38 +175,6 @@ pub fn compute_lufs_match_gain_millidb(mix_lufs: f32, ref_lufs: f32) -> Option<i
         f64::from(REFERENCE_GAIN_MAX_MILLIDB),
     );
     Some(clamped as i32)
-}
-
-fn compute_peaks(
-    frames: &[[f32; 2]],
-    max_bins: usize,
-    cancel: &AtomicBool,
-) -> Result<Vec<f32>, String> {
-    let total = frames.len();
-    if total == 0 {
-        return Ok(Vec::new());
-    }
-    let bins = max_bins.max(1).min(total);
-    let mut peaks = vec![0.0_f32; bins];
-    for (bin, slot) in peaks.iter_mut().enumerate() {
-        if bin % 64 == 0 && cancel.load(Ordering::Relaxed) {
-            return Err("reference track load cancelled".into());
-        }
-        let start = (bin as u128 * total as u128 / bins as u128) as usize;
-        let end = (((bin + 1) as u128 * total as u128) / bins as u128) as usize;
-        let end = end.max(start + 1).min(total);
-        let mut peak = 0.0_f32;
-        for (idx, chunk) in frames[start..end].chunks(CANCEL_CHECK_STRIDE).enumerate() {
-            if idx > 0 && cancel.load(Ordering::Relaxed) {
-                return Err("reference track load cancelled".into());
-            }
-            for frame in chunk {
-                peak = peak.max(frame[0].abs()).max(frame[1].abs());
-            }
-        }
-        *slot = peak.clamp(0.0, 1.0);
-    }
-    Ok(peaks)
 }
 
 /// True when `asset` is referenced exclusively by `project.reference_track()`
