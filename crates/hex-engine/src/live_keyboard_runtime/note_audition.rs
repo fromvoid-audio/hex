@@ -3,6 +3,32 @@ use super::*;
 pub(crate) use hex_live_input::AuditionGate;
 
 impl ComputerKeyboardRuntime {
+    /// The source can retire a quiescent instrument long before its maximum
+    /// release deadline. Reconcile only released auditions of this input,
+    /// leaving held keys, sounding tails and committed rollback state intact.
+    pub(crate) fn reclaim_audition_releases(
+        &mut self,
+        source: &MutableInstrumentTrackRuntime,
+        input: crate::mutable_instrument::LiveInputId,
+    ) {
+        if !self.boundary || !self.scratch_audition_gate.starting() {
+            return;
+        }
+        let requested = self.desired.iter().filter(|&&word| word != 0).count();
+        if self.scratch.iter().flatten().count() + requested <= self.voice_capacity() {
+            return;
+        }
+        for slot in &mut self.scratch {
+            if slot.is_some_and(|voice| {
+                voice.source == VoiceSource::Audition
+                    && voice.gate.is_some()
+                    && !source.retains_live_token(input, voice.id)
+            }) {
+                *slot = None;
+            }
+        }
+    }
+
     /// A fresh generation gives every note a new occurrence, even for an identical retrigger.
     /// Old releases still occupy slots during their tails and consume events at this boundary.
     pub(super) fn admits_live_chord(
@@ -260,6 +286,54 @@ mod mutable_pcm_tests {
     use crate::playback::{Playback, PlaybackCommand};
     use hex_lattice_contract::NativeDeviceMetadata;
     use hex_project::{BeatTime, Command, Created, Editor};
+    #[test]
+    fn dyadra_auditions_reuse_finished_releases_before_the_maximum_tail() {
+        use hex_lattice_contract::{ParameterId, ParameterValue};
+        let synth = &hex_devices::dyadra::DEFINITION;
+        let mut state = synth.default_state().unwrap();
+        for id in [12, 25] {
+            state = synth
+                .patch_parameter(
+                    &state,
+                    ParameterId::from_static(id),
+                    ParameterValue::Float(0.001),
+                )
+                .unwrap();
+        }
+        let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "Dyadra".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let input = Arc::new(
+            ComputerKeyboardInput::default()
+                .with_live_audition()
+                .unwrap(),
+        );
+        let mut actual = playback(editor.project(), track, &input);
+        for i in 0..=hex_devices::dyadra::voices::MAX_VOICES {
+            let trigger = input
+                .trigger_live_note_audition_on_control(&[(60 + (i % 5) as u8, 100)], 128)
+                .unwrap();
+            let mut frames = [[0.0; 2]; 512];
+            for block in frames.chunks_mut(128) {
+                actual.render(block).unwrap();
+            }
+            assert!(!input.live_note_audition_refused(trigger), "refused at {i}");
+            assert!(frames.iter().flatten().any(|&v| v != 0.0), "silent at {i}");
+            assert!(frames[480..].iter().flatten().all(|&v| v == 0.0));
+        }
+    }
+
     #[test]
     fn exact_velocity_mutable_chord_matches_canonical_playback_at_the_audio_gate() {
         let (project, track) = fixture();
