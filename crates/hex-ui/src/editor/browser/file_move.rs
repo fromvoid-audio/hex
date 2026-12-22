@@ -67,9 +67,6 @@ impl EditorView {
             if view.browser.file_transfer_pending || view.browser.collecting_samples {
                 return false;
             }
-            if let Some(device) = payload.downcast_ref::<drag::NativeDeviceDrag>() {
-                return view.dragged_preset_target(device).is_some();
-            }
             if let Some(clip) = payload.downcast_ref::<drag::ClipDrag>() {
                 return view.can_collect_arrangement_sample(clip);
             }
@@ -86,6 +83,20 @@ impl EditorView {
                     return false;
                 }
                 (audio.path.as_path(), audio.browser_generation)
+            } else if let Some(device) = payload.downcast_ref::<drag::NativeDeviceDrag>() {
+                let drag::NativeDeviceDragSource::Preset { path, generation } = &device.source
+                else {
+                    return view.dragged_preset_target(device).is_some();
+                };
+                if !view
+                    .device_panel
+                    .active_native_drag
+                    .as_ref()
+                    .is_some_and(|active| Rc::ptr_eq(&active.destination, &device.destination))
+                {
+                    return false;
+                }
+                (path.as_path(), Some(*generation))
             } else if let Some(file) = payload.downcast_ref::<FileDrag>() {
                 (file.path.as_path(), Some(file.generation))
             } else {
@@ -103,7 +114,9 @@ impl EditorView {
             cx.listener(move |view, drag: &drag::NativeDeviceDrag, window, cx| {
                 let target = view.dragged_preset_target(drag);
                 view.clear_native_device_drag(drag);
-                if let Some(target) = target
+                if let drag::NativeDeviceDragSource::Preset { path, .. } = &drag.source {
+                    view.move_browser_file(path, &preset_target, cx);
+                } else if let Some(target) = target
                     && view.browser_has_drop_directory(
                         &preset_target,
                         &view.browser_visible_entries(cx),

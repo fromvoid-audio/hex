@@ -256,6 +256,12 @@ impl EditorView {
         }
 
         let source = match drag.source {
+            drag::NativeDeviceDragSource::Preset { .. } => {
+                self.clear_native_device_drag(drag);
+                self.error = Some("drop the preset in arrangement".into());
+                cx.notify();
+                return false;
+            }
             drag::NativeDeviceDragSource::Browser { class, type_id } => {
                 if target_section == hex_project::DeviceChainSection::Out {
                     let request = Request::LoadTrackCatalogDevice {

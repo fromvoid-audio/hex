@@ -228,18 +228,18 @@ use client::{ExportJob, ExportWork, Exporter};
 #[cfg(test)]
 use client::{canonical_exporter, try_submit};
 pub use protocol::{
-    ArrangementDeviceDestination, ArrangementEditViewKind, ArrangementEditViewObservation,
-    AudioBatchMemberFailure, AudioClipWaveform, AudioEventOccurrenceWaveforms,
-    AudioEventSourceWaveform, AudioEventSourceWaveforms, AudioMusicalWaveform,
-    AudioPreviewWaveform, BuildTarget, BusyReason, DeviceClipboardAction, DeviceInsertCompletion,
-    DeviceInsertOutcome, DevicePreview, DevicePreviewIdentity, EffectBusDestination, Event,
-    ExportEvent, GainLaneEdit, HistorySummary, MidiTakeCompletion, NativeDeviceDropSource, Request,
-    SamplerClearEdit, SamplerHistoryEdit, SamplerLoadCompletion, SamplerLoadSlot,
-    SamplerLoadTarget, SamplerLoopRegionEdit, SamplerMidiEdit, SamplerParameterEdit,
-    SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceAction, SamplerSliceEditRequest,
-    SaveCorrelation, ServiceError, SourceUtilityMove, SubmitError, TrackCatalogPlacement,
-    TrackClipboardAction, TrackSwitchState, TrackSwitchViewObservation, TuningPreview,
-    TuningPreviewIdentity, ViewState,
+    ArrangementDeviceDestination, ArrangementDeviceSource, ArrangementEditViewKind,
+    ArrangementEditViewObservation, AudioBatchMemberFailure, AudioClipWaveform,
+    AudioEventOccurrenceWaveforms, AudioEventSourceWaveform, AudioEventSourceWaveforms,
+    AudioMusicalWaveform, AudioPreviewWaveform, BuildTarget, BusyReason, DeviceClipboardAction,
+    DeviceInsertCompletion, DeviceInsertOutcome, DevicePreview, DevicePreviewIdentity,
+    EffectBusDestination, Event, ExportEvent, GainLaneEdit, HistorySummary, MidiTakeCompletion,
+    NativeDeviceDropSource, Request, SamplerClearEdit, SamplerHistoryEdit, SamplerLoadCompletion,
+    SamplerLoadSlot, SamplerLoadTarget, SamplerLoopRegionEdit, SamplerMidiEdit,
+    SamplerParameterEdit, SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceAction,
+    SamplerSliceEditRequest, SaveCorrelation, ServiceError, SourceUtilityMove, SubmitError,
+    TrackCatalogPlacement, TrackClipboardAction, TrackSwitchState, TrackSwitchViewObservation,
+    TuningPreview, TuningPreviewIdentity, ViewState,
 };
 use protocol::{
     ControlledExport, EVENT_CAPACITY, EXPORT_EVENT_CAPACITY, REQUEST_CAPACITY,

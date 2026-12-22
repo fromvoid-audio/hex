@@ -623,7 +623,8 @@ impl EditorView {
                                         index,
                                         cx,
                                     ),
-                                drag::NativeDeviceDragSource::Existing { .. } => return,
+                                drag::NativeDeviceDragSource::Existing { .. }
+                                | drag::NativeDeviceDragSource::Preset { .. } => return,
                             };
                             match result {
                                 Ok(true) => {

@@ -299,7 +299,7 @@ impl EditorView {
                         NativeDeviceDragSource::PluginEffect(selection) => {
                             view.insert_plugin_track(selection, before_track, cx);
                         }
-                        NativeDeviceDragSource::Existing { .. } => {}
+                        NativeDeviceDragSource::Existing { .. } | NativeDeviceDragSource::Preset { .. } => {}
                     }
                 } else { view.error = Some("device drop canceled · target changed, editing is busy, or source is not a browser device".into()); }
                 cx.notify();
@@ -329,7 +329,10 @@ impl EditorView {
         cx: &gpui::App,
     ) -> bool {
         self.native_device_drag_is_current(drag)
-            && !matches!(drag.source, NativeDeviceDragSource::Existing { .. })
+            && matches!(
+                drag.source,
+                NativeDeviceDragSource::Browser { .. } | NativeDeviceDragSource::PluginEffect(_)
+            )
             && self.device_panel.pending_plugin_effect.is_none()
             && self
                 .device_panel

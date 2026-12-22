@@ -382,12 +382,17 @@ pub(in super::super) fn request(value: &Request) -> Description {
         Request::DropBrowserDeviceOnArrangement {
             project_generation,
             revision,
-            type_id,
+            source,
             new_track_gain,
             ..
-        } => {
-            describe!("drop_browser_device_on_arrangement"; ["project_generation" => project_generation, "revision" => revision, "type_id" => type_id.as_str(), "new_track_gain" => new_track_gain]; omitted="class,destination")
-        }
+        } => match source {
+            crate::service::ArrangementDeviceSource::Preset(_) => {
+                describe!("drop_arrangement_preset"; ["project_generation" => project_generation, "revision" => revision, "new_track_gain" => new_track_gain]; omitted="path,destination")
+            }
+            crate::service::ArrangementDeviceSource::Catalog { type_id, .. } => {
+                describe!("drop_browser_device_on_arrangement"; ["project_generation" => project_generation, "revision" => revision, "type_id" => type_id.as_str(), "new_track_gain" => new_track_gain]; omitted="class,destination")
+            }
+        },
         Request::CopyArrangementClipToConsoleTrack {
             project_generation,
             revision,

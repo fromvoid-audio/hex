@@ -1090,6 +1090,20 @@ fn browser_insert_refuses_stale_target_busy_session_grid_and_missing_file_atomic
             before
         });
         visual.simulate_keystrokes("enter");
+        if refusal == 2 {
+            // The loading overlay consumes Enter. Also exercise the insertion
+            // guard directly in case an activation was already dispatched.
+            editor.update(visual, |view, cx| {
+                assert!(view.project_loading());
+                assert_eq!(view.worker_requests_pending, 0);
+                assert!(view.pending_requests.is_empty());
+                view.insert_browser_audio(path.clone(), cx);
+                assert_eq!(
+                    view.error.as_deref(),
+                    Some("sample insertion refused · arrangement is busy")
+                );
+            });
+        }
         receive_worker(&editor, cx, false);
         editor.read_with(cx, |view, _| {
             assert_eq!(

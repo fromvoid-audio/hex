@@ -538,6 +538,23 @@ impl EditorView {
             } else {
                 Self::with_browser_audio_drag(row, payload, cx)
             };
+        } else if entry.kind == EntryKind::DevicePreset
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("hexpreset"))
+            && let Some(state) = &self.state
+        {
+            let payload = drag::NativeDeviceDrag {
+                project_generation: self.project_generation,
+                revision: state.revision,
+                source: drag::NativeDeviceDragSource::Preset {
+                    path: path.clone(),
+                    generation: self.browser.scan_generation(),
+                },
+                destination: Rc::new(Cell::new(None)),
+                return_destination: Rc::new(Cell::new(None)),
+            };
+            row = Self::with_browser_device_drag(row, Some(payload), cx);
         } else if entry.kind != EntryKind::Directory {
             let file = file_move::FileDrag {
                 path: path.clone(),

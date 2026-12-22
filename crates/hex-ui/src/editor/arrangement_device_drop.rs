@@ -6,7 +6,9 @@ use super::{
 use crate::theme;
 use gpui::{Context, Div, Window, div, prelude::*, px, rgb};
 use hex_plugin_catalog::PluginRole;
-use hex_session::service::{ArrangementDeviceDestination, PluginEffectDestination};
+use hex_session::service::{
+    ArrangementDeviceDestination, ArrangementDeviceSource, PluginEffectDestination, Request,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum ArrangementDropTarget {
@@ -114,6 +116,11 @@ impl EditorView {
         self.device_panel.arrangement_drop_preview = None;
         let plugin_role = match &drag.source {
             NativeDeviceDragSource::Browser { .. } => None,
+            NativeDeviceDragSource::Preset { .. }
+                if self.device_panel.pending_plugin_effect.is_none() =>
+            {
+                None
+            }
             NativeDeviceDragSource::Existing { .. }
                 if self.device_drag_selection(drag).is_some() =>
             {
@@ -253,9 +260,7 @@ impl EditorView {
                     self.insert_plugin_track(selection, before_track, cx);
                 }
             }
-        } else if let (true, Some(preview), NativeDeviceDragSource::Browser { class, type_id }) =
-            (valid, captured, source)
-        {
+        } else if let (true, Some(preview)) = (valid, captured) {
             let gain = match self.device_track_gain(preview.destination) {
                 Ok(gain) => gain,
                 Err(error) => {
@@ -264,16 +269,33 @@ impl EditorView {
                     return;
                 }
             };
-            self.insert_builtin_arrangement_device(
-                hex_engine::AudioSourceContext {
-                    project_generation: drag.project_generation,
-                    editor_revision: drag.revision,
-                },
-                *class,
-                *type_id,
-                preview.destination,
-                gain,
-            );
+            match source {
+                NativeDeviceDragSource::Preset { path, .. } => {
+                    if self.enqueue_device_barrier(Request::DropBrowserDeviceOnArrangement {
+                        project_generation: drag.project_generation,
+                        revision: drag.revision,
+                        source: ArrangementDeviceSource::Preset(path.clone()),
+                        destination: preview.destination,
+                        new_track_gain: gain,
+                        control: None,
+                    }) {
+                        self.error = None;
+                        self.status = "loading device preset".into();
+                    }
+                }
+                NativeDeviceDragSource::Browser { class, type_id } => self
+                    .insert_builtin_arrangement_device(
+                        hex_engine::AudioSourceContext {
+                            project_generation: drag.project_generation,
+                            editor_revision: drag.revision,
+                        },
+                        *class,
+                        *type_id,
+                        preview.destination,
+                        gain,
+                    ),
+                _ => self.error = Some("device drop canceled · invalid destination".into()),
+            }
         } else {
             self.error =
                 Some("device drop canceled · target or project changed, or editing is busy".into());

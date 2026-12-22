@@ -1745,3 +1745,33 @@ fn projects_rename_folder_preserves_stage_and_version_names(cx: &mut TestAppCont
         None
     );
 }
+
+#[gpui::test]
+fn browser_preset_drag_to_folder_still_moves_the_file(cx: &mut TestAppContext) {
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let source = samples.join("warm.hexpreset");
+    std::fs::write(&source, b"preserve these bytes").unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx);
+    });
+    settle(&editor, visual);
+    let row = row_for(&editor, visual, &source);
+    let target = visual.debug_bounds("browser-entry-0").unwrap().center();
+    drag_row(visual, row, target);
+    settle_catalog(&editor, visual);
+    assert!(!source.exists());
+    assert_eq!(
+        std::fs::read(samples.join("outer/warm.hexpreset")).unwrap(),
+        b"preserve these bytes"
+    );
+    editor.read_with(visual, |view, _| {
+        assert!(view.device_panel.active_native_drag.is_none());
+        assert!(
+            view.test_probes
+                .last_enqueued_arrangement_device_drop
+                .is_none()
+        );
+    });
+}

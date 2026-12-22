@@ -1498,8 +1498,10 @@ mod admission_tests {
                 view.enqueue_device_barrier(Request::DropBrowserDeviceOnArrangement {
                     project_generation: generation,
                     revision: start_rev,
-                    class: NativeDeviceClass::Effect,
-                    type_id: utility,
+                    source: hex_session::service::ArrangementDeviceSource::Catalog {
+                        class: NativeDeviceClass::Effect,
+                        type_id: utility,
+                    },
                     destination: ArrangementDeviceDestination::ExistingTrack {
                         track,
                         instrument: None,

@@ -1766,8 +1766,10 @@ fn native_device_drop_refuses_while_a_parameter_gesture_is_active() {
         .submit(Request::DropBrowserDeviceOnArrangement {
             project_generation: 0,
             revision: active.state.revision,
-            class: hex_engine::NativeDeviceClass::Effect,
-            type_id: utility,
+            source: crate::service::ArrangementDeviceSource::Catalog {
+                class: hex_engine::NativeDeviceClass::Effect,
+                type_id: utility,
+            },
             destination: ArrangementDeviceDestination::NewTrack { before_track: None },
             new_track_gain: None,
             control: None,

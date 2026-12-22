@@ -1,6 +1,5 @@
-//! Fresh catalog construction only. Disk I/O and provider validation run on the
-//! existing control worker before canonical preparation; supplied state never
-//! enters this resolver. The queue captures application-directory configuration.
+//! Fresh device construction on the control worker. Explicit presets bypass
+//! saved defaults and share the same initialization and original-media handling.
 use super::{TrackCatalogPlacement, native_device_name, preset};
 use crate::Session;
 use hex_engine::NativeDeviceClass;
@@ -69,9 +68,20 @@ pub(super) fn track_picker_command(
 
 pub(super) fn initialize(
     session: &Session,
+    command: Command,
+    class: NativeDeviceClass,
+    root: Option<&Path>,
+) -> Result<preset::PreparedCommand, String> {
+    initialize_from(session, command, class, root, None)
+}
+
+/// Use explicit preset contents when supplied, otherwise resolve the user's default.
+pub(super) fn initialize_from(
+    session: &Session,
     mut command: Command,
     class: NativeDeviceClass,
     root: Option<&Path>,
+    supplied: Option<PresetContents>,
 ) -> Result<preset::PreparedCommand, String> {
     use hex_project::{DeviceCommand, TrackCommand};
     let state = match &mut command {
@@ -96,11 +106,11 @@ pub(super) fn initialize(
         },
         _ => return Err("device default requires a fresh catalog construction".into()),
     };
-    let comparison = match root
-        .map(|root| preset::load_default_contents(root, class, state.type_id()))
-        .transpose()?
-        .flatten()
-    {
+    let contents = match (supplied, root) {
+        (None, Some(root)) => preset::load_default_contents(root, class, state.type_id())?,
+        (contents, _) => contents,
+    };
+    let comparison = match contents {
         Some(PresetContents::State(preset)) => {
             *state = preset.state;
             preset.comparison

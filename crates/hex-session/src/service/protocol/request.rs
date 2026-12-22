@@ -377,12 +377,11 @@ pub enum Request {
         type_id: hex_lattice_contract::DeviceTypeId,
         control: Option<Arc<PluginEffectControl>>,
     },
-    /// Catalog device on a captured Arrangement lane or before-track anchor.
+    /// Catalog device or preset on a captured Arrangement lane or before-track anchor.
     DropBrowserDeviceOnArrangement {
         project_generation: u64,
         revision: u64,
-        class: hex_engine::NativeDeviceClass,
-        type_id: hex_lattice_contract::DeviceTypeId,
+        source: ArrangementDeviceSource,
         destination: ArrangementDeviceDestination,
         new_track_gain: Option<f32>,
         control: Option<Arc<PluginEffectControl>>,

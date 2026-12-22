@@ -459,8 +459,10 @@ fn builtin_browser_proposal_cancel_fences_the_callback_and_completes_exactly_onc
     let insert = |control| Request::DropBrowserDeviceOnArrangement {
         project_generation: 0,
         revision: initial.state.revision,
-        class: hex_engine::NativeDeviceClass::Instrument,
-        type_id: hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.operator"),
+        source: crate::service::ArrangementDeviceSource::Catalog {
+            class: hex_engine::NativeDeviceClass::Instrument,
+            type_id: hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.operator"),
+        },
         destination: ArrangementDeviceDestination::NewTrack { before_track: None },
         new_track_gain: None,
         control: Some(control),
@@ -802,8 +804,7 @@ fn browser_device_insertions_wait_for_the_exact_install_receipt() {
         Request::DropBrowserDeviceOnArrangement {
             project_generation: 0,
             revision: original.state.revision + 2,
-            class,
-            type_id,
+            source: crate::service::ArrangementDeviceSource::Catalog { class, type_id },
             destination: ArrangementDeviceDestination::NewTrack { before_track: None },
             new_track_gain: None,
             control: None,
