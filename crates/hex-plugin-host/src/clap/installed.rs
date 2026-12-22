@@ -113,6 +113,7 @@ impl InstalledClapSource<'_> {
             session,
             binding,
             quantum,
+            rate,
             state,
             latency: ready.latency_frames,
             tail: ready.tail_frames,
@@ -139,6 +140,7 @@ pub struct InstalledClapEffect {
     session: PersistentClapSession,
     binding: Binding,
     quantum: u16,
+    rate: u32,
     state: NativeDeviceState,
     latency: u32,
     tail: u32,
@@ -146,6 +148,9 @@ pub struct InstalledClapEffect {
 }
 
 impl InstalledClapEffect {
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
     pub fn binding(&self) -> Binding {
         self.binding
     }

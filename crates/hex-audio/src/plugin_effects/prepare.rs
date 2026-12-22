@@ -394,23 +394,13 @@ impl NativeEffect {
                 state_authority,
                 canonical_state_data_bytes,
             }),
-            callback: NativeEffectCallback {
-                inner: Box::new(NativeEffectCallbackInner {
-                    configuration,
-                    transport,
-                    callback_clock,
-                    input: [[0.0; 2]; MAX_FRAMES],
-                    dry_output: [[0.0; 2]; MAX_FRAMES],
-                    dry,
-                    dry_cursor: 0,
-                    concealed_output: false,
-                    tail,
-                    bypass: bypass::BypassMix::default(),
-                    return_bypass_frame: None,
-                    output_events: super::segment::OutputMidiQueue::new(),
-                    raw_output_events: hex_plugin_host::transport::Events::default(),
-                }),
-            },
+            callback: NativeEffectCallback::prepared_endpoint(
+                configuration,
+                transport,
+                callback_clock,
+                dry,
+                tail,
+            ),
         })
     }
 
@@ -589,4 +579,32 @@ pub(super) fn renewal_preserves_state_authority(
     old.quantum_frames() == next.quantum_frames()
         && old.bridge_latency_frames() == next.bridge_latency_frames()
         && old.is_instrument_profile() == next.is_instrument_profile()
+}
+
+impl NativeEffectCallback {
+    pub(super) fn prepared_endpoint(
+        configuration: Configuration,
+        transport: EffectTransport,
+        callback_clock: crate::callback_clock::CallbackClock,
+        dry: Vec<[f32; 2]>,
+        tail: tail::TailDrain,
+    ) -> Self {
+        NativeEffectCallback {
+            inner: Box::new(NativeEffectCallbackInner {
+                configuration,
+                transport,
+                callback_clock,
+                input: [[0.0; 2]; MAX_FRAMES],
+                dry_output: [[0.0; 2]; MAX_FRAMES],
+                dry,
+                dry_cursor: 0,
+                concealed_output: false,
+                tail,
+                bypass: bypass::BypassMix::default(),
+                return_bypass_frame: None,
+                output_events: super::segment::OutputMidiQueue::new(),
+                raw_output_events: hex_plugin_host::transport::Events::default(),
+            }),
+        }
+    }
 }
