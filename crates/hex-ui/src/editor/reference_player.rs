@@ -52,10 +52,14 @@ enum WaveformDragKind {
         anchor: u64,
     },
     ResizeLeft {
+        anchor: u64,
+        start: u64,
         end: u64,
     },
     ResizeRight {
+        anchor: u64,
         start: u64,
+        end: u64,
     },
     SlideLoop {
         anchor: u64,
@@ -72,7 +76,7 @@ pub(in crate::editor) struct ReferencePlayerState {
     loading_key: Option<LoadedReferenceKey>,
     cancel_load: Arc<AtomicBool>,
     audio: Option<Arc<hex_engine::Audio>>,
-    peaks: Option<Rc<[f32]>>,
+    waveform: Option<Arc<hex_session::CachedWaveform>>,
     integrated_lufs: Option<f32>,
     cached_range_lufs: Option<(u64, u64, Option<f32>)>,
     mix_lufs: Option<f32>,
@@ -105,7 +109,7 @@ impl Default for ReferencePlayerState {
             loading_key: None,
             cancel_load: Arc::new(AtomicBool::new(false)),
             audio: None,
-            peaks: None,
+            waveform: None,
             integrated_lufs: None,
             cached_range_lufs: None,
             mix_lufs: None,
@@ -180,7 +184,7 @@ impl ReferencePlayerState {
         self.loaded_key = None;
         self.loading_key = None;
         self.audio = None;
-        self.peaks = None;
+        self.waveform = None;
         self.integrated_lufs = None;
         self.cached_range_lufs = None;
         self.reference_lufs = None;
@@ -459,7 +463,10 @@ impl EditorView {
                 .reference_set_loop(enabled, final_start, final_end);
             self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
         }
-        if self.device_panel.reference_player.volume_match_active {
+        // Rematch the final range once, not the whole selection on every pointer event.
+        if self.device_panel.reference_player.volume_match_active
+            && self.device_panel.reference_player.drag.is_none()
+        {
             let _ = self.apply_reference_lufs_match(cx);
         }
         cx.notify();
@@ -878,7 +885,7 @@ impl EditorView {
                                     let rp = &mut view.device_panel.reference_player;
                                     rp.loaded_key = Some(key);
                                     rp.audio = Some(loaded.audio);
-                                    rp.peaks = Some(loaded.peaks.as_ref().into());
+                                    rp.waveform = Some(loaded.waveform);
                                     rp.integrated_lufs = loaded.integrated_lufs;
                                     rp.cached_range_lufs = None;
                                     rp.total_frames = loaded.total_frames;

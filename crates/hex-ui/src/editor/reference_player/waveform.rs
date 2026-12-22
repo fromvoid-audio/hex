@@ -6,8 +6,20 @@ use gpui::{
     fill, point, size,
 };
 
-const EDGE_HIT_PX: f32 = 6.0;
+const EDGE_HIT_PX: f32 = 8.0;
 const DRAG_THRESHOLD_PX: f32 = 4.0;
+
+impl ReferencePlayerState {
+    /// An enabled, open-ended loop extends through the final playback frame.
+    fn loop_region(&self) -> Option<(u64, u64)> {
+        let end = if self.loop_enabled && self.loop_end == 0 {
+            self.total_frames
+        } else {
+            self.loop_end
+        };
+        (end > self.loop_start).then_some((self.loop_start, end))
+    }
+}
 
 impl EditorView {
     pub(super) fn reference_zoom(
@@ -84,29 +96,42 @@ impl EditorView {
         };
         let rp = &self.device_panel.reference_player;
         let px_x = f32::from(event.position.x);
-        let has_loop = rp.loop_end > rp.loop_start;
-        if has_loop {
-            let left_x = self.reference_frame_to_x(rp.loop_start, bounds);
-            let right_x = self.reference_frame_to_x(rp.loop_end, bounds);
-            if (px_x - left_x).abs() <= EDGE_HIT_PX {
-                self.device_panel.reference_player.drag =
-                    Some(WaveformDragKind::ResizeLeft { end: rp.loop_end });
-                cx.notify();
-                return;
-            }
-            if (px_x - right_x).abs() <= EDGE_HIT_PX {
-                self.device_panel.reference_player.drag = Some(WaveformDragKind::ResizeRight {
-                    start: rp.loop_start,
-                });
-                cx.notify();
-                return;
-            }
-            if event.modifiers.shift && frame >= rp.loop_start && frame <= rp.loop_end {
-                self.device_panel.reference_player.drag = Some(WaveformDragKind::SlideLoop {
+        if let Some((start, end)) = rp.loop_region() {
+            let distance = |edge| {
+                if (rp.view_start..=rp.view_end).contains(&edge) {
+                    (px_x - self.reference_frame_to_x(edge, bounds)).abs()
+                } else {
+                    f32::INFINITY
+                }
+            };
+            let left = distance(start);
+            let right = distance(end);
+            let drag = if left.min(right) <= EDGE_HIT_PX {
+                // Pick the nearer edge even when a short loop's hit zones overlap.
+                if left <= right {
+                    Some(WaveformDragKind::ResizeLeft {
+                        anchor: frame,
+                        start,
+                        end,
+                    })
+                } else {
+                    Some(WaveformDragKind::ResizeRight {
+                        anchor: frame,
+                        start,
+                        end,
+                    })
+                }
+            } else if event.modifiers.shift && (start..=end).contains(&frame) {
+                Some(WaveformDragKind::SlideLoop {
                     anchor: frame,
-                    orig_start: rp.loop_start,
-                    orig_end: rp.loop_end,
-                });
+                    orig_start: start,
+                    orig_end: end,
+                })
+            } else {
+                None
+            };
+            if let Some(drag) = drag {
+                self.device_panel.reference_player.drag = Some(drag);
                 cx.notify();
                 return;
             }
@@ -118,80 +143,72 @@ impl EditorView {
         cx.notify();
     }
 
-    fn reference_waveform_mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(drag) = self.device_panel.reference_player.drag else {
+    fn update_reference_drag(
+        &mut self,
+        position: Point<Pixels>,
+        release: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let rp = &mut self.device_panel.reference_player;
+        let Some(drag) = rp.drag else { return };
+        let total = rp.total_frames;
+        if release {
+            rp.drag = None;
+            cx.notify();
+        }
+        let Some(frame) = self.pointer_to_reference_frame(position) else {
             return;
         };
-        let Some(frame) = self.pointer_to_reference_frame(event.position) else {
-            return;
-        };
-        let total = self.device_panel.reference_player.total_frames;
-        match drag {
-            WaveformDragKind::Pending { anchor, anchor_x } => {
-                if (f32::from(event.position.x) - anchor_x).abs() >= DRAG_THRESHOLD_PX {
+        let (start, end) = match drag {
+            WaveformDragKind::Pending { anchor_x, .. }
+                if (f32::from(position.x) - anchor_x).abs() < DRAG_THRESHOLD_PX =>
+            {
+                if release {
+                    self.reference_seek_to(frame, cx);
+                }
+                return;
+            }
+            WaveformDragKind::Pending { anchor, .. } | WaveformDragKind::DrawLoop { anchor } => {
+                if !release {
                     self.device_panel.reference_player.drag =
                         Some(WaveformDragKind::DrawLoop { anchor });
-                    let lo = anchor.min(frame);
-                    let hi = anchor.max(frame);
-                    if hi > lo {
-                        self.apply_reference_loop(true, lo, hi, cx);
-                    }
                 }
+                (anchor.min(frame), anchor.max(frame))
             }
-            WaveformDragKind::DrawLoop { anchor } => {
-                let lo = anchor.min(frame);
-                let hi = anchor.max(frame);
-                if hi > lo {
-                    self.apply_reference_loop(true, lo, hi, cx);
-                }
-            }
-            WaveformDragKind::ResizeLeft { end } => {
-                let lo = frame.min(end.saturating_sub(1));
-                if end > lo {
-                    self.apply_reference_loop(true, lo, end, cx);
-                }
-            }
-            WaveformDragKind::ResizeRight { start } => {
-                let hi = frame.max(start.saturating_add(1)).min(total);
-                if hi > start {
-                    self.apply_reference_loop(true, start, hi, cx);
-                }
-            }
+            WaveformDragKind::ResizeLeft { anchor, start, end } => (
+                start
+                    .saturating_add_signed(frame as i64 - anchor as i64)
+                    .min(end - 1),
+                end,
+            ),
+            WaveformDragKind::ResizeRight { anchor, start, end } => (
+                start,
+                end.saturating_add_signed(frame as i64 - anchor as i64)
+                    .clamp(start + 1, total),
+            ),
             WaveformDragKind::SlideLoop {
                 anchor,
                 orig_start,
                 orig_end,
             } => {
-                let len = orig_end.saturating_sub(orig_start);
-                let delta = frame as i64 - anchor as i64;
-                let max_start = total.saturating_sub(len) as i64;
-                let next_start = (orig_start as i64 + delta).clamp(0, max_start) as u64;
-                self.apply_reference_loop(true, next_start, next_start + len, cx);
+                let len = orig_end - orig_start;
+                let start = orig_start
+                    .saturating_add_signed(frame as i64 - anchor as i64)
+                    .min(total - len);
+                (start, start + len)
             }
-        }
-    }
-
-    fn reference_waveform_mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        let Some(drag) = self.device_panel.reference_player.drag.take() else {
-            return;
         };
-        if let WaveformDragKind::Pending { anchor, .. } = drag {
-            let target = self
-                .pointer_to_reference_frame(event.position)
-                .unwrap_or(anchor);
-            self.reference_seek_to(target, cx);
-        } else if let WaveformDragKind::DrawLoop { anchor } = drag {
-            let end_frame = self
-                .pointer_to_reference_frame(event.position)
-                .unwrap_or(anchor);
-            let lo = anchor.min(end_frame);
-            let hi = anchor.max(end_frame);
-            if hi > lo {
-                self.apply_reference_loop(true, lo, hi, cx);
-                self.reference_seek_to(lo, cx);
+        if start < end {
+            let drawing = matches!(
+                drag,
+                WaveformDragKind::Pending { .. } | WaveformDragKind::DrawLoop { .. }
+            );
+            let enabled = drawing || self.device_panel.reference_player.loop_enabled;
+            self.apply_reference_loop(enabled, start, end, cx);
+            if release && drawing {
+                self.reference_seek_to(start, cx);
             }
         }
-        cx.notify();
     }
 
     pub(super) fn reference_waveform_body(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -203,7 +220,7 @@ impl EditorView {
         let border = active_theme.color(theme::PaletteRole::Border);
         let primary = active_theme.color(theme::PaletteRole::Primary);
         let amber = theme::element_colors(active_theme, ElementColor::Amber).accent;
-        let peaks = rp.peaks.clone();
+        let waveform = rp.waveform.clone();
         let loading = rp.loading_key.is_some();
         let error = rp.error.clone();
         let bounds_cell = rp.bounds.clone();
@@ -211,8 +228,7 @@ impl EditorView {
         let view_start = rp.view_start;
         let view_end = rp.view_end.max(view_start + 1);
         let loop_enabled = rp.loop_enabled;
-        let loop_start = rp.loop_start;
-        let loop_end = rp.loop_end;
+        let region = rp.loop_region();
         let playhead = rp.current_position();
         let slots: [Option<(u64, Option<u64>, bool)>; REFERENCE_SLOT_COUNT] = self
             .reference_track()
@@ -246,7 +262,7 @@ impl EditorView {
                     Hsla::from(rgb(border)).opacity(0.6),
                 ));
 
-                if total == 0 {
+                if total == 0 || view_end <= view_start {
                     return;
                 }
                 let span = (view_end - view_start) as f64;
@@ -255,12 +271,11 @@ impl EditorView {
                         + w * ((frame as f64 - view_start as f64) / span) as f32
                 };
 
-                // Active loop region fill + edge handles.
-                let eff_loop_end = if loop_end == 0 { total } else { loop_end };
-                if (loop_enabled || loop_end > loop_start) && eff_loop_end > loop_start {
+                // Only the fill clips to the view. Handles belong to actual loop edges.
+                if let Some((loop_start, loop_end)) = region {
                     let x0 = frame_x(loop_start)
                         .clamp(f32::from(bounds.left()), f32::from(bounds.right()));
-                    let x1 = frame_x(eff_loop_end)
+                    let x1 = frame_x(loop_end)
                         .clamp(f32::from(bounds.left()), f32::from(bounds.right()));
                     if x1 > x0 {
                         let region_color = if loop_enabled { amber } else { primary };
@@ -275,56 +290,17 @@ impl EditorView {
                                 0.08
                             }),
                         ));
-                        // Draggable edge bars.
-                        let edge_alpha = if loop_enabled { 0.9 } else { 0.45 };
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                point(px(x0), bounds.top()),
-                                size(px(2.0), bounds.size.height),
-                            ),
-                            Hsla::from(rgb(region_color)).opacity(edge_alpha),
-                        ));
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                point(px((x1 - 2.0).max(x0)), bounds.top()),
-                                size(px(2.0), bounds.size.height),
-                            ),
-                            Hsla::from(rgb(region_color)).opacity(edge_alpha),
-                        ));
                     }
                 }
 
-                // Waveform peak bars.
-                if let Some(peaks) = peaks.as_ref()
-                    && !peaks.is_empty()
-                {
-                    let cols = (w.floor() as usize).clamp(1, 2048);
-                    let col_w = w / cols as f32;
-                    let half_h = (h * 0.44).max(1.0);
-                    let wave_fill = Hsla::from(rgb(amber)).opacity(0.72);
-                    for col in 0..cols {
-                        let f0 = view_start as f64 + span * (col as f64 / cols as f64);
-                        let f1 = view_start as f64 + span * ((col + 1) as f64 / cols as f64);
-                        let b0 = ((f0 / total as f64) * peaks.len() as f64).floor() as usize;
-                        let b1 = ((f1 / total as f64) * peaks.len() as f64).ceil() as usize;
-                        let start_idx = b0.min(peaks.len() - 1);
-                        let end_idx = b1.max(start_idx + 1).min(peaks.len());
-                        let mut peak = 0.0_f32;
-                        for &p in &peaks[start_idx..end_idx] {
-                            peak = peak.max(p);
-                        }
-                        let amp = (peak * half_h).max(1.0);
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                point(
-                                    px(f32::from(bounds.left()) + col as f32 * col_w),
-                                    px(mid_y - amp),
-                                ),
-                                size(px(col_w.max(1.0)), px(amp * 2.0)),
-                            ),
-                            wave_fill,
-                        ));
-                    }
+                if let Some(waveform) = &waveform {
+                    paint_reference_waveform(
+                        window,
+                        bounds,
+                        waveform,
+                        view_start as usize..view_end as usize,
+                        amber,
+                    );
                 }
 
                 // Stored cue/loop slot markers (1..4).
@@ -404,6 +380,51 @@ impl EditorView {
             .bg(rgb(bg))
             .cursor_pointer()
             .child(wave_canvas)
+            .children(
+                region
+                    .into_iter()
+                    .flat_map(|(start, end)| [(start, true), (end, false)])
+                    .filter(move |(frame, _)| {
+                        view_start < view_end && (view_start..=view_end).contains(frame)
+                    })
+                    .map(move |(frame, left)| {
+                        let fraction = (frame - view_start) as f32 / (view_end - view_start) as f32;
+                        let color = rgb(if loop_enabled { amber } else { primary });
+                        div()
+                            .absolute()
+                            .left(gpui::relative(fraction))
+                            .ml(px(-EDGE_HIT_PX))
+                            .w(px(2.0 * EDGE_HIT_PX))
+                            .h_full()
+                            .cursor(gpui::CursorStyle::ResizeLeftRight)
+                            .debug_selector(move || {
+                                if left {
+                                    "reference-loop-start"
+                                } else {
+                                    "reference-loop-end"
+                                }
+                                .into()
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(EDGE_HIT_PX - 1.0))
+                                    .w(px(2.0))
+                                    .h_full()
+                                    .bg(color),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .w(px(EDGE_HIT_PX))
+                                    .h(px(7.0))
+                                    .bg(color)
+                                    .when(left, |grip| grip.right_0())
+                                    .when(!left, |grip| grip.left_0()),
+                            )
+                    }),
+            )
             .children(status_overlay)
             .on_mouse_down(
                 MouseButton::Left,
@@ -416,7 +437,7 @@ impl EditorView {
                 if event.pressed_button == Some(MouseButton::Left)
                     && view.device_panel.reference_player.drag.is_some()
                 {
-                    view.reference_waveform_mouse_move(event, cx);
+                    view.update_reference_drag(event.position, false, cx);
                 }
             }))
             .on_mouse_up(
@@ -424,8 +445,14 @@ impl EditorView {
                 cx.listener(|view, event: &MouseUpEvent, _, cx| {
                     if view.device_panel.reference_player.drag.is_some() {
                         cx.stop_propagation();
-                        view.reference_waveform_mouse_up(event, cx);
+                        view.update_reference_drag(event.position, true, cx);
                     }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|view, event: &MouseUpEvent, _, cx| {
+                    view.update_reference_drag(event.position, true, cx);
                 }),
             )
             .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
@@ -442,5 +469,67 @@ impl EditorView {
                     view.reference_zoom(dy > 0.0, anchor, cx);
                 }
             }))
+    }
+}
+
+/// Resolve one signed range per display pixel. At sample zoom use the original
+/// stereo traces, with no interpolation of precomputed overview peaks.
+fn paint_reference_waveform(
+    window: &mut gpui::Window,
+    bounds: Bounds<Pixels>,
+    waveform: &hex_session::CachedWaveform,
+    visible: std::ops::Range<usize>,
+    amber: u32,
+) {
+    let width = f32::from(bounds.size.width);
+    let columns = ((width * window.scale_factor()).ceil() as usize).clamp(1, 4096);
+    let half_height = f32::from(bounds.size.height) * 0.44;
+    let y = |sample: f32| bounds.center().y - px(sample.clamp(-1.0, 1.0) * half_height);
+    let ink = Hsla::from(rgb(amber)).opacity(0.8);
+    if visible.len() > 1
+        && let Some(frames) = waveform.bounded_samples(visible.clone(), columns)
+    {
+        let channels = if waveform.has_identical_channels() {
+            1
+        } else {
+            2
+        };
+        for channel in 0..channels {
+            let mut trace = gpui::PathBuilder::stroke(px(1.25));
+            trace.move_to(point(bounds.left(), y(frames[0][channel])));
+            for (index, frame) in frames.iter().enumerate().skip(1) {
+                let x = bounds.left() + px(width * index as f32 / frames.len() as f32);
+                trace.line_to(point(x, y(frame[channel])));
+            }
+            if let Ok(path) = trace.build() {
+                window.paint_path(path, ink);
+            }
+        }
+        return;
+    }
+    let columns = columns.min(visible.len());
+    // Limit direct sample scans to deep zoom. Wider views use cached extrema.
+    let step = width / columns as f32;
+    let boundary = |i: usize| visible.start + i * visible.len() / columns;
+    for column in 0..columns {
+        let start = boundary(column);
+        let end = boundary(column + 1);
+        let peaks = if end - start <= 512 {
+            waveform.bounded_exact_peaks_for_frames(start, end, 512)
+        } else {
+            waveform.peaks_for_frames(start, end)
+        };
+        let Some([l, r]) = peaks else {
+            continue;
+        };
+        let top = y(l.max.max(r.max));
+        let bottom = y(l.min.min(r.min));
+        window.paint_quad(fill(
+            Bounds::new(
+                point(bounds.left() + px(column as f32 * step), top),
+                size(px(step), (bottom - top).max(px(1.0))),
+            ),
+            ink,
+        ));
     }
 }
