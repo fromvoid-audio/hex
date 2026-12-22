@@ -146,6 +146,56 @@ pub struct InstalledClapEffect {
 }
 
 impl InstalledClapEffect {
+    pub fn binding(&self) -> Binding {
+        self.binding
+    }
+    pub fn quantum_frames(&self) -> u16 {
+        self.quantum
+    }
+
+    /// Worker-only. The helper owns the view and all Cocoa event handling.
+    pub fn show_editor(&mut self) -> Result<(), String> {
+        if self.session.active_gui_gen().is_some() {
+            self.close_editor()?;
+        }
+        let gui = self
+            .session
+            .gui_create("cocoa", false)
+            .map_err(|e| e.to_string())?;
+        if let Err(error) = self
+            .session
+            .gui_set_parent(gui.gui_gen)
+            .and_then(|_| self.session.gui_show())
+        {
+            self.close_editor()?;
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
+    pub fn close_editor(&mut self) -> Result<(), String> {
+        if self.session.active_gui_gen().is_some() {
+            self.session.gui_destroy().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+    pub fn poll_editor_visible(&mut self) -> Result<bool, String> {
+        use hex_clap_scan::persistent_macos::PersistentGuiHostEvent;
+        if self.session.active_gui_gen().is_none() {
+            return Ok(false);
+        }
+        let events = self.session.gui_drain_events().map_err(|e| e.to_string())?;
+        if events.iter().any(|e| {
+            matches!(
+                e,
+                PersistentGuiHostEvent::RequestHide { .. } | PersistentGuiHostEvent::Closed { .. }
+            )
+        }) {
+            self.close_editor()?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
     pub fn state(&self) -> &NativeDeviceState {
         &self.state
     }
@@ -201,6 +251,7 @@ impl InstalledClapEffect {
 
     /// Capture after the worker has stopped receiving blocks, then reap.
     pub fn finish(mut self) -> Result<NativeDeviceState, String> {
+        self.close_editor()?;
         let token = self.session.token();
         self.session
             .stop_processing(token)

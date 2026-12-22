@@ -9,19 +9,26 @@ pub(super) fn reserved_backing(
 ) -> Option<ChannelStorage> {
     let state = guard.owner_ref()?;
     let processor_bytes = match state.processor.as_ref()? {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        Processor::Clap(instance) => std::mem::size_of_val(instance.as_ref()),
         Processor::Function(process) => std::mem::size_of_val(process.as_ref()),
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         Processor::Native(instance) => std::mem::size_of_val(instance.as_ref())
             .checked_add(capture::MAX_RETAINED_PAYLOAD_BYTES)?,
     };
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let editor_groups = usize::from(matches!(&state.processor, Some(Processor::Clap(_))));
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    let editor_groups = 0;
     Some(ChannelStorage {
         data_bytes: std::mem::size_of_val(state)
             .checked_add(processor_bytes)?
+            .checked_add(editor_groups * std::mem::size_of::<std::sync::atomic::AtomicU8>())?
             .checked_add(std::mem::size_of_val(guard.shared_cell()?.as_ref()))?
             .checked_add(std::mem::size_of_val(completed.as_ref()))?,
         // Original terminal/guard cell and control/worker completion counter.
-        shared_groups: 2,
-        shared_handles: 4,
+        shared_groups: 2 + editor_groups,
+        shared_handles: 4 + 2 * editor_groups,
     })
 }
 

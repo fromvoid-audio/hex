@@ -85,6 +85,10 @@ pub use storage::{NativeWorkerResourceBound, NativeWorkerStorage};
 
 mod signal;
 use signal::*;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod clap;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use clap::{ClapEditorStatus, ClapWorker};
 mod state;
 pub(crate) use state::Reaper;
 use state::*;
