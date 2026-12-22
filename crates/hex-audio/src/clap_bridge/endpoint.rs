@@ -3,10 +3,11 @@
 use super::types::{
     CLAP_BRIDGE_MAX_SLOT_CAPACITY, ClapBridgeConfig, ClapBridgeDiagnosticsSnapshot,
     ClapBridgeOutputEvents, ClapBridgeRequest, ClapBridgeResponse, ClapBridgeSlot,
-    ClapLatencyReport, ClapResponseStatus, ClapWorkerResult, SENTINEL_OUTPUT_EVENT, TransportEvent,
+    ClapLatencyReport, ClapResponseStatus, ClapWorkerResult, OUTPUT_FIFO_EVENT_CAPACITY,
+    SENTINEL_OUTPUT_EVENT, TransportEvent,
 };
 use super::worker::execute_slot;
-use hex_plugin_host::clap::{CLAP_MAX_OUTPUT_EVENTS, ClapDrainLedger, ClapOutputEvent};
+use hex_plugin_host::clap::{ClapDrainLedger, ClapOutputEvent};
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use std::sync::{
     Arc, OnceLock,
@@ -211,7 +212,7 @@ impl ActiveEndpoint {
             out_fifo_right: vec![0.0; config.max_block_frames.saturating_mul(2)],
             out_fifo_head: 0,
             out_fifo_len: 0,
-            out_fifo_events: vec![SENTINEL_OUTPUT_EVENT; CLAP_MAX_OUTPUT_EVENTS * 2]
+            out_fifo_events: vec![SENTINEL_OUTPUT_EVENT; OUTPUT_FIFO_EVENT_CAPACITY]
                 .into_boxed_slice(),
             out_fifo_events_len: 0,
             out_fifo_last_status: ClapResponseStatus::Ok,
@@ -374,18 +375,15 @@ impl ActiveEndpoint {
         dst: &mut ClapBridgeOutputEvents,
     ) {
         let limit = consumed_frames as u32;
-        let mut write = 0usize;
-        for read in 0..self.out_fifo_events_len {
-            let event = self.out_fifo_events[read];
-            let offset = output_event_offset(&event);
-            if offset < limit {
-                let _ = dst.push(event);
-            } else {
-                self.out_fifo_events[write] = shift_output_event_offset(event, limit, false);
-                write += 1;
-            }
+        // Validated blocks are ordered and appended at consecutive frame offsets.
+        let due = self.out_fifo_events[..self.out_fifo_events_len]
+            .partition_point(|event| output_event_offset(event) < limit);
+        dst.copy_from_fifo(&self.out_fifo_events[..due]);
+        self.out_fifo_events_len -= due;
+        for index in 0..self.out_fifo_events_len {
+            self.out_fifo_events[index] =
+                shift_output_event_offset(self.out_fifo_events[index + due], limit, false);
         }
-        self.out_fifo_events_len = write;
     }
 
     pub(super) fn drain_stale_only(&mut self) -> usize {

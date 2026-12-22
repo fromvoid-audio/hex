@@ -1438,3 +1438,63 @@ fn shrinking_block_sizes_drain_completed_slots_without_starving_or_jumping_sampl
         "backpressured unsubmitted block must not advance sample_position"
     );
 }
+
+#[test]
+fn growing_read_delivers_two_dense_worker_blocks_including_note_offs() {
+    use hex_plugin_host::clap::CLAP_MAX_OUTPUT_EVENTS;
+
+    fn note(note_id: usize, sample_offset: u32, is_note_on: bool) -> ClapOutputEvent {
+        ClapOutputEvent::NoteOut {
+            sample_offset,
+            port_index: 0,
+            channel: 0,
+            key: (note_id % 128) as u8,
+            note_id: note_id as i32,
+            is_note_on,
+        }
+    }
+
+    let (control, mut callback) = ClapBridgePair::spawn(test_config(), |req, resp| {
+        let last = req.frame_count as u32 - 1;
+        for id in 0..CLAP_MAX_OUTPUT_EVENTS {
+            resp.events
+                .push(note(id, last, req.sample_position == 0))
+                .unwrap();
+        }
+        ClapWorkerResult::Ok
+    })
+    .unwrap();
+
+    // Consume half of the first response, leaving every note-on in the FIFO.
+    let mut events = ClapBridgeOutputEvents::new();
+    for (index, frames) in [64, 32, 64].into_iter().enumerate() {
+        let result = callback.process_block(
+            ClapBlockBuffers {
+                in_left: &[0.0; 64][..frames],
+                in_right: &[0.0; 64][..frames],
+                in_events: &[],
+                out_left: &mut [0.0; 64][..frames],
+                out_right: &mut [0.0; 64][..frames],
+                out_events: &mut events,
+            },
+            TransportEvent::Continue,
+        );
+        assert_eq!(result.status, ClapResponseStatus::Ok);
+        if index < 2 {
+            assert!(events.is_empty());
+            wait_for_worker_blocks(&control, index as u64 + 1);
+        }
+    }
+
+    assert_eq!(events.len(), 2 * CLAP_MAX_OUTPUT_EVENTS);
+    let mut copy = ClapBridgeOutputEvents::new();
+    copy.copy_from(&events);
+    assert_eq!(copy.as_slice(), events.as_slice());
+    for id in 0..CLAP_MAX_OUTPUT_EVENTS {
+        assert_eq!(events.as_slice()[id], note(id, 31, true));
+        assert_eq!(
+            events.as_slice()[CLAP_MAX_OUTPUT_EVENTS + id],
+            note(id, 63, false)
+        );
+    }
+}

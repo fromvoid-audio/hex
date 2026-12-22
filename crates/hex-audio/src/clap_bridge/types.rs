@@ -309,10 +309,13 @@ impl ClapBridgeInputEvents {
     }
 }
 
-/// Fixed-capacity preallocated output event array (zero heap growth on callback).
+/// One callback can consume the whole FIFO, spanning multiple worker responses.
+pub(super) const OUTPUT_FIFO_EVENT_CAPACITY: usize = CLAP_MAX_OUTPUT_EVENTS * 2;
+
+/// A worker can push one block of events. A callback can return the full FIFO.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClapBridgeOutputEvents {
-    events: [ClapOutputEvent; CLAP_MAX_OUTPUT_EVENTS],
+    events: [ClapOutputEvent; OUTPUT_FIFO_EVENT_CAPACITY],
     len: usize,
 }
 
@@ -325,7 +328,7 @@ impl Default for ClapBridgeOutputEvents {
 impl ClapBridgeOutputEvents {
     pub const fn new() -> Self {
         Self {
-            events: [SENTINEL_OUTPUT_EVENT; CLAP_MAX_OUTPUT_EVENTS],
+            events: [SENTINEL_OUTPUT_EVENT; OUTPUT_FIFO_EVENT_CAPACITY],
             len: 0,
         }
     }
@@ -352,9 +355,12 @@ impl ClapBridgeOutputEvents {
     }
 
     pub fn copy_from(&mut self, other: &Self) {
-        let len = other.len.min(CLAP_MAX_OUTPUT_EVENTS);
-        self.events[..len].copy_from_slice(&other.events[..len]);
-        self.len = len;
+        self.copy_from_fifo(other.as_slice());
+    }
+
+    pub(super) fn copy_from_fifo(&mut self, events: &[ClapOutputEvent]) {
+        self.events[..events.len()].copy_from_slice(events);
+        self.len = events.len();
     }
 
     pub fn as_slice(&self) -> &[ClapOutputEvent] {
