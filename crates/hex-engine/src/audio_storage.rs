@@ -37,6 +37,8 @@ pub enum AudioStorageIncomplete {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AudioRootStorageSummary {
+    /// Occupied data rows, including inline and zero-byte declarations.
+    pub data_rows_used: usize,
     pub data_allocations: usize,
     pub unresolved_handles: usize,
     pub unresolved_retirements: usize,
@@ -432,6 +434,7 @@ impl<'a> AudioRootStorageLedger<'a> {
             return Err(AudioStorageError::ReservationExceeded);
         }
         Ok(AudioRootStorageSummary {
+            data_rows_used: self.data.len(),
             data_allocations: self
                 .data
                 .iter()
@@ -612,6 +615,9 @@ mod tests {
 
             let summary = ledger.summary().unwrap();
             assert_eq!(summary.ledger_bytes, cap);
+            // One inline root, two cells, and two distinct shared owners.
+            assert_eq!(summary.data_rows_used, 5);
+            assert_eq!(summary.data_allocations, 4);
             assert_eq!(ledger.shared_resource_counts(), (2, 3));
             ledger.validate_closed_shared_handles().unwrap();
 
