@@ -153,6 +153,7 @@ pub(crate) fn max_end(index: &[ClipIndexEntry], count: usize) -> Option<u64> {
 /// Visit every item whose cluster reaches `[start, end)`: a superset of the
 /// items intersecting it, never missing one. An index that does not cover
 /// `items` falls back to the full stored-order scan.
+#[cfg(test)]
 pub(crate) fn visit<'a, T>(
     index: &[ClipIndexEntry],
     items: &'a [T],
@@ -210,7 +211,7 @@ pub(crate) fn visit_audio<'a>(
     });
 }
 
-fn visit_indexed<'a, T>(
+pub(crate) fn visit_indexed<'a, T>(
     index: &[ClipIndexEntry],
     items: &'a [T],
     start: u64,
