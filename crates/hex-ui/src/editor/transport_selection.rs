@@ -731,21 +731,17 @@ impl EditorView {
             return;
         }
         if let Some(return_track) = self.session_grid.focused_return {
-            let Some(muted) = self.state.as_ref().and_then(|state| {
+            if !self.state.as_ref().is_some_and(|state| {
                 state
                     .project
                     .return_tracks()
                     .iter()
-                    .find(|track| track.id() == return_track)
-                    .map(|track| !track.muted())
-            }) else {
+                    .any(|track| track.id() == return_track)
+            }) {
                 return;
-            };
+            }
             self.enqueue(Request::Edit(Command::from(
-                hex_project::TrackCommand::ReturnMute {
-                    return_track,
-                    muted,
-                },
+                hex_project::TrackCommand::ToggleReturnMute(return_track),
             )));
             return;
         }

@@ -264,11 +264,10 @@ impl EditorView {
                     .iter()
                     .find(|track| track.id() == return_track)
                     .filter(|_| self.session_grid.focused_return == Some(return_track))
-                    .map(|track| {
-                        Some(Command::from(hex_project::TrackCommand::ReturnMute {
+                    .map(|_| {
+                        Some(Command::from(hex_project::TrackCommand::ToggleReturnMute(
                             return_track,
-                            muted: !track.muted(),
-                        }))
+                        )))
                     })
                     .ok_or_else(|| "focused return selection changed".into()),
             };

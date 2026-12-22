@@ -141,6 +141,8 @@ pub enum TrackCommand {
         return_track: ReturnId,
         pre_fader: bool,
     },
+    /// Invert the current bus state when applied, even if earlier edits are pending.
+    ToggleReturnMute(ReturnId),
     ReturnMute {
         return_track: ReturnId,
         muted: bool,

@@ -315,10 +315,7 @@ impl EditorView {
                     .on_click(cx.listener(move |view, _, _, cx| {
                         super::device_panel::enqueue_return_edit(
                             view,
-                            Command::from(hex_project::TrackCommand::ReturnMute {
-                                return_track: id,
-                                muted: !muted,
-                            }),
+                            Command::from(hex_project::TrackCommand::ToggleReturnMute(id)),
                             cx,
                         );
                         cx.notify();

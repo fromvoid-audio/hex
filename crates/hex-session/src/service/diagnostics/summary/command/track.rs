@@ -126,6 +126,9 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         } => {
             describe!("set_return_pre_fader"; ["return_track" => return_track.value(), "pre_fader" => pre_fader]; omitted="")
         }
+        TrackCommand::ToggleReturnMute(return_track) => {
+            describe!("toggle_return_mute"; ["return_track" => return_track.value()]; omitted="")
+        }
         TrackCommand::ReturnMute {
             return_track,
             muted,
