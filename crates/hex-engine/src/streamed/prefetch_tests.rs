@@ -356,3 +356,109 @@ fn timeline_horizon_prefetches_upcoming_clips_loop_wrap_and_clamps_short_looping
         "pre-wrap page 3 must be prefetched before wrapped page 0: {stem_pages:?}"
     );
 }
+
+#[test]
+fn queued_session_audio_prefetch_tracks_the_launch_horizon_and_cancellation() {
+    use crate::{LaunchQuantization, SessionPlayback, SessionPlaybackCommand};
+    use hex_project::ClipCommand;
+    let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "target".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Scene(scene) = editor
+        .execute(Command::from(ClipCommand::AddScene {
+            name: "next".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let frames = 4 * STREAM_PAGE_FRAMES as u64;
+    let Created::Asset(asset) = editor
+        .execute(Command::from(ClipCommand::AddAsset {
+            path: "queued.wav".into(),
+            sample_rate: RATE,
+            frames,
+        }))
+        .unwrap()
+    else {
+        panic!("asset")
+    };
+    let Created::SessionClip(clip) = editor
+        .execute(Command::from(ClipCommand::CreateSessionAudioClip {
+            track,
+            scene,
+            name: "incoming".into(),
+            asset,
+            source_start: STREAM_PAGE_FRAMES as u64,
+            source_end: frames,
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    let key = StreamSourceKey::new(32, asset);
+    let source = StreamedSourceMetadata::new(
+        key,
+        RATE,
+        RATE,
+        frames,
+        frames,
+        hex_project::IDENTITY_CONVERSION,
+        [32; 32],
+    )
+    .unwrap();
+    let revision = Arc::new(
+        PreparedRevision::prepare_with_prepared_audio_sources(
+            editor.project(),
+            &BTreeMap::from([(asset, PreparedAudioSource::Streamed(Arc::new(source)))]),
+            32,
+            Arc::new(SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    for block in [32, 64] {
+        let mut playback = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+        let mut pages = HorizonPages {
+            sources: BTreeMap::new(),
+            lookahead: 1,
+            exact_prefetches: Vec::new(),
+            span_prefetches: Vec::new(),
+        };
+        let mut output = vec![[0.; 2]; block];
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        playback.render_with_pages(&mut output, &mut pages).unwrap();
+        // Frame 6000 is outside the 4096-frame lookahead, frame 3000 is inside.
+        playback
+            .apply(SessionPlaybackCommand::LaunchClip {
+                clip,
+                quantization: LaunchQuantization::Sixteenth,
+            })
+            .unwrap();
+        playback.render_with_pages(&mut output, &mut pages).unwrap();
+        assert!(pages.exact_prefetches.is_empty());
+        playback
+            .apply(SessionPlaybackCommand::LaunchScene {
+                scene,
+                quantization: LaunchQuantization::ThirtySecond,
+            })
+            .unwrap();
+        playback.render_with_pages(&mut output, &mut pages).unwrap();
+        assert_eq!(pages.exact_prefetches, [(key, 1)]);
+        pages.exact_prefetches.clear();
+        playback
+            .apply(SessionPlaybackCommand::StopTrack {
+                track,
+                quantization: LaunchQuantization::Immediate,
+            })
+            .unwrap();
+        playback.render_with_pages(&mut output, &mut pages).unwrap();
+        assert!(pages.exact_prefetches.is_empty());
+    }
+}
