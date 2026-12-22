@@ -236,19 +236,30 @@ impl FileToken {
     pub fn check_unchanged(&self, path: impl AsRef<Path>) -> Result<(), StorageError> {
         let path = path.as_ref();
         let (file, metadata) = open_document(path)?;
+        self.check_open_document(path, &file, &metadata)
+    }
+
+    /// Check from offset zero on the caller's handle. During replacement a
+    /// second handle may be unable to read the exclusively locked document.
+    pub(crate) fn check_open_document(
+        &self,
+        path: &Path,
+        file: &std::fs::File,
+        metadata: &std::fs::Metadata,
+    ) -> Result<(), StorageError> {
         let limit = crate::MAX_PROJECT_DOCUMENT_BYTES + ENVELOPE_HEADROOM;
         if metadata.len() > limit as u64 {
             return Err(document_too_large(path, limit).into());
         }
         let content_matches = if metadata.len() == self.byte_len() as u64 {
             match self.inline_bytes() {
-                Some(bytes) => matches_bytes(&file, bytes)?,
-                None => matches_digest(&file, self.byte_len(), self.sha256())?,
+                Some(bytes) => matches_bytes(file, bytes)?,
+                None => matches_digest(file, self.byte_len(), self.sha256())?,
             }
         } else {
             false
         };
-        if content_matches && read_still_current(path, &file, &metadata)? {
+        if content_matches && read_still_current(path, file, metadata)? {
             Ok(())
         } else {
             Err(StorageError::Conflict {
