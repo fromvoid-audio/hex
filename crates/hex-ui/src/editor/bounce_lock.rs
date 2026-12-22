@@ -298,6 +298,15 @@ impl BounceLock {
         })
     }
 
+    // A containing loop can extend beyond the selected time.
+    fn conflict_for_loop_range(&self, range: &hex_project::TimeRange) -> Option<&'static str> {
+        range
+            .tracks()
+            .iter()
+            .any(|id| self.track_has_span_at_or_after(*id, range.start()))
+            .then_some(BOUNCE_LOCKED_RANGE_ERROR)
+    }
+
     fn track_has_span_at_or_after(&self, track_id: TrackId, frame: u64) -> bool {
         self.whole_tracks.contains(&track_id)
             || self
@@ -382,6 +391,11 @@ impl BounceLock {
                 .iter()
                 .any(|id| self.locks_clip(*id))
                 .then_some(BOUNCE_LOCKED_CLIP_ERROR),
+            Request::GroupTimeRange {
+                range,
+                mode: hex_project::TimeRangeGrouping::LoopDuplicate,
+                ..
+            } => self.conflict_for_loop_range(range),
             Request::CutTimeRange(range)
             | Request::PasteTimeRangeInto(range)
             | Request::GroupTimeRange { range, .. } => self
@@ -578,6 +592,7 @@ impl BounceLock {
                 .iter()
                 .any(|plan| self.locks_clip(plan.clip))
                 .then_some(BOUNCE_LOCKED_CLIP_ERROR),
+            ClipCommand::LoopTimeRange(range) => self.conflict_for_loop_range(range),
             ClipCommand::DeleteTimeRange { range }
             | ClipCommand::SetTimeRangeActive { range, .. }
             | ClipCommand::RegroupAudioLoop(range)

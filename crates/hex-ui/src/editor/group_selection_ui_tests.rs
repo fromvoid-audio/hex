@@ -837,3 +837,91 @@ fn plain_group_recognizes_the_engine_source_work_limit_without_retrying_other_fa
         "grouped audio source limit reached"
     ));
 }
+
+#[gpui::test]
+fn shift_d_extends_one_clip_and_preserves_its_cycle_for_a_shorter_range(cx: &mut TestAppContext) {
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let id = clips[2];
+    click(&mut visual, id, false);
+    visual.simulate_keystrokes("shift-d");
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        let clip = p.clip(id).unwrap();
+        assert_eq!(clip.duration(), 48_000);
+        assert!(clip.repeats());
+        assert_eq!(p.tracks()[0].clips().len(), 3);
+        let track = p.tracks()[0].id();
+        v.interaction.time_selection = Some(super::super::time_selection::TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 150_000,
+            end_frame: 156_000,
+        });
+    });
+    visual.simulate_keystrokes("shift-d");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        let clip = p.clip(id).unwrap();
+        assert_eq!(clip.duration(), 54_000);
+        assert_eq!(
+            hex_project::AudioViewProjection::new(clip, p.tempo_map())
+                .unwrap()
+                .repeat_period(),
+            24_000
+        );
+    });
+}
+
+#[gpui::test]
+fn shift_d_loops_selected_audio_or_empty_time_with_one_undo(cx: &mut TestAppContext) {
+    let (_files, handle, editor, _) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    for start in [150_000, 192_000] {
+        let mut before = editor.update(&mut visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            let track = p.tracks()[0].id();
+            v.interaction.time_selection = Some(super::super::time_selection::TimeSelection {
+                anchor_track: Some(track),
+                end_track: Some(track),
+                anchor_frame: start,
+                end_frame: start + 12_000,
+            });
+            p.snapshot()
+        });
+        visual.update(|window, cx| editor.read_with(cx, |v, _| v.focus.focus(window)));
+        visual.simulate_keystrokes("shift-d");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            let p = &v.state.as_ref().unwrap().project;
+            before.next_id = p.next_identity();
+            let row = &p.tracks()[0];
+            if start == 150_000 {
+                let clip = row.clips().iter().find(|c| c.start() == start).unwrap();
+                assert!(clip.repeats());
+                assert_eq!(clip.duration(), 24_000);
+                assert_eq!(
+                    hex_project::AudioViewProjection::new(clip, p.tempo_map())
+                        .unwrap()
+                        .repeat_period(),
+                    12_000
+                );
+            } else {
+                let clip = &row.midi_clips()[0];
+                assert!(clip.looping());
+                assert_eq!(
+                    clip.length().raw(),
+                    2 * (clip.loop_end().raw() - clip.loop_start().raw())
+                );
+            }
+        });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
+        });
+    }
+}

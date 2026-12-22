@@ -451,6 +451,7 @@ after deleting a track from its header, focus moves to the next visible track.
 
 ## clips, dragging, snapping, and splitting
 
+- press `shift+d` on one audio or midi clip to double its length in place. an existing loop keeps its original cycle. select time inside a loop to extend its end by just that duration. otherwise, **shift+d** repeats the selected material once, including gaps. an entirely empty range creates a blank midi loop. as with option-drag, the extension can replace material to the right. use `command+z` to undo the edit.
 - drag a clip header to move it. drag its edges to trim, hold `shift` to stretch, or hold `option` on either header edge to repeat the clip. dragging the left edge earlier keeps the right edge and existing material in time. the first-repeat seam handle is in the top third of a looped clip.
 - with multiple clips selected, hold `option` and drag a selected header edge to resize all their loops by the same amount of time. each clip keeps its own cycle. undo restores the whole selection in one step. to copy the group, option-drag from the middle of a header.
 - select a clip in arrangement and press `command+a` to select all audio and midi clips on its track.
@@ -1417,6 +1418,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | action | shortcut |
 | --- | --- |
 | duplicate selected track setups without arrangement or console clips | `shift+d` with a track header focused |
+| extend an arrangement clip or time selection as a loop | `shift+d` |
 | repeat audio or midi from either clip edge | `option`-drag the header edge |
 | resize all selected loops by the same amount | `option`-drag a selected header edge |
 | switch a regular track’s arm control between recording and sampling | click for recording or `option`-click for sampling |
