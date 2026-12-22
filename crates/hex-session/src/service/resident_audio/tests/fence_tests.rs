@@ -523,6 +523,7 @@ fn solo_and_mute_report_their_own_resident_transition_phases() {
         for name in [
             "track_switch_prepare_us=",
             "track_switch_publish_us=",
+            "track_switch_confirm_us=",
             "track_switch_view_us=",
         ] {
             assert!(
@@ -532,6 +533,10 @@ fn solo_and_mute_report_their_own_resident_transition_phases() {
                 "{name} missing from {details}"
             );
         }
+        assert!(
+            details.contains("track_switch_incremental=true"),
+            "{details}"
+        );
         assert!(!details.contains("section_prepare_us="));
     }
 }

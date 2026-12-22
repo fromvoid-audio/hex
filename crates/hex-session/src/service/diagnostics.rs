@@ -142,7 +142,8 @@ impl Drop for DiagnosticActionScope {
 /// `section_view_ns` retains sub-microsecond view times for lightweight edits.
 /// Observed resident track switches reuse the prepare, publish and view
 /// durations under `track_switch_*_us`. Publish measures the control-side
-/// handoff and any required confirmation; view measures construction on the worker.
+/// handoff including confirmation. Track switches also report the time spent
+/// confirming source effects within publish and whether preparation was incremental.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SectionPhases {
     pub parked: Duration,
@@ -150,6 +151,7 @@ pub struct SectionPhases {
     pub edit: Duration,
     pub prepare: Duration,
     pub publish: Duration,
+    pub source_confirmation: Duration,
     pub finish: Duration,
     pub view: Duration,
     pub incremental: Option<bool>,
@@ -419,16 +421,23 @@ impl Hooks {
                 TimedEdit::TrackSwitch => &[
                     ("track_switch_prepare_us", phases.prepare),
                     ("track_switch_publish_us", phases.publish),
+                    ("track_switch_confirm_us", phases.source_confirmation),
                     ("track_switch_view_us", phases.view),
                 ],
             };
             for &(name, value) in fields {
                 description.field(name, format_args!("{}", value.as_micros()));
             }
-            if matches!(kind, TimedEdit::Gesture)
-                && let Some(incremental) = phases.incremental
-            {
-                description.field("gesture_incremental", format_args!("{incremental}"));
+            if let Some(incremental) = phases.incremental {
+                match kind {
+                    TimedEdit::Gesture => {
+                        description.field("gesture_incremental", format_args!("{incremental}"))
+                    }
+                    TimedEdit::TrackSwitch => {
+                        description.field("track_switch_incremental", format_args!("{incremental}"))
+                    }
+                    _ => {}
+                }
             }
             if matches!(kind, TimedEdit::Section) {
                 description.field(
