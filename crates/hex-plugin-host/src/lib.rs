@@ -15,6 +15,9 @@
 //! graph/callback custody remain the audio owner's separate responsibility.
 //!
 //! # Dependencies
+//! On macOS arm64, hex-clap-scan supplies the isolated session supervisor
+//! and verified bundle identity for CLAP workers. No scanner process setup
+//! or global signal handling is admitted into the host.
 //! Uses hex-plugin-worker's fresh source/helper provenance, hex-plugin-state's
 //! strict provider codec and hex-lattice-contract's immutable state envelope.
 //! Owns the bounded copied transport vocabulary/rings independently of native
