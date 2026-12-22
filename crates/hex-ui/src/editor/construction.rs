@@ -568,6 +568,7 @@ impl EditorView {
         });
         let focus = cx.focus_handle();
         let scrub_focus_blur = cx.on_blur(&focus, window, |view, window, cx| {
+            view.reset_loop_run();
             if view.interaction.momentary_zoom.take().is_some() {
                 cx.defer_in(window, |_, _, cx| cx.notify());
             }
@@ -627,6 +628,7 @@ impl EditorView {
         });
         let window_activation = cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
+                view.reset_loop_run();
                 if view.interaction.momentary_zoom.take().is_some() {
                     cx.notify();
                 }

@@ -267,10 +267,10 @@ impl Project {
                 &range,
                 crate::TimeRangeGrouping::Existing,
             ),
-            ClipCommand::LoopTimeRange(range) => crate::clip_consolidate::time_range(
+            ClipCommand::LoopTimeRange { range, extend } => crate::clip_consolidate::time_range(
                 self,
                 &range,
-                crate::TimeRangeGrouping::LoopDuplicate,
+                crate::TimeRangeGrouping::LoopDuplicate { extend },
             ),
             ClipCommand::RegroupAudioLoop(range) => {
                 crate::clip_consolidate::time_range(self, &range, crate::TimeRangeGrouping::Repeat)

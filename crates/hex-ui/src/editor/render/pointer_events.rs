@@ -429,6 +429,9 @@ impl EditorView {
         }))
         .on_modifiers_changed(move |event, window, cx| {
             modifier_entity.update(cx, |view, cx| {
+                if !event.modifiers.shift {
+                    view.release_loop_shift();
+                }
                 view.update_external_audio_target(window, cx);
                 let marker_only =
                     crate::section_input::EditModifiers::from(event.modifiers).marker_only;

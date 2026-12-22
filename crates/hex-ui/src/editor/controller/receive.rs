@@ -622,8 +622,11 @@ impl EditorView {
         }
         // Capture is submitted only with an empty edit queue. The next
         // ordered completion owns its cutoff, just like scene duplication.
-        if event.request_complete && !event.gesture_request && !event.tuning_gesture_request {
-            if event.error.is_some() || event.project_replaced {
+        let edit_terminal =
+            event.request_complete && !event.gesture_request && !event.tuning_gesture_request;
+        let edit_succeeded = event.error.is_none() && !event.project_replaced;
+        if edit_terminal {
+            if !edit_succeeded {
                 self.recording.capture_midi.cancel_pending();
                 self.recording.capture_automation.cancel_pending();
             } else {
@@ -662,6 +665,9 @@ impl EditorView {
                 track_clipboard_completion,
             },
         );
+        if edit_terminal {
+            self.finish_loop_step(edit_succeeded);
+        }
         // Finish the refusal before admitting a second, independently guarded job.
         if let Some(before) = consolidate {
             self.retry_group_as_consolidation(before);

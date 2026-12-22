@@ -393,7 +393,7 @@ impl BounceLock {
                 .then_some(BOUNCE_LOCKED_CLIP_ERROR),
             Request::GroupTimeRange {
                 range,
-                mode: hex_project::TimeRangeGrouping::LoopDuplicate,
+                mode: hex_project::TimeRangeGrouping::LoopDuplicate { .. },
                 ..
             } => self.conflict_for_loop_range(range),
             Request::CutTimeRange(range)
@@ -592,7 +592,7 @@ impl BounceLock {
                 .iter()
                 .any(|plan| self.locks_clip(plan.clip))
                 .then_some(BOUNCE_LOCKED_CLIP_ERROR),
-            ClipCommand::LoopTimeRange(range) => self.conflict_for_loop_range(range),
+            ClipCommand::LoopTimeRange { range, .. } => self.conflict_for_loop_range(range),
             ClipCommand::DeleteTimeRange { range }
             | ClipCommand::SetTimeRangeActive { range, .. }
             | ClipCommand::RegroupAudioLoop(range)

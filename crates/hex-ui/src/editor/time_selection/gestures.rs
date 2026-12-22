@@ -27,6 +27,7 @@ impl EditorView {
     /// the user returns to identical coordinates. Exhaustion stays invalid for
     /// this view's lifetime; never reuse an epoch or cancel the canonical edit.
     pub(in super::super) fn advance_selection_intent(&mut self) {
+        self.reset_loop_run();
         self.clear_range_spectrum_source();
         self.clear_mirrored_clip_range();
         self.interaction.play_start_at_beginning = false;

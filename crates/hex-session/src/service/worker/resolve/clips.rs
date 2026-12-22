@@ -211,10 +211,11 @@ impl WorkerLoop {
                     || tuning_gesture.snapshot().is_some()
                 {
                     Err("finish or cancel the active gesture before grouping clips".into())
-                } else if *mode == hex_project::TimeRangeGrouping::LoopDuplicate {
-                    Ok(Command::from(hex_project::ClipCommand::LoopTimeRange(
-                        range.clone(),
-                    )))
+                } else if let hex_project::TimeRangeGrouping::LoopDuplicate { extend } = *mode {
+                    Ok(Command::from(hex_project::ClipCommand::LoopTimeRange {
+                        range: range.clone(),
+                        extend,
+                    }))
                 } else if *mode == hex_project::TimeRangeGrouping::Repeat {
                     Ok(Command::from(hex_project::ClipCommand::RegroupAudioLoop(
                         range.clone(),
