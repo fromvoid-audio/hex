@@ -188,9 +188,9 @@ pub(super) fn scan<R: Read + Seek>(
             }
             let count = usize::try_from(length / 18)
                 .map_err(|_| ImportError::LimitExceeded("FLAC seektable"))?;
-            let read_count = count.min(MAX_SEEKPOINTS);
+            let mut stride = 1;
             seektable
-                .try_reserve(read_count)
+                .try_reserve(count.min(MAX_SEEKPOINTS))
                 .map_err(|_| ImportError::AllocationFailed)?;
             let mut prev_sample: Option<u64> = None;
             let mut prev_offset: Option<u64> = None;
@@ -198,11 +198,11 @@ pub(super) fn scan<R: Read + Seek>(
             // Read whole entries together without consuming the next metadata
             // block or allocating a second table. Ordering spans all batches.
             let mut entries = [[0_u8; 18]; 256];
-            for start in (0..read_count).step_by(entries.len()) {
-                let size = (read_count - start).min(entries.len());
+            for start in (0..count).step_by(entries.len()) {
+                let size = (count - start).min(entries.len());
                 let batch = &mut entries[..size];
                 read_exact_invalid(reader, batch.as_flattened_mut(), "truncated FLAC SEEKTABLE")?;
-                for entry in batch {
+                for (offset, entry) in batch.iter().enumerate() {
                     let sample_number = u64::from_be_bytes([
                         entry[0], entry[1], entry[2], entry[3], entry[4], entry[5], entry[6],
                         entry[7],
@@ -229,6 +229,18 @@ pub(super) fn scan<R: Read + Seek>(
                     }
                     prev_sample = Some(sample_number);
                     prev_offset = Some(stream_offset);
+                    // Thin only real points, so trailing placeholders never
+                    // reduce seek coverage. Validate even the skipped entries.
+                    if !(start + offset).is_multiple_of(stride) {
+                        continue;
+                    }
+                    if seektable.len() == MAX_SEEKPOINTS {
+                        for i in 0..MAX_SEEKPOINTS / 2 {
+                            seektable[i] = seektable[2 * i];
+                        }
+                        seektable.truncate(MAX_SEEKPOINTS / 2);
+                        stride *= 2;
+                    }
                     seektable.push(FlacSeekPoint {
                         sample_number,
                         stream_offset,
