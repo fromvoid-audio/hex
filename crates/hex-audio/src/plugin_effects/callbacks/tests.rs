@@ -2150,14 +2150,50 @@ fn installed_clap_endpoint() {
         prepared: effect.prepared(),
     };
     {
-        let definition = effect.definition().unwrap();
-        let definitions: [&dyn NativeDeviceDefinition; 1] = [&definition];
+        // Pair the installed effect with a copied VST3 transport fixture.
+        let vst_binding = Binding {
+            instance: 1,
+            ..binding
+        };
+        let vst_id = ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, 1).unwrap();
+        let vst_state = hex_plugin_state::encode(hex_plugin_state::State {
+            identity: hex_plugin_state::Identity {
+                class: hex_plugin_state::ClassId::new([1; 16]).unwrap(),
+                binary: hex_plugin_state::BinaryIdentity {
+                    executable_sha256: [2; 32],
+                    info_sha256: [3; 32],
+                },
+            },
+            component: Some(b"original"),
+            controller: None,
+        })
+        .unwrap();
+        let (_control, endpoint, _worker) = channel(vst_binding, 128).unwrap();
+        let vst = NativeEffectCallback::for_test(vst_id, vst_binding, vst_state.clone(), endpoint);
+        let select =
+            || NativeEffectDefinition::from_selected([(&vst.inner.configuration, true)]).unwrap();
+        assert!(select().including_clap([&effect, &effect]).is_err());
+        let selection = select().including_clap([&effect]).unwrap();
+        let definition = selection.clap_definition().unwrap();
+        let definitions: [&dyn NativeDeviceDefinition; 2] = [&selection, &definition];
+        selection.with_candidate_effects(|_| Ok(())).unwrap();
         let registry = NativeDeviceRegistry::new(&definitions).unwrap();
         let context = DevicePreparationContext {
             sample_rate: 48000,
             tuning: &hex_lattice::TuningTable::default(),
             resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
         };
+        let vst_instance = registry
+            .prepare_runtime_instance(vst_id, &vst_state, &context)
+            .unwrap();
+        assert!(
+            matches!(vst_instance.processor,Some(PreparedProcessorFactory::Foreign(p)) if p.binding()==Some(vst_binding))
+        );
+        assert!(
+            registry
+                .prepare_runtime_instance(identity, &vst_state, &context)
+                .is_err()
+        );
         let instance = registry
             .prepare_runtime_instance(identity, &facts.state, &context)
             .unwrap();
