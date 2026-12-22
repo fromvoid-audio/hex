@@ -154,10 +154,8 @@ impl ForeignArrangement {
             if hosted_move.is_some_and(|movement| movement.destination == index) {
                 continue;
             }
-            let matched = old.generators.iter().enumerate().find_map(|(index, old)| {
-                let old = old.as_ref()?;
-                (old.track == candidate.track && old.processor == candidate.processor)
-                    .then_some((index, old))
+            let matched = matching_donor(&old.generators, index, |old| {
+                old.track == candidate.track && old.processor == candidate.processor
             });
             let node = tracks
                 .get(index)
@@ -491,5 +489,51 @@ impl ForeignArrangement {
             return Err(SessionPlaybackError::DeviceInsertNeedsConfirmation);
         }
         Ok(())
+    }
+}
+
+fn matching_donor<T>(
+    slots: &[Option<T>],
+    preferred: usize,
+    mut matches: impl FnMut(&T) -> bool,
+) -> Option<(usize, &T)> {
+    // Stable track order is common on both stream preflight and commit.
+    if let Some(Some(donor)) = slots.get(preferred)
+        && matches(donor)
+    {
+        return Some((preferred, donor));
+    }
+    slots.iter().enumerate().find_map(|(index, slot)| {
+        let donor = slot.as_ref()?;
+        (index != preferred && matches(donor)).then_some((index, donor))
+    })
+}
+
+#[test]
+fn unchanged_generators_need_one_probe_each() {
+    let slots = std::array::from_fn::<_, 64, _>(|index| Some((index, index + 1)));
+    let mut probes = 0;
+    for (index, slot) in slots.iter().enumerate() {
+        let candidate = slot.as_ref().unwrap();
+        assert_eq!(
+            matching_donor(&slots, index, |old| {
+                probes += 1;
+                old == candidate
+            }),
+            Some((index, candidate))
+        );
+    }
+    assert_eq!(probes, slots.len());
+}
+
+#[test]
+fn moved_generators_require_the_exact_track_and_processor() {
+    let slots = [Some((1, 2)), None, Some((3, 4))];
+    for index in [0, 1, 2, 3] {
+        assert_eq!(
+            matching_donor(&slots, index, |old| *old == (3, 4)),
+            Some((2, &(3, 4)))
+        );
+        assert_eq!(matching_donor(&slots, index, |old| *old == (1, 4)), None);
     }
 }
