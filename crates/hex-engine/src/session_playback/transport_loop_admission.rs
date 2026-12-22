@@ -203,7 +203,9 @@ fn admit_streams(
     for span in &repeats {
         repeated_edges.push(PeriodicSpan { start: span.start });
         repeated_edges.push(PeriodicSpan {
-            start: span.gate_end % period,
+            // The intro already releases at the first wrap. Only the steady-state
+            // window folds a repeated gate at the end of its cycle to phase zero.
+            start: span.gate_end,
         });
     }
     let intro_edge_max = maximum_linear_event_edges(&intro)?;
