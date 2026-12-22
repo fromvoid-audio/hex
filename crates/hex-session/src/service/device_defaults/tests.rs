@@ -172,8 +172,7 @@ fn all_fresh_catalog_routes_use_saved_banks_with_one_undo_and_redo() {
             5 | 6 => Request::DropBrowserDeviceOnArrangement {
                 project_generation: 0,
                 revision: event.state.revision,
-                class,
-                type_id,
+                source: crate::service::ArrangementDeviceSource::Catalog { class, type_id },
                 destination: crate::service::ArrangementDeviceDestination::NewTrack {
                     before_track: None,
                 },
@@ -200,8 +199,7 @@ fn all_fresh_catalog_routes_use_saved_banks_with_one_undo_and_redo() {
             9 => Request::DropBrowserDeviceOnArrangement {
                 project_generation: 0,
                 revision: event.state.revision,
-                class,
-                type_id,
+                source: crate::service::ArrangementDeviceSource::Catalog { class, type_id },
                 destination: crate::service::ArrangementDeviceDestination::ExistingTrack {
                     track,
                     instrument: original
@@ -1161,4 +1159,95 @@ fn insert_nested_catalog_device_applies_unit_default_and_refuses_stale_depth_and
         hex_engine::project_device_nesting_depth(&capped_project, deepest),
         Some(hex_project::MAX_SERIAL_DEVICE_DEPTH - 1)
     );
+}
+
+#[test]
+fn arrangement_preset_drop_restores_saved_banks_and_refuses_bad_files_atomically() {
+    use crate::service::{ArrangementDeviceDestination as Destination, ArrangementDeviceSource};
+    let directory = TestDir::new();
+    let path = directory.0.join("sound.hexpreset");
+    let preset = saved(
+        &directory.0,
+        NativeDeviceClass::Instrument,
+        DeviceTypeId::from_static("hex.instrument.operator"),
+    );
+    let mut service = Service::new(48_000, 16, 0).unwrap();
+    let factory = hex_storage::preset::Preset {
+        class: preset.class,
+        state: hex_engine::default_native_device_state_for_class(
+            NativeDeviceClass::Instrument,
+            preset.state.type_id(),
+        )
+        .unwrap(),
+        comparison: None,
+    };
+    hex_storage::preset::defaults::save(&directory.0, &factory).unwrap();
+    service
+        .set_device_defaults_directory(directory.0.clone())
+        .unwrap();
+    let initial = next_event(&service).state;
+    let drop = |revision, destination| {
+        service
+            .submit(Request::DropBrowserDeviceOnArrangement {
+                project_generation: 0,
+                revision,
+                source: ArrangementDeviceSource::Preset(path.clone()),
+                destination,
+                new_track_gain: None,
+                control: None,
+            })
+            .unwrap();
+        next_event(&service)
+    };
+    let new_track = Destination::NewTrack { before_track: None };
+    hex_storage::preset::save_new(&path, &preset).unwrap();
+    let added = drop(initial.revision, new_track);
+    assert!(added.error.is_none(), "{:?}", added.error);
+    let track = &added.state.project.tracks()[0];
+    let instrument = track.instrument().unwrap();
+    assert_eq!(instrument.state(), &preset.state);
+    assert_eq!(instrument.comparison(), preset.comparison.as_ref());
+    let unit = added
+        .state
+        .project
+        .capture_portable_device_unit(instrument.id())
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    hex_storage::preset::save_unit_new(&path, &unit).unwrap();
+    service.submit(Request::Undo).unwrap();
+    let undone = next_event(&service).state;
+    assert_eq!(undone.project.tracks(), initial.project.tracks());
+    let restored = drop(undone.revision, new_track);
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+    let track = &restored.state.project.tracks()[0];
+    let instrument = track.instrument().unwrap();
+    assert_eq!(instrument.state(), &preset.state);
+    assert_eq!(instrument.comparison(), preset.comparison.as_ref());
+    let existing = Destination::ExistingTrack {
+        track: track.id(),
+        instrument: Some(instrument.id()),
+    };
+    std::fs::remove_file(&path).unwrap();
+    hex_storage::preset::save_new(&path, &factory).unwrap();
+    let replaced = drop(restored.state.revision, existing);
+    assert!(replaced.error.is_none(), "{:?}", replaced.error);
+    assert_eq!(
+        replaced
+            .state
+            .project
+            .track(track.id())
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .state(),
+        &factory.state
+    );
+    service.submit(Request::Undo).unwrap();
+    let before = next_event(&service).state;
+    assert_eq!(before.project.tracks(), restored.state.project.tracks());
+    std::fs::write(&path, b"broken").unwrap();
+    let refused = drop(before.revision, existing);
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.revision, before.revision);
+    assert_eq!(refused.state.project, before.project);
 }

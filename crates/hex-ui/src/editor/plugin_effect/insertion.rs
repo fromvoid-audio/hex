@@ -157,8 +157,7 @@ impl EditorView {
         self.enqueue_catalog_device(Request::DropBrowserDeviceOnArrangement {
             project_generation: context.project_generation,
             revision: context.editor_revision,
-            class,
-            type_id,
+            source: hex_session::service::ArrangementDeviceSource::Catalog { class, type_id },
             destination: target,
             new_track_gain,
             control: None,
@@ -232,8 +231,7 @@ impl EditorView {
         }
         let (class, type_id, destination, before, slot_control) = match &mut request {
             Request::DropBrowserDeviceOnArrangement {
-                class,
-                type_id,
+                source: hex_session::service::ArrangementDeviceSource::Catalog { class, type_id },
                 destination,
                 new_track_gain,
                 control,

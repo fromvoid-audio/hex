@@ -33,6 +33,9 @@ impl EditorView {
             return false;
         }
         match drag.source {
+            NativeDeviceDragSource::Preset { generation, .. } => {
+                generation == self.browser.scan_generation()
+            }
             NativeDeviceDragSource::Browser { .. } | NativeDeviceDragSource::PluginEffect(_) => {
                 true
             }

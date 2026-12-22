@@ -1,6 +1,16 @@
 //! Device placement, gain-lane, clipboard, and catalog drop edit payloads.
 use super::*;
 
+/// Preset contents and class are resolved only on the control worker.
+#[derive(Clone, Debug)]
+pub enum ArrangementDeviceSource {
+    Catalog {
+        class: hex_engine::NativeDeviceClass,
+        type_id: hex_lattice_contract::DeviceTypeId,
+    },
+    Preset(PathBuf),
+}
+
 /// Stable captured identities; instrument expectation is explicit, never an effect ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArrangementDeviceDestination {

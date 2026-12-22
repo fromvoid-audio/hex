@@ -552,8 +552,10 @@ fn graph_edit_recovery(cx: &mut gpui::TestAppContext, edit: EditFixture, outcome
     let request = || Request::DropBrowserDeviceOnArrangement {
         project_generation: 0,
         revision,
-        class: NativeDeviceClass::Effect,
-        type_id: DeviceTypeId::from_static("hex.eq"),
+        source: hex_session::service::ArrangementDeviceSource::Catalog {
+            class: NativeDeviceClass::Effect,
+            type_id: DeviceTypeId::from_static("hex.eq"),
+        },
         destination: ArrangementDeviceDestination::ExistingTrack {
             track: target,
             instrument: None,

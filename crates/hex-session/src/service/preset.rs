@@ -489,6 +489,38 @@ pub(super) fn validate_default_root(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Read once, before preparing the captured destination. Never install a
+/// factory device as a separate edit or substitute a user default on failure.
+pub(super) fn load_for_insertion(
+    path: &Path,
+) -> Result<(NativeDeviceClass, DeviceTypeId, PresetContents), String> {
+    if path.as_os_str().len() > 4096 {
+        return Err("device preset path exceeds the 4096-byte limit".into());
+    }
+    let contents = hex_storage::preset::load_contents(path).map_err(|error| error.to_string())?;
+    let (class, type_id) = contents.identity();
+    let class = match class {
+        DeviceClass::Instrument => NativeDeviceClass::Instrument,
+        DeviceClass::Effect => NativeDeviceClass::Effect,
+        DeviceClass::MidiProcessor => NativeDeviceClass::MidiProcessor,
+    };
+    match &contents {
+        PresetContents::State(preset) => crate::device_comparison::validate_states(
+            class,
+            &preset.state,
+            preset.comparison.as_ref(),
+        )
+        .map_err(|error| format!("device preset refused · {error}"))?,
+        PresetContents::Unit(unit) => {
+            if unit.roots().len() != 1 {
+                return Err("load chain presets from the browser onto a track".into());
+            }
+            validate_unit(class, unit)?;
+        }
+    }
+    Ok((class, type_id, contents))
+}
+
 pub(super) fn load_command(
     session: &Session,
     generation: u64,

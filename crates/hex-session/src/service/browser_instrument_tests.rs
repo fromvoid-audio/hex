@@ -268,8 +268,10 @@ fn device_track_requests_apply_captured_gain_atomically() {
                 Request::DropBrowserDeviceOnArrangement {
                     project_generation: 0,
                     revision,
-                    class: hex_engine::NativeDeviceClass::Effect,
-                    type_id: DeviceTypeId::from_static("hex.utility"),
+                    source: crate::service::ArrangementDeviceSource::Catalog {
+                        class: hex_engine::NativeDeviceClass::Effect,
+                        type_id: DeviceTypeId::from_static("hex.utility"),
+                    },
                     destination: ArrangementDeviceDestination::NewTrack { before_track: None },
                     new_track_gain: Some(gain),
                     control: None,

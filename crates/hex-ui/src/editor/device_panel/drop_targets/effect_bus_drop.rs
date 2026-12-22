@@ -103,6 +103,9 @@ impl EditorView {
             return admitted;
         }
         let request = match drag.source {
+            drag::NativeDeviceDragSource::Preset { .. } => {
+                Err("drop the preset in arrangement".to_owned())
+            }
             drag::NativeDeviceDragSource::Browser {
                 class: NativeDeviceClass::Effect,
                 type_id,

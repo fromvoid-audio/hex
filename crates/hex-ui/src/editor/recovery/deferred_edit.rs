@@ -55,7 +55,10 @@ impl EditorView {
         if matches!(
             request,
             Request::DropBrowserDeviceOnArrangement {
-                class: NativeDeviceClass::Effect,
+                source: hex_session::service::ArrangementDeviceSource::Catalog {
+                    class: NativeDeviceClass::Effect,
+                    ..
+                },
                 ..
             } | Request::DropNativeDevice {
                 source: NativeDeviceDropSource::Browser {

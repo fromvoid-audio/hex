@@ -7,8 +7,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
         Request::DropBrowserDeviceOnArrangement {
             project_generation: expected_generation,
             revision: expected_revision,
-            class,
-            type_id,
+            source,
             destination,
             new_track_gain,
             ..
@@ -20,20 +19,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             {
                 Err("device drag canceled · project changed".to_owned())
             } else {
-                arrangement_device_command(
-                    ctx.worker.doc.session.project(),
-                    class,
-                    type_id,
-                    destination,
-                    new_track_gain,
-                )
-                .and_then(|command| {
-                    device_defaults::initialize(
-                        &ctx.worker.doc.session,
-                        command,
+                let session = &ctx.worker.doc.session;
+                let root = ctx.worker.defaults_root;
+                let resolved = match source {
+                    ArrangementDeviceSource::Catalog { class, type_id } => {
+                        Ok((class, type_id, None))
+                    }
+                    ArrangementDeviceSource::Preset(path) => preset::load_for_insertion(&path)
+                        .map(|(class, type_id, contents)| (class, type_id, Some(contents))),
+                };
+                resolved.and_then(|(class, type_id, contents)| {
+                    let command = arrangement_device_command(
+                        session.project(),
                         class,
-                        ctx.worker.defaults_root,
-                    )
+                        type_id,
+                        destination,
+                        new_track_gain,
+                    )?;
+                    device_defaults::initialize_from(session, command, class, root, contents)
                 })
             };
             match command.and_then(|prepared| {

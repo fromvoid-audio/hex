@@ -171,23 +171,27 @@ fn valid_intent(project: &hex_project::Project, request: &Request) -> bool {
             registered(*class, *type_id)
         }
         Request::DropBrowserDeviceOnArrangement {
-            class,
-            type_id,
+            source,
             destination,
             ..
         } => {
-            registered(*class, *type_id)
-                && match destination {
-                    hex_session::service::ArrangementDeviceDestination::NewTrack {
-                        before_track,
-                    } => before_track.is_none_or(|track| project.track(track).is_some()),
-                    hex_session::service::ArrangementDeviceDestination::ExistingTrack {
-                        track,
-                        instrument,
-                    } => project.track(*track).is_some_and(|target| {
-                        target.instrument().map(hex_project::Device::id) == *instrument
-                    }),
+            if let hex_session::service::ArrangementDeviceSource::Catalog { class, type_id } =
+                source
+                && !registered(*class, *type_id)
+            {
+                return false;
+            }
+            match destination {
+                hex_session::service::ArrangementDeviceDestination::NewTrack { before_track } => {
+                    before_track.is_none_or(|track| project.track(track).is_some())
                 }
+                hex_session::service::ArrangementDeviceDestination::ExistingTrack {
+                    track,
+                    instrument,
+                } => project.track(*track).is_some_and(|target| {
+                    target.instrument().map(hex_project::Device::id) == *instrument
+                }),
+            }
         }
         Request::DropNativeDevice {
             source,
@@ -582,8 +586,10 @@ mod tests {
             Request::DropBrowserDeviceOnArrangement {
                 project_generation: 2,
                 revision: 7,
-                class: NativeDeviceClass::Effect,
-                type_id: utility,
+                source: hex_session::service::ArrangementDeviceSource::Catalog {
+                    class: NativeDeviceClass::Effect,
+                    type_id: utility,
+                },
                 destination: ArrangementDeviceDestination::ExistingTrack {
                     track,
                     instrument: None,

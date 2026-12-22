@@ -2204,3 +2204,74 @@ fn browser_rating_recency_boundaries() {
     assert_eq!(recency(None, 0), (levels[7], "never auditioned".into()));
     assert_eq!(recency(Some(0), 90 * 86400).1, "last auditioned 90 d ago");
 }
+
+#[gpui::test]
+fn browser_preset_drag_previews_and_captures_arrangement_destination(cx: &mut TestAppContext) {
+    use hex_session::service::ArrangementDeviceDestination;
+    for new_track in [false, true] {
+        let (handle, editor, track, directory, _) = browser_drag_fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        std::fs::write(
+            directory.0.join("synth.hexpreset"),
+            b"worker validates on release",
+        )
+        .unwrap();
+        editor.update(&mut visual, |view, cx| {
+            view.browser.listing = Some(hex_library::scan_directory(&directory.0).unwrap());
+            view.browser.samples.invalidate_listing();
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let start = visual.debug_bounds("browser-entry-1").unwrap().center();
+        let lane = visual
+            .debug_bounds(Box::leak(
+                format!("arrangement-lane-{}", track.value()).into_boxed_str(),
+            ))
+            .unwrap();
+        let mut end = lane.center();
+        if new_track {
+            end.y = lane.origin.y;
+        }
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            start + point(px(12.), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert!(
+            visual
+                .debug_bounds("arrangement-device-drop-preview")
+                .is_some()
+        );
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let expected = if new_track {
+                ArrangementDeviceDestination::NewTrack {
+                    before_track: Some(track),
+                }
+            } else {
+                ArrangementDeviceDestination::ExistingTrack {
+                    track,
+                    instrument: view
+                        .state
+                        .as_ref()
+                        .unwrap()
+                        .project
+                        .track(track)
+                        .unwrap()
+                        .instrument()
+                        .map(hex_project::Device::id),
+                }
+            };
+            assert_eq!(
+                view.test_probes.last_enqueued_arrangement_device_drop,
+                Some(expected)
+            );
+            assert!(view.device_panel.arrangement_drop_preview.is_none());
+        });
+    }
+}

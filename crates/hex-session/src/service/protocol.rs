@@ -15,9 +15,9 @@ pub(super) const EVENT_CAPACITY: usize = 64;
 pub(super) const EXPORT_EVENT_CAPACITY: usize = 1;
 
 pub use edits::{
-    ArrangementDeviceDestination, DeviceClipboardAction, DeviceInsertCompletion,
-    DeviceInsertOutcome, EffectBusDestination, GainLaneEdit, NativeDeviceDropSource,
-    SourceUtilityMove, TrackCatalogPlacement, TrackClipboardAction,
+    ArrangementDeviceDestination, ArrangementDeviceSource, DeviceClipboardAction,
+    DeviceInsertCompletion, DeviceInsertOutcome, EffectBusDestination, GainLaneEdit,
+    NativeDeviceDropSource, SourceUtilityMove, TrackCatalogPlacement, TrackClipboardAction,
 };
 pub use errors::{BusyReason, ServiceError, SubmitError};
 pub use events::{

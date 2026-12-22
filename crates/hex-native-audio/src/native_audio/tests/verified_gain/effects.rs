@@ -58,8 +58,7 @@ fn verified_builtin_proposal_cancels(use_picker: bool) {
         Request::DropBrowserDeviceOnArrangement {
             project_generation: predecessor.context.project_generation,
             revision: imported.state.revision,
-            class,
-            type_id,
+            source: hex_session::service::ArrangementDeviceSource::Catalog { class, type_id },
             destination: ArrangementDeviceDestination::ExistingTrack {
                 track,
                 instrument: None,

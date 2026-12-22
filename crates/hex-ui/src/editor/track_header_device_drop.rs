@@ -43,6 +43,12 @@ impl EditorView {
             return Err("device drop canceled · project or source changed");
         }
         match drag.source {
+            NativeDeviceDragSource::Preset { .. }
+                if self.mode == super::EditorMode::Arrangement =>
+            {
+                Ok(None)
+            }
+            NativeDeviceDragSource::Preset { .. } => Err("drop the preset in arrangement"),
             NativeDeviceDragSource::PluginEffect(ref selection) => {
                 let target = self.check_device_append_target(track, cx)?;
                 if self.device_panel.pending_plugin_effect.is_some() {
@@ -312,12 +318,13 @@ impl EditorView {
                     let pointer = window.mouse_position();
                     if view.mode == super::EditorMode::Arrangement
                         && !matches!(drag.source, NativeDeviceDragSource::Existing { .. })
-                        && view
-                            .painted_header_track_insertion_target(
-                                f32::from(pointer.x),
-                                f32::from(pointer.y),
-                            )
-                            .is_some()
+                        && (matches!(drag.source, NativeDeviceDragSource::Preset { .. })
+                            || view
+                                .painted_header_track_insertion_target(
+                                    f32::from(pointer.x),
+                                    f32::from(pointer.y),
+                                )
+                                .is_some())
                     {
                         view.drop_arrangement_device(drag, window, cx);
                         return;

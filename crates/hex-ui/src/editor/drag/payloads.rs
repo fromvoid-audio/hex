@@ -57,6 +57,10 @@ pub(in crate::editor) struct NativeDeviceDropTarget {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::editor) enum NativeDeviceDragSource {
+    Preset {
+        path: std::path::PathBuf,
+        generation: u64,
+    },
     Browser {
         class: hex_engine::NativeDeviceClass,
         type_id: hex_lattice_contract::DeviceTypeId,

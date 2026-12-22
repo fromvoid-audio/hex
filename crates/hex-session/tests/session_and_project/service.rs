@@ -2090,8 +2090,10 @@ fn arrangement_catalog_drop_routes_all_destinations_and_is_one_undo() {
                     new_track_gain: None,
                     project_generation: 0,
                     revision: baseline.state.revision,
-                    class,
-                    type_id,
+                    source: hex_session::service::ArrangementDeviceSource::Catalog {
+                        class,
+                        type_id,
+                    },
                     destination,
                     control: None,
                 })
@@ -2192,14 +2194,16 @@ fn arrangement_catalog_drop_refuses_stale_catalog_and_captured_targets_atomicall
                 new_track_gain: None,
                 project_generation: u64::from(refusal == 0),
                 revision: baseline.state.revision + u64::from(refusal == 1),
-                class: NativeDeviceClass::Instrument,
-                type_id: DeviceTypeId::from_static(if refusal == 2 {
-                    "unknown.device"
-                } else if refusal == 3 {
-                    "hex.utility"
-                } else {
-                    "hex.instrument.fm4"
-                }),
+                source: hex_session::service::ArrangementDeviceSource::Catalog {
+                    class: NativeDeviceClass::Instrument,
+                    type_id: DeviceTypeId::from_static(if refusal == 2 {
+                        "unknown.device"
+                    } else if refusal == 3 {
+                        "hex.utility"
+                    } else {
+                        "hex.instrument.fm4"
+                    }),
+                },
                 destination: ArrangementDeviceDestination::ExistingTrack {
                     track,
                     instrument: if refusal == 4 {
@@ -2243,8 +2247,10 @@ fn arrangement_catalog_drop_refuses_stale_catalog_and_captured_targets_atomicall
                 new_track_gain: None,
                 project_generation: 0,
                 revision: removed.state.revision,
-                class: NativeDeviceClass::Effect,
-                type_id: DeviceTypeId::from_static("hex.utility"),
+                source: hex_session::service::ArrangementDeviceSource::Catalog {
+                    class: NativeDeviceClass::Effect,
+                    type_id: DeviceTypeId::from_static("hex.utility"),
+                },
                 destination,
                 control: None,
             })
