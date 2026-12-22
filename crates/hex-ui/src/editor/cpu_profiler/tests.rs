@@ -226,6 +226,14 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
     assert!(visual.debug_bounds("cpu-profiler-track-row-0").is_some());
     assert!(visual.debug_bounds("cpu-profiler-track-row-1").is_some());
     assert!(visual.debug_bounds("cpu-profiler-device-row-0").is_some());
+    editor.read_with(&visual, |view, _| {
+        let row = find_device_metadata(view, device.value()).expect("ranked device");
+        // The registered title differs from the raw hex.utility identifier.
+        assert_eq!(row.name, "mix");
+        assert_eq!(row.owner_label, "synth");
+        assert!(matches!(row.owner, DeviceOwner::Track(id) if id == track_one));
+        assert!(!row.is_vst3);
+    });
     click_selector(&mut visual, "cpu-profiler-copy");
     let report = cx.read_from_clipboard().unwrap().text().unwrap();
     assert!(report.contains("tracks=2"));

@@ -91,18 +91,24 @@ struct DeviceMetadata {
 fn find_device_metadata(view: &EditorView, device_id: u64) -> Option<DeviceMetadata> {
     let project = &view.state.as_ref()?.project;
     let resolve_name = |device: &hex_project::Device| -> (String, bool) {
-        let is_vst3 = device.state().type_id().as_str() == Ok("hex.vst3");
+        let id = device.state().type_id();
+        let raw = id.as_str().unwrap_or("device");
+        let is_vst3 = id == hex_lattice_contract::VST3_DEVICE_TYPE_ID;
         let name = if is_vst3 {
             view.vst3_device_title(device).to_string()
-        } else if let Ok(meta) = hex_engine::native_device_view(device.state()) {
-            meta.name
+        } else if let Some(definition) = hex_devices::native_registry()
+            .ok()
+            .and_then(|registry| registry.definition(id))
+        {
+            // A profiler row needs only the effect title. Building a parameter
+            // view here would migrate and decode state on every repaint.
+            hex_devices::installed_presentation(id)
+                .map(|presentation| presentation.name.as_str())
+                .or_else(|| definition.display_name())
+                .unwrap_or(raw)
+                .to_owned()
         } else {
-            device
-                .state()
-                .type_id()
-                .as_str()
-                .map(|raw| raw.strip_prefix("hex.").unwrap_or(raw).to_owned())
-                .unwrap_or_else(|_| "device".to_owned())
+            raw.strip_prefix("hex.").unwrap_or(raw).to_owned()
         };
         (name, is_vst3)
     };
