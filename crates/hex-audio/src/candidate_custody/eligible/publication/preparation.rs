@@ -67,14 +67,15 @@ impl Custody {
             .definition(&work.sources, bindings)
             .map_err(|_| NativeControlError::failed("native effect source selection refused"))?;
         drop(bank);
-        hex_engine::AudioCandidateEffects::with_host_definitions(&[&definition], |effects| {
-            Ok(
-                self.with_runtime_preparation_locked(&mut work.publication, token, |cell| {
-                    prepare(cell, effects)
-                }),
-            )
-        })
-        .map_err(|_| NativeControlError::failed("native effect registry refused"))?
+        definition
+            .with_candidate_effects(|effects| {
+                Ok(
+                    self.with_runtime_preparation_locked(&mut work.publication, token, |cell| {
+                        prepare(cell, effects)
+                    }),
+                )
+            })
+            .map_err(|_| NativeControlError::failed("native effect registry refused"))?
     }
 }
 

@@ -538,7 +538,8 @@ impl Hosting {
             let definition = definition
                 .including_unavailable(unavailable)
                 .map_err(|error| error.to_string())?;
-            AudioCandidateEffects::with_host_definitions(&[&definition], prepare)
+            definition
+                .with_candidate_effects(prepare)
                 .map_err(|error| error.to_string())
         })
     }
@@ -572,7 +573,8 @@ impl Hosting {
                     None => Ok(definition),
                 })
                 .map_err(|error| error.to_string())?;
-            let candidate = AudioCandidateEffects::with_host_definitions(&[&definition], prepare)
+            let candidate = definition
+                .with_candidate_effects(prepare)
                 .map_err(|error| error.to_string())?;
             if let Some(route) = retained
                 && output.status.recording_source() != Some(route.predecessor)

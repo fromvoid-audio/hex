@@ -12,7 +12,7 @@ use hex_plugin_host::clap::InstalledClapEffect;
 use hex_plugin_state::clap as codec;
 
 pub struct ClapEffect {
-    configuration: Configuration,
+    pub(super) configuration: Configuration,
     pub(super) worker: ClapWorker,
     callback: Option<NativeEffectCallback>,
 }
@@ -110,17 +110,14 @@ impl ClapEffect {
     }
 }
 
-pub struct ClapEffectDefinition<'a>(NativeEffectDefinition<'a>);
+pub struct ClapEffectDefinition<'a>(pub(super) NativeEffectDefinition<'a>);
 impl<'a> ClapEffectDefinition<'a> {
     pub fn new(
         effects: impl IntoIterator<Item = &'a ClapEffect>,
     ) -> Result<Self, DeviceContractError> {
-        NativeEffectDefinition::from_selected(
-            effects
-                .into_iter()
-                .map(|e| (&e.configuration, !e.worker.is_revoked())),
-        )
-        .map(Self)
+        NativeEffectDefinition::new(&[])?
+            .including_clap(effects)
+            .map(Self)
     }
 }
 impl NativeDeviceMetadata for ClapEffectDefinition<'_> {

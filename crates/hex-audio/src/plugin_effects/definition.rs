@@ -444,6 +444,56 @@ impl<'a> NativeEffectDefinition<'a> {
             .map(|effect| effect.prepared))
     }
 
+    /// Select both formats under one device-id, root, rate and quantum budget.
+    pub(crate) fn including_clap(
+        mut self,
+        effects: impl IntoIterator<Item = &'a ClapEffect>,
+    ) -> Result<Self, DeviceContractError> {
+        if self.powered_off.is_some()
+            || !self.unavailable.is_empty()
+            || !self.canonical.is_empty()
+            || self.retained_effect.is_some()
+        {
+            return Err(DeviceContractError::InvalidId);
+        }
+        for effect in effects {
+            if effect.worker.is_revoked() {
+                return Err(DeviceContractError::ForeignProcessingUnavailable);
+            }
+            Self::push_configuration(&mut self.effects, &effect.configuration)?;
+        }
+        Ok(self)
+    }
+    pub(super) fn clap_definition(&self) -> Result<ClapEffectDefinition<'a>, DeviceContractError> {
+        Self::from_selected(
+            self.effects
+                .iter()
+                .copied()
+                .filter(|e| e.state.type_id() == hex_plugin_state::clap::TYPE_ID)
+                .map(|e| (e, true)),
+        )
+        .map(ClapEffectDefinition)
+    }
+    /// Semantic and runtime compilation must see the same format registrations.
+    pub(crate) fn with_candidate_effects<T>(
+        &self,
+        prepare: impl FnOnce(
+            &hex_engine::AudioCandidateEffects<'_, '_>,
+        ) -> Result<T, hex_engine::Invalid>,
+    ) -> Result<T, hex_engine::Invalid> {
+        if self
+            .effects
+            .iter()
+            .any(|e| e.state.type_id() == hex_plugin_state::clap::TYPE_ID)
+        {
+            let clap = self
+                .clap_definition()
+                .map_err(|_| hex_engine::Invalid("invalid clap effect selection"))?;
+            hex_engine::AudioCandidateEffects::with_host_definitions(&[self, &clap], prepare)
+        } else {
+            hex_engine::AudioCandidateEffects::with_host_definitions(&[self], prepare)
+        }
+    }
     pub(super) fn from_selected(
         effects: impl IntoIterator<Item = (&'a Configuration, bool)>,
     ) -> Result<Self, DeviceContractError> {
