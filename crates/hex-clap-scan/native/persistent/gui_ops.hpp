@@ -340,6 +340,34 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
                         "GUI parent token must be non-zero");
             break;
           }
+#ifdef HEX_CLAP_LIVE
+          if (session.editor) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, false, "editor already attached");
+            break;
+          }
+          if (!session.editor_launched) {
+            [NSApplication sharedApplication];
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+            [NSApp finishLaunching];
+            session.editor_launched = true;
+          }
+          NSWindow* window = [[NSWindow alloc]
+              initWithContentRect:NSMakeRect(0, 0, session.gui_width, session.gui_height)
+              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+              backing:NSBackingStoreBuffered defer:YES];
+          [window setReleasedWhenClosed:NO];
+          [window setTitle:[NSString stringWithUTF8String:session.plugin_id.c_str()] ?: @"clap"];
+          [window center];
+          clap_window_t win{};
+          win.api = CLAP_WINDOW_API_COCOA;
+          win.cocoa = (__bridge void*)window.contentView;
+          if (!win.cocoa || !session.gui->set_parent(session.plugin, &win)) {
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, false,
+                        "plugin refused cocoa editor view");
+            break;
+          }
+          session.editor = window;
+#else
           // Synthetic Cocoa parent pointers are strictly confined to Hex's controlled
           // test fixture (`org.hex.controlled.gui-fixture`). Real third-party CLAP
           // plugins expect a genuine AppKit `NSView*` and would SIGSEGV dereferencing
@@ -361,6 +389,7 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
                         "plugin gui->set_parent returned false");
             break;
           }
+#endif
           session.gui_parent_attached = true;
           session.gui_parent_token = parent_token;
           {
@@ -415,6 +444,10 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
             session.gui_width = session.host.gui_width;
             session.gui_height = session.host.gui_height;
           }
+#ifdef HEX_CLAP_LIVE
+          session.editor_close_requested = false;
+          [session.editor makeKeyAndOrderFront:nil];
+#endif
           session.gui_visible = true;
           session.log_lifecycle("gui show main");
           std::string bound_err;
@@ -452,6 +485,9 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
                         "plugin gui->hide returned false");
             break;
           }
+#ifdef HEX_CLAP_LIVE
+          [session.editor orderOut:nil];
+#endif
           session.gui_visible = false;
           session.log_lifecycle("gui hide main");
           {

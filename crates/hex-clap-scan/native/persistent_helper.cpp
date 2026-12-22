@@ -11,6 +11,9 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#ifdef HEX_CLAP_LIVE
+#include <poll.h>
+#endif
 #include <stdexcept>
 #include <string>
 #include <sys/resource.h>
@@ -51,9 +54,47 @@ bool isolate_stdio_ipc() {
   return true;
 }
 
+#ifdef HEX_CLAP_LIVE
+// The command loop is also the Cocoa main thread. A stopped transport may
+// leave the input pipe idle indefinitely. Bound event work between requests.
+bool await_editor_input(Session& session) {
+  while (session.editor && session.gui_visible && !session.editor_close_requested) {
+    @autoreleasepool {
+      for (int i = 0; i < 16; ++i) {
+        NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny
+            untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (!event) break;
+        [NSApp sendEvent:event];
+      }
+      [NSApp updateWindows];
+      if (![session.editor isVisible]) {
+        session.editor_close_requested = PersistentHost::gui_request_hide(&session.host.host);
+        break;
+      }
+      uint32_t width, height;
+      {
+        std::lock_guard<std::mutex> lock(session.host.gui_mu);
+        width = session.host.gui_width;
+        height = session.host.gui_height;
+      }
+      if (width != session.gui_width || height != session.gui_height) {
+        [session.editor setContentSize:NSMakeSize(width, height)];
+        session.gui_width = width;
+        session.gui_height = height;
+      }
+      session.host.service_main(session.plugin);
+    }
+    pollfd input{g_ipc_in_fd, POLLIN, 0};
+    const int ready = ::poll(&input, 1, 8);
+    if (ready > 0) return true;
+    if (ready < 0 && errno != EINTR) return false;
+  }
+  return true;
+}
+#endif
 }  // namespace
 
-int main(int argc, char** argv) {
+static int run_helper(int argc, char** argv) {
 #if defined(__APPLE__) && defined(__aarch64__)
   if (argc == 2 && !std::strcmp(argv[1], "--runtime-identity")) {
     try {
@@ -105,6 +146,10 @@ int main(int argc, char** argv) {
   bool keep_running = true;
 
   while (keep_running) {
+#ifdef HEX_CLAP_LIVE
+    @autoreleasepool {
+    if (!await_editor_input(session)) return 2;
+#endif
     uint8_t hdr[12];
     ReadResult rr = read_exact(g_ipc_in_fd, hdr, sizeof(hdr));
     if (rr == ReadResult::Eof) break;
@@ -155,6 +200,17 @@ int main(int argc, char** argv) {
                   "plugin threw non-standard exception");
       keep_running = false;
     }
+#ifdef HEX_CLAP_LIVE
+    }
+#endif
   }
   return 0;
+}
+
+int main(int argc, char** argv) {
+#ifdef HEX_CLAP_LIVE
+  @autoreleasepool { return run_helper(argc, argv); }
+#else
+  return run_helper(argc, argv);
+#endif
 }

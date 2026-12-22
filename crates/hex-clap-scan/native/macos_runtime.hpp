@@ -23,7 +23,15 @@ inline std::string text(const char* s) {
 // concurrent dlopen, enumeration callback, foreign pointer or thread retention.
 inline std::string snapshot() {
   utsname os{};if(uname(&os))throw std::runtime_error("runtime OS identity unavailable");
-  auto n=_dyld_image_count();if(n<2||n>256)throw std::runtime_error("runtime image bound");
+#ifdef HEX_CLAP_LIVE
+  // AppKit links a larger system framework set than the headless fixture.
+  constexpr uint32_t max_images = 2048;
+  constexpr size_t max_bytes = 512 * 1024;
+#else
+  constexpr uint32_t max_images = 256;
+  constexpr size_t max_bytes = 32768;
+#endif
+  auto n=_dyld_image_count();if(n<2||n>max_images)throw std::runtime_error("runtime image bound");
   std::string out="{\"kind\":\"loaded-image-uuid-v1\",\"shared_cache_uuid\":null,\"os_release\":"+text(os.release)+",\"images\":[";
   for(uint32_t i=1;i<n;i++) {
     auto* raw=_dyld_get_image_header(i);auto* path=_dyld_get_image_name(i);
@@ -44,7 +52,7 @@ inline std::string snapshot() {
     if(uuid.size()!=32||at!=h->sizeofcmds)throw std::runtime_error("runtime UUID missing");
     if(i>1){out+=',';}
     out+="{\"path\":"+text(path)+",\"uuid\":\""+uuid+"\"}";
-  }out+="]}";if(out.size()>32768)throw std::runtime_error("runtime snapshot capacity");return out;
+  }out+="]}";if(out.size()>max_bytes)throw std::runtime_error("runtime snapshot capacity");return out;
 }
 inline void append(std::vector<uint8_t>& out,uint32_t n){for(unsigned i=0;i<4;i++)out.push_back(uint8_t(n>>(8*i)));}
 inline std::vector<uint8_t> envelope(const std::vector<uint8_t>& packet,const std::string& before) {

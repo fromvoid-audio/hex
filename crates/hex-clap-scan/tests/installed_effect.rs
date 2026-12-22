@@ -53,3 +53,28 @@ fn installed_clap_effect() {
     changed.executable_sha256 = "0".repeat(64);
     assert!(PersistentClapSession::open_installed(&helper, &changed, &effect.id).is_err());
 }
+
+#[test]
+#[ignore = "requires an installed macOS CLAP effect with an embedded cocoa editor"]
+fn installed_editor_parent() {
+    use hex_clap_scan::persistent_macos::PersistentClapSession;
+    let path = PathBuf::from(std::env::var_os("HEX_TEST_CLAP_BUNDLE").unwrap());
+    let helper =
+        PathBuf::from(std::env::var_os("HEX_TEST_CLAP_TOOLS").unwrap()).join("hex-clap-live");
+    let id = std::env::var("HEX_TEST_CLAP_ID").unwrap();
+    let bundle = inspect_clap_bundle(&path).unwrap();
+    let mut session = PersistentClapSession::open_installed(&helper, &bundle, &id).unwrap();
+    for generation in 1..=2 {
+        session.gui_create("cocoa", false).unwrap();
+        session
+            .gui_set_parent(std::num::NonZeroU64::new(generation).unwrap())
+            .unwrap();
+        session.gui_destroy().unwrap();
+    }
+    assert!(
+        session
+            .destroy_and_unload(session.token())
+            .unwrap()
+            .direct_reaped
+    );
+}

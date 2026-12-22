@@ -34,6 +34,48 @@ pub struct PersistentClapSession {
     pub(super) captured_stderr: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HelperMode {
+    Isolated,
+    LiveEditor,
+}
+
+impl HelperMode {
+    fn configure(self, profile: &mut String) {
+        // Only installed live instances own a Cocoa window. Discovery and
+        // controlled fixtures retain the original deny-all Mach lookup rule.
+        if self == Self::LiveEditor {
+            profile.push_str(concat!(
+                "(allow mach-lookup (global-name \"com.apple.windowserver.active\") ",
+                "(global-name \"com.apple.windowserver\"))\n"
+            ));
+        }
+    }
+}
+
+#[test]
+fn discovery_retains_isolation_and_only_live_editors_gain_window_services() {
+    let policy = MacosContainmentPolicy::new(Vec::new());
+    let executable = std::env::current_exe().unwrap();
+    let original = policy.render_profile(&executable).unwrap();
+    let mut profile = original.clone();
+    HelperMode::Isolated.configure(&mut profile);
+    assert_eq!(profile, original);
+    HelperMode::LiveEditor.configure(&mut profile);
+    for rule in [
+        "(deny network*)",
+        "(deny file-write*)",
+        "(deny mach-lookup)",
+        "(deny process-fork)",
+    ] {
+        assert!(profile.contains(rule));
+    }
+    assert_eq!(
+        profile.strip_prefix(&original).unwrap(),
+        "(allow mach-lookup (global-name \"com.apple.windowserver.active\") (global-name \"com.apple.windowserver\"))\n"
+    );
+}
+
 impl PersistentClapSession {
     /// Launch `hex-clap-persistent-helper` inside macOS Seatbelt containment,
     /// granting read + `file-map-executable` only within `root`.
@@ -47,13 +89,19 @@ impl PersistentClapSession {
         if command_timeout.is_zero() || command_timeout > MAX_COMMAND_TIMEOUT {
             return Err(PersistentError::InvalidTimeout);
         }
-        Self::spawn_scoped(&root.helper_path()?, root.root(), command_timeout)
+        Self::spawn_scoped(
+            &root.helper_path()?,
+            root.root(),
+            command_timeout,
+            HelperMode::Isolated,
+        )
     }
 
     fn spawn_scoped(
         helper_path: &Path,
         root: &Path,
         command_timeout: Duration,
+        mode: HelperMode,
     ) -> Result<Self, PersistentError> {
         let allowed_root = root.to_path_buf();
         let policy = MacosContainmentPolicy::new(vec![allowed_root.clone()]);
@@ -63,6 +111,7 @@ impl PersistentClapSession {
         // The helper redirects stray plug-in stdout to the null device before
         // loading a module. No regular file may be opened for writing.
         profile.push_str("(allow file-write-data (literal \"/dev/null\"))\n");
+        mode.configure(&mut profile);
         let profile_sha256 = hash(profile.as_bytes());
         let instance_gen = NEXT_INSTANCE_GEN.fetch_add(1, Ordering::Relaxed);
 
@@ -115,7 +164,7 @@ impl PersistentClapSession {
         bundle: &crate::user_folder::ClapBundleIdentity,
     ) -> Result<Vec<crate::Descriptor>, PersistentError> {
         const DISCOVER: u8 = 22;
-        let (mut child, executable) = Self::installed_helper(helper, bundle)?;
+        let (mut child, executable) = Self::installed_helper(helper, bundle, HelperMode::Isolated)?;
         let op = child.next_op_gen()?;
         let mut w = WireWriter::new(child.instance_gen, op, DISCOVER);
         w.push_blob(executable.as_os_str().as_encoded_bytes())?;
@@ -168,13 +217,19 @@ impl PersistentClapSession {
     fn installed_helper(
         helper: &Path,
         bundle: &crate::user_folder::ClapBundleIdentity,
+        mode: HelperMode,
     ) -> Result<(Self, std::path::PathBuf), PersistentError> {
         if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             return Err(PersistentError::UnsupportedPlatform);
         }
         bundle.unchanged().map_err(PersistentError::Validation)?;
         let executable = bundle.canonical_path.join(&bundle.executable_relative_path);
-        let child = Self::spawn_scoped(helper, &bundle.canonical_path, DEFAULT_COMMAND_TIMEOUT)?;
+        let child = Self::spawn_scoped(
+            helper,
+            &bundle.canonical_path,
+            DEFAULT_COMMAND_TIMEOUT,
+            mode,
+        )?;
         Ok((child, executable))
     }
 
@@ -189,7 +244,8 @@ impl PersistentClapSession {
                 "missing clap descriptor id".into(),
             ));
         }
-        let (mut child, executable) = Self::installed_helper(helper, bundle)?;
+        let (mut child, executable) =
+            Self::installed_helper(helper, bundle, HelperMode::LiveEditor)?;
         let actual = child.create_and_init(child.token(), &executable, Some(id))?;
         if actual.plugin_id != id {
             return Err(PersistentError::Protocol("clap descriptor changed".into()));

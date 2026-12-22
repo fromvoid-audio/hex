@@ -7,7 +7,8 @@
 //! This module does not expose a realtime audio-callback plugin host or bypass
 //! macOS Seatbelt containment; each persistent helper runs inside
 //! [`crate::containment_macos::MacosContainmentPolicy`] denying network,
-//! regular-file writes, outside reads, IPC, and descendant forks. Only the
+//! regular-file writes, outside reads, and descendant forks. Scans and fixtures
+//! deny Mach lookup. Live sessions allow only WindowServer lookups. Only the
 //! persistent helper can redirect stray plug-in output to `/dev/null`.
 
 mod dsp_ops;
