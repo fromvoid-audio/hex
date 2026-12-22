@@ -239,6 +239,7 @@ impl EditorView {
         let enabled = (live_auto || (!automated(track) && !self.any_recording_blocks_edits()))
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open;
+        let busy = !live_auto && self.device_panel.gesture.has_pending_terminal();
         let binding = &self.tracks.gain_controls.bindings[&id];
         binding.entity.update(cx, |control, cx| {
             control.set_presentation(presentation, cx);
@@ -246,9 +247,13 @@ impl EditorView {
                 let _ = control.set_inline_value_width(width, cx);
             }
             let _ = control.set_default(default_gain, cx);
-            control.set_enabled(enabled, cx);
             let _ = control.set_external_style(theme::control_style(&*cx), cx);
+            // A held press resumes from the acknowledged gain when the prior edit settles.
             let _ = control.set_external_value(f64::from(active.unwrap_or(track.gain())), cx);
+            control.set_availability(
+                hex_widgets::ControlAvailability::for_edit(enabled, busy),
+                cx,
+            );
         });
         let mod_overlay = crate::editor::device_panel::mixer_target_overlay(
             self,
