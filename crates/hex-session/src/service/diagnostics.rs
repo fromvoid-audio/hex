@@ -152,12 +152,14 @@ pub struct SectionPhases {
     pub publish: Duration,
     pub finish: Duration,
     pub view: Duration,
+    pub incremental: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum TimedEdit {
     Section,
     TrackSwitch,
+    Gesture,
     Paste,
     Duplicate,
     DeviceInsert(super::ResidentGraphSubmission),
@@ -408,6 +410,12 @@ impl Hooks {
                     ("duplicate_finish_us", phases.finish),
                     ("duplicate_view_us", phases.view),
                 ],
+                TimedEdit::Gesture => &[
+                    ("gesture_edit_us", phases.edit),
+                    ("gesture_prepare_us", phases.prepare),
+                    ("gesture_publish_us", phases.publish),
+                    ("gesture_view_us", phases.view),
+                ],
                 TimedEdit::TrackSwitch => &[
                     ("track_switch_prepare_us", phases.prepare),
                     ("track_switch_publish_us", phases.publish),
@@ -416,6 +424,11 @@ impl Hooks {
             };
             for &(name, value) in fields {
                 description.field(name, format_args!("{}", value.as_micros()));
+            }
+            if matches!(kind, TimedEdit::Gesture)
+                && let Some(incremental) = phases.incremental
+            {
+                description.field("gesture_incremental", format_args!("{incremental}"));
             }
             if matches!(kind, TimedEdit::Section) {
                 description.field(

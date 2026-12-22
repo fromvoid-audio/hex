@@ -223,6 +223,7 @@ impl Session {
         resident: ResidentSinkContext<'_>,
         current: &Snapshot,
         cancel: Option<&AtomicBool>,
+        phases: Option<&mut crate::service::diagnostics::SectionPhases>,
     ) -> Result<(Arc<Project>, Snapshot), SessionError> {
         let ResidentSinkContext {
             context,
@@ -270,27 +271,36 @@ impl Session {
         let mut inputs = self.resident_seek_inputs(admission, Some(current), cancel)?;
         inputs.stopped_history = true;
         let result = (|| {
+            let start = phases.as_ref().map(|_| std::time::Instant::now());
             let project = self.editor.stage_preview(command)?;
-            let mut media = self.media_bank();
+            let media = std::cell::OnceCell::new();
             if let Some(member) = &staged {
+                let mut bank = self.media_bank();
                 // A retained event can change media without changing the container asset.
                 let asset =
-                    crate::session_import::new_import_asset(self.project(), &project, &media)?;
-                if media.insert(asset, member.audio.clone()).is_some() {
+                    crate::session_import::new_import_asset(self.project(), &project, &bank)?;
+                if bank.insert(asset, member.audio.clone()).is_some() {
                     return Err(SessionError::Invalid("preview asset already exists"));
                 }
+                media.get_or_init(|| bank);
                 inputs.legacy.extend([&member.source_audio, &member.audio]);
             }
-            let mut snapshot = inputs.prepare_transition(
-                self.project(),
+            let edited = start.map(|_| std::time::Instant::now());
+            let (mut snapshot, incremental) = inputs.prepare_with_deferred_resources(
                 &project,
-                matches!(identity, resident_preview::Identity::Tuning(_)),
                 sink,
-                CompileResources {
-                    media: &media,
+                || CompileResources {
+                    media: media.get_or_init(|| self.media_bank()),
                     table: self.sine_table(),
                     transforms: &self.audio_transforms,
                     waveforms: &self.audio_clip_waveforms,
+                },
+                PrepareOptions {
+                    tuning_source: Some((
+                        self.project(),
+                        matches!(identity, resident_preview::Identity::Tuning(_)),
+                    )),
+                    ..Default::default()
                 },
                 context,
             )?;
@@ -319,7 +329,17 @@ impl Session {
                 gain_recording_track: snapshot.prepared.gain_recording_track(),
                 requires_preroll: snapshot.prepared.arrangement_seek_requires_preroll(),
             };
-            inputs.publish_tagged(&mut snapshot, &project, sink, metadata)?;
+            let prepared = start.map(|_| std::time::Instant::now());
+            let published = inputs.publish_tagged(&mut snapshot, &project, sink, metadata);
+            if let (Some(phases), Some(start), Some(edited), Some(prepared)) =
+                (phases, start, edited, prepared)
+            {
+                phases.incremental = Some(incremental);
+                phases.edit += edited.duration_since(start);
+                phases.prepare += prepared.duration_since(edited);
+                phases.publish += prepared.elapsed();
+            }
+            published?;
             Ok::<_, SessionError>((project, snapshot))
         })();
         sink.finish_resident_effect_edit(context, result.is_ok());

@@ -202,6 +202,7 @@ fn preview_device_draft(
     draft: crate::device_gesture::GestureSnapshot,
     context: hex_engine::AudioSourceContext,
     mut target: PreviewTarget<'_, '_>,
+    phases: Option<&mut super::diagnostics::SectionPhases>,
 ) -> crate::device_gesture::PreparedGesture {
     if try_live_parameter_preview(session, draft, context, &mut target) {
         return Ok(None);
@@ -222,6 +223,7 @@ fn preview_device_draft(
         context,
         target,
         None,
+        phases,
     )
 }
 
@@ -230,6 +232,16 @@ pub(super) fn device_operation(
     operation: GesturePreparation,
     context: hex_engine::AudioSourceContext,
     target: PreviewTarget<'_, '_>,
+) -> crate::device_gesture::PreparedGesture {
+    observed_device_operation(session, operation, context, target, None)
+}
+
+pub(super) fn observed_device_operation(
+    session: &mut Session,
+    operation: GesturePreparation,
+    context: hex_engine::AudioSourceContext,
+    target: PreviewTarget<'_, '_>,
+    phases: Option<&mut super::diagnostics::SectionPhases>,
 ) -> crate::device_gesture::PreparedGesture {
     match operation {
         GesturePreparation::Plugin(operation) => {
@@ -245,14 +257,17 @@ pub(super) fn device_operation(
             ) {
                 return Ok(None);
             }
-            preview_device_draft(session, draft, context, target)
+            preview_device_draft(session, draft, context, target, phases)
         }
-        GesturePreparation::Preview(draft) => preview_device_draft(session, draft, context, target),
+        GesturePreparation::Preview(draft) => {
+            preview_device_draft(session, draft, context, target, phases)
+        }
         GesturePreparation::Commit(draft) => commit_preview(
             session,
             command_for_snapshot(session, draft)?,
             context,
             target,
+            phases,
         ),
         GesturePreparation::Restore(key) => {
             if target.preview.is_none()
@@ -292,12 +307,14 @@ pub(super) fn tuning_operation(
             context,
             target,
             None,
+            None,
         ),
         TuningPreparation::Commit(draft) => commit_preview(
             session,
             Command::from(hex_project::TrackCommand::SetTuning(draft.tuning)),
             context,
             target,
+            None,
         ),
         TuningPreparation::Restore => {
             device_operation(session, GesturePreparation::Restore(None), context, target)
@@ -435,6 +452,7 @@ pub(super) fn clip_audition(
                 target.context(),
                 preview_target,
                 Some(cancel),
+                None,
             )
         })
 }
@@ -444,6 +462,7 @@ fn commit_preview(
     command: Command,
     context: hex_engine::AudioSourceContext,
     target: PreviewTarget<'_, '_>,
+    phases: Option<&mut super::diagnostics::SectionPhases>,
 ) -> crate::device_gesture::PreparedGesture {
     let PreviewTarget {
         current,
@@ -455,15 +474,19 @@ fn commit_preview(
         .editor_revision
         .checked_add(1)
         .ok_or(SessionError::Invalid("preview revision exhausted"))?;
-    let (_, snapshot) = session.command_resident_snapshot(
+    let (_, snapshot) = session.command_resident_snapshot_timed(
         command,
-        hex_engine::AudioSourceContext {
-            editor_revision: next,
-            ..context
+        None,
+        resident_audio::ResidentSinkContext {
+            context: hex_engine::AudioSourceContext {
+                editor_revision: next,
+                ..context
+            },
+            sink,
+            admission: with_preview(admission, preview.as_ref()),
         },
-        sink,
-        with_preview(admission, preview.as_ref()),
         current.as_ref(),
+        phases,
     )?;
     let prepared = Arc::clone(&snapshot.prepared);
     *current = Some(snapshot);
@@ -483,6 +506,7 @@ fn prepare_preview(
     context: hex_engine::AudioSourceContext,
     target: PreviewTarget<'_, '_>,
     cancel: Option<&AtomicBool>,
+    phases: Option<&mut super::diagnostics::SectionPhases>,
 ) -> crate::device_gesture::PreparedGesture {
     let PreviewTarget {
         current,
@@ -520,6 +544,7 @@ fn prepare_preview(
         },
         canonical,
         cancel,
+        phases,
     )?;
     let prepared = Arc::clone(&snapshot.prepared);
     canonical.inputs = snapshot.inputs.clone();

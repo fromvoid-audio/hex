@@ -243,7 +243,9 @@ impl WorkerLoop {
                         })
                     },
                 ),
-                state: preview_view_state(state, project.clone(), Arc::clone(prepared)),
+                state: events.measure_edit_view(|| {
+                    preview_view_state(state, project.clone(), Arc::clone(prepared))
+                }),
             }),
             _ => None,
         };

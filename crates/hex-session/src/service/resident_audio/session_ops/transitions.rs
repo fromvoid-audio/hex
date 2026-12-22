@@ -184,6 +184,7 @@ impl Session {
         };
         self.resident_transition_timed(transition, resident, current, None, Some(phases))
     }
+    #[cfg(test)]
     pub(in crate::service) fn command_resident_snapshot(
         &mut self,
         command: Command,
@@ -601,6 +602,7 @@ impl Session {
                 if matches!(command.as_track(), Some(hex_project::TrackCommand::SetTuning(..)))
         );
         let mut finish_context = context;
+        let mut incremental = None;
         let mut prepare = |source: &Project, project: &Project| {
             let changed = !std::ptr::eq(source, project);
             let context = if !changed {
@@ -613,19 +615,22 @@ impl Session {
             };
             finish_context = context;
             let prepare_started = Instant::now();
-            let mut snapshot = inputs.prepare_transition(
-                source,
+            let (mut snapshot, reused) = inputs.prepare_with_deferred_resources(
                 project,
-                explicit_tuning,
                 sink,
-                CompileResources {
+                || CompileResources {
                     media: &media,
                     table: Arc::clone(&table),
                     transforms,
                     waveforms,
                 },
+                PrepareOptions {
+                    tuning_source: Some((source, explicit_tuning)),
+                    ..Default::default()
+                },
                 context,
             )?;
+            incremental = Some(reused);
             snapshot.source_origin = ResidentSourceOrigin::CanonicalCandidate;
             let publish_started = Instant::now();
             prepare_time = publish_started - prepare_started;
@@ -776,6 +781,7 @@ impl Session {
         sink.finish_resident_effect_edit(finish_context, result.is_ok());
         if let Some(phases) = phases {
             phases.finish = finish_started.elapsed();
+            phases.incremental = incremental;
             phases.prepare = prepare_time;
             phases.publish = publish_time;
             phases.edit = (finish_started - started)

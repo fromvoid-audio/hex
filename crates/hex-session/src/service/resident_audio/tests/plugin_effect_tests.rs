@@ -674,6 +674,16 @@ fn eq_creation_and_native_gesture_previews_and_commits_reuse_incremental_path_wi
 
     // 2. Non-transient native parameter drag (Utility gain: Begin -> multiple
     //    Change previews -> Commit) on the same track must also skip full compilation.
+    use crate::service::diagnostics::{DiagnosticObserver, DiagnosticStage};
+    let outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&outcomes);
+    service
+        .set_diagnostic_observer(Arc::new(DiagnosticObserver::new(move |event| {
+            if matches!(event.stage, DiagnosticStage::OutcomeReady { .. }) {
+                recorded.lock().unwrap().push(event.details.clone());
+            }
+        })))
+        .unwrap();
     let util_key = GestureKey {
         generation,
         token: 2,
@@ -710,12 +720,64 @@ fn eq_creation_and_native_gesture_previews_and_commits_reuse_incremental_path_wi
         "EQ creation and native device gesture previews/commits alongside healthy VST3 must skip full prepare_resident_effects"
     );
 
+    let key = GestureKey {
+        generation,
+        token: 4,
+    };
+    let begin = submit(Request::device_gesture(GestureRequest::Begin {
+        key,
+        target: GestureTarget::TrackGain { track },
+    }));
+    assert!(begin.gesture_ack.unwrap().accepted);
+    for sequence in 1..=3 {
+        let step = submit(Request::device_gesture(GestureRequest::Change {
+            key,
+            sequence,
+            value: ParameterValue::Float(0.1 * sequence as f32),
+        }));
+        assert!(step.gesture_ack.unwrap().accepted);
+    }
+    let end = submit(Request::device_gesture(GestureRequest::Commit {
+        key,
+        sequence: 4,
+        value: ParameterValue::Float(0.3),
+        manual_edit: true,
+    }));
+    assert!(end.gesture_ack.unwrap().accepted);
+    {
+        let records = outcomes.lock().unwrap();
+        let changes: Vec<_> = records
+            .iter()
+            .filter(|row| row.contains("gesture_phase=Change "))
+            .collect();
+        assert_eq!(changes.len(), 6);
+        let commits: Vec<_> = records
+            .iter()
+            .filter(|row| row.contains("gesture_phase=Commit "))
+            .collect();
+        assert_eq!(commits.len(), 2);
+        for row in changes.into_iter().chain(commits) {
+            assert!(row.contains("gesture_incremental=true"), "{row}");
+            for name in [
+                "gesture_edit_us=",
+                "gesture_prepare_us=",
+                "gesture_publish_us=",
+                "gesture_view_us=",
+            ] {
+                let value = row
+                    .split_whitespace()
+                    .find_map(|field| field.strip_prefix(name));
+                assert!(value.is_some_and(|v| v.parse::<u64>().is_ok()), "{row}");
+            }
+        }
+    }
+
     // 3. When the host reports it cannot reuse (Ok(false)), a native gesture
     //    commit falls back cleanly to full hosted effect compilation.
     *observed.incremental_vst3_reuse.lock().unwrap() = Some(Ok(false));
     let fallback_key = GestureKey {
         generation,
-        token: 3,
+        token: 5,
     };
     let begin_fb = submit(Request::device_gesture(GestureRequest::Begin {
         key: fallback_key,
@@ -733,6 +795,14 @@ fn eq_creation_and_native_gesture_previews_and_commits_reuse_incremental_path_wi
     }));
     assert!(commit_fb.error.is_none(), "{:?}", commit_fb.error);
     assert!(commit_fb.gesture_ack.unwrap().accepted);
+    assert!(
+        outcomes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|row| row.contains("gesture_phase=Commit ")
+                && row.contains("gesture_incremental=false"))
+    );
     assert_eq!(
         observed.effect_compilations.load(Ordering::Acquire),
         before_compiles + 1,
