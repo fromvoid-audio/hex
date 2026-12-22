@@ -61,10 +61,11 @@ impl SessionPlayback {
             })
     }
 
-    /// A direct audio track's post-fader output feeds Main and ordinary sends.
-    /// One native zero-latency Delay can keep processing through that fade
-    /// and retire with the donor without attaching a separate tail owner.
-    pub(super) fn direct_audio_track_removal_from(&self, previous: &Self) -> Option<usize> {
+    /// One deletion, with every surviving canonical track still in order.
+    pub(in crate::session_playback) fn removed_track_index(
+        &self,
+        previous: &Self,
+    ) -> Option<usize> {
         let old = previous.revision.arrangement().tracks();
         let new = self.revision.arrangement().tracks();
         if old.len().checked_sub(1) != Some(new.len()) {
@@ -83,7 +84,54 @@ impl SessionPlayback {
         {
             return None;
         }
+        Some(index)
+    }
+
+    /// The donor owns this instrument until either its track fade finishes
+    /// or the transport reaches an approved cut with a new latency horizon.
+    pub(in crate::session_playback) fn direct_hosted_removal(
+        &self,
+        index: usize,
+    ) -> Option<hex_project::TrackId> {
+        let tracks = self.revision.arrangement().tracks();
+        let track = tracks.get(index)?;
+        let id = track.canonical_track_id()?;
+        let route = self.route_state.routes.get(index)?;
+        (track.foreign_instrument.is_some()
+            && route.id == id
+            && route.owner == RouteOwner::Arrangement
+            && route.pending.is_none()
+            && track.source_id.is_some()
+            && track.source_receiver_index == Some(index)
+            && track.receives_source_audio()
+            && tracks
+                .iter()
+                .filter(|other| other.source_id == track.source_id)
+                .take(2)
+                .count()
+                == 1
+            && track.midi_source_index.is_none()
+            && track.device_chain.is_empty()
+            && !self.source_effects.has_chain(index)
+            && self.foreign_arrangement.can_retire_direct_move(index)
+            && self.revision.gain_recording_track().is_none()
+            && self.revision.native_parameter_input_target().is_none())
+        .then_some(id)
+    }
+
+    /// A direct track's post-fader output feeds Main and ordinary sends.
+    /// One native zero-latency Delay can keep processing through that fade
+    /// and retire with the donor without attaching a separate tail owner.
+    pub(super) fn direct_track_removal_from(&self, previous: &Self) -> Option<usize> {
+        let index = self.removed_track_index(previous)?;
+        let old = previous.revision.arrangement().tracks();
         let track = old.get(index)?;
+        if track.foreign_instrument.is_some() {
+            let id = previous.direct_hosted_removal(index)?;
+            return self
+                .direct_track_removal_keeps_timing(previous, id)
+                .then_some(index);
+        }
         let id = track.canonical_track_id()?;
         let route = previous.route_state.routes.get(index)?;
         let direct_audio = match route.owner {

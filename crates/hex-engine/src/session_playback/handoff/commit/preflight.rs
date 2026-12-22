@@ -225,13 +225,22 @@ impl SessionPlayback {
                 || (!previous.clocks.playing && self.handoff_policy.require_continuous_insert),
         ) {
             (true, _, true) => foreign_arrangement::HeldInstrumentCut::Confirmed,
-            (true, true, false) => foreign_arrangement::HeldInstrumentCut::Offer,
+            (true, true, false) => self
+                .device_transitions
+                .native_removal
+                .and_then(|pending| pending.staged_track_id(previous))
+                .map_or(
+                    foreign_arrangement::HeldInstrumentCut::Offer,
+                    foreign_arrangement::HeldInstrumentCut::FadedTrack,
+                ),
             _ => foreign_arrangement::HeldInstrumentCut::Unsupported,
         };
-        let held_removal = if hosted_cut == foreign_arrangement::HeldInstrumentCut::Unsupported {
-            None
-        } else {
-            foreign_arrangement::held_removal::candidate(self, previous)
+        let held_removal = match hosted_cut {
+            foreign_arrangement::HeldInstrumentCut::Offer
+            | foreign_arrangement::HeldInstrumentCut::Confirmed => {
+                foreign_arrangement::held_removal::candidate(self, previous)
+            }
+            _ => None,
         };
         let hosted_move = if matches!(
             self.handoff_policy.hosted_move,

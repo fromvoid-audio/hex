@@ -211,7 +211,7 @@ impl SessionPlayback {
             self.native_removal_transition_from(previous)
                 .map(RemovalTransition::Device)
                 .or_else(|| {
-                    self.direct_audio_track_removal_from(previous)
+                    self.direct_track_removal_from(previous)
                         .map(RemovalTransition::Track)
                 })
                 .or_else(|| {

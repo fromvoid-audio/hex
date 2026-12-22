@@ -381,7 +381,7 @@ impl SessionPlayback {
                         .any(|binding| binding.is_none())
                         || !self
                             .foreign_runtime_bindings()
-                            .eq(previous.foreign_runtime_bindings())
+                            .eq(previous.foreign_runtime_bindings_except_instrument(staged_track))
                     {
                         return None;
                     }

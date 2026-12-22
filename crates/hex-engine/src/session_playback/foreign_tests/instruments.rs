@@ -4542,6 +4542,79 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
         epoch: 1,
     };
 
+    // Delete the whole first track while both instruments hold notes. The
+    // surviving worker changes track index, but must keep its note and clock.
+    let mut deleted = Editor::new(editor.project().clone(), 16).unwrap();
+    deleted
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            track0,
+        )))
+        .unwrap();
+    let after = prepare_instruments(&deleted, second_id, None, true, 1).unwrap();
+    let mut playing = SessionPlayback::new(Arc::clone(&before)).unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut playing, &mut [[0.0; 2]; 128]).unwrap();
+    assert_eq!(endpoint.notes.len(), 2);
+    let mut next = SessionPlayback::new(after).unwrap();
+    next.handoff_policy.require_continuous_insert = true;
+    let mut blocks = 0;
+    while next.advance_native_removal_from(&mut playing).unwrap() == NativeRemovalProgress::Fading {
+        assert!(blocks < 8, "track fade did not finish");
+        endpoint.render(&mut playing, &mut [[0.0; 2]; 128]).unwrap();
+        blocks += 1;
+    }
+    let cursor = playing.performance_frame();
+    let report = next.try_inherit_state_live_from(&mut playing).unwrap();
+    assert!(!report.running_audio_restart);
+    assert!(blocks > 0);
+    assert!(next.clocks.playing);
+    assert_eq!(next.performance_frame(), cursor);
+    assert_eq!(
+        playing.retired_foreign_instruments().collect::<Vec<_>>(),
+        [expected_binding]
+    );
+    endpoint.notes.clear();
+    endpoint.render(&mut next, &mut [[0.0; 2]; 128]).unwrap();
+    assert!(endpoint.notes.is_empty());
+    assert_eq!(next.performance_frame(), cursor + 128);
+
+    // Removing the last latency-bearing worker changes the output horizon.
+    // The existing confirmed transport cut must still be available.
+    let mut single = Editor::new(editor.project().clone(), 16).unwrap();
+    single
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            track1,
+        )))
+        .unwrap();
+    let mut donor =
+        SessionPlayback::new(prepare_instruments(&single, first_id, None, true, 1).unwrap())
+            .unwrap();
+    donor.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut donor, &mut [[0.0; 2]; 128]).unwrap();
+    single
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            track0,
+        )))
+        .unwrap();
+    let remaining = prepare_instruments(&single, first_id, None, true, 1).unwrap();
+    let mut offer = SessionPlayback::new(Arc::clone(&remaining)).unwrap();
+    offer.handoff_policy.require_continuous_insert = true;
+    assert!(donor.main_output_latency_frames() > offer.main_output_latency_frames());
+    assert!(matches!(
+        offer.try_inherit_state_live_from(&mut donor),
+        Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
+    ));
+    donor.set_playing_at_device_insert_cut(false);
+    SessionPlayback::new(remaining)
+        .unwrap()
+        .try_inherit_state_at_device_insert_cut(&mut donor)
+        .unwrap();
+    assert_eq!(
+        donor.retired_foreign_instruments().next(),
+        Some(expected_binding)
+    );
+
     // Candidate A: Remove target VST3 instrument.
     let mut removed_editor = Editor::new(editor.project().clone(), 16).unwrap();
     removed_editor
