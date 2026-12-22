@@ -986,6 +986,11 @@ fn exact_decode_receipts(ordinary: bool) {
         let mut protected = loan
             .protected_pages(ProtectionRole::Active, first, &extents)
             .unwrap();
+        // A single source straddles two pages in this three-slot cache.
+        // Each rendered span must see the same one-page lookahead.
+        assert_eq!(protected.prefetch_lookahead_pages(), 1);
+        assert!(protected.page(key, 0).is_some());
+        assert_eq!(protected.prefetch_lookahead_pages(), 1);
         assert!(protected.page(key, 2).is_none());
         protected.request_page(key, 2);
     }
@@ -1037,6 +1042,14 @@ fn exact_decode_receipts(ordinary: bool) {
         Err(ReadinessRefusal::StaleEpoch)
     );
     assert!(loan.matches_intent(ProtectionRole::Candidate, second, &extents[..1]));
+    {
+        let mut promotion = loan
+            .prepare_promotion(ProtectionRole::Candidate, second, &extents[..1])
+            .unwrap();
+        let mut pages = promotion.pages();
+        assert_eq!(pages.prefetch_lookahead_pages(), 1);
+        assert!(pages.page(key, 1).is_none());
+    }
     let actual_backing = loan.readiness.roles[ProtectionRole::Candidate.index()]
         .protected
         .as_ptr();

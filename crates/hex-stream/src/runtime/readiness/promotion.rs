@@ -19,11 +19,11 @@ pub struct PreparedRolePromotion<'a> {
 
 impl PreparedRolePromotion<'_> {
     pub fn pages(&mut self) -> ProtectedStreamPages<'_> {
-        ProtectedStreamPages {
-            sources: &self.loan.readiness.catalog.catalog.sources,
-            pages: &mut self.loan.pages,
-            extents: &self.loan.readiness.roles[self.from.index()].protected,
-        }
+        ProtectedStreamPages::new(
+            &self.loan.readiness.catalog.catalog.sources,
+            &mut self.loan.pages,
+            &self.loan.readiness.roles[self.from.index()].protected,
+        )
     }
 
     pub fn commit(self) {
@@ -434,11 +434,11 @@ impl ConstructorPageLoan {
         self.readiness
             .installed(&self.pages, role, stamp, extents)
             .then_some(())?;
-        Some(ProtectedStreamPages {
-            sources: &self.readiness.catalog.catalog.sources,
-            pages: &mut self.pages,
-            extents: &self.readiness.roles[role.index()].protected,
-        })
+        Some(ProtectedStreamPages::new(
+            &self.readiness.catalog.catalog.sources,
+            &mut self.pages,
+            &self.readiness.roles[role.index()].protected,
+        ))
     }
 
     /// Pure exact intent observation; neither a receipt nor engine demand proof.

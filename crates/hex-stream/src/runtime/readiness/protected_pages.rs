@@ -7,12 +7,33 @@ use hex_engine::StreamResourceKey;
 /// Exact protected borrowed samples. No endpoint ownership, pin mutation,
 /// scheduling, catalog clone or disposal operation is exposed.
 pub struct ProtectedStreamPages<'a> {
-    pub(super) sources: &'a [hex_engine::StreamedSourceMetadata],
-    pub(super) pages: &'a mut StreamCallbackPages,
-    pub(super) extents: &'a [StreamResourceExtent],
+    sources: &'a [hex_engine::StreamedSourceMetadata],
+    pages: &'a mut StreamCallbackPages,
+    extents: &'a [StreamResourceExtent],
+    depth: usize,
 }
 
-impl ProtectedStreamPages<'_> {
+impl<'a> ProtectedStreamPages<'a> {
+    pub(super) fn new(
+        sources: &'a [hex_engine::StreamedSourceMetadata],
+        pages: &'a mut StreamCallbackPages,
+        extents: &'a [StreamResourceExtent],
+    ) -> Self {
+        // Capacity and the protected set are fixed for this borrow. Queue
+        // headroom can change after each request and is checked at use.
+        let depth = lookahead_depth(
+            pages.endpoint.cache_capacity(),
+            distinct_source_count(extents),
+        )
+        .min(MAX_LOOKAHEAD_PAGES);
+        Self {
+            sources,
+            pages,
+            extents,
+            depth,
+        }
+    }
+
     // Readiness admits only strictly sorted, unique source/page pairs.
     fn contains(&self, source: StreamResourceKey, index: u64) -> bool {
         self.extents
@@ -88,8 +109,7 @@ impl MediaPages for ProtectedStreamPages<'_> {
         if !self.pages.endpoint.can_accept_prefetch() {
             return;
         }
-        let active_sources = distinct_source_count(self.extents);
-        let depth = lookahead_depth(self.pages.endpoint.cache_capacity(), active_sources);
+        let depth = self.depth;
         let source = StreamResourceKey::Audio(key);
         if depth >= 2 && index > 0 && self.contains(source, index - 1) {
             let Ok(row) = self
@@ -151,9 +171,7 @@ impl MediaPages for ProtectedStreamPages<'_> {
         if !self.pages.endpoint.can_accept_prefetch() {
             return 0;
         }
-        let active_sources = distinct_source_count(self.extents);
-        lookahead_depth(self.pages.endpoint.cache_capacity(), active_sources)
-            .min(MAX_LOOKAHEAD_PAGES)
+        self.depth
     }
 
     fn prefetch_exact_page(&mut self, key: StreamSourceKey, index: u64) {
