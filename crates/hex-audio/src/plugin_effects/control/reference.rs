@@ -96,17 +96,7 @@ impl NativeEffectReference<'_> {
         }
     }
     pub(crate) fn matches_prepared(&self, node: &hex_lattice::PreparedRuntimeInstance) -> bool {
-        let config = self.configuration();
-        node.owner == config.identity.owner()
-            && node.device_id == config.identity.device_id()
-            && node.device_type == config.state.type_id()
-            && node.sample_rate == config.sample_rate
-            && matches!(&node.definition,
-                Some(hex_lattice::PreparedProcessorFactory::Foreign(prepared)) if *prepared == config.prepared)
-            && node
-                .configuration
-                .as_deref()
-                .is_some_and(|state| config.matches_processing_state(state))
+        self.configuration().matches_prepared(node)
     }
     pub(crate) fn binding(&self) -> Binding {
         self.configuration().binding
@@ -145,5 +135,23 @@ impl<'a> NativeEffectDefinition<'a> {
                 control.inner.worker.binding() == control.binding(),
             ),
         }))
+    }
+}
+
+impl Configuration {
+    pub(in crate::plugin_effects) fn matches_prepared(
+        &self,
+        node: &hex_lattice::PreparedRuntimeInstance,
+    ) -> bool {
+        node.owner == self.identity.owner()
+            && node.device_id == self.identity.device_id()
+            && node.device_type == self.state.type_id()
+            && node.sample_rate == self.sample_rate
+            && matches!(&node.definition,
+                Some(hex_lattice::PreparedProcessorFactory::Foreign(prepared)) if *prepared == self.prepared)
+            && node
+                .configuration
+                .as_deref()
+                .is_some_and(|state| self.matches_processing_state(state))
     }
 }

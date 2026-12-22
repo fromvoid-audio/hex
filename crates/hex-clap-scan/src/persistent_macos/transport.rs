@@ -27,7 +27,7 @@ impl PersistentClapSession {
                 self.kill_and_reap(SessionPhase::Crashed);
                 return Err(PersistentError::Crashed {
                     direct_reaped: self.direct_reaped,
-                    exit_code: self.last_exit_code,
+                    exit_code: self.exit_status.and_then(|s| s.code()),
                     stderr: self.captured_stderr.clone(),
                 });
             }
@@ -48,7 +48,7 @@ impl PersistentClapSession {
                 self.kill_and_reap(SessionPhase::Crashed);
                 return Err(PersistentError::Crashed {
                     direct_reaped: self.direct_reaped,
-                    exit_code: self.last_exit_code,
+                    exit_code: self.exit_status.and_then(|s| s.code()),
                     stderr: self.captured_stderr.clone(),
                 });
             }
@@ -85,7 +85,7 @@ impl PersistentClapSession {
                 self.kill_and_reap(SessionPhase::Crashed);
                 Err(PersistentError::Crashed {
                     direct_reaped: self.direct_reaped,
-                    exit_code: self.last_exit_code,
+                    exit_code: self.exit_status.and_then(|s| s.code()),
                     stderr: self.captured_stderr.clone(),
                 })
             }
@@ -170,22 +170,22 @@ impl PersistentClapSession {
     pub(super) fn wait_or_kill_and_reap(&mut self, grace: Duration) -> (bool, Option<i32>) {
         let mut stdout = self.stdout.take();
         let Some(mut child) = self.child.take() else {
-            return (self.direct_reaped, self.last_exit_code);
+            return (self.direct_reaped, self.exit_status.and_then(|s| s.code()));
         };
         let status = wait_child_with_eof_sentinel(&mut child, stdout.as_mut(), grace);
         drop(stdout);
         match status {
             Ok(st) => {
                 self.direct_reaped = true;
-                self.last_exit_code = st.code();
+                self.exit_status = Some(st);
             }
             Err(_) => {
                 self.direct_reaped = false;
-                self.last_exit_code = None;
+                self.exit_status = None;
             }
         }
         self.collect_stderr();
-        (self.direct_reaped, self.last_exit_code)
+        (self.direct_reaped, self.exit_status.and_then(|s| s.code()))
     }
 
     pub(super) fn kill_and_reap(&mut self, terminal: SessionPhase) {
@@ -196,11 +196,11 @@ impl PersistentClapSession {
             match wait_child_eintr(&mut child) {
                 Ok(st) => {
                     self.direct_reaped = true;
-                    self.last_exit_code = st.code();
+                    self.exit_status = Some(st);
                 }
                 Err(_) => {
                     self.direct_reaped = false;
-                    self.last_exit_code = None;
+                    self.exit_status = None;
                 }
             }
         }

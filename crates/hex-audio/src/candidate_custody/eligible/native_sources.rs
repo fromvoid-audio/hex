@@ -14,6 +14,7 @@ use hex_plugin_worker::macos::build_identity::InstanceBuild;
 use std::sync::{TryLockError, atomic::AtomicU8};
 
 mod capture;
+mod clap;
 mod custody;
 mod retiring_edits;
 mod root;
@@ -331,6 +332,7 @@ impl Bank {
     }
 }
 enum Owner {
+    Clap(Box<crate::plugin_effects::ClapEffect>),
     Pending(Box<Pending>),
     Prepared(native::Prepared),
     Quiescent(native::Quiescent),

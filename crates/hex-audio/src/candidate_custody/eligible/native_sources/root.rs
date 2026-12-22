@@ -152,8 +152,16 @@ impl CandidateRoot {
         &self,
         binding: Binding,
     ) -> Result<(bool, bool), crate::prepared::NativeControlError> {
-        self.try_with_native_source_endpoint(binding, |loaned, endpoint| {
-            (loaned, endpoint.transport_is_live_on_control())
+        self.try_read_active_source(binding, |owner| match owner {
+            Owner::Clap(effect) => Ok((effect.loaned(), !effect.worker.is_revoked())),
+            Owner::Effect(effect) => Ok((
+                false,
+                NativeEffectReference::Unsplit(effect).transport_is_live_on_control(),
+            )),
+            Owner::Loaned(control) => Ok((true, control.transport_is_live_on_control())),
+            _ => Err(crate::prepared::NativeControlError::failed(
+                "native source is not constructed",
+            )),
         })
     }
 
@@ -223,6 +231,41 @@ impl CandidateRoot {
         read: impl FnOnce(bool, NativeEffectReference<'_>) -> T,
     ) -> Result<T, crate::prepared::NativeControlError> {
         use crate::prepared::NativeControlError;
+        self.try_read_active_source(binding, |owner| match owner {
+            Owner::Effect(effect) => Ok(read(false, NativeEffectReference::Unsplit(effect))),
+            Owner::Loaned(control) => Ok(read(true, NativeEffectReference::Loaned(control))),
+            _ => Err(NativeControlError::failed(
+                "native source is not a constructed vst3 effect",
+            )),
+        })
+    }
+
+    pub(crate) fn clap_editor_on_control(
+        &self,
+        binding: Binding,
+        visible: Option<bool>,
+    ) -> Result<crate::plugin_worker::ClapEditorStatus, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        self.try_read_active_source(binding, |owner| {
+            let Owner::Clap(effect) = owner else {
+                return Err(NativeControlError::failed("clap editor source differs"));
+            };
+            if let Some(visible) = visible {
+                effect
+                    .worker
+                    .request_editor(visible)
+                    .map_err(|_| NativeControlError::failed("clap editor request refused"))?;
+            }
+            Ok(effect.worker.editor_status())
+        })
+    }
+
+    fn try_read_active_source<T>(
+        &self,
+        binding: Binding,
+        read: impl FnOnce(&Owner) -> Result<T, crate::prepared::NativeControlError>,
+    ) -> Result<T, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let work = self
             .0
             .eligible
@@ -252,20 +295,25 @@ impl CandidateRoot {
         {
             return Err(NativeControlError::failed("native source is not active"));
         }
-        let endpoint = match work.sources.cells[index].owner.as_ref() {
-            Some(Owner::Effect(owner)) => (false, NativeEffectReference::Unsplit(owner)),
-            Some(Owner::Loaned(owner)) => (true, NativeEffectReference::Loaned(owner)),
+        let owner = work.sources.cells[index]
+            .owner
+            .as_ref()
+            .ok_or_else(|| NativeControlError::failed("native source is not constructed"))?;
+        let (actual, identity) = match owner {
+            Owner::Effect(effect) => (effect.binding(), effect.identity()),
+            Owner::Loaned(control) => (control.binding(), control.identity()),
+            Owner::Clap(effect) => (effect.binding(), effect.identity()),
             _ => {
                 return Err(NativeControlError::failed(
                     "native source is not constructed",
                 ));
             }
         };
-        if endpoint.1.binding() != binding || slot.identity != Some(endpoint.1.identity()) {
+        if actual != binding || slot.identity != Some(identity) {
             return Err(NativeControlError::failed("native source binding differs"));
         }
         drop(bank);
-        Ok(read(endpoint.0, endpoint.1))
+        read(owner)
     }
     #[cfg(feature = "allocation-probe")]
     pub(crate) fn native_source_completed_blocks(&self, binding: Binding) -> Option<u64> {

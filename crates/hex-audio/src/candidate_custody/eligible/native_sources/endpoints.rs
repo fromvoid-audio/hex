@@ -470,18 +470,27 @@ impl Custody {
                     "native endpoint is not available",
                 ));
             }
-            let Some(Owner::Effect(effect)) = work.sources.cells[index].owner.as_ref() else {
-                return Err(NativeControlError::failed(
-                    "native effect source owner differs",
-                ));
+            let (actual, identity, storage) = match work.sources.cells[index].owner.as_ref() {
+                Some(Owner::Clap(effect)) if !effect.loaned() => {
+                    (effect.binding(), effect.identity(), Some(effect.storage))
+                }
+                Some(Owner::Effect(effect)) if slot.cancellation.is_some() => (
+                    effect.binding(),
+                    effect.identity(),
+                    effect.constructor_storage_on_control(),
+                ),
+                _ => {
+                    return Err(NativeControlError::failed(
+                        "native effect source owner differs",
+                    ));
+                }
             };
-            if effect.binding() != binding || slot.identity != Some(effect.identity()) {
+            if actual != binding || slot.identity != Some(identity) {
                 return Err(NativeControlError::failed(
                     "native effect source binding differs",
                 ));
             }
-            let bytes = effect
-                .constructor_storage_on_control()
+            let bytes = storage
                 .and_then(|s| s.data_bytes())
                 .and_then(|n| {
                     n.checked_add(std::mem::size_of::<Endpoint>())?
@@ -492,11 +501,6 @@ impl Custody {
             if bytes > limits.max_retained_data_bytes {
                 return Err(NativeControlError::failed(
                     "native endpoint data reservation exceeded",
-                ));
-            }
-            if slot.cancellation.is_none() {
-                return Err(NativeControlError::failed(
-                    "native cancellation owner missing",
                 ));
             }
             slot.starting = true;
@@ -515,6 +519,11 @@ impl Custody {
             paused_source: None,
         }));
         let outcome = catch_unwind(AssertUnwindSafe(|| match cell.owner.take() {
+            Some(Owner::Clap(mut effect)) => {
+                envelope.0.callback = effect.loan().ok().map(NativeEffectEntry::new);
+                cell.owner = Some(Owner::Clap(effect));
+                envelope.0.callback.is_some()
+            }
             Some(Owner::Effect(effect)) => match effect.loan_on_control() {
                 Ok((control, callback)) => {
                     cell.owner = Some(Owner::Loaned(control));
@@ -576,17 +585,25 @@ impl Custody {
         let Some(cell) = work.sources.cells.get_mut(index) else {
             return Err(endpoint);
         };
-        let Some(Owner::Loaned(control)) = cell.owner.as_ref() else {
+        let Some(callback) = endpoint.0.callback.as_ref().map(|entry| entry.callback()) else {
             return Err(endpoint);
         };
-        let backing = control
-            .storage()
+        let (prepared, storage) = match cell.owner.as_ref() {
+            Some(Owner::Clap(effect)) if effect.loaned() && effect.matches_callback(callback) => {
+                (effect.prepared(), effect.storage)
+            }
+            Some(Owner::Loaned(control)) if control.matches_callback(callback) => {
+                (control.prepared(), control.storage())
+            }
+            _ => return Err(endpoint),
+        };
+        let backing = storage
             .data_bytes()
             .and_then(|n| n.checked_add(std::mem::size_of::<Endpoint>()))
             .and_then(|n| n.checked_add(std::mem::size_of::<EndpointSignal>()))
             .and_then(|n| n.checked_add(hex_plugin_host::NATIVE_DIAGNOSTIC_DATA_BYTES));
         if slot.binding != Some(endpoint.0.binding)
-            || slot.processor != Some(control.prepared())
+            || slot.processor != Some(prepared)
             || backing.is_none_or(|bytes| bytes > limits.max_retained_data_bytes)
             || !slot.endpoint_loaned
             || cell.pending
@@ -594,11 +611,6 @@ impl Custody {
                 .endpoint_return
                 .as_ref()
                 .is_some_and(|signal| Arc::ptr_eq(signal, &endpoint.0.signal))
-            || !endpoint
-                .0
-                .callback
-                .as_ref()
-                .is_some_and(|callback| control.matches_callback(callback.callback()))
         {
             return Err(endpoint);
         }
@@ -608,6 +620,14 @@ impl Custody {
             return Err(endpoint);
         };
         match cell.owner.take() {
+            Some(Owner::Clap(mut effect)) => {
+                let result = effect.reunite(callback.into_callback());
+                cell.owner = Some(Owner::Clap(effect));
+                if let Err(callback) = result {
+                    endpoint.0.callback = Some(NativeEffectEntry::new(callback));
+                    return Err(endpoint);
+                }
+            }
             Some(Owner::Loaned(control)) => match control.reunite(callback.into_callback()) {
                 Ok(effect) => cell.owner = Some(Owner::Effect(effect)),
                 Err((control, callback)) => {

@@ -529,6 +529,15 @@ impl Custody {
                         cell.owner = Some(Owner::Refused(owner.cancel_retained_on_control()));
                     }
                     let disposed = match cell.owner.as_mut() {
+                        Some(Owner::Clap(effect)) if !effect.loaned() => {
+                            let status = effect.worker.retire_on_control().ok_or(
+                                hex_plugin_host::Error::Protocol("missing clap helper exit status"),
+                            )?;
+                            Some(PreparationDisposal::Reaped(native::Retirement {
+                                status,
+                                terminal: None,
+                            }))
+                        }
                         Some(Owner::Refused(owner)) => owner.poll_disposal_on_control()?,
                         Some(Owner::WorkerRefused(owner)) => owner.poll_disposal_on_control()?,
                         Some(Owner::Effect(owner)) => {

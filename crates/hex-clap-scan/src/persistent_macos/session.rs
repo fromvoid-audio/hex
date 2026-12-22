@@ -30,7 +30,7 @@ pub struct PersistentClapSession {
     pub(super) stdout: Option<ChildStdout>,
     pub(super) stderr_reader: Option<JoinHandle<Vec<u8>>>,
     pub(super) direct_reaped: bool,
-    pub(super) last_exit_code: Option<i32>,
+    pub(super) exit_status: Option<std::process::ExitStatus>,
     pub(super) captured_stderr: String,
 }
 
@@ -153,7 +153,7 @@ impl PersistentClapSession {
             stdout,
             stderr_reader: Some(stderr_reader),
             direct_reaped: false,
-            last_exit_code: None,
+            exit_status: None,
             captured_stderr: String::new(),
         })
     }
@@ -286,6 +286,14 @@ impl PersistentClapSession {
 
     pub fn is_direct_reaped(&self) -> bool {
         self.direct_reaped
+    }
+
+    /// Direct child status only after wait. Terminate any session left alive by a failed RPC.
+    pub fn reap_on_control(&mut self) -> Option<std::process::ExitStatus> {
+        if self.child.is_some() {
+            self.kill_and_reap(SessionPhase::Closed);
+        }
+        self.exit_status
     }
 
     pub fn captured_stderr(&self) -> &str {

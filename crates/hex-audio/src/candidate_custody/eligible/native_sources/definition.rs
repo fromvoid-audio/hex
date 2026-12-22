@@ -43,6 +43,7 @@ impl Bank {
             return Err("native effect selection capacity exceeded".into());
         }
         let mut selected = Vec::new();
+        let mut clap = Vec::new();
         selected
             .try_reserve_exact(bindings.len())
             .map_err(|_| "native effect selection allocation refused")?;
@@ -57,6 +58,14 @@ impl Bank {
                 return Err("native effect source is not constructed".into());
             }
             let effect = match work.cells[index].owner.as_ref() {
+                Some(Owner::Clap(effect))
+                    if effect.binding() == *binding && slot.identity == Some(effect.identity()) =>
+                {
+                    clap.try_reserve(1)
+                        .map_err(|_| "clap selection allocation refused")?;
+                    clap.push(effect.as_ref());
+                    continue;
+                }
                 Some(Owner::Effect(effect)) => {
                     crate::plugin_effects::NativeEffectReference::Unsplit(effect)
                 }
@@ -71,6 +80,7 @@ impl Bank {
             selected.push(effect);
         }
         NativeEffectDefinition::from_root_sources(selected)
+            .and_then(|d| d.including_clap(clap))
             .map_err(|error| format!("native effect definition refused: {error}"))
     }
 }
