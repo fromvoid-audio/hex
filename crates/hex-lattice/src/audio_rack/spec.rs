@@ -39,28 +39,6 @@ struct AudioRackValidationState {
 }
 
 impl AudioRackSpec {
-    /// An empty parallel insert. Branch zero carries the original signal,
-    /// branch one holds the serial effects. Both start at half gain.
-    pub fn effect_container(
-        rack_id: NonZeroU64,
-        sample_rate: u32,
-        branch_ids: [NonZeroU64; AUDIO_RACK_BRANCH_COUNT],
-    ) -> Self {
-        Self {
-            rack_id,
-            sample_rate,
-            bypassed: false,
-            branches: branch_ids.map(|branch_id| AudioRackBranchSpec {
-                branch_id,
-                gain: 0.5,
-                muted: false,
-                devices: Vec::new(),
-            }),
-            macros: Vec::new(),
-            variations: Vec::new(),
-        }
-    }
-
     /// Validate rack metadata, unique rack/branch/child identities across all
     /// levels, finite gains, device/nested caps, and bounded nesting depth.
     pub fn validate(&self, limits: &AudioRackLimits) -> Result<(), AudioRackError> {

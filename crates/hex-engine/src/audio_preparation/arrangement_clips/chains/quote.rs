@@ -44,7 +44,17 @@ impl ChainCustody {
             state
                 .require_asset_free_processing()
                 .map_err(|_| AudioStorageError::UnsupportedGraph)?;
-            let (payload, processor) = if state.type_id() == hex_devices::utility::UTILITY_TYPE_ID {
+            let (payload, processor) = if state.type_id() == hex_devices::container::TYPE_ID {
+                hex_devices::container::prepare_owned(state, &[], 0)
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+                largest_copy = largest_copy.max(state.payload().len());
+                (
+                    state.payload().len(),
+                    Some(parts(OwnedShared::<
+                        hex_lattice::container::PreparedContainer,
+                    >::declared_parts())?),
+                )
+            } else if state.type_id() == hex_devices::utility::UTILITY_TYPE_ID {
                 let migrated = hex_devices::utility::UTILITY_DEFINITION
                     .migrate_state(state)
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?;

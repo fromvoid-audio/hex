@@ -20,10 +20,6 @@ pub enum AudioRackEdit {
         index: usize,
         bypassed: bool,
     },
-    /// Change both container gains in one reversible edit.
-    SetContainerMix {
-        wet: f32,
-    },
     SetBranchGain {
         branch: usize,
         gain: f32,
@@ -223,18 +219,6 @@ impl AudioRackHistory {
                     .get_mut(index)
                     .ok_or(AudioRackError::InvalidEditIndex)?;
                 device.bypassed = bypassed;
-            }
-            AudioRackEdit::SetContainerMix { wet } => {
-                if !candidate.branches[0].devices.is_empty()
-                    || candidate.branches.iter().any(|b| b.muted)
-                {
-                    return Err(AudioRackError::InvalidNestedState);
-                }
-                if !(0.0..=1.0).contains(&wet) {
-                    return Err(AudioRackError::InvalidGain);
-                }
-                candidate.branches[0].gain = 1.0 - wet;
-                candidate.branches[1].gain = wet;
             }
             AudioRackEdit::SetBranchGain { branch, gain } => {
                 let slot = candidate

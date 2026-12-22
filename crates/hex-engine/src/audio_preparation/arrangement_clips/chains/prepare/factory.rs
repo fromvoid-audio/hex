@@ -183,7 +183,9 @@ pub(super) fn native_effect_metadata(
     migrated_type: hex_lattice_contract::DeviceTypeId,
     utility_definition: &hex_devices::utility::UtilityDefinition,
 ) -> Result<&dyn NativeDeviceMetadata, AudioStorageError> {
-    if migrated_type == hex_devices::utility::UTILITY_TYPE_ID {
+    if migrated_type == hex_devices::container::TYPE_ID {
+        Ok(&hex_devices::container::DEFINITION)
+    } else if migrated_type == hex_devices::utility::UTILITY_TYPE_ID {
         Ok(utility_definition)
     } else if migrated_type == hex_devices::saturator::SATURATOR_TYPE_ID {
         Ok(&hex_devices::saturator::SATURATOR_DEFINITION)

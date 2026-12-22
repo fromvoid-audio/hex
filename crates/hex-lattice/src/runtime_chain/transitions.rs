@@ -196,7 +196,9 @@ impl NativeRuntimeChain {
         right: &RuntimeEntry,
         continuation: Option<&ForeignConfigurationContinuation<'_>>,
     ) -> bool {
-        left.owner == right.owner
+        left.close_container == right.close_container
+        && left.close_outer == right.close_outer
+        && left.owner == right.owner
         && left.device_id == right.device_id
         && left.device_type == right.device_type
         && left.runtime_version == right.runtime_version

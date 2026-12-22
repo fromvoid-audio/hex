@@ -26,6 +26,8 @@ impl<'a> NativeRuntimeStorage<'a> {
 impl<'a> NativeRuntimeEntryStorage<'a> {
     fn new(entry: &RuntimeEntry) -> NativeRuntimeEntryStorage<'_> {
         let RuntimeEntry {
+            close_container: _,
+            close_outer: _,
             modulation: _,
             automation: _,
             automation_frozen: _,
@@ -228,6 +230,7 @@ impl NativeRuntimeChain {
             declared_pair_bytes: _,
             direct_commit: _,
             direct_has_hooks: _,
+            has_containers: _,
         } = self;
         NativeRuntimeStorage { chain: self }
     }

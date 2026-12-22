@@ -6,6 +6,9 @@ use hex_lattice::NativeRuntimeEntryStorage;
 pub(crate) fn pair_bytes(
     entry: &NativeRuntimeEntryStorage<'_>,
 ) -> Result<Option<(usize, usize)>, AudioStorageError> {
+    if let Some(container) = entry.owned_runtime::<hex_lattice::container::ContainerRuntime>() {
+        return Ok(Some((container.control_storage(), 0)));
+    }
     let limiter = entry
         .owned_runtime::<hex_devices::limiter::LimiterRuntime>()
         .map(|runtime| runtime.control_storage().ok_or(AudioStorageError::Overflow))
@@ -169,7 +172,8 @@ pub(crate) fn pair_bytes(
 
 /// Recognition only; constructor origin and strict state validation remain separate.
 pub(crate) fn is_closed_type(id: hex_lattice_contract::DeviceTypeId) -> bool {
-    id == hex_devices::utility::UTILITY_TYPE_ID
+    id == hex_devices::container::TYPE_ID
+        || id == hex_devices::utility::UTILITY_TYPE_ID
         || id == hex_devices::reverb::REVERB_TYPE_ID
         || id == hex_devices::saturator::SATURATOR_TYPE_ID
         || id == hex_devices::auto_pan::AUTO_PAN_TYPE_ID

@@ -957,3 +957,78 @@ fn grouped_faded_pcm_preserves_closed_foreign_track_return_and_main_roots() {
         );
     }
 }
+
+#[test]
+fn container_keeps_foreign_worker_identity_and_delays_only_the_dry_path() {
+    for (mix, expected) in [(0.0, 1.0), (50.0, 0.625), (100.0, 0.25)] {
+        let (project, _, facts) = setup(0);
+        let mut editor = Editor::new(project, 8).unwrap();
+        let track = editor.project().tracks()[0].id();
+        let child = editor.project().tracks()[0].devices()[0].id();
+        let definition = &hex_devices::container::DEFINITION;
+        let state = definition
+            .patch_parameter(
+                &definition.default_state().unwrap(),
+                hex_lattice::container::MIX,
+                ParameterValue::Float(mix),
+            )
+            .unwrap();
+        let Created::Device(parent) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: Some(child),
+                state,
+            }))
+            .unwrap()
+        else {
+            panic!("container")
+        };
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::ReparentDevice {
+                device: child,
+                parent: Some(parent),
+            }))
+            .unwrap();
+        let defs: [&dyn NativeDeviceDefinition; 2] = [definition, &facts];
+        let registry = NativeDeviceRegistry::new(&defs).unwrap();
+        let mut custody = ChainCustody::default();
+        let chain = custody
+            .prepare_with_effects(
+                editor.project().tracks()[0].devices(),
+                facts.identity.owner(),
+                48000,
+                Some(&registry),
+            )
+            .unwrap();
+        let mut runtime = hex_lattice::NativeRuntimeChain::new_prepared(chain.to_vec()).unwrap();
+        let mut borrowed = Borrowed {
+            expected: &facts,
+            configuration_address: None,
+            ring: [[0.0; 2]; 19],
+            cursor: 0,
+            visited: 0,
+        };
+        let mut output = [[0.0; 2]; 32];
+        output[0] = [1.0, -1.0];
+        for frames in output.chunks_mut(8) {
+            runtime.begin_block();
+            for index in 0..2 {
+                runtime
+                    .process_range_with_foreign(
+                        index..index + 1,
+                        frames,
+                        0,
+                        None,
+                        None,
+                        &mut borrowed,
+                    )
+                    .unwrap();
+            }
+            runtime.commit_block();
+        }
+        let mut oracle = [[0.0; 2]; 32];
+        oracle[19] = [expected, -expected];
+        assert_eq!(output, oracle);
+        assert_eq!(borrowed.visited, 32);
+    }
+}

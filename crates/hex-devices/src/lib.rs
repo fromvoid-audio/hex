@@ -32,6 +32,7 @@ pub mod channel_eq;
 pub mod chorus;
 pub mod clipper;
 pub mod compressor;
+pub mod container;
 pub mod declick;
 pub mod delay;
 pub mod device_previews;
@@ -107,7 +108,8 @@ pub use installed::{
     publish_template_on_control,
 };
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 29] = [
+    &container::DEFINITION,
     &utility::UTILITY_DEFINITION,
     &eq8::EQ8_DEFINITION,
     &eq::EQ_DEFINITION,

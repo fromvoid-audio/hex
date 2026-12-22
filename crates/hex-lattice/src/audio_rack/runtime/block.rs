@@ -46,33 +46,6 @@ impl AudioRackRuntime {
     /// (including nested racks) and sum their weighted outputs. Zero callback
     /// allocations.
     pub fn process_block(&mut self, frames: &mut [StereoFrame]) -> Result<(), AudioRackError> {
-        self.render_block(frames, None)
-    }
-
-    /// Render one normalized wet proportion per frame, overriding both
-    /// branch gains. Refuse non-container routing before advancing history.
-    pub fn process_container_block(
-        &mut self,
-        frames: &mut [StereoFrame],
-        mix: &[f32],
-    ) -> Result<(), AudioRackError> {
-        if !self.branches[0].stages.is_empty() || self.branches.iter().any(|b| b.muted) {
-            return Err(AudioRackError::InvalidNestedState);
-        }
-        if frames.len() > self.max_block_frames {
-            return Err(AudioRackError::BlockTooLarge);
-        }
-        if mix.len() != frames.len() || mix.iter().any(|v| !(0.0..=1.0).contains(v)) {
-            return Err(AudioRackError::InvalidGain);
-        }
-        self.render_block(frames, Some(mix))
-    }
-
-    fn render_block(
-        &mut self,
-        frames: &mut [StereoFrame],
-        mix: Option<&[f32]>,
-    ) -> Result<(), AudioRackError> {
         if !self.block_started {
             return Err(AudioRackError::BlockNotStarted);
         }
@@ -128,12 +101,7 @@ impl AudioRackRuntime {
         };
         let buf_a = &self.branches[0].scratch[..len];
         let buf_b = &self.branches[1].scratch[..len];
-        if let Some(mix) = mix {
-            for (((dst, a), b), &wet) in frames.iter_mut().zip(buf_a).zip(buf_b).zip(mix) {
-                let dry = 1.0 - wet;
-                *dst = [a[0] * dry + b[0] * wet, a[1] * dry + b[1] * wet];
-            }
-        } else if gain_a == 0.0 && gain_b == 0.0 {
+        if gain_a == 0.0 && gain_b == 0.0 {
             frames.fill([0.0; 2]);
         } else if gain_a == 0.0 {
             for (dst, &b) in frames.iter_mut().zip(buf_b) {

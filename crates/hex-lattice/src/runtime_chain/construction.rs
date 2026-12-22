@@ -19,6 +19,7 @@ impl NativeRuntimeChain {
     pub fn empty() -> Self {
         Self {
             entries: Vec::new(),
+            has_containers: false,
             stateful_count: 0,
             declared_pair_bytes: 0,
             direct_commit: false,
@@ -359,6 +360,8 @@ impl NativeRuntimeChain {
             }
             let has_host_bypass = instance.automation.has_host_bypass();
             entries.push(RuntimeEntry {
+                close_container: None,
+                close_outer: None,
                 modulation,
                 automation: instance.automation,
                 automation_frozen: false,
@@ -413,7 +416,37 @@ impl NativeRuntimeChain {
                 runtime,
             });
         }
+        let mut has_containers = false;
+        for start in 0..entries.len() {
+            let (prefix, rest) = entries.split_at_mut(start + 1);
+            let parent = &mut prefix[start];
+            let Some(container) = parent.container_mut() else {
+                continue;
+            };
+            if container.children == 0 {
+                continue;
+            }
+            let children = rest
+                .get_mut(..container.children)
+                .ok_or(DeviceContractError::InvalidDescriptor)?;
+            let delay = children
+                .iter()
+                .try_fold(0usize, |total, child| {
+                    total.checked_add(child.algorithmic_latency_frames? as usize)
+                })
+                .ok_or(DeviceContractError::UnsupportedProcessingClass)?;
+            container.set_latency(delay)?;
+            let last = children
+                .last_mut()
+                .ok_or(DeviceContractError::InvalidDescriptor)?;
+            parent.close_outer = last.close_container;
+            last.close_container = NonZeroU32::new(
+                u32::try_from(start + 1).map_err(|_| DeviceContractError::InvalidDescriptor)?,
+            );
+            has_containers = true;
+        }
         Ok(Self {
+            has_containers,
             entries,
             stateful_count,
             declared_pair_bytes,
