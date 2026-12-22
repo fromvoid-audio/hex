@@ -84,6 +84,15 @@ impl History {
                     p.render_ns,
                     p.post_render_ns
                 );
+                if let Some(workers) = p.workers {
+                    let _ = write!(
+                        text,
+                        " parallel_waves={} inline_waves={} worker_join_ns={:?}",
+                        workers.parallel_waves, workers.inline_waves, workers.join_ns
+                    );
+                } else {
+                    text.push_str(" worker_pool=unavailable");
+                }
             }
             text.push('\n');
         }
@@ -136,11 +145,24 @@ mod tests {
                     begin_block_ns: Some(200000),
                     render_ns: Some(2700000),
                     post_render_ns: Some(1100000),
+                    workers: None,
                 }),
             },
         };
         for sequence in 0..=16 {
             event.sequence = sequence;
+            if sequence == 16
+                && let AudioDiagnosticKind::CallbackTiming {
+                    phases: Some(ref mut phases),
+                    ..
+                } = event.kind
+            {
+                phases.workers = Some(hex_audio::audio_diagnostics::WorkerTiming {
+                    parallel_waves: 3,
+                    inline_waves: 1,
+                    join_ns: Some(850000),
+                });
+            }
             history.observe(event);
         }
         event.kind = AudioDiagnosticKind::CallbackTiming {
@@ -154,6 +176,8 @@ mod tests {
         assert_eq!(text.matches("entry_age_ms=20").count(), 16);
         assert!(!text.contains("seq=0 "));
         assert!(text.contains("seq=16 "));
+        assert_eq!(text.matches("worker_pool=unavailable").count(), 15);
+        assert!(text.contains("parallel_waves=3 inline_waves=1 worker_join_ns=Some(850000)"));
         assert!(text.contains("render_ns=Some(2700000)"));
         assert!(text.contains("post_render_ns=Some(1100000)"));
         assert!(text.contains("start_interval_ns=Some(3500000)"));

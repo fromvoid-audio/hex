@@ -180,7 +180,6 @@ impl TransportAndDiagnostics {
         (&self.status, &mut self.route_transitions)
     }
 
-    #[cfg(test)]
     #[inline]
     pub fn wave_pool(&self) -> Option<&crate::worker_pool::AudioWorkerPool> {
         self.wave_pool.as_ref()

@@ -531,6 +531,10 @@ impl WaveExecutor for AudioWorkerPool {
         let mut wait_spins = 0_u32;
         let mut wait_start: Option<Instant> = None;
         let mut stalled_wave = false;
+        let join_start = self.timing.as_mut().and_then(|(clock, timing)| {
+            timing.parallel_waves = timing.parallel_waves.saturating_add(1);
+            (completed_tasks < pushed_tasks && timing.join_ns.is_some()).then(|| clock.try_now_ns())
+        });
 
         while completed_tasks < pushed_tasks {
             let mut any = self.poll_dispatched_replies(
@@ -630,6 +634,14 @@ impl WaveExecutor for AudioWorkerPool {
                 }
             }
             break;
+        }
+
+        if let Some(start) = join_start
+            && let Some((clock, timing)) = &mut self.timing
+        {
+            timing.join_ns = timing
+                .join_ns
+                .and_then(|total| total.checked_add(clock.try_elapsed_ns(start)?));
         }
 
         if sample && !stalled_wave && !self.shared.worker_exited.load(Acquire) {

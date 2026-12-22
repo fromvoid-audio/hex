@@ -79,6 +79,7 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
         let timing = status
             .audio_diagnostics_flags()
             .contains(AudioDiagnosticsFlags::TIMING_OR_MISSES);
+        callback.begin_worker_timing(timing.then_some(callback_clock));
         let start_interval_ns = callback_start_interval(
             previous_callback_start,
             (timing && start_ns.is_some()).then_some(start),
@@ -206,6 +207,7 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
                     begin_block_ns,
                     render_ns,
                     post_render_ns,
+                    workers: callback.worker_timing(),
                 }),
             );
         }

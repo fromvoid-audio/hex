@@ -87,6 +87,16 @@ pub enum PublicationWaitReason {
     RuntimeHandoff(PlaybackHandoffError),
 }
 
+/// Coordinator work across all chunks in one physical output buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkerTiming {
+    pub parallel_waves: u32,
+    pub inline_waves: u32,
+    /// Wall time collecting outstanding tasks after local DSP and queue
+    /// takeovers. Includes scheduling and recovery, not worker CPU time.
+    pub join_ns: Option<u64>,
+}
+
 /// Wall time across all chunks of one physical callback, including any
 /// descheduling. No phase is a measure of thread CPU time. Missing or
 /// regressing clock reads invalidate only the affected phase.
@@ -98,6 +108,8 @@ pub struct CallbackPhases {
     pub begin_block_ns: Option<u64>,
     /// Prepared rendering, including stream transitions and worker waits.
     pub render_ns: Option<u64>,
+    /// Nested within rendering. Absent when there is no attached pool.
+    pub workers: Option<WorkerTiming>,
     /// Host conversion, transport delivery, recording, analysis and chunk peaks.
     pub post_render_ns: Option<u64>,
 }
