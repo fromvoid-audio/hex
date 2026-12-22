@@ -148,7 +148,9 @@ impl AutomationClosePreflight {
         else {
             return;
         };
-        if request_id != request {
+        // Events may drain before the timer runs. Leave expired requests
+        // waiting so the normal timeout path releases the hold and cancels close.
+        if request_id != request || std::time::Instant::now() >= deadline {
             return;
         }
         let safety = if observed_generation == generation && observed_revision == revision {
