@@ -1200,6 +1200,82 @@ fn mouse_down_click_and_vertical_drag_audition_immediately_without_waiting_for_r
 }
 
 #[gpui::test]
+fn releasing_creation_after_the_preview_expires_does_not_replay_it(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, _) = authored(cx);
+    toggle(&mut visual);
+    pump(&editor, &mut visual);
+    let at = position(&mut visual, &editor, 0.55, 62);
+    super::creation_tests::double_down(&mut visual, at, Modifiers::default());
+    let input = assert_audition_bank(&editor, &visual, &[(62, 100)]);
+    let mut gate = hex_live_input::AuditionGate::default();
+    let mut words = [0; hex_live_input::MAX_NOTE_AUDITION_NOTES];
+    gate.observe(input.audition_snapshot(&mut words, 0), Some(&input));
+    gate.finish();
+    gate.commit(&input);
+    assert_audition_silent(&editor, &visual);
+    visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+    pump(&editor, &mut visual);
+    assert_audition_silent(&editor, &visual);
+}
+
+#[gpui::test]
+fn paint_release_commits_the_final_cell_without_another_audition(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, _) = authored(cx);
+    toggle(&mut visual);
+    pump(&editor, &mut visual);
+    visual.simulate_keystrokes("b");
+    let down = position(&mut visual, &editor, 0.55, 63);
+    let up = position(&mut visual, &editor, 1.78, 63);
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    let input = assert_audition_bank(&editor, &visual, &[(63, 100)]);
+    let first = input.live_audition_id();
+    visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+    assert_eq!(input.live_audition_id(), first);
+    editor.read_with(&visual, |v, _| {
+        assert!(
+            v.midi_clip()
+                .unwrap()
+                .notes()
+                .iter()
+                .filter(|n| n.pitch() == 63)
+                .count()
+                > 1
+        );
+    });
+}
+
+#[gpui::test]
+fn paint_preview_deferred_while_held_does_not_repeat_on_release(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, _) = authored(cx);
+    visual.simulate_keystrokes("m");
+    pump(&editor, &mut visual);
+    toggle(&mut visual);
+    visual.simulate_keystrokes("b");
+    visual.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse("a").unwrap(),
+        is_held: false,
+    });
+    pump(&editor, &mut visual);
+    let at = position(&mut visual, &editor, 0.55, 63);
+    visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    assert_audition_silent(&editor, &visual);
+    visual.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("a").unwrap(),
+    });
+    pump(&editor, &mut visual);
+    let input = assert_audition_bank(&editor, &visual, &[(63, 100)]);
+    let first = input.live_audition_id();
+    visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+    pump(&editor, &mut visual);
+    let after = assert_audition_bank(&editor, &visual, &[(63, 100)]);
+    assert!(Arc::ptr_eq(&input, &after));
+    assert_eq!(after.live_audition_id(), first);
+}
+
+#[gpui::test]
 fn double_click_creation_and_draw_mode_audition_immediately_on_mouse_down_and_drag(
     cx: &mut TestAppContext,
 ) {
