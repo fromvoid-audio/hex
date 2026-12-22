@@ -24,24 +24,23 @@ fn unchanged_instrument(
 
 impl Handoff {
     /// Native history can reset without restarting an unchanged generator.
-    /// A confirmed device cut or transport-matched paste can rebuild the graph.
-    /// Both still need identical source routing and exact instrument workers.
+    /// Arrangement edits rebuild immutable inventories. The route and gate
+    /// planners validate their contents before this clock check. Ordinary
+    /// restarts also require the same signal plan, including all delays.
     pub(in crate::session_playback) fn retains_instrument_clocks(
         &self,
         old: &PreparedRevision,
         new: &PreparedRevision,
-        allow_rebuilt_graph: bool,
+        allow_changed_plan: bool,
     ) -> bool {
         use std::sync::Arc;
-        if !allow_rebuilt_graph
-            && (!Arc::ptr_eq(old.session(), new.session())
-                || !Arc::ptr_eq(old.midi_preview(), new.midi_preview())
-                || !old
-                    .arrangement()
-                    .signal_graph
-                    .as_ref()
-                    .zip(new.arrangement().signal_graph.as_ref())
-                    .is_some_and(|(a, b)| Arc::ptr_eq(a, b)))
+        if !allow_changed_plan
+            && !old
+                .arrangement()
+                .signal_graph
+                .as_ref()
+                .zip(new.arrangement().signal_graph.as_ref())
+                .is_some_and(|(a, b)| Arc::ptr_eq(a, b) || a.compatible(b))
         {
             return false;
         }

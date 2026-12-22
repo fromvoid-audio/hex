@@ -6669,3 +6669,73 @@ fn keyboard_selection_preserves_both_vst3_gates_and_routes_new_keys() {
         active = next;
     }
 }
+
+#[test]
+fn live_range_delete_updates_audio_without_cutting_a_held_vst3_note() {
+    let mut f = crate::signal_graph::tests::fixture_at_rate(&[&[]], 8192, 44_100);
+    let track = f.tracks[0];
+    let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
+    let pcm = vec![[0.25, 0.0]; 8192];
+    f.media
+        .insert(asset, crate::Audio::new(44_100, pcm).unwrap());
+    let (_, identity) = add_second_synth(&mut f.editor);
+    let prepare = |editor: &Editor, epoch| {
+        let revision =
+            prepare_instruments_with_media(editor, identity, None, true, epoch, &f.media).unwrap();
+        SessionPlayback::new(revision).unwrap()
+    };
+    let mut playing = prepare(&f.editor, 1);
+    let mut endpoint = MultiEndpoint::default();
+    playing
+        .play_from_with_note_chase(128, crate::NoteChase::On)
+        .unwrap();
+    let mut frames = [[0.0; 2]; 128];
+    endpoint.render(&mut playing, &mut frames).unwrap();
+    assert!(endpoint.notes.iter().any(|(_, _, n)| n.kind == On));
+    endpoint.notes.clear();
+
+    assert!(frames[127][0] > frames[127][1]);
+    f.editor
+        .execute(Command::from(hex_project::ClipCommand::DeleteTimeRange {
+            range: hex_project::TimeRange::new(vec![track], 256, 384).unwrap(),
+        }))
+        .unwrap();
+    let candidate = |epoch| {
+        let mut next = prepare(&f.editor, epoch);
+        next.request_live_restart();
+        next
+    };
+    let mut replacement = candidate(2);
+    assert!(matches!(
+        replacement.preview_stream_handoff_with_scope(
+            &mut playing,
+            128,
+            None,
+            &mut |_| Ok(()),
+            true
+        ),
+        Err(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)
+    ));
+    let mut next = candidate(1);
+    let cursor = playing.performance_frame();
+    next.preview_stream_handoff_with_scope(&mut playing, 128, None, &mut |_| Ok(()), true)
+        .unwrap();
+    next.try_inherit_state_live_from(&mut playing).unwrap();
+
+    assert_eq!(next.performance_frame(), cursor);
+    endpoint.render(&mut next, &mut frames).unwrap();
+    assert_eq!(frames[127][0], frames[127][1]);
+    assert!(frames[127][1] > 0.0);
+    endpoint.render(&mut next, &mut frames).unwrap();
+    assert!(frames[127][0] > frames[127][1]);
+    assert!(endpoint.notes.is_empty(), "held instrument retriggered");
+    playing = next;
+    for _ in 0..256 {
+        endpoint.render(&mut playing, &mut frames).unwrap();
+        if !endpoint.notes.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(endpoint.notes.len(), 1);
+    assert_eq!(endpoint.notes[0].2.kind, Off);
+}
