@@ -48,9 +48,9 @@ impl EditorView {
         });
     }
 
-    pub(in crate::editor) fn project_spectrum_ids(&self) -> Vec<u64> {
+    fn monitored_spectrum_ids(&self) -> Option<&Rc<[u64]>> {
         if let Some(gesture) = self.time_selection_monitor() {
-            return gesture.spectrum_ids.to_vec();
+            return Some(&gesture.spectrum_ids);
         }
         if let Some(source) = &self.device_panel.project_spectrum.range_source
             && source.generation == self.project_generation
@@ -60,14 +60,49 @@ impl EditorView {
                 .is_some_and(|state| state.revision == source.revision)
             && self.interaction.time_selection.is_some()
         {
-            return source.ids.to_vec();
+            return Some(&source.ids);
         }
+        None
+    }
+
+    pub(in crate::editor) fn project_spectrum_ids(&self) -> Vec<u64> {
+        if let Some(ids) = self.monitored_spectrum_ids() {
+            return ids.to_vec();
+        }
+        self.selected_spectrum_ids()
+    }
+
+    fn selected_spectrum_ids(&self) -> Vec<u64> {
         let mut ids: Vec<_> = self
             .selected_track_ids()
             .iter()
             .map(|id| id.value())
             .collect();
         ids.sort_unstable();
+        ids
+    }
+
+    pub(super) fn display_spectrum_ids(&mut self) -> Rc<[u64]> {
+        if let Some(ids) = self.monitored_spectrum_ids() {
+            return Rc::clone(ids);
+        }
+        let Some(state) = &self.state else {
+            return Rc::default();
+        };
+        if let Some(cache) = &self.device_panel.project_spectrum.selection_cache
+            && cache.generation == self.project_generation
+            && cache.revision == state.revision
+            && cache.selection == self.tracks.selection
+        {
+            return Rc::clone(&cache.ids);
+        }
+        let ids = self.selected_spectrum_ids().into();
+        self.device_panel.project_spectrum.selection_cache = Some(SpectrumSelection {
+            generation: self.project_generation,
+            revision: state.revision,
+            selection: self.tracks.selection.clone(),
+            ids: Rc::clone(&ids),
+        });
         ids
     }
 
@@ -168,11 +203,9 @@ impl EditorView {
                 return false;
             }
         }
-        let ids = if spectrum_visible || self.device_panel.project_spectrum.options.frozen {
-            self.project_spectrum_ids()
-        } else {
-            Vec::new()
-        };
+        let selection = (spectrum_visible || self.device_panel.project_spectrum.options.frozen)
+            .then(|| self.display_spectrum_ids());
+        let ids = selection.as_deref().unwrap_or_default();
         let generation = self.project_generation;
         let floor = self.state.as_ref().and_then(|state| {
             self.audio_pub
@@ -198,7 +231,7 @@ impl EditorView {
                 if floor.is_none_or(|floor| {
                     audio
                         .control
-                        .project_spectrum_select(&ids, generation, floor, audio.sample_rate)
+                        .project_spectrum_select(ids, generation, floor, audio.sample_rate)
                         .is_err()
                 }) {
                     let _ = audio.control.project_spectrum_clear();
@@ -437,7 +470,7 @@ impl EditorView {
         {
             return empty();
         }
-        let ids = self.project_spectrum_ids();
+        let ids = self.display_spectrum_ids();
         let frozen = self.device_panel.project_spectrum.options.frozen;
         let Some(result) = self
             .device_panel
@@ -446,7 +479,7 @@ impl EditorView {
             .as_ref()
             .filter(|r| {
                 r.selection.generation == self.project_generation
-                    && (r.is_fresh_at(now) || (frozen && r.selection.tracks() == ids))
+                    && (r.is_fresh_at(now) || (frozen && r.selection.tracks() == ids.as_ref()))
             })
         else {
             return empty();
@@ -466,7 +499,7 @@ impl EditorView {
             &result.main_insight
         };
         let tracks_match = !self.device_panel.project_spectrum.awaiting_selection
-            && result.selection.tracks() == ids;
+            && result.selection.tracks() == ids.as_ref();
         let source_ptr = Arc::as_ptr(insight);
         if let Some(cache) = self.device_panel.project_spectrum.insight_cache.as_ref()
             && cache.tracks_match == tracks_match
@@ -785,7 +818,7 @@ impl EditorView {
         if !self.device_panel.project_spectrum.expanded {
             return (SpectrumPlotLayers::default(), Vec::new());
         }
-        let ids = self.project_spectrum_ids();
+        let ids = self.display_spectrum_ids();
         let frozen = self.device_panel.project_spectrum.options.frozen;
         let Some(result) = self
             .device_panel
@@ -794,7 +827,7 @@ impl EditorView {
             .as_ref()
             .filter(|r| {
                 r.selection.generation == self.project_generation
-                    && (r.is_fresh_at(now) || (frozen && r.selection.tracks() == ids))
+                    && (r.is_fresh_at(now) || (frozen && r.selection.tracks() == ids.as_ref()))
             })
         else {
             return (SpectrumPlotLayers::default(), Vec::new());
@@ -806,7 +839,7 @@ impl EditorView {
             return (SpectrumPlotLayers::default(), Vec::new());
         }
         let tracks_match = !self.device_panel.project_spectrum.awaiting_selection
-            && result.selection.tracks() == ids;
+            && result.selection.tracks() == ids.as_ref();
         let previous = result.selection.tracks();
         if !tracks_match
             && state
