@@ -225,3 +225,64 @@ fn live_audition_trigger_expiry_and_hardware_release_are_allocation_free()
     control.reclaim();
     Ok(())
 }
+
+#[test]
+fn playing_keyboard_selection_and_retirement_allocate_nothing() -> Result<(), Box<dyn Error>> {
+    use hex_engine::playback::PlaybackCommand;
+    let mut editor = Editor::new(Project::new(44_100)?, 8)?;
+    let mut tracks = Vec::new();
+    for name in ["keys", "pad"] {
+        let Created::Track(track) = editor.execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: name.into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state()?,
+            },
+        ))?
+        else {
+            return Err("missing instrument".into());
+        };
+        tracks.push(track);
+    }
+    let revision = Arc::new(PreparedRevision::prepare(
+        editor.project(),
+        &BTreeMap::new(),
+        Arc::new(SineTable::new()),
+        None,
+    )?);
+    let make = || Playback::try_from_prepared_with_session(Arc::clone(&revision));
+    let (mut control, mut callback) = prepared::channel(44_100)?;
+    control
+        .publish_with_policy_and_context_generation(make()?, PublicationPolicy::InheritRuntime, 1)
+        .map_err(|error| error.reason)?;
+    let mut output = [[0.0; 2]; 128];
+    callback.begin_block();
+    callback.render(&mut output)?;
+    control.command(PlaybackCommand::Play).map_err(|_| "play")?;
+    callback.begin_block();
+    callback.render(&mut output)?;
+    for (i, track) in tracks.into_iter().enumerate() {
+        let keys = Arc::new(ComputerKeyboardInput::default());
+        let mut next = make()?;
+        next.prepare_computer_keyboard(editor.project(), track, Arc::clone(&keys))?;
+        next.request_keyboard_selection();
+        if i == 1 {
+            keys.set_key(0, Some((60, 100, 1)))?;
+        }
+        control
+            .publish_with_policy_and_context_generation(next, PublicationPolicy::InheritRuntime, 1)
+            .map_err(|error| error.reason)?;
+        let mut result = None;
+        let counts = measure(|| {
+            callback.begin_block();
+            result = Some(callback.render(&mut output));
+        });
+        result.ok_or("missing render")??;
+        assert_eq!((counts.count_total, counts.count_current), (0, 0));
+        control.reclaim();
+        assert!(!keys.is_cancelled());
+        assert_eq!(output.iter().flatten().any(|s| *s != 0.0), i == 1);
+    }
+    Ok(())
+}

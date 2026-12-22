@@ -41,6 +41,25 @@ impl Playback {
         runtime.attach_live_expression(input)?;
         Ok(())
     }
+    /// Mark a worker publication whose only purpose is redirecting live keys.
+    /// The callback checks the actual predecessor before retaining its mixer.
+    pub fn request_keyboard_selection(&mut self) {
+        self.keyboard_selection = true;
+    }
+
+    pub(super) fn can_switch_keyboard_from(&self, previous: &Self) -> bool {
+        self.keyboard_selection
+            && self.tuning_audition.is_none()
+            && previous.tuning_audition.is_none()
+            && !previous.transport_fade.device_insert_held()
+            && !self.can_rebind_keyboard_input(previous)
+            && self
+                .runtime
+                .session()
+                .zip(previous.runtime.session())
+                .is_some_and(|(next, old)| next.can_switch_keyboard_from(old))
+    }
+
     /// Control-side only: attach a selected instrument's bounded audition pool.
     /// The ordinary graph publication owns preparation, inheritance and retirement.
     pub fn prepare_computer_keyboard(

@@ -287,6 +287,24 @@ impl ForeignArrangement {
         Ok(())
     }
 
+    pub(super) fn has_live_gates(&self) -> bool {
+        self.generators
+            .iter()
+            .flatten()
+            .any(|generator| generator.committed.live.held() || generator.committed.hardware.held())
+    }
+
+    pub(super) fn swap_keyboard(&mut self, running: &mut Self) {
+        // A new physical input has its own activation and audition sequence.
+        for generator in running.generators.iter_mut().flatten() {
+            generator.committed.live.disconnect();
+            generator.committed.hardware.disconnect();
+        }
+        std::mem::swap(&mut self.keyboard, &mut running.keyboard);
+        std::mem::swap(&mut self.capture, &mut running.capture);
+        std::mem::swap(&mut self.hardware_batch, &mut running.hardware_batch);
+    }
+
     pub(super) fn remove_keyboard_on_control(&mut self) {
         self.keyboard = None;
         self.capture = None;

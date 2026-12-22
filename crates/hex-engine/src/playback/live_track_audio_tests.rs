@@ -241,3 +241,111 @@ fn timing_only_tap_observes_live_input_across_transport_splits_without_pcm() {
         assert!(!live_spans.is_empty());
     }
 }
+
+#[test]
+fn switching_idle_keyboard_tracks_keeps_the_running_mixer_and_compensated_audio() {
+    use hex_project::{Command, Created, TrackCommand, TrackDeviceSlot};
+    let mut f = fixture(&[&[19]], 4096);
+    for (i, sample) in f.samples.iter_mut().enumerate() {
+        *sample = [(i % 31) as f32 / 128.0, -0.125];
+    }
+    *f.media.values_mut().next().unwrap() = crate::Audio::new(48_000, f.samples.clone()).unwrap();
+    let tracks = ["one", "two"].map(|name| {
+        let Created::Track(track) = f
+            .editor
+            .execute(Command::from(TrackCommand::InsertTrackWithDevice {
+                name: name.into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("instrument track")
+        };
+        track
+    });
+    let revision = prepare(&f).unwrap();
+    let make = || Playback::try_from_prepared_with_session(Arc::clone(&revision)).unwrap();
+    let mut oracle = make();
+    let mut active = make();
+    let mut expected = [[0.0; 2]; 128];
+    let mut actual = expected;
+    for playback in [&mut active, &mut oracle] {
+        playback.apply(PlaybackCommand::Play);
+        playback.render(&mut actual).unwrap();
+    }
+    let mixer = std::ptr::from_ref(active.runtime.session().unwrap());
+    for track in tracks.into_iter().cycle().take(6) {
+        let mut next = make();
+        let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
+        next.prepare_computer_keyboard(f.editor.project(), track, Arc::clone(&input))
+            .unwrap();
+        next.request_keyboard_selection();
+        let before = active
+            .runtime
+            .session()
+            .unwrap()
+            .output_capture_plan(&[], 128)
+            .unwrap();
+        let (_, report) = next
+            .preview_stream_handoff_with_report(
+                &mut active,
+                128,
+                None,
+                &mut |_| Ok(()),
+                true,
+                false,
+            )
+            .unwrap();
+        assert!(!report.running_audio_restart());
+        next.try_inherit_runtime_in_control_context(&mut active, Some(1), Some(1))
+            .unwrap();
+        active.cancel_computer_keyboard();
+        let mut stale = crate::OutputCapture::new(&before, &mut []);
+        assert_eq!(
+            next.runtime
+                .session_mut()
+                .unwrap()
+                .render_with_capture(&mut actual, &mut stale),
+            Err(crate::SessionPlaybackError::Capture(
+                crate::OutputCaptureError::StalePlan
+            )),
+        );
+        assert!(!input.is_cancelled());
+        next.render(&mut actual).unwrap();
+        oracle.render(&mut expected).unwrap();
+        assert_eq!(actual, expected);
+        assert!(actual.iter().flatten().any(|s| *s != 0.0));
+        assert_eq!(next.position(), oracle.position());
+        assert_eq!(
+            std::ptr::from_ref(next.runtime.session().unwrap()),
+            mixer,
+            "input-only selection replaced the running mixer"
+        );
+        active = next;
+    }
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
+    input.set_key(0, Some((60, 100, 1))).unwrap();
+    let mut next = make();
+    next.prepare_computer_keyboard(f.editor.project(), tracks[0], Arc::clone(&input))
+        .unwrap();
+    next.request_keyboard_selection();
+    next.try_inherit_runtime_in_control_context(&mut active, Some(1), Some(1))
+        .unwrap();
+    next.render(&mut actual).unwrap();
+    oracle.render(&mut expected).unwrap();
+    assert_ne!(
+        actual, expected,
+        "new keyboard must sound through the retained mixer"
+    );
+    let mut change = make();
+    change
+        .prepare_computer_keyboard(f.editor.project(), tracks[1], Arc::default())
+        .unwrap();
+    change.request_keyboard_selection();
+    assert!(
+        !change.can_switch_keyboard_from(&next),
+        "held live voices require release planning"
+    );
+}

@@ -5,6 +5,10 @@ impl ComputerKeyboardRuntime {
     pub(crate) fn request_controller_handoff_preservation(&mut self) {
         self.preserve_on_handoff = true;
     }
+    pub(crate) fn has_performance_voices(&self) -> bool {
+        self.primary.iter().any(Option::is_some)
+    }
+
     fn preserves_input_identity(&self, previous: &Self) -> bool {
         (self.preserve_on_handoff
             || (self.source_input.is_some()

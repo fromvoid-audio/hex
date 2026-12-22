@@ -168,6 +168,7 @@ impl Playback {
             performance_frame: _,
             performance_clock_exhausted: _,
             transport_fade: _,
+            keyboard_selection: _,
             playing: _,
         } = self;
         if tuning_audition.is_some()
@@ -217,6 +218,7 @@ impl Playback {
             project,
             prepared_revision,
             resident_pcm_publication: None,
+            keyboard_selection: false,
             runtime,
             position: 0,
             performance_frame: 0,
@@ -333,6 +335,7 @@ impl Playback {
             project,
             prepared_revision: Some(prepared_revision),
             resident_pcm_publication: None,
+            keyboard_selection: false,
             runtime: PlaybackRuntime::Session(Box::new(runtime)),
             position,
             performance_frame,
@@ -372,6 +375,7 @@ impl Playback {
             project,
             prepared_revision: Some(prepared_revision),
             resident_pcm_publication: None,
+            keyboard_selection: false,
             runtime,
             position: 0,
             performance_frame: 0,

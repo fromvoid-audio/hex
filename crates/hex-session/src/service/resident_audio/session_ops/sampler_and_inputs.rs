@@ -614,6 +614,11 @@ impl Session {
             ));
         }
         selected.selected_after(&snapshot.inputs)?;
+        if matches!(required, Some(RequiredInput::Keyboard))
+            && metadata.computer_keyboard_request.is_some()
+        {
+            playback.request_keyboard_selection();
+        }
         let hint = playback.computer_keyboard_tuning_hint();
         let accepted = inputs.publish_runtime(
             snapshot,

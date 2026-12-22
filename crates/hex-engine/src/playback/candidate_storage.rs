@@ -29,6 +29,7 @@ impl Playback {
             performance_frame: _,
             performance_clock_exhausted: _,
             transport_fade,
+            keyboard_selection: _,
             playing: _,
         } = self;
         let PlaybackRuntime::Session(session) = runtime else {

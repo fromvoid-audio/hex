@@ -389,6 +389,19 @@ impl Playback {
             return Err(PlaybackHandoffError::RuntimeFenceChanged);
         }
         let invalid = || PlaybackHandoffError::Session(crate::SessionPlaybackError::InvalidCommand);
+        if spec.ordinary
+            && !spec.fenced_restart
+            && spec.continuation.is_none()
+            && spec.anchor.is_none()
+            && self.can_switch_keyboard_from(previous)
+        {
+            return previous
+                .runtime
+                .session()
+                .ok_or_else(invalid)?
+                .preview_keyboard_selection(spec.maximum_frames, spec.playing, visit)
+                .map_err(PlaybackHandoffError::Session);
+        }
         let next = self.runtime.session_mut().ok_or_else(invalid)?;
         let old = previous.runtime.session_mut().ok_or_else(invalid)?;
         next.preview_stream_handoff_with_continuation_and_report(old, spec, visit)

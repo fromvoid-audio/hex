@@ -76,6 +76,7 @@ pub struct Playback {
     prepared_revision: Option<Arc<PreparedRevision>>,
     // Control-minted publication identity; no callback owner or allocation.
     pub(crate) resident_pcm_publication: Option<std::num::NonZeroU64>,
+    keyboard_selection: bool,
     runtime: PlaybackRuntime,
     position: u64,
     performance_frame: u64,
