@@ -24,8 +24,8 @@ ALLOWED = {
     'hex-plugin-worker': {'hex-scan-supervisor'},
     'hex-plugin-catalog': {'hex-plugin-scan', 'hex-clap-scan'},
     'hex-plugin-state': {'hex-lattice-contract'},
-    # Ordinary control/worker client; never callback, process-global signals, scanner, or graph authority.
-    'hex-plugin-host': {'hex-plugin-worker', 'hex-plugin-state', 'hex-lattice-contract'},
+    # The macOS arm64 host uses only the isolated CLAP session supervisor, never Linux scanner process setup.
+    'hex-plugin-host': {'hex-clap-scan', 'hex-plugin-worker', 'hex-plugin-state', 'hex-lattice-contract'},
     'hex-diagnostics': set(),
     # Redacted issue/bug report envelopes, atomic offline outbox and intake transport.
     'hex-report': {'hex-diagnostics'},

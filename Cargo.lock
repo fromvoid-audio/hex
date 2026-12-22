@@ -2850,6 +2850,7 @@ name = "hex-plugin-host"
 version = "0.1.10"
 dependencies = [
  "allocation-counter",
+ "hex-clap-scan",
  "hex-lattice-contract",
  "hex-plugin-state",
  "hex-plugin-worker",

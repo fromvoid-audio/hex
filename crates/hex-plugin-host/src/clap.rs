@@ -9,6 +9,10 @@
 //! audio-callback blocking. Native CLAP helper execution remains confined to the
 //! separately built native helper boundary.
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod installed;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use installed::{InstalledClapEffect, InstalledClapSource};
 mod block;
 mod gui;
 mod layout;
@@ -48,4 +52,74 @@ pub const CLAP_GUI_MAX_DIMENSION: u32 = 8192;
 pub enum ClapThreadRole {
     MainThread,
     AudioThread,
+}
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires an explicitly supplied installed CLAP bundle"]
+fn installed_clap_transport() {
+    use crate::transport::{Block, MAX_FRAMES};
+    use hex_lattice_contract::ForeignProcessorBinding as Binding;
+    use std::path::PathBuf;
+    let path = PathBuf::from(std::env::var_os("HEX_TEST_CLAP_BUNDLE").unwrap());
+    let helper =
+        PathBuf::from(std::env::var_os("HEX_TEST_CLAP_TOOLS").unwrap()).join("hex-clap-live");
+    let id = std::env::var("HEX_TEST_CLAP_ID").unwrap();
+    let bundle = hex_clap_scan::user_folder::inspect_clap_bundle(&path).unwrap();
+    let source = InstalledClapSource {
+        helper: &helper,
+        bundle: &bundle,
+        plugin_id: &id,
+    };
+    let binding = Binding {
+        root: 1,
+        instance: 2,
+        graph: 3,
+        epoch: 4,
+    };
+    let mut fx = source.prepare(binding, 48000, 128, None).unwrap();
+    let initial = fx.state().clone();
+    assert_eq!(
+        hex_plugin_state::clap::decode(&initial)
+            .unwrap()
+            .identity
+            .plugin_id,
+        id
+    );
+    let mut block = Block {
+        binding,
+        sequence: 0,
+        first_frame: 0,
+        frames: 128,
+        pcm: [[0.0; 2]; MAX_FRAMES],
+        events: Default::default(),
+        parameters: Default::default(),
+        timing: None,
+        timing_changes: Default::default(),
+    };
+    block.pcm[..128].fill([0.1, -0.2]);
+    let processed = fx.process(block).unwrap();
+    assert_eq!(processed.binding, binding);
+    assert!(processed.pcm[..128].iter().flatten().all(|v| v.is_finite()));
+    assert!(processed.pcm[..128].iter().flatten().any(|v| *v != 0.0));
+    assert!(fx.process(block).is_err());
+    let state = fx
+        .finish()
+        .unwrap()
+        .with_input_gain_millidb(-300)
+        .unwrap()
+        .with_output_gain_millidb(600)
+        .unwrap();
+    let mut restored = source.prepare(binding, 48000, 128, Some(&state)).unwrap();
+    let mut stale = processed;
+    stale.binding.epoch += 1;
+    assert!(restored.process(stale).is_err());
+    let captured = restored.finish().unwrap();
+    assert_eq!(
+        (
+            captured.input_gain_millidb(),
+            captured.output_gain_millidb()
+        ),
+        (-300, 600)
+    );
 }

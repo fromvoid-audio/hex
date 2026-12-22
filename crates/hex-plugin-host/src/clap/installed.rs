@@ -1,0 +1,220 @@
+//! Control-side preparation and joining-worker PCM exchange. The session owns
+//! a child process and may block on I/O even on drop. Never move it to audio.
+use crate::transport::{Block, Fault, MAX_FRAMES};
+use hex_clap_scan::{
+    persistent_macos::{PersistentClapSession, ProcessBlockRequest},
+    user_folder::ClapBundleIdentity,
+};
+use hex_lattice_contract::{ForeignProcessorBinding as Binding, NativeDeviceState};
+use hex_plugin_state::clap::{self, ClapBinaryIdentity, ClapIdentity, ClapState};
+use std::path::Path;
+
+pub struct InstalledClapSource<'a> {
+    pub helper: &'a Path,
+    pub bundle: &'a ClapBundleIdentity,
+    pub plugin_id: &'a str,
+}
+
+fn digest(text: &str) -> Result<[u8; 32], String> {
+    if text.len() != 64 || !text.is_ascii() {
+        return Err("invalid clap binary digest".into());
+    }
+    let mut bytes = [0; 32];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16)
+            .map_err(|_| "invalid clap binary digest")?;
+    }
+    Ok(bytes)
+}
+
+impl InstalledClapSource<'_> {
+    pub fn identity(&self) -> Result<ClapIdentity<'_>, String> {
+        Ok(ClapIdentity {
+            plugin_id: self.plugin_id,
+            profile: "clap-stereo-effect-v1",
+            binary: ClapBinaryIdentity {
+                executable_sha256: digest(&self.bundle.executable_sha256)?,
+                info_sha256: self
+                    .bundle
+                    .info_plist_sha256
+                    .as_deref()
+                    .map(digest)
+                    .transpose()?
+                    .unwrap_or_default(),
+            },
+        })
+    }
+
+    /// Revalidate the source and restore before activation. A failed
+    /// preparation never supplies an endpoint or substitutes default state.
+    pub fn prepare(
+        &self,
+        binding: Binding,
+        rate: u32,
+        quantum: u16,
+        restore: Option<&NativeDeviceState>,
+    ) -> Result<InstalledClapEffect, String> {
+        if !binding.is_valid() || quantum == 0 || usize::from(quantum) > MAX_FRAMES {
+            return Err("invalid clap quantum".into());
+        }
+        if let Some(state) = restore {
+            state
+                .require_asset_free_processing()
+                .map_err(|e| format!("clap host metadata unavailable: {e:?}"))?;
+        }
+        let identity = self.identity()?;
+        let restored = restore
+            .map(|state| clap::available(state, Some(&identity)))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let descriptors = PersistentClapSession::discover_installed(self.helper, self.bundle)
+            .map_err(|e| e.to_string())?;
+        if !descriptors.iter().any(|d| {
+            d.id == self.plugin_id
+                && d.features
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case("audio-effect"))
+                && !d
+                    .features
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case("instrument"))
+        }) {
+            return Err("unavailable clap audio effect".into());
+        }
+        let mut session =
+            PersistentClapSession::open_installed(self.helper, self.bundle, self.plugin_id)
+                .map_err(|e| e.to_string())?;
+        let token = session.token();
+        if let Some(bytes) = restored.and_then(|s| s.state) {
+            session
+                .load_state(token, 0, bytes)
+                .map_err(|e| e.to_string())?;
+        }
+        let ports = session.query_ports(token).map_err(|e| e.to_string())?;
+        if (
+            ports.audio_in_count,
+            ports.audio_out_count,
+            ports.audio_in_channels,
+            ports.audio_out_channels,
+        ) != (1, 1, 2, 2)
+        {
+            return Err("clap effect requires a single stereo input and output".into());
+        }
+        let state = if let Some(state) = restore {
+            state.clone()
+        } else {
+            capture(&mut session, identity)?
+        };
+        let ready = session
+            .activate(token, rate, 1, u32::from(quantum))
+            .map_err(|e| e.to_string())?;
+        session.start_processing(token).map_err(|e| e.to_string())?;
+        Ok(InstalledClapEffect {
+            session,
+            binding,
+            quantum,
+            state,
+            latency: ready.latency_frames,
+            tail: ready.tail_frames,
+            sequence: 0,
+        })
+    }
+}
+fn capture(
+    session: &mut PersistentClapSession,
+    identity: ClapIdentity<'_>,
+) -> Result<NativeDeviceState, String> {
+    let bytes = session
+        .save_state(session.token())
+        .map_err(|e| e.to_string())?
+        .bytes;
+    clap::encode(ClapState {
+        identity,
+        state: Some(&bytes),
+    })
+    .map_err(|e| e.to_string())
+}
+
+pub struct InstalledClapEffect {
+    session: PersistentClapSession,
+    binding: Binding,
+    quantum: u16,
+    state: NativeDeviceState,
+    latency: u32,
+    tail: u32,
+    sequence: u64,
+}
+
+impl InstalledClapEffect {
+    pub fn state(&self) -> &NativeDeviceState {
+        &self.state
+    }
+    pub fn latency_frames(&self) -> u32 {
+        self.latency
+    }
+    pub fn tail_frames(&self) -> u32 {
+        self.tail
+    }
+
+    /// Worker only. Transport fault revokes this epoch, with no request replay.
+    pub fn process(&mut self, mut block: Block) -> Result<Block, Fault> {
+        block.valid(self.binding, self.quantum, self.sequence)?;
+        if !block.events.as_slice().is_empty() {
+            return Err(Fault::InvalidEvents);
+        }
+        if !block.parameters.as_slice().is_empty() {
+            return Err(Fault::InvalidParameters);
+        }
+        let n = usize::from(self.quantum);
+        let mut left = [0.0; MAX_FRAMES];
+        let mut right = [0.0; MAX_FRAMES];
+        for (i, frame) in block.pcm[..n].iter().enumerate() {
+            left[i] = frame[0];
+            right[i] = frame[1];
+        }
+        let output = self
+            .session
+            .process_block(
+                self.session.token(),
+                ProcessBlockRequest {
+                    left: &left[..n],
+                    right: &right[..n],
+                    events: &[],
+                    is_drain: false,
+                },
+            )
+            .map_err(|_| Fault::Protocol)?;
+        if output.left.len() != n
+            || output.right.len() != n
+            || output.start_frame != block.first_frame
+            || output.latency_frames != self.latency
+        {
+            return Err(Fault::Protocol);
+        }
+        for (i, frame) in block.pcm[..n].iter_mut().enumerate() {
+            *frame = [output.left[i], output.right[i]];
+        }
+        self.sequence = self.sequence.checked_add(1).ok_or(Fault::Exhausted)?;
+        block.timing_changes = Default::default();
+        Ok(block)
+    }
+
+    /// Capture after the worker has stopped receiving blocks, then reap.
+    pub fn finish(mut self) -> Result<NativeDeviceState, String> {
+        let token = self.session.token();
+        self.session
+            .stop_processing(token)
+            .map_err(|e| e.to_string())?;
+        self.session.deactivate(token).map_err(|e| e.to_string())?;
+        let identity = clap::decode(&self.state)
+            .map_err(|e| e.to_string())?
+            .identity;
+        let state = capture(&mut self.session, identity)?
+            .with_host_metadata_from(&self.state)
+            .map_err(|_| "clap host metadata changed")?;
+        self.session
+            .destroy_and_unload(token)
+            .map_err(|e| e.to_string())?;
+        Ok(state)
+    }
+}
