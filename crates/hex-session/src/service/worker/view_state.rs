@@ -89,7 +89,10 @@ fn gain_preview_inputs_unchanged(canonical: &Project, preview: &Project) -> bool
             .zip(preview.tracks().iter())
             .all(|(a, b)| {
                 a.id() == b.id()
-                    && a.gain().to_bits() == b.gain().to_bits()
+                    // An empty lane produces no envelope. The preview project
+                    // already carries its new static fader value.
+                    && (a.gain().to_bits() == b.gain().to_bits()
+                        || (a.gain_lane().base().is_empty() && a.gain_lane().spans().is_empty()))
                     && (std::ptr::eq(a.gain_lane(), b.gain_lane())
                         || a.gain_lane() == b.gain_lane())
             })
@@ -183,6 +186,79 @@ mod tests {
             );
             assert_eq!(needs_profile(&session), receiver.is_some());
         }
+    }
+
+    #[test]
+    fn static_fader_preview_reuses_automation_on_other_tracks() {
+        let mut session = Session::new(48_000, 16, 1024).unwrap();
+        let mut add = |name: &str| {
+            let Created::Track(track) = session
+                .command(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            track
+        };
+        let fader = add("fader");
+        let automated = add("automated");
+        session
+            .command(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track: automated,
+                    points: (0..1024)
+                        .map(|i| GainPoint {
+                            incoming_gain: None,
+                            beat: BeatTime::from_ratio(i, 16).unwrap(),
+                            gain: if i % 2 == 0 { 0.5 } else { 1.0 },
+                            outgoing: GainInterpolation::Linear,
+                        })
+                        .collect(),
+                },
+            ))
+            .unwrap();
+        let prepared = Arc::new(
+            PreparedRevision::prepare(
+                session.project(),
+                &BTreeMap::new(),
+                session.sine_table(),
+                None,
+            )
+            .unwrap(),
+        );
+        let canonical = view_state(
+            &session,
+            Arc::clone(prepared.midi_preview()),
+            1,
+            1,
+            true,
+            None,
+        );
+        let mut editor = hex_project::Editor::new((*canonical.project).clone(), 4).unwrap();
+        let mut elapsed = std::time::Duration::ZERO;
+        let mut shared = 0;
+        for i in 1..=16 {
+            let gain = i as f32 / 32.0;
+            editor
+                .execute(Command::from(hex_project::TrackCommand::Gain {
+                    track: fader,
+                    gain,
+                }))
+                .unwrap();
+            let project = Arc::new(editor.project().clone());
+            let start = std::time::Instant::now();
+            let preview = preview_view_state(&canonical, project, Arc::clone(&prepared));
+            elapsed += start.elapsed();
+            assert_eq!(preview.project.track(fader).unwrap().gain(), gain);
+            let plan = preview.gain_preview.as_ref().unwrap();
+            assert_eq!(plan.value_at(automated, 0), Some(0.5));
+            assert_eq!(plan.value_at(fader, 0), None);
+            shared += usize::from(Arc::ptr_eq(plan, canonical.gain_preview.as_ref().unwrap()));
+        }
+        eprintln!("16 fader preview views: {elapsed:?}");
+        assert_eq!(shared, 16);
     }
 
     #[test]
