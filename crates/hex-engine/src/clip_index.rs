@@ -210,7 +210,7 @@ pub(crate) fn visit_audio<'a>(
     });
 }
 
-fn visit_indexed<'a, T>(
+pub(crate) fn visit_indexed<'a, T>(
     index: &[ClipIndexEntry],
     items: &'a [T],
     start: u64,

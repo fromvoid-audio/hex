@@ -18,12 +18,15 @@ struct Pending {
 struct Early {
     tap: LivePaste,
     source_index: usize,
+    clip_index: usize,
     launch: u64,
     finish: u64,
 }
 
 #[derive(Clone, Copy)]
 struct Voice {
+    // Valid only in this prepared revision. Rebind active and pending voices on handoff.
+    clip_index: usize,
     track: TrackId,
     start: u64,
     end: u64,
@@ -121,12 +124,12 @@ impl SessionPlayback {
         let Some(source_index) = track_index(project, tap.source_track) else {
             return false;
         };
-        let Some(audio) = project
+        let Some((clip_index, audio)) = project
             .tracks()
             .get(source_index)
             .and_then(|track| clip_at(track, tap.source_start))
-            .and_then(|clip| clip.audio.as_ref())
-            .filter(|audio| audio.frames().as_ptr().addr() == tap.pcm_identity)
+            .and_then(|(index, clip)| Some((index, clip.audio.as_ref()?)))
+            .filter(|(_, audio)| audio.frames().as_ptr().addr() == tap.pcm_identity)
         else {
             return false;
         };
@@ -143,6 +146,7 @@ impl SessionPlayback {
         self.aux_routers.browser_audition.voices.early = Some(Early {
             tap,
             source_index,
+            clip_index,
             launch,
             finish,
         });
@@ -175,7 +179,7 @@ impl SessionPlayback {
         timing: BrowserAuditionTiming,
     ) {
         let project = self.revision.arrangement();
-        if audition_clip(project, track, start).is_some_and(|clip| !clip.is_streamed()) {
+        if audition_clip(project, track, start).is_some_and(|(_, clip)| !clip.is_streamed()) {
             self.aux_routers.browser_audition.pending = Some(Pending {
                 track,
                 midi_clip: None,
@@ -238,13 +242,13 @@ impl SessionPlayback {
                 let Some(start) = route.retired_browser_start else {
                     continue;
                 };
-                let Some(original) = clip_at(old_track, start) else {
+                let Some((_, original)) = clip_at(old_track, start) else {
                     continue;
                 };
                 if !(start..original.end).contains(&previous.clocks.arrangement_frame) {
                     continue;
                 }
-                if let Some((index, clip)) = retained_clip(project, route.id, start, original)
+                if let Some((index, _, clip)) = retained_clip(project, route.id, start, original)
                     && let Some(target) = self.route_state.routes.get_mut(index)
                 {
                     voices.retire(target, start, clip.end, self.clocks.arrangement_frame);
@@ -254,8 +258,8 @@ impl SessionPlayback {
         if let Some(promoted) = prior.promoted_retired
             && promoted.pass == self.clocks.arrangement_loop_pass
             && (promoted.start..promoted.end).contains(&previous.clocks.arrangement_frame)
-            && let Some(original) = audition_clip(old, promoted.track, promoted.start)
-            && let Some((index, clip)) =
+            && let Some((_, original)) = audition_clip(old, promoted.track, promoted.start)
+            && let Some((index, _, clip)) =
                 retained_clip(project, promoted.track, promoted.start, original)
             && let Some(target) = self.route_state.routes.get_mut(index)
         {
@@ -267,8 +271,13 @@ impl SessionPlayback {
             );
         }
         let carry_voice = |mut voice: Voice| {
-            let original = audition_clip(old, voice.track, voice.start)?;
-            let (_, clip) = retained_clip(project, voice.track, voice.start, original)?;
+            let original = old
+                .tracks()
+                .get(track_index(old, voice.track)?)?
+                .clips
+                .get(voice.clip_index)?;
+            let (_, clip_index, clip) = retained_clip(project, voice.track, voice.start, original)?;
+            voice.clip_index = clip_index;
             voice.end = clip.end;
             // Editing a sounding gate cannot restart an already finished audition.
             if self.clocks.performance_frame < voice.finish {
@@ -279,7 +288,7 @@ impl SessionPlayback {
         voices.active = prior.active.and_then(carry_voice);
         voices.pending = prior.pending.and_then(carry_voice);
         if let Some(pending) = pending.filter(|p| p.midi_clip.is_none())
-            && let Some(clip) = audition_clip(project, pending.track, pending.start)
+            && let Some((clip_index, clip)) = audition_clip(project, pending.track, pending.start)
         {
             let delay = if let Some(tempo) = &project.tempo_map {
                 pending
@@ -321,6 +330,7 @@ impl SessionPlayback {
             }) && let Some(finish) = launch.checked_add(clip.end - clip.start)
             {
                 let next_voice = Voice {
+                    clip_index,
                     track: pending.track,
                     start: clip.start,
                     end: clip.end,
@@ -509,8 +519,10 @@ impl Voices {
         if let Some(early) = self.early
             && performance < early.finish
             && let Some(track) = project.tracks().get(early.source_index)
-            && let Some(audio) =
-                clip_at(track, early.tap.source_start).and_then(|c| c.audio.as_ref())
+            && let Some(audio) = track
+                .clips
+                .get(early.clip_index)
+                .and_then(|c| c.audio.as_ref())
         {
             let from = early
                 .launch
@@ -532,7 +544,7 @@ impl Voices {
         if offset >= end {
             return;
         }
-        let Some(clip) = clip_at(track, voice.start) else {
+        let Some(clip) = track.clips.get(voice.clip_index) else {
             return;
         };
         let output = &mut output[offset..end];
@@ -551,7 +563,7 @@ impl Voices {
     }
 }
 
-fn audition_clip(project: &Project, track: TrackId, start: u64) -> Option<&Clip> {
+fn audition_clip(project: &Project, track: TrackId, start: u64) -> Option<(usize, &Clip)> {
     clip_at(project.tracks().get(track_index(project, track)?)?, start)
 }
 
@@ -570,29 +582,36 @@ fn retained_clip<'a>(
     track: TrackId,
     start: u64,
     original: &Clip,
-) -> Option<(usize, &'a Clip)> {
+) -> Option<(usize, usize, &'a Clip)> {
     let index = track_index(project, track)?;
-    let clip = clip_at(project.tracks().get(index)?, start)?;
+    let (slot, clip) = clip_at(project.tracks().get(index)?, start)?;
     (clip.source_offset == original.source_offset
         && clip
             .audio
             .as_ref()?
             .shares_pcm_with(original.audio.as_ref()?))
-    .then_some((index, clip))
+    .then_some((index, slot, clip))
 }
 
-fn clip_at(track: &Track, start: u64) -> Option<&Clip> {
+#[cfg(test)]
+thread_local! {
+    static ONSET_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn clip_at(track: &Track, start: u64) -> Option<(usize, &Clip)> {
+    #[cfg(test)]
+    ONSET_SEARCHES.set(ONSET_SEARCHES.get() + 1);
     // Overwrite can append the replacement after both retained fragments.
     // Only the prepared overlap clusters are ordered by time.
     let mut onset = None;
-    crate::clip_index::visit(
+    crate::clip_index::visit_indexed(
         &track.clip_index,
         &track.clips,
         start,
         start.checked_add(1)?,
-        |clip| {
+        |index, clip| {
             if clip.start == start {
-                onset = Some(clip);
+                onset = Some((index, clip));
             }
         },
     );
