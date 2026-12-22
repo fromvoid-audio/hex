@@ -2,6 +2,7 @@
 use super::*;
 
 pub(in super::super) struct MainInsightAnalyzer {
+    pub(in super::super) bass: Option<crate::spectrum::BassProfile>,
     rate: u32,
     samples_per_column: usize,
     crossover: StereoThreeBand,
@@ -87,6 +88,7 @@ impl MainInsightAnalyzer {
             Box::new([])
         };
         Ok(Self {
+            bass: None,
             rate,
             samples_per_column,
             crossover: StereoThreeBand::new(rate),
@@ -127,6 +129,7 @@ impl MainInsightAnalyzer {
     }
 
     pub(in super::super) fn reset(&mut self) {
+        self.bass = None;
         self.crossover.reset();
         self.columns.fill(MainWaveformColumn::default());
         self.column_write = 0;
@@ -483,6 +486,7 @@ impl MainInsightAnalyzer {
             0.0
         };
         MainInsight {
+            bass: self.bass,
             sample_rate_hz: self.rate,
             rms_dbfs: self
                 .band_power
@@ -537,6 +541,7 @@ impl MainInsightAnalyzer {
             corr_alpha: _,
             peak_decay_per_sample: _,
             band_power: _,
+            bass: _,
             band_weight: _,
             frames_since_spectrum: _,
             lufs: _,

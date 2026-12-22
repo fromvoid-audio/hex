@@ -323,7 +323,32 @@ fn master_and_reference_publish_independent_tonal_balance_and_clear_inactive_ref
     let main = peak(&result.main_insight);
     let reference = peak(result.reference_insight.as_deref().unwrap());
     assert!((main - reference - 12.0412).abs() < 0.01);
-    let next = now + selection.analysis_interval();
+    assert!(
+        result.main_insight.bass.is_none(),
+        "bass window still warming up"
+    );
+    let mut next = now;
+    for block in 0..5 * FFT_SIZE / MAX_CAPTURE_FRAMES {
+        next += selection.analysis_interval();
+        let tone = |hz: f32| {
+            std::array::from_fn::<_, MAX_CAPTURE_FRAMES, _>(|i| {
+                let phase =
+                    (block * MAX_CAPTURE_FRAMES + i) as f32 * std::f32::consts::TAU * hz / 48000.;
+                [phase.sin() * 0.5; 2]
+            })
+        };
+        capture.begin(Some(selection), MAX_CAPTURE_FRAMES, true);
+        capture.observe(ProjectSignal::Master, 0, &tone(45.));
+        capture.observe_reference(0, &tone(65.));
+        capture.finish(next, 11, true);
+        worker.poll(next);
+    }
+    let result = reader.latest_at(next, selection).unwrap();
+    let hz = |insight: &MainInsight| insight.bass.unwrap().fundamental.unwrap().hz;
+    assert!((hz(&result.main_insight) - 45.).abs() < 1.);
+    assert!((hz(result.reference_insight.as_deref().unwrap()) - 65.).abs() < 1.);
+    let main = peak(&result.main_insight);
+    next += selection.analysis_interval();
     capture.begin(Some(selection), MAX_CAPTURE_FRAMES, true);
     capture.observe(ProjectSignal::Master, 0, &[[0.0; 2]; MAX_CAPTURE_FRAMES]);
     capture.finish(next, 11, true);

@@ -788,6 +788,12 @@ click **`reference`** in the top waveform view to open the reference player besi
 - **mono** beside the bands sums the left and right channels of the mix or reference. click again for stereo. mono saves with the project and also affects the main mix export.
 - **overlaid spectrum comparison (`cmp`)**: click **`cmp`** in the spectrum controls or reference player to overlay the live reference track spectrum (amber) alongside your project master spectrum in distinct colors, even while monitoring **`ref`**.
 
+**compare the low end.** click **spectrum** to cycle through **harmonics**, **sub** and the standard plot. widen the plot with the divider if the controls are hidden. start both sources, use **match** to adjust the reference level and enable **cmp** for separate mix and reference rows. click the chart to freeze or resume.
+
+- **harmonics** shows 20–250 hz in 5 hz steps. blue marks a family dominated by its fundamental. warmer colours mean stronger upper partials. grey shows other energy. the percentage estimates how much power the fundamental contributes to the first six harmonics. **h/f** compares the combined upper partials to the fundamental in db. **density** rises when energy spreads across more frequency bands.
+- **sub** shows four quarter notes on the project grid. blue bars track the fundamental and orange bars track the combined upper partials. read the three band levels in dbfs above the chart. both charts use a −60 to 0 dbfs scale. when only the reference plays, its position follows the project tempo map. align your reference cue by ear. hex does not detect its downbeat.
+- the analyzer looks for a dominant family rooted between 20 and 80 hz. **uncertain** and gaps in the history mean it could not identify one reliably. other instruments can coincide with harmonics. use the colours as a listening guide, not a distortion measurement.
+
 **load from the browser.** drag an audio file from the browser directly onto the reference player. press `shift+r` to compare it with your mix. the main insight display stays live when you select another track or drag and release an arrangement time selection.
 
 **adjust a listening band.** select a band and drag its cutoff edges on the spectrum. the response curve and shaded regions show which frequencies you are hearing. click a modified preset to restore its original cutoffs. hold `command` while clicking other bands to combine them. choose **full** to return to full-range monitoring.
