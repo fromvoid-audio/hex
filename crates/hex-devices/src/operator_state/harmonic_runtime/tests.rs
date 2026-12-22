@@ -996,3 +996,48 @@ fn single_carrier_pure_sine_and_idle_fast_paths_are_bit_exact_across_lifecycle()
         }
     }
 }
+
+#[test]
+fn sparse_spectra_match_full_recurrence_through_ramps_and_nyquist_caps() {
+    let tables = SpectrumTables {
+        sine: crate::shared_sine_table(),
+        bank: prepared_bank().unwrap(),
+        phase_table: harmonic_phase_table().unwrap(),
+    };
+    let mut settings = OperatorSettings::defaults();
+    let builtin = Spectrum::prepare(&settings);
+    settings.harmonics.custom[0] = true;
+    for last in 1..=9 {
+        settings.harmonics.amplitudes[0][last - 1] = 0.125;
+        let custom = Spectrum::prepare(&settings);
+        assert_eq!(usize::from(custom.custom_len[0]), last);
+        for spectrum in [
+            custom,
+            Spectrum::at(builtin, custom, 0.4),
+            Spectrum::at(custom, builtin, 0.7),
+        ] {
+            let mut full = spectrum;
+            // Keep the original padded sequence, forcing all eligible rows.
+            full.custom_len[0] = 64;
+            for step in [1 << 53, 1 << 58, 1 << 59, 1 << 60, 1 << 62] {
+                for phase in (0..64_u64).map(|i| i.wrapping_mul(0x9e3779b97f4a7c15)) {
+                    for interpolate in [false, true] {
+                        let sample = |s: &Spectrum| {
+                            s.sample_policy(
+                                SpectrumSamplePoint {
+                                    operator: 0,
+                                    phase,
+                                    age: 0,
+                                },
+                                || (step, step),
+                                tables,
+                                interpolate,
+                            )
+                        };
+                        assert_eq!(sample(&spectrum).to_bits(), sample(&full).to_bits());
+                    }
+                }
+            }
+        }
+    }
+}

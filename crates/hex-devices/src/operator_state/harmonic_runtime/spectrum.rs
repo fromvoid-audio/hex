@@ -88,8 +88,8 @@ pub(in crate::operator_state) struct Spectrum {
     pub(super) coefficients: [[f64; 64]; 4],
     pub(super) builtin: [[f64; BUILTIN_CHOICE_COUNT]; 4],
     pub(super) builtin_active: [u32; 4],
-    // Conservative across transitions: false guarantees every custom coefficient is zero.
-    pub(super) custom_active: [bool; 4],
+    // Exclusive end of nonzero partials, conservatively bounded during ramps.
+    pub(super) custom_len: [u8; 4],
 }
 impl Spectrum {
     pub(super) fn prepare(settings: &OperatorSettings) -> Self {
@@ -97,7 +97,7 @@ impl Spectrum {
             coefficients: [[0.0; 64]; 4],
             builtin: [[0.0; BUILTIN_CHOICE_COUNT]; 4],
             builtin_active: [0; 4],
-            custom_active: [false; 4],
+            custom_len: [0; 4],
         };
         for operator in 0..4 {
             if !settings.harmonics.custom[operator] {
@@ -118,8 +118,10 @@ impl Spectrum {
                     f64::from(settings.harmonics.amplitudes[operator][index % pattern])
                         / (index / pattern + 1) as f64;
             }
-            out.custom_active[operator] =
-                out.coefficients[operator].iter().any(|value| *value != 0.0);
+            out.custom_len[operator] = out.coefficients[operator]
+                .iter()
+                .rposition(|value| *value != 0.0)
+                .map_or(0, |i| (i + 1) as u8);
             let normalization = out.coefficients[operator].iter().sum::<f64>().max(1.0);
             for value in &mut out.coefficients[operator] {
                 *value /= normalization;
@@ -149,9 +151,7 @@ impl Spectrum {
             builtin_active: std::array::from_fn(|i| {
                 source.builtin_active[i] | target.builtin_active[i]
             }),
-            custom_active: std::array::from_fn(|i| {
-                source.custom_active[i] || target.custom_active[i]
-            }),
+            custom_len: std::array::from_fn(|i| source.custom_len[i].max(target.custom_len[i])),
         }
     }
     #[cfg(test)]
@@ -169,7 +169,7 @@ impl Spectrum {
     pub(super) fn is_operator_pure_sine(&self, operator: usize) -> bool {
         self.builtin_active[operator] == 1
             && self.builtin[operator][0] == 1.0
-            && !self.custom_active[operator]
+            && self.custom_len[operator] == 0
     }
 
     // Match the weighted accumulator's positive zero even at a negative zero crossing.
@@ -226,7 +226,7 @@ impl Spectrum {
             };
             value += f64::from(sample) * weight;
         }
-        if !self.custom_active[operator] {
+        if self.custom_len[operator] == 0 {
             return value as f32;
         }
         let cap = harmonic_cap(step);
@@ -254,6 +254,23 @@ impl Spectrum {
         let cos8 = 2.0 * cos4 * cos4 - 1.0;
         let sin8 = 2.0 * sin4 * cos4;
         let coefficients = &self.coefficients[operator];
+        // sin(r*x)*b1 + sin((8-r)*x)*b2 is the same Clenshaw
+        // reconstruction without an eight-step serial angle recurrence.
+        let sin2 = 2.0 * sin * cosine;
+        let sin3 = sin * cos2 + cosine * sin2;
+        let sin5 = sin4 * cosine + cos4 * sin;
+        let sin6 = sin2 * cos4 + cos2 * sin4;
+        let sin7 = sin8 * cosine - cos8 * sin;
+        let basis = [0.0, sin, sin2, sin3, sin4, sin5, sin6, sin7, sin8];
+        // A single row needs no Clenshaw steps. Keep the same eight
+        // basis functions and summation order as the full recurrence.
+        let len = usize::from(self.custom_len[operator]);
+        if len <= 8 {
+            for r in 0..len {
+                value += basis[r + 1] * coefficients[r];
+            }
+            return value as f32;
+        }
         let (b1, b2) = if cap == 64 {
             let mut b1: [f64; 8] = std::array::from_fn(|r| coefficients[56 + r]);
             let mut b2 = [0.0; 8];
@@ -287,14 +304,6 @@ impl Spectrum {
             }
             (b1, b2)
         };
-        // sin(r*x)*b1 + sin((8-r)*x)*b2 is the same Clenshaw
-        // reconstruction without an eight-step serial angle recurrence.
-        let sin2 = 2.0 * sin * cosine;
-        let sin3 = sin * cos2 + cosine * sin2;
-        let sin5 = sin4 * cosine + cos4 * sin;
-        let sin6 = sin2 * cos4 + cos2 * sin4;
-        let sin7 = sin8 * cosine - cos8 * sin;
-        let basis = [0.0, sin, sin2, sin3, sin4, sin5, sin6, sin7, sin8];
         for r in 0..8 {
             value += basis[r + 1] * b1[r] + basis[7 - r] * b2[r];
         }
