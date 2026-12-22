@@ -223,6 +223,7 @@ impl Session {
         resident: ResidentSinkContext<'_>,
         current: &Snapshot,
         cancel: Option<&AtomicBool>,
+        phases: Option<&mut crate::service::diagnostics::SectionPhases>,
     ) -> Result<(Arc<Project>, Snapshot), SessionError> {
         let ResidentSinkContext {
             context,
@@ -270,6 +271,7 @@ impl Session {
         let mut inputs = self.resident_seek_inputs(admission, Some(current), cancel)?;
         inputs.stopped_history = true;
         let result = (|| {
+            let start = phases.as_ref().map(|_| std::time::Instant::now());
             let project = self.editor.stage_preview(command)?;
             let mut media = self.media_bank();
             if let Some(member) = &staged {
@@ -281,6 +283,7 @@ impl Session {
                 }
                 inputs.legacy.extend([&member.source_audio, &member.audio]);
             }
+            let edited = start.map(|_| std::time::Instant::now());
             let mut snapshot = inputs.prepare_transition(
                 self.project(),
                 &project,
@@ -319,7 +322,16 @@ impl Session {
                 gain_recording_track: snapshot.prepared.gain_recording_track(),
                 requires_preroll: snapshot.prepared.arrangement_seek_requires_preroll(),
             };
-            inputs.publish_tagged(&mut snapshot, &project, sink, metadata)?;
+            let prepared = start.map(|_| std::time::Instant::now());
+            let published = inputs.publish_tagged(&mut snapshot, &project, sink, metadata);
+            if let (Some(phases), Some(start), Some(edited), Some(prepared)) =
+                (phases, start, edited, prepared)
+            {
+                phases.edit += edited.duration_since(start);
+                phases.prepare += prepared.duration_since(edited);
+                phases.publish += prepared.elapsed();
+            }
+            published?;
             Ok::<_, SessionError>((project, snapshot))
         })();
         sink.finish_resident_effect_edit(context, result.is_ok());

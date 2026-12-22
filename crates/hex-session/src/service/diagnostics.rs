@@ -158,6 +158,7 @@ pub struct SectionPhases {
 pub(super) enum TimedEdit {
     Section,
     TrackSwitch,
+    Gesture,
     Paste,
     Duplicate,
     DeviceInsert(super::ResidentGraphSubmission),
@@ -407,6 +408,12 @@ impl Hooks {
                     ("duplicate_publish_us", phases.publish),
                     ("duplicate_finish_us", phases.finish),
                     ("duplicate_view_us", phases.view),
+                ],
+                TimedEdit::Gesture => &[
+                    ("gesture_edit_us", phases.edit),
+                    ("gesture_prepare_us", phases.prepare),
+                    ("gesture_publish_us", phases.publish),
+                    ("gesture_view_us", phases.view),
                 ],
                 TimedEdit::TrackSwitch => &[
                     ("track_switch_prepare_us", phases.prepare),

@@ -78,6 +78,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ctx.worker.media.resident_seek.as_ref(),
                         None,
                     );
+                    let mut phases = (is_change && ctx.worker.io.events.observing_request())
+                        .then(crate::service::diagnostics::SectionPhases::default);
                     let mut outcome = ctx.worker.devices.device_gesture.handle_prepared(
                         &mut ctx.worker.doc.session,
                         gesture.clone(),
@@ -124,7 +126,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 deferred |= recording.deferred;
                                 return result;
                             }
-                            resident_preview::device_operation(
+                            resident_preview::observed_device_operation(
                                 session,
                                 operation,
                                 hex_engine::AudioSourceContext {
@@ -137,9 +139,20 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     sink,
                                     admission,
                                 },
+                                phases.as_mut(),
                             )
                         },
                     );
+                    // Live overlays and plugin transactions skip the resident
+                    // snapshot path. Do not report unmeasured stages as zero.
+                    if let Some(phases) = phases
+                        && !(phases.edit + phases.prepare + phases.publish).is_zero()
+                    {
+                        ctx.worker.io.events.record_command_phases(
+                            crate::service::diagnostics::TimedEdit::Gesture,
+                            phases,
+                        );
+                    }
                     let live_preview_retained = ctx
                         .worker
                         .io
