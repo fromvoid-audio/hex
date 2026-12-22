@@ -371,10 +371,10 @@ impl EditorView {
         self.update_midi_creation(bounds, x, modifiers);
         if let Some(creation) = self.midi_editor.creation.take() {
             let note = creation.preview;
-            let already_auditioned = self
+            let already_auditioned = !self
                 .midi_editor
                 .audition
-                .active_matches_bank(creation.context.clip, &[(note.pitch, note.velocity)]);
+                .preview_pending(creation.context.clip);
             let grows =
                 note.start.raw().saturating_add(note.duration.raw()) > creation.context.clip_length;
             let command = if creation.prefix > 0 {

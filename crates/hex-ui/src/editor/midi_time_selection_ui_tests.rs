@@ -84,7 +84,7 @@ fn range_copy_three_times_keeps_destination_after_real_ack_and_later_frames(
     assert_visible(&editor, &mut visual, beat / 2, 2 * beat);
     let mut history = vec![before];
     for n in 1..=3_u64 {
-        visual.simulate_keystrokes("cmd-d");
+        visual.simulate_keystrokes("d");
         pump(&editor, &mut visual);
         for _ in 0..3 {
             editor.update(&mut visual, |_, cx| cx.notify());
@@ -145,7 +145,7 @@ fn silent_ranges_advance_on_real_noop_ack_then_grow_the_entire_destination(
     let beat = BeatTime::ONE.raw();
     drag(&mut visual, 0.125, 0.25); // [0.5,1): no notes and no extent growth.
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("d");
     pump(&editor, &mut visual);
     visual.run_until_parked();
     assert_visible(&editor, &mut visual, beat, 3 * beat / 2);
@@ -153,7 +153,7 @@ fn silent_ranges_advance_on_real_noop_ack_then_grow_the_entire_destination(
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
     });
     drag(&mut visual, 0.75, 1.0);
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("d");
     pump(&editor, &mut visual);
     visual.run_until_parked();
     assert_visible(&editor, &mut visual, 4 * beat, 5 * beat);
@@ -162,7 +162,7 @@ fn silent_ranges_advance_on_real_noop_ack_then_grow_the_entire_destination(
         assert!(s.notes().is_empty());
         assert_eq!(s.source_length().raw(), 5 * beat);
     });
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("d");
     pump(&editor, &mut visual);
     visual.run_until_parked();
     assert_visible(&editor, &mut visual, 5 * beat, 6 * beat);
@@ -194,7 +194,7 @@ fn note_selection_takes_duplicate_ownership_and_active_tuning_terminal_rebases_r
         assert!(v.midi_time_selection_bounds().is_none());
         assert_eq!(v.midi_editor.selection.len(), 1);
     });
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("d");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert!(v.midi_time_selection_bounds().is_none());
@@ -340,7 +340,7 @@ fn actual_source_ack_cancels_old_pointer_and_blur_before_held_copy_ack_keeps_bas
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), after)
     });
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("d");
     let deadline = crate::test_wait::hang_deadline();
     let event = loop {
         if let Ok(event) = editor.read_with(&visual, |v, _| v.service.try_event()) {
@@ -435,7 +435,7 @@ fn console_range_copy_keeps_arrangement_source_isolated(cx: &mut TestAppContext)
     let beat = BeatTime::ONE.raw();
     drag(&mut visual, 0.75, 1.0);
     assert_visible(&editor, &mut visual, 3 * beat, 4 * beat);
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("d");
     pump(&editor, &mut visual);
     visual.run_until_parked();
     assert_visible(&editor, &mut visual, 4 * beat, 5 * beat);

@@ -655,7 +655,7 @@ impl EditorView {
         );
         let source_row=div().h(px(super::timeline_strip::RULER_HEIGHT)).flex_shrink_0().flex()
             .child(div().id("midi-source-ruler-label").w(px(key_width)).flex_shrink_0().text_size(px(8.0)).child(theme::text("start"))
-                .tooltip(|_,cx|cx.new(|_|super::transport::MiniTooltip { kind: crate::tooltips::Kind::control("clip start"), description:"drag start marker · drag blank ruler to select time · cmd+d duplicate · hold cmd/control to invert snap · no seek".into() }).into()))
+                .tooltip(|_,cx|cx.new(|_|super::transport::MiniTooltip { kind: crate::tooltips::Kind::control("clip start"), description:"drag start marker · drag blank ruler to select time · d duplicate · hold cmd/control to invert snap · no seek".into() }).into()))
             .children([ruler]);
         div()
             .flex_shrink_0()

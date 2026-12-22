@@ -182,12 +182,9 @@ impl EditorView {
             self.cancel_midi_audition();
             return true;
         }
-        if let Some(note) = stroke.take_last_inserted()
-            && self.audition_midi_preview_bank(context.clip, &[note])
-        {
-            stroke.mark_auditioned_live();
-        }
-        let already_auditioned = stroke.was_auditioned_live();
+        // Mouse-up contributes geometry only. Down and motion own live previews.
+        let already_auditioned = stroke.was_auditioned_live()
+            || !self.midi_editor.audition.preview_pending(context.clip);
         // finish retires the working stroke and clears its own preview. Keep
         // the final shared geometry before that, then transfer only on admission.
         let preview = stroke.shared_preview();

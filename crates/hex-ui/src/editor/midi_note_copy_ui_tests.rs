@@ -114,7 +114,7 @@ fn note_activation_and_copy_keep_inactive_source_notes(cx: &mut TestAppContext) 
             }),
         "inactive note has a muted fill at its visible center"
     );
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("d");
     pump(&editor, &mut visual);
     let copied = notes(&editor, &visual, clip);
     assert_eq!(copied.len(), 4);
@@ -164,9 +164,12 @@ fn repeated_keyboard_copy_tracks_only_acknowledged_new_ids_and_roundtrips(cx: &m
     visual.simulate_keystrokes("cmd-a");
     let mut history =
         vec![editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot())];
+    visual.simulate_keystrokes("cmd-d");
+    pump(&editor, &mut visual);
+    assert_eq!(notes(&editor, &visual, clip), original);
     for repeat in 1..=3 {
         let old_selected = editor.read_with(&visual, |v, _| v.midi_editor.selection.ids().to_vec());
-        visual.simulate_keystrokes("cmd-d");
+        visual.simulate_keystrokes("d");
         pump(&editor, &mut visual);
         visual.run_until_parked();
         let all = notes(&editor, &visual, clip);
@@ -379,7 +382,7 @@ fn console_copy_keeps_arrangement_isolated_and_invalid_empty_requests_do_not_edi
     });
     visual.run_until_parked();
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("d");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
@@ -431,7 +434,7 @@ fn console_copy_keeps_arrangement_isolated_and_invalid_empty_requests_do_not_edi
         cx.notify();
     });
     visual.run_until_parked();
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("d");
     pump(&editor, &mut visual);
     visual.run_until_parked();
     assert_eq!(notes(&editor, &visual, arrangement), original);

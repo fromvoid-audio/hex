@@ -59,7 +59,7 @@ fn empty_grid_drag_selects_time_and_repeated_copy_retains_ack_destination(cx: &m
     time_key(&mut visual, false);
     visual.run_until_parked();
     for n in 1..=2 {
-        visual.simulate_keystrokes("cmd-d");
+        visual.simulate_keystrokes("d");
         pump(&editor, &mut visual);
         for _ in 0..3 {
             editor.update(&mut visual, |_, cx| cx.notify());
