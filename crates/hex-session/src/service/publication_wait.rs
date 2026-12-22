@@ -164,7 +164,15 @@ impl Wait {
                     submission,
                     publication_in_flight,
                     ..
-                } if submission.output_identity == self.output && self.submission.is_none() => {
+                } if submission.output_identity == self.output
+                    && (self.submission.is_none()
+                        // The structural edit will fence the exact installed source
+                        // and confirm recovery before committing the project.
+                        || (self.submission == Some(submission)
+                            && matches!(&self.request.request,
+                                super::Request::EditArrangementSection { command, .. }
+                                    if command.requires_section_publication()))) =>
+                {
                     if publication_in_flight {
                         return Step::Waiting(self);
                     }
@@ -204,6 +212,38 @@ mod tests {
             applied_revision: 2,
             publication_in_flight: true,
         }
+    }
+    #[test]
+    fn structural_delete_waits_for_cancelled_seek_before_recovering() {
+        let request = Request::EditArrangementSection {
+            project_generation: 1,
+            revision: 3,
+            command: hex_project::Command::from(
+                hex_project::SectionCommand::DeleteArrangementTime {
+                    start: hex_project::BeatTime::ZERO,
+                    end: hex_project::BeatTime::from_quarters(4).unwrap(),
+                },
+            ),
+        };
+        assert!(crate::service::worker::defers_behind_resident_publication(
+            &request
+        ));
+        let queued = QueuedRequest::continuation(request, &AtomicU64::new(9));
+        let Step::Waiting(wait) = Wait::begin(queued, pending()) else {
+            panic!("busy")
+        };
+        let refused = |publication_in_flight| ResidentPublicationReadiness::Refused {
+            submission: tag(),
+            applied_revision: 2,
+            publication_in_flight,
+        };
+        let Step::Waiting(wait) = wait.poll(refused(true), 9) else {
+            panic!("still busy")
+        };
+        let Step::Ready(request) = wait.poll(refused(false), 9) else {
+            panic!("terminal")
+        };
+        assert_eq!(request.publication_wait_failure, None);
     }
     fn wait() -> Wait {
         let request = QueuedRequest::continuation(Request::Undo, &AtomicU64::new(9));

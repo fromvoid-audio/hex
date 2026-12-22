@@ -46,6 +46,7 @@ pub(super) fn is_section_copy(command: &Command) -> bool {
 
 pub(in crate::service) fn defers_behind_resident_publication(request: &Request) -> bool {
     match request {
+        Request::EditArrangementSection { command, .. } => command.requires_section_publication(),
         Request::MoveExistingClips { .. }
         | Request::LoadTrackCatalogDevice { .. }
         | Request::AddNativeDevice { .. }
