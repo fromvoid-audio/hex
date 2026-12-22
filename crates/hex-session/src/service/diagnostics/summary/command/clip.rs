@@ -268,6 +268,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::GroupClips(value0) => {
             describe!("group_clips"; ["value0_count" => value0.len()]; omitted="")
         }
+        ClipCommand::LoopTimeRange(range) => {
+            describe!("loop_time_range"; ["start" => range.start(), "end" => range.end()]; omitted="tracks")
+        }
         ClipCommand::RegroupAudioLoop(range) => {
             describe!("regroup_audio_loop"; ["start" => range.start(), "end" => range.end()]; omitted="tracks")
         }
