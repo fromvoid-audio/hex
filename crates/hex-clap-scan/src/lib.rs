@@ -8,7 +8,8 @@
 //! Uses `hex-scan-supervisor` for shared supervisor/folder/Mach-O primitives,
 //! `serde`/`serde_json` for strict records, `sha2` for exact artifact identity,
 //! and `rustix` (Unix) for event-driven pipe/process polling without `thread::sleep`.
-//! Native CLAP execution stays confined to the separate controlled C++ helper boundary.
+//! Installed CLAP descriptors and stereo sessions run in a per-bundle Seatbelt child.
+//! The application supplies the trusted helper path, never a project or plug-in.
 //!
 //! # Does not own
 //! Does not expose a Rust plugin loader, in-process foreign binary loading, or

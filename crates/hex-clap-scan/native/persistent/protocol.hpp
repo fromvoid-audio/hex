@@ -31,6 +31,7 @@ constexpr uint32_t GUI_MAX_DIM = 8192;
 constexpr double GUI_MIN_SCALE = 0.5;
 constexpr double GUI_MAX_SCALE = 4.0;
 
+constexpr uint8_t OP_DISCOVER = 22;
 constexpr uint8_t OP_CREATE_INIT = 1;
 constexpr uint8_t OP_QUERY_PORTS = 2;
 constexpr uint8_t OP_ACTIVATE = 3;

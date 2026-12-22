@@ -10,6 +10,7 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
                       uint64_t expected_gen, uint64_t op_gen, uint8_t opcode,
                       bool& keep_running) {
   switch (opcode) {
+        case OP_DISCOVER:
         case OP_CREATE_INIT: {
           auto path_bytes = r.blob(2048);
           auto id_bytes = r.blob(512);
@@ -29,7 +30,9 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
           auto fail_init = [&](const std::string& reason) {
             std::string tear_err;
             session.teardown_all(tear_err);
-#if defined(__APPLE__) && defined(__aarch64__)
+// Installed modules may load system frameworks which stay resident after
+// dlclose. The live supervisor requires this single-use process to exit.
+#if defined(__APPLE__) && defined(__aarch64__) && !defined(HEX_CLAP_LIVE)
             try {
               if (HexMacRuntime::snapshot() != session.runtime_before) {
                 if (tear_err.empty()) tear_err = "runtime image remained after failed init unload";
@@ -74,6 +77,41 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
             uint32_t count = factory->get_plugin_count(factory);
             if (count == 0 || count > 1024) {
               fail_init("invalid factory plugin count");
+              break;
+            }
+            if (opcode == OP_DISCOVER) {
+              // No plug-in instance or borrowed pointer crosses the scan boundary.
+              Writer body;
+              body.u(count, 4);
+              auto text = [&](const char* value, size_t limit = 512) {
+                size_t len = value ? ::strnlen(value, limit + 1) : 0;
+                check(len <= limit, "descriptor text exceeds limit");
+                body.text(std::string(value ? value : "", len));
+                check(body.b.size() <= MAX_FRAME_PAYLOAD - 18, "descriptor list too large");
+              };
+              for (uint32_t i = 0; i < count; ++i) {
+                auto* d = factory->get_plugin_descriptor(factory, i);
+                check(d && d->clap_version.major == 1, "invalid descriptor");
+                body.u(d->clap_version.major, 4);
+                body.u(d->clap_version.minor, 4);
+                body.u(d->clap_version.revision, 4);
+                text(d->id);
+                text(d->name);
+                text(d->vendor);
+                text(d->url);
+                text(d->manual_url);
+                text(d->support_url);
+                text(d->version);
+                text(d->description);
+                size_t n = 0;
+                if (d->features) {
+                  while (n <= 64 && d->features[n]) ++n;
+                }
+                check(n <= 64, "too many descriptor features");
+                body.u(n, 4);
+                for (size_t j = 0; j < n; ++j) text(d->features[j], 128);
+              }
+              write_ok(expected_gen, op_gen, opcode, body);
               break;
             }
             const clap_plugin_descriptor_t* chosen = nullptr;
@@ -163,6 +201,14 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
             session.gui = static_cast<const clap_plugin_gui_t*>(
                 p->get_extension(p, CLAP_EXT_GUI));
 
+#ifdef HEX_CLAP_LIVE
+            // Realtime is the default when the optional render extension is absent.
+            if (session.render && (!session.render->set ||
+                !session.render->set(p, CLAP_RENDER_REALTIME))) {
+              fail_init("realtime render mode refused");
+              break;
+            }
+#else
             if (!session.render || !session.render->has_hard_realtime_requirement ||
                 !session.render->set ||
                 session.render->has_hard_realtime_requirement(p) ||
@@ -170,6 +216,7 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
               fail_init("offline render mode refused");
               break;
             }
+#endif
             if (!session.host.is_bounded(bound_err)) {
               fail_init(bound_err);
               break;
@@ -458,7 +505,9 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
           std::string tear_err;
           session.teardown_all(tear_err);
           bool unloaded_cleanly = tear_err.empty();
-#if defined(__APPLE__) && defined(__aarch64__)
+// Installed modules may load system frameworks which stay resident after
+// dlclose. The live supervisor requires this single-use process to exit.
+#if defined(__APPLE__) && defined(__aarch64__) && !defined(HEX_CLAP_LIVE)
           try {
             if (HexMacRuntime::snapshot() != session.runtime_before) {
               unloaded_cleanly = false;

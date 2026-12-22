@@ -222,11 +222,16 @@ struct Session {
     }
     auto valid_stereo = [](const clap_audio_port_info_t& info) {
       return info.channel_count == 2 && (info.flags & CLAP_AUDIO_PORT_IS_MAIN) != 0 &&
+#ifdef HEX_CLAP_LIVE
+             // In-place support is optional. We always supply separate buffers.
+             (!info.port_type || !std::strcmp(info.port_type, CLAP_PORT_STEREO));
+#else
              info.port_type && !std::strcmp(info.port_type, CLAP_PORT_STEREO) &&
              info.in_place_pair == CLAP_INVALID_ID;
+#endif
     };
     if (!valid_stereo(in_info) || !valid_stereo(out_info)) {
-      err = "audio bus is not non-in-place main stereo float";
+      err = "expected main stereo audio ports";
       return false;
     }
     audio_in_channels = in_info.channel_count;
@@ -265,10 +270,16 @@ struct Session {
     param_descs.clear();
     if (params && params->count && params->get_info) {
       uint32_t pcount = params->count(plugin);
+#ifdef HEX_CLAP_LIVE
+      // Only a bounded parameter preview travels in the port query. Opaque
+      // state and the plug-in's editor own the full parameter set.
+      pcount = std::min(pcount, MAX_PARAMS);
+#else
       if (pcount > MAX_PARAMS) {
         err = "parameter count exceeds ceiling";
         return false;
       }
+#endif
       for (uint32_t i = 0; i < pcount; ++i) {
         clap_param_info_t pi{};
         if (!params->get_info(plugin, i, &pi) ||
