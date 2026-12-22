@@ -204,7 +204,7 @@ impl SessionPlayback {
                                 release_frames,
                                 factory.max_events_per_block(),
                                 factory.max_active_occurrences(),
-                                false,
+                                transport_loop_admission::ReleasePolicy::CountAll,
                             )?
                         } else {
                             0
@@ -231,13 +231,21 @@ impl SessionPlayback {
                         return Err(SessionPlaybackError::MutableInstrumentLoopDensity);
                     }
                 } else if track.has_mutable_instrument() {
+                    use transport_loop_admission::ReleasePolicy;
+                    let releases = if !factory.steals_releasing_voices() {
+                        ReleasePolicy::CountAll
+                    } else if factory.supports_active_occurrence_ids() {
+                        ReleasePolicy::StealWithActiveIds
+                    } else {
+                        ReleasePolicy::Steal
+                    };
                     let loop_voices = transport_loop_admission::admit_track(
                         track,
                         region,
                         release_frames,
                         factory.max_events_per_block(),
                         factory.max_active_occurrences(),
-                        factory.steals_releasing_voices(),
+                        releases,
                     )?;
                     source_voice_envelopes[receiver_index] = u16::try_from(
                         usize::from(source_voice_envelopes[receiver_index]).max(loop_voices),

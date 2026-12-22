@@ -1,4 +1,5 @@
 use super::source_loop_tests::{arrangement_loop_project, prepare_mutable};
+use super::transport_loop_admission::{ReleasePolicy, admit_track};
 use super::*;
 
 const Q: u64 = 1_u64 << 32;
@@ -1324,13 +1325,13 @@ fn shared_source_transport_loop_admits_one_aggregate_voice_and_release_envelope(
         .expect("receiver runtime factory");
     for track in revision.arrangement().tracks() {
         assert_eq!(
-            super::transport_loop_admission::admit_track(
+            admit_track(
                 track,
                 region,
                 factory.max_release_tail_frames(),
                 factory.max_events_per_block(),
                 factory.max_active_occurrences(),
-                false,
+                ReleasePolicy::CountAll,
             ),
             Ok(44),
             "each contributor stays below the 64 voice limit"
@@ -1850,9 +1851,7 @@ fn mutable_transport_counts_each_boundary_release_once() {
     // an authored release and a gate clipped by the end of the loop.
     for (end, required) in [(72_000, 2), (49_024, 2), (48_128, 4)] {
         let region = LoopRegion::new(48_000, end, true).unwrap();
-        let admit = |events| {
-            super::transport_loop_admission::admit_track(track, region, 0, events, 1, false)
-        };
+        let admit = |events| admit_track(track, region, 0, events, 1, ReleasePolicy::CountAll);
         assert_eq!(admit(required), Ok(1), "loop ending at {end}");
         assert_eq!(
             admit(required - 1),
@@ -1884,19 +1883,21 @@ fn mutable_transport_admission_respects_lower_device_event_and_voice_limits() {
         .loop_region()
         .expect("fixture transport loop");
 
-    assert_eq!(
-        super::transport_loop_admission::admit_track(track, region, 16, 1, 64, false),
-        Err(SessionPlaybackError::MutableInstrumentLoopDensity)
-    );
-    assert_eq!(
-        super::transport_loop_admission::admit_track(track, region, 16, 256, 1, false),
-        Err(SessionPlaybackError::MutableInstrumentLoopDensity)
-    );
-    assert_eq!(
-        super::transport_loop_admission::admit_track(track, region, 16, 256, 1, true),
-        Err(SessionPlaybackError::MutableInstrumentLoopDensity),
-        "two held voices exceed one stealing voice too"
-    );
+    for policy in [
+        ReleasePolicy::CountAll,
+        ReleasePolicy::Steal,
+        ReleasePolicy::StealWithActiveIds,
+    ] {
+        assert_eq!(
+            admit_track(track, region, 16, 1, 64, policy),
+            Err(SessionPlaybackError::MutableInstrumentLoopDensity)
+        );
+        assert_eq!(
+            admit_track(track, region, 16, 256, 1, policy),
+            Err(SessionPlaybackError::MutableInstrumentLoopDensity),
+            "two held voices exceed one slot even with release stealing"
+        );
+    }
 }
 
 #[test]
@@ -1909,27 +1910,40 @@ fn stealing_transport_loop_admission_bounds_held_voices_not_seam_releases() {
         .arrangement()
         .loop_region()
         .expect("fixture transport loop");
-    let admit = |voices, steals| {
-        super::transport_loop_admission::admit_track(track, region, 30_000, 256, voices, steals)
-    };
-    assert_eq!(admit(64, false), Ok(2), "releases cross the seam");
+    let admit = |voices, releases| admit_track(track, region, 30_000, 256, voices, releases);
     assert_eq!(
-        admit(1, false),
+        admit(64, ReleasePolicy::CountAll),
+        Ok(2),
+        "releases cross the seam"
+    );
+    assert_eq!(
+        admit(1, ReleasePolicy::CountAll),
         Err(SessionPlaybackError::MutableInstrumentLoopDensity)
     );
     assert_eq!(
-        admit(1, true),
+        admit(1, ReleasePolicy::Steal),
         Ok(2),
         "only one voice is ever held; the envelope keeps the release"
     );
     let period = region.end() - region.start();
     assert_eq!(
-        super::transport_loop_admission::admit_track(track, region, 64 * period, 256, 1, true),
+        admit_track(track, region, 64 * period, 256, 1, ReleasePolicy::Steal),
         Ok(65)
     );
     assert_eq!(
-        super::transport_loop_admission::admit_track(track, region, 128 * period, 256, 1, true),
+        admit_track(track, region, 128 * period, 256, 1, ReleasePolicy::Steal),
         Err(SessionPlaybackError::MutableInstrumentLoopDensity)
+    );
+    assert!(
+        admit_track(
+            track,
+            region,
+            128 * period,
+            256,
+            1,
+            ReleasePolicy::StealWithActiveIds,
+        )
+        .is_ok()
     );
 }
 
