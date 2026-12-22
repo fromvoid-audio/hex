@@ -948,6 +948,36 @@
         ],
         "reason": ""
       }
+    },
+    {
+      "generated_at": "2026-12-22T06:59:12.430213+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "f0d891d08766725a96699f0d92ec128fcf5c5971",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "e6f3026b13f8c423c781450dddb864bb7a09ac7c0386ea971d7c23cd429ca675",
+        "source": "395f2a351fee8e6d9b5acc3699c9fe7c5fd76456",
+        "version": "0.1.9"
+      },
+      "input_sha256": "cd40816b48f7406bc7d97f302a594a5c6eb50688a43a373710757fe8b6dbe343",
+      "result": {
+        "entries": [
+          {
+            "category": "improvements",
+            "text": "work with larger midi projects. the note limit for editing and playback now scales with installed memory, from 65,536 to 1,048,576 notes. instrument polyphony remains unchanged."
+          },
+          {
+            "category": "improvements",
+            "text": "preview and apply midi clip variations using the same note limit as the project."
+          },
+          {
+            "category": "improvements",
+            "text": "reduce clicks when editing sounding midi notes during playback. hex smooths the transition when playback must restart at the cursor."
+          }
+        ],
+        "reason": ""
+      }
     }
   ],
   "format": 1
