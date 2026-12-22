@@ -3131,6 +3131,45 @@ fn vst3_sidechain_delivers_latency_compensated_key_and_main_to_foreign_endpoint(
 }
 
 #[test]
+fn incremental_bus_solo_keeps_chained_inputs_and_excludes_unrelated_audio() {
+    let mut f = fixture(&[&[], &[], &[], &[]], 64);
+    for pair in f.tracks[..3].windows(2) {
+        f.editor
+            .execute(
+                hex_project::RoutingCommand::SetTrackOutput {
+                    track: pair[0],
+                    destination: hex_project::TrackOutputDestination::Track(pair[1]),
+                }
+                .into(),
+            )
+            .unwrap();
+    }
+    let base = f.editor.project_arc();
+    let revision = prepare(&f).unwrap();
+    f.editor
+        .execute(
+            hex_project::TrackCommand::ToggleSolo {
+                track: f.tracks[2],
+                exclusive: true,
+            }
+            .into(),
+        )
+        .unwrap();
+    let incremental =
+        PreparedRevision::try_prepare_incremental(&base, f.editor.project(), &revision)
+            .unwrap()
+            .expect("solo is a mixer edit");
+    // All four tracks have the same impulse. Only the first three feed the bus.
+    let expected = f
+        .samples
+        .iter()
+        .map(|frame| frame.map(|v| v * 3.0))
+        .collect::<Vec<_>>();
+    assert_eq!(session(Arc::new(incremental), 64, 16), expected);
+    assert_eq!(session(prepare(&f).unwrap(), 64, 32), expected);
+}
+
+#[test]
 fn track_exclusive_output_routing_no_doubled_dry_and_sends_only_pcm_oracle() {
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Asset(asset) = editor
@@ -3218,6 +3257,23 @@ fn track_exclusive_output_routing_no_doubled_dry_and_sends_only_pcm_oracle() {
         assert!((frame[0] - 0.2).abs() < 1e-5, "got {:?}", frame);
         assert!((frame[1] + 0.1).abs() < 1e-5, "got {:?}", frame);
     }
+
+    let solo_bus = hex_project::TrackCommand::ToggleSolo {
+        track: bus,
+        exclusive: true,
+    };
+    editor.execute(solo_bus.clone().into()).unwrap();
+    assert_eq!(render_both(editor.project()), to_bus, "solo lost bus input");
+    editor
+        .execute(hex_project::TrackCommand::ToggleMute(src).into())
+        .unwrap();
+    assert_eq!(render_both(editor.project()), vec![[0.0; 2]; 64]);
+    editor
+        .execute(hex_project::TrackCommand::ToggleMute(src).into())
+        .unwrap();
+    assert_eq!(render_both(editor.project()), to_bus);
+    editor.execute(solo_bus.into()).unwrap();
+    assert_eq!(render_both(editor.project()), to_bus);
 
     // 2. Exclusive Return(ret) output: A(0.4, -0.2) * ret(0.25) = (0.1, -0.05), NO Main dry path.
     editor
