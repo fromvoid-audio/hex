@@ -256,14 +256,9 @@ fn sample_fm4_note(
     [sample, sample]
 }
 
+#[inline]
 pub(super) fn phase_from_turns(turns: f64) -> u64 {
-    // Modulo one removes only the integral part. Truncation uses the native
-    // rounding instruction and keeps the same Euclidean wrap for negative FM.
-    let fraction = turns - turns.trunc();
-    let wrapped = if fraction < 0.0 {
-        fraction + 1.0
-    } else {
-        fraction
-    };
+    // Subtracting floor wraps negative modulation in the same step.
+    let wrapped = turns - turns.floor();
     (wrapped * PHASE_SCALE).round() as u64
 }
