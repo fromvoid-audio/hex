@@ -86,6 +86,7 @@ pub(in crate::editor::device_panel) fn native_frame_width(
         (NativeDeviceClass::Instrument, Some("hex.instrument.sampler")) => {
             crate::device_composition::SAMPLER_FRAME_WIDTH
         }
+        (NativeDeviceClass::Effect, Some("hex.container")) => 136.0,
         (NativeDeviceClass::Effect, Some("hex.utility")) => UTILITY_FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.eq8" | "hex.eq")) => eq8_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.saturator")) => saturator_panel::FRAME_WIDTH,

@@ -624,3 +624,55 @@ fn kiln_catalog_insert_prepares_an_owned_track_effect() {
     assert_ne!(signal[0], [0.2, -0.2]);
     assert!(signal.iter().all(|v| v[0].is_finite() && v[0] == -v[1]));
 }
+
+#[test]
+fn container_group_chain_mixes_descendants_before_downstream_effects() {
+    use hex_devices::utility::{UTILITY_DEFINITION as utility, parameter::GAIN};
+    use hex_project::{Command, Created, Editor, Project};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "chain".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let registry = hex_devices::native_registry().unwrap();
+    let container = registry
+        .default_state(hex_lattice_contract::DeviceTypeId::from_static(
+            "hex.container",
+        ))
+        .unwrap();
+    let gain = utility
+        .patch_parameter(
+            &utility.default_state().unwrap(),
+            GAIN,
+            ParameterValue::Float(2.0),
+        )
+        .unwrap();
+    for state in [container, gain.clone(), gain.clone(), gain] {
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            }))
+            .unwrap();
+    }
+    let mut snapshot = editor.project().snapshot();
+    let nodes = &mut snapshot.tracks[0].devices;
+    nodes[1].parent = Some(nodes[0].id);
+    nodes[2].parent = Some(nodes[1].id);
+    let project = Project::from_snapshot(snapshot).unwrap();
+    let devices = project.track(track).unwrap().devices();
+    let mut custody = super::ChainCustody::default();
+    let prepared = custody.prepare(devices, track, 48000).unwrap();
+    custody.bytes(&prepared).unwrap();
+    let mut chain = hex_lattice::NativeRuntimeChain::new_prepared(prepared.to_vec()).unwrap();
+    let mut frames = [[0.125, -0.125]; 4];
+    chain.begin_block();
+    chain.process_block(&mut frames).unwrap();
+    chain.commit_block();
+    assert_eq!(frames, [[0.625, -0.625]; 4]);
+}

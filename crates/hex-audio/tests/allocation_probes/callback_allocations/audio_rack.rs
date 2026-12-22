@@ -708,3 +708,56 @@ fn real_nested_audio_rack_macro_variation_recall_allocates_nothing_on_callback()
     drop(rt_dark);
     drop(rt_bright);
 }
+
+#[test]
+fn nested_container_blend_and_rollback_allocate_nothing() {
+    use hex_lattice::{
+        NativeRuntimeChain, PreparedProcessorFactory, PreparedRuntimeInstance, StereoMatrix,
+    };
+    use std::sync::Arc;
+    let instance = |device_id, matrix, definition| PreparedRuntimeInstance {
+        owner: ProcessorChainOwner::Track(1),
+        device_id,
+        device_type: hex_devices::container::TYPE_ID,
+        sample_rate: RATE,
+        configuration: None,
+        automation: Default::default(),
+        modulation: None,
+        meter: Default::default(),
+        matrix,
+        bypassed: false,
+        definition,
+    };
+    let parent = |id, count| {
+        instance(
+            id,
+            StereoMatrix::identity(),
+            Some(PreparedProcessorFactory::Owned(Arc::new(
+                hex_lattice::container::PreparedContainer::new(50.0, count).unwrap(),
+            ))),
+        )
+    };
+    let mut chain = NativeRuntimeChain::new_prepared(vec![
+        parent(1, 2),
+        parent(2, 1),
+        instance(
+            3,
+            StereoMatrix::new([[0.5, 0.0], [0.0, 0.5]]).unwrap(),
+            None,
+        ),
+    ])
+    .unwrap();
+    let mut frames = [[1.0, -1.0]; 128];
+    let info = measure(|| {
+        chain.begin_block();
+        chain.process_block(&mut frames).unwrap();
+        chain.rollback_block();
+        frames.fill([1.0, -1.0]);
+        chain.begin_block();
+        chain.process_block(&mut frames).unwrap();
+        chain.commit_block();
+    });
+    assert_eq!(frames, [[0.875, -0.875]; 128]);
+    assert_eq!((info.count_total, info.bytes_total), (0, 0));
+    assert_eq!((info.count_current, info.bytes_current), (0, 0));
+}
