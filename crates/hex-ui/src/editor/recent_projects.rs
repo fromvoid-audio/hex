@@ -12,6 +12,8 @@ pub(super) use labels::recent_project_label;
 pub(super) struct RecentProjectsState {
     path: Option<PathBuf>,
     pub(super) projects: RecentProjects,
+    pub(super) startup_pending: bool,
+    saved_startup_choice: bool,
     loading: bool,
     writable: bool,
     changed_while_loading: bool,
@@ -28,6 +30,8 @@ impl RecentProjectsState {
         Self {
             path,
             projects: RecentProjects::default(),
+            startup_pending: false,
+            saved_startup_choice: false,
             loading: true,
             writable: true,
             changed_while_loading: false,
@@ -95,6 +99,10 @@ impl EditorView {
                 );
             }
             Ok(loaded) => {
+                self.settings.recent_projects.saved_startup_choice =
+                    loaded.open_most_recent_on_startup;
+                self.settings.recent_projects.startup_pending = loaded.open_most_recent_on_startup
+                    && !self.settings.recent_projects.changed_while_loading;
                 if self.settings.recent_projects.changed_while_loading {
                     let mut merged = loaded;
                     for path in self.settings.recent_projects.projects.paths().iter().rev() {
@@ -121,7 +129,24 @@ impl EditorView {
         self.sync_application_menus(cx);
     }
 
+    pub(super) fn startup_choice_available(&self) -> bool {
+        let recent = &self.settings.recent_projects;
+        recent.writable && !recent.loading && !recent.save_in_flight
+    }
+
+    pub(super) fn toggle_startup_project(&mut self, cx: &mut Context<Self>) {
+        if !self.startup_choice_available() {
+            return;
+        }
+        let recent = &mut self.settings.recent_projects;
+        recent.startup_pending = false;
+        recent.projects.open_most_recent_on_startup = !recent.projects.open_most_recent_on_startup;
+        self.queue_recent_projects_save(cx);
+        cx.notify();
+    }
+
     pub(super) fn record_opened_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.settings.recent_projects.startup_pending = false;
         match self.settings.recent_projects.projects.record_opened(path) {
             Ok(false) => return,
             Ok(true) => {}
@@ -190,7 +215,14 @@ impl EditorView {
         result: Result<(), hex_preferences::PreferencesError>,
         cx: &mut Context<Self>,
     ) {
-        self.settings.recent_projects.save_in_flight = false;
+        let recent = &mut self.settings.recent_projects;
+        recent.save_in_flight = false;
+        // The toggle stays disabled while a write is in flight, including queued history updates.
+        if result.is_ok() {
+            recent.saved_startup_choice = recent.projects.open_most_recent_on_startup;
+        } else if recent.pending_save.is_none() {
+            recent.projects.open_most_recent_on_startup = recent.saved_startup_choice;
+        }
         if self.settings.recent_projects.pending_save.is_some() {
             self.start_recent_projects_save(cx);
         } else if let Err(error) = result {
@@ -341,6 +373,28 @@ mod tests {
                 path: second.clone(),
             });
             assert_eq!(view.pending_requests.len(), pending_count);
+        });
+    }
+
+    #[gpui::test]
+    fn late_startup_preference_preserves_a_manual_open(cx: &mut TestAppContext) {
+        let directory = TestDirectory::new();
+        let (_, editor) = editor_fixture(cx, &directory);
+        cx.run_until_parked();
+        let chosen = directory.0.join("chosen.hex");
+        let mut recent = RecentProjects::new([directory.0.join("latest.hex")]).unwrap();
+        recent.open_most_recent_on_startup = true;
+        editor.update(cx, |view, cx| {
+            // Keep the manual destination queued across the next repaint.
+            view.worker_requests_pending = 1;
+            view.choose_project(chosen.clone(), hex_session::DocumentAudioMode::Resident);
+            view.recent_projects_loaded(Ok(recent), cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        editor.read_with(cx, |view, _| {
+            assert!(!view.settings.recent_projects.startup_pending);
+            assert_eq!(view.persistence.pending_open_path.as_ref(), Some(&chosen));
         });
     }
 

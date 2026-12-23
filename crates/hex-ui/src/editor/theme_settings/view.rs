@@ -238,6 +238,7 @@ impl EditorView {
                 self.track_defaults_row(cx),
                 self.projects_folder_settings_row(cx),
                 self.project_bpm_settings_row(cx),
+                self.startup_project_settings_row(cx),
                 self.default_template_settings_row(cx),
             ]),
             SettingsTab::Midi => {
@@ -461,6 +462,31 @@ impl EditorView {
                     cx,
                 ))
             })
+    }
+
+    fn startup_project_settings_row(&self, cx: &mut Context<Self>) -> Div {
+        let enabled = self
+            .settings
+            .recent_projects
+            .projects
+            .open_most_recent_on_startup;
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .text_xs()
+            .child(theme::text("open most recent project on startup"))
+            .child(
+                self.theme_button(
+                    if enabled { "on" } else { "off" },
+                    "open most recent project on startup",
+                    |view, _, cx| view.toggle_startup_project(cx),
+                    cx,
+                )
+                .when(!self.startup_choice_available(), |button| {
+                    button.opacity(0.45)
+                }),
+            )
     }
 
     fn default_template_settings_row(&self, cx: &mut Context<Self>) -> Div {

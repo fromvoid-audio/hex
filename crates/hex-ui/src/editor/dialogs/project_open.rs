@@ -301,6 +301,23 @@ impl EditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        // Preferences and the first worker snapshot can arrive in either order. Consume
+        // the launch intent once, even if a manual action or an edit won the race.
+        if let Some(state) = &self.state
+            && std::mem::take(&mut self.settings.recent_projects.startup_pending)
+            && self.persistence.project_open.serial == 0
+            && self.persistence.pending_open_path.is_none()
+            && self.project_generation == 0
+            && state.document_path.is_none()
+            && !state.unsaved
+            && !state.can_undo
+            && !state.can_redo
+            && !self.edit_pending()
+            && !self.persistence.automation_close_preflight.frozen()
+            && let Some(path) = self.settings.recent_projects.projects.paths().first()
+        {
+            self.choose_project(path.clone(), DocumentAudioMode::Resident);
+        }
         if matches!(
             self.persistence.project_open.phase,
             Phase::PreflightReady { .. }
