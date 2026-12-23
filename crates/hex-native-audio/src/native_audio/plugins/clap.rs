@@ -30,12 +30,16 @@ pub(super) fn saved(
     let identity = clap_state::decode(state)
         .map_err(|e| e.to_string())?
         .identity;
+    let helper = hex_plugin_catalog::worker::clap_helper_path()?;
     for entry in &catalog.clap_entries {
+        if !entry.descriptors.iter().any(|d| d.id == identity.plugin_id) {
+            continue;
+        }
         let Ok(choice) = catalog.select_clap_effect(&entry.path, identity.plugin_id) else {
             continue;
         };
         let source = InstalledClapSource {
-            helper: std::path::Path::new(""),
+            helper: &helper,
             bundle: &choice.bundle,
             plugin_id: &choice.plugin_id,
         };
@@ -52,7 +56,7 @@ pub(super) fn begin(
     owner: ProcessorChainOwner,
     device: u64,
     graph: u64,
-    state: Option<&NativeDeviceState>,
+    state: Option<hex_audio::plugin_effects::ClapRestore<'_>>,
 ) -> Result<Binding, NativeControlError> {
     let identity = NativeProcessorIdentity::new(owner, device)
         .map_err(|_| NativeControlError::failed("invalid clap device identity"))?;

@@ -149,7 +149,7 @@ impl EditorView {
                 };
                 self.clear_native_device_drag(drag);
                 self.error = None;
-                self.insert_plugin_effect(selection, destination, before, cx);
+                self.insert_dragged_plugin(selection, destination, before, cx);
                 let admitted = self.error.is_none()
                     && (self.device_panel.pending_plugin_effect.is_some()
                         || self.device_panel.insert_confirmation.is_some());

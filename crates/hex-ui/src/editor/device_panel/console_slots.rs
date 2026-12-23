@@ -209,7 +209,11 @@ impl EditorView {
         };
         while let Some((device, class)) = devices.next() {
             let kind = device.state().type_id();
-            let title = if kind == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
+            let title = if matches!(
+                kind,
+                hex_lattice_contract::VST3_DEVICE_TYPE_ID
+                    | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+            ) {
                 self.vst3_device_title(device)
             } else {
                 let name = self

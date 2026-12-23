@@ -569,10 +569,28 @@ fn installed_clap_root() {
     let report = root.recover_native_source(binding).unwrap();
     assert!(matches!(report.disposal,PreparationDisposal::Reaped(r) if r.status.success()));
     assert!(root.native_source_progress(binding).is_none());
+    let canonical = hex_plugin_state::clap::encode(hex_plugin_state::clap::ClapState {
+        identity: source().identity().unwrap(),
+        state: Some(b"stale project bytes"),
+    })
+    .unwrap();
     let (fresh, restored) = root
-        .prepare_clap_source(identity, 2, source(), 48000, 128, Some(&state))
+        .prepare_clap_source(
+            identity,
+            2,
+            source(),
+            48000,
+            128,
+            Some(crate::plugin_effects::ClapRestore {
+                canonical: &canonical,
+                live: Some(&state),
+            }),
+        )
         .unwrap();
-    assert!(restored.processing_eq(&state));
+    assert!(
+        restored.processing_eq(&canonical),
+        "live capture must retain project identity"
+    );
     assert_ne!(fresh.epoch, binding.epoch);
     assert!(!root.retire_native_source(binding));
     assert!(root.retire_native_source(fresh));

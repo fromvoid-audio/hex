@@ -58,7 +58,7 @@ fn device_card_drop_target_distinguishes_vst3_instrument_replacement_and_effect_
     };
 
     let selection = |role: hex_plugin_catalog::PluginRole| {
-        drag::NativeDeviceDragSource::PluginEffect(std::sync::Arc::new(
+        drag::NativeDeviceDragSource::PluginEffect(drag::PluginDrag::Vst3(std::sync::Arc::new(
             hex_plugin_catalog::PluginSelection {
                 module: std::path::PathBuf::from("/tmp/test.vst3"),
                 executable_relative_path: "Contents/MacOS/test".into(),
@@ -68,7 +68,7 @@ fn device_card_drop_target_distinguishes_vst3_instrument_replacement_and_effect_
                 executable_sha256: "a".repeat(64),
                 info_sha256: "b".repeat(64),
             },
-        ))
+        )))
     };
     let vst3_instrument = selection(hex_plugin_catalog::PluginRole::Instrument);
     let vst3_effect = selection(hex_plugin_catalog::PluginRole::Effect);

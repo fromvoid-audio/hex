@@ -54,7 +54,7 @@ impl EditorView {
                 if self.device_panel.pending_plugin_effect.is_some() {
                     return Err("wait for the pending vst3 insertion");
                 }
-                if selection.role == hex_plugin_catalog::PluginRole::Instrument
+                if selection.role() == hex_plugin_catalog::PluginRole::Instrument
                     && (target.is_group()
                         || (target.instrument().is_some() && !target.receives_source_audio()))
                 {
@@ -359,7 +359,7 @@ impl EditorView {
                                     .and_then(|state| state.project.track(track))
                                     .and_then(hex_project::Track::instrument)
                                     .map(hex_project::Device::id);
-                                let destination = match (selection.role, instrument) {
+                                let destination = match (selection.role(), instrument) {
                                     (
                                         hex_plugin_catalog::PluginRole::Instrument,
                                         Some(instrument),
@@ -372,7 +372,7 @@ impl EditorView {
                                     }
                                     _ => PluginEffectDestination::Track(track),
                                 };
-                                view.insert_plugin_effect(selection, destination, None, cx);
+                                view.insert_dragged_plugin(selection, destination, None, cx);
                             } else {
                                 view.error = Some("device drop source changed".into());
                             }

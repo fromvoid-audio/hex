@@ -407,7 +407,12 @@ impl Plugins {
                         owner,
                         device,
                         restore.context.editor_revision.max(1),
-                        Some(state),
+                        Some(hex_audio::plugin_effects::ClapRestore {
+                            canonical: state,
+                            live: self
+                                .restart_capture(generation, owner, device, state)
+                                .map(|entry| &entry.captured),
+                        }),
                     )
                 })
                 .map(|binding| (binding, None))

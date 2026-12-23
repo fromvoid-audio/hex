@@ -265,6 +265,39 @@ impl Plugins {
         let (binding, predecessor) = if is_clap {
             let catalog = self.load_catalog_cached()?;
             let selection = clap::saved(&catalog, state)?;
+            // Grouping may change the input clock and require a new worker.
+            // Retain edits made in the original window only for the same device
+            // and unchanged project state. Undo of a state edit uses its own bytes.
+            let mut live = None;
+            if !powering_on
+                && input.reload_plugin_device() != Some(device)
+                && let Some(previous) =
+                    desired.filter(|s| s.context().project_generation == context.project_generation)
+                && let Some(source) = self.sources.iter().rev().find(|s| {
+                    s.device == device
+                        && s.accepted
+                        && !s.retiring
+                        && s.project_generation == context.project_generation
+                })
+                && !self.is_binding_degraded_on_control(control, source.binding)
+            {
+                let mut unchanged = false;
+                previous
+                    .effect_preparation()
+                    .visit_plugin_devices(|_, old, prior| {
+                        unchanged |= old == device && prior.processing_eq(state);
+                        Ok(())
+                    })?;
+                if unchanged
+                    && original_state(control, source.binding, cancellation)?.processing_eq(state)
+                {
+                    live = Some(
+                        control
+                            .capture_clap_on_control(source.binding)
+                            .map_err(|e| e.to_string())?,
+                    );
+                }
+            }
             let binding = loop {
                 check_busy_deadline(
                     preparation_deadline,
@@ -277,7 +310,10 @@ impl Plugins {
                     owner,
                     device,
                     context.editor_revision.max(1),
-                    Some(state),
+                    Some(hex_audio::plugin_effects::ClapRestore {
+                        canonical: state,
+                        live: live.as_ref(),
+                    }),
                 ) {
                     Ok(binding) => break binding,
                     Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {

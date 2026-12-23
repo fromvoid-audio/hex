@@ -34,7 +34,7 @@ impl PublicationControl {
         identity: ProcessorInstanceIdentity,
         graph: u64,
         source: crate::plugin_effects::InstalledClapSource<'_>,
-        restore: Option<&NativeDeviceState>,
+        restore: Option<crate::plugin_effects::ClapRestore<'_>>,
     ) -> Result<(Binding, NativeDeviceState), NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
             return Err(NativeControlError::failed("clap output is closing"));

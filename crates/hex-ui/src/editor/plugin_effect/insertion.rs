@@ -62,7 +62,7 @@ impl EditorView {
 
     pub(in super::super) fn insert_plugin_track(
         &mut self,
-        selection: &hex_plugin_catalog::PluginSelection,
+        selection: &crate::editor::drag::PluginDrag,
         before_track: Option<TrackId>,
         cx: &App,
     ) {
@@ -78,11 +78,11 @@ impl EditorView {
                 return;
             }
         };
-        self.insert_plugin_effect(
+        self.insert_dragged_plugin(
             selection,
             PluginEffectDestination::NewTrack {
                 before_track,
-                slot: match selection.role {
+                slot: match selection.role() {
                     PluginRole::Instrument => TrackDeviceSlot::Instrument,
                     PluginRole::Effect => TrackDeviceSlot::Effect,
                 },
@@ -465,6 +465,20 @@ impl EditorView {
     ) {
         if let Some(destination) = self.browser_effect_destination() {
             self.insert_clap_effect(&selection, destination, None, cx);
+        }
+    }
+
+    pub(in super::super) fn insert_dragged_plugin(
+        &mut self,
+        selection: &crate::editor::drag::PluginDrag,
+        destination: PluginEffectDestination,
+        before: Option<hex_project::DeviceId>,
+        cx: &App,
+    ) {
+        use crate::editor::drag::PluginDrag;
+        match selection {
+            PluginDrag::Vst3(choice) => self.insert_plugin_effect(choice, destination, before, cx),
+            PluginDrag::Clap(choice) => self.insert_clap_effect(choice, destination, before, cx),
         }
     }
 

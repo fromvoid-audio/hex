@@ -195,8 +195,10 @@ pub(in crate::editor) fn device_actions(
         let content = crate::editor::device_preset::actions(view, id, class, selected, cx);
         actions = actions.child(content);
     }
-    if device.state().type_id().as_str() == Ok("hex.vst3")
-        && !view.device_panel.degraded_plugins.contains(id.value())
+    if matches!(
+        device.state().type_id(),
+        hex_lattice_contract::VST3_DEVICE_TYPE_ID | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+    ) && !view.device_panel.degraded_plugins.contains(id.value())
     {
         actions = actions.child(vst3_editor_button(view, id, selected, cx));
     }

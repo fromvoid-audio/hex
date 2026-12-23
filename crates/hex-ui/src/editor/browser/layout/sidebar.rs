@@ -571,7 +571,9 @@ impl EditorView {
                             return matches!(
                                 device.source,
                                 drag::NativeDeviceDragSource::Browser { .. }
-                                    | drag::NativeDeviceDragSource::PluginEffect(_)
+                                    | drag::NativeDeviceDragSource::PluginEffect(
+                                        drag::PluginDrag::Vst3(_)
+                                    )
                             ) && view.device_panel.active_native_drag.as_ref().is_some_and(
                                 |active| Rc::ptr_eq(&active.destination, &device.destination),
                             );
@@ -616,13 +618,17 @@ impl EditorView {
                                 drag::NativeDeviceDragSource::Browser { class, type_id } => {
                                     view.add_device_to_collection(*class, *type_id, index, cx)
                                 }
-                                drag::NativeDeviceDragSource::PluginEffect(selection) => view
-                                    .add_plugin_to_collection(
-                                        selection.module.clone(),
-                                        selection.cid,
-                                        index,
-                                        cx,
-                                    ),
+                                drag::NativeDeviceDragSource::PluginEffect(
+                                    drag::PluginDrag::Clap(_),
+                                ) => return,
+                                drag::NativeDeviceDragSource::PluginEffect(
+                                    drag::PluginDrag::Vst3(selection),
+                                ) => view.add_plugin_to_collection(
+                                    selection.module.clone(),
+                                    selection.cid,
+                                    index,
+                                    cx,
+                                ),
                                 drag::NativeDeviceDragSource::Existing { .. }
                                 | drag::NativeDeviceDragSource::Preset { .. } => return,
                             };

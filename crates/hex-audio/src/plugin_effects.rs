@@ -23,7 +23,7 @@ use hex_plugin_host::{
     },
 };
 
-pub use hex_plugin_host::clap::InstalledClapSource;
+pub use hex_plugin_host::clap::{ClapRestore, InstalledClapSource};
 pub use hex_plugin_state::clap as clap_state;
 mod clap;
 pub use clap::{ClapEffect, ClapEffectDefinition};

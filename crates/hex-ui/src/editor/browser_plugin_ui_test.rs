@@ -2326,6 +2326,22 @@ fn clap_browser_click_and_catalog_refresh_follow_descriptor_id(cx: &mut TestAppC
     });
     visual.run_until_parked();
     let second = visual.debug_bounds("browser-vst3-row-1").unwrap();
+    let source = second.center();
+    visual.simulate_mouse_down(source, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(source.x + px(12.0), source.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.device_panel.active_native_drag.is_some(),
+            "CLAP effect should start a device drag"
+        )
+    });
+    visual.simulate_mouse_up(source, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
     visual.simulate_click(second.center(), Modifiers::default());
     editor.update(&mut visual, |view, cx| {
         assert_eq!(
