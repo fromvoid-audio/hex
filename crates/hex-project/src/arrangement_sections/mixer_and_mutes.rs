@@ -154,6 +154,7 @@ fn assemble_mixer_lane(
             continue;
         }
         let (value, outgoing) = sample_mixer(source, fallback, placement.start, false);
+        let outgoing = outgoing.for_section(source, placement.start, placement.end, |p| p.beat);
         if let Some(incoming) = prev_end_incoming {
             push_mixer_seam(
                 &mut points,
@@ -185,7 +186,17 @@ fn assemble_mixer_lane(
                     .checked_add(offset)
                     .ok_or(Invalid("mixer automation section beat overflow"))?,
             );
-            push_mixer_point(&mut points, MixerAutomationPoint { beat, ..*point });
+            let outgoing = point
+                .outgoing
+                .for_section(source, point.beat, placement.end, |p| p.beat);
+            push_mixer_point(
+                &mut points,
+                MixerAutomationPoint {
+                    beat,
+                    outgoing,
+                    ..*point
+                },
+            );
         }
         prev_end_incoming = placement
             .end
@@ -305,45 +316,15 @@ fn transform_mixer_lane_for_splice(
         return Ok(MixerAutomationLane::default());
     }
     match transform {
-        super::splice::Transform::Insert { at, end, .. } => {
-            let source = lane.points();
-            let mut points = Vec::with_capacity(source.len().saturating_add(4));
-            if at > BeatTime::ZERO {
-                let first_cut = source.partition_point(|p| p.beat < at);
-                points.extend_from_slice(&source[..first_cut]);
-            }
-            let (held, _) = sample_mixer(source, fallback, at, true);
-            push_mixer_point(
-                &mut points,
-                MixerAutomationPoint {
-                    beat: at,
-                    value: held,
-                    outgoing: AutomationInterpolation::Step,
-                },
-            );
-            let (suffix_val, suffix_out) = sample_mixer(source, fallback, at, false);
-            push_mixer_point(
-                &mut points,
-                MixerAutomationPoint {
-                    beat: end,
-                    value: suffix_val,
-                    outgoing: suffix_out,
-                },
-            );
-            let length = end.raw() - at.raw();
-            let after = source.partition_point(|p| p.beat <= at);
-            for point in &source[after..] {
-                let beat = BeatTime::from_raw(
-                    point
-                        .beat
-                        .raw()
-                        .checked_add(length)
-                        .ok_or(Invalid("mixer automation insert overflow"))?,
-                );
-                push_mixer_point(&mut points, MixerAutomationPoint { beat, ..*point });
-            }
-            MixerAutomationLane::new(target, points)
-        }
+        super::splice::Transform::Insert { at, end, length } => splice_captured_mixer_lane(
+            lane,
+            target,
+            fallback,
+            at,
+            end,
+            BeatTime::from_raw(length),
+            None,
+        ),
         super::splice::Transform::Delete { start, end } => {
             let mut placements = Vec::with_capacity(2);
             if start > BeatTime::ZERO {
@@ -433,12 +414,16 @@ fn capture_mixer_lane(
     }
     let source = lane.points();
     let (start_value, start_outgoing) = sample_mixer(source, fallback, start, false);
+    let start_outgoing = start_outgoing.for_section(source, start, Some(end), |p| p.beat);
     let (end_incoming, _) = sample_mixer(source, fallback, end, true);
     let mut points = Vec::new();
     for point in source {
         if start < point.beat && point.beat < end {
             points.push(MixerAutomationPoint {
                 beat: BeatTime::from_raw(point.beat.raw() - start.raw()),
+                outgoing: point
+                    .outgoing
+                    .for_section(source, point.beat, Some(end), |p| p.beat),
                 ..*point
             });
         }
@@ -474,6 +459,11 @@ fn splice_captured_mixer_lane(
         let first_cut = source.partition_point(|p| p.beat < at);
         if first_cut > 0 {
             points.extend_from_slice(&source[..first_cut]);
+            if let Some(last) = points.last_mut() {
+                last.outgoing = last
+                    .outgoing
+                    .for_section(source, last.beat, Some(at), |p| p.beat);
+            }
         } else if let Some(cp) = captured
             && source[0].value.to_bits() != cp.start_value.to_bits()
         {
@@ -553,6 +543,7 @@ fn splice_captured_mixer_lane(
     }
     if !source.is_empty() {
         let (suffix_val, suffix_out) = sample_mixer(source, fallback, at, false);
+        let suffix_out = suffix_out.for_section(source, at, None, |p| p.beat);
         if let Some(cp) = captured {
             push_mixer_seam(&mut points, end, cp.end_incoming, suffix_val, suffix_out);
         } else {
@@ -802,6 +793,52 @@ mod tests {
         );
         assert_close(dup_curve.value_at(b(4)), 0.0, "curve copy start");
         assert_close(dup_curve.value_at(b(6)), expected_mid, "curve copy mid");
+    }
+
+    #[test]
+    fn partial_mixer_curves_keep_their_shape_through_cuts() {
+        let target = MixerLaneTarget::Balance;
+        let point = |at, value, tension| MixerAutomationPoint {
+            beat: b(at),
+            value,
+            outgoing: AutomationInterpolation::Curve(
+                crate::CurveTension::from_millis(tension).unwrap(),
+            ),
+        };
+        let lane = MixerAutomationLane::new(
+            target,
+            vec![point(0, -1.0, -700), point(4, 0.75, 800), point(8, -0.5, 0)],
+        )
+        .unwrap();
+        let splice =
+            |transform| transform_mixer_lane_for_splice(&lane, target, 0.0, transform).unwrap();
+        let duplicate = splice(Transform::Duplicate {
+            start: b(2),
+            end: b(6),
+        });
+        let capture = capture_mixer_lane(&lane, 0.0, b(2), b(6)).unwrap();
+        let pasted =
+            splice_captured_mixer_lane(&lane, target, 0.0, b(6), b(10), b(4), Some(&capture))
+                .unwrap();
+        let inserted = splice(Transform::Insert {
+            at: b(6),
+            end: b(10),
+            length: b(4).raw(),
+        });
+        let original = |at| lane.value_at(b(at)).unwrap();
+        for n in 0..=12 {
+            let expected = original(if n < 6 { n } else { n - 4 });
+            assert_close(duplicate.value_at(b(n)), expected, "duplicate");
+            assert_close(pasted.value_at(b(n)), expected, "clipboard");
+            let held = if n < 6 {
+                n
+            } else if n < 10 {
+                6
+            } else {
+                n - 4
+            };
+            assert_close(inserted.value_at(b(n)), original(held), "insert");
+        }
     }
 
     #[test]
