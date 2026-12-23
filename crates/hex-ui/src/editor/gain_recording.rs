@@ -479,6 +479,9 @@ impl EditorView {
     }
     pub(super) fn tick_gain_recording(&mut self) -> bool {
         let retired_changed = self.poll_retired_gain_receipts();
+        if let Some(audio) = self.audio.as_mut() {
+            audio.control.retire_mute_monitors();
+        }
         self.recording
             .gain
             .deferred_takes

@@ -680,3 +680,39 @@ fn rejected_begin_during_coordinated_stop_retires_the_control_slot() {
     assert_eq!(control.active_count(), 0);
     control.begin(target(), 0.75).unwrap();
 }
+
+#[test]
+fn mute_monitor_does_not_take_over_gain_gestures_or_their_receipts() {
+    let (mut control, mut callback) = channel();
+    let mute = Target {
+        control: hex_engine::MixerRecordingControl::Mute,
+        ..target()
+    };
+    control.monitor_mute(mute, true).unwrap();
+    assert!(control.target().is_none());
+    control.begin(target(), 0.5).unwrap();
+    control.monitor_mute(mute, false).unwrap();
+    control.change(0.75).unwrap();
+    let updates = callback.prepare_slots(|_| Ok(clock(0, 0)));
+    assert_eq!(updates.iter().count(), 2);
+    callback.finish_quantum(16, true);
+    control.retire_monitors();
+    assert_eq!(control.target(), Some(target()));
+    assert!(
+        matches!(control.try_receipt(), Some(Receipt::Superseded { target: t, .. }) if t == target())
+    );
+    assert!(
+        matches!(control.try_receipt(), Some(Receipt::Applied { target: t, gain: 0.75, .. }) if t == target())
+    );
+    control.flush_all().unwrap();
+    assert!(callback.try_coordinated_flush(|_| Ok(clock(16, 0))));
+    assert!(
+        matches!(control.try_receipt(), Some(Receipt::Finished { target: t, .. }) if t == target())
+    );
+    control.retire_monitors();
+    assert_eq!(control.active_count(), 0);
+    control.monitor_mute(mute, true).unwrap();
+    callback.prepare_slots(|_| Err(AbortReason::SourceChanged));
+    control.retire_monitors();
+    assert_eq!(control.active_count(), 0);
+}

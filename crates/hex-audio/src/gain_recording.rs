@@ -121,6 +121,9 @@ struct Command {
 
 #[derive(Clone, Copy)]
 struct ControlSlot {
+    // Console switches already belong to a UI pass. Their audio override
+    // must not claim the recording reservation or become a second take.
+    monitor: bool,
     target: Target,
     release: ReleaseMode,
     sequence: u64,
@@ -249,15 +252,21 @@ impl Control {
     }
 
     pub fn target(&self) -> Option<Target> {
-        self.slots.iter().flatten().next().map(|slot| slot.target)
+        self.active_targets().next()
     }
 
+    /// Includes monitors so a coordinated Stop flushes them even without a take.
     pub fn active_count(&self) -> usize {
         self.slots.iter().filter(|slot| slot.is_some()).count()
     }
 
+    /// Only recording targets own delivered receipts and publication admission.
     pub fn active_targets(&self) -> impl Iterator<Item = Target> + '_ {
-        self.slots.iter().flatten().map(|slot| slot.target)
+        self.slots
+            .iter()
+            .flatten()
+            .filter(|slot| !slot.monitor)
+            .map(|slot| slot.target)
     }
 
     pub fn is_latched(&self, target: Target) -> bool {
@@ -277,8 +286,40 @@ impl Control {
         gain: f32,
         release: ReleaseMode,
     ) -> Result<(), &'static str> {
-        let was_empty = self.active_count() == 0;
-        if was_empty && !self.credits.is_empty() {
+        self.begin_slot(target, gain, release, false)
+    }
+
+    pub(crate) fn monitor_mute(&mut self, target: Target, muted: bool) -> Result<(), &'static str> {
+        if target.control != hex_engine::MixerRecordingControl::Mute {
+            return Err("invalid mute monitor target");
+        }
+        let value = if muted { 1.0 } else { 0.0 };
+        if let Some(slot) = self
+            .slots
+            .iter()
+            .flatten()
+            .find(|slot| slot.monitor && slot.target.same_control(target))
+        {
+            if slot.target.audio_revision != target.audio_revision
+                || slot.target.project_generation != target.project_generation
+                || slot.target.transport_epoch != target.transport_epoch
+            {
+                return Err("mute monitoring source changed");
+            }
+            return self.change_for(slot.target, value);
+        }
+        self.begin_slot(target, value, ReleaseMode::HoldLatch, true)
+    }
+
+    fn begin_slot(
+        &mut self,
+        target: Target,
+        gain: f32,
+        release: ReleaseMode,
+        monitor: bool,
+    ) -> Result<(), &'static str> {
+        let reserve = !monitor && self.target().is_none();
+        if self.active_count() == 0 && !self.credits.is_empty() {
             return Err("prior gain recording receipts are still draining");
         }
         if self
@@ -301,10 +342,10 @@ impl Control {
             .iter()
             .position(Option::is_none)
             .ok_or("concurrent gain recording capacity exceeded")?;
-        // Split actors reserve from the same idle word as publication BEFORE
-        // queue mutation on the 0 -> 1 transition. Additional concurrent slots
-        // share that held reservation until the final slot terminates.
-        let reserved = if was_empty {
+        // The first recorded take reserves against publication before enqueue.
+        // Monitoring follows the active revision and may be invalidated by an
+        // edit. It owns neither the reservation nor the recorded lane.
+        let reserved = if reserve {
             self.status
                 .as_ref()
                 .map_or(Ok(false), |s| s.reserve_gain_begin())?
@@ -312,7 +353,7 @@ impl Control {
             false
         };
         #[cfg(test)]
-        if was_empty && let Some(gate) = &self.begin_gate {
+        if reserve && let Some(gate) = &self.begin_gate {
             gate.wait();
             gate.wait();
         }
@@ -330,10 +371,11 @@ impl Control {
             }
             return Err("gain recording command queue is full");
         }
-        if was_empty && let Some(status) = &self.status {
+        if reserve && let Some(status) = &self.status {
             status.gain_begin_committed();
         }
         self.slots[empty_index] = Some(ControlSlot {
+            monitor,
             target,
             release,
             sequence: 1,
@@ -502,31 +544,38 @@ impl Control {
     }
 
     pub fn try_receipt(&mut self) -> Option<Receipt> {
-        let receipt = self.receipts.pop().ok()?;
-        if matches!(
-            receipt,
-            Receipt::Applied { .. } | Receipt::Superseded { .. }
-        ) {
-            self.credits.retired();
-        }
-        if matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. }) {
-            let receipt_target = receipt.target();
-            let mut removed = false;
-            for slot in &mut self.slots {
-                if slot.is_some_and(|s| s.target == receipt_target) {
-                    *slot = None;
-                    removed = true;
-                    break;
+        loop {
+            let receipt = self.receipts.pop().ok()?;
+            let slot = self
+                .slots
+                .iter_mut()
+                .find(|slot| slot.is_some_and(|s| s.target == receipt.target()));
+            let monitor = matches!(slot.as_deref(), Some(Some(s)) if s.monitor);
+            match receipt {
+                Receipt::Applied { .. } | Receipt::Superseded { .. } => self.credits.retired(),
+                Receipt::Finished { .. } | Receipt::Aborted { .. } => {
+                    if let Some(slot) = slot {
+                        *slot = None;
+                        if !monitor
+                            && self.target().is_none()
+                            && let Some(status) = &self.status
+                        {
+                            status.gain_end();
+                        }
+                    }
                 }
             }
-            if removed
-                && self.active_count() == 0
-                && let Some(status) = &self.status
-            {
-                status.gain_end();
+            if !monitor {
+                return Some(receipt);
             }
         }
-        Some(receipt)
+    }
+
+    pub(crate) fn retire_monitors(&mut self) {
+        if !self.receipts.is_empty() && self.target().is_none() {
+            // With no recording slots only monitor acknowledgements remain.
+            while self.try_receipt().is_some() {}
+        }
     }
 }
 

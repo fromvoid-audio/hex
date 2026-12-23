@@ -290,6 +290,24 @@ impl Client {
             .native_parameter_input
             .try_receipt()
     }
+    /// Monitor a mute already recorded by the console. Source and transport
+    /// identity are checked again by the normal mixer callback each quantum.
+    pub fn monitor_latched_mute(
+        &mut self,
+        target: crate::gain_recording::Target,
+        muted: bool,
+    ) -> Result<(), &'static str> {
+        let owner = self.endpoints.owner_mut().ok_or("audio client is closed")?;
+        owner.gain_recording.monitor_mute(target, muted)
+    }
+
+    /// Retire monitor-only acknowledgements when there is no gain take reader.
+    pub fn retire_mute_monitors(&mut self) {
+        if let Some(owner) = self.endpoints.owner_mut() {
+            owner.gain_recording.retire_monitors();
+        }
+    }
+
     pub fn gain_target(&self) -> Option<crate::gain_recording::Target> {
         self.endpoints
             .owner_ref()
