@@ -2476,9 +2476,28 @@ enum WarpedFadeFixture {
     ReversedTempoRepeat,
 }
 
+// These tests compare exact outlines across separately prepared revisions.
+// Keep their simultaneous source summaries within the shared peak budget so
+// another test cannot change the bin resolution between preview and receipt.
+fn open_fade_fixture(
+    cx: &mut TestAppContext,
+) -> (
+    Arc<crate::editor::test_environment::Environment>,
+    VisualTestContext,
+    Entity<EditorView>,
+    ClipId,
+) {
+    let fixture = crate::editor::clip_drag_ui_test::upper_rail_fixture_with_frames(
+        cx,
+        hex_session::service::Service::new(48_000, 32, 8_000_000).unwrap(),
+        12_000,
+    );
+    open_fixture(cx, fixture)
+}
+
 fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixture) {
     use crate::editor::waveform_geometry::painted_clip_waveform_outline;
-    let (_files, mut visual, editor, clip) = open(cx);
+    let (_files, mut visual, editor, clip) = open_fade_fixture(cx);
     editor.update(&mut visual, |v, _| {
         let settings = hex_project::default_audio_warp(
             v.state.as_ref().unwrap().project.clip(clip).unwrap(),
@@ -2506,7 +2525,7 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
             .clock
             .length()
     });
-    assert!(length > 96_000, "fixture must use Q32.32 beats");
+    assert!(length > 12_000, "fixture must use Q32.32 beats");
     if !matches!(fixture, WarpedFadeFixture::SharedRepeat) {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(Request::Edit(Command::from(
@@ -2541,12 +2560,12 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
             Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
-                start: 48_000,
+                start: 6_000,
             }),
             Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                    project_frame: 336_000,
+                    project_frame: 42_000,
                 },
             }),
             Command::from(hex_project::ClipCommand::ResizeAudioClipView {
@@ -2575,7 +2594,7 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
                 .iter()
                 .find(|view| view.clip == clip)
                 .unwrap();
-            assert_eq!(view.repeat.unwrap().phase, 24_000);
+            assert_eq!(view.repeat.unwrap().phase, 3_000);
         });
     } else if matches!(
         fixture,
@@ -2586,7 +2605,7 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
                 hex_project::ClipCommand::ResizeAudioClipView {
                     clip,
                     operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                        project_frame: 216_000
+                        project_frame: 27_000
                     },
                 }
             ))));
@@ -2625,7 +2644,7 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
         for command in [
             Command::from(hex_project::ClipCommand::SetClipFadeEnvelope {
                 clip,
-                fade: hex_project::ClipFade::new(duration, 0, 4_000, 12_000).unwrap(),
+                fade: hex_project::ClipFade::new(duration, 0, 500, 1_500).unwrap(),
             }),
             Command::from(hex_project::ClipCommand::ReverseClips(vec![clip])),
         ] {
@@ -2640,7 +2659,7 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
                     hex_project::ClipCommand::TrimClipEdge {
                         clip,
                         edge: hex_project::TrimEdge::Left,
-                        frame: 4_000,
+                        frame: 500,
                     },
                 ))));
             });
@@ -2669,14 +2688,14 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
                 fixture,
                 WarpedFadeFixture::Single | WarpedFadeFixture::Reversed
             ) {
-                96_000
+                12_000
             } else {
-                384_000
+                48_000
             },
         ));
         v.audio_detail.event.viewport = Some(crate::editor::viewport::Viewport {
-            start: 24_000,
-            length: 72_000,
+            start: 3_000,
+            length: 9_000,
         });
         cx.notify();
     });
@@ -3137,7 +3156,7 @@ fn grouped_fade_preview_tracks_cropped_reflected_repeat_through_ack(cx: &mut Tes
 fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) {
     use crate::editor::waveform_geometry::painted_clip_waveform_outline;
 
-    let (_files, mut visual, editor, first) = open(cx);
+    let (_files, mut visual, editor, first) = open_fade_fixture(cx);
     let (track, asset, start, length) = editor.read_with(&visual, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
         let c = p.clip(first).unwrap();
