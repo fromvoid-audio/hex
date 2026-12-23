@@ -2523,6 +2523,56 @@ fn option_drag_vertically_from_gain_strip_bottom_edge_stays_locked_under_horizon
 }
 
 #[gpui::test]
+fn fine_event_gain_can_start_with_shift_already_held(cx: &mut TestAppContext) {
+    let (handle, editor, _, _) = super::super::clip_view_ui_test::audio_detail_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let fine = Modifiers {
+        alt: true,
+        shift: true,
+        ..Modifiers::default()
+    };
+    let down = visual.debug_bounds("audio-event-gain-1").unwrap().center();
+    let bounds = visual.debug_bounds("audio-events-waveform").unwrap();
+    let shift = Modifiers { alt: false, ..fine };
+    for (from, modifiers) in [
+        (down, shift),
+        (point(bounds.left() + px(2.0), down.y), fine),
+    ] {
+        let to = point(from.x + px(100.0), from.y);
+        visual.simulate_mouse_down(from, MouseButton::Left, modifiers);
+        visual.simulate_mouse_move(to, MouseButton::Left, modifiers);
+        visual.simulate_mouse_up(to, MouseButton::Left, modifiers);
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.audio_loop_time_selection().is_some_and(|(a, b)| a < b));
+            assert!(view.audio_detail.event.pending.is_none());
+        });
+    }
+    let up = point(down.x, down.y + px(20.0));
+    visual.simulate_mouse_down(down, MouseButton::Left, fine);
+    visual.simulate_mouse_move(up, MouseButton::Left, fine);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.precision_text().as_deref(), Some("-0.200 db"));
+    });
+    visual.simulate_mouse_up(up, MouseButton::Left, fine);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let pending = view
+            .audio_detail
+            .event
+            .pending
+            .as_ref()
+            .expect("pending gain");
+        assert!(matches!(
+            pending.operation,
+            AudioEventEdit::SetGain { event: 1, gain } if gain.millidb() == -200
+        ));
+    });
+}
+
+#[gpui::test]
 fn event_gain_drag_keeps_preview_until_receipt(cx: &mut TestAppContext) {
     let (handle, editor, _, _) = super::super::clip_view_ui_test::audio_detail_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
