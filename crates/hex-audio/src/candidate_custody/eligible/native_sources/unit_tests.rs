@@ -545,8 +545,16 @@ fn installed_clap_root() {
             (2, 1, 3)
         );
     }
-    assert!(root.retire_native_source(binding));
+    assert!(root.quiesce_native_source(binding, 2).is_err());
+    assert!(root.ingest_native_endpoint(endpoint).is_ok());
     let advance = || root.advance_native_sources(&mut lock(&root.work).sources, false);
+    advance();
+    let previous = binding;
+    let binding = root.quiesce_native_source(previous, 2).unwrap();
+    assert!(binding.epoch > previous.epoch);
+    assert!(root.loan_native_endpoint(previous).is_err());
+    let endpoint = root.loan_native_endpoint(binding).unwrap();
+    assert!(root.retire_native_source(binding));
     advance();
     assert!(matches!(
         root.native_source_progress(binding),

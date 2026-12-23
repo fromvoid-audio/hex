@@ -105,6 +105,14 @@ fn installed_clap_transport() {
     assert!(processed.pcm[..128].iter().flatten().all(|v| v.is_finite()));
     assert!(processed.pcm[..128].iter().flatten().any(|v| *v != 0.0));
     assert!(fx.process(block).is_err());
+    assert!(fx.renew_on_control(binding).is_err());
+    let mut restarted = block;
+    for _ in 0..2 {
+        restarted.binding.epoch += 1;
+        fx.renew_on_control(restarted.binding).unwrap();
+        assert!(fx.process(block).is_err());
+        assert_eq!(fx.process(restarted).unwrap().binding, restarted.binding);
+    }
     let state = fx
         .finish()
         .unwrap()

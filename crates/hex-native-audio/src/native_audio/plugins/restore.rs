@@ -390,18 +390,37 @@ impl Plugins {
                                     restore.stage = Stage::Renew(index + 1);
                                     continue;
                                 }
-                                let lease = source.editor_retirement.lease.as_mut().ok_or(
-                                    "stopped vst3 restore lost its editor receipt reservation",
-                                )?;
-                                match control.quiesce_native_source_with_editor_reservation(
-                                    source.binding,
-                                    source.binding.graph,
-                                    lease,
-                                ) {
+                                let Some(state) =
+                                    control.native_source_prepared_state(source.binding)
+                                else {
+                                    return Ok(false);
+                                };
+                                let clap = state.type_id()
+                                    == hex_audio::plugin_effects::clap_state::TYPE_ID;
+                                let renewal = if clap {
+                                    control.quiesce_native_source_preparation(
+                                        source.binding,
+                                        source.binding.graph,
+                                    )
+                                } else {
+                                    let lease = source.editor_retirement.lease.as_mut().ok_or(
+                                        "stopped vst3 restore lost its editor receipt reservation",
+                                    )?;
+                                    control.quiesce_native_source_with_editor_reservation(
+                                        source.binding,
+                                        source.binding.graph,
+                                        lease,
+                                    )
+                                };
+                                match renewal {
                                     Ok(binding) => {
                                         let previous = source.binding;
                                         source.binding = binding;
                                         source.queued = false;
+                                        if clap {
+                                            restore.stage = Stage::Renew(index + 1);
+                                            continue;
+                                        }
                                         for pending in &mut self.sources {
                                             pending.editor_retirement.renew_successor(
                                                 previous,

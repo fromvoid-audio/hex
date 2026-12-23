@@ -166,8 +166,14 @@ impl CandidateRoot {
     }
 
     pub(crate) fn native_source_revoked_for_stop(&self, binding: Binding) -> bool {
-        self.with_native_source_endpoint(binding, |loaned, endpoint| {
-            loaned && endpoint.revoked_for_stop_on_control()
+        self.try_read_active_source(binding, |owner| {
+            Ok(match owner {
+                Owner::Clap(effect) => effect.loaned() && effect.worker.revoked_for_stop(),
+                Owner::Loaned(control) => {
+                    NativeEffectReference::Loaned(control).revoked_for_stop_on_control()
+                }
+                _ => false,
+            })
         })
         .unwrap_or(false)
     }

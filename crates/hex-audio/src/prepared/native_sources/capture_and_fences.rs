@@ -421,7 +421,7 @@ impl PublicationControl {
         Ok(())
     }
     /// Renew custody of this exact loaded source after its original callback
-    /// endpoint and every old graph reference returned. The new binding is a
+    /// endpoint and every old graph reference returned. CLAP renews immediately. The VST3 binding is a
     /// pending operation: query facts, complete with actual presentation, then
     /// construct/loan fresh paired endpoints before proposing a successor graph.
     pub fn quiesce_native_source_preparation(

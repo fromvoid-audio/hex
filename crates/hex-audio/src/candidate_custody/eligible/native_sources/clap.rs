@@ -9,6 +9,20 @@ use crate::{
 use hex_plugin_host::clap::InstalledClapSource;
 
 impl Custody {
+    /// Called only after graph return, with exclusive work custody and no bank lock.
+    pub(super) fn renew_clap(
+        owner: Option<Owner>,
+        binding: Binding,
+    ) -> Result<Box<ClapEffect>, String> {
+        let Some(Owner::Clap(effect)) = owner else {
+            return Err("missing clap owner".into());
+        };
+        let identity = effect.identity();
+        let mut installed = effect.worker.into_effect()?;
+        installed.renew_on_control(binding)?;
+        ClapEffect::new(identity, installed).map(Box::new)
+    }
+
     pub(super) fn prepare_clap_source(
         &self,
         identity: ProcessorInstanceIdentity,
