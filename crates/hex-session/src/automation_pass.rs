@@ -717,7 +717,7 @@ fn build_lane_command(
     }
     let first = lane.events[0];
     if end.performance_frame <= first.clock.performance_frame {
-        return Ok(None);
+        return Err("automation pass ends before its first event is complete");
     }
     match key {
         AutomationPassLaneKey::TrackGain(track) => {
@@ -1373,6 +1373,42 @@ mod tests {
         assert_eq!(commit.automation_commands.len(), 1);
         assert!(commit.mode_downgrade.is_none());
         assert!(!project.has_writing_automation_modes());
+    }
+
+    #[test]
+    fn stale_stop_preserves_earlier_and_later_lanes_for_one_retry() {
+        let (session, track, ..) = setup_session();
+        let project = session.project();
+        let mut pass = AutomationPassCoordinator::new();
+        for (frame, target) in [
+            (100, MixerLaneTarget::Balance),
+            (200, MixerLaneTarget::Mute),
+        ] {
+            pass.begin_lane_with_mode(
+                project,
+                test_provenance(48_000),
+                AutomationPassLaneKey::TrackMixer { track, target },
+                AutomationPassEvent {
+                    sequence: 1,
+                    clock: clock(frame, 0),
+                    value: 1.0,
+                },
+                AutomationMode::Latch,
+            )
+            .unwrap();
+        }
+        for end in [199, 200] {
+            assert!(
+                pass.flush_all(project, clock(end, 0), WriteEndBehavior::StayInWrite)
+                    .is_err()
+            );
+            assert_eq!(pass.active_lane_count(), 2);
+        }
+        let commit = pass
+            .flush_all(project, clock(201, 0), WriteEndBehavior::StayInWrite)
+            .unwrap();
+        assert_eq!(commit.automation_commands.len(), 2);
+        assert!(!pass.is_active());
     }
 
     #[test]
