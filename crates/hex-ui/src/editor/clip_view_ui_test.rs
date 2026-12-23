@@ -478,6 +478,61 @@ fn open_clip_detail_keeps_its_body_height_after_selection_is_removed(cx: &mut Te
 }
 
 #[gpui::test]
+fn clip_focus_after_a_return_routes_mute_to_the_clip_track(cx: &mut TestAppContext) {
+    use clip_drag_ui_test::{pump_move, upper_rail_owned_fixture};
+    let (_files, handle, editor) = upper_rail_owned_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    visual.update(|window, _| window.activate_window());
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(hex_session::service::Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "reverb".into()
+                },
+            )))
+        );
+    });
+    pump_move(&editor, &mut visual);
+    let (clip, bus) = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        (
+            project.tracks()[0].clips()[0].id(),
+            project.return_tracks()[0].id(),
+        )
+    });
+    let click = |visual: &mut VisualTestContext, selector: String| {
+        let at = visual
+            .debug_bounds(Box::leak(selector.into_boxed_str()))
+            .unwrap()
+            .center();
+        visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    };
+    click(&mut visual, format!("return-track-focus-{}", bus.value()));
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.session_grid.focused_return, Some(bus))
+    });
+    click(&mut visual, format!("clip-drag-surface-{}", clip.value()));
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_clip, Some(clip))
+    });
+    for (keys, muted) in [("\\", true), ("cmd-z", false)] {
+        visual.simulate_keystrokes(keys);
+        pump_move(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            assert!(
+                !project.return_tracks()[0].muted(),
+                "return must stay audible"
+            );
+            assert_eq!(project.tracks()[0].muted(), muted);
+        });
+    }
+}
+
+#[gpui::test]
 fn explicit_clip_and_track_focus_switch_detail_without_changing_pane_visibility(
     cx: &mut TestAppContext,
 ) {
