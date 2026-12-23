@@ -164,7 +164,8 @@ impl Project {
         })
     }
     /// Signed raw destination limits for a captured nonempty event interval.
-    /// The frame horizon remains bounded under both source clocks.
+    /// The frame horizon remains bounded under both source clocks. Linked frame
+    /// sources cannot prepend time because their peers share the same origin.
     pub fn audio_event_drag_bounds(
         &self,
         clip: ClipId,
@@ -175,7 +176,9 @@ impl Project {
         let root = clip.audio_event_root();
         if matches!(root.domain.clock, AudioDomainClock::Frames(_)) {
             if self.clip_alias(clip.id()).is_some() {
-                return clip.frame_placement_bounds(start, end, crate::MAX_AUDIO_DOMAIN_FRAMES);
+                let (_, last) =
+                    clip.frame_placement_bounds(start, end, crate::MAX_AUDIO_DOMAIN_FRAMES)?;
+                return Ok((0, last));
             }
             return clip.audio_event_range_placement_bounds(start, end);
         }
