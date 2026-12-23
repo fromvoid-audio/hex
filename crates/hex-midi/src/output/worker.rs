@@ -273,6 +273,7 @@ fn run_output_worker<B: OutputBackend>(
             backoff.record_activity();
         }
 
+        let mut lost_endpoint = None;
         // 1. Drain bounded control commands without blocking.
         let mut seen_command_epoch = signal.command_epoch.load(Ordering::SeqCst);
         let mut shutdown_requested = false;
@@ -355,7 +356,12 @@ fn run_output_worker<B: OutputBackend>(
                         handoff.priority.discard_all();
                         handoff.panic_cleanup_activation.store(0, Ordering::Release);
                         handled_stop_epoch = handoff.stop_epoch.load(Ordering::Acquire);
-                        let _ = emit_cleanup(&mut backend, current, &mut batch, true);
+                        if let CleanupOutcome::Disconnected(reason) =
+                            emit_cleanup(&mut backend, current, &mut batch, true)
+                        {
+                            lost_endpoint = Some((activation, reason));
+                            break;
+                        }
                         backoff.record_activity();
                     }
                 }
@@ -372,8 +378,7 @@ fn run_output_worker<B: OutputBackend>(
         }
 
         // 2. Handle priority Stop / priority-overflow cleanup and drain bounded events.
-        let mut lost_endpoint: Option<(u64, String)> = None;
-        if let Some(current) = active.as_mut() {
+        if let Some(current) = active.as_mut().filter(|_| lost_endpoint.is_none()) {
             let current_stop = handoff.stop_epoch.load(Ordering::Acquire);
             let stop_triggered = current_stop != handled_stop_epoch && {
                 handled_stop_epoch = current_stop;
@@ -395,8 +400,9 @@ fn run_output_worker<B: OutputBackend>(
                     lost_endpoint = Some((current.activation, reason));
                 }
                 batch.clear();
-                let mut preempted_by_stop = lost_endpoint.is_some();
-                if !preempted_by_stop {
+                // A late release or cleanup would silence a newer note.
+                let mut skip_batch = lost_endpoint.is_some() || current.has_pending_retry();
+                if !skip_batch {
                     for _ in 0..OUTPUT_MAX_EVENTS_PER_DRAIN {
                         // Re-check Stop before every event so Stop preempts even mid-drain.
                         let latest_stop = handoff.stop_epoch.load(Ordering::Acquire);
@@ -416,7 +422,7 @@ fn run_output_worker<B: OutputBackend>(
                                 lost_endpoint = Some((current.activation, reason));
                             }
                             backoff.record_activity();
-                            preempted_by_stop = true;
+                            skip_batch = true;
                             break;
                         }
                         let Some(item) = pop_next_in_order(&handoff) else {
@@ -429,7 +435,7 @@ fn run_output_worker<B: OutputBackend>(
                         batch.push((item.timestamp_ns, item.message));
                     }
                 }
-                if !preempted_by_stop && !batch.is_empty() {
+                if !skip_batch && !batch.is_empty() {
                     backoff.record_activity();
                     match backend.send_batch(&mut current.endpoint, &batch) {
                         Ok(()) => {
@@ -468,15 +474,14 @@ fn run_output_worker<B: OutputBackend>(
 
         // 3. Check endpoint presence only on OS setup change or periodic fallback,
         // avoiding expensive CoreMIDI destination IPC enumeration on every burst.
+        let setup_dirty = setup_changed.swap(false, Ordering::SeqCst);
         if lost_endpoint.is_none()
             && let Some(current) = active.as_ref()
+            && (setup_dirty || last_presence_check.elapsed() >= OUTPUT_PRESENCE_FALLBACK_INTERVAL)
         {
-            let setup_dirty = setup_changed.swap(false, Ordering::SeqCst);
-            if setup_dirty || last_presence_check.elapsed() >= OUTPUT_PRESENCE_FALLBACK_INTERVAL {
-                last_presence_check = Instant::now();
-                if !backend.is_present(&current.endpoint) {
-                    lost_endpoint = Some((current.activation, "midi output disconnected".into()));
-                }
+            last_presence_check = Instant::now();
+            if !backend.is_present(&current.endpoint) {
+                lost_endpoint = Some((current.activation, "midi output disconnected".into()));
             }
         }
 
@@ -499,10 +504,12 @@ fn run_output_worker<B: OutputBackend>(
 
         outbox.flush(&events);
 
-        // 4. Park only when no pending producer work, command, wake, or setup change exists.
+        // While a retry owns delivery, queued notes wait for its deadline.
+        // Stop and panic cleanup must still preempt that wait.
+        let retry_pending = active.as_ref().is_some_and(ActiveOutput::has_pending_retry);
         // Use SeqCst around `wake.parked` and re-check both the event rings and the
         // `requests` command channel so Store-Load reordering on ARM64 cannot lose a wake.
-        if handoff.has_pending_work(handled_stop_epoch)
+        if handoff.has_pending_work(handled_stop_epoch, retry_pending)
             || setup_changed.load(Ordering::SeqCst)
             || signal.stopping.load(Ordering::SeqCst)
             || signal.command_epoch.load(Ordering::SeqCst) != seen_command_epoch
@@ -524,7 +531,7 @@ fn run_output_worker<B: OutputBackend>(
         };
         let idle_parked = signal.idle_park.load(Ordering::SeqCst);
         if command_arrived
-            || handoff.has_pending_work(handled_stop_epoch)
+            || handoff.has_pending_work(handled_stop_epoch, retry_pending)
             || setup_changed.load(Ordering::SeqCst)
             || signal.stopping.load(Ordering::SeqCst)
             || signal.command_epoch.load(Ordering::SeqCst) != seen_command_epoch
