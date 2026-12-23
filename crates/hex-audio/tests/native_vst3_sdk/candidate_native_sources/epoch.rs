@@ -11,8 +11,8 @@ fn presentation() -> Option<hex_plugin_host::protocol::PresentationLatency> {
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
 fn actual_root_reactivation_refreshes_only_the_returned_source() {
-    let Some(variant) = std::env::var_os("HEX_ROOT_REACTIVATION_DRIVER") else {
-        for variant in ["99", "100"] {
+    let Some(mode) = std::env::var_os("HEX_ROOT_REACTIVATION_DRIVER") else {
+        for (mode, variant) in [("refresh", "99"), ("refused", "100"), ("shutdown", "100")] {
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
@@ -20,13 +20,13 @@ fn actual_root_reactivation_refreshes_only_the_returned_source() {
                     "--ignored",
                     "--nocapture",
                 ])
-                .env("HEX_ROOT_REACTIVATION_DRIVER", variant)
+                .env("HEX_ROOT_REACTIVATION_DRIVER", mode)
                 .env("HEX_ORIGINAL_INSTANCE_VARIANT", variant)
                 .output()
                 .unwrap();
             assert!(
                 result.status.success(),
-                "{variant}: {}\n{}",
+                "{mode}: {}\n{}",
                 String::from_utf8_lossy(&result.stdout),
                 String::from_utf8_lossy(&result.stderr)
             );
@@ -34,8 +34,11 @@ fn actual_root_reactivation_refreshes_only_the_returned_source() {
         }
         return;
     };
-    let root = root();
-    root.configure_native_sources(1, source_reservation())
+    let outer = crate::candidate_custody::CandidateRoot::new(2).unwrap();
+    outer.configure_domains(domain_for_sources(1)).unwrap();
+    let root = &outer.0.eligible;
+    outer
+        .configure_native_source_preparation(1, source_reservation())
         .unwrap();
     let (build, source, preparation) = input();
     let mut component = Vec::from(b"HXPS");
@@ -76,7 +79,11 @@ fn actual_root_reactivation_refreshes_only_the_returned_source() {
     assert!(root.reactivate_native_source(old).is_err());
     assert!(root.quiesce_native_source(old, old.graph).is_err());
     assert!(root.ingest_native_endpoint(endpoint).is_ok());
-    let renewed = root.quiesce_native_source(old, old.graph).unwrap();
+    // The desktop keeps the accepted editor reservation across the epoch.
+    let mut lease = (mode != "refresh").then(|| RetiringEditLease::reserve(&outer, old).unwrap());
+    let renewed = outer
+        .quiesce_native_source_preparation(old, old.graph, lease.as_mut())
+        .unwrap();
     assert!(root.reactivate_native_source(old).is_err());
     let Some(NativeSourcePreparationProgress::Facts(original)) =
         root.native_source_progress(renewed)
@@ -85,14 +92,27 @@ fn actual_root_reactivation_refreshes_only_the_returned_source() {
     };
     assert_eq!(original.algorithmic_latency_frames, 3);
     let refreshed = root.reactivate_native_source(renewed).unwrap();
-    if variant == "100" {
+    if let Some(mut lease) = lease {
         assert!(refreshed.is_none());
         assert!(
             root.complete_native_source(renewed, presentation())
                 .is_err()
         );
-        dispose(&root, renewed);
+        if mode == "shutdown" {
+            root.close();
+            lease.handoff_on_shutdown(true, None, None, None);
+        } else {
+            // An admitted read cannot be treated as an empty editor.
+            assert!(lease.claim(Some(true)).is_err());
+            lease
+                .claim(None)
+                .expect("refused renewal must retire without a live editor");
+            assert!(matches!(lease.poll(), Ok(RetiringEditProgress::Complete)));
+            drop(lease);
+        }
+        dispose(root, renewed);
         let returned = root.recover_native_source(renewed).unwrap();
+        assert!(returned.cleanup_error.is_none());
         assert!(matches!(
             returned.error,
             Some(hex_plugin_host::Error::Worker(15))
@@ -129,7 +149,7 @@ fn actual_root_reactivation_refreshes_only_the_returned_source() {
             if prepared.processor_latency_frames() == 7
     ));
     assert!(root.retire_native_source(renewed));
-    dispose(&root, renewed);
+    dispose(root, renewed);
     let returned = root.recover_native_source(renewed).unwrap();
     assert!(returned.error.is_none());
     assert!(matches!(
