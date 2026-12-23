@@ -326,3 +326,31 @@ fn edit_admission_keeps_a_whole_short_sample_but_refuses_a_slice() {
         Err(Invalid("clip would be shorter than 1/64"))
     );
 }
+
+#[test]
+fn indirect_cuts_cannot_isolate_a_short_sound() {
+    use hex_project::{ClipCommand, ClipSilencePlan, TimeRange};
+    let (editor, track, clip) = fixture(false);
+    let project = editor.project();
+    for end in [49_499, 49_500] {
+        let mute = ClipCommand::SetTimeRangeActive {
+            range: TimeRange::new(vec![track], 48_000, end).unwrap(),
+            active: false,
+        };
+        let remove = ClipCommand::RemoveClipSilence {
+            clips: vec![ClipSilencePlan {
+                clip,
+                keep: vec![(48_000, end)],
+            }],
+            fade_ms: None,
+        };
+        for edit in [mute, remove] {
+            let result = project.validate_clip_edit_length(&Command::from(edit));
+            if end == 49_499 {
+                assert_eq!(result, Err(Invalid("clip would be shorter than 1/64")));
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+}

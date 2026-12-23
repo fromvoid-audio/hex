@@ -18,7 +18,9 @@ impl TempoMap {
         self.beat_to_frame(BeatTime::from_raw(end))
     }
 
-    pub(crate) fn keep_frame_fragment(
+    /// Check a nonempty frame interval cut from a placement of `whole_length`
+    /// frames. An intact placement stays valid even below the edit minimum.
+    pub fn keep_frame_fragment(
         &self,
         start: u64,
         end: u64,
@@ -104,7 +106,14 @@ impl Project {
                     | A::TrimClipEndBy { .. }
                     | A::StretchAudioClipEdge { .. }
                     | A::ResizeAudioClipView { .. }
+                    | A::SetTimeRangeActive { .. }
+                    | A::ReverseTimeRange { .. }
+                    | A::RemoveClipSilence { .. }
+                    | A::GroupTimeRange(_)
                     | A::GroupTimeRangeOrCreate(_)
+                    | A::GroupAudioEventRange { .. }
+                    | A::RegroupAudioLoop(_)
+                    | A::LoopTimeRange { .. }
                     | A::EditClips {
                         edit: crate::ClipEdit::RepeatEdge(_),
                         ..

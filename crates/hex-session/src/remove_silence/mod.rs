@@ -367,6 +367,18 @@ impl Session {
                 &mut media_bank,
                 &mut cancelled,
             )?;
+            // These intervals contain detected audio. Refuse an impossible cut
+            // before preview or commit instead of silently dropping a transient.
+            for &(start, end) in &keep {
+                if !project
+                    .tempo_map()
+                    .keep_frame_fragment(start, end, clip.duration())?
+                {
+                    return Err(SessionError::Invalid(
+                        "remove silence would make a clip shorter than 1/64",
+                    ));
+                }
+            }
             plans.push(ClipSilencePlan {
                 clip: clip.id(),
                 keep,
@@ -1236,6 +1248,27 @@ mod tests {
         assert!(session.undo());
         assert_eq!(session.project().tracks()[0].clips().len(), 1);
         assert_eq!(session.project().tracks()[1].clips().len(), 1);
+    }
+
+    #[test]
+    fn silence_plan_refuses_to_isolate_a_subminimum_transient() {
+        let mut session = Session::new(48_000, 16, 4_000_000).unwrap();
+        let mut pcm = vec![[0.5; 2]; 100];
+        pcm.resize(12_000, [0.0; 2]);
+        let (created, _) = session
+            .import_prepared_revision(prepared_import("/tmp/transient.wav", 48_000, pcm), None)
+            .unwrap();
+        let clip = imported_clip_id(created);
+        let config = SilenceScanConfig {
+            lead_pad_ms: 0,
+            trail_pad_ms: 0,
+            ..Default::default()
+        };
+        let error = session
+            .plan_remove_clip_silence(&[clip], None, config, || false)
+            .unwrap_err();
+        assert!(error.to_string().contains("1/64"), "{error}");
+        assert_eq!(session.project().clip(clip).unwrap().duration(), 12_000);
     }
 
     #[test]
