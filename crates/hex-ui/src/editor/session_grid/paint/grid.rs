@@ -1,6 +1,7 @@
 //! Session grid container, track header strip and pinned console layout.
 
 use super::super::*;
+use hex_ui_model::console_mixer_layout::MIN_COLUMN_WIDTH;
 
 impl EditorView {
     pub(in crate::editor) fn session_grid(
@@ -162,6 +163,7 @@ impl EditorView {
                             }
                         };
                         let track_id = track.id();
+                        let colors = theme::element_colors(active_theme, track.color());
                         let selected = self.tracks.selection.contains(track_id);
                         let hierarchy_indent =
                             self.timeline_nav.track_hierarchy_indent.pixels(track_id);
@@ -248,9 +250,7 @@ impl EditorView {
                                     .debug_selector(move || {
                                         format!("session-track-color-strip-{}", track_id.value())
                                     })
-                                    .bg(rgb(
-                                        theme::element_colors(active_theme, track.color()).accent
-                                    )),
+                                    .bg(rgb(colors.accent)),
                             )
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
@@ -281,9 +281,7 @@ impl EditorView {
                                 active_theme,
                                 theme::PaletteRole::Border,
                             )))
-                            .bg(rgb(
-                                theme::element_colors(active_theme, track.color()).accent
-                            ))
+                            .bg(rgb(colors.accent))
                             .text_size(px(11.0))
                             .line_height(px(14.0))
                             .relative()
@@ -368,6 +366,25 @@ impl EditorView {
                                                 .into()
                                             })
                                             .child(theme::text(if folded { "▸" } else { "▾" }))
+                                    }))
+                                    // Keep the label in the selectable header. Only the
+                                    // adjacent disclosure arrow should toggle the group.
+                                    .children(track.is_group().then(|| {
+                                        let compact =
+                                            column_width - hierarchy_indent < MIN_COLUMN_WIDTH;
+                                        div()
+                                            .debug_selector(move || {
+                                                format!("console-group-label-{}", track_id.value())
+                                            })
+                                            .flex_shrink_0()
+                                            .mr(px(4.0))
+                                            .px(px(3.0))
+                                            .rounded(px(2.0))
+                                            .bg(rgb(colors.accent_text))
+                                            .text_color(rgb(colors.accent))
+                                            .text_size(px(9.5))
+                                            .line_height(px(14.0))
+                                            .child(theme::text(if compact { "g" } else { "group" }))
                                     }))
                                     .child(div().flex_1().min_w_0().truncate().child(theme::text(
                                         hex_session::service::text::verbatim(track.name()),
