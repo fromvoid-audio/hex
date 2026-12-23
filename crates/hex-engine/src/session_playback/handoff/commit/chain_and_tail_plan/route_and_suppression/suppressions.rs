@@ -28,7 +28,7 @@ impl SessionPlayback {
         let analytic_owner_matches = &timing.analytic_owner_matches;
         let source_handoff = &timing.source_handoff;
         let analytic_import_new_for_old = &timing.analytic_import_new_for_old;
-        let fresh_mutable_install = &chase.fresh_mutable_install;
+        let suppress_past_onsets = &chase.suppress_past_onsets;
         let newly_authored_notes = &chase.newly_authored_notes;
         let old_clock = previous.timing_view();
         let candidate_timing = timing.candidate_timing(&self.revision);
@@ -94,7 +94,7 @@ impl SessionPlayback {
                 &mut next_order,
             )?;
         }
-        for (new_index, fresh_install) in fresh_mutable_install
+        for (new_index, suppress_past) in suppress_past_onsets
             .iter()
             .copied()
             .enumerate()
@@ -132,7 +132,8 @@ impl SessionPlayback {
                     route.id,
                     route.owner,
                 );
-            let completed_source = source_handoff.handles_new(receiver)
+            let completed_source = !suppress_past
+                && source_handoff.handles_new(receiver)
                 && shared_sources::completed_unchanged_source(
                     previous,
                     &self.revision,
@@ -244,7 +245,7 @@ impl SessionPlayback {
                         candidate.signature.key(),
                         matches!(route.owner, RouteOwner::Session { .. }),
                     );
-                let fresh_deadline = ((fresh_install || new_note || completed_source)
+                let fresh_deadline = ((suppress_past || new_note || completed_source)
                     && candidate.source_frame < source_frame)
                     .then_some(candidate.end_frame);
                 let Some(old_deadline) = proof_deadline

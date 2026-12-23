@@ -3119,52 +3119,108 @@ fn check_rapid_source_toggles(f: &mut Fixture, device: hex_project::DeviceId, ma
     assert_eq!(settled, [[0.0; 2]; 256], "no held note was chased");
 }
 
+fn one_shot_fixture(pitch: u8) -> Fixture {
+    let mut f = fixture();
+    let device = f
+        .editor
+        .project()
+        .track(f.receiver)
+        .unwrap()
+        .instrument()
+        .unwrap();
+    let mut state = hex_devices::sampler::state::SamplerState::from_native(device.state()).unwrap();
+    state.mode = hex_devices::sampler::state::AuthoredMode::OneShot {
+        gate: hex_devices::sampler::GateMode::Trigger,
+    };
+    let state = state.replace_in(device.state()).unwrap();
+    f.editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: device.id(),
+                state,
+            },
+        ))
+        .unwrap();
+    let clip = f.editor.project().track(f.receiver).unwrap().midi_clips()[0].id();
+    let future = f.editor.project().tempo_map().frame_to_beat(16).unwrap();
+    assert_eq!(
+        f.editor
+            .project()
+            .tempo_map()
+            .beat_to_frame(future)
+            .unwrap(),
+        16
+    );
+    f.editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: future,
+            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
+            pitch,
+            channel: 0,
+            velocity: 127,
+        }))
+        .unwrap();
+    f
+}
+
+#[test]
+fn unrelated_mute_preserves_overlapping_one_shots() {
+    on_control(|| {
+        for shared in [false, true] {
+            // At frame 8 the first sample is silent and its proof has retired.
+            // The lower note starts at 16 while the original gate is still open.
+            let mut f = one_shot_fixture(36);
+            if !shared {
+                f.editor
+                    .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
+                        track: f.contributor,
+                        source: None,
+                    }))
+                    .unwrap();
+            }
+            let Created::Track(track) = f
+                .editor
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: "unrelated".into(),
+                }))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            let mut previous = playback(&f);
+            let mut oracle = playback(&f);
+            for runtime in [&mut previous, &mut oracle] {
+                runtime.apply(SessionPlaybackCommand::Play).unwrap();
+                runtime.render(&mut [[0.0; 2]; 8]).unwrap();
+                runtime.render(&mut [[0.0; 2]; 10]).unwrap();
+            }
+            for muted in [true, false] {
+                f.editor
+                    .execute(Command::from(hex_project::TrackCommand::Mute {
+                        track,
+                        muted,
+                    }))
+                    .unwrap();
+                let mut next = playback(&f);
+                next.try_inherit_state_from(&mut previous).unwrap();
+                let mut actual = [[0.0; 2]; 4];
+                let mut expected = actual;
+                next.render(&mut actual).unwrap();
+                oracle.render(&mut expected).unwrap();
+                assert!(expected.iter().flatten().any(|sample| *sample != 0.0));
+                assert_eq!(actual, expected);
+                previous = next;
+            }
+        }
+    });
+}
+
 #[test]
 fn completed_one_shot_keeps_past_notes_silent_across_live_and_receiver_handoffs() {
     on_control(|| {
         use crate::playback::PlaybackCommand;
-        let mut f = fixture();
-        let device = f
-            .editor
-            .project()
-            .track(f.receiver)
-            .unwrap()
-            .instrument()
-            .unwrap();
-        let mut state =
-            hex_devices::sampler::state::SamplerState::from_native(device.state()).unwrap();
-        state.mode = hex_devices::sampler::state::AuthoredMode::OneShot {
-            gate: hex_devices::sampler::GateMode::Trigger,
-        };
-        let state = state.replace_in(device.state()).unwrap();
-        f.editor
-            .execute(Command::from(
-                hex_project::DeviceCommand::ReplaceDeviceState {
-                    device: device.id(),
-                    state,
-                },
-            ))
-            .unwrap();
-        let clip = f.editor.project().track(f.receiver).unwrap().midi_clips()[0].id();
-        let future = f.editor.project().tempo_map().frame_to_beat(16).unwrap();
-        assert_eq!(
-            f.editor
-                .project()
-                .tempo_map()
-                .beat_to_frame(future)
-                .unwrap(),
-            16
-        );
-        f.editor
-            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
-                clip,
-                start: future,
-                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
-                pitch: 72,
-                channel: 0,
-                velocity: 127,
-            }))
-            .unwrap();
+        let mut f = one_shot_fixture(72);
         let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut old, _) = live_playback(&f, &input);

@@ -3,7 +3,7 @@ use super::super::super::*;
 use super::timing_and_continuity::TimingAndContinuityPlan;
 
 pub(in super::super) struct MutableChasePlan {
-    pub(in super::super) fresh_mutable_install: [bool; MAX_TRACKS],
+    pub(in super::super) suppress_past_onsets: [bool; MAX_TRACKS],
     pub(in super::super) newly_authored_notes: [bool; MAX_TRACKS],
     pub(in super::super) pending_shared_chase: Option<PendingSharedChase>,
     pub(in super::super) pending_shared_live: Option<PendingSharedLive>,
@@ -12,7 +12,7 @@ pub(in super::super) struct MutableChasePlan {
 impl MutableChasePlan {
     pub(in super::super) fn empty() -> Self {
         Self {
-            fresh_mutable_install: [false; MAX_TRACKS],
+            suppress_past_onsets: [false; MAX_TRACKS],
             newly_authored_notes: [false; MAX_TRACKS],
             pending_shared_chase: None,
             pending_shared_live: None,
@@ -199,14 +199,14 @@ impl SessionPlayback {
         // A genuinely fresh authored device suppresses pre-cut gates instead of chasing them.
         // Complete ordinary predecessor evidence distinguishes installation from a MIDI/history
         // edit. This one-shot eligibility is not runtime continuity or an occurrence proof.
-        let fresh_mutable_install = &mut out.fresh_mutable_install;
-        fresh_mutable_install.fill(false);
+        let suppress_past_onsets = &mut out.suppress_past_onsets;
+        suppress_past_onsets.fill(false);
         let newly_authored_notes = &mut out.newly_authored_notes;
         newly_authored_notes.fill(false);
         let mut unmute_changes = None;
         let mut pending_shared_chase = None;
         // A mutable candidate may retain only occurrences proven to have been dispatched under
-        // the old law. The fresh-install exception only supplies bounded suppression below.
+        // the old law. Suppression below never supplies a live occurrence proof.
         for new_index in 0..self.route_state.routes.len() {
             let receiver = self
                 .revision
@@ -305,7 +305,7 @@ impl SessionPlayback {
                 // because there was no old route to match.
                 new_route.owner
             };
-            let fresh_source_matches = match candidate_owner {
+            let source_matches = match candidate_owner {
                 RouteOwner::Arrangement => previous
                     .revision
                     .mutable_arrangement_sources_match(&self.revision, new_route.id),
@@ -331,37 +331,62 @@ impl SessionPlayback {
                 }
                 RouteOwner::SessionAudio { .. } | RouteOwner::Silence => false,
             };
-            fresh_mutable_install[new_index] = !timing_changed
+            let stable_timing = !timing_changed
                 && old_loop == new_loop
                 && !midi_layout_changed
-                && new_route.pending.is_none()
+                && new_route.pending.is_none();
+            let fresh_install = stable_timing
                 && previous
                     .revision
                     .fresh_mutable_device_install(&self.revision, new_route.id)
-                && fresh_source_matches;
+                && source_matches;
             // A new/restored stable authored identity may be suppressed, never chased. Keep
             // this separate from fresh device installation and from runtime/proof continuity.
-            newly_authored_notes[new_index] = !timing_changed
-                && old_loop == new_loop
-                && !midi_layout_changed
-                && new_route.pending.is_none()
-                && old_route.is_some_and(|route| route.pending.is_none())
+            let stable_route =
+                stable_timing && old_route.is_some_and(|route| route.pending.is_none());
+            newly_authored_notes[new_index] = stable_route
                 && matches!(
                     candidate_owner,
                     RouteOwner::Arrangement | RouteOwner::Session { .. }
                 );
+            // A quiet block clears the dispatch proof of a finished one-shot.
+            // Another note can already be sounding at this cut. Carry its exact
+            // kernel and suppress past onsets, without requiring global silence.
+            // Contributor-only descriptors use the bounded source query.
+            let unchanged_input = source_carried
+                && stable_route
+                && matches!(candidate_owner, RouteOwner::Arrangement)
+                && self.revision.arrangement().tracks()[new_index].source_input_enabled()
+                && old_index.is_some_and(|old| {
+                    previous.revision.arrangement().tracks()[old].source_input_enabled()
+                        && previous
+                            .revision
+                            .source_routing()
+                            .receiver_index(old)
+                            .is_some_and(|old_receiver| {
+                                source_handoff.new_for_old[old_receiver] == receiver
+                                    && previous.mutable_instruments[old_receiver]
+                                        .as_ref()
+                                        .is_some_and(|runtime| runtime.source_has_rendered())
+                            })
+                })
+                && (source_matches
+                    || previous.revision.bounded_mutable_arrangement_sources_match(
+                        &self.revision,
+                        new_route.id,
+                        64,
+                    ));
+            suppress_past_onsets[new_index] = fresh_install || unchanged_input;
             let pending_start = source_carried
-                && !timing_changed
-                && old_loop == new_loop
-                && !midi_layout_changed
-                && new_route.pending.is_none()
+                && stable_timing
                 && shared_sources::pending_unchanged_source_start(
                     previous,
                     &self.revision,
                     new_route.id,
                     candidate_owner,
                 );
-            let completed_source = source_carried
+            let completed_source = !unchanged_input
+                && source_carried
                 && shared_sources::completed_unchanged_source(
                     previous,
                     &self.revision,
@@ -432,7 +457,7 @@ impl SessionPlayback {
                     && !carried
                     && shortening.is_none()
                     && !restoration
-                    && !fresh_mutable_install[new_index]
+                    && !suppress_past_onsets[new_index]
                     && !completed_source
                     && !pending_start
                     && !(source_carried
