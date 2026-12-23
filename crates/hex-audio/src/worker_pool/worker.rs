@@ -75,7 +75,7 @@ pub(super) struct WorkerLoopArgs {
     pub(super) rx: Consumer<WorkerRequest>,
     pub(super) tx: Producer<WorkerReply>,
     pub(super) done_tx: Producer<(usize, Box<WaveTaskSlot>, u32)>,
-    pub(super) sample_rate: u32,
+    pub(super) period: Duration,
 }
 
 pub(super) fn worker_loop(args: WorkerLoopArgs) {
@@ -88,7 +88,7 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
         mut rx,
         mut tx,
         mut done_tx,
-        sample_rate,
+        period,
     } = args;
     let mut exit_guard = ExitFlagGuard {
         pool_flag: &shared.worker_exited,
@@ -96,7 +96,7 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
         clean: false,
     };
     wakeup.register_current_thread();
-    let mut deadline = WorkerDeadline::for_current_thread(sample_rate);
+    let mut deadline = WorkerDeadline::for_current_thread(period);
     deadline.enter();
     let mut last_active = Instant::now();
     let mut idle_spins = 0_u32;

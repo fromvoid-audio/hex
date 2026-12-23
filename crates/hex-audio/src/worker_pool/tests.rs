@@ -439,7 +439,7 @@ fn worker_shutdown_breaks_out_of_full_reply_queue_cleanly() {
                 rx: req_rx,
                 tx: rep_tx,
                 done_tx,
-                sample_rate: 48_000,
+                period: worker_period(48_000, 48_000, None),
             })
         })
         .unwrap();
