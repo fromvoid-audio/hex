@@ -197,10 +197,11 @@ impl EditorView {
         Ok(false)
     }
 
-    pub(super) fn finish_graph_pair(&mut self) -> Result<(), &'static str> {
+    /// Return whether a pass was submitted, including any latched switches.
+    pub(super) fn finish_graph_pair(&mut self) -> Result<bool, &'static str> {
         let clock = self.current_pass_clock();
         let Some(take) = self.recording.console_automation.graph_pair.as_mut() else {
-            return Ok(());
+            return Ok(false);
         };
         if self.device_panel.gesture.has_pending_terminal()
             || self
@@ -210,7 +211,7 @@ impl EditorView {
                 .is_none_or(|s| s.key != take.key)
         {
             self.recording.console_automation.graph_pair = None;
-            return Ok(());
+            return Ok(false);
         }
         let project = &self
             .state
@@ -221,7 +222,7 @@ impl EditorView {
             .filter(|c| c.performance_frame > take.last.performance_frame)
             .or_else(|| toggle_end(take.last, project.loop_region()))
             .ok_or("graph automation clock exhausted")?;
-        let pass =
+        let mut pass =
             take.pass
                 .flush_all(project, end, hex_preferences::WriteEndBehavior::StayInWrite)?;
         for (_, history) in &mut take.preview.axes {
@@ -236,7 +237,19 @@ impl EditorView {
             .map(|take| take.preview);
         self.cancel_device_gesture()?;
         if pass.is_empty() {
-            return Ok(());
+            return Ok(false);
+        }
+        // A latched graph and switches end on the same stop. Submitting them
+        // separately would invalidate the second request's expected revision.
+        if provenance.project_generation == self.project_generation
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|s| s.revision == provenance.canonical_revision)
+            && let Some(switches) = self.seal_switches(clock)
+        {
+            pass.automation_commands
+                .extend(switches.automation_commands);
         }
         self.recording.console_automation.pending_graph = preview.map(|preview| {
             (
@@ -252,13 +265,24 @@ impl EditorView {
             self.recording.console_automation.pending_graph = None;
             return Err("could not submit graph automation");
         }
-        Ok(())
+        Ok(true)
     }
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
 #[gpui::test]
 fn filter_handle_records_both_axes_without_changing_the_base(cx: &mut gpui::TestAppContext) {
+    check_filter_take(cx, false);
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn latched_filter_and_mute_commit_and_undo_together(cx: &mut gpui::TestAppContext) {
+    check_filter_take(cx, true);
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+fn check_filter_take(cx: &mut gpui::TestAppContext, latch_mute: bool) {
     use hex_devices::filter::parameter::{CUTOFF, RESONANCE};
     use hex_lattice_contract::{
         DeviceAutomationTarget, NativeDeviceMetadata, ParameterValue::Float,
@@ -282,6 +306,9 @@ fn filter_handle_records_both_axes_without_changing_the_base(cx: &mut gpui::Test
     let editor = fixture.editor.clone();
     let device = editor.update(cx, |v, _| {
         v.settings.playback.preferences.start_playback_on_record = false;
+        if latch_mute {
+            v.recording.console_automation.latch_for_test();
+        }
         v.toggle_automation_record();
         v.toggle_normal_record();
         v.state.as_ref().unwrap().project.main_devices()[0].id()
@@ -308,6 +335,11 @@ fn filter_handle_records_both_axes_without_changing_the_base(cx: &mut gpui::Test
     editor.update(cx, |v, _| v.toggle_play());
     settle(cx, true);
     editor.update(cx, |v, _| {
+        if latch_mute {
+            let track = v.state.as_ref().unwrap().project.tracks()[0].id();
+            v.toggle_mute(track);
+            assert!(v.recording.console_automation.has_latched());
+        }
         let initial = ParameterPairValue {
             first: hex_engine::native_device_parameter(&original, CUTOFF).unwrap(),
             second: hex_engine::native_device_parameter(&original, RESONANCE).unwrap(),
@@ -324,10 +356,16 @@ fn filter_handle_records_both_axes_without_changing_the_base(cx: &mut gpui::Test
             second: Float(57.),
         })
         .unwrap();
+        if latch_mute {
+            v.toggle_normal_record();
+        }
     });
     settle(cx, true);
     editor.update(cx, |v, _| {
-        let filter = v.state.as_ref().unwrap().project.device(device).unwrap();
+        assert!(v.recording.console_automation.pending_graph.is_none());
+        let project = &v.state.as_ref().unwrap().project;
+        assert_eq!(!project.tracks()[0].mute_lane().is_empty(), latch_mute);
+        let filter = project.device(device).unwrap();
         for parameter in [CUTOFF, RESONANCE] {
             let lane = filter
                 .automation_target(DeviceAutomationTarget::Parameter(parameter))
@@ -339,7 +377,9 @@ fn filter_handle_records_both_axes_without_changing_the_base(cx: &mut gpui::Test
     });
     settle(cx, true);
     editor.read_with(cx, |v, _| {
-        let filter = v.state.as_ref().unwrap().project.device(device).unwrap();
+        let project = &v.state.as_ref().unwrap().project;
+        assert!(project.tracks()[0].mute_lane().is_empty());
+        let filter = project.device(device).unwrap();
         for parameter in [CUTOFF, RESONANCE] {
             assert!(
                 filter

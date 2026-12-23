@@ -6,8 +6,8 @@ use crate::theme;
 use gpui::{Context, Div, Stateful, prelude::*, px};
 use hex_project::{AutomationMode, DeviceId, MixerLaneTarget, TrackId};
 use hex_session::automation_pass::{
-    AutomationPassClock, AutomationPassCoordinator, AutomationPassEvent, AutomationPassLaneKey,
-    PassProvenance,
+    AutomationPassClock, AutomationPassCommit, AutomationPassCoordinator, AutomationPassEvent,
+    AutomationPassLaneKey, PassProvenance,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering::Acquire;
@@ -347,14 +347,31 @@ impl EditorView {
             self.recording.console_automation.clear();
             return false;
         };
-        let project = state.project.clone();
         let revision = state.revision;
-        if !self.recording.console_automation.pass.is_active() {
+        let Some(commit) = self.seal_switches(self.current_pass_clock()) else {
+            return false;
+        };
+        if commit.is_empty() {
             return false;
         }
-        let Some(end) = self.current_pass_clock() else {
+        self.enqueue(hex_session::service::Request::CommitAutomationPass {
+            project_generation: self.project_generation,
+            revision,
+            pass: commit,
+        })
+    }
+
+    fn seal_switches(
+        &mut self,
+        clock: Option<AutomationPassClock>,
+    ) -> Option<AutomationPassCommit> {
+        if !self.recording.console_automation.pass.is_active() {
+            return None;
+        }
+        let project = &self.state.as_ref()?.project;
+        let Some(end) = clock else {
             self.error = Some("automation clock unavailable · take still pending".into());
-            return false;
+            return None;
         };
         // A pass excludes its end. Give a same-frame latch click the same
         // one-frame extent as a Touch toggle, including across loop wrap.
@@ -367,32 +384,25 @@ impl EditorView {
         {
             let Some(next) = toggle_end(end, project.loop_region()) else {
                 self.error = Some("automation clock exhausted · take still pending".into());
-                return false;
+                return None;
             };
             next
         } else {
             end
         };
         let commit = match self.recording.console_automation.pass.flush_all(
-            &project,
+            project,
             end,
             hex_preferences::WriteEndBehavior::StayInWrite,
         ) {
             Ok(commit) => commit,
             Err(reason) => {
                 self.error = Some(reason.into());
-                return false;
+                return None;
             }
         };
         self.recording.console_automation.latched_events.clear();
-        if commit.is_empty() {
-            return false;
-        }
-        self.enqueue(hex_session::service::Request::CommitAutomationPass {
-            project_generation: self.project_generation,
-            revision,
-            pass: commit,
-        })
+        Some(commit)
     }
 
     /// Graceful flush-before-stop hook called by transport Stop/Pause/Seek:
@@ -402,9 +412,10 @@ impl EditorView {
         self.recording.native_automation.finish_plugins();
         self.tick_plugin_latches();
         self.finish_editor_input(true);
-        if let Err(reason) = self.finish_graph_pair() {
+        let graph_submitted = self.finish_graph_pair().unwrap_or_else(|reason| {
             self.error = Some(reason.into());
-        }
+            false
+        });
         if let Some(active) = self.device_panel.gesture.snapshot()
             && self.owns_vst3_recording(active.key)
             && !self.device_panel.gesture.has_pending_terminal()
@@ -422,9 +433,9 @@ impl EditorView {
                 || audio.control.native_parameter_active_count() > 0
         });
         if !self.recording.console_automation.is_active() && !has_audio_active {
-            return false;
+            return graph_submitted;
         }
-        self.flush_all_automation_pass() || has_audio_active
+        self.flush_all_automation_pass() || has_audio_active || graph_submitted
     }
 }
 
