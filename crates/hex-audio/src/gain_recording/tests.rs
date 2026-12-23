@@ -646,3 +646,37 @@ fn invalid_mixer_values_never_consume_a_change_or_credit() {
         assert!(control.credits.is_empty());
     }
 }
+
+#[test]
+fn rejected_begin_during_coordinated_stop_retires_the_control_slot() {
+    let (mut control, mut callback) = channel();
+    control.begin(target(), 0.25).unwrap();
+    control.change(0.5).unwrap();
+    control.flush_all().unwrap();
+    let flush = |callback: &mut Callback| {
+        assert!(callback.try_coordinated_flush(|_| Err(AbortReason::SourceChanged)));
+    };
+    #[cfg(feature = "allocation-probe")]
+    {
+        let stats = allocation_counter::measure(|| flush(&mut callback));
+        assert_eq!((stats.count_total, stats.bytes_total), (0, 0));
+        assert_eq!((stats.count_current, stats.bytes_current), (0, 0));
+    }
+    #[cfg(not(feature = "allocation-probe"))]
+    flush(&mut callback);
+
+    let mut aborted = 0;
+    while let Some(receipt) = control.try_receipt() {
+        match receipt {
+            Receipt::Aborted {
+                reason: AbortReason::SourceChanged,
+                ..
+            } => aborted += 1,
+            Receipt::Superseded { .. } => {}
+            other => panic!("unexpected receipt: {other:?}"),
+        }
+    }
+    assert_eq!(aborted, 1);
+    assert_eq!(control.active_count(), 0);
+    control.begin(target(), 0.75).unwrap();
+}
