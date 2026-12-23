@@ -357,14 +357,17 @@ mod tests {
         }
         assert_eq!(
             flags(editor.project().main_devices()).unwrap(),
-            vec![false; 64]
+            vec![false; hex_project::MAX_DEVICES_PER_TRACK]
         );
         let mut deep = editor.project().snapshot();
         for i in 1..MAX_SERIAL_DEVICE_DEPTH {
             deep.main_devices[i].parent = Some(deep.main_devices[i - 1].id);
         }
         let deep = Project::from_snapshot(deep).unwrap();
-        assert_eq!(flags(deep.main_devices()).unwrap(), vec![false; 64]);
+        assert_eq!(
+            flags(deep.main_devices()).unwrap(),
+            vec![false; hex_project::MAX_DEVICES_PER_TRACK]
+        );
         let mut oversized = editor.project().main_devices().to_vec();
         oversized.push(oversized[0].clone());
         assert!(EffectPower::new(&oversized).is_err());

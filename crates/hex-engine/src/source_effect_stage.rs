@@ -95,10 +95,10 @@ fn validate_runtime_budget(
     const OVER_BUDGET: Invalid =
         Invalid("source effects exceed the aggregate graph runtime budget");
     let mut pair_bytes = 0usize;
-    let mut stateful = 0;
+    // Each NativeRuntimeChain enforces its own processor count. Only bytes
+    // are shared between the independent source, track, return and main banks.
     for device in effects {
         if let Some(factory) = &device.definition {
-            stateful += 1;
             pair_bytes = pair_bytes
                 .checked_add(factory.declared_pair_bytes().ok_or(OVER_BUDGET)?)
                 .ok_or(OVER_BUDGET)?;
@@ -108,9 +108,7 @@ fn validate_runtime_budget(
                 .checked_add(program.quoted_runtime_heap_bytes().ok_or(OVER_BUDGET)?)
                 .ok_or(OVER_BUDGET)?;
         }
-        if stateful > hex_lattice::MAX_STATEFUL_PROCESSORS
-            || pair_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2
-        {
+        if pair_bytes > hex_lattice::processor_pair_limit_bytes() {
             return Err(OVER_BUDGET);
         }
     }

@@ -633,7 +633,7 @@ fn registry_suffix_respects_order_and_power_without_processing_receiver_clips() 
             &native,
             &context,
             None,
-            &[],
+            &Default::default(),
         )
         .unwrap()
     };
@@ -963,8 +963,7 @@ fn aggregate_track_return_main_and_source_budgets_refuse_before_runtime_creation
         receiver: 0,
         instances: Arc::from(source_instances.as_slice()),
     }];
-    let slots = hex_project::MAX_DEVICES_PER_TRACK;
-    assert_eq!(slots * 4, hex_lattice::MAX_STATEFUL_PROCESSORS);
+    let slots = hex_lattice::MAX_STATEFUL_PROCESSORS / 4;
     for track in &mut project.tracks {
         let owner = ProcessorChainOwner::Track(track.canonical_track_id().unwrap().value());
         track.device_chain = devices(owner, slots, 1);
@@ -975,6 +974,13 @@ fn aggregate_track_return_main_and_source_budgets_refuse_before_runtime_creation
         1,
     );
     project.main_device_chain = devices(ProcessorChainOwner::Main, slots, 1);
+    // A single-bank count applies per chain, not across unrelated chains.
+    validate_runtime_budget(&project, &recipes).unwrap();
+    project.main_device_chain = devices(
+        ProcessorChainOwner::Main,
+        2,
+        hex_lattice::MAX_OWNED_PROCESSOR_PAIR_BYTES,
+    );
     assert!(matches!(
         SourceEffectStages::prepare(&project, &recipes),
         Err(Invalid(

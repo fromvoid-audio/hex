@@ -527,10 +527,24 @@ pub const MAX_PROCESSOR_RUNTIME_BYTES: usize = 262_144;
 /// Sixteen seconds of stereo history at 192 kHz fits below this 64-MiB limit.
 /// Production large providers transfer banks on a retiring-donor handoff.
 pub const MAX_OWNED_PROCESSOR_PAIR_BYTES: usize = 64 * 1024 * 1024;
-/// Aggregate declared bytes in one runtime bank, counting one twin per instance.
-/// The actual paired runtime storage doubles this bound (128 MiB). Engine candidate
-/// and retained-owner budgets still account the entire declared allocation.
+/// Baseline storage per bank for standalone hosts and fixed-size providers.
 pub const MAX_PROCESSOR_BANK_RUNTIME_BYTES: usize = 64 * 1024 * 1024;
+
+static PAIR_LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+/// Set once during control-side host initialization, before preparing any
+/// graph. No running graph can lose budget on a later refresh.
+pub fn configure_processor_pair_limit(bytes: usize) {
+    PAIR_LIMIT.get_or_init(|| bytes.clamp(2 * MAX_PROCESSOR_BANK_RUNTIME_BYTES, 2 << 30));
+}
+
+/// Both histories, all processors. Callback readers never initialize or wait.
+pub fn processor_pair_limit_bytes() -> usize {
+    PAIR_LIMIT
+        .get()
+        .copied()
+        .unwrap_or(2 * MAX_PROCESSOR_BANK_RUNTIME_BYTES)
+}
 
 /// Borrowed signal boundary around an entire native effect entry.
 /// Input precedes host input trim; Output follows effect, routing and output trim.

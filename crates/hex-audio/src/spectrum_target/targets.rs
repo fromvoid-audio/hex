@@ -1,9 +1,9 @@
 //! Atomic analyzer membership for one visible device chain. Stable slots keep
-//! independent rolling windows when focus or card order changes. The 64-target
+//! independent rolling windows when focus or card order changes. The target
 //! bound matches the canonical chain limit, checked by the owning contract test.
 use super::{PostNodeIdentity, ProcessorChainOwner, SpectrumTarget, SpectrumTargetId, TargetError};
 
-pub const MAX_SPECTRUM_TARGETS: usize = 64;
+pub const MAX_SPECTRUM_TARGETS: usize = 224;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpectrumTargetRequest {

@@ -139,6 +139,8 @@ pub use native_device_view::{
 pub use signal_graph::validate_project_device_port_graph;
 
 mod device_automation;
+mod device_memory;
+pub use device_memory::{configure_device_memory_on_control, runtime_storage_limit_bytes};
 mod device_modulation;
 pub use device_modulation::foreign_modulation_target as project_vst3_modulation_target;
 pub use device_modulation::foreign_modulation_targets as project_vst3_modulation_targets;

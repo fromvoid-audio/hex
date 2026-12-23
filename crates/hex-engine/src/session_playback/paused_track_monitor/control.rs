@@ -170,7 +170,7 @@ impl PausedTrackMonitor {
         }
         arrangement_runtime_storage_preflight_bytes(revision)
             .and_then(|bytes| bytes.checked_add(size_of::<Self>()))
-            .filter(|bytes| *bytes <= MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES)
+            .filter(|bytes| *bytes <= crate::runtime_storage_limit_bytes())
             .ok_or(SessionPlaybackError::Allocation)
     }
 
@@ -193,7 +193,7 @@ impl PausedTrackMonitor {
         bindings: &[PausedMonitorForeignBinding],
         max_runtime_bytes: usize,
     ) -> Result<Self, SessionPlaybackError> {
-        let limit = max_runtime_bytes.min(MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES);
+        let limit = max_runtime_bytes.min(crate::runtime_storage_limit_bytes());
         let allowance = Self::runtime_allowance(&revision, track, resources, bindings)?;
         if allowance > limit {
             return Err(SessionPlaybackError::Allocation);

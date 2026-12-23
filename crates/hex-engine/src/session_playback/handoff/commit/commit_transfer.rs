@@ -265,7 +265,7 @@ impl SessionPlayback {
             .and_then(|bytes| bytes.checked_add(adopted_clock_bytes))
             .and_then(|bytes| bytes.checked_add(retained_bytes))
             .and_then(|bytes| bytes.checked_add(std::mem::size_of::<ReturnEffectTailPlan>()))
-            .is_none_or(|bytes| bytes > MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES)
+            .is_none_or(|bytes| bytes > crate::runtime_storage_limit_bytes())
         {
             return Err(SessionPlaybackError::ReleaseBankFull);
         }

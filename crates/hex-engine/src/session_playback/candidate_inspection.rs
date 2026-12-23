@@ -121,7 +121,7 @@ impl SessionPlayback {
     ) -> Result<Box<Self>, crate::AudioStorageError> {
         let bytes = preroll::arrangement_runtime_storage_preflight_bytes(&revision)
             .ok_or(crate::AudioStorageError::UnknownStorage)?;
-        if bytes > MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES {
+        if bytes > crate::runtime_storage_limit_bytes() {
             return Err(crate::AudioStorageError::ReservationExceeded);
         }
         Self::new(revision)
@@ -136,7 +136,7 @@ impl SessionPlayback {
             AudioStorageError as Error, live_keyboard_runtime::ComputerKeyboardRuntime as Keyboard,
         };
         let allowance = Self::current_sampler_runtime_preflight(&revision, sources)?;
-        let runtime_limit = MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
+        let runtime_limit = crate::runtime_storage_limit_bytes();
         #[cfg(test)]
         let runtime_limit =
             CURRENT_SAMPLER_RUNTIME_TEST_LIMIT.with(|limit| limit.get().min(runtime_limit));
@@ -225,7 +225,7 @@ impl SessionPlayback {
                 )
             })
             .ok_or(Error::Overflow)?;
-        if allowance > MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES {
+        if allowance > crate::runtime_storage_limit_bytes() {
             return Err(Error::ReservationExceeded);
         }
         Ok(allowance)
@@ -238,7 +238,7 @@ impl SessionPlayback {
             .accounted_runtime_storage_bytes()
             .and_then(|n| n.checked_add(metadata))
             .ok_or(crate::AudioStorageError::UnknownStorage)?;
-        if bytes > MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES {
+        if bytes > crate::runtime_storage_limit_bytes() {
             return Err(crate::AudioStorageError::ReservationExceeded);
         }
         Ok(())

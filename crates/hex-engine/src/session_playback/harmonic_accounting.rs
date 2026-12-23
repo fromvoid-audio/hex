@@ -135,7 +135,7 @@ fn inventory_shape(
         let id = next;
         next += 1;
         let mut devices = Vec::new();
-        for _ in 0..hex_project::MAX_DEVICES_PER_TRACK {
+        for _ in 0..64 {
             devices.push(hex_project::DeviceSnapshot {
                 modulation: Default::default(),
                 parent: None,
@@ -169,28 +169,15 @@ fn inventory_shape(
 }
 
 #[test]
-fn historical_full_project_shape_is_refused_by_current_signal_graph_bound() {
-    let error = match inventory_shape(
-        hex_project::MAX_TRACKS,
-        hex_project::MAX_DEVICES_PER_TRACK,
-        false,
-        100,
-        false,
-    ) {
-        Ok(_) => panic!("historical oversized graph unexpectedly prepared"),
-        Err(error) => error,
-    };
-    assert_eq!(
-        error,
-        crate::Invalid("signal compensation graph exceeds its bounded node or edge limit")
-    );
+fn historical_full_project_shape_now_fits_the_signal_graph() {
+    inventory_shape(hex_project::MAX_TRACKS, 64, false, 100, false).unwrap();
 }
 
 #[test]
 fn candidate_pool_charge_with_admitted_track_and_effect_inventory() {
-    // 44 full tracks plus 16 full Returns prepare to 4093 graph nodes:
+    // 44 tracks plus 16 Returns prepare to 4093 graph nodes:
     // 44 * (5 track nodes + 64 devices) + 16 * (2 Return nodes + 64 devices) + Main.
-    let revision = inventory(hex_project::MAX_DEVICES_PER_TRACK, false, 100);
+    let revision = inventory(64, false, 100);
     let preflight = preroll::arrangement_runtime_storage_preflight_bytes(&revision).unwrap();
     let runtime = SessionPlayback::new(revision).unwrap();
     let actual = runtime.accounted_runtime_storage_bytes().unwrap();
@@ -198,7 +185,7 @@ fn candidate_pool_charge_with_admitted_track_and_effect_inventory() {
     eprintln!(
         "admitted harmonic candidate inventory: tracks={} effects={} actual={} preflight={} pool={} combined_actual={} combined_preflight={} cap={}",
         ADMITTED_TRACKS,
-        ADMITTED_TRACKS * hex_project::MAX_DEVICES_PER_TRACK,
+        ADMITTED_TRACKS * 64,
         actual,
         preflight,
         pool,

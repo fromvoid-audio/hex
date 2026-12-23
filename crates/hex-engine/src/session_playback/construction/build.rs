@@ -11,6 +11,11 @@ impl SessionPlayback {
         recipe_override: Option<&[crate::source_effect_stage::PreparedSourceEffects]>,
         monitor_effects: &[PausedMonitorForeignBinding],
     ) -> Result<Self, SessionPlaybackError> {
+        if crate::device_memory::configured() {
+            let bytes = Self::runtime_allowance_for(&revision, policy)?;
+            crate::device_memory::admit_on_control(bytes)
+                .map_err(SessionPlaybackError::MutableInstrumentDiagnostic)?;
+        }
         let arrangement = revision.arrangement();
         let recipes = recipe_override.unwrap_or(&arrangement.source_effects);
         let linear_arrangement_export = !matches!(
@@ -125,7 +130,7 @@ impl SessionPlayback {
                         revision.session(),
                         periodic_tempo,
                     )),
-                    MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES
+                    crate::runtime_storage_limit_bytes()
                         .checked_sub(base)
                         .ok_or(SessionPlaybackError::Allocation)?,
                 )

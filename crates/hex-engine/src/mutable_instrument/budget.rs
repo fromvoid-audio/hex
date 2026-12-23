@@ -2,10 +2,10 @@
 //! bounded event/suppression helpers for mutable instrument graphs.
 
 use super::{
-    MAX_AUTHORED_PROOFS, MAX_GRAPH_RUNTIME_PAIR_BYTES, MAX_INSTRUMENT_RETARGET_PROOF_BYTES,
-    MAX_MUTABLE_EVENTS_PER_QUERY, MAX_MUTABLE_NOTE_EVENTS_PER_QUERY, MutableInstrumentRuntimeError,
-    MutableInstrumentTail, MutableInstrumentTrackRuntime, MutableOccurrence,
-    MutableOccurrenceSignature, MutableOnsetBuffer, frozen_parameters, live,
+    MAX_AUTHORED_PROOFS, MAX_INSTRUMENT_RETARGET_PROOF_BYTES, MAX_MUTABLE_EVENTS_PER_QUERY,
+    MAX_MUTABLE_NOTE_EVENTS_PER_QUERY, MutableInstrumentRuntimeError, MutableInstrumentTail,
+    MutableInstrumentTrackRuntime, MutableOccurrence, MutableOccurrenceSignature,
+    MutableOnsetBuffer, frozen_parameters, live,
 };
 use crate::midi_template::MidiOccurrenceSuppression;
 use hex_lattice::{NativeInstrumentEvent, NativeInstrumentRuntimeError};
@@ -135,7 +135,7 @@ pub(crate) fn validate_mutable_graph_budget(
     let total_bytes = existing_bytes
         .checked_add(pair_bytes)
         .ok_or(MutableInstrumentRuntimeError::Budget)?;
-    if total_bytes > MAX_GRAPH_RUNTIME_PAIR_BYTES {
+    if total_bytes > hex_lattice::processor_pair_limit_bytes() {
         return Err(MutableInstrumentRuntimeError::Budget);
     }
     Ok(())
@@ -347,7 +347,7 @@ mod live_expression_capacity_tests {
         assert_eq!(validate_mutable_graph_budget(0, 100 * PAIR_BYTES), Ok(()));
         assert_eq!(
             validate_mutable_graph_budget(
-                MAX_GRAPH_RUNTIME_PAIR_BYTES - PAIR_BYTES + 1,
+                hex_lattice::processor_pair_limit_bytes() - PAIR_BYTES + 1,
                 PAIR_BYTES
             ),
             Err(MutableInstrumentRuntimeError::Budget)

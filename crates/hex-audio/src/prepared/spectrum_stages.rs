@@ -1,5 +1,5 @@
 //! Callback-local fixed-window staging. The control constructor allocates all
-//! 64 slots; render/finish only borrow them. Stable target slots and binary
+//! target slots; render/finish only borrow them. Stable target slots and binary
 //! identity lookup avoid a node-by-target scan. Heap payload belongs to the
 //! callback owner and is reclaimed on control after callback quiescence.
 use super::*;

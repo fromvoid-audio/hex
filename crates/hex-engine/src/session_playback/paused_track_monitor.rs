@@ -1,8 +1,7 @@
 //! Control-prepared input routing with its own effects and compensation state.
 use super::{
-    Frame, MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES, MAX_FINITE_EFFECT_TAIL_SECONDS, PreparedRevision,
-    SessionPlayback, SessionPlaybackError, TrackId,
-    preroll::arrangement_runtime_storage_preflight_bytes,
+    Frame, MAX_FINITE_EFFECT_TAIL_SECONDS, PreparedRevision, SessionPlayback, SessionPlaybackError,
+    TrackId, preroll::arrangement_runtime_storage_preflight_bytes,
 };
 use crate::live_keyboard_runtime::{ComputerKeyboardInput, ComputerKeyboardRuntime};
 use crate::native_device_resources::{DeviceResourceAdmission, PreparedDeviceResources};
@@ -65,7 +64,7 @@ impl PausedTrackMonitor {
             super::RenderConstruction::BorrowedPauseSources,
         )?
         .checked_add(size_of::<Self>())
-        .filter(|bytes| *bytes <= MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES)
+        .filter(|bytes| *bytes <= crate::runtime_storage_limit_bytes())
         .ok_or(SessionPlaybackError::Allocation)
     }
 
@@ -346,7 +345,7 @@ impl PausedKeyboardMonitor {
             .map_err(Preparation)?;
         let runtime = graph
             .checked_add(input.runtime_storage_limit_on_control())
-            .filter(|bytes| *bytes <= MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES)
+            .filter(|bytes| *bytes <= crate::runtime_storage_limit_bytes())
             .ok_or(Preparation(SessionPlaybackError::Allocation))?;
         let hold = PausedMonitorStorageHold::new(&revision, runtime, prepared_metadata_bytes)
             .map_err(Preparation)?;
@@ -444,7 +443,7 @@ mod tests {
             PausedTrackMonitor::prepare_on_control(
                 Arc::clone(&revision),
                 track,
-                MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                crate::runtime_storage_limit_bytes(),
             )
             .unwrap()
         };
@@ -493,7 +492,7 @@ mod tests {
         let mut monitor = PausedTrackMonitor::prepare_on_control(
             revision,
             fixture.tracks[0],
-            MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+            crate::runtime_storage_limit_bytes(),
         )
         .unwrap();
         let mut output = [[0.0; 2]; 8];

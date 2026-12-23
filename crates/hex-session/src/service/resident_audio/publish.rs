@@ -464,7 +464,7 @@ pub(super) fn runtime_allowance(
     hex_engine::SessionPlayback::interactive_runtime_allowance(prepared)
         .map_err(|error| SessionError::NativeAudio(error.to_string()))?
         .checked_add(extra.arrangement)
-        .map(|quote| quote.min(hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES))
+        .map(|quote| quote.min(hex_engine::runtime_storage_limit_bytes()))
         .and_then(|quote| quote.checked_add(extra.monitor))
         .ok_or(SessionError::Invalid("runtime input allowance overflow"))
 }
@@ -526,7 +526,7 @@ pub(super) fn runtime_allowance_with_loop(
     hex_engine::SessionPlayback::section_runtime_allowance(prepared, region)
         .map_err(|error| SessionError::NativeAudio(error.to_string()))?
         .checked_add(extra.arrangement)
-        .filter(|bytes| *bytes <= hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES)
+        .filter(|bytes| *bytes <= hex_engine::runtime_storage_limit_bytes())
         .and_then(|quote| quote.checked_add(extra.monitor))
         .ok_or(SessionError::Invalid(
             "section runtime input allowance overflow",

@@ -14,7 +14,7 @@ pub use effects::prepare_source_effect_suffix;
 #[doc(hidden)]
 pub use effects::test_retained_track_effect_alignment;
 pub(crate) use effects::{
-    CompiledEffectPlan, PreviousEffectChain, compile_device_effects,
+    CompiledEffectPlan, EffectInputs, PreviousEffectChain, compile_device_effects,
     compile_device_effects_reusing_previous, compile_effect_devices,
     compile_effect_devices_reusing_previous, prepare_source_effect_recipes,
 };

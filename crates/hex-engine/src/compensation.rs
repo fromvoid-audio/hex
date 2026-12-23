@@ -20,8 +20,10 @@ use uniform_stamps::{StampHistoryState, StampStorageMode};
 
 pub const MAX_COMPENSATION_FRAMES: u32 = 65_536;
 pub const MAX_COMPENSATION_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_COMPENSATION_NODES: usize = 4096;
-pub const MAX_COMPENSATION_EDGES: usize = 16_384;
+// One serial node and edge per effect, in addition to the routing graph.
+// Preparation reserves the actual topology, never these maxima.
+pub const MAX_COMPENSATION_NODES: usize = hex_project::MAX_DEVICES + 4_096;
+pub const MAX_COMPENSATION_EDGES: usize = hex_project::MAX_DEVICES + 16_384;
 
 /// One graph's policy, including both committed and speculative storage.
 /// The owner must separately charge coexistence of active/candidate/retained graphs.

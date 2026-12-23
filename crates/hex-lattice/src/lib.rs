@@ -196,7 +196,8 @@ pub use traits::{
     MAX_STATEFUL_PROCESSORS, NativeDeviceDefinition, NativeProcessorAudition,
     NativeProcessorRuntime, NodeSignalPhase, OutputTail, PreparedNativeDevice,
     PreparedNativeProcessor, PreparedProcessorInstance, ProcessorAuditionSelection,
-    ProcessorChainOwner, ProcessorInstanceIdentity,
+    ProcessorChainOwner, ProcessorInstanceIdentity, configure_processor_pair_limit,
+    processor_pair_limit_bytes,
 };
 
 pub use hex_dsp::{InvalidMatrix, StereoFrame, StereoMatrix};

@@ -86,7 +86,7 @@ impl AudioCandidateOwner {
             .checked_add(reserved_split_bytes)
             .and_then(|bytes| bytes.checked_add(external_runtime_bytes))
             .ok_or(AudioStorageError::Overflow)?;
-        if owned_runtime_bytes > crate::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES {
+        if owned_runtime_bytes > crate::runtime_storage_limit_bytes() {
             return Err(AudioStorageError::ReservationExceeded);
         }
         // Both the actual current ledger buffers and future split wrapper are
@@ -275,13 +275,13 @@ pub(super) mod tests {
         assert!(data.data.require_complete().is_err());
         // Embedding runtime metadata reduces the existing allowance, without
         // changing graph DATA or turning the scalar ledger into authority.
-        let remaining = crate::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES - data.owned_runtime_bytes;
+        let remaining = crate::runtime_storage_limit_bytes() - data.owned_runtime_bytes;
         let capped = owner
             .seal_constructor_with_runtime_storage_on_control(reservation(), remaining)
             .unwrap();
         assert_eq!(
             capped.owned_runtime_bytes,
-            crate::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES
+            crate::runtime_storage_limit_bytes()
         );
         assert_eq!(capped.external_runtime_bytes, remaining);
         assert_eq!(capped.data, data.data);
