@@ -3164,6 +3164,24 @@ fn one_shot_fixture(pitch: u8) -> Fixture {
     f
 }
 
+fn add_intro_section(f: &mut Fixture, end: BeatTime) -> hex_project::SectionId {
+    let Created::ArrangementSection(section) = f
+        .editor
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "intro".into(),
+                color: hex_project::ElementColor::Cyan,
+                start: BeatTime::ZERO,
+                end,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("section")
+    };
+    section
+}
+
 #[test]
 fn scene_copy_preserves_one_shot_playback_after_an_earlier_hit_has_finished() {
     on_control(|| {
@@ -3175,20 +3193,7 @@ fn scene_copy_preserves_one_shot_playback_after_an_earlier_hit_has_finished() {
             (true, BeatTime::from_ratio(3, 4).unwrap()),
         ] {
             let mut f = one_shot_fixture(36);
-            let Created::ArrangementSection(section) = f
-                .editor
-                .execute(Command::from(
-                    hex_project::SectionCommand::AddArrangementSection {
-                        name: "intro".into(),
-                        color: hex_project::ElementColor::Cyan,
-                        start: BeatTime::ZERO,
-                        end,
-                    },
-                ))
-                .unwrap()
-            else {
-                panic!("section")
-            };
+            let section = add_intro_section(&mut f, end);
             let mut previous = playback(&f);
             let mut oracle = playback(&f);
             for runtime in [&mut previous, &mut oracle] {
@@ -5443,5 +5448,52 @@ fn shared_sampler_tuning_uses_actual_cursor_through_skipped_preview_and_cancel()
                 .iter()
                 .all(Option::is_none)
         );
+    });
+}
+
+#[test]
+fn scene_copy_behind_playhead_and_undo_preserve_the_repeating_sampler_pattern() {
+    on_control(|| {
+        for mut f in [fixture(), one_shot_fixture(36)] {
+            let section = add_intro_section(&mut f, BeatTime::ONE);
+            let duplicate = || {
+                Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                    section,
+                ))
+            };
+            f.editor.execute(duplicate()).unwrap();
+            let cut = f
+                .editor
+                .project()
+                .tempo_map()
+                .beat_to_frame(BeatTime::ONE)
+                .unwrap() as usize
+                + 8;
+            let mut heard = false;
+            let mut previous = playback(&f);
+            let mut oracle = playback(&f);
+            for runtime in [&mut previous, &mut oracle] {
+                runtime.apply(SessionPlaybackCommand::Play).unwrap();
+                runtime.render(&mut vec![[0.0; 2]; cut]).unwrap();
+            }
+            for undo in [false, true, false, true] {
+                if undo {
+                    assert!(f.editor.undo());
+                } else {
+                    f.editor.execute(duplicate()).unwrap();
+                }
+                let mut next = playback(&f);
+                let report = next.try_inherit_state_live_from(&mut previous).unwrap();
+                let mut actual = [[0.0; 2]; 4];
+                let mut expected = actual;
+                next.render(&mut actual).unwrap();
+                oracle.render(&mut expected).unwrap();
+                heard |= expected.iter().flatten().any(|sample| *sample != 0.0);
+                assert!(!report.running_audio_restart(), "undo={undo}");
+                assert_eq!(actual, expected, "undo={undo}");
+                previous = next;
+            }
+            assert!(heard);
+        }
     });
 }
