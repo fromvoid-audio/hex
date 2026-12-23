@@ -249,7 +249,7 @@ fn upper_rail_fixture_pre_ack_real_import_refusal_preserves_disk_without_arc_lea
         assert!(event.request_complete);
         assert!(event.error.is_some(), "actual missing-file import refused");
         observed.set(true);
-        setup.acknowledge_import(&event, &missing); // Must unwind before disarming.
+        setup.acknowledge_import(&event, &missing, 96_000); // Must unwind before disarming.
     }));
     assert!(caught.is_err());
     assert!(

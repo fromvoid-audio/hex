@@ -478,14 +478,19 @@ struct UpperRailPendingSetup {
 }
 
 impl UpperRailPendingSetup {
-    fn acknowledge_import(&mut self, event: &hex_session::service::Event, path: &std::path::Path) {
+    fn acknowledge_import(
+        &mut self,
+        event: &hex_session::service::Event,
+        path: &std::path::Path,
+        frames: u32,
+    ) {
         assert!(event.error.is_none(), "{:?}", event.error);
         assert!(event.request_complete);
         assert_eq!(event.status.as_deref(), Some("audio imported"));
         assert!(event.state.project.assets().any(|asset| {
             asset.path() == path
                 && asset.source_sample_rate() == 48_000
-                && asset.source_frames() == 96_000
+                && asset.source_frames() == u64::from(frames)
         }));
         self.acknowledged = true;
     }
@@ -538,6 +543,18 @@ pub(super) fn upper_rail_fixture_with_service(
     gpui::AnyWindowHandle,
     gpui::Entity<EditorView>,
 ) {
+    upper_rail_fixture_with_frames(cx, service, 96_000)
+}
+
+pub(super) fn upper_rail_fixture_with_frames(
+    cx: &mut TestAppContext,
+    service: Service,
+    frames: u32,
+) -> (
+    Arc<super::test_environment::Environment>,
+    gpui::AnyWindowHandle,
+    gpui::Entity<EditorView>,
+) {
     use hex_session::service::Request;
     cx.update(super::bind_editor_keys);
     let files = super::test_environment::Environment::new().unwrap();
@@ -546,10 +563,10 @@ pub(super) fn upper_rail_fixture_with_service(
         acknowledged: false,
     };
     let wav = files.root().join("upper-rail-resize.wav");
-    // Identical mono PCM16, 48kHz/96k frames, now under the actual leased root.
+    // Constant mono PCM16 at 48 kHz under the leased root.
     let mut bytes = Vec::new();
     bytes.extend_from_slice(b"RIFF");
-    bytes.extend_from_slice(&(36 + 96_000_u32 * 2).to_le_bytes());
+    bytes.extend_from_slice(&(36 + frames * 2).to_le_bytes());
     bytes.extend_from_slice(b"WAVEfmt ");
     bytes.extend_from_slice(&16_u32.to_le_bytes());
     bytes.extend_from_slice(&1_u16.to_le_bytes());
@@ -559,8 +576,8 @@ pub(super) fn upper_rail_fixture_with_service(
     bytes.extend_from_slice(&2_u16.to_le_bytes());
     bytes.extend_from_slice(&16_u16.to_le_bytes());
     bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&(96_000_u32 * 2).to_le_bytes());
-    for _ in 0..96_000 {
+    bytes.extend_from_slice(&(frames * 2).to_le_bytes());
+    for _ in 0..frames {
         bytes.extend_from_slice(&8192_i16.to_le_bytes());
     }
     std::fs::write(&wav, bytes).unwrap();
@@ -568,7 +585,7 @@ pub(super) fn upper_rail_fixture_with_service(
     upper_rail_next(&service);
     service.submit(Request::Import(wav.clone())).unwrap();
     let imported = upper_rail_next(&service);
-    setup.acknowledge_import(&imported, &wav);
+    setup.acknowledge_import(&imported, &wav, frames);
     service
         .submit(Request::Edit(Command::from(
             hex_project::TrackCommand::AddTrack {
