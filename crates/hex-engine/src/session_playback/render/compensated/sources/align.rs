@@ -62,6 +62,11 @@ impl SessionPlayback {
                 || (has_scalar && precompute.track_has_scalar_automation(index))
                 || self.revision.gain_recording_track() == Some(route.id)
                 || self.scratch.mixer_recording.affects_track(route.id)
+                || self
+                    .revision
+                    .arrangement()
+                    .daw_modulation()
+                    .is_some_and(|d| d.affects_track(route.id))
             {
                 continue;
             }

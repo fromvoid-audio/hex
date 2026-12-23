@@ -75,6 +75,11 @@ impl SessionPlayback {
                 )
                 || self.revision.gain_recording_track() == Some(route.id)
                 || self.scratch.mixer_recording.affects_track(route.id)
+                || self
+                    .revision
+                    .arrangement()
+                    .daw_modulation()
+                    .is_some_and(|d| d.affects_track(route.id))
                 || track.has_gain_automation()
                 || track.instrument_id.is_some()
                 || track.instrument.is_some()

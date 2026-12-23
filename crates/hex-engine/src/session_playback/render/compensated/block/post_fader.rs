@@ -108,7 +108,17 @@ fn apply_compensated_track_fader(
         TrackAudibleMode::SameAsKey
     };
     let ranges = &compensation.graph.tracks[index].group_output_mutes;
+    let (gains, pans) = if let Some((daw, id)) = ctx.daw.zip(track.canonical_track_id()) {
+        (
+            daw.mixer_values(hex_project::MixerModulationTarget::TrackGain(id)),
+            daw.mixer_values(hex_project::MixerModulationTarget::TrackPan(id)),
+        )
+    } else {
+        (None, None)
+    };
+    let modulated = gains.is_some() || pans.is_some();
     if !recording_track
+        && !modulated
         && !mixer_recording_track
         && !track.has_gain_automation()
         && ranges.is_empty()
@@ -159,11 +169,15 @@ fn apply_compensated_track_fader(
         } else {
             Default::default()
         };
-        let mut mix = if live_mixer.has_mix_override() {
+        let mut mix = if live_mixer.has_mix_override() || modulated {
+            let at = missing + i;
             track.mix_with_live_override(
                 arrangement_frame,
-                live_mixer.gain.or(live_gain_sample),
-                live_mixer.balance,
+                live_mixer
+                    .gain
+                    .or(live_gain_sample)
+                    .or_else(|| gains?.get(at).copied()),
+                live_mixer.balance.or_else(|| pans?.get(at).copied()),
                 live_mixer.muted,
             )
         } else if let Some(gain) = live_gain_sample {
@@ -185,7 +199,7 @@ fn apply_compensated_track_fader(
         if let Some(tap) = pre.as_deref_mut() {
             tap[i] = fader.pre_fader(mix, *frame);
         }
-        let mix = if live_gain_sample.is_some() || live_mixer.has_mix_override() {
+        let mix = if live_gain_sample.is_some() || live_mixer.has_mix_override() || modulated {
             fader.follow(mix.channel_gain());
             if fader.mute_active() {
                 let audible_only = fader.mute_audible_only();

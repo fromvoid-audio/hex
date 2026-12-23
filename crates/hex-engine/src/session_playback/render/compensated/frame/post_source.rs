@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct TrackPostSourceContext<'a, 'obs, 'obs_in> {
     pub(super) index: usize,
     pub(super) route: TrackRoute,
+    pub(super) daw: Option<&'a crate::daw_modulation::DawModulationRuntime>,
     pub(super) is_pm_dest: bool,
     pub(super) is_pm_source: bool,
     pub(super) performance_frame: u64,
@@ -42,6 +43,7 @@ impl SessionPlayback {
         ctx: TrackPostSourceContext<'_, '_, '_>,
     ) -> Result<(Frame, Frame, Frame), SessionPlaybackError> {
         let TrackPostSourceContext {
+            daw,
             index,
             route,
             is_pm_dest,
@@ -269,12 +271,15 @@ impl SessionPlayback {
         } else {
             Default::default()
         };
-        let mix_pair = if live_mixer.has_mix_override() {
+        let gain = daw.and_then(|d| d.track_gain_at(route.id, 0));
+        let pan = daw.and_then(|d| d.track_pan_at(route.id, 0));
+        let overridden = live_mixer.has_mix_override() || gain.is_some() || pan.is_some();
+        let mix_pair = if overridden {
             compensation.fader_mix_override_split(
                 track,
                 index,
-                live_mixer.gain.or(live_gain),
-                live_mixer.balance,
+                live_mixer.gain.or(live_gain).or(gain),
+                live_mixer.balance.or(pan),
                 live_mixer.muted,
             )
         } else {
@@ -283,7 +288,7 @@ impl SessionPlayback {
         let result = if let Some((audible_mix, key_mix)) = mix_pair {
             let fader = &mut self.scratch.track_faders[index];
             let pre_fader = fader.pre_fader(audible_mix, processed);
-            let (audible_mix, key_mix) = if live_gain.is_some() || live_mixer.has_mix_override() {
+            let (audible_mix, key_mix) = if live_gain.is_some() || overridden {
                 fader.follow(audible_mix.channel_gain());
                 if fader.mute_active() {
                     let audible_only = fader.mute_audible_only();
