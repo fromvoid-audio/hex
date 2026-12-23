@@ -442,6 +442,42 @@ impl Hosting {
         canonical_state: Option<NativeDeviceState>,
         opens_editor: bool,
     ) -> Result<Binding, crate::prepared::NativeControlError> {
+        let request = self.source_request(output, request, opens_editor)?;
+        output.begin_native_source_preparation_with_canonical(request, canonical_state)
+    }
+
+    /// Start two independent copies using separate reserved workers. Both
+    /// bindings require the usual facts, endpoint and graph acknowledgements.
+    pub fn begin_copies_on_control(
+        &self,
+        output: &mut PublicationControl,
+        [first, second]: [BeginEffectRequest<'_>; 2],
+    ) -> Result<[Binding; 2], crate::prepared::NativeControlError> {
+        if first.restore.is_none()
+            || second.restore.is_none()
+            || first.device_id == second.device_id
+            || first.graph != second.graph
+        {
+            return Err(crate::prepared::NativeControlError::failed(
+                "invalid vst3 copy pair",
+            ));
+        }
+        let requests = [
+            self.source_request(output, first, false)?,
+            self.source_request(output, second, false)?,
+        ];
+        output.begin_native_source_pair(requests)
+    }
+
+    fn source_request<'a>(
+        &'a self,
+        output: &PublicationControl,
+        request: BeginEffectRequest<'a>,
+        opens_editor: bool,
+    ) -> Result<
+        crate::candidate_custody::NativeSourcePreparationRequest<'a>,
+        crate::prepared::NativeControlError,
+    > {
         let BeginEffectRequest {
             selection,
             owner,
@@ -482,35 +518,32 @@ impl Hosting {
         } else {
             source
         };
-        output.begin_native_source_preparation_with_canonical(
-            crate::candidate_custody::NativeSourcePreparationRequest {
-                identity,
-                graph,
-                build: &self.build,
-                source,
-                preparation: native::Preparation {
-                    // Initial request only; Root replaces this entire binding.
-                    binding: Binding {
-                        root,
-                        instance: device_id,
-                        graph,
-                        epoch: 1,
-                    },
-                    sample_rate: f64::from(sample_rate),
-                    quantum,
-                    input_channels: match profile {
-                        PluginProfile::Effect => 2,
-                        PluginProfile::Instrument => 0,
-                    },
-                    output_channels: 2,
-                    limits: self.limits,
+        Ok(crate::candidate_custody::NativeSourcePreparationRequest {
+            identity,
+            graph,
+            build: &self.build,
+            source,
+            preparation: native::Preparation {
+                // Initial request only; Root replaces this entire binding.
+                binding: Binding {
+                    root,
+                    instance: device_id,
+                    graph,
+                    epoch: 1,
                 },
-                restore,
-                trust: native::TrustUserCode::Acknowledged,
-                timings,
+                sample_rate: f64::from(sample_rate),
+                quantum,
+                input_channels: match profile {
+                    PluginProfile::Effect => 2,
+                    PluginProfile::Instrument => 0,
+                },
+                output_channels: 2,
+                limits: self.limits,
             },
-            canonical_state,
-        )
+            restore,
+            trust: native::TrustUserCode::Acknowledged,
+            timings,
+        })
     }
     /// Complete the original source with known contributions or explicit unknown.
     /// Ok acknowledges Root custody, including retained native refusal/disposal;

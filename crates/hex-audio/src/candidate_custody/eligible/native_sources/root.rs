@@ -107,6 +107,16 @@ impl CandidateRoot {
         crate::lifecycle::request_candidate_cleanup(self);
         result
     }
+    pub(crate) fn begin_native_source_pair(
+        &self,
+        requests: [NativeSourcePreparationRequest<'_>; 2],
+    ) -> Result<[Binding; 2], crate::prepared::NativeControlError> {
+        self.require_native_source_control_open()?;
+        let result = self.0.eligible.begin_source_pair(requests, || {}, || {});
+        crate::lifecycle::request_candidate_cleanup(self);
+        result
+    }
+
     pub(crate) fn native_source_preparation_progress(
         &self,
         binding: Binding,

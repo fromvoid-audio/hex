@@ -101,6 +101,110 @@ fn request<'a>(
         timings: None,
     }
 }
+
+fn copy_requests(
+    build: &InstanceBuild,
+    source: native::Source,
+    preparation: native::Preparation,
+) -> [NativeSourcePreparationRequest<'_>; 2] {
+    [12, 13].map(|device| {
+        let mut req = request(build, source.clone(), preparation);
+        req.identity = ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, device).unwrap();
+        req
+    })
+}
+
+#[test]
+#[ignore = "explicit source-bound native instance and original SDK fixtures required"]
+fn paired_copies_release_first_reservation_when_second_is_full() {
+    let root = root();
+    root.configure_native_sources(1, source_reservation())
+        .unwrap();
+    let (build, source, preparation) = input();
+    let before = root.usage();
+    assert_eq!(
+        root.begin_source_pair(
+            copy_requests(&build, source, preparation),
+            || panic!("unexpected first start"),
+            || panic!("unexpected second start"),
+        ),
+        Err(crate::prepared::NativeControlError::PreparationCellsFull)
+    );
+    assert_eq!(root.usage(), before);
+    let binding = start(&root);
+    assert!(root.retire_native_source(binding));
+    dispose(&root, binding);
+    root.recover_native_source(binding).unwrap();
+}
+
+#[test]
+#[ignore = "explicit source-bound native instance and original SDK fixtures required"]
+fn paired_copies_close_cancels_both_reserved_workers() {
+    let root = root();
+    root.configure_native_sources(2, source_reservation())
+        .unwrap();
+    let (build, source, preparation) = input();
+    let bindings = root
+        .begin_source_pair(
+            copy_requests(&build, source, preparation),
+            || root.close(),
+            || root.close(),
+        )
+        .unwrap();
+    for binding in bindings {
+        dispose(&root, binding);
+        let returned = root.recover_native_source(binding).unwrap();
+        assert!(matches!(returned.disposal, PreparationDisposal::NoInstance));
+        assert!(matches!(
+            returned.error,
+            Some(hex_plugin_host::Error::Cancelled)
+        ));
+    }
+}
+
+#[test]
+#[ignore = "explicit source-bound native instance and original SDK fixtures required"]
+fn paired_copies_overlap_preparation_and_retain_separate_custody() {
+    let root = root();
+    root.configure_native_sources(2, source_reservation())
+        .unwrap();
+    let (build, source, preparation) = input();
+    let requests = copy_requests(&build, source, preparation);
+    let (entered, wait) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut overlapped = false;
+    let [first, second] = root
+        .begin_source_pair(
+            requests,
+            || {
+                let _ = entered.send(());
+                overlapped = rx.recv_timeout(Duration::from_secs(1)).is_ok();
+            },
+            move || {
+                if wait.recv_timeout(Duration::from_secs(1)).is_ok() {
+                    let _ = tx.send(());
+                }
+            },
+        )
+        .unwrap();
+    assert_ne!(first, second);
+    for (binding, device) in [(first, 12), (second, 13)] {
+        assert_eq!(binding.instance, device);
+        assert!(matches!(
+            root.native_source_progress(binding),
+            Some(NativeSourcePreparationProgress::Facts(_))
+        ));
+        assert!(root.retire_native_source(binding));
+        dispose(&root, binding);
+        let report = root.recover_native_source(binding).unwrap();
+        assert!(matches!(report.disposal, PreparationDisposal::Reaped(_)));
+    }
+    assert!(
+        overlapped,
+        "second copy must start while the first is still preparing"
+    );
+}
+
 pub(super) fn start(root: &Custody) -> Binding {
     let (build, source, preparation) = input();
     root.begin_native_source(request(&build, source, preparation))

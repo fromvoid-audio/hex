@@ -15,6 +15,27 @@ pub(in crate::native_audio::plugins) struct PrepareEditSourceOptions {
     pub powering_on: bool,
 }
 
+pub(in crate::native_audio::plugins) struct PendingCopy<'a> {
+    pub target: EditDeviceTarget<'a>,
+    authored: Option<AuthoredSelection>,
+    metadata: hex_audio::plugin_effects::EffectSourceMetadata,
+}
+
+impl PendingCopy<'_> {
+    fn request(&self, sample_rate: u32) -> hex_audio::plugin_effects::BeginEffectRequest<'_> {
+        hex_audio::plugin_effects::BeginEffectRequest {
+            selection: self.metadata.selection(),
+            owner: self.target.destination.owner(),
+            device_id: self.target.device,
+            graph: self.target.input.context().editor_revision.max(1),
+            sample_rate,
+            profile: hosting_profile(self.target.destination),
+            restore: Some(self.target.state.clone()),
+            timings: None,
+        }
+    }
+}
+
 impl Plugins {
     pub(in crate::native_audio::plugins) fn matching_edit_source(
         &self,
@@ -208,6 +229,18 @@ impl Plugins {
         cancellation: Option<&RequestCancellation>,
         options: PrepareEditSourceOptions,
     ) -> Result<(), String> {
+        self.prepare_or_pair_edit_source(output, target, desired, cancellation, options, None)
+    }
+
+    pub(in crate::native_audio::plugins) fn prepare_or_pair_edit_source<'a>(
+        &mut self,
+        output: &mut WorkerPreparedOutput,
+        target: EditDeviceTarget<'a>,
+        desired: Option<&CanonicalAudioSourceSnapshot>,
+        cancellation: Option<&RequestCancellation>,
+        options: PrepareEditSourceOptions,
+        pending: Option<&mut Option<PendingCopy<'a>>>,
+    ) -> Result<(), String> {
         let EditDeviceTarget {
             input,
             destination,
@@ -261,6 +294,37 @@ impl Plugins {
             return Err("vst3 edit source changed".into());
         }
         self.edit = Some(context);
+        // Only new effect identities with an already hosted provider can
+        // overlap. Replacements need the predecessor's editor cut and capture.
+        if let Some(pending) = pending
+            && !is_clap
+            && !fresh_source
+            && !powering_on
+            && !destination.is_instrument()
+            && self.sources.capacity() - self.sources.len() >= 2
+            && desired.is_some_and(|prior| {
+                prior.context().project_generation == context.project_generation
+                    && prior
+                        .effect_preparation()
+                        .plugin_device_bypassed(device)
+                        .is_none()
+            })
+            && !self.sources.iter().any(|source| {
+                source.device == device && source.project_generation == context.project_generation
+            })
+            && let Some(original) = self.live_provider(control, context, provider_identity(state)?)
+        {
+            let copy = PendingCopy {
+                target,
+                authored,
+                metadata: source_metadata(control, original, cancellation)?,
+            };
+            let Some(first) = pending.take() else {
+                *pending = Some(copy);
+                return Ok(());
+            };
+            return self.prepare_copy_pair(output, [first, copy], desired, cancellation);
+        }
         let preparation_deadline = std::time::Instant::now() + PREPARATION_TIMEOUT;
         let (binding, predecessor) = if is_clap {
             let catalog = self.load_catalog_cached()?;
@@ -337,10 +401,80 @@ impl Plugins {
             };
             started
         };
+        self.register_edit_source(target, binding, predecessor, authored);
+        self.wait_for_edit_source(
+            output,
+            desired,
+            cancellation,
+            preparation_deadline,
+            binding,
+            state,
+        )
+    }
+
+    fn prepare_copy_pair(
+        &mut self,
+        output: &mut WorkerPreparedOutput,
+        copies: [PendingCopy<'_>; 2],
+        desired: Option<&CanonicalAudioSourceSnapshot>,
+        cancellation: Option<&RequestCancellation>,
+    ) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + PREPARATION_TIMEOUT;
+        let host = self
+            .host
+            .as_ref()
+            .ok_or("qualified vst3 helper unavailable")?;
+        let control = output.publication.control().ok_or("native output closed")?;
+        let bindings = loop {
+            check_busy_deadline(deadline, cancellation, "timed out starting vst3 copies")?;
+            let requests = copies
+                .each_ref()
+                .map(|copy| copy.request(output.sample_rate));
+            match host.begin_copies_on_control(control, requests) {
+                Ok(bindings) => break bindings,
+                Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
+                    poll_control(control)
+                }
+                Err(hex_audio::prepared::NativeControlError::PreparationCellsFull) => {
+                    // Neither cell was admitted. Reuse normal slot reclamation.
+                    for copy in copies {
+                        self.prepare_edit_source(
+                            output,
+                            copy.target,
+                            desired,
+                            cancellation,
+                            PrepareEditSourceOptions::default(),
+                        )?;
+                    }
+                    return Ok(());
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        };
+        // Register both before any fallible operation. Refusal or cancellation
+        // of either copy retires both through finish_edit(false).
+        let states = copies.each_ref().map(|copy| copy.target.state);
+        for (copy, binding) in copies.into_iter().zip(bindings) {
+            self.register_edit_source(copy.target, binding, None, copy.authored);
+        }
+        for (binding, state) in bindings.into_iter().zip(states) {
+            self.wait_for_edit_source(output, desired, cancellation, deadline, binding, state)?;
+        }
+        Ok(())
+    }
+
+    fn register_edit_source(
+        &mut self,
+        target: EditDeviceTarget<'_>,
+        binding: Binding,
+        predecessor: Option<EditorPreparationCut>,
+        authored: Option<AuthoredSelection>,
+    ) {
+        let context = target.input.context();
         self.sources.push(Source {
             binding,
-            owner,
-            device,
+            owner: target.destination.owner(),
+            device: target.device,
             project_generation: context.project_generation,
             operation: SourceOperation::Edit {
                 context,
@@ -365,6 +499,17 @@ impl Plugins {
             #[cfg(all(test, feature = "allocation-probe"))]
             attempts: 0,
         });
+    }
+
+    fn wait_for_edit_source(
+        &mut self,
+        output: &mut WorkerPreparedOutput,
+        desired: Option<&CanonicalAudioSourceSnapshot>,
+        cancellation: Option<&RequestCancellation>,
+        preparation_deadline: std::time::Instant,
+        binding: Binding,
+        state: &NativeDeviceState,
+    ) -> Result<(), String> {
         loop {
             check_busy_deadline(
                 preparation_deadline,
@@ -401,6 +546,24 @@ impl Plugins {
         }
     }
 
+    fn live_provider(
+        &self,
+        control: &PublicationControl,
+        context: AudioSourceContext,
+        provider: ProviderIdentity,
+    ) -> Option<Binding> {
+        self.sources
+            .iter()
+            .find(|source| {
+                source.project_generation == context.project_generation
+                    && source.accepted
+                    && !source.retiring
+                    && source.provider == Some(provider)
+                    && !self.is_binding_degraded_on_control(control, source.binding)
+            })
+            .map(|source| source.binding)
+    }
+
     fn begin_vst3_edit(
         &mut self,
         output: &mut WorkerPreparedOutput,
@@ -424,18 +587,7 @@ impl Plugins {
         // path or another device's instance (hex-plugin-state owns that contract).
         // begin_on_control below always mints the target device's fresh binding
         // and restores its candidate bytes; this never shares the old processor.
-        let mut original = None;
-        for source in &self.sources {
-            if source.project_generation == context.project_generation
-                && source.accepted
-                && !source.retiring
-                && !self.is_binding_degraded_on_control(control, source.binding)
-                && source.provider == Some(provider)
-            {
-                original = Some(source.binding);
-                break;
-            }
-        }
+        let mut original = self.live_provider(control, context, provider);
         if original.is_none() {
             // Fall back to metadata on a degraded source when no healthy sibling
             // or catalog entry is available (e.g. fixture reload tests).

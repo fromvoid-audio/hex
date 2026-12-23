@@ -469,6 +469,7 @@ impl Plugins {
             .filter(|_| fresh_hosted_sources)
             .map(CanonicalAudioSourceSnapshot::effect_preparation);
         let reload_device = input.reload_plugin_device();
+        let mut pending = None;
         input.visit_plugin_devices(|destination, device, state| {
             // History may carry the identity and state of a deleted device.
             // The predecessor's membership decides whether DSP can survive.
@@ -481,7 +482,7 @@ impl Plugins {
                 || previous
                     .as_ref()
                     .is_some_and(|source| source.plugin_device_bypassed(device).is_none());
-            self.prepare_edit_source(
+            self.prepare_or_pair_edit_source(
                 output.as_deref_mut().ok_or("native output closed")?,
                 edits::EditDeviceTarget {
                     input,
@@ -495,9 +496,21 @@ impl Plugins {
                     fresh_source,
                     powering_on,
                 },
+                Some(&mut pending),
             )
             .map_err(bounded_error)
-        })
+        })?;
+        if let Some(copy) = pending {
+            self.prepare_edit_source(
+                output.ok_or("native output closed")?,
+                copy.target,
+                desired,
+                cancellation,
+                edits::PrepareEditSourceOptions::default(),
+            )
+            .map_err(bounded_error)?;
+        }
+        Ok(())
     }
 
     pub(super) fn refuse_unavailable_fallback(&self, check: UnavailableFallbackCheck) -> bool {
