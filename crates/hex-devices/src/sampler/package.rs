@@ -54,7 +54,9 @@ pub const SETUP: &[SamplerParameter] = &[
 
 pub fn descriptors() -> Result<Vec<ParameterDescriptor>, Error> {
     // At full extent, normalized defaults are independent of media length.
-    let state = SamplerState::for_source_frames(1)?.to_native()?;
+    let mut template = SamplerState::for_source_frames(1)?;
+    template.envelope = super::envelope::FIRST_LOAD;
+    let state = template.to_native()?;
     let mut descriptors = DEFINITION.descriptors().to_vec();
     for d in &mut descriptors {
         d.default = DEFINITION.read_parameter(&state, d.id)?;
@@ -110,7 +112,7 @@ pub fn descriptors() -> Result<Vec<ParameterDescriptor>, Error> {
             ParameterKind::Choice {
                 labels: &["classic", "one shot", "slice"],
             },
-            ParameterValue::Choice(0),
+            ParameterValue::Choice(1),
         ),
         (
             54,

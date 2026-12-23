@@ -55,6 +55,13 @@ fn check(key_up: &str) {
         .unwrap()
         .state()
         .clone();
+    // Exercise a gated voice so note-off actually enters the long release.
+    let state = hex_engine::patch_sampler_parameter_on_control(
+        hex_engine::SamplerParameter::Mode,
+        &state,
+        0.0,
+    )
+    .unwrap();
     let state = hex_engine::patch_sampler_parameter_on_control(
         hex_engine::SamplerParameter::ReleaseMs,
         &state,

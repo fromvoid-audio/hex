@@ -9,6 +9,13 @@ pub struct Envelope {
     pub release_seconds: f64,
 }
 
+pub(super) const FIRST_LOAD: Envelope = Envelope {
+    attack_seconds: 0.0,
+    decay_seconds: 0.1,
+    sustain: 1.0,
+    release_seconds: 0.05,
+};
+
 impl Default for Envelope {
     fn default() -> Self {
         Self {

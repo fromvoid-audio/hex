@@ -81,6 +81,7 @@ pub(super) fn exercise(
         &[[0.125, -0.25], [0.5, 0.0], [-0.125, 0.25], [0.0; 2]]
     );
     click(visual, "stop · escape");
+    visual.simulate_keystrokes("escape");
     {
         let mut slot = h.backend.lock().unwrap();
         super::envelope::render(slot.as_mut().unwrap(), &mut output);

@@ -248,7 +248,7 @@ pub(super) fn exercise_blocked_sampler_keyboard(
             );
         }
     }
-    visual.simulate_keystrokes("escape");
+    visual.simulate_keystrokes("escape escape");
     assert!(
         render(h, true).iter().all(|f| *f == [0.0; 2]),
         "Stop must end authored and keyboard voices"

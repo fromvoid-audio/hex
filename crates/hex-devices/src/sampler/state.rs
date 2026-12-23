@@ -165,6 +165,18 @@ pub struct SamplerState {
     pub v4: v4::SamplerV4Config,
 }
 impl SamplerState {
+    /// Start a new instrument in trigger mode. An immediate attack and full
+    /// sustain preserve the original transient and tail, even for short notes.
+    pub fn for_first_load(frames: usize) -> Result<Self, Error> {
+        Ok(Self {
+            mode: AuthoredMode::OneShot {
+                gate: GateMode::Trigger,
+            },
+            envelope: super::envelope::FIRST_LOAD,
+            ..Self::for_source_frames(frames)?
+        })
+    }
+
     /// Source replacement starts with the whole original source and no loop.
     /// The host performs the asset+state assignment as one canonical edit.
     pub fn for_source_frames(frames: usize) -> Result<Self, Error> {

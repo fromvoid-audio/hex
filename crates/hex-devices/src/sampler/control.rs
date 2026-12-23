@@ -409,10 +409,11 @@ impl SamplerParameter {
             Self::GrainPosition => 0.,
             Self::GrainEnabled => 0.,
             Self::SyncBeats => 0.,
+            Self::DecayMs => super::envelope::FIRST_LOAD.decay_seconds * 1000.,
+            Self::ReleaseMs => super::envelope::FIRST_LOAD.release_seconds * 1000.,
+            Self::Mode | Self::Gate => 1.,
             Self::AttackMs
             | Self::AmpHoldMs
-            | Self::DecayMs
-            | Self::ReleaseMs
             | Self::AmpCurve
             | Self::LoopCrossfadeMs
             | Self::FadeInMs
@@ -421,8 +422,6 @@ impl SamplerParameter {
             | Self::Pan
             | Self::Transpose
             | Self::DetuneCents
-            | Self::Mode
-            | Self::Gate
             | Self::Reverse
             | Self::StartFrame
             | Self::LoopStartFrame

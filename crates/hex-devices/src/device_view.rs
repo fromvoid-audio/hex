@@ -248,7 +248,7 @@ pub fn sampler_replacement_template_on_control(
     validate_sampler_replacement_on_control(state)?;
     use crate::sampler::state::{AuthoredMode, SamplerState};
     let mut authored = if is_empty_sampler_state_on_control(state) {
-        SamplerState::for_source_frames(frames).map_err(sampler_state_error)?
+        SamplerState::for_first_load(frames).map_err(sampler_state_error)?
     } else {
         SamplerState::from_native(state).map_err(sampler_state_error)?
     };
@@ -796,6 +796,27 @@ fn display_name(type_id: DeviceTypeId, name: Option<&str>) -> Result<String, Dev
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_sampler_plays_the_whole_hit() {
+        use crate::sampler::{
+            GateMode,
+            state::{self, AuthoredMode, SamplerState},
+        };
+        let (native, _) =
+            sampler_replacement_template_on_control(&state::empty_state().unwrap(), 48000).unwrap();
+        let sampler = SamplerState::from_native(&native).unwrap();
+        assert_eq!(
+            sampler.mode,
+            AuthoredMode::OneShot {
+                gate: GateMode::Trigger
+            }
+        );
+        assert_eq!(sampler.envelope.attack_seconds, 0.0);
+        assert_eq!(sampler.envelope.decay_seconds, 0.1);
+        assert_eq!(sampler.envelope.sustain, 1.0);
+        assert_eq!(sampler.envelope.release_seconds, 0.05);
+    }
 
     #[test]
     fn operator_filter_response_facade_uses_validated_instrument_state() {
