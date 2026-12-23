@@ -1435,3 +1435,33 @@ fn warm_section_jump_chases_held_notes_at_the_running_performance_clock() {
         );
     }
 }
+
+#[test]
+fn warm_backward_section_jump_retriggers_a_note_while_its_old_voice_releases() {
+    let (revision, _) = mutable_checkpoint_fixture_at(1 << 24, 1 << 32, 200);
+    let region = hex_project::LoopRegion::new(0, 96_000, true).unwrap();
+    let mut previous = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    previous
+        .play_from_with_note_chase(0, crate::NoteChase::Off)
+        .unwrap();
+    let first = render_checkpoint_partitioned(&mut previous, &[128], 320);
+    assert!(first.iter().flatten().any(|v| v.abs() > 1e-6));
+    for pattern in [&[128][..], &[1, 63, 64]] {
+        let mut next = SessionPlayback::prepare_section_arrangement_preroll_with_note_chase(
+            Arc::clone(&revision),
+            None,
+            region,
+            0,
+            crate::NoteChase::Off,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(next.adopt_warm_state_for_quantized_jump(&mut previous));
+        let out = render_checkpoint_partitioned(&mut next, pattern, 320);
+        // The new attack at frame 94 overlaps the outgoing 200-frame
+        // release. Once that tail ends only the new voice should remain.
+        assert!(out[128][0] > first[128][0] * 1.5);
+        assert_eq!(out[319], first[319]);
+        previous = next;
+    }
+}

@@ -422,6 +422,15 @@ impl MutableInstrumentTrackRuntime {
         true
     }
 
+    /// Release inherited voices at a section cut. The destination can
+    /// replay the exact same authored notes before these tails go quiet.
+    pub(crate) fn release_for_arrangement_jump(&mut self, performance_frame: u64) {
+        self.cut_gate_deadlines_at(performance_frame);
+        for occurrence in &mut self.primary {
+            occurrence.signature.before_jump = true;
+        }
+    }
+
     /// Cut still-gated occurrences at a publication boundary when the
     /// candidate has no enabled instrument. The runtime receives the matching
     /// frame-zero NoteOff in its next segment; feedback and release state stay

@@ -261,7 +261,7 @@ pub(crate) fn stage_authored_gates(
                 }
         });
         if scratch.iter().any(|active| {
-            active.signature.key == onset.key
+            active.signature.matches_current_key(onset.key)
                 && (!active.note_off_sent || active.signature.onset_beat == onset.onset_beat)
         }) || onsets.iter().take(onset_index).any(|previous| {
             previous.key == onset.key
