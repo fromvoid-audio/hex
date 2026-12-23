@@ -93,9 +93,7 @@ pub(super) fn attach_pointer_handlers(
                 } else {
                     Kind::Select
                 }
-            } else if ruler || event.modifiers.shift || hit.is_none() {
-                Kind::Select
-            } else if let Some(hit) = hit {
+            } else if let Some(hit) = hit.filter(|_| !ruler) {
                 let Some(local) = view.event_root_window(&root) else {
                     return;
                 };
@@ -122,7 +120,12 @@ pub(super) fn attach_pointer_handlers(
                         .root_frame_at(hit.end, state.project.tempo_map())
                         .is_ok_and(|frame| local.end().is_some_and(|end| i128::from(frame) <= end))
                     && (offset - x(hit.end)).abs() <= EVENT_TRIM_WIDTH;
-                if leading || trailing {
+                let gain = event.modifiers.alt
+                    && !view.audio_detail.event.fade_key_held
+                    && gain_strip_contains(local_y, offset, visible_x_start, visible_x_end);
+                if event.modifiers.shift && !gain {
+                    Kind::Select
+                } else if leading || trailing {
                     if !(EVENT_TOP..=EVENT_TOP + EVENT_TRIM_BOTTOM).contains(&local_y) {
                         Kind::Select
                     } else if leading {
@@ -130,10 +133,7 @@ pub(super) fn attach_pointer_handlers(
                     } else {
                         Kind::Trailing(hit)
                     }
-                } else if event.modifiers.alt
-                    && !view.audio_detail.event.fade_key_held
-                    && gain_strip_contains(local_y, offset, visible_x_start, visible_x_end)
-                {
+                } else if gain {
                     let gain_target = if let Some((path, id)) = view
                         .audio_detail
                         .event
