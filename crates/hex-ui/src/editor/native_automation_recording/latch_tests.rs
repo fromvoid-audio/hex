@@ -414,3 +414,97 @@ fn exercise_device_edits(cx: &mut gpui::TestAppContext, cancel: bool) {
         std::thread::yield_now();
     }
 }
+
+#[gpui::test]
+fn delay_switches_retouch_and_change_lanes_during_latch(cx: &mut gpui::TestAppContext) {
+    use hex_devices::delay::{FREEZE, PING_PONG};
+    let env = super::super::test_environment::Environment::new().unwrap();
+    let original = hex_engine::default_native_device_state(hex_devices::delay::TYPE_ID).unwrap();
+    let mut fixture = super::super::worker_ui_fixture::open_with_section_and_recovery(
+        cx,
+        vec![Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: original.clone(),
+            },
+        )],
+        false,
+        true,
+        Some(env.root().join("switch.hex-journal")),
+    );
+    let editor = fixture.editor.clone();
+    let device = editor.update(cx, |view, _| {
+        view.recording.console_automation.latch_for_test();
+        view.toggle_play();
+        view.state.as_ref().unwrap().project.main_devices()[0].id()
+    });
+    let mut settle = |cx: &mut gpui::TestAppContext, ready: fn(&EditorView) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            fixture
+                .backend
+                .render_direct(&mut [[0.; 2]; 64], &mut [0.; 128])
+                .unwrap();
+            if editor.update(cx, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "{:?}", view.error);
+                ready(view)
+            }) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    };
+    settle(cx, |view| view.current_pass_clock().is_some());
+    editor.update(cx, |view, _| {
+        view.recording.mode.set_normal_record(true);
+        view.recording.mode.set_automation_record(true);
+    });
+    for (parameter, on) in [(PING_PONG, true), (PING_PONG, false), (FREEZE, true)] {
+        let gesture = GestureTarget::DeviceParameter { device, parameter };
+        editor.update(cx, |view, _| {
+            assert!(
+                view.begin_native_automation_step(gesture, ParameterValue::Bool(on))
+                    .unwrap()
+            );
+        });
+        settle(cx, |view| {
+            let rec = &view.recording.native_automation;
+            rec.next.is_none()
+                && rec
+                    .touch
+                    .as_ref()
+                    .is_some_and(|t| t.end_sent == Some(End::Release))
+        });
+        editor.read_with(cx, |view, _| {
+            assert_eq!(
+                view.recording.native_automation.value(gesture),
+                Some(ParameterValue::Bool(on))
+            );
+        });
+    }
+    editor.update(cx, |view, _| view.stop());
+    settle(cx, |view| {
+        !view.recording.native_automation.has_deferred_or_busy() && !view.edit_pending()
+    });
+    editor.read_with(cx, |view, _| {
+        let effect = view.state.as_ref().unwrap().project.device(device).unwrap();
+        assert_eq!(effect.state(), &original);
+        let lane = |parameter| {
+            effect
+                .automation_target(automation_target(parameter))
+                .unwrap()
+        };
+        let ping = lane(PING_PONG);
+        let [on, off] = ping.touch[0].steps.as_slice() else {
+            panic!("expected two recorded ping pong changes: {ping:?}");
+        };
+        assert!(on.beat < off.beat);
+        assert_eq!(ping.value_at(on.beat).unwrap().get(), 1.0);
+        assert_eq!(ping.value_at(off.beat).unwrap().get(), 0.0);
+        let freeze = lane(FREEZE);
+        assert_eq!(freeze.value_at(freeze.touch[0].start).unwrap().get(), 1.0);
+    });
+    fixture.finish(cx);
+}
