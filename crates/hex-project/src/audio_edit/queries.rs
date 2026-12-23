@@ -52,7 +52,20 @@ impl AudioClipEdit {
     /// Exact V2 full-frame pitch and frame-clock fade captured from an unlooped clip.
     /// Callers must also establish that the clip covers the complete asset.
     pub fn is_plain_pitch_capture(&self, clip: &Clip) -> bool {
-        self.domain.fade_clock == AudioClipFadeClock::LegacyRoot && self.is_plain_pitch_source(clip)
+        self.placement.is_none()
+            && self.domain.fade_clock == AudioClipFadeClock::LegacyRoot
+            && self.is_plain_pitch_source(clip)
+    }
+
+    /// Number of output frames before the unwarped resampler reaches the
+    /// source end. Match its rounded Q32 step, including the final partial step.
+    pub fn unwarped_source_frames(&self) -> u64 {
+        let scale = 1_u64 << 32;
+        let rate = 2.0_f64.powf(f64::from(self.domain.pitch_cents) / 1200.0);
+        let step = (rate * scale as f64).round() as u64;
+        let frames =
+            (u128::from(self.domain.source_length) << 32).div_ceil(u128::from(step.max(1)));
+        u64::try_from(frames).unwrap_or(u64::MAX)
     }
 
     /// Exact full-asset pitch processing shape for source selection. The
@@ -78,6 +91,18 @@ impl AudioClipEdit {
         if outer {
             domain.fade_clock = AudioClipFadeClock::Outer;
             domain.fade_start = self.domain.fade_start;
+        }
+        // A longer one-shot root with the original gate reads precisely the
+        // same streamed frames. Extending that gate requires a prepared view.
+        if self.placement.is_some() && self.domain.pitch_cents < 0 {
+            let frames = self.unwarped_source_frames();
+            domain.clock = AudioDomainClock::Frames(frames);
+            expected.view_end = frames;
+            expected.placement = Some(AudioViewPlacement {
+                mode: AudioViewMode::Once,
+                outer_length: AudioDomainClock::Frames(clip.duration),
+                cycle_phase: 0,
+            });
         }
         self == &expected
     }

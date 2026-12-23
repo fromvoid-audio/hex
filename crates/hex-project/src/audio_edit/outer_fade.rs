@@ -55,7 +55,19 @@ impl Clip {
                 && (self.start() == original.start()
                     || self.start().checked_add(self.duration())
                         == original.start().checked_add(original.duration()));
-            if !extending_repeat || !covers_clip {
+            // Reveal the tail behind a pitched one-shot without leaving the
+            // old fade-out mid-sample. A silent left prefix must keep the
+            // original fade at the same song time.
+            let revealing_tail = self.start() == original.start()
+                && self.duration() > original.duration()
+                && edit.domain.pitch_cents < 0
+                && !edit.domain.warp_enabled
+                && edit.domain.events.is_none()
+                && self.audio_edit().is_some_and(|next| {
+                    next.placement
+                        .is_some_and(|p| p.mode == super::AudioViewMode::Once)
+                });
+            if !covers_clip || !(extending_repeat || revealing_tail) {
                 return Ok(self);
             }
         }

@@ -598,3 +598,133 @@ fn lower_fade_resize_crops_musical_warp_events_without_changing_the_processing_r
         .unwrap();
     assert_eq!(editor.project(), &before);
 }
+
+#[test]
+fn unwarped_pitch_keeps_one_full_event_behind_the_arrangement_edges() {
+    use hex_project::ClipCommand;
+    let (mut editor, clip) = fixture(false);
+    for (cents, frames) in [
+        (-1200, 96_000),
+        (-1687, 127_186),
+        (-2400, 192_000),
+        (-1200, 96_000),
+    ] {
+        editor
+            .execute(ClipCommand::SetAudioClipPitch { clip, cents }.into())
+            .unwrap();
+        let item = editor.project().clip(clip).unwrap();
+        assert_eq!(
+            (item.start(), item.duration(), item.source_length()),
+            (0, 48_000, 48_000)
+        );
+        let events = item.editable_audio_events().unwrap();
+        assert_eq!(events.events.len(), 1);
+        assert_eq!((events.events[0].start, events.events[0].end), (0, frames));
+    }
+    let before = editor.project().snapshot();
+    editor
+        .execute(
+            ClipCommand::TrimClipEdge {
+                clip,
+                edge: TrimEdge::Right,
+                frame: 96_000,
+            }
+            .into(),
+        )
+        .unwrap();
+    let item = editor.project().clip(clip).unwrap();
+    assert_eq!(item.duration(), 96_000);
+    assert_eq!(item.retained_fade().span(), 96_000);
+    assert_eq!(item.retained_fade().fade_out(), 211);
+    let after = editor.project().snapshot();
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), before);
+    assert!(editor.redo());
+    assert_eq!(editor.project().snapshot(), after);
+    editor
+        .execute(ClipCommand::SetAudioClipPitch { clip, cents: 0 }.into())
+        .unwrap();
+    let item = editor.project().clip(clip).unwrap();
+    assert_eq!(item.duration(), 96_000);
+    assert_eq!(item.audio_events().events[0].end, 48_000);
+}
+
+#[test]
+fn unwarped_pitch_recovers_the_tail_when_extending_an_older_full_file_edit() {
+    use hex_project::{AudioClipEdit, ClipFade, TrackContentSnapshot};
+    let (editor, clip) = fixture(false);
+    let mut snapshot = editor.project().snapshot();
+    let clips = match &mut snapshot.tracks[0].content {
+        TrackContentSnapshot::Audio(clips)
+        | TrackContentSnapshot::Hybrid {
+            audio_clips: clips, ..
+        } => clips,
+        TrackContentSnapshot::Instrument(_) => panic!("audio track"),
+    };
+    clips[0].edit = Some(
+        AudioClipEdit::reconstruct_faded_pitch(editor.project().clip(clip).unwrap(), -1200)
+            .unwrap(),
+    );
+    clips[0].fade = ClipFade::neutral(48_000).unwrap();
+    let project = Project::from_snapshot(snapshot).unwrap();
+    let original = project.clip(clip).unwrap();
+    let extended = original
+        .preview_edge_trim_with_tempo(TrimEdge::Right, 96_000, 48_000, project.tempo_map())
+        .unwrap();
+    assert_eq!(extended.audio_events().events[0].end, 96_000);
+    let resized = hex_project::preview_audio_view_resize(
+        original,
+        project.tempo_map(),
+        48_000,
+        hex_project::AudioViewResizeOperation::OuterEnd {
+            project_frame: 96_000,
+        },
+    )
+    .unwrap();
+    assert_eq!(resized.audio_events(), extended.audio_events());
+    assert_eq!(original.duration(), 48_000);
+}
+
+#[test]
+fn unwarped_pitch_applies_when_disabling_warp_after_pitching() {
+    use hex_project::ClipCommand;
+    let (mut editor, clip) = fixture(false);
+    let settings = default_audio_warp(
+        editor.project().clip(clip).unwrap(),
+        editor.project().tempo_map(),
+        WarpMode::RePitch,
+    )
+    .unwrap();
+    editor
+        .execute(
+            ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(settings),
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(ClipCommand::SetAudioClipPitch { clip, cents: -1200 }.into())
+        .unwrap();
+    let extent = |project: &Project| {
+        let item = project.clip(clip).unwrap();
+        assert_eq!(item.duration(), 48_000);
+        item.audio_edit()
+            .unwrap()
+            .projected_domain(project.tempo_map())
+            .unwrap()
+            .1
+    };
+    assert_eq!(extent(editor.project()), 48_000);
+    editor
+        .execute(
+            ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: None,
+            }
+            .into(),
+        )
+        .unwrap();
+    assert_eq!(extent(editor.project()), 96_000);
+}

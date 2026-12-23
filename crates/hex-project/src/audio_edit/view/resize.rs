@@ -881,6 +881,13 @@ pub fn preview_audio_view_resize(
         }
         return Ok(preview);
     }
+    let recovered = match operation {
+        AudioViewResizeOperation::OuterEnd { project_frame } => {
+            super::commands::recover_pitch_tail(clip, project_frame, tempo)?
+        }
+        _ => None,
+    };
+    let clip = recovered.as_ref().unwrap_or(clip);
     let next = preview_view_resize(clip, tempo, operation)?;
     let unchanged_start = matches!(operation, AudioViewResizeOperation::PlayStart { .. })
         && if let Some(content) = next.content_override {
