@@ -24,7 +24,7 @@ fn config(active_theme: theme::ActiveTheme, kind: TextInputKind) -> TextInputCon
         style: theme::control_style(active_theme),
         action_style: clear_action_style(active_theme),
         font_family: theme::FONT_FAMILY.into(),
-        placeholder: theme::text("search · cmd+f"),
+        placeholder: theme::text(shortcut!("search · ", cmd, "+f")),
         clear_name: theme::text("clear search"),
         clear_glyph: theme::text("×"),
         max_bytes: if kind == TextInputKind::Value {

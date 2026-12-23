@@ -88,10 +88,7 @@ fn relative_command_y_is_explicit_bounded_and_keeps_shift_precision() {
         node_id: 3,
         pointer_origin: [0.5, 0.5],
         node_origin: [0.5, 0.0],
-        modifiers: Modifiers {
-            platform: true,
-            ..Default::default()
-        },
+        modifiers: Modifiers::secondary_key(),
         relative_command_y: false,
         unclamped_pointer: false,
         policy: None,
@@ -106,9 +103,8 @@ fn relative_command_y_is_explicit_bounded_and_keeps_shift_precision() {
     assert_eq!(drag_position([-20.0, 100.0], relative, true), [0.0, 8.0]);
     let fine = Drag {
         modifiers: Modifiers {
-            platform: true,
             shift: true,
-            ..Default::default()
+            ..Modifiers::secondary_key()
         },
         ..relative
     };

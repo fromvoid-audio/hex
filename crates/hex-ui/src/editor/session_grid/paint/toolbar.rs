@@ -195,7 +195,7 @@ impl EditorView {
                 .child(self.session_icon(
                     active_theme,
                     "⧉",
-                    "duplicate scene · cmd-d",
+                    shortcut!("duplicate scene · ", cmd, "-d"),
                     "session-duplicate-scene",
                     cx.listener(move |view, _, _, cx| {
                         view.duplicate_scene_if_current(scene, revision, generation);
@@ -206,7 +206,7 @@ impl EditorView {
                     self.session_icon(
                         active_theme,
                         "↑",
-                        "move scene up · cmd-alt-up",
+                        shortcut!("move scene up · ", cmd, "-alt-up"),
                         "session-move-scene-up",
                         cx.listener(move |view, _, _, cx| {
                             view.move_scene_if_current(
@@ -224,7 +224,7 @@ impl EditorView {
                     self.session_icon(
                         active_theme,
                         "↓",
-                        "move scene down · cmd-alt-down",
+                        shortcut!("move scene down · ", cmd, "-alt-down"),
                         "session-move-scene-down",
                         cx.listener(move |view, _, _, cx| {
                             view.move_scene_if_current(

@@ -37,7 +37,7 @@ fn plain_arrows_collapse_numeric_text_selections_before_typing(cx: &mut TestAppC
     let field = visual.debug_bounds("test-control-value").unwrap().center();
     visual.simulate_click(field, Modifiers::default());
     visual.simulate_input("12345");
-    visual.simulate_keystrokes("cmd-a left");
+    visual.simulate_keystrokes("secondary-a left");
     visual.simulate_input("0");
     assert_eq!(
         control.read_with(cx, |c, _| c.display_text().to_owned()),
@@ -79,7 +79,7 @@ fn enter_only_applies_rounded_digits_after_explicit_input(cx: &mut TestAppContex
     assert!(events.borrow().is_empty());
 
     visual.simulate_click(readout, Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("0.12");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
@@ -136,7 +136,7 @@ fn deferred_text_keeps_drafts_and_ignores_stale_replies(cx: &mut TestAppContext)
         control.read_with(cx, |control, _| control.display_text().to_owned()),
         "Unity dB"
     );
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("Double dB");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
@@ -174,7 +174,7 @@ fn deferred_text_keeps_drafts_and_ignores_stale_replies(cx: &mut TestAppContext)
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     let second = requests.borrow()[1].clone();
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("Half dB");
     control.update(cx, |control, cx| {
         assert!(
@@ -247,7 +247,7 @@ fn deferred_text_cancel_revokes_reply_and_unedited_blur_is_not_an_edit(cx: &mut 
     });
     assert!(requests.borrow().is_empty());
     visual.simulate_click(value.center(), Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("-3 dB");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
@@ -264,7 +264,7 @@ fn deferred_text_cancel_revokes_reply_and_unedited_blur_is_not_an_edit(cx: &mut 
         assert_eq!(control.value_string(), "Unity");
     });
     visual.simulate_click(value.center(), Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     let unicode = "漢".repeat(100);
     visual.simulate_input(&unicode);
     visual.simulate_keystrokes("enter");
@@ -282,7 +282,7 @@ fn deferred_text_cancel_revokes_reply_and_unedited_blur_is_not_an_edit(cx: &mut 
         assert_eq!(control.value(), 0.0);
     });
     visual.simulate_click(value.center(), Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("draft");
     control.update(cx, |control, _| {
         control.edit.set_marked_for_test(Some(0..1))
@@ -311,14 +311,14 @@ fn edit_state_tracks_text_draft_through_commit_and_cancel(cx: &mut TestAppContex
     let value = visual.debug_bounds("test-control-value").unwrap();
     visual.simulate_click(value.center(), Modifiers::default());
     assert!(state.is_editing());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("invalid");
     visual.simulate_keystrokes("enter");
     assert!(state.is_editing(), "invalid text remains a draft");
     visual.simulate_keystrokes("escape");
     assert!(!state.is_editing());
     visual.simulate_click(value.center(), Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("0.5");
     visual.simulate_keystrokes("enter");
     assert!(!state.is_editing(), "a valid commit retires the draft");
@@ -505,7 +505,7 @@ fn strict_numeric_field_ignores_invalid_chars_reverts_on_blur_and_resets_to_upda
     );
 
     // Out-of-range or incomplete draft reverts cleanly to the canonical value on blur.
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("+100 db");
     visual.simulate_keystrokes("enter");
     control.read_with(cx, |c, _| {

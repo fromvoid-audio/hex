@@ -157,10 +157,7 @@ fn headless_time_selection_framework_profile(cx: &mut TestAppContext) {
             px(lane.top + lane.height * 0.8),
         )
     };
-    let modifiers = Modifiers {
-        platform: true,
-        ..Default::default()
-    };
+    let modifiers = Modifiers::secondary_key();
     visual.update(|window, cx| {
         window.dispatch_input(
             PlatformInput::MouseDown(MouseDownEvent {

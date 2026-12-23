@@ -55,17 +55,17 @@ pub(in crate::editor) fn bind_keys(cx: &mut App) {
     ]);
     cx.bind_keys(
         [
-            "cmd-z",
-            "cmd-shift-z",
-            "cmd-n",
-            "cmd-o",
-            "cmd-s",
-            "cmd-shift-s",
-            "cmd-shift-e",
-            "cmd-shift-t",
-            "cmd-shift-m",
-            "cmd-alt-t",
-            "cmd-,",
+            "secondary-z",
+            "secondary-shift-z",
+            "secondary-n",
+            "secondary-o",
+            "secondary-s",
+            "secondary-shift-s",
+            "secondary-shift-e",
+            "secondary-shift-t",
+            "secondary-shift-m",
+            "secondary-alt-t",
+            "secondary-,",
             "tab",
             "shift-tab",
         ]

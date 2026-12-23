@@ -107,7 +107,7 @@ impl EditorView {
         let playing = self
             .audio_status()
             .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Relaxed));
-        let loop_hint = "toggle looping · cmd+l · w loops selection";
+        let loop_hint = shortcut!("toggle looping · ", cmd, "+l · w loops selection");
         let loop_enabled = self
             .pending_loop_region()
             .or_else(|| self.state().and_then(|state| state.project.loop_region()))
@@ -129,7 +129,7 @@ impl EditorView {
         let narrow = f32::from(window.viewport_size().width) < header::WIDE_TOOLBAR_MIN_WIDTH;
 
         let control_palette = theme::control_style(active_theme);
-        let tuning_hint = "project tuning · cmd+alt+t";
+        let tuning_hint = shortcut!("project tuning · ", cmd, "+alt+t");
         let mut tuning_style = theme::action_style(active_theme);
         if self
             .state()

@@ -544,7 +544,11 @@ pub(super) fn add_event_elements(
                             cx.new(|_| waveform::ClipTooltip {
                                 kind: crate::tooltips::Kind::control("event gain"),
                                 name: format!(
-                                    "gain {:+.1} db · option-drag vertically · shift for fine",
+                                    shortcut!(
+                                        "gain {:+.1} db · ",
+                                        option,
+                                        "-drag vertically · shift for fine"
+                                    ),
                                     f64::from(gain) / 1000.0
                                 ),
                             })

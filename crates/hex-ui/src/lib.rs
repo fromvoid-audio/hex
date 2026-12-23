@@ -38,6 +38,35 @@ mod controller_input;
 mod diagnostics;
 pub use controller_input::install_controller_input;
 pub use diagnostics::{install_action_diagnostics, install_audio_diagnostics, install_session_log};
+// Keep static menu, palette and tooltip text on the same platform policy
+// as GPUI's secondary key. Only authored labels pass through this macro.
+#[cfg(target_os = "macos")]
+macro_rules! modifier_name {
+    ($name:ident) => {
+        stringify!($name)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! modifier_name {
+    (cmd) => {
+        "ctrl"
+    };
+    (command) => {
+        "ctrl"
+    };
+    (opt) => {
+        "alt"
+    };
+    (option) => {
+        "alt"
+    };
+}
+macro_rules! shortcut {
+    (@part $text:literal) => { $text };
+    (@part $key:ident) => { modifier_name!($key) };
+    ($($part:tt),+ $(,)?) => { concat!($(shortcut!(@part $part)),+) };
+}
+
 mod editor;
 mod editor_backend;
 #[cfg(any(test, feature = "ui-test-support"))]
@@ -86,7 +115,7 @@ pub fn open(cx: &mut App, output: Result<AudioOutput, String>) -> Result<(), Str
     cx.bind_keys([
         KeyBinding::new("space", app::TogglePlay, Some("daw")),
         KeyBinding::new("escape", app::Stop, Some("daw")),
-        KeyBinding::new("cmd-q", app::Quit, None),
+        KeyBinding::new("secondary-q", app::Quit, None),
     ]);
     cx.on_window_closed(|cx| {
         if cx.windows().is_empty() {

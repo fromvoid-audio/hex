@@ -156,13 +156,13 @@ fn copied_whole_clips_survive_destination_click_repeated_paste_undo_and_text_foc
         );
     }
     let copied_count = if multiple { 2 } else { 1 };
-    visual.simulate_keystrokes("cmd-c");
+    visual.simulate_keystrokes("secondary-c");
     pump(&editor, &mut visual);
     let before = editor.read_with(&visual, |view, _| {
         view.state.as_ref().unwrap().project.snapshot()
     });
     let start = destination(&editor, &mut visual, target, 0.55);
-    visual.simulate_keystrokes("cmd-v");
+    visual.simulate_keystrokes("secondary-v");
     pump(&editor, &mut visual);
     let after = editor.read_with(&visual, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
@@ -181,7 +181,7 @@ fn copied_whole_clips_survive_destination_click_repeated_paste_undo_and_text_foc
         }
         project.snapshot()
     });
-    visual.simulate_keystrokes("cmd-z");
+    visual.simulate_keystrokes("secondary-z");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         let mut expected = before.clone();
@@ -192,7 +192,7 @@ fn copied_whole_clips_survive_destination_click_repeated_paste_undo_and_text_foc
             "one atomic Undo"
         );
     });
-    visual.simulate_keystrokes("cmd-shift-z");
+    visual.simulate_keystrokes("secondary-shift-z");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), after)
@@ -210,7 +210,7 @@ fn copied_whole_clips_survive_destination_click_repeated_paste_undo_and_text_foc
         view.state.as_ref().unwrap().project.tracks()[2].id()
     });
     let repeated_start = destination(&editor, &mut visual, repeat, 0.35);
-    visual.simulate_keystrokes("cmd-v");
+    visual.simulate_keystrokes("secondary-v");
     pump(&editor, &mut visual);
     let saved = editor.read_with(&visual, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
@@ -226,9 +226,9 @@ fn copied_whole_clips_survive_destination_click_repeated_paste_undo_and_text_foc
     visual.update(|window, cx| {
         editor.read_with(cx, |view, cx| view.browser.search.read(cx).focus(window))
     });
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("kept text");
-    visual.simulate_keystrokes("cmd-c cmd-v");
+    visual.simulate_keystrokes("secondary-c secondary-v");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, cx| {
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), saved);
@@ -236,7 +236,7 @@ fn copied_whole_clips_survive_destination_click_repeated_paste_undo_and_text_foc
     });
     // Text copy must not replace the independent Arrangement clipboard.
     let text_destination = destination(&editor, &mut visual, target, 0.10);
-    visual.simulate_keystrokes("cmd-v");
+    visual.simulate_keystrokes("secondary-v");
     pump(&editor, &mut visual);
     let persisted = editor.read_with(&visual, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
@@ -359,10 +359,10 @@ fn pasted_clip_group_is_selected_and_unrequested_batch_births_are_not(cx: &mut T
         Box::leak(format!("clip-name-{}", second.value()).into_boxed_str()),
         shift,
     );
-    visual.simulate_keystrokes("cmd-c");
+    visual.simulate_keystrokes("secondary-c");
     pump(&editor, &mut visual);
     destination(&editor, &mut visual, target, 0.55);
-    visual.simulate_keystrokes("cmd-v");
+    visual.simulate_keystrokes("secondary-v");
     pump(&editor, &mut visual);
     let pasted = editor.read_with(&visual, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
@@ -393,14 +393,14 @@ fn pasted_clip_group_is_selected_and_unrequested_batch_births_are_not(cx: &mut T
                 .any(|t| t.clips().iter().any(|c| c.id() == *id))
         })
     };
-    visual.simulate_keystrokes("cmd-z");
+    visual.simulate_keystrokes("secondary-z");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
         assert!(project.track(target).unwrap().clips().is_empty());
         assert!(coherent(view), "undo leaves no removed clip selected");
     });
-    visual.simulate_keystrokes("cmd-shift-z");
+    visual.simulate_keystrokes("secondary-shift-z");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert!(coherent(view), "redo keeps the selection on live clips");
@@ -528,7 +528,7 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
                 view.pending_requests
                     .push_back(Request::CopyClips(vec![first]));
             });
-            visual.simulate_keystrokes("cmd-x");
+            visual.simulate_keystrokes("secondary-x");
             visual.run_until_parked();
             editor.update(&mut visual, |view, _| {
                 assert_eq!(view.selected_clip_ids(), vec![first, second]);
@@ -568,14 +568,14 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
             });
             let pasted_header = header(pasted);
             click(&mut visual, first_header, Modifiers::default());
-            visual.simulate_keystrokes("cmd-x");
+            visual.simulate_keystrokes("secondary-x");
             click(&mut visual, pasted_header, Modifiers::default());
             pump(&editor, &mut visual);
             editor.read_with(&visual, |view, _| {
                 assert_eq!(view.selected_clip_ids(), vec![pasted]);
             });
             for _ in 0..2 {
-                visual.simulate_keystrokes("cmd-z");
+                visual.simulate_keystrokes("secondary-z");
                 pump(&editor, &mut visual);
             }
             click(&mut visual, first_header, Modifiers::default());
@@ -595,7 +595,7 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
                 super::browser::insertion::PendingBrowserInsertionSource::ProjectSample(asset),
             );
         });
-        visual.simulate_keystrokes("cmd-x");
+        visual.simulate_keystrokes("secondary-x");
         pump(&editor, &mut visual);
         editor.read_with(&visual, |view, _| {
             assert!(view.error.is_none(), "{:?}", view.error);
@@ -629,10 +629,10 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
                 );
             }
         });
-        visual.simulate_keystrokes("cmd-z");
+        visual.simulate_keystrokes("secondary-z");
         pump(&editor, &mut visual);
         let start = destination(&editor, &mut visual, target, 0.45);
-        visual.simulate_keystrokes("cmd-v");
+        visual.simulate_keystrokes("secondary-v");
         pump(&editor, &mut visual);
         editor.read_with(&visual, |view, _| {
             let project = &view.state.as_ref().unwrap().project;
@@ -649,9 +649,9 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
         });
 
         // Undo paste, then one atomic Undo restores the cut clip(s).
-        visual.simulate_keystrokes("cmd-z");
+        visual.simulate_keystrokes("secondary-z");
         pump(&editor, &mut visual);
-        visual.simulate_keystrokes("cmd-z");
+        visual.simulate_keystrokes("secondary-z");
         pump(&editor, &mut visual);
         editor.read_with(&visual, |view, _| {
             let project = &view.state.as_ref().unwrap().project;
@@ -723,7 +723,7 @@ fn cmd_v_with_time_selection_fills_target_while_cursor_pastes_once(cx: &mut Test
         Box::leak(format!("clip-name-{}", first.value()).into_boxed_str()),
         Modifiers::default(),
     );
-    visual.simulate_keystrokes("cmd-c");
+    visual.simulate_keystrokes("secondary-c");
     pump(&editor, &mut visual);
 
     // Select a 120_000-frame time range on target track -> Cmd+V fills 2.5 copies (48k + 48k + 24k).
@@ -736,7 +736,7 @@ fn cmd_v_with_time_selection_fills_target_while_cursor_pastes_once(cx: &mut Test
         });
         cx.notify();
     });
-    visual.simulate_keystrokes("cmd-v");
+    visual.simulate_keystrokes("secondary-v");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
@@ -757,12 +757,12 @@ fn cmd_v_with_time_selection_fills_target_while_cursor_pastes_once(cx: &mut Test
     // Only Cmd+V should paste at a bare cursor.
     let cursor_frame = destination(&editor, &mut visual, target, 0.80);
     let revision = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
-    visual.simulate_keystrokes("cmd-y");
+    visual.simulate_keystrokes("secondary-y");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().revision, revision);
     });
-    visual.simulate_keystrokes("cmd-v");
+    visual.simulate_keystrokes("secondary-v");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
@@ -795,7 +795,7 @@ fn cmd_v_with_time_selection_fills_target_while_cursor_pastes_once(cx: &mut Test
         Box::leak(format!("clip-name-{}", first.value()).into_boxed_str()),
         Modifiers::default(),
     );
-    visual.simulate_keystrokes("cmd-c");
+    visual.simulate_keystrokes("secondary-c");
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, cx| {
         view.interaction.time_selection = Some(super::time_selection::TimeSelection {
@@ -806,7 +806,7 @@ fn cmd_v_with_time_selection_fills_target_while_cursor_pastes_once(cx: &mut Test
         });
         cx.notify();
     });
-    visual.simulate_keystrokes("cmd-v");
+    visual.simulate_keystrokes("secondary-v");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
@@ -867,7 +867,7 @@ fn v_paste_in_place_jams_audio_clip_quantized_and_unquantized_across_tracks(
         Box::leak(format!("clip-name-{}", first.value()).into_boxed_str()),
         Modifiers::default(),
     );
-    visual.simulate_keystrokes("cmd-c");
+    visual.simulate_keystrokes("secondary-c");
     pump(&editor, &mut visual);
 
     // Even with a stale time selection present, `v` pastes at the quantized playhead.
@@ -955,7 +955,7 @@ fn v_paste_in_place_jams_audio_clip_quantized_and_unquantized_across_tracks(
     });
 
     // Each jammed paste is one atomic Undo step.
-    visual.simulate_keystrokes("cmd-z");
+    visual.simulate_keystrokes("secondary-z");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert!(
@@ -969,7 +969,7 @@ fn v_paste_in_place_jams_audio_clip_quantized_and_unquantized_across_tracks(
                 .is_empty()
         );
     });
-    visual.simulate_keystrokes("cmd-shift-z");
+    visual.simulate_keystrokes("secondary-shift-z");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert_eq!(
@@ -1129,7 +1129,7 @@ fn v_paste_in_place_works_for_midi_clip_and_time_range_buffer(cx: &mut TestAppCo
         });
         cx.notify();
     });
-    visual.simulate_keystrokes("cmd-c");
+    visual.simulate_keystrokes("secondary-c");
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
         view.audio_pub.offline_cursor = 97_000;
@@ -1169,7 +1169,7 @@ fn v_paste_in_place_works_for_midi_clip_and_time_range_buffer(cx: &mut TestAppCo
         view.audio_pub.offline_cursor = 145_000;
         cx.notify();
     });
-    visual.simulate_keystrokes("cmd-x v");
+    visual.simulate_keystrokes("secondary-x v");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
@@ -1434,7 +1434,7 @@ fn v_paste_in_place_captures_audition_timing_only_when_playing_in_resident_mode(
         Box::leak(format!("clip-name-{}", first.value()).into_boxed_str()),
         Modifiers::default(),
     );
-    visual.simulate_keystrokes("cmd-c");
+    visual.simulate_keystrokes("secondary-c");
     pump(&editor, &mut visual);
 
     let set_clocks = |view: &EditorView, scheduled, audible| {
@@ -1613,7 +1613,7 @@ fn shift_v_paste_bounce_renders_copied_clip_onto_selected_track_and_blocks_group
         Box::leak(format!("clip-name-{}", first.value()).into_boxed_str()),
         Modifiers::default(),
     );
-    visual.simulate_keystrokes("cmd-c");
+    visual.simulate_keystrokes("secondary-c");
     pump(&editor, &mut visual);
 
     // Click destination lane to set edit cursor on `target`, then press Shift+V.
@@ -1712,7 +1712,7 @@ fn cmd_y_pastes_over_the_selected_clips_or_existing_range_in_one_edit(cx: &mut T
     let (_files, handle, editor, clips) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     click_clip(&mut visual, clips[0], false);
-    visual.simulate_keystrokes("cmd-c");
+    visual.simulate_keystrokes("secondary-c");
     pump(&editor, &mut visual);
     let original = editor.read_with(&visual, |view, _| {
         view.state.as_ref().unwrap().project.tracks()[0]
@@ -1726,7 +1726,7 @@ fn cmd_y_pastes_over_the_selected_clips_or_existing_range_in_one_edit(cx: &mut T
         if existing_range {
             visual.simulate_keystrokes("y");
         }
-        visual.simulate_keystrokes("cmd-y");
+        visual.simulate_keystrokes("secondary-y");
         pump(&editor, &mut visual);
         editor.read_with(&visual, |view, _| {
             assert!(view.error.is_none(), "{:?}", view.error);
@@ -1742,7 +1742,7 @@ fn cmd_y_pastes_over_the_selected_clips_or_existing_range_in_one_edit(cx: &mut T
                 [(96_000, 24_000), (120_000, 24_000), (144_000, 24_000)]
             );
         });
-        visual.simulate_keystrokes("cmd-z");
+        visual.simulate_keystrokes("secondary-z");
         pump(&editor, &mut visual);
         editor.read_with(&visual, |view, _| {
             assert_eq!(

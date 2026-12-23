@@ -31,7 +31,11 @@ pub(super) struct NameEdit {
 
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("cmd-r", RenameClip, Some("hex_editor && !hex_text_editing")),
+        KeyBinding::new(
+            "secondary-r",
+            RenameClip,
+            Some("hex_editor && !hex_text_editing"),
+        ),
         KeyBinding::new("enter", CommitClipName, Some("hex_clip_name")),
         KeyBinding::new("escape", CancelClipName, Some("hex_clip_name")),
     ]);
@@ -583,7 +587,7 @@ mod tests {
         assert_eq!(visual.rendered_monochrome_colors(name), wide_glyphs);
 
         zoom(&mut visual, compact);
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert_eq!(
@@ -625,7 +629,7 @@ mod tests {
         visual.simulate_mouse_up(header.center(), MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(cx, |v, _| assert_eq!(v.selected_clip, Some(clip)));
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         let input = visual
             .debug_bounds("clip-name-input")
@@ -666,7 +670,7 @@ mod tests {
             );
             assert!(v.test_probes.last_enqueued_edit.is_none());
         });
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         visual.simulate_input("Chorus");
         visual.simulate_keystrokes("enter");
@@ -689,7 +693,7 @@ mod tests {
             })
         });
         visual.run_until_parked();
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         assert!(visual.debug_bounds("clip-name-input").is_some());
         visual.simulate_keystrokes("escape");
@@ -772,7 +776,7 @@ mod tests {
                 })
             });
             visual.run_until_parked();
-            visual.simulate_keystrokes("cmd-r");
+            visual.simulate_keystrokes("secondary-r");
             visual.run_until_parked();
             let input = visual
                 .debug_bounds("clip-name-input")
@@ -801,7 +805,7 @@ mod tests {
             })
         });
         visual.run_until_parked();
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         visual.simulate_input("stale");
         visual.update(|window, cx| {

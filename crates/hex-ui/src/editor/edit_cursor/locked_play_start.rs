@@ -95,11 +95,15 @@ impl EditorView {
     }
 
     pub(super) fn locked_play_start_drag_modifiers(modifiers: Modifiers) -> bool {
-        !modifiers.shift && !modifiers.alt && !modifiers.control && !modifiers.function
+        !modifiers.modified() || modifiers == Modifiers::secondary_key()
     }
 
     fn ruler_locked_play_start_modifiers(modifiers: Modifiers) -> bool {
-        modifiers.alt && !modifiers.shift && !modifiers.control && !modifiers.function
+        modifiers.alt
+            && Self::locked_play_start_drag_modifiers(Modifiers {
+                alt: false,
+                ..modifiers
+            })
     }
 
     fn play_start_interaction_available(&self, cx: &Context<Self>) -> bool {
@@ -240,7 +244,7 @@ impl EditorView {
             timeline_left,
             timeline_width,
             viewport,
-            modifiers.platform,
+            modifiers.secondary(),
         ) else {
             return false;
         };
@@ -361,7 +365,7 @@ impl EditorView {
         if !drag.moved {
             return false;
         }
-        self.update_locked_play_start_drag(drag.last_pointer, modifiers.platform)
+        self.update_locked_play_start_drag(drag.last_pointer, modifiers.secondary())
     }
 
     pub(in crate::editor) fn finish_locked_play_start_drag(
@@ -372,7 +376,7 @@ impl EditorView {
         if self.interaction.locked_play_start_drag.is_none() {
             return false;
         }
-        let _ = self.update_locked_play_start_drag(position, modifiers.platform);
+        let _ = self.update_locked_play_start_drag(position, modifiers.secondary());
         let Some(drag) = self.interaction.locked_play_start_drag.take() else {
             return true;
         };
@@ -455,7 +459,7 @@ impl EditorView {
         window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let unlock = event.keystroke.modifiers == Modifiers::command();
+        let unlock = event.keystroke.modifiers == Modifiers::secondary_key();
         if event.keystroke.key != "u"
             || (!unlock
                 && (event.keystroke.modifiers != Modifiers::default()

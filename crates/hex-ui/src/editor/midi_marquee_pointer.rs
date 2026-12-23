@@ -178,7 +178,7 @@ impl EditorView {
                                 && let Some(beat) = view.midi_marker_at(
                                     key.context.bounds,
                                     f32::from(at.x),
-                                    event.modifiers.platform,
+                                    event.modifiers.secondary(),
                                 )
                             {
                                 view.midi_editor.marker = Some(beat);

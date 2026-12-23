@@ -466,7 +466,7 @@ pub(super) fn handle_event(
     };
     match event.phase {
         ResponseGraphPhase::Press => {
-            let delete_on_release = event.modifiers == gpui::Modifiers::command()
+            let delete_on_release = event.modifiers == gpui::Modifiers::secondary_key()
                 || (event.modifiers == gpui::Modifiers::default()
                     && panel.entity.read(cx).is_node_double_pressed(event.node_id));
             if let Some(p) = view.device_panel.eq_panels.get_mut(&device) {

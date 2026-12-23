@@ -45,7 +45,7 @@ impl EditorView {
                         view.place_edit_cursor(
                             track_id,
                             f32::from(position.x),
-                            event.modifiers().platform,
+                            event.modifiers().secondary(),
                             window,
                             cx,
                         );

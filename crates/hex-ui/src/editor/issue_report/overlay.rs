@@ -146,9 +146,11 @@ impl EditorView {
                 div()
                     .text_xs()
                     .text_color(rgb(active_theme.color(PaletteRole::Muted)))
-                    .child(theme::text(
-                        "enter: new line · cmd+enter: submit · esc: cancel",
-                    )),
+                    .child(theme::text(shortcut!(
+                        "enter: new line · ",
+                        cmd,
+                        "+enter: submit · esc: cancel"
+                    ))),
             )
             .child(
                 div()

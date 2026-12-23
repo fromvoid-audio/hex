@@ -357,20 +357,8 @@ fn g_groups_session_track_headers(cx: &mut TestAppContext) {
     visual.run_until_parked();
     let selector = Box::leak(format!("session-track-{}", ids[1].value()).into_boxed_str());
     let at = visual.debug_bounds(selector).unwrap().center();
-    visual.simulate_click(
-        at,
-        Modifiers {
-            platform: true,
-            ..Default::default()
-        },
-    );
-    visual.simulate_click(
-        at,
-        Modifiers {
-            platform: true,
-            ..Default::default()
-        },
-    );
+    visual.simulate_click(at, Modifiers::secondary_key());
+    visual.simulate_click(at, Modifiers::secondary_key());
     visual.simulate_keystrokes("g");
     editor.read_with(&visual, |view, _| {
         assert!(matches!(
@@ -439,7 +427,7 @@ fn g_does_not_group_during_track_name_edit(cx: &mut TestAppContext) {
     select(&mut visual, ids[0], false);
     select(&mut visual, ids[1], true);
     let before = snapshot(&visual, &editor);
-    visual.simulate_keystrokes("cmd-r g");
+    visual.simulate_keystrokes("secondary-r g");
     editor.read_with(&visual, |view, _| {
         assert!(view.tracks.name.is_editing());
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
@@ -695,7 +683,7 @@ fn group_track_header_menu(cx: &mut TestAppContext, mode: super::EditorMode) {
             assert!(visual.debug_bounds(rail).is_none());
         }
     }
-    visual.simulate_keystrokes("cmd-z");
+    visual.simulate_keystrokes("secondary-z");
     receive(&mut visual, &editor);
     editor.read_with(&visual, |view, _| {
         assert!(
@@ -708,7 +696,7 @@ fn group_track_header_menu(cx: &mut TestAppContext, mode: super::EditorMode) {
                 .is_group()
         )
     });
-    visual.simulate_keystrokes("cmd-shift-z");
+    visual.simulate_keystrokes("secondary-shift-z");
     receive(&mut visual, &editor);
     editor.read_with(&visual, |view, _| {
         assert!(view.state.as_ref().unwrap().project.track(group).is_none())
@@ -833,7 +821,7 @@ fn console_fold_hides_cells_navigation_and_invalidates_column_frame(cx: &mut Tes
 #[gpui::test]
 fn console_header_duplicates_track_or_setup(cx: &mut TestAppContext) {
     let (mut v, e, ids) = live_tracks_with_notes(cx, 1, 1);
-    for (key, clips) in [("cmd-d", 1), ("d", 1), ("shift-d", 0)] {
+    for (key, clips) in [("secondary-d", 1), ("d", 1), ("shift-d", 0)] {
         select_console_header(&mut v, &e, ids[0]);
         let before = snapshot(&v, &e).tracks.len();
         track_shortcut(&mut v, &e, key);
@@ -845,7 +833,7 @@ fn console_header_duplicates_track_or_setup(cx: &mut TestAppContext) {
             assert_eq!(project.track(copy).unwrap().midi_clips().len(), clips);
         });
     }
-    v.simulate_keystrokes("tab cmd-d");
+    v.simulate_keystrokes("tab secondary-d");
     e.read_with(&v, |view, _| {
         assert_eq!(view.mode, super::EditorMode::Arrangement);
         assert!(view.pending_edits.pending_track_clipboard.is_none());
@@ -867,7 +855,12 @@ fn console_header_clipboard_survives_cut_and_yields_to_cells(cx: &mut TestAppCon
     });
     receive(&mut v, &e);
     select_console_header(&mut v, &e, ids[0]);
-    for (key, count) in [("cmd-x", 0), ("cmd-v", 1), ("cmd-c", 1), ("cmd-v", 2)] {
+    for (key, count) in [
+        ("secondary-x", 0),
+        ("secondary-v", 1),
+        ("secondary-c", 1),
+        ("secondary-v", 2),
+    ] {
         track_shortcut(&mut v, &e, key);
         assert_eq!(snapshot(&v, &e).tracks.len(), count);
     }
@@ -879,7 +872,7 @@ fn console_header_clipboard_survives_cut_and_yields_to_cells(cx: &mut TestAppCon
         Box::leak(format!("console-cell-{}-{}", track.value(), scene.value()).into_boxed_str());
     let at = v.debug_bounds(cell).unwrap().center();
     v.simulate_click(at, Modifiers::default());
-    v.simulate_keystrokes("cmd-d");
+    v.simulate_keystrokes("secondary-d");
     e.read_with(&v, |view, _| {
         assert_eq!(view.session_grid.selected_cell, Some((track, scene)));
         assert!(view.pending_edits.pending_track_clipboard.is_none());
@@ -892,14 +885,14 @@ fn track_clipboard_copy_and_duplicate_from_header(cx: &mut TestAppContext) {
     select(&mut v, ids[0], false);
     select(&mut v, ids[2], true);
     let original = snapshot(&v, &e);
-    v.simulate_keystrokes("cmd-c");
+    v.simulate_keystrokes("secondary-c");
     receive(&mut v, &e);
     assert_eq!(
         snapshot(&v, &e),
         original,
         "copy has no project/history edit"
     );
-    v.simulate_keystrokes("cmd-d");
+    v.simulate_keystrokes("secondary-d");
     for _ in 0..3 {
         v.run_until_parked();
         assert_eq!(snapshot(&v, &e), original);
@@ -921,7 +914,7 @@ fn track_clipboard_copy_and_duplicate_from_header(cx: &mut TestAppContext) {
             1
         );
     });
-    v.simulate_keystrokes("cmd-z");
+    v.simulate_keystrokes("secondary-z");
     receive(&mut v, &e);
 }
 
@@ -958,7 +951,7 @@ fn duplicate_and_undo_keep_row_measurements_and_scroll_anchor(cx: &mut TestAppCo
     assert_eq!(following_before.size.height, original_height + px(22.0));
     select(&mut visual, source, false);
 
-    for (shortcut, count, following_index) in [("cmd-d", 101, 4), ("cmd-z", 100, 3)] {
+    for (shortcut, count, following_index) in [("secondary-d", 101, 4), ("secondary-z", 100, 3)] {
         editor.update(&mut visual, |view, _| view.track_row_builds = 0);
         visual.simulate_keystrokes(shortcut);
         receive(&mut visual, &editor);
@@ -990,10 +983,10 @@ fn track_clipboard_cut_paste_and_setup_only_menu(cx: &mut TestAppContext) {
     let (mut v, e, ids) = live_tracks_with_notes(cx, 3, 1);
     select(&mut v, ids[0], false);
     select(&mut v, ids[2], true);
-    v.simulate_keystrokes("cmd-x");
+    v.simulate_keystrokes("secondary-x");
     receive(&mut v, &e);
     assert_eq!(snapshot(&v, &e).tracks.len(), 1);
-    v.simulate_keystrokes("cmd-v");
+    v.simulate_keystrokes("secondary-v");
     receive(&mut v, &e);
     assert_eq!(snapshot(&v, &e).tracks.len(), 3);
     let pasted = e.read_with(&v, |e, _| e.selected_track_ids());
@@ -1061,11 +1054,17 @@ fn track_clipboard_cut_paste_and_setup_only_menu(cx: &mut TestAppContext) {
 fn track_clipboard_keys_stay_in_name_editor(cx: &mut TestAppContext) {
     let (mut v, e, ids) = live_tracks(cx, 3, false);
     select(&mut v, ids[1], false);
-    v.simulate_keystrokes("cmd-r");
+    v.simulate_keystrokes("secondary-r");
     v.run_until_parked();
     assert!(e.read_with(&v, |e, _| e.tracks.name.is_editing()));
     let before = snapshot(&v, &e);
-    for key in ["cmd-c", "cmd-x", "cmd-v", "cmd-d", "shift-d"] {
+    for key in [
+        "secondary-c",
+        "secondary-x",
+        "secondary-v",
+        "secondary-d",
+        "shift-d",
+    ] {
         v.simulate_keystrokes(key);
     }
     v.run_until_parked();
@@ -1085,7 +1084,7 @@ fn track_clipboard_delayed_completion_preserves_newer_header_selection(cx: &mut 
     select(&mut v, ids[0], false);
     select(&mut v, ids[2], true);
     let original = snapshot(&v, &e);
-    v.simulate_keystrokes("cmd-d");
+    v.simulate_keystrokes("secondary-d");
     select(&mut v, ids[1], false);
     for _ in 0..3 {
         v.run_until_parked();
@@ -1113,10 +1112,10 @@ fn track_clipboard_cut_all_then_paste_immediately_restores_tracks_and_keeps_clip
     for (i, id) in ids.iter().enumerate() {
         select(&mut v, *id, i != 0);
     }
-    v.simulate_keystrokes("cmd-x");
+    v.simulate_keystrokes("secondary-x");
     receive(&mut v, &e);
     assert!(snapshot(&v, &e).tracks.is_empty());
-    v.simulate_keystrokes("cmd-v");
+    v.simulate_keystrokes("secondary-v");
     assert!(
         e.read_with(&v, |e, _| e.pending_edits.pending_track_clipboard.is_some()),
         "paste is dispatched after the focused track is removed"
@@ -1130,7 +1129,7 @@ fn track_clipboard_cut_all_then_paste_immediately_restores_tracks_and_keeps_clip
     let restored = e.read_with(&v, |e, _| e.selected_track_ids());
     assert_eq!(restored.len(), 3);
     assert!(restored.iter().all(|id| !ids.contains(id)));
-    v.simulate_keystrokes("cmd-d");
+    v.simulate_keystrokes("secondary-d");
     receive(&mut v, &e);
     assert_eq!(
         snapshot(&v, &e).tracks.len(),
@@ -1146,7 +1145,7 @@ fn track_clipboard_cut_all_then_paste_immediately_restores_tracks_and_keeps_clip
     v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     v.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
     v.run_until_parked();
-    v.simulate_keystrokes("cmd-d");
+    v.simulate_keystrokes("secondary-d");
     v.run_until_parked();
     e.read_with(&v, |e, _| {
         assert!(e.pending_edits.pending_track_clipboard.is_none());
@@ -1184,7 +1183,7 @@ fn track_clipboard_context_menu_copy_then_keyboard_paste_retains_its_input_scope
     v.simulate_keystrokes("enter");
     receive(&mut v, &e);
     assert_eq!(snapshot(&v, &e), before);
-    v.simulate_keystrokes("cmd-v");
+    v.simulate_keystrokes("secondary-v");
     assert!(e.read_with(&v, |e, _| e.pending_edits.pending_track_clipboard.is_some()));
     receive(&mut v, &e);
     e.read_with(&v, |e, _| {
@@ -1545,7 +1544,7 @@ fn shift_d_duplicates_track_setup_without_clips(cx: &mut TestAppContext) {
     });
     // Undo restores the authored state without recycling track or device IDs.
     before.next_id = snapshot(&visual, &editor).next_id;
-    visual.simulate_keystrokes("cmd-z");
+    visual.simulate_keystrokes("secondary-z");
     receive(&mut visual, &editor);
     assert_eq!(snapshot(&visual, &editor), before);
 }

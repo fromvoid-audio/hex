@@ -81,14 +81,10 @@ fn selection_policy_keeps_clip_range_and_section_toggle_contracts_explicit() {
         shift: true,
         ..Default::default()
     };
-    let command = Modifiers {
-        platform: true,
-        ..Default::default()
-    };
+    let command = Modifiers::secondary_key();
     let both = Modifiers {
-        platform: true,
         shift: true,
-        ..Default::default()
+        ..Modifiers::secondary_key()
     };
     assert_eq!(
         RectangleSelectionPolicy::Range.intent(shift),

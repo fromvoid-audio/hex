@@ -309,8 +309,8 @@ impl EditorView {
                         view.midi_editor.time_selection.cancel();
                     } else {
                         let invert = moved
-                            .map(|e| e.modifiers.platform)
-                            .or_else(|| released.map(|e| e.modifiers.platform))
+                            .map(|e| e.modifiers.secondary())
+                            .or_else(|| released.map(|e| e.modifiers.secondary()))
                             .unwrap_or(false);
                         if released.is_some() {
                             view.finish_midi_time_selection(

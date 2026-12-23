@@ -147,7 +147,11 @@ impl EditorView {
             label
         );
         let description = format!(
-            "clip scope · looping {} · {} · drag either end or move scope bar · [/] sets start/end · hold cmd/control to invert snapping",
+            shortcut!(
+                "clip scope · looping {} · {} · drag either end or move scope bar · [/] sets start/end · hold ",
+                cmd,
+                " to invert snapping"
+            ),
             if values.looping {
                 "on"
             } else {

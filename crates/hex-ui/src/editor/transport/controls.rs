@@ -10,7 +10,7 @@ impl EditorView {
         let active_theme = theme::ActiveTheme::get(cx);
         self.icon(
             BROWSER_TOGGLE_GLYPH,
-            "toggle browser · cmd+alt+b",
+            shortcut!("toggle browser · ", cmd, "+alt+b"),
             ToggleBrowser,
             cx,
         )

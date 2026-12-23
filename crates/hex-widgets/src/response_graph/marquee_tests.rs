@@ -142,8 +142,8 @@ fn shift_blank_drag_selects_nodes_inside_the_band_in_any_direction(cx: &mut Test
 #[gpui::test]
 fn shift_replaces_and_shift_cmd_toggles_against_the_press_time_selection(cx: &mut TestAppContext) {
     let shift_cmd = Modifiers {
-        platform: true,
-        ..SHIFT
+        shift: true,
+        ..Modifiers::secondary_key()
     };
     let mut fixture = fixture(cx, false, &[3]);
     drag(&mut fixture, [0.1, 0.9], [0.4, 0.6], SHIFT);
@@ -357,7 +357,7 @@ fn command_drag_creates_from_blank_but_targets_an_existing_node(cx: &mut TestApp
     fixture.graph.update(&mut fixture.visual, |graph, cx| {
         graph.set_blank_marquee_enabled(true, cx);
     });
-    let command = Modifiers::command();
+    let command = Modifiers::secondary_key();
     drag(&mut fixture, [0.5, 0.5], [0.6, 0.4], command);
     assert_eq!(
         fixture.seen.take(),

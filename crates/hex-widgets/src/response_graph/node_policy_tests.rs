@@ -271,9 +271,9 @@ fn axis_constraints_clamp_drag_and_arrow_nudge_while_preserving_relative_command
     // Command-drag on node 2 preserves unclamped relative_command_y even though Y is Locked,
     // while still clamping X to 0.4..=0.8.
     events.borrow_mut().clear();
-    v.simulate_mouse_down(start2, MouseButton::Left, Modifiers::command());
-    v.simulate_mouse_move(target2, Some(MouseButton::Left), Modifiers::command());
-    v.simulate_mouse_up(target2, MouseButton::Left, Modifiers::command());
+    v.simulate_mouse_down(start2, MouseButton::Left, Modifiers::secondary_key());
+    v.simulate_mouse_move(target2, Some(MouseButton::Left), Modifiers::secondary_key());
+    v.simulate_mouse_up(target2, MouseButton::Left, Modifiers::secondary_key());
     v.run_until_parked();
 
     let commit2 = events

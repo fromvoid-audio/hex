@@ -117,7 +117,7 @@ impl EditorView {
             && self.midi_editor.snap_grid == captured.grid
             && captured.pitch_locked
                 == (self.midi_editor.draw_pitch_locked ^ captured.pitch_modifier)
-            && stroke.modifiers_match(window.modifiers().platform, window.modifiers().alt)
+            && stroke.modifiers_match(window.modifiers().secondary(), window.modifiers().alt)
             && same_rendered_frame(captured, rendered)
         {
             window.renew_pointer_capture(owner, CursorStyle::Crosshair);

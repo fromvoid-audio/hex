@@ -149,8 +149,9 @@ pub(in crate::editor::device_panel) fn event(
             if mask & (1 << band) == 0 {
                 continue;
             }
-            let command_q =
-                event.modifiers.platform && !event.modifiers.alt && !event.modifiers.control;
+            let command_q = event.modifiers.secondary()
+                && !event.modifiers.alt
+                && (!cfg!(target_os = "macos") || !event.modifiers.control);
             let q = graph::value(view, device, &metadata, band_id(bank, band, 1))
                 .and_then(choice)
                 .is_some_and(|k| k >= 3)

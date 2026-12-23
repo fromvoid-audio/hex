@@ -258,12 +258,12 @@ impl EditorView {
                                 let started = view.begin_main_time_selection_gesture(
                                     x,
                                     y,
-                                    event.modifiers.platform,
+                                    event.modifiers.secondary(),
                                     event.modifiers.shift,
                                 ) || view.begin_time_selection_gesture(
                                     x,
                                     y,
-                                    event.modifiers.platform,
+                                    event.modifiers.secondary(),
                                     event.modifiers.shift,
                                 );
                                 if started {
@@ -296,10 +296,10 @@ impl EditorView {
                             ) {
                                 return false;
                             }
-                            if event.modifiers.platform
+                            if event.modifiers.secondary()
                                 && event.modifiers.alt
                                 && !event.modifiers.shift
-                                && !event.modifiers.control
+                                && (!cfg!(target_os = "macos") || !event.modifiers.control)
                                 && view.begin_clip_slide(event, window, cx)
                             {
                                 return true;
@@ -327,7 +327,7 @@ impl EditorView {
                             }
                             if event.click_count == 2
                                 && !event.modifiers.shift
-                                && view.begin_clip_paint(x, y, event.modifiers.platform)
+                                && view.begin_clip_paint(x, y, event.modifiers.secondary())
                             {
                                 view.focus.focus(window);
                                 if !view.capture_clip_paint(window, cx) {
@@ -365,12 +365,12 @@ impl EditorView {
                                 view.begin_main_time_selection_gesture(
                                     x,
                                     y,
-                                    event.modifiers.platform,
+                                    event.modifiers.secondary(),
                                     event.modifiers.shift,
                                 ) || view.begin_time_selection_gesture(
                                     x,
                                     y,
-                                    event.modifiers.platform,
+                                    event.modifiers.secondary(),
                                     event.modifiers.shift,
                                 )
                             };
@@ -426,7 +426,7 @@ impl EditorView {
                             }
                             if view.interaction.clip_paint_gesture.is_some() {
                                 let changed = if event.pressed_button == Some(MouseButton::Left) {
-                                    view.update_clip_paint(x, y, event.modifiers.platform)
+                                    view.update_clip_paint(x, y, event.modifiers.secondary())
                                 } else {
                                     view.cancel_clip_paint()
                                 };
@@ -435,13 +435,15 @@ impl EditorView {
                                 }
                                 return changed;
                             }
-                            let changed =
-                                view.update_time_range_move_gesture(x, y, event.modifiers.platform)
-                                    || view.update_time_selection_gesture(
-                                        x,
-                                        y,
-                                        event.modifiers.platform,
-                                    );
+                            let changed = view.update_time_range_move_gesture(
+                                x,
+                                y,
+                                event.modifiers.secondary(),
+                            ) || view.update_time_selection_gesture(
+                                x,
+                                y,
+                                event.modifiers.secondary(),
+                            );
                             if changed {
                                 if view.device_panel.active
                                     && view.interaction.time_selection_gesture.is_some()
@@ -478,22 +480,24 @@ impl EditorView {
                                 cx.notify();
                                 return;
                             }
-                            if view.finish_clip_paint(x, y, event.modifiers.platform) {
+                            if view.finish_clip_paint(x, y, event.modifiers.secondary()) {
                                 cx.stop_propagation();
                                 cx.notify();
                                 return;
                             }
                             view.refresh_time_gesture_modifiers(
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                                 event.modifiers.alt,
                             );
-                            let _ =
-                                view.update_time_range_move_gesture(x, y, event.modifiers.platform)
-                                    || view.update_time_selection_gesture(
-                                        x,
-                                        y,
-                                        event.modifiers.platform,
-                                    );
+                            let _ = view.update_time_range_move_gesture(
+                                x,
+                                y,
+                                event.modifiers.secondary(),
+                            ) || view.update_time_selection_gesture(
+                                x,
+                                y,
+                                event.modifiers.secondary(),
+                            );
                             if view.device_panel.active
                                 && view.interaction.time_selection_gesture.is_some()
                             {

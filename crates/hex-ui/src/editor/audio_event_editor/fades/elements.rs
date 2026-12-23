@@ -315,12 +315,14 @@ impl EditorView {
                                 " · double click to reset"
                             }
                             Handle::InBottom if controls.in_floor() > 0 => {
-                                " · opt-drag for vertical · double click to reset"
+                                shortcut!(" · ", opt, "-drag for vertical · double click to reset")
                             }
                             Handle::OutBottom if controls.out_floor() > 0 => {
-                                " · opt-drag for vertical · double click to reset"
+                                shortcut!(" · ", opt, "-drag for vertical · double click to reset")
                             }
-                            Handle::InBottom | Handle::OutBottom => " · opt-drag for vertical",
+                            Handle::InBottom | Handle::OutBottom => {
+                                shortcut!(" · ", opt, "-drag for vertical")
+                            }
                             _ => "",
                         };
                         cx.new(|_| crate::editor::waveform::ClipTooltip {

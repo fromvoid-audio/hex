@@ -1052,7 +1052,7 @@ mod tests {
             assert!(view.is_track_armed(audio_track));
             assert!(!view.is_track_armed(midi_track));
         });
-        visual.simulate_click(arm_midi, Modifiers::command());
+        visual.simulate_click(arm_midi, Modifiers::secondary_key());
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert!(view.is_track_armed(audio_track));

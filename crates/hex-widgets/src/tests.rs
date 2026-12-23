@@ -777,7 +777,7 @@ fn invalid_value_border_paints_the_injected_style_color(cx: &mut TestAppContext)
         .expect("numeric value field")
         .center();
     visual.simulate_click(value, Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("invalid");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
@@ -842,7 +842,7 @@ fn rendered_knob_reset_emits_one_complete_default_gesture(cx: &mut TestAppContex
                 .expect("external value");
         });
         visual.simulate_click(value_point, Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input(pending_text);
         if pending_text == "invalid" {
             visual.simulate_keystrokes("enter");
@@ -941,7 +941,7 @@ fn rendered_decibel_control_steps_resets_types_and_cancels_in_linear_units(
     let value_point = point(value_bounds.center().x, value_bounds.center().y);
     visual.simulate_mouse_down(value_point, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(value_point, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("6 db");
     visual.simulate_keystrokes("enter");
     let six_db = 10.0_f64.powf(6.0 / 20.0);
@@ -952,7 +952,7 @@ fn rendered_decibel_control_steps_resets_types_and_cancels_in_linear_units(
 
     visual.simulate_mouse_down(value_point, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(value_point, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("9 db");
     visual.simulate_keystrokes("escape");
     control.read_with(cx, |control, _| {
@@ -1030,7 +1030,7 @@ fn stationary_value_click_enters_text_edit_without_dragging(cx: &mut TestAppCont
             "invalid input does not change the value"
         );
     });
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("0.5");
     visual.simulate_keystrokes("enter");
     control.read_with(cx, |control, _| {
@@ -1108,7 +1108,7 @@ fn numeric_arrow_keys_step_idle_and_typed_values_across_presentations(cx: &mut T
             })
         });
         visual.simulate_click(value.center(), Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("2.5");
         visual.simulate_keystrokes("up shift-down");
         control.read_with(cx, |c, _| {
@@ -1146,11 +1146,11 @@ fn numeric_arrow_keys_preserve_invalid_composition_disabled_and_cancelled_drafts
     visual.run_until_parked();
     let value = visual.debug_bounds("test-control-value").unwrap();
     visual.simulate_click(value.center(), Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("invalid");
     visual.simulate_keystrokes("up shift-down");
     control.read_with(cx, |c, _| assert_eq!(c.display_text(), "invalid"));
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("0.25");
     visual.simulate_keystrokes("shift-up");
     control.read_with(cx, |c, _| assert_eq!(c.display_text(), "0.35"));
@@ -1203,7 +1203,7 @@ fn owner_finish_edit_commits_valid_text_once_and_preserves_invalid_text(cx: &mut
     );
     visual.simulate_mouse_down(click, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(click, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("0.5");
     control.update(cx, |control, cx| {
         control.finish_edit(cx).expect("valid draft commits");
@@ -1223,7 +1223,7 @@ fn owner_finish_edit_commits_valid_text_once_and_preserves_invalid_text(cx: &mut
 
     visual.simulate_mouse_down(click, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(click, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("invalid");
     let result = control.update(cx, |control, cx| control.finish_edit(cx));
     assert!(result.is_err());
@@ -1267,7 +1267,7 @@ fn owner_finalization_returns_typed_value_without_emitting_protocol_events(
         !passive.explicit_edit,
         "passive owner finalization is not a touch"
     );
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("0");
     let same = control
         .update(cx, |control, cx| control.prepare_finish_edit_for_owner(cx))
@@ -1278,7 +1278,7 @@ fn owner_finalization_returns_typed_value_without_emitting_protocol_events(
         same.explicit_edit,
         "modified equal-value text retains edit intent"
     );
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("0.625");
     let finalized = control.update(cx, |control, cx| control.prepare_finish_edit_for_owner(cx));
     let finalized = finalized
@@ -1671,7 +1671,7 @@ fn value_cursor_preserves_click_editing_and_restores_after_outside_drag(cx: &mut
         visual.rendered_cursor_style(),
         Some(gpui::CursorStyle::Arrow)
     );
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("0.5");
     visual.simulate_keystrokes("enter");
     assert_eq!(control.read_with(cx, |control, _| control.value()), 0.5);
@@ -1852,7 +1852,7 @@ fn numeric_focus_corners_preserve_tile_geometry_hits_and_editing(cx: &mut TestAp
             .debug_bounds("test-control-value")
             .expect("value target");
         visual.simulate_click(value_target.center(), Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("0.50");
         visual.run_until_parked();
         assert!(control.read_with(cx, |control, _| control.is_editing()));
@@ -1926,7 +1926,7 @@ fn numeric_dial_bounds_stay_fixed_through_press_drag_text_and_release(cx: &mut T
             assert_eq!(bounds(&mut visual), idle, "{appearance:?}: release");
         }
         visual.simulate_click(idle.2.center(), Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("20000.00");
         visual.run_until_parked();
         assert_eq!(bounds(&mut visual), idle, "{appearance:?}: long text draft");
@@ -2621,9 +2621,9 @@ fn lowercase_numeric_presentation_preserves_raw_clipboard_parser_and_ime_offsets
         assert_eq!(control.display_text(), "0.5E0");
         assert_eq!(control.last_layout.as_ref().unwrap().text.as_ref(), "0.5e0");
     });
-    visual.simulate_keystrokes("cmd-a cmd-c");
+    visual.simulate_keystrokes("secondary-a secondary-c");
     visual.update(|_, cx| assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "0.5E0"));
-    visual.simulate_keystrokes("cmd-v enter");
+    visual.simulate_keystrokes("secondary-v enter");
     visual.run_until_parked();
     control.read_with(visual, |control, _| assert_eq!(control.value(), 0.5));
     let value = visual.debug_bounds("test-control-value").unwrap();
@@ -2701,7 +2701,7 @@ fn numeric_text_double_click_toggles_without_replacing_draft_or_emitting_value_e
     let field = visual.debug_bounds("test-control-value").unwrap();
     visual.simulate_click(field.center(), Modifiers::default());
     visual.simulate_input("0.625");
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     let at = visual.update(|window, cx| {
         control.update(cx, |control, cx| {
             control

@@ -514,28 +514,28 @@ impl EditorView {
         let mut items = vec![
             MenuItem {
                 label: if self.timeline_nav.sections.selection.len() > 1 {
-                    "duplicate as one scene · cmd-d"
+                    shortcut!("duplicate as one scene · ", cmd, "-d")
                 } else {
-                    "duplicate scene · cmd-d"
+                    shortcut!("duplicate scene · ", cmd, "-d")
                 },
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Duplicate),
             },
             MenuItem {
-                label: "cut scene · cmd-x",
+                label: shortcut!("cut scene · ", cmd, "-x"),
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Cut),
             },
             MenuItem {
-                label: "copy scene · cmd-c",
+                label: shortcut!("copy scene · ", cmd, "-c"),
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Copy),
             },
             MenuItem {
-                label: "paste scene at cursor · cmd-v",
+                label: shortcut!("paste scene at cursor · ", cmd, "-v"),
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Paste),
@@ -547,13 +547,13 @@ impl EditorView {
                 action: make(MenuKind::Delete),
             },
             MenuItem {
-                label: "rename scene · cmd-r",
+                label: shortcut!("rename scene · ", cmd, "-r"),
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Rename),
             },
             MenuItem {
-                label: "remove marker only · option-command-delete",
+                label: shortcut!("remove marker only · ", option, "-", command, "-delete"),
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Remove),
@@ -562,7 +562,7 @@ impl EditorView {
                 label: if linked_scene.is_some() {
                     "add to console as copy"
                 } else {
-                    "add to console · cmd for alias"
+                    shortcut!("add to console · ", cmd, " for alias")
                 },
                 swatch: None,
                 checked: false,
@@ -700,7 +700,7 @@ impl EditorView {
             revision,
         });
         let mut items = vec![MenuItem {
-            label: "paste scene at cursor · cmd-v",
+            label: shortcut!("paste scene at cursor · ", cmd, "-v"),
             swatch: None,
             checked: false,
             action: crate::editor::context_menu::EditorContextAction::Section(MenuAction {
@@ -830,7 +830,7 @@ impl EditorView {
                     self.capture_console_scene(
                         section,
                         None,
-                        window.modifiers().platform,
+                        window.modifiers().secondary(),
                         a.generation,
                         a.revision,
                     );

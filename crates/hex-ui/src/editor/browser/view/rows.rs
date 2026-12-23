@@ -58,7 +58,7 @@ impl EditorView {
             };
             let modifiers = click.down.modifiers;
             if click.down.button == MouseButton::Left
-                && !modifiers.platform
+                && !modifiers.secondary()
                 && !modifiers.shift
                 && let Some(current) =
                     view.painted_browser_file_index(index, &click_path, EntryKind::WaveAudio, cx)
@@ -125,7 +125,7 @@ impl EditorView {
         let drag_entity = cx.entity();
         let mut row = row.on_drag(payload.clone(), move |payload, _, window, cx| {
             let position = window.mouse_position();
-            payload.snap_modifier.set(window.modifiers().platform);
+            payload.snap_modifier.set(window.modifiers().secondary());
             payload.copy_modifier.set(window.modifiers().alt);
             cx.set_active_drag_cursor_style(drag::copy_cursor(payload.copy_modifier.get()), window);
             payload
@@ -158,7 +158,7 @@ impl EditorView {
             let pointer = event.event.position;
             let pointer_xy = (f32::from(pointer.x), f32::from(pointer.y));
             payload.last_pointer.set(Some(pointer_xy));
-            payload.snap_modifier.set(event.event.modifiers.platform);
+            payload.snap_modifier.set(event.event.modifiers.secondary());
             payload.copy_modifier.set(event.event.modifiers.alt);
             let (preview, lane_hovered) = move_entity.update(cx, |view, _| {
                 view.browser_audio_drop_position(payload, pointer_xy.0, pointer_xy.1)
@@ -254,7 +254,7 @@ impl EditorView {
                         view.select_project_sample(Some(key.clone()), cx);
                         if event.click_count == 2
                             && !event.modifiers.shift
-                            && !event.modifiers.platform
+                            && !event.modifiers.secondary()
                             && view.replacing_from_panel()
                         {
                             view.commit_replacement(cx);
@@ -440,7 +440,7 @@ impl EditorView {
                     view.browser.random_context_sample = None;
                     // A plain press on a selection might start a drag. Collapse
                     // only on a completed click, after GPUI rules out dragging.
-                    if batch && !event.modifiers.platform && !event.modifiers.shift {
+                    if batch && !event.modifiers.secondary() && !event.modifiers.shift {
                         return;
                     }
                     view.select_browser_row(current, event.modifiers);
@@ -449,7 +449,9 @@ impl EditorView {
                         cx,
                     );
                     cx.notify();
-                    if event.click_count >= 2 && !event.modifiers.shift && !event.modifiers.platform
+                    if event.click_count >= 2
+                        && !event.modifiers.shift
+                        && !event.modifiers.secondary()
                     {
                         match click_kind {
                             EntryKind::Directory if project_folder => {
@@ -459,7 +461,7 @@ impl EditorView {
                             }
                             EntryKind::Directory => view.toggle_browser_folder(
                                 click_path.clone(),
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                                 cx,
                             ),
                             EntryKind::WaveAudio => {
@@ -604,7 +606,7 @@ impl EditorView {
                         } else {
                             view.toggle_browser_folder(
                                 folder.clone(),
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                                 cx,
                             );
                         }
@@ -621,17 +623,22 @@ impl EditorView {
             None
         };
         let hint = if entry.kind != EntryKind::Directory {
-            Some("cmd+r to rename")
+            Some(shortcut!(cmd, "+r to rename"))
         } else {
-            project_folder.then_some(
-                "double-click to open latest build · right-click to set stage · cmd+r to rename",
-            )
+            project_folder.then_some(shortcut!(
+                "double-click to open latest build · right-click to set stage · ",
+                cmd,
+                "+r to rename"
+            ))
         };
         let mut opacity = 1.0;
         let mut detail = error.or_else(|| hint.map(str::to_owned));
         if let Some(info) = presentation {
             let description = info.description;
-            detail = Some(format!("{description} · + / - to vote · cmd+r to rename"));
+            detail = Some(format!(
+                shortcut!("{} · + / - to vote · ", cmd, "+r to rename"),
+                description
+            ));
             if !selected && !marked {
                 opacity = ratings::readable_opacity(
                     active_theme.color(theme::PaletteRole::Text),
@@ -730,7 +737,9 @@ impl EditorView {
                     view.select_browser_row(current, event.modifiers);
                     view.browser.results_focus.focus(window);
                     window.prevent_default();
-                    if event.click_count == 2 && !event.modifiers.shift && !event.modifiers.platform
+                    if event.click_count == 2
+                        && !event.modifiers.shift
+                        && !event.modifiers.secondary()
                     {
                         let request = view
                             .selected_track

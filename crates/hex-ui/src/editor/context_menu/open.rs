@@ -263,10 +263,16 @@ impl EditorView {
                 }
             }
             let choices = [
-                ("cut tracks · cmd+x", Action::Cut(tracks.clone())),
-                ("copy tracks · cmd+c", Action::Copy(tracks.clone())),
                 (
-                    "duplicate tracks · cmd+d",
+                    shortcut!("cut tracks · ", cmd, "+x"),
+                    Action::Cut(tracks.clone()),
+                ),
+                (
+                    shortcut!("copy tracks · ", cmd, "+c"),
+                    Action::Copy(tracks.clone()),
+                ),
+                (
+                    shortcut!("duplicate tracks · ", cmd, "+d"),
                     Action::Duplicate {
                         tracks: tracks.clone(),
                         without_clips: false,
@@ -280,7 +286,7 @@ impl EditorView {
                     },
                 ),
                 (
-                    "paste tracks · cmd+v",
+                    shortcut!("paste tracks · ", cmd, "+v"),
                     Action::Paste {
                         before: paste_before,
                     },
@@ -301,7 +307,7 @@ impl EditorView {
             }
         } else if let Some(menu) = &mut self.interaction.context_menu {
             menu.items.push(MenuItem {
-                label: "paste tracks · cmd+v",
+                label: shortcut!("paste tracks · ", cmd, "+v"),
                 swatch: None,
                 checked: false,
                 action: EditorContextAction::TrackClipboard {
@@ -423,7 +429,7 @@ impl EditorView {
         self.open_track_context_menu(position, Some(track), window, cx);
         if let Some(menu) = &mut self.interaction.context_menu {
             menu.items.push(MenuItem {
-                label: "rename track · cmd+r",
+                label: shortcut!("rename track · ", cmd, "+r"),
                 swatch: None,
                 checked: false,
                 action: EditorContextAction::RenameTrackName {
@@ -472,7 +478,7 @@ impl EditorView {
         self.append_automation_menu(device_panel::DevicePanelOwner::Return(id));
         if let Some(menu) = &mut self.interaction.context_menu {
             menu.items.push(MenuItem {
-                label: "rename track · cmd+r",
+                label: shortcut!("rename track · ", cmd, "+r"),
                 swatch: None,
                 checked: false,
                 action: EditorContextAction::RenameTrackName {
@@ -593,7 +599,7 @@ impl EditorView {
                     ),
                 ),
                 (
-                    "duplicate alias · cmd+d",
+                    shortcut!("duplicate alias · ", cmd, "+d"),
                     ClipAliasOperation::Duplicate(super::super::duplicate::DuplicateKind::Alias),
                 ),
             ];

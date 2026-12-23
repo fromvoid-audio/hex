@@ -53,7 +53,7 @@ fn search_focus_click_selects_query_and_replaces_after_real_workers(cx: &mut Tes
     cx.update(super::super::super::bind_editor_keys);
     let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     visual.simulate_input("kick hats");
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
@@ -77,7 +77,7 @@ fn search_focus_click_selects_query_and_replaces_after_real_workers(cx: &mut Tes
         assert!(view.audio_pub.pending_audio_commands.is_empty());
         assert_eq!(view.browser.playback_generation, 0);
     });
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     assert_eq!(
         selection(&editor, visual),
         0..5,
@@ -100,7 +100,7 @@ fn search_mouse_drag_keeps_partial_selection_and_first_focus_drag_wins(cx: &mut 
     cx.update(super::super::super::bind_editor_keys);
     let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     visual.simulate_input("kick hats");
     for entering in [false, true] {
         if entering {
@@ -184,9 +184,9 @@ fn search_keyboard_selection_keeps_combining_graphemes_whole(cx: &mut TestAppCon
     cx.update(super::super::super::bind_editor_keys);
     let (handle, editor, _, _directory, _) = browser_drag_fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     visual.simulate_input("İ🎛");
-    visual.simulate_keystrokes("cmd-a right left");
+    visual.simulate_keystrokes("secondary-a right left");
     assert_eq!(selection(&editor, visual), 2..2);
     visual.simulate_keystrokes("left");
     assert_eq!(
@@ -203,7 +203,7 @@ fn search_selection_clipboard_ime_empty_and_long_query_keep_text_ownership(
     cx.update(super::super::super::bind_editor_keys);
     let (handle, editor, _, _directory, _) = browser_drag_fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     visual.simulate_input("kick hats");
     let caret = caret_point(&editor, visual, 1);
     visual.simulate_click(caret, Modifiers::default());
@@ -212,17 +212,17 @@ fn search_selection_clipboard_ime_empty_and_long_query_keep_text_ownership(
         1..1,
         "already focused click positions caret"
     );
-    visual.simulate_keystrokes("shift-right shift-right shift-right cmd-c end cmd-v");
+    visual.simulate_keystrokes("shift-right shift-right shift-right secondary-c end secondary-v");
     editor.read_with(visual, |view, cx| {
         assert_eq!(view.browser.search.read(cx).text(), "kick hatsick")
     });
-    visual.simulate_keystrokes("cmd-a cmd-x");
+    visual.simulate_keystrokes("secondary-a secondary-x");
     assert_eq!(selection(&editor, visual), 0..0);
-    visual.simulate_keystrokes("cmd-v");
+    visual.simulate_keystrokes("secondary-v");
     editor.read_with(visual, |view, cx| {
         assert_eq!(view.browser.search.read(cx).text(), "kick hatsick")
     });
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     visual.update(|window, cx| {
         let input = editor.read(cx).browser.search.clone();
         input.update(cx, |input, cx| {
@@ -230,7 +230,7 @@ fn search_selection_clipboard_ime_empty_and_long_query_keep_text_ownership(
             assert_eq!(input.marked_text_range(window, cx), Some(0..4));
         });
     });
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     assert_eq!(selection(&editor, visual), 0..4);
     visual.update(|window, cx| {
         let input = editor.read(cx).browser.search.clone();
@@ -239,7 +239,7 @@ fn search_selection_clipboard_ime_empty_and_long_query_keep_text_ownership(
         });
     });
     visual.simulate_input("hat");
-    visual.simulate_keystrokes("cmd-f backspace");
+    visual.simulate_keystrokes("secondary-f backspace");
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
             view.focus.focus(window);
@@ -257,7 +257,7 @@ fn search_selection_clipboard_ime_empty_and_long_query_keep_text_ownership(
     assert_eq!(selection(&editor, visual), 0..0);
     let long = "a".repeat(300) + "🎛";
     visual.simulate_input(&long);
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     assert_eq!(selection(&editor, visual), 0..302);
     let bounds = visual.debug_bounds("browser-search").unwrap();
     // Selection follows a held pointer outside the field and releases outside safely.
@@ -286,9 +286,9 @@ fn search_selection_clipboard_ime_empty_and_long_query_keep_text_ownership(
         released,
         "hover cannot mutate released selection"
     );
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     visual.simulate_input("x");
-    visual.simulate_keystrokes("cmd-shift-t");
+    visual.simulate_keystrokes("secondary-shift-t");
     editor.read_with(visual, |view, cx| {
         assert_eq!(view.browser.search.read(cx).text(), "x");
         assert!(view.pending_requests.is_empty());
@@ -385,9 +385,9 @@ fn search_double_click_toggles_against_selection_before_first_click(cx: &mut Tes
     cx.update(super::super::super::bind_editor_keys);
     let (handle, editor, _directory, samples) = toggle_fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     visual.simulate_input("kick hats");
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     assert_eq!(selection(&editor, visual), 0..9);
     let at = caret_point(&editor, visual, 4);
     let before_requests = editor.read_with(visual, |view, _| {
@@ -472,7 +472,7 @@ fn search_empty_double_click_is_selection_only(cx: &mut TestAppContext) {
     cx.update(super::super::super::bind_editor_keys);
     let (handle, editor, _directory, _samples) = toggle_fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     let field = visual.debug_bounds("browser-search").unwrap();
     for count in [1, 3, 1] {
         double_click_at(visual, field.center(), count);
@@ -491,9 +491,9 @@ fn invalidated_pair_caller(cx: &mut TestAppContext, invalidation: &str) {
     cx.update(super::super::super::bind_editor_keys);
     let (handle, editor, _directory, _samples) = toggle_fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     visual.simulate_input("kick hats");
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     let first = caret_point(&editor, visual, 4);
     visual.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(first, MouseButton::Left, Modifiers::default());

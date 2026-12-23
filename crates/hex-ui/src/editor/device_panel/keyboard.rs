@@ -92,9 +92,9 @@ pub(in crate::editor) fn bind_keys(cx: &mut App) {
             RemoveSelectedDeviceX,
             Some("hex_device_selection && !hex_text_editing && !hex_text_input && !hex_response_graph_remove"),
         ),
-        KeyBinding::new("cmd-c", CopyDevices, Some("hex_device_selection")),
-        KeyBinding::new("cmd-x", CutDevices, Some("hex_device_selection")),
-        KeyBinding::new("cmd-v", PasteDevices, Some("hex_device_selection")),
+        KeyBinding::new("secondary-c", CopyDevices, Some("hex_device_selection")),
+        KeyBinding::new("secondary-x", CutDevices, Some("hex_device_selection")),
+        KeyBinding::new("secondary-v", PasteDevices, Some("hex_device_selection")),
         KeyBinding::new(
             "d",
             DuplicateDevices,
@@ -111,7 +111,7 @@ pub(in crate::editor) fn bind_keys(cx: &mut App) {
             Some("hex_device_selection && !hex_text_editing && !hex_text_input"),
         ),
         KeyBinding::new(
-            "cmd-a",
+            "secondary-a",
             SelectAllDevices,
             Some(
                 "hex_device_selection && !hex_text_editing && !hex_text_input && !hex_numeric_control",

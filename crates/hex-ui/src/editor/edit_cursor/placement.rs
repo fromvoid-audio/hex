@@ -177,14 +177,12 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let mut plain = modifiers;
-        plain.platform = false;
-        if plain != gpui::Modifiers::default() {
+        if modifiers.modified() && modifiers != gpui::Modifiers::secondary_key() {
             return false;
         }
         if self.arrangement_range_override_held() {
             if !cx.has_active_drag()
-                && self.prepare_tail_time_selection(x, y, lane, modifiers.platform)
+                && self.prepare_tail_time_selection(x, y, lane, modifiers.secondary())
             {
                 self.focus.focus(window);
             }
@@ -219,7 +217,7 @@ impl EditorView {
         {
             return false;
         }
-        let Some(frame) = self.cursor_frame_at(x, lane, modifiers.platform) else {
+        let Some(frame) = self.cursor_frame_at(x, lane, modifiers.secondary()) else {
             return false;
         };
         let overlay_fast_path = self.can_fast_update_empty_arrangement_cursor(window);
@@ -228,7 +226,7 @@ impl EditorView {
         self.interaction.edit_cursor_in_selected_clip = None;
         self.interaction.time_selection = None;
         self.interaction.time_selection_project_scope = false;
-        let _ = self.prepare_tail_time_selection(x, y, lane, modifiers.platform);
+        let _ = self.prepare_tail_time_selection(x, y, lane, modifiers.secondary());
         if !self.focus.is_focused(window) {
             self.focus.focus(window);
         }

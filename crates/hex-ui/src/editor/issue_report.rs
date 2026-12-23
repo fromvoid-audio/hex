@@ -186,24 +186,28 @@ fn make_summary_line(
 
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("cmd-shift-r", OpenIssueReport, None),
+        KeyBinding::new("secondary-shift-r", OpenIssueReport, None),
         KeyBinding::new("escape", CloseIssueReport, Some("hex_issue_report")),
-        KeyBinding::new("cmd-enter", SubmitIssueReport, Some("hex_issue_report")),
+        KeyBinding::new(
+            "secondary-enter",
+            SubmitIssueReport,
+            Some("hex_issue_report"),
+        ),
     ]);
     // Prevent background document-editing shortcuts from firing while the modal is open.
     cx.bind_keys(
         [
-            "cmd-alt-b",
-            "cmd-alt-t",
-            "cmd-,",
-            "cmd-z",
-            "cmd-shift-z",
-            "cmd-d",
-            "cmd-r",
-            "cmd-s",
-            "cmd-o",
-            "cmd-n",
-            "cmd-i",
+            "secondary-alt-b",
+            "secondary-alt-t",
+            "secondary-,",
+            "secondary-z",
+            "secondary-shift-z",
+            "secondary-d",
+            "secondary-r",
+            "secondary-s",
+            "secondary-o",
+            "secondary-n",
+            "secondary-i",
             "space",
         ]
         .map(|key| {
@@ -496,7 +500,7 @@ impl EditorView {
     ) {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
-        if key == "enter" && mods.platform {
+        if key == "enter" && mods.secondary() {
             cx.stop_propagation();
             self.submit_issue_report(cx);
             return;

@@ -284,12 +284,7 @@ impl EditorView {
     ) -> bool {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
-        let toggle_overview = key == "h"
-            && modifiers
-                == (Modifiers {
-                    platform: true,
-                    ..Modifiers::default()
-                });
+        let toggle_overview = key == "h" && modifiers == Modifiers::secondary_key();
         let reveal_automation = key == "a"
             && modifiers
                 == (Modifiers {
@@ -1053,7 +1048,7 @@ mod tests {
         editor.read_with(&visual, |view, _| {
             assert!(view.tracks.gain_lane.pending.is_some())
         });
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("invalid");
         editor.read_with(&visual, |view, _| {
             assert!(
@@ -1075,7 +1070,7 @@ mod tests {
         });
         visual.run_until_parked();
         visual.simulate_click(sampler_at, Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("invalid");
         editor.read_with(&visual, |view, _| {
             assert!(view.device_panel.sampler_parameter.numeric_draft_active())
@@ -1107,7 +1102,7 @@ mod tests {
             Box::leak(format!("sampler-attack-{}-value", sampler.value()).into_boxed_str());
         let position = visual.debug_bounds(selector).unwrap().center();
         visual.simulate_click(position, Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("invalid");
         editor.read_with(&visual, |view, _| {
             assert!(

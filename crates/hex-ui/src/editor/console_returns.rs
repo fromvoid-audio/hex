@@ -285,7 +285,8 @@ impl EditorView {
                 .tooltip(|_, cx| {
                     cx.new(|_| super::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::Identification,
-                        description: "return · left/right select · cmd+r rename".into(),
+                        description: shortcut!("return · left/right select · ", cmd, "+r rename")
+                            .into(),
                     })
                     .into()
                 })
@@ -746,7 +747,7 @@ mod ui_tests {
             .unwrap()
             .center();
         visual.simulate_click(field, Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("+100 db");
         visual.run_until_parked();
         editor.update(&mut visual, |view, cx| {
@@ -833,7 +834,7 @@ mod ui_tests {
             .unwrap()
             .center();
         visual.simulate_click(field, Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("-6 db");
         visual.simulate_keystrokes("enter");
         let expected = 10_f32.powf(-6.0 / 20.0);
@@ -992,10 +993,10 @@ mod ui_tests {
             .unwrap()
             .center();
         visual.simulate_click(header, Modifiers::default());
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         assert!(visual.debug_bounds("return-name-input").is_some());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("draft bus");
         visual.simulate_keystrokes("left");
         visual.run_until_parked();
@@ -1026,7 +1027,7 @@ mod ui_tests {
             .unwrap()
             .center();
         visual.simulate_click(field, Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("-8 db");
         visual.simulate_keystrokes("right");
         visual.run_until_parked();
@@ -1041,7 +1042,7 @@ mod ui_tests {
         });
         // A delayed menu answer must not create a second text draft over an
         // unfinished numeric edit, even if the canonical revision is unchanged.
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("+100 db");
         visual.update(|window, cx| {
             editor.update(cx, |view, cx| {
@@ -1084,7 +1085,7 @@ mod ui_tests {
             .unwrap()
             .center();
         visual.simulate_click(header, Modifiers::default());
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         assert!(visual.debug_bounds("return-name-input").is_none());
         assert!(visual.debug_bounds("track-name-input").is_none());
@@ -1126,10 +1127,10 @@ mod ui_tests {
             .unwrap()
             .center();
         visual.simulate_click(header, Modifiers::default());
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         assert!(visual.debug_bounds("return-name-input").is_some());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("delay bus");
         visual.simulate_keystrokes("enter");
         pump(&editor, cx, |view| {
@@ -1157,8 +1158,8 @@ mod ui_tests {
             .unwrap()
             .center();
         visual.simulate_click(header, Modifiers::default());
-        visual.simulate_keystrokes("cmd-r");
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-r");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("discard me");
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();

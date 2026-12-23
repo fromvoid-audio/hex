@@ -32,7 +32,7 @@ impl MarqueeMode {
 
     /// Mode for a marquee started by [`Self::starts`]; Cmd toggles.
     pub fn from_modifiers(modifiers: Modifiers) -> Self {
-        if modifiers.platform {
+        if modifiers.secondary() {
             Self::Toggle
         } else {
             Self::Replace
@@ -213,10 +213,7 @@ mod tests {
             shift: true,
             ..Modifiers::default()
         };
-        let cmd = Modifiers {
-            platform: true,
-            ..Modifiers::default()
-        };
+        let cmd = Modifiers::secondary_key();
         assert!(!MarqueeMode::starts(Modifiers::default()));
         assert!(!MarqueeMode::starts(cmd));
         assert!(MarqueeMode::starts(shift));
@@ -224,8 +221,7 @@ mod tests {
         assert_eq!(
             MarqueeMode::from_modifiers(Modifiers {
                 shift: true,
-                platform: true,
-                ..Modifiers::default()
+                ..Modifiers::secondary_key()
             }),
             MarqueeMode::Toggle
         );

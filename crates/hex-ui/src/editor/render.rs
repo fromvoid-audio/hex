@@ -260,7 +260,7 @@ impl Render for EditorView {
                     }
                     if key.key == "c"
                         && (!key.modifiers.modified()
-                            || key.modifiers == gpui::Modifiers::command())
+                            || key.modifiers == gpui::Modifiers::secondary_key())
                     {
                         if !event.is_held {
                             view.mark_browser_sample(!key.modifiers.modified(), window, cx);
@@ -479,7 +479,7 @@ mod tests {
         assert!(visual.debug_bounds("project-loading").is_some());
         visual.simulate_mouse_down(control.center(), MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(control.center(), MouseButton::Left, Modifiers::default());
-        visual.simulate_keystrokes("cmd-f cmd-,");
+        visual.simulate_keystrokes("secondary-f secondary-,");
         visual.run_until_parked();
         entity.update(&mut visual, |view, cx| {
             assert!(!view.gain_numeric_editing(cx));
@@ -502,10 +502,10 @@ mod tests {
         let bounds = visual.debug_bounds("gain-point-value-value").unwrap();
         visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("invalid");
         visual.run_until_parked();
-        visual.simulate_keystrokes("cmd-shift-z");
+        visual.simulate_keystrokes("secondary-shift-z");
         visual.run_until_parked();
         entity.update(&mut visual, |view, cx| {
             assert!(view.tracks.gain_lane.draft.is_none());
@@ -528,8 +528,8 @@ mod tests {
         });
         visual.run_until_parked();
         visual.simulate_keystrokes("t");
-        visual.simulate_keystrokes("cmd-,");
-        visual.simulate_keystrokes("cmd-f");
+        visual.simulate_keystrokes("secondary-,");
+        visual.simulate_keystrokes("secondary-f");
         visual.run_until_parked();
         entity.update(&mut visual, |view, cx| {
             assert!(view.update_preparing());
@@ -546,7 +546,7 @@ mod tests {
             assert!(view.diagnostics.cpu_profiler.is_open());
         });
         visual.run_until_parked();
-        visual.simulate_keystrokes("cmd-f");
+        visual.simulate_keystrokes("secondary-f");
         visual.run_until_parked();
         entity.update_in(&mut visual, |view, window, cx| {
             assert!(!view.diagnostics.cpu_profiler.is_open());
@@ -554,7 +554,7 @@ mod tests {
             assert!(view.settings.changelog.is_open());
         });
         visual.run_until_parked();
-        visual.simulate_keystrokes("cmd-,");
+        visual.simulate_keystrokes("secondary-,");
         visual.run_until_parked();
         entity.update(&mut visual, |view, _| {
             assert!(!view.settings.changelog.is_open());

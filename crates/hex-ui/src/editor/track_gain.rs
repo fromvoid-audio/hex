@@ -315,7 +315,13 @@ pub(super) fn activator_colors(theme: impl theme::ThemeSource, active: bool) -> 
 }
 
 /// Shared tooltip text for Arrangement and Console track solo buttons.
-pub(super) const SOLO_BUTTON_TOOLTIP: &str = "solo track · s isolate · shift+s toggle · alt+s clear · opt+click / shift+alt+s lock · cmd+click additive";
+pub(super) const SOLO_BUTTON_TOOLTIP: &str = shortcut!(
+    "solo track · s isolate · shift+s toggle · alt+s clear · ",
+    opt,
+    "+click / shift+alt+s lock · ",
+    cmd,
+    "+click additive"
+);
 
 /// Locked-solo palette: distinct violet fill with WCAG-checked foreground so
 /// locked group/track solos stand apart from both regular solo and activation.

@@ -558,7 +558,7 @@ pub(super) fn plot(
                                     &entry,
                                     all_points,
                                     view.timeline_nav.snap_grid
-                                        .with_platform_modifier(window.modifiers().platform),
+                                        .with_platform_modifier(window.modifiers().secondary()),
                                     viewport,
                                     rect,
                                     pos,

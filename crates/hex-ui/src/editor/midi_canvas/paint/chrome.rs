@@ -175,7 +175,7 @@ impl EditorView {
                 action,
                 grid.label(),
                 if cfg!(target_os = "macos") {
-                    "cycle midi grid: 1/4, 1/8, 1/16, 1/32, off · hold cmd to invert snapping · note edges drag free until hitting a grid line, then snap to grid"
+                    shortcut!("cycle midi grid: 1/4, 1/8, 1/16, 1/32, off · hold ", cmd, " to invert snapping · note edges drag free until hitting a grid line, then snap to grid")
                 } else {
                     "cycle midi grid: 1/4, 1/8, 1/16, 1/32, off · hold control to invert snapping · note edges drag free until hitting a grid line, then snap to grid"
                 },
@@ -204,9 +204,9 @@ impl EditorView {
                 mode(self.midi_editor.draw_pitch_locked),
                 "lock pitch",
                 if self.midi_editor.draw_pitch_locked {
-                    "pitch-locked draw · hold option for melodic draw"
+                    shortcut!("pitch-locked draw · hold ", option, " for melodic draw")
                 } else {
-                    "melodic draw · hold option for pitch-locked draw"
+                    shortcut!("melodic draw · hold ", option, " for pitch-locked draw")
                 },
                 cx.listener(|v, _, _, cx| {
                     v.midi_editor.draw_pitch_locked = !v.midi_editor.draw_pitch_locked;

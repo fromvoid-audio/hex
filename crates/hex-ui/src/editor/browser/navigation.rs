@@ -410,7 +410,7 @@ impl EditorView {
                 self.browser.selected_indices.insert(row);
             }
             self.browser.selected_index = index;
-        } else if modifiers.platform {
+        } else if modifiers.secondary() {
             if self.browser.selected_indices.is_empty() && self.browser.results_focused {
                 self.browser
                     .selected_indices

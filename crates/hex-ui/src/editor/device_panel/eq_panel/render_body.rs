@@ -406,9 +406,11 @@ pub(in crate::editor::device_panel) fn render_body(
             })),
         );
     } else {
-        bottom = bottom.child(theme::text(
-            "drag curve or double-click to add · cmd-drag anywhere",
-        ));
+        bottom = bottom.child(theme::text(shortcut!(
+            "drag curve or double-click to add · ",
+            cmd,
+            "-drag anywhere"
+        )));
     }
     let body = bottom;
     let sidebar = crate::device_composition::eq_sidebar(

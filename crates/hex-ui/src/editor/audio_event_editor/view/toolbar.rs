@@ -273,7 +273,13 @@ pub(super) fn event_controls(
             waveform::button(
                 active_theme,
                 grid.label(),
-                "event grid · cmd+4 toggle · hold cmd to invert snap",
+                shortcut!(
+                    "event grid · ",
+                    cmd,
+                    "+4 toggle · hold ",
+                    cmd,
+                    " to invert snap"
+                ),
                 ("audio-event-grid", 0),
             )
             .rounded(px(2.))
@@ -291,7 +297,7 @@ pub(super) fn event_controls(
             waveform::button(
                 active_theme,
                 "−",
-                "zoom out audio events · cmd+minus",
+                shortcut!("zoom out audio events · ", cmd, "+minus"),
                 ("audio-event-zoom-out", 0),
             )
             .rounded(px(2.))
@@ -305,7 +311,7 @@ pub(super) fn event_controls(
             waveform::button(
                 active_theme,
                 "+",
-                "zoom audio events · cmd+plus",
+                shortcut!("zoom audio events · ", cmd, "+plus"),
                 ("audio-event-zoom-in", 0),
             )
             .rounded(px(2.))

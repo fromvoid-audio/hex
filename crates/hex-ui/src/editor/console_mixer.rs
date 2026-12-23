@@ -471,7 +471,7 @@ impl EditorView {
                 if event.modifiers().alt {
                     view.toggle_solo_lock(id);
                 } else {
-                    view.toggle_solo(id, !event.modifiers().platform);
+                    view.toggle_solo(id, !event.modifiers().secondary());
                 }
                 cx.notify();
             }));
@@ -795,7 +795,7 @@ mod tests {
         let field_id = selector(second, ids[1], "-value");
         let field = visual.debug_bounds(field_id).unwrap().center();
         visual.simulate_click(field, Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("unfinished");
         visual.run_until_parked();
         let next = visual.debug_bounds("console-return-next").unwrap().center();

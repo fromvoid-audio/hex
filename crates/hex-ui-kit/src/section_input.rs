@@ -1,7 +1,7 @@
 //! Section header/body routing; hosts retain capture, selection and edit custody.
 
 /// Section edit keys keep copy and marker intent distinct from live snap inversion.
-/// Control remains an optional alias for snap inversion, including marker edits.
+/// On macOS only, physical Control remains a separate snap inversion alias.
 pub struct EditModifiers {
     pub marker_only: bool,
     pub copy_content: bool,
@@ -10,9 +10,10 @@ pub struct EditModifiers {
 impl From<gpui::Modifiers> for EditModifiers {
     fn from(modifiers: gpui::Modifiers) -> Self {
         Self {
-            marker_only: modifiers.alt && modifiers.platform,
-            copy_content: modifiers.alt && !modifiers.platform,
-            invert_snap: modifiers.control || (modifiers.platform && !modifiers.alt),
+            marker_only: modifiers.alt && modifiers.secondary(),
+            copy_content: modifiers.alt && !modifiers.secondary(),
+            invert_snap: (cfg!(target_os = "macos") && modifiers.control)
+                || (modifiers.secondary() && !modifiers.alt),
         }
     }
 }
@@ -51,24 +52,30 @@ mod tests {
 
     #[test]
     fn section_edit_keys_have_distinct_modes_and_a_control_snap_alias() {
-        for control in [false, true] {
-            for shift in [false, true] {
-                for (platform, alt, marker_only, copy_content, invert_snap) in [
-                    (false, false, false, false, false),
-                    (true, false, false, false, true),
-                    (false, true, false, true, false),
-                    (true, true, true, false, false),
-                ] {
-                    let actual = EditModifiers::from(gpui::Modifiers {
-                        platform,
-                        alt,
-                        control,
-                        shift,
-                        ..gpui::Modifiers::default()
-                    });
+        for shift in [false, true] {
+            for (key, alt, marker_only, copy_content, invert_snap) in [
+                (false, false, false, false, false),
+                (true, false, false, false, true),
+                (false, true, false, true, false),
+                (true, true, true, false, false),
+            ] {
+                let mut modifiers = if key {
+                    gpui::Modifiers::secondary_key()
+                } else {
+                    gpui::Modifiers::none()
+                };
+                modifiers.alt = alt;
+                modifiers.shift = shift;
+                let actual = EditModifiers::from(modifiers);
+                assert_eq!(actual.marker_only, marker_only);
+                assert_eq!(actual.copy_content, copy_content);
+                assert_eq!(actual.invert_snap, invert_snap);
+                if cfg!(target_os = "macos") {
+                    modifiers.control = true;
+                    let actual = EditModifiers::from(modifiers);
                     assert_eq!(actual.marker_only, marker_only);
                     assert_eq!(actual.copy_content, copy_content);
-                    assert_eq!(actual.invert_snap, invert_snap || control);
+                    assert!(actual.invert_snap);
                 }
             }
         }

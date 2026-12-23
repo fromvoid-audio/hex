@@ -698,7 +698,7 @@ impl EditorView {
                 let pointer = event.event.position;
                 let pointer = (f32::from(pointer.x), f32::from(pointer.y));
                 payload.last_pointer.set(Some(pointer));
-                payload.snap_modifier.set(event.event.modifiers.platform);
+                payload.snap_modifier.set(event.event.modifiers.secondary());
                 let (preview, lane_hovered) = entity.update(cx, |view, _| {
                     view.browser_audio_drop_position(payload, pointer.0, pointer.1)
                 });
@@ -725,7 +725,7 @@ impl EditorView {
                 let pointer = event.event.position;
                 let pointer = (f32::from(pointer.x), f32::from(pointer.y));
                 payload.last_pointer.set(Some(pointer));
-                payload.snap_modifier.set(event.event.modifiers.platform);
+                payload.snap_modifier.set(event.event.modifiers.secondary());
                 payload.copy_modifier.set(event.event.modifiers.alt);
                 cx.set_active_drag_cursor_style(
                     super::drag::copy_cursor(payload.copy_modifier.get()),

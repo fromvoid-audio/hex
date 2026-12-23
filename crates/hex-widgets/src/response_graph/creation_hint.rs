@@ -116,7 +116,7 @@ impl ResponseGraph {
             (curve_position, ResponseGraphCreationTrigger::Grab)
         } else if self.marquee_start == MarqueeStart::Blank
             && self.creation_drag_enabled
-            && modifiers == Modifiers::command()
+            && modifiers == Modifiers::secondary_key()
         {
             (position, ResponseGraphCreationTrigger::Grab)
         } else {

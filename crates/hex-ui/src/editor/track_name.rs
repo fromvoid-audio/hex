@@ -180,12 +180,12 @@ impl TrackNameState {
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(
-            "cmd-r",
+            "secondary-r",
             RenameTrack,
             Some("hex_track_header && !hex_text_editing"),
         ),
         KeyBinding::new(
-            "cmd-r",
+            "secondary-r",
             RenameTrack,
             Some("hex_return_header && !hex_text_editing"),
         ),
@@ -207,7 +207,7 @@ pub(super) fn bind_keys(cx: &mut App) {
             Some("hex_track_header && !hex_text_editing"),
         ),
         KeyBinding::new(
-            "cmd-a",
+            "secondary-a",
             SelectAllHeaderTracks,
             Some(
                 "hex_track_header && !hex_text_editing && !hex_text_input && !hex_numeric_control",
@@ -1040,7 +1040,7 @@ mod tests {
         visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert!(view.normalized_time_selection().is_some());
@@ -1049,7 +1049,7 @@ mod tests {
 
         visual.simulate_click(lane.center(), Modifiers::default());
         visual.run_until_parked();
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         assert!(visual.debug_bounds("track-name-input").is_some());
         visual.simulate_input("Drums");
@@ -1086,7 +1086,7 @@ mod tests {
         visual.simulate_mouse_down(blank, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(blank, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         assert!(visual.debug_bounds("track-name-input").is_some());
         visual.simulate_input("Verse S 🎹");
@@ -1133,7 +1133,7 @@ mod tests {
             &mut visual,
             Box::leak(format!("track-name-{}", track.value()).into_boxed_str()),
         );
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         visual.simulate_input("discard");
         visual.simulate_keystrokes("escape");
@@ -1145,7 +1145,7 @@ mod tests {
             &mut visual,
             Box::leak(format!("clip-name-{}", clip.value()).into_boxed_str()),
         );
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert!(view.tracks.name.edit.is_none());
@@ -1166,7 +1166,7 @@ mod tests {
             &mut visual,
             Box::leak(format!("track-name-{}", track.value()).into_boxed_str()),
         );
-        visual.simulate_keystrokes("down cmd-r");
+        visual.simulate_keystrokes("down secondary-r");
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert_eq!(
@@ -1174,7 +1174,7 @@ mod tests {
                 Target::Track(target)
             )
         });
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         editor.read_with(&visual, |view, _| {
             assert_eq!(
                 view.tracks.name.edit.as_ref().unwrap().target,
@@ -1185,7 +1185,7 @@ mod tests {
         visual.update(|window, cx| {
             editor.read_with(cx, |view, cx| view.browser.search.read(cx).focus(window))
         });
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("secondary-r");
         editor.read_with(&visual, |view, _| {
             assert!(view.tracks.name.edit.is_none());
             assert!(view.interaction.clip_name_edit.is_none());

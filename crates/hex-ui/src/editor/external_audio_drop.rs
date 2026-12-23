@@ -83,7 +83,7 @@ impl EditorView {
         let snap = self
             .timeline_nav
             .snap_grid
-            .with_platform_modifier(window.modifiers().platform);
+            .with_platform_modifier(window.modifiers().secondary());
         let start = browser_start(
             &state.project,
             viewport.start,

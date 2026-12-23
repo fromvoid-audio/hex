@@ -725,7 +725,7 @@ mod tests {
         visual.update(|window, cx| toggle.read(cx).focus.focus(window));
 
         // Modified Space/Enter must not toggle and must propagate to parent.
-        visual.simulate_keystrokes("cmd-enter");
+        visual.simulate_keystrokes("secondary-enter");
         visual.simulate_keystrokes("shift-space");
         assert!(!toggle.read_with(cx, |t, _| t.checked()));
         assert_eq!(parent_keys.get(), 2);

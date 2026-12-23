@@ -167,7 +167,7 @@ impl State {
 }
 
 pub(super) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("cmd-shift-l", OpenChangelog, None)]);
+    cx.bind_keys([KeyBinding::new("secondary-shift-l", OpenChangelog, None)]);
     cx.bind_keys([KeyBinding::new(
         "enter",
         OpenChangelog,
@@ -187,21 +187,21 @@ pub(super) fn bind_keys(cx: &mut App) {
     // remains the editor-wide transport shortcut.
     cx.bind_keys(
         [
-            "cmd-alt-b",
-            "cmd-alt-t",
-            "cmd-,",
+            "secondary-alt-b",
+            "secondary-alt-t",
+            "secondary-,",
             "backspace",
             "delete",
-            "cmd-z",
-            "cmd-shift-z",
-            "cmd-x",
-            "cmd-v",
+            "secondary-z",
+            "secondary-shift-z",
+            "secondary-x",
+            "secondary-v",
             "v",
-            "cmd-d",
+            "secondary-d",
             "d",
             "i",
-            "cmd-r",
-            "cmd-h",
+            "secondary-r",
+            "secondary-h",
             "h",
             "l",
             "w",
@@ -664,7 +664,7 @@ mod ui_tests {
     ) {
         let (_directory, mut visual, editor) = fixture(cx);
         editor.update_in(&mut visual, |view, window, _cx| view.focus.focus(window));
-        visual.simulate_keystrokes("cmd-shift-l");
+        visual.simulate_keystrokes("secondary-shift-l");
         visual.run_until_parked();
         assert!(visual.debug_bounds("changelog-notes").is_some());
         let embedded: serde_json::Value =
@@ -786,7 +786,7 @@ mod ui_tests {
         editor.read_with(&visual, |view, _| {
             assert!(view.settings.changelog.scroll.offset().y < px(0.0))
         });
-        visual.simulate_keystrokes("backspace space cmd-z");
+        visual.simulate_keystrokes("backspace space secondary-z");
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert!(view.settings.changelog.open);

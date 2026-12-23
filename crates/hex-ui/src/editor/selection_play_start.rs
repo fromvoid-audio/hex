@@ -305,7 +305,7 @@ mod tests {
         let target = editor.read_with(&visual, |view, _| position(view, 16));
         let marker_modifiers = Modifiers {
             alt: true,
-            ..Modifiers::command()
+            ..Modifiers::secondary_key()
         };
         visual.simulate_mouse_down(down, MouseButton::Left, marker_modifiers);
         visual.simulate_mouse_move(target, MouseButton::Left, marker_modifiers);
@@ -332,7 +332,7 @@ mod tests {
                 "neither edit seeks playback"
             );
         });
-        visual.simulate_keystrokes("cmd-d");
+        visual.simulate_keystrokes("secondary-d");
         let event = editor.update(&mut visual, |view, _| next(&view.service));
         assert!(event.error.is_none(), "{:?}", event.error);
         editor.update(&mut visual, |view, cx| {

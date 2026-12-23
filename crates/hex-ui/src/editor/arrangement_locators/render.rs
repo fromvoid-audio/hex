@@ -504,7 +504,7 @@ impl EditorView {
                     if !phase.bubble()
                         || event.button != MouseButton::Left
                         || event.modifiers.alt
-                        || event.modifiers.control
+                        || (cfg!(target_os = "macos") && event.modifiers.control)
                         || !crate::editor::arrangement::bounds_or_leading_buffer_contains(
                             bounds,
                             event.position,
@@ -520,7 +520,7 @@ impl EditorView {
                             f32::from(event.position.x),
                             f32::from(event.position.y),
                             bounds,
-                            event.modifiers.platform,
+                            event.modifiers.secondary(),
                             event.modifiers.shift,
                         ) {
                             view.focus.focus(window);
@@ -545,7 +545,10 @@ impl EditorView {
                             if event.pressed_button == Some(MouseButton::Left)
                                 && view.timeline_nav.locators.focus.is_focused(window)
                             {
-                                view.update_locator_drag(event.position, event.modifiers.platform);
+                                view.update_locator_drag(
+                                    event.position,
+                                    event.modifiers.secondary(),
+                                );
                             } else {
                                 view.timeline_nav.locators.drag = None;
                             }
@@ -561,7 +564,7 @@ impl EditorView {
                                 crate::editor::edit_cursor::TimelineHoverSurface::LocatorStrip,
                                 event.position,
                                 bounds,
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                             )
                         } else {
                             view.clear_timeline_cursor_hover(Some(
@@ -587,7 +590,7 @@ impl EditorView {
                             return false;
                         }
                         if view.timeline_nav.locators.focus.is_focused(window) {
-                            view.update_locator_drag(event.position, event.modifiers.platform);
+                            view.update_locator_drag(event.position, event.modifiers.secondary());
                             view.finish_locator_drag();
                         } else {
                             view.timeline_nav.locators.drag = None;
@@ -615,9 +618,12 @@ impl EditorView {
             .tooltip(|_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Help,
-                    description:
-                        "click to place cursor · drag to select time across all tracks · hold cmd to invert snap"
-                            .into(),
+                    description: shortcut!(
+                        "click to place cursor · drag to select time across all tracks · hold ",
+                        cmd,
+                        " to invert snap"
+                    )
+                    .into(),
                 })
                 .into()
             })
@@ -626,23 +632,29 @@ impl EditorView {
                 crate::editor::edit_cursor::TimelineHoverSurface::LocatorStrip,
                 viewport,
                 active_theme,
-            ))
-            .children(self.timeline_nav.locators.visible_adds(viewport).map(|frame| {
-                div()
-                    .id(("pending-locator-play", frame))
-                    .debug_selector(move || format!("locator-play-pending-{frame}"))
-                    .absolute()
-                    .left(relative(position(frame, viewport)))
-                    .top_0()
-                    .w(px(12.0))
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(10.0))
-                    .text_color(rgb(self.locator_color_at_frame(frame, active_theme)))
-                    .child(theme::text("▶"))
-            }))
+            ));
+        let lane = lane
+            .children(
+                self.timeline_nav
+                    .locators
+                    .visible_adds(viewport)
+                    .map(|frame| {
+                        div()
+                            .id(("pending-locator-play", frame))
+                            .debug_selector(move || format!("locator-play-pending-{frame}"))
+                            .absolute()
+                            .left(relative(position(frame, viewport)))
+                            .top_0()
+                            .w(px(12.0))
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.0))
+                            .text_color(rgb(self.locator_color_at_frame(frame, active_theme)))
+                            .child(theme::text("▶"))
+                    }),
+            )
             .children(markers.iter().enumerate().map(|(index, row)| {
                 let source = Source {
                     generation: self.project_generation,
@@ -657,13 +669,19 @@ impl EditorView {
                     .get(index + 1)
                     .map_or(1.0, |next| position(next.frame, viewport));
                 let available = ((next - x) * width - 13.0).clamp(0.0, 160.0);
-                let selected = self.timeline_nav.locators.selected == Some((source.generation, source.id));
+                let selected =
+                    self.timeline_nav.locators.selected == Some((source.generation, source.id));
                 let name_edit = self
-                    .timeline_nav.locators
+                    .timeline_nav
+                    .locators
                     .name
                     .as_ref()
                     .filter(|edit| edit.source.id == row.id && edit.source.current(self));
-                let locators=state.project.arrangement_locators();let note=locators.binary_search_by_key(&original,|l|l.frame()).ok().and_then(|i|locators[i].review());
+                let locators = state.project.arrangement_locators();
+                let note = locators
+                    .binary_search_by_key(&original, |l| l.frame())
+                    .ok()
+                    .and_then(|i| locators[i].review());
                 let label = if let Some(edit) = name_edit {
                     let input_width = width.min(140.0);
                     let input_left = ((1.0 - x) * width - input_width).min(12.0);
@@ -681,9 +699,14 @@ impl EditorView {
                         .max_w(px(available))
                         .truncate()
                         .cursor(self.arrangement_tool_pointer_cursor(gpui::CursorStyle::Arrow))
-                        .child(match note{
-                             None=>theme::text(&row.name),
-                             Some(r)=>theme::text(format!("{} {} · {}",if r.resolved{"[x]"}else{"[ ]"},r.text,row.name)),
+                        .child(match note {
+                            None => theme::text(&row.name),
+                            Some(r) => theme::text(format!(
+                                "{} {} · {}",
+                                if r.resolved { "[x]" } else { "[ ]" },
+                                r.text,
+                                row.name
+                            )),
                         })
                         .on_mouse_down(
                             MouseButton::Left,
@@ -692,7 +715,8 @@ impl EditorView {
                                     return;
                                 }
                                 if source.current(view) {
-                                    view.timeline_nav.locators.selected = Some((source.generation, source.id));
+                                    view.timeline_nav.locators.selected =
+                                        Some((source.generation, source.id));
                                     view.timeline_nav.locators.focus.focus(window);
                                     if event.click_count >= 2 {
                                         view.begin_locator_name(source, window, cx);
@@ -714,16 +738,38 @@ impl EditorView {
                     .text_size(px(10.0))
                     .id(("locator-flag", id))
                     .text_color(rgb(self.locator_color(row, frame, active_theme)))
-                    .when(selected, |el| el
-                        .bg(rgb(theme::color_in(active_theme, theme::PaletteRole::Secondary)))
-                        .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::OnSecondary))))
-                    .when(!selected, |el| el.hover(move |style| style
-                        .bg(rgb(theme::color_in(active_theme, theme::PaletteRole::Hover)))
-                        .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))))
-                    .on_mouse_down(MouseButton::Right,cx.listener(move|v,_,w,cx|{
-                        if source.current(v){v.begin_review(original,w,cx);}
-                        cx.stop_propagation();
-                    }))
+                    .when(selected, |el| {
+                        el.bg(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Secondary,
+                        )))
+                        .text_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::OnSecondary,
+                        )))
+                    })
+                    .when(!selected, |el| {
+                        el.hover(move |style| {
+                            style
+                                .bg(rgb(theme::color_in(
+                                    active_theme,
+                                    theme::PaletteRole::Hover,
+                                )))
+                                .text_color(rgb(theme::color_in(
+                                    active_theme,
+                                    theme::PaletteRole::Text,
+                                )))
+                        })
+                    })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |v, _, w, cx| {
+                            if source.current(v) {
+                                v.begin_review(original, w, cx);
+                            }
+                            cx.stop_propagation();
+                        }),
+                    )
                     .child(
                         div()
                             .id(("locator-play", id))
@@ -738,7 +784,11 @@ impl EditorView {
                                     gpui::CursorStyle::PointingHand,
                                 ),
                             )
-                            .child(crate::editor::arrangement_seek::launch_triangle(self.locator_launch_queued(original), "queued-locator-launch", None))
+                            .child(crate::editor::arrangement_seek::launch_triangle(
+                                self.locator_launch_queued(original),
+                                "queued-locator-launch",
+                                None,
+                            ))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
@@ -751,7 +801,8 @@ impl EditorView {
                                         && !view.persistence.opening_project
                                         && !view.persistence.close_prompt_open
                                         && view.timeline_nav.locators.pending.is_none()
-                                        && !view.timeline_nav.locators.naming() && view.timeline_nav.locators.promotion.is_none()
+                                        && !view.timeline_nav.locators.naming()
+                                        && view.timeline_nav.locators.promotion.is_none()
                                     {
                                         view.clear_timeline_cursor_hover(None);
                                         view.timeline_nav.locators.selected =

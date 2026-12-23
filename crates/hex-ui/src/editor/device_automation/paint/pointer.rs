@@ -130,7 +130,7 @@ impl EditorView {
         let grid = self
             .timeline_nav
             .snap_grid
-            .with_platform_modifier(event.modifiers.platform);
+            .with_platform_modifier(event.modifiers.secondary());
         let transform_hit = if !entry.is_discrete()
             && !event.modifiers.alt
             && let Some(range) = lanes
@@ -181,7 +181,7 @@ impl EditorView {
         if let Some(grabbed) = hit {
             if event.click_count == 2
                 && !event.modifiers.shift
-                && !event.modifiers.platform
+                && !event.modifiers.secondary()
                 && !event.modifiers.alt
             {
                 let mut next = points.to_vec();
@@ -397,8 +397,8 @@ impl EditorView {
                     return;
                 };
                 let free = moved
-                    .map(|event| event.modifiers.platform)
-                    .or_else(|| released.map(|event| event.modifiers.platform))
+                    .map(|event| event.modifiers.secondary())
+                    .or_else(|| released.map(|event| event.modifiers.secondary()))
                     .unwrap_or(false);
                 let fine = moved
                     .map(|event| event.modifiers.shift)

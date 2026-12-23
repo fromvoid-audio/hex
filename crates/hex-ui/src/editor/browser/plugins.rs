@@ -558,7 +558,11 @@ impl EditorView {
                     let hint = if cancelling {
                         "cancel scan"
                     } else {
-                        "scan for new or changed vst3 · option-click to rescan all · executes trusted plugin code"
+                        shortcut!(
+                            "scan for new or changed vst3 · ",
+                            option,
+                            "-click to rescan all · executes trusted plugin code"
+                        )
                     };
                     layout::browser_label_tooltip(hint, cx)
                 })

@@ -248,7 +248,7 @@ impl EditorView {
                 *payload.grab_delta.borrow_mut() = delta;
                 let pointer_x = f32::from(window.mouse_position().x);
                 payload.last_pointer_x.set(Some(pointer_x));
-                payload.snap_modifier.set(window.modifiers().platform);
+                payload.snap_modifier.set(window.modifiers().secondary());
                 payload.stretch_modifier.set(window.modifiers().shift);
                 // The mode is fixed here: option repeats, ahead of shift-stretch.
                 payload
@@ -354,7 +354,7 @@ impl EditorView {
                 *payload.grab_delta.borrow_mut() = delta;
                 let pointer_x = f32::from(window.mouse_position().x);
                 payload.last_pointer_x.set(Some(pointer_x));
-                payload.snap_modifier.set(window.modifiers().platform);
+                payload.snap_modifier.set(window.modifiers().secondary());
                 payload.stretch_modifier.set(window.modifiers().shift);
                 // The mode is fixed here: option repeats, ahead of shift-stretch.
                 payload
@@ -391,7 +391,7 @@ impl EditorView {
         }
         let pointer_x = f32::from(event.position.x);
         drag.last_pointer_x.set(Some(pointer_x));
-        drag.snap_modifier.set(event.modifiers.platform);
+        drag.snap_modifier.set(event.modifiers.secondary());
         drag.stretch_modifier.set(event.modifiers.shift);
         self.update_trim_preview(drag, pointer_x, cx);
     }
@@ -409,7 +409,7 @@ impl EditorView {
         }
         let pointer_x = f32::from(event.position.x);
         drag.last_pointer_x.set(Some(pointer_x));
-        drag.snap_modifier.set(event.modifiers.platform);
+        drag.snap_modifier.set(event.modifiers.secondary());
         drag.stretch_modifier.set(event.modifiers.shift);
         self.update_midi_trim_preview(drag, pointer_x, cx);
     }

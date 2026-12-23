@@ -544,18 +544,18 @@ mod ui_tests {
             assert!(tempo.right() <= metronome.left());
             // Verify pruned edit/file/track/navigation buttons are absent from the toolbar.
             for removed in [
-                "import audio · cmd+i",
-                "export wav · cmd+shift+e",
+                shortcut!("import audio · ", cmd, "+i"),
+                shortcut!("export wav · ", cmd, "+shift+e"),
                 "split selection edges or edit cursor · e",
-                "undo · cmd+z",
-                "redo · cmd+shift+z",
+                shortcut!("undo · ", cmd, "+z"),
+                shortcut!("redo · ", cmd, "+shift+z"),
                 "add track",
-                "add four-beat midi clip · cmd+shift+m",
+                shortcut!("add four-beat midi clip · ", cmd, "+shift+m"),
                 "remove selected track",
                 "pan left · alt+left",
                 "pan right · alt+right",
-                "zoom in · cmd++",
-                "zoom out · cmd+-",
+                shortcut!("zoom in · ", cmd, "++"),
+                shortcut!("zoom out · ", cmd, "+-"),
                 "audio-input-picker",
                 "audio-monitor-toggle",
             ] {
@@ -779,7 +779,7 @@ mod ui_tests {
                         );
                     }
                     for selector in [
-                        "project tuning · cmd+alt+t",
+                        shortcut!("project tuning · ", cmd, "+alt+t"),
                         "toggle metronome",
                         "transport-loop-toggle",
                         "automation-view-toggle",

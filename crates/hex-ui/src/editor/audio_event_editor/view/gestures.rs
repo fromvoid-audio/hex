@@ -18,8 +18,8 @@ pub(super) fn attach_pointer_handlers(
             if view.edit_pending() || !view.event_context_current() {
                 return;
             }
-            let Some(position) =
-                view.event_pointer_position(f32::from(event.position.x), event.modifiers.platform)
+            let Some(position) = view
+                .event_pointer_position(f32::from(event.position.x), event.modifiers.secondary())
             else {
                 return;
             };
@@ -241,22 +241,22 @@ pub(super) fn attach_actions(root: Stateful<Div>, cx: &mut Context<EditorView>) 
         cx.notify();
     }))
     .on_action(cx.trace(|view, _: &crate::editor::MoveLeft, window, cx| {
-        view.event_nudge(false, false, window.modifiers().platform);
+        view.event_nudge(false, false, window.modifiers().secondary());
         cx.stop_propagation();
         cx.notify();
     }))
     .on_action(cx.trace(|view, _: &crate::editor::MoveRight, window, cx| {
-        view.event_nudge(true, false, window.modifiers().platform);
+        view.event_nudge(true, false, window.modifiers().secondary());
         cx.stop_propagation();
         cx.notify();
     }))
     .on_action(cx.trace(|view, _: &crate::editor::TrimLeft, window, cx| {
-        view.event_nudge(false, true, window.modifiers().platform);
+        view.event_nudge(false, true, window.modifiers().secondary());
         cx.stop_propagation();
         cx.notify();
     }))
     .on_action(cx.trace(|view, _: &crate::editor::TrimRight, window, cx| {
-        view.event_nudge(true, true, window.modifiers().platform);
+        view.event_nudge(true, true, window.modifiers().secondary());
         cx.stop_propagation();
         cx.notify();
     }))

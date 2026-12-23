@@ -314,7 +314,7 @@ impl EditorView {
         let grid = self
             .timeline_nav
             .snap_grid
-            .with_platform_modifier(modifiers.platform);
+            .with_platform_modifier(modifiers.secondary());
         let tempo = state.project.tempo_map();
         let Some(nearest) = tempo
             .frame_to_beat(frame)

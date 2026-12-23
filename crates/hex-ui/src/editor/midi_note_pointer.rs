@@ -201,7 +201,7 @@ impl EditorView {
                 return true;
             }
             let prev_pitch_delta = g.pitch_delta();
-            let updated = g.update(point, modifiers.platform);
+            let updated = g.update(point, modifiers.secondary());
             changed |= updated;
             if updated && g.kind() == HitKind::Move && g.pitch_delta() != prev_pitch_delta {
                 let bank = g.preview_audition_bank::<{ hex_live_input::MAX_NOTE_AUDITION_NOTES }>();
@@ -222,7 +222,7 @@ impl EditorView {
         if let Some(g) = &mut self.midi_editor.note_gesture {
             let prev_pitch = g.preview.pitch;
             let updated =
-                midi_drag::update_with_modifier(g, point[0], point[1], modifiers.platform);
+                midi_drag::update_with_modifier(g, point[0], point[1], modifiers.secondary());
             changed |= updated;
             if updated
                 && matches!(g.kind, GestureKind::Move { .. })
@@ -247,7 +247,7 @@ impl EditorView {
         let clip = key.frame.clip;
         if let Some(mut g) = self.midi_editor.group_gesture.take() {
             let prev_pitch_delta = g.pitch_delta();
-            let updated = g.update(point, modifiers.platform);
+            let updated = g.update(point, modifiers.secondary());
             if updated
                 && g.kind() == HitKind::Move
                 && g.pitch_delta() != prev_pitch_delta
@@ -344,7 +344,7 @@ impl EditorView {
             return;
         }
         let prev_pitch = g.preview.pitch;
-        midi_drag::update_with_modifier(&mut g, point[0], point[1], modifiers.platform);
+        midi_drag::update_with_modifier(&mut g, point[0], point[1], modifiers.secondary());
         if matches!(g.kind, GestureKind::Move { .. }) && g.preview.pitch != prev_pitch {
             let _ = self.audition_midi_preview_bank(clip, &[(g.preview.pitch, g.velocity)]);
         }

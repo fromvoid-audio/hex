@@ -25,12 +25,12 @@ pub(super) fn resolve(
     physical: ScrollDelta,
 ) -> Option<WheelNav> {
     let finite_nonzero = |value: f32| value.is_finite() && value != 0.0;
-    if modifiers.platform || modifiers.alt {
+    if modifiers.secondary() || modifiers.alt {
         let zoom = -f32::from(physical.pixel_delta(px(ZOOM_LINE_PX)).y);
         if !finite_nonzero(zoom) {
             return None;
         }
-        return Some(if modifiers.platform {
+        return Some(if modifiers.secondary() {
             WheelNav::ZoomTime(zoom)
         } else {
             // The pitch viewport takes positive displacement for larger rows.
@@ -63,10 +63,13 @@ mod tests {
 
     fn mods(platform: bool, alt: bool, shift: bool) -> Modifiers {
         Modifiers {
-            platform,
             alt,
             shift,
-            ..Modifiers::default()
+            ..if platform {
+                Modifiers::secondary_key()
+            } else {
+                Modifiers::default()
+            }
         }
     }
 

@@ -321,7 +321,7 @@ fn graph_x_removal_is_opt_in_and_does_not_consume_modified_keys(cx: &mut TestApp
         cx.notify();
     });
     visual.run_until_parked();
-    visual.simulate_keystrokes("cmd-x");
+    visual.simulate_keystrokes("secondary-x");
     assert!(!phases.borrow().contains(&ResponseGraphPhase::Remove));
     visual.simulate_keystrokes("x");
     assert_eq!(

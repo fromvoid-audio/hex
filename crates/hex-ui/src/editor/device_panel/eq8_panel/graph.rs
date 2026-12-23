@@ -210,8 +210,9 @@ fn handle_graph_event(
             2 => 3 + lane,
             _ => 0,
         };
-        let command_q =
-            event.modifiers.platform && !event.modifiers.alt && !event.modifiers.control;
+        let command_q = event.modifiers.secondary()
+            && !event.modifiers.alt
+            && (!cfg!(target_os = "macos") || !event.modifiers.control);
         let second = if band_kind(view, device, &device_view, bank, band)
             .is_some_and(|kind| kind >= 3)
             || command_q
