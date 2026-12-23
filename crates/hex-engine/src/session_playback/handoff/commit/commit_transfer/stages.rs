@@ -405,7 +405,7 @@ impl SessionPlayback {
         self.tails
             .receiver_power_off_slots
             .copy_from_slice(receiver_power_off_slots);
-        for (index, route) in self.scratch.routes.iter().enumerate() {
+        for (index, route) in self.scratch.routes.iter_mut().enumerate() {
             let old_index = previous
                 .route_state
                 .routes
@@ -441,6 +441,21 @@ impl SessionPlayback {
                 let old_track = &previous.revision.arrangement().tracks()[old_index];
                 let track = &self.revision.arrangement().tracks()[index];
                 let rate = self.revision.arrangement().sample_rate();
+                let old_route = previous.route_state.routes[old_index];
+                if previous.clocks.playing
+                    && !timing_changed
+                    && route.owner == RouteOwner::Arrangement
+                    && old_route.owner == RouteOwner::Arrangement
+                {
+                    route.clip_fade = clip_fade::FadeRamp::handoff(
+                        old_track,
+                        track,
+                        old_route.clip_fade,
+                        arrangement_cut,
+                        previous.clocks.performance_frame,
+                        rate,
+                    );
+                }
                 // Shared sources fade individual contributors upstream of the receiver.
                 let independent_track = old_track.source_id == track.source_id
                     && !previous.revision.source_routing().is_shared(old_index)

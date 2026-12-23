@@ -232,16 +232,24 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                 timing: Some(revision.session().timing()),
                 interactive_onset_floor,
             };
-            if let Some(fade) =
-                loop_fade.filter(|fade| fade.intersects(arrangement_frame, output.len()))
-            {
+            let seam = loop_fade.filter(|fade| fade.intersects(arrangement_frame, output.len()));
+            let ramp = route.active_clip_fade(arrangement_frame, performance_frame);
+            if seam.is_some() || ramp.is_some() {
                 if !matches!(stage, SourceStage::Instrument) {
                     if output.len() > 256 {
                         return Err(SessionPlaybackError::DeviceRuntime);
                     }
                     let mut scratch = [[0.0; 2]; 256];
                     let audio = &mut scratch[..output.len()];
-                    if raw {
+                    if let Some(ramp) = ramp.filter(|_| !source_mix.muted) {
+                        ramp.render(
+                            track,
+                            arrangement_frame,
+                            audio,
+                            pages.as_deref_mut(),
+                            source_mix,
+                        )
+                    } else if raw {
                         track.render_raw_audio(arrangement_frame, audio, pages.as_deref_mut())
                     } else if !source_mix.muted {
                         if let Some(page_provider) = pages.as_deref_mut() {
@@ -257,7 +265,9 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                         Ok(())
                     }
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                    fade.apply(arrangement_frame, audio);
+                    if let Some(fade) = seam {
+                        fade.apply(arrangement_frame, audio);
+                    }
                     for (target, sample) in output.iter_mut().zip(audio.iter()) {
                         target[0] += sample[0];
                         target[1] += sample[1];

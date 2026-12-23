@@ -321,6 +321,7 @@ mod tests {
             retired_browser_start: None,
             midi_paste: None,
             audio_release: None,
+            clip_fade: None,
             last_source_frame: SourceFrameBits::from_frame(outgoing),
             jump_crossfade_outgoing: Some(SourceFrameBits::from_frame(outgoing)),
         }

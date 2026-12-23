@@ -114,6 +114,9 @@ impl SessionPlayback {
                 };
                 if ctx.playing {
                     let direct_overwrite = matches!(route.owner, RouteOwner::Arrangement)
+                        && route
+                            .active_clip_fade(ctx.arrangement_frame, ctx.performance_frame)
+                            .is_none()
                         && route.audio_release.is_none()
                         && self
                             .aux_routers

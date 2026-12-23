@@ -19,6 +19,27 @@ use std::sync::atomic::AtomicU8;
 // At 48 kHz the arrangement loop tapers its final 128 frames. Compare every
 // sample against that envelope independently of publication scheduling.
 fn assert_loop_pcm(h: &ResidentHarness, level: f32) -> [hex_engine::Frame; 64] {
+    assert_loop_block(h, |_| level)
+}
+
+// h.applied rendered the first block after the source changed. Check the
+// rest of the 5 ms route fade, including any loop seam under the ramp.
+#[track_caller]
+fn assert_loop_replacement(h: &ResidentHarness, unchanged: f32, changed: f32) {
+    for block in 1..4 {
+        assert_loop_block(h, |offset| {
+            unchanged + changed * replacement_gain(block * 64 + offset)
+        });
+    }
+    assert_loop_pcm(h, unchanged + changed);
+}
+
+fn replacement_gain(offset: usize) -> f32 {
+    (offset + 1).min(240) as f32 / 240.0
+}
+
+#[track_caller]
+fn assert_loop_block(h: &ResidentHarness, level: impl Fn(usize) -> f32) -> [hex_engine::Frame; 64] {
     let start = h
         .audio
         .as_ref()
@@ -35,7 +56,7 @@ fn assert_loop_pcm(h: &ResidentHarness, level: f32) -> [hex_engine::Frame; 64] {
         } else {
             1.0
         };
-        let expected = level * gain;
+        let expected = level(offset) * gain;
         assert!(
             frame.iter().all(|sample| (*sample - expected).abs() < 1e-5),
             "loop frame {position}: {frame:?}, expected {expected}"
@@ -226,7 +247,7 @@ fn held_file_replacement_is_private_restores_on_bad_decode_and_commits_once() {
         report.source_origin,
         ResidentSourceOrigin::ClipSamplePreview
     );
-    assert_loop_pcm(&h, 0.125);
+    assert_loop_replacement(&h, 0.0, 0.125);
     let query = h.run(Request::QueryDeviceAutomationCloseSafety { request_id: 1 });
     assert_eq!(query.state.project, looped.state.project);
     assert_eq!(query.state.revision, looped.state.revision);
@@ -236,9 +257,10 @@ fn held_file_replacement_is_private_restores_on_bad_decode_and_commits_once() {
             ..choice.clone()
         });
     let (restored, _) = h.applied(preview);
-    assert_loop_pcm(&h, 0.25);
+    assert_loop_replacement(&h, 0.0, 0.25);
     h.service.audition_arrangement_file(choice.clone());
     let (preview, _) = h.applied(restored);
+    assert_loop_replacement(&h, 0.0, 0.125);
     h.service.finish_arrangement_sample_audition();
     let committed = h.run(choice.request());
     assert!(committed.error.is_none(), "{:?}", committed.error);
@@ -251,7 +273,7 @@ fn held_file_replacement_is_private_restores_on_bad_decode_and_commits_once() {
         clip
     );
     let (applied, metadata) = h.applied(applied);
-    assert_loop_pcm(&h, 0.25);
+    assert_loop_replacement(&h, 0.0, 0.25);
 
     // Event previews stage new media under the retained root, while the
     // container still references first.wav.
@@ -264,7 +286,7 @@ fn held_file_replacement_is_private_restores_on_bad_decode_and_commits_once() {
     };
     h.service.audition_arrangement_file(event.clone());
     let (preview, _) = h.applied(applied);
-    assert_loop_pcm(&h, 0.0625);
+    assert_loop_replacement(&h, 0.0, 0.0625);
     h.service.finish_arrangement_sample_audition();
     let committed = h.run(event.request());
     assert!(committed.error.is_none(), "{:?}", committed.error);
@@ -322,16 +344,17 @@ fn held_sample_replacement_is_private_cancellable_and_commits_once() {
         report.source_origin,
         ResidentSourceOrigin::ClipSamplePreview
     );
-    assert_loop_pcm(&h, 0.25);
+    assert_loop_replacement(&h, 0.125, 0.125);
     let query = h.run(Request::QueryDeviceAutomationCloseSafety { request_id: 1 });
     assert_eq!(query.state.project.snapshot(), original);
     assert_eq!(query.state.revision, looped.state.revision);
     h.service.audition_arrangement_sample(None);
     let (restored, _) = h.applied(preview);
-    assert_loop_pcm(&h, 0.375);
+    assert_loop_replacement(&h, 0.125, 0.25);
 
     h.service.audition_arrangement_sample(Some(choice));
     let (preview, _) = h.applied(restored);
+    assert_loop_replacement(&h, 0.125, 0.125);
     h.service
         .audition_arrangement_sample(Some(ArrangementSampleAudition {
             expected_asset: choice.asset,
@@ -339,9 +362,10 @@ fn held_sample_replacement_is_private_cancellable_and_commits_once() {
             ..choice
         }));
     let (restored, _) = h.applied(preview);
-    assert_loop_pcm(&h, 0.375);
+    assert_loop_replacement(&h, 0.125, 0.25);
     h.service.audition_arrangement_sample(Some(choice));
     let (preview, _) = h.applied(restored);
+    assert_loop_replacement(&h, 0.125, 0.125);
     h.service.finish_arrangement_sample_audition();
     let committed = h.run(Request::Edit(choice.command()));
     assert!(committed.error.is_none(), "{:?}", committed.error);
@@ -350,7 +374,7 @@ fn held_sample_replacement_is_private_cancellable_and_commits_once() {
     assert_loop_pcm(&h, 0.25);
     assert_eq!(h.run(Request::Undo).state.project.snapshot(), original);
     h.applied(committed);
-    assert_loop_pcm(&h, 0.375);
+    assert_loop_replacement(&h, 0.125, 0.25);
 }
 
 // The installation callback has consumed the first 64 frames of the
@@ -359,8 +383,8 @@ fn held_sample_replacement_is_private_cancellable_and_commits_once() {
 fn check_preview_fade(h: &ResidentHarness, unchanged: f32, changed: f32) {
     for index in 1..4 {
         for (offset, frame) in h.render().into_iter().enumerate() {
-            let elapsed = index * 64 + offset + 1;
-            let expected = unchanged + changed * elapsed.min(240) as f32 / 240.0;
+            let elapsed = index * 64 + offset;
+            let expected = unchanged + changed * replacement_gain(elapsed);
             assert!(
                 frame.iter().all(|v| (*v - expected).abs() < 1e-5),
                 "fade frame {elapsed}: {frame:?}, expected {expected}"
@@ -1659,24 +1683,37 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
             event_shape,
         ),
     ] {
+        let replaces_pcm = matches!(edit, GainEdit::EventFade { .. });
         hold(&h, edit);
         (applied, _) = advance_clip_preview(&mut h, applied);
         let status = h.audio.as_ref().unwrap().status().unwrap();
         let start = status.position.load(Acquire);
         assert!(start < fade.fade_in());
-        for (i, frame) in h.render().iter().enumerate() {
-            let expected = 0.25 * fade.gain_at(start + i as u64);
-            assert!(
-                (frame[0] - expected).abs() < 1e-5,
-                "held fade at {start}+{i}: {} vs {expected}",
-                frame[0]
-            );
+        // Clip envelopes keep the source and settle within the installation
+        // block. Editing one event of this split clip replaces its composed
+        // PCM, so the existing 5 ms route fade multiplies the event envelope.
+        let blocks = if replaces_pcm { 3 } else { 1 };
+        for block in 0..blocks {
+            for (i, frame) in h.render().iter().enumerate() {
+                let offset = block * 64 + i;
+                let scale = if replaces_pcm {
+                    replacement_gain(64 + offset)
+                } else {
+                    1.0
+                };
+                let expected = 0.25 * fade.gain_at(start + offset as u64) * scale;
+                assert!(
+                    frame.iter().all(|v| (*v - expected).abs() < 1e-5),
+                    "held fade at {start}+{offset}: {frame:?} vs {expected}"
+                );
+            }
         }
-        assert_eq!(status.position.load(Acquire), start + 64);
+        assert_eq!(status.position.load(Acquire), start + blocks as u64 * 64);
         assert!(h.service.try_event().is_err());
     }
     h.service.audition_arrangement_gain(None);
     (applied, _) = advance_clip_preview(&mut h, applied);
+    check_preview_fade(&h, 0.0, 0.25);
     assert_audio(&h, ClipGain::UNITY);
     for millidb in [-6_000, -12_000] {
         let gain = ClipGain::new(millidb).unwrap();
@@ -1706,6 +1743,7 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
     );
     let (preview, report) = advance_clip_preview(&mut h, applied);
     assert_eq!(report.source_origin, ResidentSourceOrigin::ClipGainPreview);
+    check_preview_fade(&h, 0.0, 0.25 * gain.linear());
     assert_audio(&h, gain);
     h.service.finish_arrangement_gain_audition();
     assert_audio(&h, gain);
@@ -1723,6 +1761,7 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
     let undone = h.run(Request::Undo);
     assert_eq!(undone.state.project.snapshot(), original);
     advance_clip_preview(&mut h, committed);
+    check_preview_fade(&h, 0.0, 0.25);
     assert_audio(&h, ClipGain::UNITY);
 }
 
@@ -5586,6 +5625,35 @@ fn loaded_resident_tuning_and_preview_seek_use_actual_sources_and_keep_refused_o
         cancel: Arc::new(AtomicBool::new(false)),
     });
     (applied, _) = h.applied(applied);
+    // First load defaults to a one-shot trigger. This fixture needs note-off
+    // to end the monitor voice before checking the authored overlay alone.
+    let instrument = loaded
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap();
+    let state = hex_engine::patch_sampler_parameter_on_control(
+        hex_engine::SamplerParameter::Mode,
+        instrument.state(),
+        0.0,
+    )
+    .unwrap();
+    let state = hex_engine::patch_sampler_parameter_on_control(
+        hex_engine::SamplerParameter::ReleaseMs,
+        &state,
+        0.0,
+    )
+    .unwrap();
+    let gated = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument.id(),
+            state,
+        },
+    )));
+    assert!(gated.error.is_none());
+    (applied, _) = h.applied(applied);
     let placed = h.run(Request::Edit(Command::from(
         hex_project::MidiCommand::PlaceMidiClip {
             track,
@@ -8112,6 +8180,10 @@ fn held_variation_retargets_and_restores_the_original_mix() {
         );
         // Observe the seam on every run, independent of publication timing.
         let level = 0.25 * 10_f32.powf(db as f32 / 20000.);
+        // The second edit only changes gain on the same pitched source.
+        if db == -6000 {
+            assert_loop_replacement(&h, 0.0, level);
+        }
         for _ in 0..8192 / 64 {
             assert_loop_pcm(&h, level);
         }
@@ -8121,7 +8193,7 @@ fn held_variation_retargets_and_restores_the_original_mix() {
     assert_eq!(query.state.revision, original.state.revision);
     h.service.audition_variation(None);
     let (restored, _) = h.applied(last);
-    assert_loop_pcm(&h, 0.25);
+    assert_loop_replacement(&h, 0.0, 0.25);
     assert!(!h.service.holds_variation(&candidate(-12000)));
     assert!(
         !h.service
@@ -8133,6 +8205,7 @@ fn held_variation_retargets_and_restores_the_original_mix() {
     let final_choice = candidate(-3000);
     assert!(h.service.audition_variation(Some(final_choice.clone())));
     let (preview, _) = h.applied(restored);
+    assert_loop_replacement(&h, 0.0, 0.25 * 10_f32.powf(-0.15));
     assert!(h.service.holds_variation(&final_choice));
     h.service.finish_variation_audition();
     let changed = h.run(Request::Edit(final_choice.command()));
@@ -8142,5 +8215,5 @@ fn held_variation_retargets_and_restores_the_original_mix() {
     assert_loop_pcm(&h, 0.25 * 10_f32.powf(-0.15));
     assert_eq!(h.run(Request::Undo).state.project, original.state.project);
     h.applied(committed);
-    assert_loop_pcm(&h, 0.25);
+    assert_loop_replacement(&h, 0.0, 0.25);
 }
