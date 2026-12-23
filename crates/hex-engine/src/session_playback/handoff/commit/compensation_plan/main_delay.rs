@@ -353,7 +353,7 @@ impl SessionPlayback {
         // same generator ledger in stream demand and at the actual cut.
         let retained_restart = force_restart
             && foreign_handoff.requires_clock_continuity
-            && ((restart == Restart::Ordinary && running_restart)
+            && ((matches!(restart, Restart::Ordinary | Restart::MidiChase) && running_restart)
                 || (confirmed_insert && mapped_main_clock && same_periodic_timing))
             && foreign_handoff.retains_instrument_clocks(
                 &previous.revision,
@@ -472,6 +472,19 @@ impl SessionPlayback {
             restart_return_prefixes,
             compatible_instrument_loop_edit,
             running_restart,
+            // A new oscillator does not invalidate already rendered audio
+            // queued on the same timeline and signal graph.
+            keep_chase_history: restart == Restart::MidiChase
+                && running_restart
+                && same_base_timing
+                && old_loop_region == new_loop_region
+                && planned_transfer == Some(1)
+                && fresh_history.is_none()
+                && self
+                    .compensation
+                    .as_ref()
+                    .zip(previous.compensation.as_ref())
+                    .is_some_and(|(new, old)| new.graph.compatible(&old.graph)),
             preserve_restart_clock,
             keep_foreign_gates,
             carried_cut,

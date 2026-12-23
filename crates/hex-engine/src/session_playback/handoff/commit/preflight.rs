@@ -102,7 +102,10 @@ impl SessionPlayback {
         let confirmed_insert = matches!(restart, Restart::ConfirmedInsert { .. });
         let force_restart = matches!(
             restart,
-            Restart::Ordinary | Restart::Baked | Restart::ConfirmedInsert { force: true }
+            Restart::Ordinary
+                | Restart::MidiChase
+                | Restart::Baked
+                | Restart::ConfirmedInsert { force: true }
         );
         let continuous_insert =
             self.handoff_policy.require_continuous_insert && previous.clocks.playing;

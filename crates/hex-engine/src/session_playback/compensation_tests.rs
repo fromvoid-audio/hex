@@ -3828,3 +3828,80 @@ fn live_duplicate_handoff_profile() {
         samples[50], samples[95]
     );
 }
+
+#[test]
+fn live_pitch_edit_keeps_other_track_compensation_pcm() {
+    use hex_lattice_contract::NativeDeviceMetadata;
+    use hex_project::{Command, Created, MidiCommand};
+    let mut f = fixture(&[&[7], &[]], 1024);
+    let track = f.tracks[0];
+    for audio in f.media.values_mut() {
+        *audio = Audio::new(48000, vec![[0.25, -0.25]; 1024]).unwrap();
+    }
+    f.editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_devices::fm4::device::FM4_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
+        .unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::SetTrackGains {
+            gains: vec![(track, 0.0)],
+        }))
+        .unwrap();
+    let Created::Clip(clip) = f
+        .editor
+        .execute(Command::from(MidiCommand::PlaceMidiClipWithNotes {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+            notes: vec![hex_project::MidiNoteInsert {
+                active: true,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }],
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    let note = f.editor.project().midi_clip(clip).unwrap().notes()[0].id();
+    let mut playing = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut block = [[0.0; 2]; 128];
+    playing.render(&mut block).unwrap();
+    assert_eq!(block[127], [0.25, -0.25]);
+    for pitch in [61, 62, 60] {
+        f.editor
+            .execute(Command::from(MidiCommand::UpdateMidiNote {
+                note,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch,
+                channel: 0,
+                velocity: 100,
+            }))
+            .unwrap();
+        let mut next = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
+        let cursor = playing.performance_frame();
+        let report = next.inherit_state_live(&mut playing, None).unwrap();
+        assert_eq!(next.performance_frame(), cursor);
+        next.render(&mut block).unwrap();
+        for (frame, sample) in block.iter().enumerate() {
+            assert_eq!(
+                *sample,
+                [0.25, -0.25],
+                "pitch {pitch} frame {frame} restart {}",
+                report.running_audio_restart
+            );
+        }
+        playing = next;
+    }
+}
