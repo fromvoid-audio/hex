@@ -2063,9 +2063,9 @@ fn verified_stream_and_effect_share_candidate_reservation(limiter: bool) {
 #[test]
 fn grouping_cut_up_file_backed_clips_commits_previews_undoes_and_reopens() {
     let files = Files::new();
-    let media = files.wav("stem.wav", 48_000, 4_096, 4_096);
+    let media = files.wav("stem.wav", 48_000, 5_000, 4_096);
     // Small resident frame limit forces ordinary Resident mode to keep the
-    // 4096-frame stem file-backed (`VerifiedFile`), matching multi-stem songs.
+    // 5000-frame stem file-backed (`VerifiedFile`), matching multi-stem songs.
     let service = Service::new(48_000, 16, 16).unwrap();
     next(&service);
     run(
@@ -2095,7 +2095,7 @@ fn grouping_cut_up_file_backed_clips_commits_previews_undoes_and_reopens() {
         &service,
         Request::Edit(Command::from(hex_project::ClipCommand::SplitClip {
             clip,
-            frame: 1_000,
+            frame: 1_500,
         })),
     );
     let Created::Clip(middle) = first_split.created.unwrap() else {
@@ -2105,7 +2105,7 @@ fn grouping_cut_up_file_backed_clips_commits_previews_undoes_and_reopens() {
         &service,
         Request::Edit(Command::from(hex_project::ClipCommand::SplitClip {
             clip: middle,
-            frame: 2_500,
+            frame: 3_000,
         })),
     );
     let Created::Clip(right) = second_split.created.unwrap() else {

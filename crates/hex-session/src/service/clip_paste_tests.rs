@@ -516,7 +516,7 @@ fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
     for cut in [false, true] {
         check_live_paste(&wav.path, cut);
     }
-    let wav = TempWav::new(8_192, 64);
+    let wav = TempWav::new(8_192, 1_500);
     check_live_range_cut(&wav.path);
 }
 
@@ -527,11 +527,12 @@ fn check_live_range_cut(path: &std::path::Path) {
     let imported = run(&service, Request::Import(path.to_owned()));
     let track = imported.state.project.tracks()[0].id();
     let mut playing = latest.lock().unwrap().take().unwrap();
-    playing.apply(hex_engine::playback::PlaybackCommand::Seek(4_080));
+    playing.apply(hex_engine::playback::PlaybackCommand::Seek(4_592));
     playing.apply(hex_engine::playback::PlaybackCommand::Play);
     let mut block = [[0.0; 2]; 16];
     playing.render(&mut block).unwrap();
-    let range = hex_project::TimeRange::new(vec![track], 64, 128).unwrap();
+    // Leave at least 1/64 on each side of both the cut and overwrite.
+    let range = hex_project::TimeRange::new(vec![track], 1_500, 3_000).unwrap();
     let cut = run(&service, Request::CutTimeRange(range));
     assert_eq!(cut.state.project.tracks()[0].clips().len(), 2);
     let mut after_cut = latest.lock().unwrap().take().unwrap();
@@ -539,7 +540,7 @@ fn check_live_range_cut(path: &std::path::Path) {
         .try_inherit_runtime_in_control_context(&mut playing, Some(0), Some(0))
         .unwrap();
     let frame = after_cut.position();
-    assert_eq!(frame, 4_096);
+    assert_eq!(frame, 4_608);
     after_cut.render(&mut block).unwrap();
     let pasted = run(
         &service,
@@ -555,11 +556,9 @@ fn check_live_range_cut(path: &std::path::Path) {
     );
     let clips = pasted.state.project.tracks()[0].clips();
     assert_eq!(clips.len(), 4);
-    assert!(
-        clips.iter().any(|clip| clip.start() == frame
-            && clip.duration() == 64
-            && clip.source_offset() == 64)
-    );
+    assert!(clips.iter().any(|clip| clip.start() == frame
+        && clip.duration() == 1_500
+        && clip.source_offset() == 1_500));
     let mut next = latest.lock().unwrap().take().unwrap();
     next.bind_browser_audition_transport(7, 1);
     next.try_inherit_runtime_in_control_context(&mut after_cut, Some(0), Some(0))
