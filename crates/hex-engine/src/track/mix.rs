@@ -138,7 +138,8 @@ impl TrackSoloSelection {
             }
         }
         // Source contributors are ordinary tracks. Their own selected flags
-        // remain unchanged when admitting the receiver's group path.
+        // remain unchanged when admitting the receiver's group and output paths.
+        let mut receiver_path = [false; hex_project::MAX_TRACKS];
         for (index, track) in tracks.iter().enumerate() {
             if !selected[index] {
                 continue;
@@ -158,6 +159,7 @@ impl TrackSoloSelection {
             else {
                 continue;
             };
+            receiver_path[receiver_index] = true;
             let mut cursor = parents[receiver_index];
             for _ in 0..tracks.len() {
                 let Some(current) = cursor else {
@@ -172,7 +174,7 @@ impl TrackSoloSelection {
         // covers the rest), so each unselected destination is visited once.
         if has_track_output {
             for (index, &target) in effective_target[..tracks.len()].iter().enumerate() {
-                if !selected[index] {
+                if !selected[index] && !receiver_path[index] {
                     continue;
                 }
                 let mut cursor = target;
