@@ -80,7 +80,7 @@ fn append_audio(
         let removed = matches!(transform, Transform::Delete { .. })
             && start_frame <= source_start
             && source_end <= end_frame;
-        if removed {
+        if removed || !old.keep_frame_fragment(source_start, source_end, original.duration())? {
             continue;
         }
         let retained = crate::edit::retained_audio_fragment(
@@ -135,6 +135,17 @@ fn append_audio(
             let Some(destination) = destination.filter(|_| source_start < end) else {
                 continue;
             };
+            if end != source_end
+                && !new.keep_frame_fragment(
+                    destination,
+                    destination
+                        .checked_add(end - source_start)
+                        .ok_or(Invalid("section copy end overflow"))?,
+                    original.duration(),
+                )?
+            {
+                continue;
+            }
             let is_copy = duplicate_length.is_some() && destination_index == 1;
             let id = if !is_copy && !kept_original_id {
                 kept_original_id = true;
@@ -235,7 +246,7 @@ pub(in crate::arrangement_sections) fn transform_midi(
             .map(|(a, b)| (a, b, false))
             .chain(duplicate.map(|(a, b)| (a, b, true)))
         {
-            if a >= b {
+            if !crate::clip_length::keep_beat_fragment(a, b, original.length()) {
                 continue;
             }
             if *clip_count >= crate::MAX_CLIPS {

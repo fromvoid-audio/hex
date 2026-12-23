@@ -2618,3 +2618,76 @@ fn duplicate_preserves_touching_musical_clips_with_rounded_beat_overlap() {
     assert!(editor.undo());
     assert_eq!(editor.project().tracks()[0].clips(), before);
 }
+
+#[test]
+fn section_copy_discards_new_slivers_and_keeps_exact_minimum_and_whole_samples() {
+    // At 8 kHz and 120 bpm, one sixty-fourth is exactly 250 frames.
+    for tail in [1, 249, 250] {
+        let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
+        for frames in [4_000 + tail, 8] {
+            editor
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                    name: format!("sample {frames}"),
+                    path: format!("{frames}.wav").into(),
+                    sample_rate: 8_000,
+                    frames,
+                }))
+                .unwrap();
+        }
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "midi".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        editor
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: b(0),
+                length: BeatTime::from_ratio(4_000 + tail, 4_000).unwrap(),
+            }))
+            .unwrap();
+        let id = section(&mut editor, "intro", 0, 1);
+        let next = section(&mut editor, "tail", 1, 2);
+        let before = editor.project().clone();
+        let count = if tail == 250 { 2 } else { 1 };
+        for edit in [
+            hex_project::SectionCommand::ReorderSectionBefore {
+                section: next,
+                before: id,
+            },
+            hex_project::SectionCommand::PasteArrangementSection {
+                clipboard: before.capture_arrangement_section(next).unwrap().into(),
+                at: b(2),
+                gap_name: "gap".into(),
+                gap_color: ElementColor::Blue,
+            },
+        ] {
+            let layout = before.preview_section_layout(&Command::from(edit)).unwrap();
+            assert_eq!(layout.tracks()[0].clips().len(), count);
+            assert_eq!(layout.tracks()[2].midi_clips().len(), count);
+        }
+        let duplicate = Command::from(hex_project::SectionCommand::DuplicateArrangementSection(id));
+        let preview = editor.stage_preview(duplicate.clone()).unwrap();
+        editor.execute(duplicate).unwrap();
+        let rows = editor.project().tracks();
+        assert_eq!(preview.tracks(), rows);
+        let count = count + 1;
+        assert_eq!(rows[0].clips().len(), count, "audio tail {tail}");
+        assert_eq!(
+            rows[1]
+                .clips()
+                .iter()
+                .map(|clip| clip.duration())
+                .collect::<Vec<_>>(),
+            [8, 8]
+        );
+        assert_eq!(rows[2].midi_clips().len(), count, "midi tail {tail}");
+        assert!(editor.undo());
+        assert_eq!(editor.project().tracks(), before.tracks());
+        assert!(editor.redo());
+        assert_eq!(editor.project().tracks(), preview.tracks());
+    }
+}
