@@ -372,3 +372,46 @@ fn duplicate_periodic_midi_counts_only_concurrent_releases() {
     );
     MUTABLE_VOICE_CAPACITY_OVERRIDE.with(|limit| limit.set(None));
 }
+
+#[test]
+fn three_note_loop_with_cropped_last_gate_counts_only_concurrent_voices() {
+    let id = hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
+    let definition = mutable_definition(id, 8);
+    let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
+    let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
+    let mut snapshot = with_test_instrument(&project(1.0, 0, 1 << 30), id, 0).snapshot();
+    snapshot.session = Default::default();
+    fn first_clip(content: &mut TrackContentSnapshot) -> &mut MidiClipSnapshot {
+        match content {
+            TrackContentSnapshot::Instrument(clips)
+            | TrackContentSnapshot::Hybrid {
+                midi_clips: clips, ..
+            } => &mut clips[0],
+            TrackContentSnapshot::Audio(_) => panic!("instrument fixture"),
+        }
+    }
+    let clip = first_clip(&mut snapshot.tracks[0].content);
+    // Two attacks at the downbeat. Only the longer note is still sounding
+    // when the third starts at 12/16. The last cycle ends at 14/16.
+    clip.looping = true;
+    clip.loop_end_raw = 1 << 32;
+    clip.length_raw = (3 << 32) + (14 << 28);
+    for (pitch, start, duration) in [(62, 0, 13), (64, 12, 3)] {
+        let mut note = clip.notes[0].clone();
+        note.id = snapshot.next_id;
+        snapshot.next_id += 1;
+        note.pitch = pitch;
+        note.start_raw = start << 28;
+        note.duration_raw = duration << 28;
+        clip.notes.push(note);
+    }
+    MUTABLE_VOICE_CAPACITY_OVERRIDE.with(|limit| limit.set(Some(2)));
+    let project = Project::from_snapshot(snapshot.clone()).unwrap();
+    prepared_with_registry(&project, &registry).unwrap();
+    first_clip(&mut snapshot.tracks[0].content).notes[0].duration_raw = 13 << 28;
+    assert_eq!(
+        prepared_with_registry(&Project::from_snapshot(snapshot).unwrap(), &registry).unwrap_err(),
+        crate::Invalid("midi voice density exceeds the instrument capacity per track")
+    );
+    MUTABLE_VOICE_CAPACITY_OVERRIDE.with(|limit| limit.set(None));
+}
