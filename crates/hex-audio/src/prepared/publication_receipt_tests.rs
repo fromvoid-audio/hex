@@ -100,14 +100,16 @@ fn fresh_runtime_fence_accepts_empty_and_exact_active_snapshots() {
 #[test]
 fn cancelled_fresh_publication_returns_candidate_and_allows_successor() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    control.publish(graph().0).unwrap();
+    let (active, original) = graph();
+    control.publish(active).unwrap();
     control.command(PlaybackCommand::Play).unwrap();
     callback.begin_block();
     let active_revision = control.status.applied_revision.load(Acquire);
     let fence = control.capture_fresh_runtime_fence().unwrap();
+    let (candidate, cancelled) = graph_with_frame([0.91, -0.83]);
     let candidate_revision = control
         .publish_with_policy(
-            graph_with_frame([0.91, -0.83]).0,
+            candidate,
             PublicationPolicy::InstallFreshRuntimeIfUnchanged(fence),
         )
         .unwrap();
@@ -138,9 +140,23 @@ fn cancelled_fresh_publication_returns_candidate_and_allows_successor() {
     assert_eq!(output, [[0.25; 2]], "the old runtime remains active");
     assert_eq!(control.reclaim(), 1, "the candidate retires to control");
 
+    assert!(cancelled.upgrade().is_none());
     let successor = control.publish(graph_with_frame([0.5, -0.4]).0).unwrap();
-    callback.begin_block();
+    // The successor replaces live PCM. The original owns all 240 frames
+    // of the 5 ms fade at 48 kHz, even after a cancelled publication.
+    for _ in 0..3 {
+        begin_outcome_test_block(&mut callback);
+        callback.render(&mut [[0.0; 2]; 80]).unwrap();
+        assert_eq!(
+            control.status.applied_revision.load(Acquire),
+            active_revision
+        );
+        assert!(control.status.publication_pending.load(Acquire));
+        assert_eq!(control.reclaim(), 0);
+    }
+    begin_outcome_test_block(&mut callback);
     assert_eq!(control.status.applied_revision.load(Acquire), successor);
+    assert!(original.upgrade().is_some());
     assert_eq!(
         control.cancel_fresh_runtime_publication(candidate_revision),
         FreshRuntimeCancellationResult::UnknownRevision
@@ -150,6 +166,7 @@ fn cancelled_fresh_publication_returns_candidate_and_allows_successor() {
         1,
         "the replaced graph retires to control"
     );
+    assert!(original.upgrade().is_none());
     control.request_shutdown();
     callback.begin_block();
     control.reclaim();
