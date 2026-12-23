@@ -1659,24 +1659,37 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
             event_shape,
         ),
     ] {
+        let replaces_pcm = matches!(edit, GainEdit::EventFade { .. });
         hold(&h, edit);
         (applied, _) = advance_clip_preview(&mut h, applied);
         let status = h.audio.as_ref().unwrap().status().unwrap();
         let start = status.position.load(Acquire);
         assert!(start < fade.fade_in());
-        for (i, frame) in h.render().iter().enumerate() {
-            let expected = 0.25 * fade.gain_at(start + i as u64);
-            assert!(
-                (frame[0] - expected).abs() < 1e-5,
-                "held fade at {start}+{i}: {} vs {expected}",
-                frame[0]
-            );
+        // Clip envelopes keep the source and settle within the installation
+        // block. Editing one event of this split clip replaces its composed
+        // PCM, so the existing 5 ms route fade multiplies the event envelope.
+        let blocks = if replaces_pcm { 3 } else { 1 };
+        for block in 0..blocks {
+            for (i, frame) in h.render().iter().enumerate() {
+                let offset = block * 64 + i;
+                let scale = if replaces_pcm {
+                    (64 + offset + 1).min(240) as f32 / 240.0
+                } else {
+                    1.0
+                };
+                let expected = 0.25 * fade.gain_at(start + offset as u64) * scale;
+                assert!(
+                    frame.iter().all(|v| (*v - expected).abs() < 1e-5),
+                    "held fade at {start}+{offset}: {frame:?} vs {expected}"
+                );
+            }
         }
-        assert_eq!(status.position.load(Acquire), start + 64);
+        assert_eq!(status.position.load(Acquire), start + blocks as u64 * 64);
         assert!(h.service.try_event().is_err());
     }
     h.service.audition_arrangement_gain(None);
     (applied, _) = advance_clip_preview(&mut h, applied);
+    check_preview_fade(&h, 0.0, 0.25);
     assert_audio(&h, ClipGain::UNITY);
     for millidb in [-6_000, -12_000] {
         let gain = ClipGain::new(millidb).unwrap();
@@ -1706,6 +1719,7 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
     );
     let (preview, report) = advance_clip_preview(&mut h, applied);
     assert_eq!(report.source_origin, ResidentSourceOrigin::ClipGainPreview);
+    check_preview_fade(&h, 0.0, 0.25 * gain.linear());
     assert_audio(&h, gain);
     h.service.finish_arrangement_gain_audition();
     assert_audio(&h, gain);
@@ -1723,6 +1737,7 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
     let undone = h.run(Request::Undo);
     assert_eq!(undone.state.project.snapshot(), original);
     advance_clip_preview(&mut h, committed);
+    check_preview_fade(&h, 0.0, 0.25);
     assert_audio(&h, ClipGain::UNITY);
 }
 
