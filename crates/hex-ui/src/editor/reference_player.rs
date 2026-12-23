@@ -715,7 +715,7 @@ impl EditorView {
         changed
     }
 
-    pub(super) fn reference_clear_track(&mut self, cx: &mut Context<Self>) {
+    fn retire_reference_media(&mut self, cx: &mut Context<Self>) {
         if let Some(audio) = self.audio.as_mut() {
             audio.control.reference_clear();
         }
@@ -724,6 +724,10 @@ impl EditorView {
             .project_spectrum
             .set_compare_reference(false);
         self.refresh_project_insight_display(cx);
+    }
+
+    pub(super) fn reference_clear_track(&mut self, cx: &mut Context<Self>) {
+        self.retire_reference_media(cx);
         self.enqueue(Request::Edit(Command::from(
             TrackCommand::ClearReferenceTrack,
         )));
@@ -907,41 +911,41 @@ impl EditorView {
             ))
         });
 
+        let rp = &self.device_panel.reference_player;
+        let has_media = rp.loaded_key.is_some()
+            || rp.loading_key.is_some()
+            || rp.monitor_reference
+            || rp.compare_spectrum;
         let Some((key, offline, gain_millidb, active_slot)) = target else {
-            let had_any = self.device_panel.reference_player.loaded_key.is_some()
-                || self.device_panel.reference_player.loading_key.is_some()
-                || self.device_panel.reference_player.monitor_reference
-                || self.device_panel.reference_player.compare_spectrum;
-            if had_any {
-                if let Some(audio) = self.audio.as_mut() {
-                    audio.control.reference_clear();
-                }
-                self.device_panel.reference_player.reset_media();
-                self.device_panel
-                    .project_spectrum
-                    .set_compare_reference(false);
-                self.refresh_project_insight_display(cx);
+            if has_media {
+                self.retire_reference_media(cx);
             }
-            return had_any;
+            return has_media;
         };
 
         if offline {
-            let was_monitoring = self.device_panel.reference_player.monitor_reference;
-            let changed = self.device_panel.reference_player.loaded_key.is_some()
-                || was_monitoring
-                || self.device_panel.reference_player.error.is_none();
-            if self.device_panel.reference_player.loaded_key.is_some() || was_monitoring {
-                if let Some(audio) = self.audio.as_mut() {
-                    audio.control.reference_clear();
-                }
-                self.device_panel.reference_player.reset_media();
-                if was_monitoring {
-                    self.refresh_project_insight_display(cx);
-                }
+            let changed = has_media || rp.error.is_none();
+            if has_media {
+                self.retire_reference_media(cx);
             }
             self.device_panel.reference_player.error =
                 Some("reference track is offline · relink missing media".into());
             return changed;
+        }
+
+        // A gesture belongs to the old waveform. Its loop can be longer than the
+        // replacement, so retire it and stop monitoring before starting the load.
+        if rp.loaded_key.as_ref().is_some_and(|old| old != &key)
+            || rp.loading_key.as_ref().is_some_and(|old| old != &key)
+        {
+            let pending = self
+                .device_panel
+                .reference_player
+                .pending_track
+                .take()
+                .filter(|track| track.asset == key.asset);
+            self.retire_reference_media(cx);
+            self.device_panel.reference_player.pending_track = pending;
         }
 
         if self.device_panel.reference_player.applied_gain_millidb != Some(gain_millidb)

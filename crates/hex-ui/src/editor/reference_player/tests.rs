@@ -1123,3 +1123,43 @@ fn reference_gain_and_slots_wait_for_callback_publication(cx: &mut TestAppContex
         view.audio = None;
     });
 }
+
+#[gpui::test]
+fn replacing_reference_retires_the_previous_loop_drag_and_monitor(cx: &mut TestAppContext) {
+    let dir = TestDir::new("reference-replace");
+    let (window, editor) = editor_window(cx, Project::new(48_000).unwrap(), Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    for frames in [48_000, 4_800] {
+        let path = dir.path().join(format!("{frames}.wav"));
+        std::fs::write(&path, wav_mono(48_000, frames)).unwrap();
+        editor.update(&mut visual, |view, cx| {
+            assert!(view.import_reference_track_path(path, cx));
+        });
+        pump(&editor, &mut visual);
+        visual.run_until_parked();
+        editor.update(&mut visual, |view, cx| {
+            assert_eq!(
+                view.device_panel.reference_player.total_frames,
+                frames as u64
+            );
+            if frames == 48_000 {
+                view.toggle_reference_audition(cx);
+                view.apply_reference_loop(true, 12_000, 36_000, cx);
+                let rp = &mut view.device_panel.reference_player;
+                assert!(rp.monitor_reference);
+                rp.drag = Some(WaveformDragKind::SlideLoop {
+                    anchor: 24_000,
+                    orig_start: 12_000,
+                    orig_end: 36_000,
+                });
+            } else {
+                let rp = &view.device_panel.reference_player;
+                assert!(rp.drag.is_none());
+                assert!(!rp.monitor_reference);
+                assert!(!rp.loop_enabled);
+                view.toggle_reference_audition(cx);
+                assert!(view.device_panel.reference_player.monitor_reference);
+            }
+        });
+    }
+}
