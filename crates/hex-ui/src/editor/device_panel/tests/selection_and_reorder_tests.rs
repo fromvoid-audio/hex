@@ -2,6 +2,7 @@ use super::*;
 
 #[gpui::test]
 fn device_card_selection_follows_clicks_and_retires_removed_devices(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
     let (service, state, track, effect, _, _) = actor_utility_fixture();
     let instrument = state
         .project
@@ -28,14 +29,17 @@ fn device_card_selection_follows_clicks_and_retires_removed_devices(cx: &mut Tes
             )
         })
         .collect();
-    for device in [instrument, effect] {
-        let title = visual
+    let title = |visual: &mut VisualTestContext, device: DeviceId| {
+        visual
             .debug_bounds(Box::leak(
                 format!("device-drag-title-{}", device.value()).into_boxed_str(),
             ))
             .expect("device title")
-            .center();
-        visual.simulate_click(title, Modifiers::default());
+            .center()
+    };
+    for (device, other) in [(instrument, effect), (effect, instrument)] {
+        let selected_title = title(&mut visual, device);
+        visual.simulate_click(selected_title, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
             assert_eq!(view.device_panel.selected_device, Some(device));
@@ -46,19 +50,28 @@ fn device_card_selection_follows_clicks_and_retires_removed_devices(cx: &mut Tes
             assert_eq!(visual.debug_bounds(selector), Some(*bounds));
             assert_eq!(visual.rendered_background(selector), Some(*paint));
         }
+        let other_title = title(&mut visual, other);
+        visual.simulate_mouse_down(other_title, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(other_title, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(cx, |view, _| {
+            assert_eq!(view.device_panel.selected_device, Some(device));
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            assert_eq!(
+                menu.items
+                    .iter()
+                    .any(|item| item.label == "group in container"),
+                other == effect,
+                "only the right-clicked effect can be grouped"
+            );
+        });
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("context-menu-panel").is_none());
+        editor.read_with(cx, |view, _| {
+            assert_eq!(view.device_panel.selected_device, Some(device))
+        });
     }
-    // Right-clicking a different card must not change the left-click selection.
-    let bounds = visual
-        .debug_bounds(Box::leak(
-            format!("device-drag-title-{}", instrument.value()).into_boxed_str(),
-        ))
-        .expect("instrument");
-    let title = bounds.center();
-    visual.simulate_mouse_down(title, MouseButton::Right, Modifiers::default());
-    visual.simulate_mouse_up(title, MouseButton::Right, Modifiers::default());
-    editor.read_with(cx, |view, _| {
-        assert_eq!(view.device_panel.selected_device, Some(effect))
-    });
     let remove = visual
         .debug_bounds(Box::leak(
             format!("device-remove-{}", effect.value()).into_boxed_str(),

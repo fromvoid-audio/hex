@@ -12,7 +12,7 @@ use gpui::{
     Context, Div, MouseButton, PathPromptOptions, Pixels, Point, Window, div, prelude::*, px,
 };
 use hex_engine::NativeDeviceClass;
-use hex_project::{DeviceId, DeviceVariant};
+use hex_project::{DeviceId, DeviceSelectionIds, DeviceVariant};
 use hex_session::service::{Request, preset::Owner};
 use std::path::{Path, PathBuf};
 
@@ -21,7 +21,7 @@ pub(super) enum PresetSave {
     Chain {
         owner: Owner,
         track: hex_project::TrackId,
-        selected: hex_project::DeviceSelectionIds,
+        selected: DeviceSelectionIds,
     },
 }
 
@@ -32,7 +32,7 @@ pub(super) enum Action {
     Save,
     SaveDefault,
     SaveChain,
-    Group(hex_project::DeviceSelectionIds),
+    Group(DeviceSelectionIds),
     CaptureSound(DeviceVariant, bool),
     RecallSound(DeviceVariant, bool),
     CaptureReference,
@@ -42,10 +42,23 @@ pub(super) struct Intent {
     target: Target,
     action: Action,
 }
+
+// Opening a context menu must not retarget keyboard edits. A card outside
+// the selection owns its own actions, never the selected chain's actions.
+fn menu_devices(view: &EditorView, device: DeviceId) -> Option<DeviceSelectionIds> {
+    if view.device_panel.is_selected(device) {
+        view.device_panel.selection_ids()
+    } else {
+        DeviceSelectionIds::new(&[device]).ok()
+    }
+}
+
 pub(super) fn current(view: &EditorView, intent: &Intent) -> bool {
     intent.target.current(view)
         && match &intent.action {
-            Action::Group(ids) => view.device_panel.selection_ids().as_ref() == Some(ids),
+            Action::Group(ids) => {
+                menu_devices(view, intent.target.owner.device).as_ref() == Some(ids)
+            }
             _ => true,
         }
 }
@@ -74,6 +87,9 @@ pub(super) fn actions(
             cx.stop_propagation();
             if target.current(view) {
                 view.device_panel.restore_preset_selection(target.owner);
+                if !view.device_panel.is_selected(device) {
+                    view.device_panel.select_only(Some(device));
+                }
                 view.device_panel.focus_action_card(device, window, cx);
             }
             view.open_device_preset_menu(target, event.position, window, cx);
@@ -194,11 +210,9 @@ impl EditorView {
             .device_panel
             .comparison_return_focus(target.owner.device, window, cx)
             .or_else(|| window.focused(cx));
-        if !self.device_panel.is_selected(target.owner.device) {
-            self.device_panel.select_only(Some(target.owner.device));
-        }
-        let multi = self.device_panel.chain_selection().is_some();
-        let group = self.device_panel.selection_ids().filter(|ids| {
+        let multi = self.device_panel.is_selected(target.owner.device)
+            && self.device_panel.chain_selection().is_some();
+        let group = menu_devices(self, target.owner.device).filter(|ids| {
             self.state
                 .as_ref()
                 .is_some_and(|state| state.project.can_group_devices(ids))
