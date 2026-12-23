@@ -298,12 +298,17 @@ impl EditorView {
                 if self.edit_pending()
                     || !self.audio_pub.pending_audio_commands.is_empty()
                     || self.section_install_pending()
+                    || (!resume && frame != 0 && self.awaiting_applied_playback_metadata())
                 {
                     return false;
                 }
                 self.audio_pub.latency_rebuild = None;
                 if resume {
                     self.queue_audio_command(PlaybackCommand::PlayFrom(frame));
+                } else if frame != 0 && self.current_seek_requires_preroll() == Some(true) {
+                    // A strict callback seek cannot recreate a voice crossing the
+                    // paused cursor. Prepare against the newly installed source.
+                    self.request_prepared_latency_restore(frame);
                 } else {
                     self.queue_audio_command(PlaybackCommand::Seek(frame));
                 }

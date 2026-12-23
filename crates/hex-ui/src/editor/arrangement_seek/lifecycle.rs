@@ -36,6 +36,7 @@ impl EditorView {
             intent.project_generation,
             intent.project_revision,
             intent.recovery_generation,
+            intent.kind,
         ) {
             self.error = Some("arrangement seek source is no longer available".into());
             return;
@@ -305,9 +306,7 @@ impl EditorView {
                 .kind
                 .section()
                 .is_some_and(|section| self.section_can_replace_refused_loop(section));
-        if (self.mode != crate::editor::EditorMode::Arrangement
-            && intent.recovery_generation.is_none())
-            || state.revision != intent.project_revision
+        if state.revision != intent.project_revision
             || self.project_generation != intent.project_generation
             || (!replaces_refused_loop
                 && (self.audio_pub.applied_project_revision != Some(intent.project_revision)
@@ -330,6 +329,7 @@ impl EditorView {
                 intent.project_revision,
                 intent.device_preview_identity,
                 intent.recovery_generation,
+                intent.kind,
             )
             || audible.device_preview_identity != intent.device_preview_identity
             || audible.tuning_preview_identity.is_some()
@@ -552,6 +552,7 @@ impl EditorView {
                 pending.project_revision,
                 pending.device_preview_identity,
                 pending.recovery_generation,
+                pending.kind,
             )
             && audible.device_preview_identity == pending.device_preview_identity
             && audible.tuning_preview_identity.is_none()
