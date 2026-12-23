@@ -172,7 +172,10 @@ impl Clip {
                         .event_fades
                         .as_ref()
                         .map(|fades| (fades, self.start)),
-                    fade: metadata.fade.as_ref().map(|fade| (fade, self.start)),
+                    fade: metadata
+                        .fade
+                        .as_ref()
+                        .map(|fade| crate::streamed_span::SpanFade::Authored(fade, self.start)),
                 },
             );
             if consumed == 0 || consumed > count {

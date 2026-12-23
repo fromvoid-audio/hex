@@ -1,10 +1,11 @@
-//! Incremental preparation fast-paths for trivial mixer/automation, MIDI-note,
+//! Incremental preparation fast-paths for frame fades, mixer/automation, MIDI-note,
 //! and latency-preserving native effect state/automation deltas.
 //!
 //! When an edit touches only scalar mixer fields or track mixer automation
 //! lanes (Mute, Solo, Track Gain/Balance, `gain_lane`, `balance_lane`,
 //! `mute_lane`, Master Gain, Return Gain/Mute, Send/Feed levels), Arrangement
-//! MIDI notes on unchanged tracks/instruments, or latency-preserving built-in
+//! clip fades on unchanged resident sources, MIDI notes on unchanged tracks/instruments,
+//! or latency-preserving built-in
 //! effect parameters or automation on a single chain, this module produces a
 //! `PreparedRevision` semantically identical to full compilation while
 //! skipping:
@@ -37,6 +38,7 @@ enum IncrementalDelta {
     /// Only scalar mixer values, mute/solo flags, track gain/balance/mute
     /// automation lanes, send gains, or return feed gains changed.
     MixerOnly,
+    ClipFades(Vec<(usize, usize, hex_project::ClipFade)>),
     /// Only Arrangement `midi_clips()` changed on the listed track indices,
     /// optionally alongside scalar mixer / track mixer-automation deltas
     /// (for example duplicating a MIDI time selection with following automation).
@@ -73,7 +75,8 @@ impl PreparedRevision {
     }
 
     /// As in `try_prepare_incremental`, retaining live automation eligibility
-    /// on rebuilt chains of the resident playback graph.
+    /// on rebuilt chains of the resident playback graph. Also accepts pure
+    /// frame-envelope edits with unchanged source PCM and waveform views.
     pub fn try_prepare_resident_incremental(
         previous_project: &Project,
         project: &Project,
@@ -109,6 +112,17 @@ impl PreparedRevision {
             return Ok(None);
         };
         match delta {
+            IncrementalDelta::ClipFades(changes) => {
+                if !live_inputs {
+                    return Ok(None);
+                }
+                let mut arrangement = previous_revision.arrangement().as_ref().clone();
+                for (track, index, fade) in changes {
+                    let clip = &mut arrangement.tracks[track].clips[index];
+                    *clip = clip.clone().with_fade(fade)?;
+                }
+                finish_arrangement_update(previous_revision, arrangement).map(Some)
+            }
             IncrementalDelta::MixerOnly => {
                 prepare_mixer_only(previous_project, project, previous_revision).map(Some)
             }
@@ -196,6 +210,7 @@ fn classify_delta(
         || previous.main_mono() != project.main_mono()
         || feeds_gain_changed;
     let mut midi_changed_tracks = Vec::new();
+    let mut fades = Vec::new();
     let mut effect_target: Option<EffectChainTarget> = None;
 
     for (index, ((old_track, new_track), compiled_track)) in previous
@@ -220,11 +235,40 @@ fn classify_delta(
             || old_track.mute_marks().ne(new_track.mute_marks())
             || old_track.midi_processors() != new_track.midi_processors()
             || old_track.instrument() != new_track.instrument()
-            || old_track.clips() != new_track.clips()
             || old_track.automation_mode().reads_automation()
                 != new_track.automation_mode().reads_automation()
         {
             return None;
+        }
+        if old_track.clips() != new_track.clips() {
+            // Frozen, offline and multi-part tracks need not have one prepared
+            // read per authored clip. Never infer their mapping from position.
+            if new_track.is_frozen()
+                || old_track.clips().len() != new_track.clips().len()
+                || compiled_track.clips.len() != new_track.clips().len()
+                || old_track.clips().iter().any(|clip| {
+                    previous.asset_offline(clip.asset()) || clip.has_retained_audio_roots()
+                })
+            {
+                return None;
+            }
+            for (slot, (old, new)) in old_track.clips().iter().zip(new_track.clips()).enumerate() {
+                if old == new {
+                    continue;
+                }
+                let compiled = &compiled_track.clips[slot];
+                if compiled.audio.is_none()
+                    || compiled.start != new.start()
+                    || compiled.end.checked_sub(compiled.start) != Some(new.duration())
+                {
+                    return None;
+                }
+                fades.push((
+                    index,
+                    slot,
+                    frame_fade_update(old, new, project.tempo_map())?,
+                ));
+            }
         }
         // Check send target topology (gains may change, send edge list must match).
         if old_track.sends().len() != new_track.sends().len()
@@ -333,6 +377,10 @@ fn classify_delta(
         return None;
     }
 
+    if !fades.is_empty() {
+        return (!mixer_changed && midi_changed_tracks.is_empty() && effect_target.is_none())
+            .then_some(IncrementalDelta::ClipFades(fades));
+    }
     match (
         mixer_changed,
         !midi_changed_tracks.is_empty(),
@@ -345,6 +393,31 @@ fn classify_delta(
         }),
         (false, false, Some(target)) => Some(IncrementalDelta::SingleEffectChain(target)),
         _ => None,
+    }
+}
+
+// Replay the canonical authoring law and compare the entire clip. An old
+// non-neutral legacy envelope may already be baked into the source. Musical
+// envelopes can require new PCM, peak summaries or repeat schedules.
+fn frame_fade_update(
+    old: &hex_project::Clip,
+    new: &hex_project::Clip,
+    tempo: &hex_project::TempoMap,
+) -> Option<hex_project::ClipFade> {
+    if old.audio_edit().is_some_and(|edit| {
+        !matches!(edit.domain.clock, hex_project::AudioDomainClock::Frames(_))
+            || (edit.domain.fade_clock != hex_project::AudioClipFadeClock::Outer
+                && !edit.domain.fade.is_neutral())
+    }) || old
+        .with_authored_outer_fade(tempo, new.retained_fade())
+        .ok()?
+        != *new
+    {
+        return None;
+    }
+    match new.projected_outer_fade(tempo).ok()? {
+        Some(projected) => projected.frame_playback_envelope().ok(),
+        None => Some(new.fade()),
     }
 }
 
@@ -570,6 +643,13 @@ fn prepare_mixer_only(
         }
     }
 
+    finish_arrangement_update(previous_revision, arrangement)
+}
+
+fn finish_arrangement_update(
+    previous_revision: &PreparedRevision,
+    arrangement: PlaybackProject,
+) -> Result<PreparedRevision, Invalid> {
     let wave_precompute = wave_precompute::WaveParallelPrecompute::compute(&arrangement, None);
     Ok(PreparedRevision {
         source_routing: previous_revision.source_routing.clone(),
@@ -603,6 +683,81 @@ mod tests {
         let mut out = vec![[0.0; 2]; frames];
         playback.render(&mut out).unwrap();
         out
+    }
+
+    #[test]
+    fn resident_fade_only_reuses_preparation_and_matches_full_render() {
+        use hex_project::{ClipCommand, ClipFade};
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Imported { clip, asset, .. } = editor
+            .execute(
+                ClipCommand::ImportAudioTrack {
+                    name: "fade".into(),
+                    path: "fade.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 2048,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        let media = std::collections::BTreeMap::from([(
+            asset,
+            crate::Audio::new(48_000, vec![[0.5, -0.25]; 2048]).unwrap(),
+        )]);
+        let table = Arc::new(crate::SineTable::new());
+        let prepare = |project: &Project| {
+            PreparedRevision::prepare(project, &media, Arc::clone(&table), None).unwrap()
+        };
+        for length in [1024, 256, 0] {
+            let previous = editor.project().clone();
+            let prepared = prepare(&previous);
+            let fade = ClipFade::new(2048, 0, length, length).unwrap();
+            editor
+                .execute(ClipCommand::SetClipFadeEnvelope { clip, fade }.into())
+                .unwrap();
+            let project = editor.project();
+            let updated =
+                PreparedRevision::try_prepare_resident_incremental(&previous, project, &prepared)
+                    .unwrap()
+                    .expect("a fade-only change must reuse the prepared sources");
+            assert_eq!(
+                render_revision(Arc::new(updated), 2048),
+                render_revision(Arc::new(prepare(project)), 2048)
+            );
+        }
+        let before = editor.project().clone();
+        let prepared = prepare(&before);
+        editor
+            .execute(
+                ClipCommand::SetAudioClipGain {
+                    clip,
+                    millidb: -3000,
+                }
+                .into(),
+            )
+            .unwrap();
+        editor
+            .execute(
+                ClipCommand::SetClipFadeEnvelope {
+                    clip,
+                    fade: ClipFade::new(2048, 0, 32, 0).unwrap(),
+                }
+                .into(),
+            )
+            .unwrap();
+        assert!(
+            PreparedRevision::try_prepare_resident_incremental(
+                &before,
+                editor.project(),
+                &prepared
+            )
+            .unwrap()
+            .is_none(),
+            "a simultaneous source gain edit must not be dropped"
+        );
     }
 
     #[test]

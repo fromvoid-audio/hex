@@ -1,6 +1,23 @@
 //! Contiguous streamed source span rendering shared by Arrangement and Session.
 use crate::{Frame, MediaPages, PreparedTrackMix, STREAM_PAGE_FRAMES, StreamedSourceMetadata};
 
+/// Keep the applied envelope upstream of miss concealment so a missing
+/// page holds the actual last audible sample, even during a live edit.
+#[derive(Clone, Copy)]
+pub(crate) enum SpanFade<'a> {
+    Authored(&'a hex_project::ClipFade, u64),
+    Live(&'a dyn Fn(u64) -> f32),
+}
+
+impl SpanFade<'_> {
+    fn gain_at(self, frame: u64) -> f32 {
+        match self {
+            Self::Authored(fade, start) => fade.gain_at(frame.saturating_sub(start)),
+            Self::Live(gain) => gain(frame),
+        }
+    }
+}
+
 /// Add one contiguous streamed source span, split at its page boundary. Both
 /// Arrangement clips and Session one-shots use this path so page validation,
 /// short-page silence, and bounded miss requests have one implementation.
@@ -12,7 +29,7 @@ pub(crate) struct StreamedPageSpan<'a> {
     pub output_offset: usize,
     pub count: usize,
     pub gain: f32,
-    pub fade: Option<(&'a hex_project::ClipFade, u64)>,
+    pub fade: Option<SpanFade<'a>>,
     pub event_fades: Option<(&'a crate::clip::EventFades, u64)>,
 }
 
@@ -96,10 +113,10 @@ fn render_forward_streamed_page_span_captured(
                 let gain = fades.gain_at(timeline_frame - start + offset as u64);
                 sample = sample.map(|channel| channel * gain);
             }
-            if let Some((fade, fade_start)) = fade
+            if let Some(fade) = fade
                 && let Some(frame) = timeline_frame.checked_add(offset as u64)
             {
-                let gain = fade.gain_at(frame.saturating_sub(fade_start));
+                let gain = fade.gain_at(frame);
                 sample[0] *= gain;
                 sample[1] *= gain;
             }
@@ -205,10 +222,10 @@ pub(crate) fn render_streamed_page_span_captured(
         let source_offset = page_offset - offset;
         let sample = if let Some(&sample) = frames.get(source_offset).filter(|_| valid) {
             let mut sample = sample;
-            if let Some((fade, fade_start)) = fade
+            if let Some(fade) = fade
                 && let Some(frame) = timeline_frame.checked_add(offset as u64)
             {
-                let gain = fade.gain_at(frame.saturating_sub(fade_start));
+                let gain = fade.gain_at(frame);
                 sample[0] *= gain;
                 sample[1] *= gain;
             }

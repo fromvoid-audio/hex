@@ -855,7 +855,14 @@ impl SessionPlayback {
             && project.return_buses().is_empty()
             && !project.contains_streamed_sources()
             && self.scratch.routes.iter().all(|route| {
-                matches!(route.owner, RouteOwner::Arrangement) && route.audio_release.is_none()
+                matches!(route.owner, RouteOwner::Arrangement)
+                    && route.audio_release.is_none()
+                    && route
+                        .active_clip_fade(
+                            self.clocks.arrangement_frame,
+                            self.clocks.performance_frame,
+                        )
+                        .is_none()
             })
             && project.tracks().iter().enumerate().all(|(index, track)| {
                 track.instrument_id.is_none()

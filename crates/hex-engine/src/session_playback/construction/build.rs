@@ -272,6 +272,7 @@ impl SessionPlayback {
                 retired_browser_start: None,
                 midi_paste: None,
                 audio_release: None,
+                clip_fade: None,
                 last_source_frame: SourceFrameBits::default(),
                 jump_crossfade_outgoing: None,
             });

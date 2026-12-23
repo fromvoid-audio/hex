@@ -33,6 +33,7 @@ mod handoff_api;
 pub use error::SessionPlaybackError;
 mod browser_audition;
 mod candidate_storage;
+mod clip_fade;
 mod device_move;
 mod device_reorder;
 mod foreign_arrangement;
@@ -238,6 +239,7 @@ struct TrackRoute {
     midi_paste: Option<crate::track::MidiPaste>,
     /// Outgoing Session audio clip still fading; see `audio_release`.
     audio_release: Option<audio_release::AudioRouteRelease>,
+    clip_fade: Option<clip_fade::FadeRamp>,
     /// Last pre-FX Arrangement source sample rendered on this track; seeds
     /// the seam crossfade across a quantized section/locator jump.
     last_source_frame: SourceFrameBits,

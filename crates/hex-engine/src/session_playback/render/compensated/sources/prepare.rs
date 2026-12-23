@@ -380,9 +380,20 @@ impl SessionPlayback {
                 .ok_or(SessionPlaybackError::DeviceRuntime)? = true;
         } else if route.audio_release.is_none() && (!track.has_streamed_clips || pages.is_some()) {
             if track.audio_content_enabled() {
-                track
-                    .render_raw_audio(prep.window.arrangement_frame, output, pages)
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                if let Some(ramp) = route
+                    .active_clip_fade(prep.window.arrangement_frame, prep.window.performance_frame)
+                {
+                    ramp.render(
+                        track,
+                        prep.window.arrangement_frame,
+                        output,
+                        pages,
+                        crate::PreparedTrackMix::identity(),
+                    )
+                } else {
+                    track.render_raw_audio(prep.window.arrangement_frame, output, pages)
+                }
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 if let Some(fade) = prep.loop_fade {
                     fade.apply(prep.window.arrangement_frame, output);
                 }

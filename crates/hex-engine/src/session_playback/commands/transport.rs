@@ -65,6 +65,7 @@ impl SessionPlayback {
             route.midi_paste = None;
             route.current_first_frame = false;
             route.audio_release = None;
+            route.clip_fade = None;
             route.last_source_frame = SourceFrameBits::default();
             route.jump_crossfade_outgoing = None;
             changed |= route.pending.take().is_some();
@@ -325,6 +326,7 @@ impl SessionPlayback {
         }
         for route in &mut self.route_state.routes {
             route.audio_release = None;
+            route.clip_fade = None;
             route.last_source_frame = SourceFrameBits::default();
             route.jump_crossfade_outgoing = None;
         }

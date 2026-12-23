@@ -1061,3 +1061,88 @@ fn dyadra_stopped_monitor_with_live_controls_renders_without_allocation() {
         assert_eq!(output.iter().flatten().any(|sample| *sample != 0.), held);
     }
 }
+
+#[cfg(feature = "allocation-probe")]
+#[test]
+fn live_clip_fade_edits_bridge_the_audible_gain_without_allocations() {
+    use hex_project::{ClipCommand, ClipFade, Created, Editor, Project};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported { clip, asset, .. } = editor
+        .execute(
+            ClipCommand::ImportAudioTrack {
+                name: "fade".into(),
+                path: "fade.wav".into(),
+                sample_rate: 48_000,
+                frames: 4096,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let samples = (0..4096)
+        .map(|i| [0.5, if i % 2 == 0 { 0.25 } else { -0.25 }])
+        .collect();
+    let media = std::collections::BTreeMap::from([(
+        asset,
+        hex_engine::Audio::new(48_000, samples).unwrap(),
+    )]);
+    let table = Arc::new(hex_devices::SineTable::new());
+    let prepare = |editor: &Editor| {
+        let revision = hex_engine::PreparedRevision::prepare(
+            editor.project(),
+            &media,
+            Arc::clone(&table),
+            None,
+        )
+        .unwrap();
+        Playback::try_from_prepared_with_session(Arc::new(revision)).unwrap()
+    };
+    let (mut control, mut callback) = channel(48_000).unwrap();
+    control.publish(prepare(&editor)).unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    callback.begin_block();
+    callback.render(&mut [[0.0; 2]; 128]).unwrap();
+    let mut start = 128;
+    let mut last = 0.5;
+    for (length, count) in [(2048, 16), (0, 64), (1024, 64), (0, 64)] {
+        let fade = ClipFade::new(4096, 0, length, 0).unwrap();
+        editor
+            .execute(ClipCommand::SetClipFadeEnvelope { clip, fade }.into())
+            .unwrap();
+        control.reclaim();
+        control.publish(prepare(&editor)).unwrap();
+        let mut output = [[0.0; 2]; 64];
+        let allocations = allocation_counter::measure(|| {
+            for block in output[..count].chunks_mut(16) {
+                callback.begin_block();
+                callback.render(block).unwrap();
+            }
+        });
+        assert_eq!(
+            (
+                allocations.count_total,
+                allocations.bytes_total,
+                allocations.count_current,
+                allocations.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+        for (i, &[left, right]) in output[..count].iter().enumerate() {
+            assert!(
+                (left - last).abs() < 0.012,
+                "step at {start}+{i}: {last} -> {left}"
+            );
+            assert_eq!(right, left * if i % 2 == 0 { 0.5 } else { -0.5 });
+            if i >= 48 {
+                assert_eq!(left, 0.5 * fade.gain_at(start + i as u64));
+            }
+            last = left;
+        }
+        start += count as u64;
+    }
+    control.request_shutdown();
+    callback.begin_block();
+    control.reclaim();
+}

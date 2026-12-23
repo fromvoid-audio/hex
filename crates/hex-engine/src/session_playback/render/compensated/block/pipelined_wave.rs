@@ -72,7 +72,13 @@ impl SessionPlayback {
     ) -> Result<Option<usize>, SessionPlaybackError> {
         // Pipelining reads the authored track audio directly. The ordinary
         // compensated block renderer can substitute a live audition source.
-        if !self.aux_routers.browser_audition.voices.is_empty() {
+        if !self.aux_routers.browser_audition.voices.is_empty()
+            || self.scratch.routes.iter().any(|route| {
+                route
+                    .active_clip_fade(call.timing.arrangement_frame, call.timing.performance_frame)
+                    .is_some()
+            })
+        {
             return Ok(None);
         }
         let try_wide = sinks.wave.as_deref().is_some_and(|exec| {

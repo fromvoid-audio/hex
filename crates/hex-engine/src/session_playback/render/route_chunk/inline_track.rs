@@ -323,6 +323,9 @@ impl SessionPlayback {
             || daw_modulated_track
             || smoothing
             || self.telemetry.device_metering
+            || self.scratch.routes[index]
+                .active_clip_fade(arrangement_frame, performance_frame)
+                .is_some()
             || self.jump_crossfade_active(performance_frame);
         let ordered = has_source_effects
             || power_off_slot.is_some()
