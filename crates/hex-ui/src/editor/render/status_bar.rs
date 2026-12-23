@@ -100,11 +100,19 @@ impl EditorView {
                     .child(unsaved_slot),
             )
             .child(status_divider(active_theme));
-        if let Some(key) = self.refused_vst3_preview() {
+        if let Some((key, target)) = self.refused_parameter_preview() {
+            let (id, label) = if matches!(
+                target,
+                hex_session::device_gesture::GestureTarget::PluginParameter { .. }
+            ) {
+                ("cancel-refused-vst3", "esc · cancel vst3 edit")
+            } else {
+                ("cancel-refused-native", "esc · cancel device edit")
+            };
             bar = bar.child(
                 div()
-                    .id("cancel-refused-vst3")
-                    .debug_selector(|| "cancel-refused-vst3".into())
+                    .id(id)
+                    .debug_selector(move || id.into())
                     .flex_shrink_0()
                     .cursor_pointer()
                     .px_1()
@@ -113,11 +121,11 @@ impl EditorView {
                     .hover(move |style| {
                         style.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
                     })
-                    .child(theme::text("esc · cancel vst3 edit"))
+                    .child(theme::text(label))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         cx.stop_propagation();
-                        if view.refused_vst3_preview() == Some(key) {
-                            view.cancel_refused_vst3_preview();
+                        if view.refused_parameter_preview() == Some((key, target)) {
+                            view.cancel_refused_parameter_preview();
                             cx.notify();
                         }
                     })),

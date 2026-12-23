@@ -588,7 +588,7 @@ impl EditorView {
             && !merge_hold_canceled
             && !self.exit_comparison()
             && !self.exit_transition()
-            && !self.cancel_refused_vst3_preview()
+            && !self.cancel_refused_parameter_preview()
         {
             self.stop_from_escape();
         }
