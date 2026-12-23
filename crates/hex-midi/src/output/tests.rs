@@ -2049,3 +2049,47 @@ fn stop_failure_retires_disconnected_endpoint() {
     assert_eq!(producer.active_activation(), 0);
     assert_eq!(fixture.closed_ports(), [1]);
 }
+
+#[test]
+fn priority_release_cannot_overtake_a_concurrent_normal_refill() {
+    let shared = Arc::new(queue::SharedOutputHandoff::new());
+    shared
+        .active_activation
+        .store(1, std::sync::atomic::Ordering::Release);
+    let mut producer = OutputProducer::new(Arc::clone(&shared));
+    let empty = shared.normal.peek();
+    for _ in 0..OUTPUT_NORMAL_CAPACITY {
+        assert_eq!(
+            producer.try_send(1, test_note(60)),
+            OutputEnqueueResult::Queued
+        );
+    }
+    let off = TimestampedOutputMessage {
+        timestamp_ns: 11,
+        message: OutputMessage::NoteOff {
+            channel: 0,
+            pitch: 60,
+            velocity: 0,
+        },
+    };
+    assert_eq!(
+        producer.try_send(1, off),
+        OutputEnqueueResult::QueuedPriority
+    );
+    assert_eq!(
+        worker::pop_next_in_order(&shared, empty).unwrap().sequence,
+        1
+    );
+    assert_eq!(
+        producer.try_send(1, test_note(62)),
+        OutputEnqueueResult::Queued
+    );
+    for expected in 2..=OUTPUT_NORMAL_CAPACITY as u64 + 2 {
+        assert_eq!(
+            worker::pop_next_in_order(&shared, shared.normal.peek())
+                .unwrap()
+                .sequence,
+            expected
+        );
+    }
+}
