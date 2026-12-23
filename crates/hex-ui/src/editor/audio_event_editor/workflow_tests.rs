@@ -1198,6 +1198,38 @@ fn whole_event_duplicate_key_selects_each_independent_copy(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn cmd_d_on_an_empty_range_preserves_the_following_event(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Delete {
+            start: 24_000,
+            end: 36_000,
+        },
+    );
+    focus_events(&mut visual);
+    let before = editor.update(&mut visual, |view, _| {
+        view.audio_detail.event.selected = None;
+        view.audio_detail.event.range = Some((24_000, 36_000));
+        view.state.as_ref().unwrap().project.clone()
+    });
+    visual.simulate_keystrokes("cmd-d");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.audio_detail.event.pending.is_none());
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(
+            project.clip(clip).unwrap().audio_events(),
+            before.clip(clip).unwrap().audio_events()
+        );
+        assert_eq!(view.audio_detail.event.range, Some((24_000, 36_000)));
+        assert!(view.error.is_some());
+    });
+}
+
+#[gpui::test]
 fn d_duplicates_selected_audio_event_range_and_chains_past_container_end(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     edit(

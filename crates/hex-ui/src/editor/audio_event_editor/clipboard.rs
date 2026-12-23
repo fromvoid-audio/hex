@@ -202,6 +202,10 @@ impl EditorView {
                 return;
             }
         };
+        if events.is_empty() {
+            self.error = Some("selected range contains no audio events".into());
+            return;
+        }
         self.event_commit(AudioEventEdit::Paste {
             at: end,
             length: end - start,
