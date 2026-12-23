@@ -12,6 +12,10 @@ use std::{
 };
 
 fn fixture() -> (prepared::Control, prepared::Callback, Target) {
+    fixture_with_mixer(false)
+}
+
+fn fixture_with_mixer(automated: bool) -> (prepared::Control, prepared::Callback, Target) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
         .execute(Command::from(
@@ -34,6 +38,9 @@ fn fixture() -> (prepared::Control, prepared::Callback, Target) {
             gain: 0.0,
         }))
         .unwrap();
+    if automated {
+        automate_mixer(&mut editor, track);
+    }
     let prepared = Arc::new(
         PreparedRevision::prepare_for_gain_recording(
             editor.project(),
@@ -68,6 +75,60 @@ fn fixture() -> (prepared::Control, prepared::Callback, Target) {
         sample_rate: 48000,
     };
     (control, callback, target)
+}
+
+fn automate_mixer(editor: &mut Editor, track: hex_project::TrackId) {
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, MixerAutomationPoint, MixerLaneTarget,
+    };
+    for (target, steps) in [
+        (MixerLaneTarget::Balance, [(0, 0.0), (24, 1.0), (48, -1.0)]),
+        (MixerLaneTarget::Mute, [(0, 0.0), (32, 1.0), (40, 0.0)]),
+    ] {
+        let points = steps
+            .into_iter()
+            .map(|(frame, value)| MixerAutomationPoint {
+                beat: editor.project().tempo_map().frame_to_beat(frame).unwrap(),
+                value,
+                outgoing: AutomationInterpolation::Step,
+            })
+            .collect();
+        editor
+            .execute(Command::from(AutomationCommand::SetTrackMixerAutomation {
+                track,
+                target,
+                points,
+            }))
+            .unwrap();
+    }
+}
+
+#[test]
+fn armed_gain_preserves_pan_and_mute_automation() {
+    let (mut control, mut callback, target) = fixture_with_mixer(true);
+    control.gain_recording.begin(target, 0.8).unwrap();
+    let mut output = [[0.0; 2]; 48];
+    callback_scope(|| {
+        callback.begin_block();
+        callback.render(&mut output).unwrap();
+        callback.finish_gain_recording_quantum(true);
+    });
+    for (index, frame) in output.iter().enumerate() {
+        let gain = 0.8 * (index + 1) as f32 / 240.0;
+        let expected = match index + 16 {
+            16..24 => [0.25, -0.5],
+            32..40 => [0.0, 0.0],
+            48.. => [0.25, 0.0],
+            _ => [0.0, -0.5],
+        };
+        for (sample, source) in frame.iter().zip(expected) {
+            assert!(
+                (sample - source * gain).abs() < 1e-6,
+                "frame {}: {frame:?}",
+                index + 16
+            );
+        }
+    }
 }
 
 fn callback_scope(action: impl FnOnce()) {
@@ -289,6 +350,13 @@ mod latency_fixture;
 #[cfg(feature = "allocation-probe")]
 #[test]
 fn compensated_touch_waits_for_the_main_sample_and_preserves_release_to_read() {
+    for automated in [false, true] {
+        check_compensated_touch(automated);
+    }
+}
+
+#[cfg(feature = "allocation-probe")]
+fn check_compensated_touch(automated: bool) {
     use hex_lattice::{NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentRegistry};
     use hex_lattice_contract::NativeDeviceMetadata;
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
@@ -341,6 +409,9 @@ fn compensated_touch_waits_for_the_main_sample_and_preserves_release_to_read() {
         }
         media.insert(asset, Audio::new(48000, vec![[0.25, -0.5]; 4096]).unwrap());
         tracks.push(track);
+    }
+    if automated {
+        automate_mixer(&mut editor, tracks[0]);
     }
     let definitions: [&dyn NativeDeviceDefinition; 1] = [&latency_fixture::Definition];
     let effects = NativeDeviceRegistry::new(&definitions).unwrap();
@@ -417,7 +488,14 @@ fn compensated_touch_waits_for_the_main_sample_and_preserves_release_to_read() {
         callback.render(&mut output).unwrap();
         callback.finish_gain_recording_quantum(true);
     });
-    assert!(output.iter().all(|frame| frame[0] > 0.25));
+    if automated {
+        // Seven frames of latency put the pan change at output frame 31.
+        assert!(output[..3].iter().all(|frame| frame[0] > 0.25));
+        assert_eq!(output[3][0], 0.25);
+        assert!(output[3][1] < -0.5);
+    } else {
+        assert!(output.iter().all(|frame| frame[0] > 0.25));
+    }
     assert!(control.gain_recording.try_receipt().is_none());
     for _ in 0..60 {
         callback_scope(|| {

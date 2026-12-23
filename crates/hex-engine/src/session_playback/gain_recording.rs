@@ -714,7 +714,7 @@ pub(super) fn effective_mix(
     override_gain: Option<f32>,
 ) -> crate::PreparedTrackMix {
     match override_gain.filter(|_| armed.is_some() && armed == track.canonical_track_id()) {
-        Some(gain) => track.recording_mix(gain),
+        Some(gain) => track.recording_mix(frame, gain),
         None => track.mix_at(frame),
     }
 }
@@ -729,7 +729,7 @@ pub(super) fn detached_mix(
     if playback.revision.gain_recording_track() == track.canonical_track_id()
         && let Some(gain) = playback.capture_gain.live_gain.audible()
     {
-        return track.recording_mix(gain);
+        return track.recording_mix(frame, gain);
     }
     let mix = effective_mix(
         track,
@@ -1246,7 +1246,7 @@ mod tests {
         let source = &runtime.revision.arrangement().tracks()[0];
         let actual = detached_mix(&runtime, source, 0, runtime.clocks.arrangement_frame);
         let gain = 0.8 * 16.0 / 240.0;
-        let expected = source.recording_mix(gain);
+        let expected = source.recording_mix(runtime.clocks.arrangement_frame, gain);
         for (actual, expected) in actual
             .channel_gain()
             .into_iter()

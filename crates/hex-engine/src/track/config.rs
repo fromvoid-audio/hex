@@ -469,7 +469,11 @@ impl Track {
         self.source_mix = PreparedTrackMix::identity();
         Ok(())
     }
-    pub(crate) fn recording_mix(&self, gain: f32) -> PreparedTrackMix {
+    pub(crate) fn recording_mix(&self, frame: u64, gain: f32) -> PreparedTrackMix {
+        // A gain touch replaces only the fader at this content frame.
+        if self.balance_envelope.is_some() || self.mute_envelope.is_some() {
+            return self.mix_with_live_override(frame, Some(gain), None, None);
+        }
         self.gain_envelope
             .as_ref()
             .map_or(self.mix, |envelope| envelope.mix_with_gain(gain))

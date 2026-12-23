@@ -160,7 +160,7 @@ fn apply_compensated_track_fader(
             Default::default()
         };
         let mut mix = if let Some(gain) = live_gain_sample {
-            track.recording_mix(gain)
+            track.recording_mix(arrangement_frame, gain)
         } else if live_mixer.has_mix_override() {
             track.mix_with_live_override(
                 arrangement_frame,

@@ -628,8 +628,10 @@ impl SignalRuntime {
     ) -> Option<(crate::PreparedTrackMix, crate::PreparedTrackMix)> {
         let stamp = self.fader_content_stamp(index)?;
         let frame = stamp.arrangement_frame;
-        let audible =
-            override_gain.map_or_else(|| track.mix_at(frame), |gain| track.recording_mix(gain));
+        let audible = override_gain.map_or_else(
+            || track.mix_at(frame),
+            |gain| track.recording_mix(frame, gain),
+        );
         Some(self.finish_fader_mix_split(track, index, stamp, audible))
     }
     pub(crate) fn fader_mix_override_split(
