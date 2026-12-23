@@ -18,6 +18,7 @@ struct SyntheticState {
     closed_ports: Vec<u32>,
     packets: Vec<RecordedPacket>,
     paused: bool,
+    fail_send: Option<Box<dyn FnOnce() -> OutputSendError + Send>>,
     fail_connect_ids: Vec<u32>,
     notifier: Option<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -151,6 +152,9 @@ impl OutputBackend for SyntheticBackend {
             return Err(OutputSendError::Disconnected(
                 "midi output disconnected".into(),
             ));
+        }
+        if let Some(fail) = state.fail_send.take() {
+            return Err(fail());
         }
         state.packets.push(RecordedPacket {
             port_id: *endpoint,
@@ -1443,6 +1447,17 @@ fn idle_open_output_port_parks_without_spinning_and_wakes_immediately_on_enqueue
         "disconnected output worker must park indefinitely with 0 wakeups/sec"
     );
 
+    // A setup notification without an endpoint must not leave the worker spinning.
+    fixture.set_ports(vec![port(1, "idle synth")]);
+    let deadline = std::time::Instant::now() + Duration::from_millis(300);
+    while worker.park_count_for_test() == disconnected_parks {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "setup wake did not repark"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
     // 2. Connect port and mark idle_park=true: open port must generate 0 wakeups/sec.
     handle
         .send(OutputCommand::Connect {
@@ -1949,4 +1964,88 @@ fn reset_controllers_retries_sustain_release_after_transient_failure() {
     active.next_retry_at = None;
     cleanup::flush_pending_retries(&mut backend, &mut active, &mut Vec::new());
     assert_eq!(*backend.delivered.lock().unwrap(), [vec![0xb1, 121, 0]]);
+}
+
+fn sounding_output() -> (SyntheticFixture, OutputWorker, OutputProducer) {
+    let synth = port(1, "synth");
+    let fixture = SyntheticFixture::new(vec![synth.clone()]);
+    let mut worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
+    let handle = worker.handle();
+    let mut producer = worker.take_producer().unwrap();
+    handle
+        .send(OutputCommand::Connect {
+            activation: 1,
+            port: synth,
+        })
+        .unwrap();
+    assert!(matches!(
+        next_event(&handle),
+        OutputEvent::Connection { result: Ok(_), .. }
+    ));
+    assert_eq!(
+        producer.try_send(1, test_note(60)),
+        OutputEnqueueResult::Queued
+    );
+    assert_eq!(
+        fixture
+            .wait_for_packets(Duration::from_millis(500), |p| !p.is_empty())
+            .len(),
+        1
+    );
+    (fixture, worker, producer)
+}
+
+fn test_note(pitch: u8) -> TimestampedOutputMessage {
+    TimestampedOutputMessage {
+        timestamp_ns: 10,
+        message: OutputMessage::NoteOn {
+            channel: 0,
+            pitch,
+            velocity: 100,
+        },
+    }
+}
+
+#[test]
+fn stop_failure_retries_before_new_notes() {
+    let (fixture, worker, mut producer) = sounding_output();
+    fixture.inner.0.lock().unwrap().fail_send = Some(Box::new(move || {
+        assert_eq!(
+            producer.try_send(1, test_note(62)),
+            OutputEnqueueResult::Queued
+        );
+        OutputSendError::Transient("busy".into())
+    }));
+    worker
+        .handle()
+        .send(OutputCommand::Stop { activation: 1 })
+        .unwrap();
+    let packets = fixture.wait_for_packets(Duration::from_millis(500), |p| p.len() >= 5);
+    assert_eq!(
+        packets.into_iter().map(|p| p.bytes).collect::<Vec<_>>(),
+        [
+            vec![0x90, 60, 100],
+            vec![0x80, 60, 0],
+            vec![0xb0, 123, 0],
+            vec![0xb0, 120, 0],
+            vec![0x90, 62, 100]
+        ]
+    );
+}
+
+#[test]
+fn stop_failure_retires_disconnected_endpoint() {
+    let (fixture, worker, producer) = sounding_output();
+    fixture.inner.0.lock().unwrap().fail_send =
+        Some(Box::new(|| OutputSendError::Disconnected("gone".into())));
+    let handle = worker.handle();
+    handle.send(OutputCommand::Stop { activation: 1 }).unwrap();
+    handle
+        .send(OutputCommand::Discover { request_id: 2 })
+        .unwrap();
+    assert!(
+        matches!(next_event(&handle), OutputEvent::Connection {activation: 1, result: Err(reason)} if reason == "gone")
+    );
+    assert_eq!(producer.active_activation(), 0);
+    assert_eq!(fixture.closed_ports(), [1]);
 }

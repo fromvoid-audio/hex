@@ -156,11 +156,10 @@ impl SharedOutputHandoff {
         }
     }
 
-    pub(super) fn has_pending_work(&self, handled_stop_epoch: u64) -> bool {
+    pub(super) fn has_pending_work(&self, handled_stop_epoch: u64, retry_pending: bool) -> bool {
         self.stop_epoch.load(Ordering::Acquire) != handled_stop_epoch
             || self.panic_cleanup_activation.load(Ordering::Acquire) != 0
-            || !self.normal.is_empty()
-            || !self.priority.is_empty()
+            || (!retry_pending && (!self.normal.is_empty() || !self.priority.is_empty()))
     }
 }
 
