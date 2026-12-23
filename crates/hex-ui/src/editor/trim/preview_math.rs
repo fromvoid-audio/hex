@@ -164,7 +164,7 @@ pub(in crate::editor) fn retained_timeline_pointer(
 
 // A quarter note is one beat. Keep old short clips editable without
 // lengthening them on press. Internal loop boundaries don't resize the clip.
-pub(in crate::editor) const MIN_CLIP_BEATS: u64 = BeatTime::ONE.raw() / 16;
+const MIN_CLIP_BEATS: u64 = hex_project::MIN_CLIP_LENGTH.raw();
 
 fn inner_limit(edge: TrimEdge, fixed: BeatTime) -> BeatTime {
     BeatTime::from_raw(match edge {

@@ -2,7 +2,7 @@
 //! keeps its authored length, including short imports, recordings and copies.
 //! This is an edit rule, never a project validation or MIDI note constraint.
 
-use crate::{BeatTime, Invalid, TempoMap};
+use crate::{BeatTime, ClipCommand, Command, Invalid, MidiCommand, Project, TempoMap};
 
 /// A sixty-fourth note in quarter-note beats.
 pub const MIN_CLIP_LENGTH: BeatTime = BeatTime::from_raw(BeatTime::ONE.raw() / 16);
@@ -32,4 +32,149 @@ impl TempoMap {
 
 pub(crate) fn keep_beat_fragment(start: u64, end: u64, whole_length: BeatTime) -> bool {
     start < end && (end - start == whole_length.raw() || end - start >= MIN_CLIP_LENGTH.raw())
+}
+
+const TOO_SHORT: Invalid = Invalid("clip would be shorter than 1/64");
+
+pub(crate) fn require_drawn_length(length: BeatTime) -> Result<(), Invalid> {
+    if length < MIN_CLIP_LENGTH {
+        Err(TOO_SHORT)
+    } else {
+        Ok(())
+    }
+}
+
+impl Project {
+    /// Check direct editor requests before dispatch, including wrapped edits.
+    /// Whole-file imports, recorded content and intact copies keep their length.
+    /// Processing primitives can still address individual samples, and loading
+    /// and history never reinterpret existing clips under this edit policy.
+    pub fn validate_clip_edit_length(&self, mut command: &Command) -> Result<(), Invalid> {
+        use ClipCommand as A;
+        use MidiCommand as M;
+        loop {
+            let inner = command.unwrap_auto_group_color().unwrap_locked();
+            if std::ptr::eq(inner, command) {
+                break;
+            }
+            command = inner;
+        }
+        match (command.as_clip(), command.as_midi()) {
+            (
+                _,
+                Some(
+                    M::PlaceMidiClip { length, .. } | M::PlaceMidiClipWithOverwrite { length, .. },
+                ),
+            )
+            | (
+                Some(A::CreateSessionMidiClip {
+                    source_length: length,
+                    ..
+                }),
+                _,
+            ) => return require_drawn_length(*length),
+            (
+                Some(A::PlaceClip {
+                    asset,
+                    start,
+                    duration,
+                    source_offset,
+                    source_length,
+                    ..
+                }),
+                _,
+            ) => {
+                if *source_offset == 0
+                    && duration == source_length
+                    && self.asset(*asset).is_some_and(|a| a.frames() == *duration)
+                {
+                    return Ok(());
+                }
+                return self.tempo_map().require_clip_frames(*start, *duration);
+            }
+            (
+                Some(
+                    A::SplitClip { .. }
+                    | A::SplitTracksAtFrame { .. }
+                    | A::SplitTimeRange { .. }
+                    | A::SplitWithAutoFade { .. }
+                    | A::TrimClipEdge { .. }
+                    | A::TrimClipFadeEdge { .. }
+                    | A::TrimClip { .. }
+                    | A::TrimClipEndBy { .. }
+                    | A::StretchAudioClipEdge { .. }
+                    | A::ResizeAudioClipView { .. }
+                    | A::GroupTimeRangeOrCreate(_)
+                    | A::EditClips {
+                        edit: crate::ClipEdit::RepeatEdge(_),
+                        ..
+                    },
+                ),
+                _,
+            )
+            | (
+                _,
+                Some(
+                    M::TrimMidiClipEdge { .. }
+                    | M::StretchMidiClipEdge { .. }
+                    | M::SplitMidiClip { .. }
+                    | M::SetMidiClipSource { .. }
+                    | M::ResizeMidiClipView { .. },
+                ),
+            ) => {}
+            _ => return Ok(()),
+        }
+        // Resolve clamped source edges and multi-cut geometry with the real
+        // edit on a copy-on-write project. Only inspect touched tracks.
+        let mut candidate = self.clone();
+        candidate.apply(command.clone())?;
+        let tempo = self.tempo_map();
+        for (old, track) in self.tracks().iter().zip(candidate.tracks()) {
+            if old.ptr_eq(track) {
+                continue;
+            }
+            let lengths: std::collections::HashMap<_, _> = old
+                .clips()
+                .iter()
+                .map(|c| (c.id(), c.duration()))
+                .chain(old.midi_clips().iter().map(|c| (c.id(), c.length().raw())))
+                .collect();
+            for clip in track.clips() {
+                if lengths.get(&clip.id()) != Some(&clip.duration()) {
+                    tempo.require_clip_frames(clip.start(), clip.duration())?;
+                }
+            }
+            for clip in track.midi_clips() {
+                if clip.length() < MIN_CLIP_LENGTH
+                    && lengths.get(&clip.id()) != Some(&clip.length().raw())
+                {
+                    let end = BeatTime::from_raw(
+                        clip.start()
+                            .raw()
+                            .checked_add(clip.length().raw())
+                            .ok_or(Invalid("clip end overflow"))?,
+                    );
+                    let frame = tempo.beat_to_frame(end)?;
+                    if frame < tempo.minimum_clip_end_frame(clip.start())?
+                        || tempo.frame_to_beat(frame)? != end
+                    {
+                        return Err(TOO_SHORT);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl TempoMap {
+    fn require_clip_frames(&self, start: u64, duration: u64) -> Result<(), Invalid> {
+        let end = start
+            .checked_add(duration)
+            .ok_or(Invalid("clip end overflow"))?;
+        if end < self.minimum_clip_end_frame(self.frame_to_beat(start)?)? {
+            return Err(TOO_SHORT);
+        }
+        Ok(())
+    }
 }

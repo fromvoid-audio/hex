@@ -1012,3 +1012,17 @@ fn range_edits_drop_only_new_short_audio_and_midi_fragments() {
         }
     }
 }
+
+#[test]
+fn moving_an_entirely_subminimum_slice_never_erases_the_source() {
+    let (mut editor, a, b) = fixture();
+    let before = editor.project().clone();
+    let range = TimeRange::new(vec![a, b], 24_000, 24_100).unwrap();
+    let result = editor.execute(Command::from(hex_project::ClipCommand::MoveTimeRange {
+        range,
+        track: a,
+        frame: 48_000,
+    }));
+    assert!(result.is_err());
+    assert_eq!(editor.project(), &before);
+}

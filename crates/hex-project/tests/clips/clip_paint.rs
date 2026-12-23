@@ -228,3 +228,101 @@ fn clip_paint_refuses_invalid_stale_and_failed_preparation_without_partial_cuts(
     assert_eq!(exhausted.project().snapshot(), before);
     assert!(!exhausted.can_undo());
 }
+
+#[test]
+fn direct_arrangement_edits_enforce_the_same_minimum_before_commit() {
+    use hex_project::{ClipCommand as A, MidiCommand as M, TrimEdge};
+    for midi in [false, true] {
+        let (editor, track, clip) = fixture(midi);
+        let before = editor.project();
+        for frames in [1_499, 1_500] {
+            let length = BeatTime::from_ratio(frames, 24_000).unwrap();
+            let beat = BeatTime::from_raw(beat(2).raw() + length.raw());
+            let frame = 48_000 + frames;
+            let edits: [Command; 3] = if midi {
+                [
+                    M::PlaceMidiClipWithOverwrite {
+                        track,
+                        start: beat,
+                        length,
+                    }
+                    .into(),
+                    M::TrimMidiClipEdge {
+                        clip,
+                        edge: TrimEdge::Right,
+                        beat,
+                    }
+                    .into(),
+                    M::SplitMidiClip { clip, beat }.into(),
+                ]
+            } else {
+                [
+                    M::PlaceMidiClip {
+                        track,
+                        start: beat,
+                        length,
+                    }
+                    .into(),
+                    A::TrimClipEdge {
+                        clip,
+                        edge: TrimEdge::Right,
+                        frame,
+                    }
+                    .into(),
+                    A::SplitClip { clip, frame }.into(),
+                ]
+            };
+            for command in edits {
+                let wrapped = command
+                    .clone()
+                    .with_locked_automation(true)
+                    .with_auto_group_color(true);
+                for request in [command, wrapped] {
+                    let result = before.validate_clip_edit_length(&request);
+                    if frames == 1_499 {
+                        assert_eq!(
+                            result,
+                            Err(Invalid("clip would be shorter than 1/64")),
+                            "{request:?}"
+                        );
+                    } else {
+                        result.unwrap();
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn edit_admission_keeps_a_whole_short_sample_but_refuses_a_slice() {
+    use hex_project::ClipCommand;
+    let (mut editor, track, _) = fixture(false);
+    let Created::Asset(asset) = editor
+        .execute(Command::from(ClipCommand::AddAsset {
+            path: "short.wav".into(),
+            sample_rate: 48_000,
+            frames: 128,
+        }))
+        .unwrap()
+    else {
+        panic!("asset")
+    };
+    let placement = |duration| {
+        Command::from(ClipCommand::PlaceClip {
+            track,
+            asset,
+            start: 0,
+            duration,
+            source_offset: 0,
+            source_length: duration,
+            looping: false,
+        })
+    };
+    let project = editor.project();
+    project.validate_clip_edit_length(&placement(128)).unwrap();
+    assert_eq!(
+        project.validate_clip_edit_length(&placement(127)),
+        Err(Invalid("clip would be shorter than 1/64"))
+    );
+}
