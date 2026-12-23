@@ -205,8 +205,9 @@ pub fn finish_take(
 /// Normalize successful sink receipts for a balance, mute or return send touch
 /// into a validated, sorted breakpoint list spliced over the existing lane.
 /// Anchor the preceding sample when a new point would change the lead-in.
-/// Rejoin the underlying lane at release. Splitting a curve preserves its
-/// shape to the nearest representable tension (one thousandth).
+/// Hold the final value until the underlying lane resumes at release.
+/// Splitting a curve preserves its shape to the nearest representable
+/// tension (one thousandth).
 pub fn finish_mixer_take(
     project: &Project,
     track: TrackId,
@@ -434,6 +435,10 @@ pub fn finish_mixer_take(
         }
         event_index += remaining;
         if end_beat > start_beat {
+            // Hold through the final sample of this punch or loop pass.
+            if let Some(last) = next_points.last_mut() {
+                last.outgoing = AutomationInterpolation::Step;
+            }
             next_points.push(MixerAutomationPoint {
                 beat: end_beat,
                 value: rejoin_value,
@@ -604,6 +609,7 @@ mod mixer_take_tests {
         }
         assert_eq!(balance.value_at(beat(24_000)), Some(-0.8));
         assert_eq!(balance.value_at(beat(36_000)), Some(0.9));
+        assert_eq!(balance.value_at(beat(47_999)), Some(0.9));
 
         // A shorter segment needs a different tension to follow the same curve.
         let mut curved = before.points().to_vec();
@@ -679,6 +685,7 @@ mod mixer_take_tests {
             hex_project::MixerAutomationLane::new(MixerLaneTarget::Send(ret), send_points).unwrap();
         assert_eq!(send.value_at(beat(23_999)), Some(0.0));
         assert_eq!(send.value_at(beat(24_000)), Some(1.25));
+        assert_eq!(send.value_at(beat(47_999)), Some(1.25));
         assert_eq!(send.value_at(beat(48_000)), Some(0.0));
     }
 
