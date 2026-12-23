@@ -110,6 +110,14 @@ pub enum OutputMessage {
     },
 }
 
+// CC121 releases sustain too. Keep queue admission and wire retries in sync.
+pub(super) fn is_release_cc(cc: u8, value: u8) -> bool {
+    use crate::note_events::ControlChange;
+    (cc == ControlChange::SUSTAIN && value < 64)
+        || cc == ControlChange::RESET_ALL_CONTROLLERS
+        || crate::note_events::is_all_notes_off_cc(cc)
+}
+
 impl OutputMessage {
     pub fn channel(self) -> u8 {
         match self {
@@ -128,10 +136,11 @@ impl OutputMessage {
 
     pub fn is_note_off_or_release(self) -> bool {
         match self {
-            Self::NoteOff { .. } | Self::AllNotesOff { .. } | Self::AllSoundOff { .. } => true,
-            Self::ControlChange { cc, value, .. } => {
-                (cc == 64 && value < 64) || matches!(cc, 120 | 123..=127)
-            }
+            Self::NoteOff { .. }
+            | Self::AllNotesOff { .. }
+            | Self::AllSoundOff { .. }
+            | Self::ResetAllControllers { .. } => true,
+            Self::ControlChange { cc, value, .. } => is_release_cc(cc, value),
             _ => false,
         }
     }

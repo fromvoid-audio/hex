@@ -1889,3 +1889,64 @@ fn emit_cleanup_transient_preserves_ledger_and_retries_bounded() {
     );
     drop(worker);
 }
+
+#[test]
+fn reset_controllers_uses_release_lane_when_normal_queue_is_full() {
+    let shared = Arc::new(queue::SharedOutputHandoff::new());
+    shared
+        .active_activation
+        .store(1, std::sync::atomic::Ordering::Release);
+    let mut producer = OutputProducer::new(shared);
+    let mut enqueue = |message| {
+        producer.try_send(
+            1,
+            TimestampedOutputMessage {
+                timestamp_ns: 1,
+                message,
+            },
+        )
+    };
+    for _ in 0..OUTPUT_NORMAL_CAPACITY {
+        assert_eq!(
+            enqueue(OutputMessage::ChannelPressure {
+                channel: 1,
+                value: 10
+            }),
+            OutputEnqueueResult::Queued
+        );
+    }
+    for reset in [
+        OutputMessage::ResetAllControllers { channel: 1 },
+        OutputMessage::ControlChange {
+            channel: 1,
+            cc: 121,
+            value: 0,
+        },
+    ] {
+        assert_eq!(enqueue(reset), OutputEnqueueResult::QueuedPriority);
+    }
+}
+
+#[test]
+fn reset_controllers_retries_sustain_release_after_transient_failure() {
+    let mut backend = FailOnceBackend {
+        port: port(1, "synth"),
+        fail_next: Arc::default(),
+        delivered: Arc::default(),
+    };
+    let mut active = cleanup::ActiveOutput::new(1, ());
+    let reset = OutputMessage::ResetAllControllers { channel: 1 }
+        .encode()
+        .unwrap();
+    let wheel = OutputMessage::ControlChange {
+        channel: 1,
+        cc: 1,
+        value: 55,
+    }
+    .encode()
+    .unwrap();
+    active.schedule_unsent_releases(&[(1, wheel), (2, reset)]);
+    active.next_retry_at = None;
+    cleanup::flush_pending_retries(&mut backend, &mut active, &mut Vec::new());
+    assert_eq!(*backend.delivered.lock().unwrap(), [vec![0xb1, 121, 0]]);
+}

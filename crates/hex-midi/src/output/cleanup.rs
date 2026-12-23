@@ -119,7 +119,7 @@ fn is_release_or_cleanup(msg: EncodedMidiMessage) -> bool {
     match status {
         0x80 => true,
         0x90 => d2 == 0,
-        0xb0 => (d1 == 64 && d2 < 64) || matches!(d1, 120 | 123..=127),
+        0xb0 => super::protocol::is_release_cc(d1, d2),
         _ => false,
     }
 }
