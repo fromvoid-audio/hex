@@ -1,5 +1,35 @@
 # AGENTS.md: guide for AI agents and contributors
 
+## Feature lock
+
+`FEATURE_LOCK = ON`
+
+Read this single switch before choosing work, starting a Pulse task or
+implementing a request. Check it again before merging. Treat a missing,
+duplicate or invalid setting as locked.
+
+While **ON**, limit work to bug fixes, stability, reliability, performance
+and supporting tests, diagnostics, documentation or refactoring that improve
+those areas without adding product capabilities. Judge the actual behavior
+change. For mixed requests, handle the permitted work separately.
+
+Defer every new capability or feature expansion, even when the user directly
+asks for implementation or a ticket already exists. Find the matching Hex
+issue in Pulse and reuse it, or create a backlog issue with the request and
+its acceptance criteria. Do not start, implement or merge the feature.
+Reply in **bold** with the lock reminder and a link to the confirmed issue,
+for example **Feature lock is on. I added this request to Pulse for later.**
+Link the issue in that sentence and say when it was already tracked. If Pulse
+is unavailable, report the failure in bold and keep the feature deferred.
+
+Toggle the switch above between `ON` and `OFF` through the usual PR workflow.
+Only turn it off when the user explicitly requests and approves lifting
+feature lock. One message may do both. A feature request or approval of a
+specific feature never grants that permission. While **OFF**, follow the
+normal workflow below. Restore `ON` when the user requests feature lock.
+
+## Project overview
+
 **Hex** is a native digital audio workstation written in **Rust**, using **GPUI**
 for its desktop interface. The goal is to build complete Arrangement and Session
 workflows, audio/MIDI behavior, editing, recording, automation, routing, and
