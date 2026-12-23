@@ -404,6 +404,8 @@ press `command+option+b` to toggle the left-hand browser. press `command+f` to f
 
 **preview a long recording.** select a seekable audio file and use the preview waveform to audition different passages. hex reads the portions it needs without loading the entire recording into memory.
 
+**check the preview level.** sample auditions start at −12 db. when you sync a preview to the song, hex compensates for playback latency to keep it aligned even at small buffer sizes.
+
 ## collections
 
 ![the cover project’s collections include mixing, kicks and recent finds.](images/collections.png){width=24%}
@@ -655,6 +657,8 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 
 **listen while editing.** during playback, drag a clip or event fade to hear the change. the two upper handles remain independently draggable when they meet. trimming with a lower handle keeps the top of the fade anchored. sliding clip contents leaves the clip fades in place.
 
+**move linked audio events.** when you drag or nudge events in linked clips, hex limits the move so the events stay within the shared start boundary. hold `shift` before starting an event gain drag for fine adjustment from the first movement.
+
 ## clip automation
 
 open an arrangement clip and click **automation** in the audio editor or piano roll. the line controls audio source gain or midi clip volume. in audio, the line sits over the current waveform. use the same ruler, loop controls and zoom. drag the event header to move audio. switch to **source** to edit beyond the trim. in midi, the lane shows notes across the full source. a loop repeats the same source curve. for grouped audio, one gain curve spans the event timeline, including gaps. select an event to edit its pitch or warp. each source keeps its own processing.
@@ -736,6 +740,8 @@ press `command+shift+t` to add a track and `command+shift+m` to create a midi cl
 **write across a clip edge.** in the arrangement piano roll, double-click or draw a note before the beginning or beyond the end of the clip. you can also drag notes across the clip boundaries. use `command+z` to undo the edit. moving a note across the playhead keeps playback running.
 
 **duplicate notes or a passage.** select notes or a time range in the piano roll and press `d` without holding `command`. use a time selection when the space around the notes is part of the rhythm.
+
+**edit controller points.** when several midi controller points are close together, hex edits the nearest point. a removal click that misses a per-note expression curve leaves the expression intact.
 
 # recording and retrospective capture
 
@@ -845,6 +851,8 @@ press **`a`** or click **`a`** in the toolbar to toggle **arrangement automation
 
 **select an eq parameter without changing it.** click the frequency, gain or q label for an eq node. hex focuses the corresponding value and selects its automation lane.
 
+**keep curves and switches intact.** time selection and arrangement section edits preserve curved device, pan and send automation. bypass stays at its previous value until the switch beat, including when you cut the automation.
+
 ## console automation modes
 
 enable both **record** and **automation record** in the transport to write parameter moves during playback. leave audio and midi tracks unarmed to record only automation. you do not need to arm a track. with automation record off, existing lanes play back.
@@ -868,6 +876,10 @@ switching **automation record** on or off leaves sounding playback intact. conti
 **record several controls in latch.** move a native or vst3 parameter, release it and select another control. the first value stays latched while you adjust the next one. return to the first parameter to continue its movement. the live trace extends through the held passage.
 
 adding or removing a device keeps automation recording active. pausing playback finishes pending recorded vst3 gestures. continuous recording boundaries remain editable without extra hold points.
+
+**record switches in latch.** during playback, click track mute or device bypass to change the state you currently hear. click again to switch back during the same pass. you can hear the changes before stopping and record them alongside mixer moves, native knobs and filter or eq drags.
+
+while recording volume, existing pan and mute automation continues to play. recorded pan and send values hold until release. turning off automation recording also captures a filter or eq drag you are still holding.
 
 ## automatable parameter coverage
 
@@ -947,6 +959,8 @@ in arrangement, open a track’s input or output menu and hover a routing choice
 
 open **sidechain** to set the detector source and **advanced** for additional controls. the two panels open independently. the activity graph keeps scrolling while you adjust parameters. copying compressor settings preserves the destination's sidechain routing.
 
+**solo a routed track.** soloing a track keeps its signal audible through downstream buses without adding those buses’ own clips. soloing a destination bus keeps its exclusive track inputs audible. when several tracks feed a shared instrument, solo follows the instrument’s output.
+
 ## latency and performance indicators
 
 - **view → track latency indicators**: displays a `lat` badge in track headers; hover to inspect local device latency, post-fader arrival, default route compensation, send alignment, and main output arrival in samples and milliseconds (applied graph delay, excluding hardware interface round-trip).
@@ -972,11 +986,13 @@ select a track, press `command+shift+p` and choose **open / focus device chain**
 
 hex no longer applies a single project-wide processor count limit when inserting devices. individual chain limits and available processing resources still matter. the project-wide cutoff for native automation targets has also been removed.
 
+**edit several devices together.** with a device header focused, press `command+a` to select every existing device slot on the track. you can remove selected midi processors and audio effects together with `x` or `backspace` in one edit. opening another device’s context menu preserves the selection.
+
 ## blend a group with a parallel effects chain
 
 to wrap existing effects, select one or more effects at the same level, right-click a selected device title and choose **group in container**. the container starts at 100% mix. each selected effect keeps its nested chain. if you skip effects in the selection, hex gathers the selected effects at the first selected position in chain order. undo restores the previous order in one step.
 
-to start with an empty container, select the group, click the trailing `+` and insert **container**. use **↳** on its header to add nested effects. for a vst3 effect, first insert it on the same group, then drag its title onto the container’s nested arrow. clap browser insertion is still unavailable. keep any effects that should process the combined signal after the container, outside its nested chain.
+to start with an empty container, select the group, click the trailing `+` and insert **container**. use **↳** on its header to add nested effects. for a vst3 effect, first insert it on the same group, then drag its title onto the container’s nested arrow. a container can blend native, vst3 and compatible clap effects. keep any effects that should process the combined signal after the container, outside its nested chain.
 
 try a compressor followed by an eq inside the container. turn **mix** to 100% to hear both effects in series. pull it back to blend in the original group signal. 50% gives both paths equal weight and 0% plays the original. the dry path follows the chain’s reported latency, up to 4096 frames. folding the nested chain leaves mix available.
 
@@ -1274,9 +1290,16 @@ when saving with playback stopped, allow pending plug-in parameter edits to fini
 
 ## clap and audio units (au) `[early / underdeveloped]`
 
-> [early / underdeveloped] on macos apple silicon, clap bundles can be scanned and their descriptors appear in the plug-ins browser. the release includes work on clap processing and editor support behind the scenes. browser insertion remains limited to vst3.
->
-> audio units plug-in hosting is not implemented. hex uses coreaudio and auhal for macos hardware audio i/o.
+> [early / underdeveloped] on macos apple silicon, hex can scan installed clap plug-ins and host compatible stereo audio effects. clap instrument hosting remains unavailable.
+
+1. select the destination track and open the plug-ins browser.
+2. click **scan clap** to discover installed plug-ins.
+3. select a compatible clap effect and press `enter` to insert it.
+4. open the effect’s editor to adjust its sound. save the project to keep your changes.
+
+clap effects can share a chain with native and vst3 effects. supported effects run in isolated helper processes.
+
+audio units plug-in hosting is not implemented. hex uses coreaudio and auhal for macos hardware audio i/o.
 
 # microtonal tuning and mts-esp
 
@@ -1486,9 +1509,9 @@ hex is active alpha software. macos on apple silicon is the primary platform. wi
 | **modulation and modulators** | `[early / underdeveloped]` | 17 built-in sources include the beat-synced curve. cross-device mapping and selected mixer destinations are available. audio-input and note-triggered sources remain local. per-note pressure and per-band parametric eq modulation remain limited. see [what works today](#what-works-today). |
 | **wavetable** | implemented | the native editor includes two oscillators, a sub, dual filters, envelopes, modulation routing, mono glide and stereo unison. wav import requires a resident project. |
 | **multisample ui** | `[early / underdeveloped]` | key and velocity zone editing remains unavailable. |
-| **audio and instrument racks** | `[early / underdeveloped]` | general audio and instrument rack editors remain unavailable. drum rack and midi rack have their own workflows. external instrument and external audio effect are separate hardware devices. |
+| **audio and instrument racks** | `[early / underdeveloped]` | general audio and instrument rack editors remain unavailable. use a [container](#blend-a-group-with-a-parallel-effects-chain) to blend a nested effects chain. drum rack and midi rack have their own workflows. external instrument and external audio effect are separate hardware devices. |
 | **midi effects browser and ui** | implemented | all nine native midi effects have browser entries, dedicated controls and modulator banks. tracks support multiple midi processing stages. see the [midi effect reference](#hex-midi-effect-reference). |
-| **clap and au plug-in hosting** | `[early / underdeveloped]` | clap supports offline bundle scanning only. audio units hosting is unavailable. vst3 hosting is macos arm64 only. |
+| **clap and au plug-in hosting** | `[early / underdeveloped]` | macos arm64 supports scanning and inserting compatible clap stereo effects, live editors and project saving. clap instruments and audio units hosting remain unavailable. vst3 hosting is macos arm64 only. |
 | **track freeze and flatten** | `[early / underdeveloped]` | engine commands and saved state exist. no menus or shortcuts expose these operations yet. use bounce workflows instead. |
 | **comping and take lanes** | partial | [record separate passes](#recording-and-comping-takes) and promote whole clips or selected phrases. finish each recording before a loop wraps. |
 | **groove pool and swing** | not implemented | global groove extraction and swing quantization are unavailable. |
@@ -1505,7 +1528,7 @@ hex is active alpha software. macos on apple silicon is the primary platform. wi
 - **performance claims** — headless measurements on one apple silicon machine cannot guarantee physical device deadlines on your hardware. long 100-track live sessions have not completed soak qualification.
 - **native testing** — automated unit and headless checks do not substitute for human interaction, listening and physical hardware testing.
 
-clap remains `[early / underdeveloped]`. scanned descriptors are visible in the plug-ins browser. see [third-party plug-ins](#third-party-plug-ins-vst3-clap-au).
+clap remains `[early / underdeveloped]`. see [third-party plug-ins](#third-party-plug-ins-vst3-clap-au) for scanning, inserting and saving compatible effects.
 
 **midi controller support.** [auto map](#control-a-device-with-a-midi-knob) lets a midi cc knob follow the focused native or vst3 parameter. global midi cc learn and control surface scripting remain unavailable.
 
@@ -1537,6 +1560,54 @@ click the changelog icon or press `command+shift+l` to see the installed hex ver
 # what's new in hex
 
 every tagged hex release records its user-visible additions, improvements, and fixes below, newest version first. this chapter is maintained automatically during every `ship` release via `scripts/sync-manual.py`.
+
+## what's new in 0.1.11
+
+### highlights
+
+- scan and insert compatible clap stereo effects from the plug-ins browser on macos apple silicon. adjust them in their own editors and save the changes with your project. clap support remains early.
+- select effects, right-click a selected title and choose **group in container**. turn **mix** to blend the nested native, vst3 or clap effects with the original signal.
+- enable **open most recent project on startup** in **settings → editing** to return to your last project when you launch hex.
+- record mute and device bypass changes in latch, hear them immediately and switch them again during the same pass.
+
+### instruments and effects
+
+- reduce vector processing costs for fm, lfos, sparse harmonic spectra and release tails. adjust envelope attack and peak together during playback.
+- improve repeated vector notes and voice counting in long arrangements, duplicated midi loops and trimmed loop boundaries.
+- keep sampler voices playing when muting unrelated tracks. mute and unmute dedicated instrument tracks with a short fade.
+- keep held vst3 notes playing through compatible time-range deletions and duplication of independent instrument tracks.
+- press `command+a` with a device header focused to select all device slots on the track. remove selected midi processors and effects together in one edit.
+
+### automation and mixing
+
+- record latched switches alongside mixer moves, native knobs and filter or eq drags. keep the last switch change even when you stop on the same frame.
+- keep pan and mute automation playing while recording volume. preserve held filter and eq moves when turning off automation recording.
+- retain curved device, pan and send automation through time selection and section edits. bypass automation switches at the authored beat and stays discrete when cut.
+- solo a track through downstream buses without hearing their local clips. soloing a bus keeps its exclusive inputs audible, and solo follows shared instrument outputs.
+- preserve volume, pan and send modulation on grouped tracks and return volume and pan modulation during latency compensation.
+- keep volume ramps running while adjusting sends and finish live device moves on tracks with mixer automation.
+
+### arrangement and editing
+
+- keep waveforms visible while moving or copying audio events and releasing a split clip trim. trim autoscroll follows the actual audio or midi edge.
+- limit linked audio event drags and nudges to the shared start boundary. hold `shift` before dragging event gain for fine adjustment from the start.
+- protect audio after an empty `command+d` selection and refuse audio event duplicates that would overwrite their source.
+- edit the nearest midi controller point and keep per-note expression intact when a removal click misses the curve.
+- reduce clicks when reversing resident audio, trimming streamed audio or changing the playback start during playback and undo.
+
+### browser and playback
+
+- sample auditions start at −12 db. synced previews stay aligned more reliably with high latency and small audio buffers.
+- prepare queued console audio ahead of quantized launches and release sounding midi notes more reliably when changing scenes.
+- improve seeking in long flac recordings and reject malformed flac frames and invalid aiff sample rates before playback.
+
+### fixes and stability
+
+- keep ordinary undo in place after switching reference tracks. stop monitoring replaced reference media and limit retries after failed loads.
+- preserve clip and track selection when track removal is refused. recover live scene deletion after a cancelled seek.
+- keep pending automation with its original project during new and open. preserve recording lanes and report refused passes when the project changes.
+- improve midi note and sustain release ordering when hardware output queues fill, reducing the risk of stuck notes.
+- add playback restart, output continuity, worker timing and audio device interruption details to diagnostics for investigating live edits.
 
 ## what's new in 0.1.10
 
