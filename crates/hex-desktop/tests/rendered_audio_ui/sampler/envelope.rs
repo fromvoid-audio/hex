@@ -351,7 +351,7 @@ pub(super) fn exercise(
                 "arrangement {parameter:?} frame{i}"
             );
         }
-        visual.simulate_keystrokes("escape");
+        visual.simulate_keystrokes("escape escape");
         visual.run_until_parked();
         render(h.backend.lock().unwrap().as_mut().unwrap(), &mut output);
         assert_eq!(output, [[0.0; 2]; 64]);

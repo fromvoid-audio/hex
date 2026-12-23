@@ -885,7 +885,7 @@ fn rendered_sampler_save_open(
             );
         }
     }
-    visual.simulate_keystrokes("escape");
+    visual.simulate_keystrokes("escape escape");
     loop {
         pulse(&mut visual);
         let stopped = h.backend.lock().unwrap().as_ref().is_some_and(|b| {
