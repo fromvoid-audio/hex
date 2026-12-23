@@ -12,7 +12,9 @@ pub(in crate::editor) struct GraphPairTake {
     pub(super) pass: AutomationPassCoordinator,
     preview: GraphPreview,
     normalizer: DeviceCaptureNormalizer,
-    last: AutomationPassClock,
+    last: Option<AutomationPassClock>,
+    // A live preview can advance while its transport observation is unavailable.
+    recorded: ParameterPairValue,
     pub(super) latched: bool,
 }
 
@@ -97,16 +99,21 @@ impl EditorView {
         }
         // A preview publication can briefly outrun the matching transport
         // observation. Never turn an in-progress take into a base edit on release.
-        let Some(clock) = self.current_pass_clock().or_else(|| {
+        let clock = self.current_pass_clock().or_else(|| {
             self.recording
                 .console_automation
                 .graph_pair
                 .as_ref()
                 .filter(|take| release && take.key == snapshot.key && take.pass.is_active())
-                .map(|take| take.last)
-        }) else {
+                .and_then(|take| take.last)
+        });
+        if clock.is_none()
+            && !self.recording_graph_pair(snapshot.key)
+            && !self.audio_status().is_some_and(|s| s.playing.load(Acquire))
+        {
             return Ok(false);
-        };
+        }
+        let second_value = snapshot.secondary_value.ok_or("missing graph parameter")?;
         let provenance = self
             .current_pass_provenance()
             .ok_or("graph recording source unavailable")?;
@@ -130,6 +137,10 @@ impl EditorView {
             pass: AutomationPassCoordinator::new(),
             normalizer: DeviceCaptureNormalizer::default(),
             last: clock,
+            recorded: ParameterPairValue {
+                first: snapshot.value,
+                second: second_value,
+            },
             latched: false,
         });
         if take.preview.provenance.transport_epoch != provenance.transport_epoch
@@ -137,12 +148,20 @@ impl EditorView {
         {
             return Err("graph recording source changed");
         }
+        let Some(clock) = clock else {
+            // Keep the starting pair while playback publishes its first matching clock.
+            if release {
+                self.cancel_device_gesture()?;
+                return Err("automation clock unavailable · record the drag again");
+            }
+            return Ok(false);
+        };
         let mut reveal = [None; 2];
         for (parameter, previous, value) in [
-            (first, Some(snapshot.value), pair.first),
-            (second, snapshot.secondary_value, pair.second),
+            (first, take.recorded.first, pair.first),
+            (second, take.recorded.second, pair.second),
         ] {
-            if Some(value) == previous {
+            if value == previous {
                 continue;
             }
             let target = DeviceAutomationTarget::Parameter(parameter);
@@ -165,7 +184,7 @@ impl EditorView {
                 },
                 mode,
             )?;
-            take.last = clock;
+            take.last = Some(clock);
             let axes = &mut take.preview.axes;
             if let Some((_, history)) = axes.iter_mut().find(|(kind, _)| *kind == target) {
                 history.push_graph(clock, value);
@@ -176,6 +195,7 @@ impl EditorView {
                 reveal[usize::from(parameter == second)] = Some(target);
             }
         }
+        take.recorded = pair;
         let writing = take.pass.is_active();
         take.latched = release && mode.holds_after_release() && writing;
         for target in reveal.into_iter().flatten() {
@@ -218,9 +238,13 @@ impl EditorView {
             .as_ref()
             .ok_or("graph recording source unavailable")?
             .project;
+        let Some(last) = take.last else {
+            self.cancel_device_gesture()?;
+            return Err("automation clock unavailable · record the drag again");
+        };
         let end = clock
-            .filter(|c| c.performance_frame > take.last.performance_frame)
-            .or_else(|| toggle_end(take.last, project.loop_region()))
+            .filter(|c| c.performance_frame > last.performance_frame)
+            .or_else(|| toggle_end(last, project.loop_region()))
             .ok_or("graph automation clock exhausted")?;
         let mut pass =
             take.pass
@@ -272,22 +296,50 @@ impl EditorView {
 #[cfg(all(test, feature = "ui-test-support"))]
 #[gpui::test]
 fn filter_handle_records_both_axes_without_changing_the_base(cx: &mut gpui::TestAppContext) {
-    check_filter_take(cx, false);
+    check_filter_take(cx, FilterTake::Touch);
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
 #[gpui::test]
 fn latched_filter_and_mute_commit_and_undo_together(cx: &mut gpui::TestAppContext) {
-    check_filter_take(cx, true);
+    check_filter_take(cx, FilterTake::LatchMute);
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
-fn check_filter_take(cx: &mut gpui::TestAppContext, latch_mute: bool) {
+#[gpui::test]
+fn filter_handle_keeps_moves_during_a_preview_clock_gap(cx: &mut gpui::TestAppContext) {
+    check_filter_take(cx, FilterTake::TouchGap);
+    check_filter_take(cx, FilterTake::LatchMuteGap);
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn filter_handle_without_any_clock_cancels_the_preview(cx: &mut gpui::TestAppContext) {
+    check_filter_take(cx, FilterTake::NoClock);
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+enum FilterTake {
+    Touch,
+    LatchMute,
+    TouchGap,
+    LatchMuteGap,
+    NoClock,
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+fn check_filter_take(cx: &mut gpui::TestAppContext, case: FilterTake) {
     use hex_devices::filter::parameter::{CUTOFF, RESONANCE};
     use hex_lattice_contract::{
         DeviceAutomationTarget, NativeDeviceMetadata, ParameterValue::Float,
     };
     use hex_session::device_gesture::ParameterPairValue;
+    let latch_mute = matches!(case, FilterTake::LatchMute | FilterTake::LatchMuteGap);
+    let clock_gap = matches!(
+        case,
+        FilterTake::TouchGap | FilterTake::LatchMuteGap | FilterTake::NoClock
+    );
+    let no_clock = matches!(case, FilterTake::NoClock);
     let original = hex_devices::filter::DEFINITION.default_state().unwrap();
     let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
         cx,
@@ -346,16 +398,43 @@ fn check_filter_take(cx: &mut gpui::TestAppContext, latch_mute: bool) {
         };
         v.begin_device_pair_gesture(device, CUTOFF, RESONANCE, initial)
             .unwrap();
-        v.change_device_pair_gesture(ParameterPairValue {
-            first: Float(312.),
-            second: Float(23.),
-        })
-        .unwrap();
-        v.finish_device_pair_gesture(ParameterPairValue {
+        if !clock_gap || matches!(case, FilterTake::TouchGap) {
+            v.change_device_pair_gesture(ParameterPairValue {
+                first: Float(312.),
+                second: if clock_gap {
+                    initial.second
+                } else {
+                    Float(23.)
+                },
+            })
+            .unwrap();
+        }
+        let final_pair = ParameterPairValue {
             first: Float(951.),
             second: Float(57.),
-        })
-        .unwrap();
+        };
+        if clock_gap {
+            // The last move precedes its transport observation. Latch also
+            // covers a single pointer move before any axis was recorded.
+            use std::sync::atomic::Ordering::Release;
+            let revision = v.audio_status().unwrap().applied_revision.load(Acquire);
+            v.audio_status()
+                .unwrap()
+                .applied_revision
+                .store(revision + 1, Release);
+            assert!(v.current_pass_clock().is_none());
+            v.change_device_pair_gesture(final_pair).unwrap();
+            if no_clock {
+                assert!(v.finish_device_pair_gesture(final_pair).is_err());
+            }
+            v.audio_status()
+                .unwrap()
+                .applied_revision
+                .store(revision, Release);
+        }
+        if !no_clock {
+            v.finish_device_pair_gesture(final_pair).unwrap();
+        }
         if latch_mute {
             v.toggle_normal_record();
         }
@@ -366,13 +445,17 @@ fn check_filter_take(cx: &mut gpui::TestAppContext, latch_mute: bool) {
         let project = &v.state.as_ref().unwrap().project;
         assert_eq!(!project.tracks()[0].mute_lane().is_empty(), latch_mute);
         let filter = project.device(device).unwrap();
+        assert_eq!(filter.state(), &original);
+        if no_clock {
+            assert!(filter.automation().is_empty());
+            return;
+        }
         for parameter in [CUTOFF, RESONANCE] {
             let lane = filter
                 .automation_target(DeviceAutomationTarget::Parameter(parameter))
                 .expect("recorded handle axis");
             assert!(!lane.points.is_empty() && lane.touch.is_empty());
         }
-        assert_eq!(filter.state(), &original);
         assert!(v.enqueue(hex_session::service::Request::Undo));
     });
     settle(cx, true);
