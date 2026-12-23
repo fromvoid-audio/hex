@@ -151,7 +151,7 @@ impl SessionPlayback {
                     crate::signal_graph::Owner::Track(index) => {
                         let is_pure = precompute.track_static_eligible(index);
                         let is_hybrid = precompute.track_hybrid_eligible(index);
-                        if !history_ready && !is_pure {
+                        if !history_ready && !cold_start && !is_pure {
                             continue;
                         }
                         if (!is_pure && !is_hybrid)
