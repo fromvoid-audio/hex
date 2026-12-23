@@ -255,6 +255,7 @@ impl AutomationPassCoordinator {
         if self.lanes.len() >= MAX_CONCURRENT_PASS_LANES {
             return Err("concurrent automation pass lane limit reached");
         }
+        validate_event(initial)?;
         let gain_expected_epoch = match key {
             AutomationPassLaneKey::TrackGain(track) => project
                 .track(track)
@@ -681,10 +682,15 @@ fn collect_device_write_targets(
     true
 }
 
-fn append_event(lane: &mut ActivePassLane, event: AutomationPassEvent) -> Result<(), &'static str> {
+fn validate_event(event: AutomationPassEvent) -> Result<(), &'static str> {
     if event.sequence == 0 || !event.value.is_finite() {
         return Err("automation pass event is invalid");
     }
+    Ok(())
+}
+
+fn append_event(lane: &mut ActivePassLane, event: AutomationPassEvent) -> Result<(), &'static str> {
+    validate_event(event)?;
     if let Some(prev) = lane.events.last()
         && (event.sequence <= prev.sequence
             || event.clock.performance_frame < prev.clock.performance_frame)
@@ -1373,6 +1379,40 @@ mod tests {
         assert_eq!(commit.automation_commands.len(), 1);
         assert!(commit.mode_downgrade.is_none());
         assert!(!project.has_writing_automation_modes());
+    }
+
+    #[test]
+    fn invalid_first_events_leave_the_automation_pass_available() {
+        let (session, track, ..) = setup_session();
+        let project = session.project();
+        let mut pass = AutomationPassCoordinator::new();
+        let mut provenance = test_provenance(48_000);
+        let begin = |pass: &mut AutomationPassCoordinator, provenance, target, sequence, value| {
+            pass.begin_lane_with_mode(
+                project,
+                provenance,
+                AutomationPassLaneKey::TrackMixer { track, target },
+                AutomationPassEvent {
+                    sequence,
+                    clock: clock(100, 0),
+                    value,
+                },
+                AutomationMode::Latch,
+            )
+        };
+        assert!(begin(&mut pass, provenance, MixerLaneTarget::Mute, 0, 1.0).is_err());
+        assert!(!pass.is_active());
+        provenance.transport_epoch += 1;
+        begin(&mut pass, provenance, MixerLaneTarget::Mute, 1, 1.0).unwrap();
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(begin(&mut pass, provenance, MixerLaneTarget::Balance, 1, value).is_err());
+            assert_eq!(pass.active_lane_count(), 1);
+        }
+        begin(&mut pass, provenance, MixerLaneTarget::Balance, 1, 0.25).unwrap();
+        let commit = pass
+            .flush_all(project, clock(200, 0), WriteEndBehavior::StayInWrite)
+            .unwrap();
+        assert_eq!(commit.automation_commands.len(), 2);
     }
 
     #[test]
