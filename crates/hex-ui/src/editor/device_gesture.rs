@@ -295,26 +295,32 @@ impl EditorView {
         Ok(())
     }
 
-    /// Only a released, refused VST3 preview can be cancelled away from its
-    /// control. Recording and output recovery have their own terminal owners.
     pub(super) fn refused_vst3_preview(&self) -> Option<GestureKey> {
+        let (key, target) = self.refused_parameter_preview()?;
+        matches!(target, GestureTarget::PluginParameter { .. }).then_some(key)
+    }
+
+    /// Recording and output recovery have their own terminal owners.
+    pub(super) fn refused_parameter_preview(&self) -> Option<(GestureKey, GestureTarget)> {
         let gesture = &self.device_panel.gesture;
         if !gesture.is_recovery_pending() || gesture.has_pending_requests() {
             return None;
         }
         let snapshot = gesture.snapshot()?;
-        (matches!(snapshot.target, GestureTarget::PluginParameter { .. })
-            && snapshot.key.generation == self.project_generation
+        (matches!(
+            snapshot.target,
+            GestureTarget::PluginParameter { .. } | GestureTarget::DeviceParameter { .. }
+        ) && snapshot.key.generation == self.project_generation
             && !self.owns_vst3_recording(snapshot.key)
             && !self
                 .audio_pub
                 .recovery
                 .holds_stranded_gesture_for(snapshot.key))
-        .then_some(snapshot.key)
+        .then_some((snapshot.key, snapshot.target))
     }
 
-    pub(super) fn cancel_refused_vst3_preview(&mut self) -> bool {
-        if self.refused_vst3_preview().is_none() {
+    pub(super) fn cancel_refused_parameter_preview(&mut self) -> bool {
+        if self.refused_parameter_preview().is_none() {
             return false;
         }
         // Keep the worker's preview and edit barriers until the keyed Cancel
@@ -867,6 +873,138 @@ mod tests {
                 view.pending_requests.front(),
                 Some(Request::Edit(_))
             ));
+        });
+    }
+
+    #[gpui::test]
+    fn escape_restores_refused_native_parameter_after_track_switch(cx: &mut gpui::TestAppContext) {
+        use hex_lattice_contract::{ParameterId, ParameterValue};
+        use hex_project::{Command, Created, Editor, Project, TrackCommand};
+        use hex_session::device_gesture::{GestureAck, GesturePhase, GestureTarget};
+        use std::sync::Arc;
+
+        cx.update(crate::editor::bind_editor_keys);
+        let mut project = Editor::new(Project::new(44_100).unwrap(), 4).unwrap();
+        let Created::Track(track) = project
+            .execute(Command::from(TrackCommand::InsertTrackWithDevice {
+                name: "instrument".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_engine::default_native_device_state_for_class(
+                    hex_engine::NativeDeviceClass::Instrument,
+                    hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
+                )
+                .unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("instrument track")
+        };
+        let device = project
+            .project()
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+        let Created::Track(other) = project
+            .execute(Command::from(TrackCommand::AddTrack {
+                name: "other".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("second track")
+        };
+        let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
+            cx,
+            project.project().clone(),
+            Arc::default(),
+        );
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let (snapshot, refusal) = visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                view.select_track(track, window);
+                let gesture = &mut view.device_panel.gesture;
+                let key = gesture
+                    .begin(
+                        view.project_generation,
+                        GestureTarget::DeviceParameter {
+                            device,
+                            parameter: ParameterId::from_static(38),
+                        },
+                        ParameterValue::Float(0.5),
+                    )
+                    .unwrap();
+                gesture.next_request().unwrap();
+                gesture.mark_submitted();
+                let begin = GestureAck {
+                    key,
+                    phase: GesturePhase::Begin,
+                    sequence: 0,
+                    accepted: true,
+                    preview_retained: false,
+                    source_lost: false,
+                    reason: None,
+                };
+                assert!(gesture.acknowledge(&begin));
+                gesture.finish(ParameterValue::Float(4.25)).unwrap();
+                let request = gesture.next_request().unwrap();
+                gesture.mark_submitted();
+                let snapshot = gesture.snapshot().unwrap();
+                let refusal = GestureAck {
+                    phase: GesturePhase::Commit,
+                    sequence: request.sequence(),
+                    accepted: false,
+                    preview_retained: true,
+                    reason: Some("loop density exceeded".into()),
+                    ..begin
+                };
+                assert!(view.acknowledge_device_gesture_with_snapshot(&refusal, Some(snapshot)));
+                view.select_track(other, window);
+                view.focus.focus(window);
+                cx.notify();
+                (snapshot, refusal)
+            })
+        });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("escape");
+        editor.update(&mut visual, |view, cx| {
+            let (phase, sequence) = view
+                .device_panel
+                .gesture
+                .terminal()
+                .expect("escape must cancel the retained edit");
+            assert_eq!(phase, GesturePhase::Cancel);
+            assert!(view.acknowledge_device_gesture_with_snapshot(
+                &GestureAck {
+                    phase,
+                    sequence,
+                    ..refusal.clone()
+                },
+                Some(snapshot)
+            ));
+            assert!(view.device_gesture_pending());
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let retry = visual
+            .debug_bounds("cancel-refused-native")
+            .expect("failed restoration must stay actionable");
+        visual.simulate_click(retry.center(), gpui::Modifiers::default());
+        editor.update(&mut visual, |view, _| {
+            let (phase, sequence) = view.device_panel.gesture.terminal().unwrap();
+            assert_eq!(phase, GesturePhase::Cancel);
+            assert!(view.acknowledge_device_gesture(&GestureAck {
+                phase,
+                sequence,
+                accepted: true,
+                preview_retained: false,
+                reason: None,
+                ..refusal
+            }));
+            assert!(!view.device_gesture_pending());
+            assert_eq!(view.selected_track, Some(other));
         });
     }
 
