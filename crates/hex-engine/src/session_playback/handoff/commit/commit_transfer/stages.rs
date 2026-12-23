@@ -441,11 +441,14 @@ impl SessionPlayback {
                 let old_track = &previous.revision.arrangement().tracks()[old_index];
                 let track = &self.revision.arrangement().tracks()[index];
                 let rate = self.revision.arrangement().sample_rate();
-                let ordinary_track = old_track.source_id.is_none() && track.source_id.is_none();
+                // Shared sources fade individual contributors upstream of the receiver.
+                let independent_track = old_track.source_id == track.source_id
+                    && !previous.revision.source_routing().is_shared(old_index)
+                    && !self.revision.source_routing().is_shared(index);
                 if track.mix().muted() {
                     self.route_state.track_faders[index].clear_mute();
                 } else if previous.clocks.playing
-                    && (ordinary_track || self.route_state.track_faders[index].mute_active())
+                    && (independent_track || self.route_state.track_faders[index].mute_active())
                 {
                     // Clip drops can also leave a single instrument receiver
                     // at zero. Carry its return ramp across further edits.

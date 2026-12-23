@@ -4817,6 +4817,7 @@ fn live_solo_switch_changes_rendered_instrument_during_sustained_notes() {
             channel: 0,
             velocity: 90,
         });
+        let mut previous_output = frames[127];
         for (command, expected) in [
             (shorten, [0.25, 0.0]),
             (solo(b), [0.0, 0.25]),
@@ -4840,7 +4841,23 @@ fn live_solo_switch_changes_rendered_instrument_during_sustained_notes() {
             assert!(!report.running_audio_restart);
             assert_eq!(next.performance_frame(), cursor);
             endpoint.render(&mut next, &mut frames).unwrap();
+            // At 48 kHz a newly audible instrument takes 240 frames to fade in.
+            for (index, frame) in frames.iter().enumerate() {
+                for channel in 0..2 {
+                    let level = if previous_output[channel] == 0.0 {
+                        expected[channel] * (index + 1) as f32 / 240.0
+                    } else {
+                        expected[channel]
+                    };
+                    assert!(
+                        (frame[channel] - level).abs() < 1e-6,
+                        "session={session} frame={index} channel={channel}"
+                    );
+                }
+            }
+            endpoint.render(&mut next, &mut frames).unwrap();
             assert_eq!(frames[127], expected, "session={session}");
+            previous_output = expected;
             playing = next;
         }
     }
