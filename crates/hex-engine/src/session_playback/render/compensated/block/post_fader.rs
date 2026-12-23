@@ -7,6 +7,7 @@ pub(super) fn apply_return_bus_mix(
     buf: &mut [Frame],
     bus: &crate::ReturnBus,
     return_fade_scratch: &mut Option<device_removal::ReturnFade>,
+    daw: Option<&crate::daw_modulation::DawModulationRuntime>,
 ) {
     if let Some(matrix) = bus.matrix {
         for frame in buf.iter_mut() {
@@ -25,6 +26,20 @@ pub(super) fn apply_return_bus_mix(
     }
     if bus.muted {
         buf.fill([0.0; 2]);
+    } else if let Some(daw) = daw.filter(|d| d.affects_return(bus.id)) {
+        let gains = daw.mixer_values(hex_project::MixerModulationTarget::ReturnGain(bus.id));
+        let pans = daw.mixer_values(hex_project::MixerModulationTarget::ReturnPan(bus.id));
+        for (i, frame) in buf.iter_mut().enumerate() {
+            let gain = gains
+                .and_then(|values| values.get(i))
+                .copied()
+                .unwrap_or(bus.gain);
+            let pan = pans
+                .and_then(|values| values.get(i))
+                .copied()
+                .unwrap_or(0.0);
+            *frame = crate::daw_modulation::apply_gain_and_pan(*frame, gain, pan);
+        }
     } else {
         for frame in buf.iter_mut() {
             frame[0] *= bus.gain;
@@ -739,7 +754,7 @@ impl SessionPlayback {
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
         let bus = &self.revision.arrangement().return_buses()[index];
         let buf = &mut scratch.send[..count];
-        apply_return_bus_mix(buf, bus, &mut self.scratch.return_fade);
+        apply_return_bus_mix(buf, bus, &mut self.scratch.return_fade, ctx.daw);
         for feed_index in 0..compensation.graph.returns[index].audio_feeds.len() {
             let feed = &compensation.graph.returns[index].audio_feeds[feed_index];
             let (target, gain, edge) = (feed.target, feed.gain, feed.edge);
@@ -803,7 +818,7 @@ impl SessionPlayback {
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
         let bus = &self.revision.arrangement().return_buses()[index];
         let buf = &mut self.scratch.returns[index][..count];
-        apply_return_bus_mix(buf, bus, &mut self.scratch.return_fade);
+        apply_return_bus_mix(buf, bus, &mut self.scratch.return_fade, ctx.daw);
         let main_edge = compensation.graph.returns[index].main;
         compensation
             .edge_block(main_edge, buf)
