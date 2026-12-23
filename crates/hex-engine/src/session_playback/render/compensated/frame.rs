@@ -581,6 +581,7 @@ impl SessionPlayback {
                             audio,
                             generator,
                             post_source::TrackPostSourceContext {
+                                daw,
                                 index,
                                 route,
                                 is_pm_dest,

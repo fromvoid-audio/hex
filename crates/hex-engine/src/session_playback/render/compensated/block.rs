@@ -45,6 +45,7 @@ pub(super) struct RouteBlockWaveIo<'a, 'obs, 'obs_in, 'cap, 'wave> {
 }
 
 pub(super) struct RouteBlockContext<'a> {
+    pub(super) daw: Option<&'a crate::daw_modulation::DawModulationRuntime>,
     pub(super) playing: bool,
     pub(super) performance_frame: u64,
     pub(super) arrangement_frame: u64,
@@ -218,6 +219,7 @@ impl SessionPlayback {
         }
         let scratch = &mut render_scratch.route;
         let ctx = RouteBlockContext {
+            daw: None,
             playing: false,
             performance_frame,
             arrangement_frame,
@@ -415,6 +417,7 @@ impl SessionPlayback {
         }
         let scratch = &mut render_scratch.route;
         let ctx = RouteBlockContext {
+            daw,
             playing: true,
             performance_frame,
             arrangement_frame,

@@ -1015,15 +1015,17 @@ impl DawModulationRuntime {
 
     #[inline]
     pub fn mixer_value_at(&self, target: MixerModulationTarget, offset: usize) -> Option<f32> {
-        if offset >= self.chunk_frames {
-            return None;
-        }
+        self.mixer_values(target)?.get(offset).copied()
+    }
+
+    /// Borrow just the current chunk so block renders resolve each target once.
+    pub(crate) fn mixer_values(&self, target: MixerModulationTarget) -> Option<&[f32]> {
         let index = self
             .prepared
             .mixer_targets
             .iter()
             .position(|entry| entry.target == target)?;
-        self.mixer_buffers.get(index)?.get(offset).copied()
+        self.mixer_buffers.get(index)?.get(..self.chunk_frames)
     }
 
     #[inline]
@@ -1548,6 +1550,44 @@ mod tests {
                 frame.iter().all(|sample| (sample - expected).abs() < 1e-5),
                 "frame {i}: {frame:?}, expected {expected}"
             );
+        }
+    }
+
+    #[test]
+    fn neutral_group_preserves_track_gain_and_pan_modulation() {
+        for pan in [false, true] {
+            let (mut editor, track, assets) = constant_audio_project(1024, 0.5);
+            let (_, host) = add_return_and_host(&mut editor, track);
+            let target = if pan {
+                MixerModulationTarget::TrackPan(track)
+            } else {
+                MixerModulationTarget::TrackGain(track)
+            };
+            modulate_mixer(&mut editor, host, target);
+            let expected = render_project(editor.project(), &assets, 512);
+            assert!(expected.iter().any(|frame| *frame != expected[0]));
+            editor
+                .execute(Command::from(TrackCommand::GroupTracks {
+                    tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                    name: "neutral".into(),
+                }))
+                .unwrap();
+            for block in [256, 1] {
+                let mut playback = prepared_playback(editor.project(), &assets);
+                playback.apply(SessionPlaybackCommand::Play).unwrap();
+                let mut actual = [[0.0; 2]; 512];
+                for chunk in actual.chunks_mut(block) {
+                    playback.render(chunk).unwrap();
+                }
+                for (i, (frame, reference)) in actual.iter().zip(&expected).enumerate() {
+                    for side in 0..2 {
+                        assert!(
+                            (frame[side] - reference[side]).abs() < 1e-5,
+                            "{target:?} block {block} frame {i}: {frame:?} vs {reference:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 
