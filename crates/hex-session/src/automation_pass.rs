@@ -1602,7 +1602,8 @@ mod tests {
         // Verify all lanes wrote into canonical project state, including stepped Mute and HostBypass.
         let t1 = session.project().track(track1).unwrap();
         assert!(!t1.gain_lane().spans().is_empty());
-        assert!(!t1.balance_lane().is_empty());
+        let held = session.project().tempo_map().frame_to_beat(60_000).unwrap();
+        assert_eq!(t1.balance_lane().value_at(held), Some(-0.5));
         assert!(!t1.mute_lane().is_empty());
         assert!(
             t1.mute_lane()
@@ -1610,7 +1611,7 @@ mod tests {
                 .iter()
                 .all(|p| p.outgoing == AutomationInterpolation::Step)
         );
-        assert!(t1.send_lane(ret).is_some_and(|l| !l.is_empty()));
+        assert_eq!(t1.send_lane(ret).unwrap().value_at(held), Some(0.8));
         assert!(
             t1.devices()[0]
                 .automation_target(DeviceAutomationTarget::Parameter(parameter::GAIN))
