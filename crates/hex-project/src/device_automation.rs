@@ -205,20 +205,15 @@ impl DeviceAutomation {
         if let Some(value) = touch::value_at(&self.touch, beat) {
             return Some(value);
         }
-        if self.target == DeviceAutomationTarget::HostBypass {
-            let next = self.points.partition_point(|point| point.beat <= beat);
-            return self
-                .points
-                .get(next.saturating_sub(1))
-                .map(|point| point.value);
-        }
-        Some(base_sample(&self.points, beat, false)?.0)
+        Some(base_sample(self.target, &self.points, beat, false)?.0)
     }
 }
 
 /// The incoming sample at a seam uses the segment ending there. The
 /// right-hand sample uses the final point at that beat and its outgoing mode.
+/// Host bypass always uses a step, including at newly cut boundaries.
 pub(crate) fn base_sample(
+    target: DeviceAutomationTarget,
     points: &[AutomationPoint],
     beat: BeatTime,
     incoming: bool,
@@ -233,6 +228,9 @@ pub(crate) fn base_sample(
         return Some((first.value, AutomationInterpolation::Step));
     }
     let left = &points[next - 1];
+    if target == DeviceAutomationTarget::HostBypass {
+        return Some((left.value, AutomationInterpolation::Step));
+    }
     if beat == left.beat {
         return Some((left.value, left.outgoing));
     }

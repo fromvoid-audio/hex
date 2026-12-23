@@ -109,7 +109,7 @@ fn assemble(project: &mut Project, slices: &[(BeatTime, Option<BeatTime>)]) -> R
 
 fn assemble_lane(lane: &mut DeviceAutomation, placements: &[Placement]) -> Result<(), Invalid> {
     if !lane.points.is_empty() {
-        lane.points = assemble_points(&lane.points, placements)?;
+        lane.points = assemble_points(lane.target, &lane.points, placements)?;
     }
     if !lane.touch.is_empty() {
         lane.touch = assemble_touches(&lane.touch, placements)?;
@@ -118,13 +118,14 @@ fn assemble_lane(lane: &mut DeviceAutomation, placements: &[Placement]) -> Resul
 }
 
 fn assemble_points(
+    target: DeviceAutomationTarget,
     source: &[AutomationPoint],
     placements: &[Placement],
 ) -> Result<Vec<AutomationPoint>, Invalid> {
     let mut points = Vec::<AutomationPoint>::with_capacity(source.len());
     let mut previous_end = None;
     for placement in placements {
-        let (value, outgoing) = base_sample(source, placement.start, false)
+        let (value, outgoing) = base_sample(target, source, placement.start, false)
             .ok_or(Invalid("missing device automation section boundary"))?;
         let outgoing = outgoing.for_section(source, placement.start, placement.end, |p| p.beat);
         if let Some(end) = previous_end
@@ -132,7 +133,7 @@ fn assemble_points(
                 .last()
                 .is_some_and(|point| point.outgoing != AutomationInterpolation::Step)
         {
-            let (incoming, _) = base_sample(source, end, true).ok_or(Invalid(
+            let (incoming, _) = base_sample(target, source, end, true).ok_or(Invalid(
                 "missing incoming device automation section boundary",
             ))?;
             if incoming != value {
@@ -270,11 +271,12 @@ pub(crate) fn capture_section(
             let points = if lane.points.is_empty() {
                 None
             } else {
-                let (start_value, start_outgoing) = base_sample(&lane.points, start, false)
-                    .ok_or(Invalid("missing device automation capture start"))?;
+                let (start_value, start_outgoing) =
+                    base_sample(lane.target, &lane.points, start, false)
+                        .ok_or(Invalid("missing device automation capture start"))?;
                 let start_outgoing =
                     start_outgoing.for_section(&lane.points, start, Some(end), |p| p.beat);
-                let (end_incoming, _) = base_sample(&lane.points, end, true)
+                let (end_incoming, _) = base_sample(lane.target, &lane.points, end, true)
                     .ok_or(Invalid("missing device automation capture end"))?;
                 let start_authored = lane.points.iter().any(|point| point.beat == start);
                 let first = lane.points.partition_point(|point| point.beat <= start);
@@ -389,6 +391,7 @@ pub(crate) fn paste_section(
             });
             if !lane.points.is_empty() || captured_lane.is_some_and(|item| item.points.is_some()) {
                 lane.points = splice_pasted_points(
+                    lane.target,
                     &lane.points,
                     at,
                     end,
@@ -414,7 +417,7 @@ pub(crate) fn paste_section(
                     return Err(Invalid("device automation lane limit reached"));
                 }
                 let points = match &item.points {
-                    Some(cp) => splice_pasted_points(&[], at, end, length, Some(cp))?,
+                    Some(cp) => splice_pasted_points(item.target, &[], at, end, length, Some(cp))?,
                     None => Vec::new(),
                 };
                 let touch = if item.touch.is_empty() {
@@ -447,6 +450,7 @@ pub(crate) fn paste_section(
 }
 
 fn splice_pasted_points(
+    target: DeviceAutomationTarget,
     source: &[AutomationPoint],
     at: BeatTime,
     end: BeatTime,
@@ -463,7 +467,7 @@ fn splice_pasted_points(
 
     // 1. Prefix [0, at) from existing lane.
     if !source.is_empty() && at > BeatTime::ZERO {
-        let (start_val, start_out) = base_sample(source, BeatTime::ZERO, false)
+        let (start_val, start_out) = base_sample(target, source, BeatTime::ZERO, false)
             .ok_or(Invalid("missing device automation paste prefix start"))?;
         let first = source.partition_point(|point| point.beat <= BeatTime::ZERO);
         let authored = first > 0 && source[first - 1].beat == BeatTime::ZERO;
@@ -491,7 +495,7 @@ fn splice_pasted_points(
                 .last()
                 .is_some_and(|point| point.outgoing != AutomationInterpolation::Step)
         {
-            let (incoming, _) = base_sample(source, at, true)
+            let (incoming, _) = base_sample(target, source, at, true)
                 .ok_or(Invalid("missing device automation prefix boundary"))?;
             if incoming != cp.start_value {
                 points.push(AutomationPoint {
@@ -524,7 +528,7 @@ fn splice_pasted_points(
         Some(cp.end_incoming)
     } else if !source.is_empty() {
         // Hold the prevailing value across the inserted interval.
-        let (held, _) = base_sample(source, at, true)
+        let (held, _) = base_sample(target, source, at, true)
             .ok_or(Invalid("missing device automation paste hold boundary"))?;
         if points.last().is_none_or(|point| {
             point.outgoing != AutomationInterpolation::Step || point.value != held
@@ -542,7 +546,7 @@ fn splice_pasted_points(
 
     // 3. Suffix [at, ∞) from existing lane, shifted to [end, ∞).
     if !source.is_empty() {
-        let (suffix_val, suffix_out) = base_sample(source, at, false)
+        let (suffix_val, suffix_out) = base_sample(target, source, at, false)
             .ok_or(Invalid("missing device automation paste suffix start"))?;
         let suffix_out = suffix_out.for_section(source, at, None, |p| p.beat);
         if let Some(incoming) = inserted_end_incoming

@@ -39,7 +39,7 @@ pub(super) fn slice_captured_device_map(
             let points = lane
                 .points
                 .as_ref()
-                .map(|cp| slice_captured_device_points(cp, src_len_raw, limit))
+                .map(|cp| slice_captured_device_points(lane.target, cp, src_len_raw, limit))
                 .transpose()?;
             let mut touch = Vec::new();
             for span in &lane.touch {
@@ -72,6 +72,7 @@ pub(super) fn slice_captured_device_map(
 }
 
 fn slice_captured_device_points(
+    target: DeviceAutomationTarget,
     cp: &CapturedDevicePoints,
     src_len_raw: u64,
     limit: BeatTime,
@@ -94,7 +95,9 @@ fn slice_captured_device_points(
     if limit <= left || limit > right {
         return Err(Invalid("invalid device automation slice boundary"));
     }
-    let end_incoming = if *outgoing == AutomationInterpolation::Step {
+    let end_incoming = if target == DeviceAutomationTarget::HostBypass
+        || *outgoing == AutomationInterpolation::Step
+    {
         value
     } else if limit == right {
         incoming
@@ -129,9 +132,10 @@ pub(super) fn capture_device_automation(
         let points = if lane.points.is_empty() {
             None
         } else {
-            let (start_value, start_outgoing) = base_sample(&lane.points, start, false)
-                .ok_or(Invalid("missing device automation capture start"))?;
-            let (end_incoming, _) = base_sample(&lane.points, end, true)
+            let (start_value, start_outgoing) =
+                base_sample(lane.target, &lane.points, start, false)
+                    .ok_or(Invalid("missing device automation capture start"))?;
+            let (end_incoming, _) = base_sample(lane.target, &lane.points, end, true)
                 .ok_or(Invalid("missing device automation capture end"))?;
             let first = lane.points.partition_point(|point| point.beat <= start);
             let last = lane.points.partition_point(|point| point.beat < end);
@@ -240,6 +244,7 @@ fn retain_prefix_curve(points: &mut [AutomationPoint], source: &[AutomationPoint
 }
 
 fn clear_device_points(
+    target: DeviceAutomationTarget,
     source: &[AutomationPoint],
     start: BeatTime,
     end: BeatTime,
@@ -267,7 +272,7 @@ fn clear_device_points(
     retain_prefix_curve(&mut points, source, start);
 
     if has_prefix && has_suffix {
-        let (left_val, _) = base_sample(source, start, true)
+        let (left_val, _) = base_sample(target, source, start, true)
             .ok_or(Invalid("missing device clear left boundary"))?;
         push_device_point(
             &mut points,
@@ -277,7 +282,7 @@ fn clear_device_points(
                 outgoing: AutomationInterpolation::Step,
             },
         );
-        let (right_val, right_out) = base_sample(source, end, false)
+        let (right_val, right_out) = base_sample(target, source, end, false)
             .ok_or(Invalid("missing device clear right boundary"))?;
         push_device_point(
             &mut points,
@@ -288,7 +293,7 @@ fn clear_device_points(
             },
         );
     } else if has_prefix {
-        let (left_val, _) = base_sample(source, start, true)
+        let (left_val, _) = base_sample(target, source, start, true)
             .ok_or(Invalid("missing device clear left boundary"))?;
         if points.last().is_some_and(|last| {
             last.outgoing != AutomationInterpolation::Step || last.value != left_val
@@ -303,7 +308,7 @@ fn clear_device_points(
             );
         }
     } else {
-        let (right_val, right_out) = base_sample(source, end, false)
+        let (right_val, right_out) = base_sample(target, source, end, false)
             .ok_or(Invalid("missing device clear right boundary"))?;
         if start > BeatTime::ZERO && source[0].value != right_val {
             push_device_point(
@@ -374,7 +379,7 @@ pub(super) fn clear_device_automation(
     }
     for lane in &mut device.automation {
         if !lane.points.is_empty() {
-            lane.points = clear_device_points(&lane.points, start, end)?;
+            lane.points = clear_device_points(lane.target, &lane.points, start, end)?;
         }
         if !lane.touch.is_empty() {
             lane.touch = clear_device_touch(&lane.touch, start, end)?;
@@ -387,6 +392,7 @@ pub(super) fn clear_device_automation(
 }
 
 fn overwrite_device_points(
+    target: DeviceAutomationTarget,
     existing: &[AutomationPoint],
     captured: Option<&CapturedDevicePoints>,
     src_len_raw: u64,
@@ -394,7 +400,7 @@ fn overwrite_device_points(
     dst_end: BeatTime,
 ) -> Result<Vec<AutomationPoint>, Invalid> {
     let Some(cp) = captured else {
-        return clear_device_points(existing, dst_start, dst_end);
+        return clear_device_points(target, existing, dst_start, dst_end);
     };
     let dst_len_raw = dst_end.raw() - dst_start.raw();
     let mut points = Vec::new();
@@ -420,7 +426,7 @@ fn overwrite_device_points(
                 .last()
                 .is_some_and(|last| last.outgoing != AutomationInterpolation::Step)
         {
-            let (incoming, _) = base_sample(existing, dst_start, true)
+            let (incoming, _) = base_sample(target, existing, dst_start, true)
                 .ok_or(Invalid("missing device overwrite prefix boundary"))?;
             if incoming != cp.start_value {
                 push_device_point(
@@ -474,7 +480,7 @@ fn overwrite_device_points(
         }
     } else {
         let suffix_start = existing.partition_point(|point| point.beat <= dst_end);
-        let (right_val, right_out) = base_sample(existing, dst_end, false)
+        let (right_val, right_out) = base_sample(target, existing, dst_end, false)
             .ok_or(Invalid("missing device overwrite suffix boundary"))?;
         if points
             .last()
@@ -593,6 +599,7 @@ pub(super) fn overwrite_device_automation(
             });
         if !lane.points.is_empty() || matched_lane.is_some_and(|item| item.points.is_some()) {
             lane.points = overwrite_device_points(
+                lane.target,
                 &lane.points,
                 matched_lane.and_then(|item| item.points.as_ref()),
                 src_len_raw,
@@ -618,7 +625,14 @@ pub(super) fn overwrite_device_automation(
             return Err(Invalid("device automation lane limit reached"));
         }
         let points = match &item.points {
-            Some(cp) => overwrite_device_points(&[], Some(cp), src_len_raw, dst_start, dst_end)?,
+            Some(cp) => overwrite_device_points(
+                item.target,
+                &[],
+                Some(cp),
+                src_len_raw,
+                dst_start,
+                dst_end,
+            )?,
             None => Vec::new(),
         };
         let touch = if item.touch.is_empty() {
@@ -672,7 +686,7 @@ pub(super) fn insert_gap_device_automation(
                 && split < source.len()
                 && source[split - 1].outgoing != AutomationInterpolation::Step;
             if crosses {
-                let (left_val, _) = base_sample(source, at_beat, true)
+                let (left_val, _) = base_sample(lane.target, source, at_beat, true)
                     .ok_or(Invalid("missing device gap boundary"))?;
                 push_device_point(
                     &mut points,
@@ -683,8 +697,9 @@ pub(super) fn insert_gap_device_automation(
                     },
                 );
                 if source[split].beat > at_beat {
-                    let (right_val, right_out) = base_sample(source, at_beat, false)
-                        .ok_or(Invalid("missing device gap right boundary"))?;
+                    let (right_val, right_out) =
+                        base_sample(lane.target, source, at_beat, false)
+                            .ok_or(Invalid("missing device gap right boundary"))?;
                     push_device_point(
                         &mut points,
                         AutomationPoint {

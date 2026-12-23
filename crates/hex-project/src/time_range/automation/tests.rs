@@ -908,10 +908,32 @@ fn time_edits_preserve_partial_automation_curves() {
             ))
             .unwrap();
     }
+    let bypass = hex_lattice_contract::DeviceAutomationTarget::HostBypass;
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device: fx,
+                target: bypass,
+                points: vec![
+                    dev_pt(beat(0), 0.0, AutomationInterpolation::Linear),
+                    dev_pt(beat(2), 1.0, AutomationInterpolation::Linear),
+                    dev_pt(beat(4), 0.0, AutomationInterpolation::Step),
+                ],
+            },
+        ))
+        .unwrap();
     let sample = |project: &Project, at| {
         let owner = project.track(track).unwrap();
         [
             eval_device(project, fx, at),
+            project
+                .device(fx)
+                .unwrap()
+                .automation_target(bypass)
+                .unwrap()
+                .value_at(at)
+                .unwrap()
+                .get(),
             owner.balance_lane().value_at(at).unwrap(),
             owner.send_lane(ret).unwrap().value_at(at).unwrap(),
         ]
@@ -926,7 +948,7 @@ fn time_edits_preserve_partial_automation_curves() {
                 clipboard: clipboard.clone(),
                 target: range(4, 7),
             },
-            &[(10, 4), (13, 3), (4, 4), (15, 15)][..],
+            &[(9, 3), (10, 4), (13, 3), (4, 4), (15, 15)][..],
         ),
         (
             crate::ClipCommand::InsertTimeRange {
