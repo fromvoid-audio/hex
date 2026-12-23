@@ -230,47 +230,12 @@ impl Session {
             sink,
             admission,
         } = resident;
-        let (command, staged) = match edit {
-            resident_preview::Edit::Command(command) => (command, None),
-            resident_preview::Edit::File(file) => {
-                if self.audio_mode() != DocumentAudioMode::Resident || !file.path.is_absolute() {
-                    return Err(SessionError::Invalid(
-                        "file audition requires resident audio and an absolute path",
-                    ));
-                }
-                if let Some(member) = self.unchanged_resident_import(&file.path)
-                    && let Some(asset) = self.reusable_import_asset(&member)
-                {
-                    (
-                        Command::from(hex_project::ClipCommand::ReplaceAudioClipAsset {
-                            clip: file.clip,
-                            event: file.event,
-                            expected_asset: file.expected_asset,
-                            asset,
-                        }),
-                        None,
-                    )
-                } else {
-                    let remaining = self
-                        .max_resident_frames()
-                        .saturating_sub(self.resident_frames());
-                    let member = truncated_import::ImportDecode::default().prepare_cancellable(
-                        self,
-                        file.path,
-                        remaining,
-                        cancel.unwrap_or(&self.shutdown),
-                    )?;
-                    admission.check_legacy_stage(self, std::slice::from_ref(&member))?;
-                    (
-                        member.replacement_command(file.clip, file.event, file.expected_asset)?,
-                        Some(member),
-                    )
-                }
-            }
-        };
-        let mut inputs = self.resident_seek_inputs(admission, Some(current), cancel)?;
-        inputs.stopped_history = true;
-        let result = (|| {
+        let prepare = |command: Command,
+                       staged: Option<crate::PreparedImport>,
+                       native: NativeSamplerSources<'_>| {
+            let mut inputs = self.resident_seek_inputs(admission, Some(current), cancel)?;
+            inputs.stopped_history = true;
+            inputs.native = native;
             let start = phases.as_ref().map(|_| std::time::Instant::now());
             let project = self.editor.stage_preview(command)?;
             let media = std::cell::OnceCell::new();
@@ -341,7 +306,58 @@ impl Session {
             }
             published?;
             Ok::<_, SessionError>((project, snapshot))
-        })();
+        };
+        let committed = NativeSamplerSources::Committed(&self.native_assets);
+        let result = match edit {
+            resident_preview::Edit::Sampler(file) => {
+                if file.context != context {
+                    return Err(SessionError::Invalid("sampler preview target changed"));
+                }
+                self.with_sampler_preview(
+                    file,
+                    cancel.unwrap_or(&self.shutdown),
+                    |command, stage| prepare(command, None, NativeSamplerSources::Staged(stage)),
+                )
+            }
+            resident_preview::Edit::Command(command) => prepare(command, None, committed),
+            resident_preview::Edit::File(file) => {
+                if self.audio_mode() != DocumentAudioMode::Resident || !file.path.is_absolute() {
+                    return Err(SessionError::Invalid(
+                        "file audition requires resident audio and an absolute path",
+                    ));
+                }
+                if let Some(member) = self.unchanged_resident_import(&file.path)
+                    && let Some(asset) = self.reusable_import_asset(&member)
+                {
+                    prepare(
+                        Command::from(hex_project::ClipCommand::ReplaceAudioClipAsset {
+                            clip: file.clip,
+                            event: file.event,
+                            expected_asset: file.expected_asset,
+                            asset,
+                        }),
+                        None,
+                        committed,
+                    )
+                } else {
+                    let remaining = self
+                        .max_resident_frames()
+                        .saturating_sub(self.resident_frames());
+                    let member = truncated_import::ImportDecode::default().prepare_cancellable(
+                        self,
+                        file.path,
+                        remaining,
+                        cancel.unwrap_or(&self.shutdown),
+                    )?;
+                    admission.check_legacy_stage(self, std::slice::from_ref(&member))?;
+                    prepare(
+                        member.replacement_command(file.clip, file.event, file.expected_asset)?,
+                        Some(member),
+                        committed,
+                    )
+                }
+            }
+        };
         sink.finish_resident_effect_edit(context, result.is_ok());
         result
     }

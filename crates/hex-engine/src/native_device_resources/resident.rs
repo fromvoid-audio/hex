@@ -387,6 +387,31 @@ impl ResidentDeviceAssets {
             summary,
         })
     }
+    /// Lend a checked original to one temporary playback preparation without
+    /// inserting it into the canonical bank. Prepared resources retain their
+    /// own admitted loans after the callback returns.
+    pub fn preview_on_control<T, E: From<ResourcePreparationError>>(
+        &self,
+        source: (AssetId, OwnedAudioSource),
+        legacy_pcm_bytes: usize,
+        reservation: AudioStorageLedgerReservation,
+        max_scan_frames: u64,
+        cancel: &AtomicBool,
+        prepare: impl FnOnce(&StagedNativeAssetView<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let staged = self.stage_on_control(
+            std::iter::once(source),
+            legacy_pcm_bytes,
+            reservation,
+            max_scan_frames,
+            cancel,
+        )?;
+        prepare(&StagedNativeAssetView {
+            store: self,
+            staged: &staged,
+        })
+    }
+
     /// Validate the staged source with the caller's canonical preparation, then
     /// perform fixed moves. The staging value cannot escape or be replayed into
     /// another store. The callback must leave its own state unchanged on refusal.

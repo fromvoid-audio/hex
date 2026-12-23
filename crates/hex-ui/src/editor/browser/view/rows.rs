@@ -255,7 +255,7 @@ impl EditorView {
                         if event.click_count == 2
                             && !event.modifiers.shift
                             && !event.modifiers.platform
-                            && view.replacing_event()
+                            && view.replacing_from_panel()
                         {
                             view.commit_replacement(cx);
                             cx.stop_propagation();
@@ -463,7 +463,7 @@ impl EditorView {
                                 cx,
                             ),
                             EntryKind::WaveAudio => {
-                                if event.click_count == 2 && view.replacing_event() {
+                                if event.click_count == 2 && view.replacing_from_panel() {
                                     view.commit_replacement(cx);
                                 }
                                 cx.stop_propagation();

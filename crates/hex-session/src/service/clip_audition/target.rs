@@ -7,6 +7,7 @@ pub(in crate::service) enum Target {
     Variation(ArrangementVariationAudition),
     Sample(ArrangementSampleAudition),
     File(ArrangementFileAudition),
+    Sampler(SamplerFileAudition),
     Stretch(ArrangementStretchAudition),
     PlayStart(ArrangementPlayStartAudition),
     Move(ArrangementMoveAudition),
@@ -29,7 +30,7 @@ impl Target {
     pub(super) fn kind(&self) -> Kind {
         match self {
             Self::Variation(_) => Kind::Variation,
-            Self::Sample(_) | Self::File(_) => Kind::Sample,
+            Self::Sample(_) | Self::File(_) | Self::Sampler(_) => Kind::Sample,
             Self::Stretch(_) => Kind::Stretch,
             Self::PlayStart(_) => Kind::PlayStart,
             Self::Move(_) => Kind::Move,
@@ -43,6 +44,7 @@ impl Target {
             Self::Variation(target) => target.context,
             Self::Sample(target) => target.context,
             Self::File(target) => target.context,
+            Self::Sampler(target) => target.context,
             Self::Stretch(target) => target.context,
             Self::PlayStart(target) => target.context,
             Self::Move(target) => target.context,
@@ -60,6 +62,7 @@ impl Target {
 
     pub(in crate::service) fn edit(&self) -> resident_preview::Edit {
         resident_preview::Edit::Command(match self {
+            Self::Sampler(target) => return resident_preview::Edit::Sampler(target.clone()),
             Self::File(target) => return resident_preview::Edit::File(target.clone()),
             Self::Variation(target) => target.command(),
             Self::Sample(target) => target.command(),
@@ -90,6 +93,7 @@ impl Target {
         match (self, other) {
             (Self::Variation(a), Self::Variation(b)) => a == b,
             (Self::Sample(a), Self::Sample(b)) => a == b,
+            (Self::Sampler(a), Self::Sampler(b)) => a == b,
             (Self::File(a), Self::File(b)) => a == b,
             (Self::Stretch(a), Self::Stretch(b)) => a.clip == b.clip && a.edge == b.edge,
             (Self::PlayStart(a), Self::PlayStart(b)) => a.edit.clip() == b.edit.clip(),
@@ -178,6 +182,13 @@ impl Target {
                     && *vst3_class == lane.vst3_class
             );
         }
+        if let Self::Sampler(file) = self {
+            return matches!(request, Request::SamplerEdit(SamplerEdit::Replacement(edit))
+                if edit.project_generation == file.context.project_generation
+                    && edit.revision == file.context.editor_revision
+                    && edit.owner == file.owner && edit.device == file.device
+                    && edit.path == file.path);
+        }
         if let Self::File(file) = self {
             return matches!(request, Request::ReplaceClipSampleFile {project_generation,revision,clip,event,expected_asset,path}
                 if *project_generation == file.context.project_generation && *revision == file.context.editor_revision && *clip == file.clip && *event == file.event && *expected_asset == file.expected_asset && *path == file.path);
@@ -201,7 +212,7 @@ impl Target {
             ),
             Self::PlayStart(target) => PlayStartEdit::from_command(command)
                 .is_some_and(|edit| edit.clip() == target.edit.clip()),
-            Self::Move(_) | Self::File(_) | Self::Automation(_) => false,
+            Self::Sampler(_) | Self::Move(_) | Self::File(_) | Self::Automation(_) => false,
             Self::Gain(target) => target.edit.matches_release(command),
         }
     }
@@ -214,6 +225,7 @@ impl Target {
                 ClipVariation::Audio { .. } => 0,
             },
             Self::File(file) => file.path.capacity(),
+            Self::Sampler(file) => file.path.capacity(),
             Self::Gain(target) => target.edit.retained_bytes(),
             Self::Automation(lane) => std::mem::size_of_val(lane.points.as_ref())
                 .saturating_add(2 * std::mem::size_of::<usize>()),

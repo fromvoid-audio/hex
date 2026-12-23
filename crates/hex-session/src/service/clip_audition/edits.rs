@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// One browser result for the captured instrument in the current revision.
+/// The worker resolves its state and owns decoding, staging and cancellation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamplerFileAudition {
+    pub context: hex_engine::AudioSourceContext,
+    pub owner: hex_project::InstrumentAssetOwner,
+    pub device: hex_project::DeviceId,
+    pub path: PathBuf,
+}
+
 /// One external file held against an exact arrangement revision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArrangementFileAudition {

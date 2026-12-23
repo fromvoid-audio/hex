@@ -220,7 +220,9 @@ impl EditorView {
             self.audition_control(
                 "browser-replace-sample",
                 "r",
-                if self.replacing_event() {
+                if self.replacing_sampler() {
+                    "replace sampler sample · enter to apply · escape to cancel"
+                } else if self.replacing_from_panel() {
                     "replace event sample · double-click to apply · escape to cancel"
                 } else {
                     "replace clip sample · enter to apply · escape to cancel"

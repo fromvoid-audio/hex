@@ -285,6 +285,40 @@ fn assert_binding(
     }
 }
 
+fn prepare_sampler_note(session: &mut Session, sink: &mut OfflineSink) -> Snapshot {
+    use hex_project::{BeatTime, MidiCommand};
+    let track = session.project().tracks()[0].id();
+    let current = prepare(session, sink);
+    let (Created::Clip(clip), current) = command(
+        session,
+        &current,
+        sink,
+        Command::from(MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }),
+        1,
+    ) else {
+        panic!("expected MIDI clip")
+    };
+    let (_, current) = command(
+        session,
+        &current,
+        sink,
+        Command::from(MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        }),
+        2,
+    );
+    current
+}
+
 #[test]
 fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
     let files = sampler_export::tests::Files::new(false);
@@ -294,7 +328,7 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         observed: Arc::clone(&observed),
         pending: None,
     };
-    let mut snapshot = prepare(&session, &mut sink);
+    let mut snapshot = prepare_sampler_note(&mut session, &mut sink);
     let track = session.project().tracks()[0].id();
     let source_id = session.project().track(track).unwrap().source_id().unwrap();
     let device_id = session
@@ -310,41 +344,6 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         .instrument()
         .state()
         .clone();
-
-    let (_, next) = command(
-        &mut session,
-        &snapshot,
-        &mut sink,
-        Command::from(hex_project::MidiCommand::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::ONE,
-        }),
-        1,
-    );
-    snapshot = next;
-    let Some(clip) = session.project().tracks()[0]
-        .midi_clips()
-        .first()
-        .map(|clip| clip.id())
-    else {
-        panic!("MIDI clip")
-    };
-    let (_, next) = command(
-        &mut session,
-        &snapshot,
-        &mut sink,
-        Command::from(hex_project::MidiCommand::AddMidiNote {
-            clip,
-            start: hex_project::BeatTime::ZERO,
-            duration: hex_project::BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 127,
-        }),
-        2,
-    );
-    snapshot = next;
 
     let effect_state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
@@ -2350,4 +2349,60 @@ fn assert_playback_roundtrip(parameter: hex_engine::SamplerParameter, value: f64
     assert!(event(&service).error.is_none());
     service.submit(Request::Open(saved)).unwrap();
     assert_eq!(state(&event(&service)), synced);
+}
+
+#[test]
+fn sampler_browser_preview_prepares_a_new_original_without_committing_it() {
+    let files = sampler_export::tests::Files::new(false);
+    let incoming = sampler_export::tests::Files::new(true);
+    let mut session = interactive_sampler_session(&files);
+    let mut sink = OfflineSink {
+        observed: Arc::default(),
+        pending: None,
+    };
+    let current = prepare_sampler_note(&mut session, &mut sink);
+    let before = session.project().snapshot();
+    let track = &session.project().tracks()[0];
+    let device = track.instrument().unwrap();
+    let target = clip_audition::Target::Sampler(SamplerFileAudition {
+        context: context(2),
+        owner: hex_project::InstrumentAssetOwner::Track(track.id()),
+        device: device.id(),
+        path: incoming.source().to_owned(),
+    });
+    let next = session.project().peek_next_asset_id().unwrap();
+    let (project, preview) = session
+        .prepare_resident_preview(
+            target.edit(),
+            resident_preview::Identity::Clip(target),
+            ResidentSinkContext {
+                context: context(2),
+                sink: &mut sink,
+                admission: Default::default(),
+            },
+            &current,
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        preview.source_origin,
+        ResidentSourceOrigin::ClipSamplePreview
+    );
+    assert_eq!(
+        project
+            .device(device.id())
+            .unwrap()
+            .state()
+            .asset_references()[0]
+            .asset
+            .value(),
+        next.value()
+    );
+    // The mono original and stereo choice share a left channel. Rendering
+    // after staging has ended also exercises the prepared resource lifetime.
+    assert_eq!(render(&preview)[0], [0.125, -0.25]);
+    assert_eq!(render(&current)[0], [0.125, 0.125]);
+    assert_eq!(session.project().snapshot(), before);
+    assert!(session.native_source(next).is_none());
 }
