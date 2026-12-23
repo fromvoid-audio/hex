@@ -905,3 +905,26 @@ fn stereo_float_output_preserves_bits_and_rejects_nonfinite_vector_and_tail_samp
         assert_eq!(output, [0.0; 258]);
     }
 }
+
+#[test]
+fn dsp_worker_period_respects_fixed_output_buffer_and_device_clock() {
+    use std::time::Duration;
+    assert_eq!(
+        crate::worker_pool::worker_period(44_100, 48_000, None),
+        Duration::from_nanos(5_804_989)
+    );
+    let supported = cpal::SupportedBufferSize::Range { min: 32, max: 1024 };
+    let kind = PreparedOutputKind::WorkerReliable(WorkerOutputProfile::PluginBridge);
+    for (device_rate, frames, expected_ns) in [
+        (44_100, 128, 2_902_494),
+        (48_000, 64, 1_333_333),
+        (44_100, 512, 5_804_989),
+    ] {
+        let plan = negotiate_output_buffer_plan(supported, Some(frames), kind, device_rate, 44_100)
+            .unwrap();
+        assert_eq!(
+            crate::worker_pool::worker_period(44_100, device_rate, plan.hardware_buffer),
+            Duration::from_nanos(expected_ns)
+        );
+    }
+}

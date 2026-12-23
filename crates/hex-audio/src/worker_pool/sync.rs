@@ -261,12 +261,7 @@ pub(super) struct WorkerDeadline {
 
 #[cfg(target_os = "macos")]
 impl WorkerDeadline {
-    pub(super) fn for_current_thread(sample_rate: u32) -> Self {
-        let rate = sample_rate.clamp(
-            hex_lattice_contract::MIN_DEVICE_SAMPLE_RATE,
-            hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE,
-        ) as f64;
-        let period = Duration::from_secs_f64(256.0 / rate);
+    pub(super) fn for_current_thread(period: Duration) -> Self {
         let constraint = period.mul_f64(0.8).min(Duration::from_millis(4));
         let computation = period
             .mul_f64(0.4)
@@ -321,7 +316,7 @@ pub(super) struct WorkerDeadline {
 
 #[cfg(not(target_os = "macos"))]
 impl WorkerDeadline {
-    pub(super) fn for_current_thread(_sample_rate: u32) -> Self {
+    pub(super) fn for_current_thread(_period: Duration) -> Self {
         Self { active: false }
     }
     pub(super) fn is_active(&self) -> bool {

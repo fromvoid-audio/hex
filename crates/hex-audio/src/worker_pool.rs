@@ -158,10 +158,44 @@ pub struct AudioWorkerPool {
     waves_executed: usize,
 }
 
+/// Workers share the physical callback deadline. Keep the existing maximum
+/// wave period for larger buffers and hosts without a fixed device request.
+pub(crate) fn worker_period(
+    sample_rate: u32,
+    device_rate: u32,
+    hardware_buffer: Option<u32>,
+) -> Duration {
+    let rate = sample_rate.clamp(
+        hex_lattice_contract::MIN_DEVICE_SAMPLE_RATE,
+        hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE,
+    );
+    let maximum = Duration::from_secs_f64(
+        hex_engine::wave_executor::WAVE_MAX_FRAMES as f64 / f64::from(rate),
+    );
+    match hardware_buffer {
+        Some(frames) if frames > 0 && device_rate > 0 => maximum.min(Duration::from_secs_f64(
+            f64::from(frames) / f64::from(device_rate),
+        )),
+        _ => maximum,
+    }
+}
+
 impl AudioWorkerPool {
     /// Spawn a bounded worker pool on control with `worker_count` background threads
     /// (clamped to `0..=MAX_WORKERS`). `worker_count == 0` runs serially inline.
     pub fn new(worker_count: usize, sample_rate: u32) -> Result<Self, Invalid> {
+        Self::with_period(
+            worker_count,
+            sample_rate,
+            worker_period(sample_rate, sample_rate, None),
+        )
+    }
+
+    fn with_period(
+        worker_count: usize,
+        sample_rate: u32,
+        period: Duration,
+    ) -> Result<Self, Invalid> {
         let clamped_workers = worker_count.min(MAX_WORKERS);
         let worker_queues = std::iter::repeat_with(WorkerQueue::new)
             .take(clamped_workers)
@@ -209,7 +243,7 @@ impl AudioWorkerPool {
                         rx: req_rx,
                         tx: rep_tx,
                         done_tx,
-                        sample_rate,
+                        period,
                     })
                 })
                 .map_err(|_| {
@@ -280,6 +314,14 @@ impl AudioWorkerPool {
     /// at `MAX_WORKERS`). Returns `None` on single-core machines or if spawning fails,
     /// allowing graceful single-thread fallback.
     pub fn for_hardware(sample_rate: u32) -> Option<Self> {
+        Self::for_output(sample_rate, sample_rate, None)
+    }
+
+    pub(crate) fn for_output(
+        sample_rate: u32,
+        device_rate: u32,
+        hardware_buffer: Option<u32>,
+    ) -> Option<Self> {
         let cores = thread::available_parallelism()
             .map(usize::from)
             .unwrap_or(1);
@@ -287,7 +329,8 @@ impl AudioWorkerPool {
         if worker_count == 0 {
             return None;
         }
-        Self::new(worker_count, sample_rate).ok()
+        let period = worker_period(sample_rate, device_rate, hardware_buffer);
+        Self::with_period(worker_count, sample_rate, period).ok()
     }
 
     /// Configured sample rate used for real-time deadline period estimation.

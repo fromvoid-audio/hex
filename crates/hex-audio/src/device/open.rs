@@ -164,7 +164,11 @@ pub(crate) fn open_prepared_with_selection(
             return Err(error.to_string().into());
         }
     };
-    if let Some(pool) = crate::worker_pool::AudioWorkerPool::for_hardware(config.sample_rate) {
+    if let Some(pool) = crate::worker_pool::AudioWorkerPool::for_output(
+        config.sample_rate,
+        device_rate,
+        buffer_plan.hardware_buffer,
+    ) {
         callback.attach_worker_pool_on_control(pool);
     }
     let action_outcomes = if matches!(kind, PreparedOutputKind::WorkerReliable(_)) {
