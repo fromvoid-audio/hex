@@ -364,7 +364,10 @@ impl Project {
                     .ok_or(Invalid("clip end overflow"))?;
                 let start = range.start.max(clip.start());
                 let end = range.end.min(clip_end);
-                if start >= end {
+                if !self
+                    .tempo_map()
+                    .keep_frame_fragment(start, end, clip.duration())?
+                {
                     continue;
                 }
                 let mut fragment = clip.clone();
@@ -412,7 +415,11 @@ impl Project {
                     .beat_to_frame(BeatTime::from_raw(clip_end))?;
                 let start = range.start.max(clip_start_frame);
                 let end = range.end.min(clip_end_frame);
-                if start >= end {
+                if !self.tempo_map().keep_frame_fragment(
+                    start,
+                    end,
+                    clip_end_frame.saturating_sub(clip_start_frame),
+                )? {
                     continue;
                 }
                 let mut notes = Vec::new();

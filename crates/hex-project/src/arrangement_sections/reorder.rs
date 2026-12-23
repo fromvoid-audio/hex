@@ -237,17 +237,19 @@ fn clip_ranges(
     end: u64,
     edges: [u64; 3],
     ranges: &mut [(u64, u64); 4],
-) -> &[(u64, u64)] {
+    keep: impl Fn(u64, u64) -> Result<bool, Invalid>,
+) -> Result<&[(u64, u64)], Invalid> {
     let mut index = 0;
-    for edge in edges {
-        if start < edge && edge < end {
-            ranges[index] = (start, edge);
+    for edge in edges.into_iter().chain([end]) {
+        if start < edge && edge <= end {
+            if keep(start, edge)? {
+                ranges[index] = (start, edge);
+                index += 1;
+            }
             start = edge;
-            index += 1;
         }
     }
-    ranges[index] = (start, end);
-    &ranges[..=index]
+    Ok(&ranges[..index])
 }
 
 fn reorder_audio(
@@ -273,7 +275,9 @@ fn reorder_audio(
             .checked_add(original.duration())
             .ok_or(Invalid("audio section end overflow"))?;
         let adjusted = edges.map(|frame| super::audio_fence(original, end, frame));
-        let ranges = clip_ranges(original.start(), end, adjusted, &mut spans);
+        let ranges = clip_ranges(original.start(), end, adjusted, &mut spans, |a, b| {
+            old.keep_frame_fragment(a, b, original.duration())
+        })?;
         *count = count
             .checked_add(ranges.len())
             .filter(|n| *n <= crate::MAX_CLIPS)
@@ -354,23 +358,40 @@ fn reorder_midi(
             .raw()
             .checked_add(original.length().raw())
             .ok_or(Invalid("midi section end overflow"))?;
-        let ranges = clip_ranges(original.start().raw(), end, edges, &mut spans);
+        let ranges = clip_ranges(original.start().raw(), end, edges, &mut spans, |a, b| {
+            Ok(crate::clip_length::keep_beat_fragment(
+                a,
+                b,
+                original.length(),
+            ))
+        })?;
         *count = count
             .checked_add(ranges.len())
             .filter(|n| *n <= crate::MAX_CLIPS)
             .ok_or(Invalid("clip limit reached"))?;
-        let mut first = original.retained_prefix(BeatTime::from_raw(ranges[0].1 - ranges[0].0))?;
-        first.start = preview.map_beat(first.start)?;
-        notes.retain(first.id(), first.notes().len())?;
-        result.push(first);
-        if ranges.len() > 1 {
+        let prefix = ranges
+            .first()
+            .is_some_and(|&(a, _)| a == original.start().raw());
+        if prefix {
+            let (a, b) = ranges[0];
+            let mut first = original.retained_prefix(BeatTime::from_raw(b - a))?;
+            first.start = preview.map_beat(first.start)?;
+            notes.retain(first.id(), first.notes().len())?;
+            result.push(first);
+        }
+        let rest = &ranges[usize::from(prefix)..];
+        if !rest.is_empty() {
             // Preserve the canonical split law, including carried gates and clip
             // volume. Whole clips retain their original source and loop metadata.
             let fragments =
-                crate::midi::materialize_section_ranges(original, &ranges[1..], notes.remaining)?;
-            for mut fragment in fragments {
+                crate::midi::materialize_section_ranges(original, rest, notes.remaining)?;
+            for (index, mut fragment) in fragments.into_iter().enumerate() {
                 notes.add(fragment.notes().len())?;
-                fragment.id = crate::ClipId(take_id(next_id)?);
+                fragment.id = if index == 0 && !prefix {
+                    original.id()
+                } else {
+                    crate::ClipId(take_id(next_id)?)
+                };
                 super::splice::assign_note_ids(&mut fragment, next_id)?;
                 fragment.start = preview.map_beat(fragment.start)?;
                 result.push(fragment);

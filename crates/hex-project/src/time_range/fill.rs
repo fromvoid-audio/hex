@@ -65,6 +65,12 @@ pub(crate) fn resize_looping_audio_clip(
     if current_end == target_end {
         return Ok(clip.clone());
     }
+    if !project
+        .tempo_map()
+        .keep_frame_fragment(clip.start, target_end, clip.duration)?
+    {
+        return Err(Invalid("loop fill would create a clip shorter than 1/64"));
+    }
     let asset_frames = project
         .asset(clip.asset())
         .ok_or(Invalid("copied media no longer exists"))?
@@ -107,6 +113,9 @@ pub(crate) fn resize_looping_midi_clip(
         .ok_or(Invalid("midi clip end overflow"))?;
     if current_end == target_end.raw() {
         return Ok(clip.clone());
+    }
+    if !crate::clip_length::keep_beat_fragment(clip.start.raw(), target_end.raw(), clip.length()) {
+        return Err(Invalid("loop fill would create a clip shorter than 1/64"));
     }
     let next =
         clip.preview_loop_resize(MidiViewResizeOperation::RepeatOuterEnd { beat: target_end })?;
@@ -350,6 +359,13 @@ fn build_tiled_fill(
                     .checked_add(clip.duration)
                     .ok_or(Invalid("paste clip end overflow"))?;
                 if clip_end > next_tile_start {
+                    if !project.tempo_map().keep_frame_fragment(
+                        clip.start,
+                        next_tile_start,
+                        clip.duration,
+                    )? {
+                        continue;
+                    }
                     clip = crate::edit::split_clip_at_tempo(
                         &clip,
                         next_tile_start,
@@ -373,6 +389,13 @@ fn build_tiled_fill(
                     .checked_add(fragment.start)
                     .ok_or(Invalid("paste midi start overflow"))?;
                 let span = fragment.duration.min(next_tile_start - start_frame);
+                if !project.tempo_map().keep_frame_fragment(
+                    start_frame,
+                    start_frame + span,
+                    fragment.duration,
+                )? {
+                    continue;
+                }
                 let clip = fragment.materialize(
                     project.tempo_map(),
                     start_frame,

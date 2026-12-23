@@ -202,7 +202,7 @@ pub(super) fn capture_interval(
             let e_fenced = audio_fence(clip, clip_end, end_frame);
             let a = clip.start().max(s_fenced);
             let b = clip_end.min(e_fenced);
-            if a >= b {
+            if !old_tempo.keep_frame_fragment(a, b, clip.duration())? {
                 continue;
             }
             let mut root = clip.clone();
@@ -246,7 +246,7 @@ pub(super) fn capture_interval(
                 .ok_or(Invalid("midi section clip end overflow"))?;
             let a = clip_start.max(start.raw());
             let b = clip_end.min(end.raw());
-            if a >= b {
+            if !crate::clip_length::keep_beat_fragment(a, b, clip.length()) {
                 continue;
             }
             let fragment = if a == clip_start {

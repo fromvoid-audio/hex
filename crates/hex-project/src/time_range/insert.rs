@@ -128,6 +128,18 @@ fn open_audio_gap(
         } else {
             let (left, mut right) =
                 crate::edit::split_clip_at_tempo(&clip, frame, ClipId(0), project.tempo_map())?;
+            if project
+                .tempo_map()
+                .keep_frame_fragment(clip.start, frame, clip.duration)?
+            {
+                replacement.push(left);
+            }
+            if !project
+                .tempo_map()
+                .keep_frame_fragment(frame, end, clip.duration)?
+            {
+                continue;
+            }
             right.id = ClipId(project.allocate_id()?);
             right.start = right
                 .start
@@ -139,7 +151,6 @@ fn open_audio_gap(
                 .ok_or(Invalid("shifted audio tail end overflow"))?;
             let target_frame = right.start;
             crate::audio_edit::move_clip(&mut right, target_frame, project.tempo_map())?;
-            replacement.push(left);
             replacement.push(right);
         }
     }
@@ -228,11 +239,19 @@ fn open_midi_gap(
             let shifted_end = original_end_frame
                 .checked_add(duration)
                 .ok_or(Invalid("shifted midi tail end overflow"))?;
-            if split_beat > original.start {
+            if project.tempo_map().keep_frame_fragment(
+                original_start_frame,
+                frame,
+                original_end_frame - original_start_frame,
+            )? {
                 let length = BeatTime::from_raw(split_beat.raw() - original.start.raw());
                 replacement.push(original.retained_prefix(length)?);
             }
-            if shifted_start < shifted_end {
+            if project.tempo_map().keep_frame_fragment(
+                shifted_start,
+                shifted_end,
+                original_end_frame - original_start_frame,
+            )? {
                 let right_id = ClipId(project.allocate_id()?);
                 replacement.push(materialize_shifted_midi(
                     project,

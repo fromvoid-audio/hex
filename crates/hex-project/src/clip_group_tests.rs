@@ -2315,9 +2315,10 @@ fn overwrite_removes_only_sub_sixty_fourth_remnants_in_one_history_step() {
 }
 
 #[test]
-fn moving_time_prunes_the_destination_sliver_but_preserves_the_source_side() {
+fn moving_time_prunes_both_slivers_and_undo_restores_the_originals() {
     let mut f = fixture();
     let track = f.tracks[0];
+    let before = f.editor.project().clone();
     let range = crate::TimeRange::new(vec![track], 48_100, 60_100).unwrap();
     f.editor
         .execute(Command::from(crate::ClipCommand::MoveTimeRange {
@@ -2327,10 +2328,13 @@ fn moving_time_prunes_the_destination_sliver_but_preserves_the_source_side() {
         }))
         .unwrap();
     let clips = f.editor.project().track(track).unwrap().clips();
+    assert!(!clips.iter().any(|clip| clip.start() == 48_000));
+    assert!(!clips.iter().any(|clip| clip.start() == 143_900));
     assert!(
         clips
             .iter()
-            .any(|clip| clip.start() == 48_000 && clip.duration() == 100)
+            .any(|clip| clip.start() == 131_900 && clip.duration() == 12_000)
     );
-    assert!(!clips.iter().any(|clip| clip.start() == 143_900));
+    assert!(f.editor.undo());
+    assert_eq!(f.editor.project().tracks(), before.tracks());
 }

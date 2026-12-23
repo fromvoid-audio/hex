@@ -728,6 +728,13 @@ fn build_tiled_clip_fill(
                         .checked_add(clip.duration)
                         .ok_or(Invalid("paste clip end overflow"))?;
                     if clip_end > next_tile_start {
+                        if !project.tempo_map().keep_frame_fragment(
+                            clip.start,
+                            next_tile_start,
+                            clip.duration,
+                        )? {
+                            continue;
+                        }
                         clip = crate::edit::split_clip_at_tempo(
                             &clip,
                             next_tile_start,
@@ -763,6 +770,13 @@ fn build_tiled_clip_fill(
                         .checked_add(clip.length.raw())
                         .ok_or(Invalid("paste midi end overflow"))?;
                     if clip_end_raw > next_tile_beat.raw() {
+                        if !crate::clip_length::keep_beat_fragment(
+                            clip_start_raw,
+                            next_tile_beat.raw(),
+                            original.length(),
+                        ) {
+                            continue;
+                        }
                         crate::time_range::trim_midi_clip_edge(
                             &mut clip,
                             crate::TrimEdge::Right,
@@ -860,6 +874,13 @@ fn build_tiled_midi_clip_fill(
                 .checked_add(clip.length.raw())
                 .ok_or(Invalid("paste midi end overflow"))?;
             if clip_end_raw > next_tile_beat.raw() {
+                if !crate::clip_length::keep_beat_fragment(
+                    clip_start_raw,
+                    next_tile_beat.raw(),
+                    original.length(),
+                ) {
+                    continue;
+                }
                 crate::time_range::trim_midi_clip_edge(
                     &mut clip,
                     crate::TrimEdge::Right,

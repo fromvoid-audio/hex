@@ -950,3 +950,65 @@ fn ripple_detaches_only_a_remapped_linked_source() {
         assert_eq!(editor.project().snapshot(), before);
     }
 }
+
+#[test]
+fn range_edits_drop_only_new_short_audio_and_midi_fragments() {
+    for length in [1_499, 1_500] {
+        let (editor, a, b) = fixture();
+        let before = editor.project().clone();
+        let range = |start, end| TimeRange::new(vec![a, b], start, end).unwrap();
+        let clipboard = Arc::new(before.capture_time_range(&range(0, 24_000)).unwrap());
+        let clips = before
+            .capture_clips(&[
+                before.track(a).unwrap().clips()[0].id(),
+                before.track(b).unwrap().midi_clips()[0].id(),
+            ])
+            .unwrap();
+        for (command, base_count) in [
+            (
+                hex_project::ClipCommand::PasteClipsInto {
+                    clipboard: Arc::new(clips),
+                    target: range(96_000, 192_000 + length),
+                },
+                2,
+            ),
+            (
+                hex_project::ClipCommand::InsertTimeRange {
+                    clipboard: clipboard.clone(),
+                    track: a,
+                    frame: length,
+                },
+                2,
+            ),
+            (
+                hex_project::ClipCommand::PasteTimeRangeInto {
+                    clipboard: clipboard.clone(),
+                    target: range(96_000, 120_000 + length),
+                },
+                2,
+            ),
+            (
+                hex_project::ClipCommand::PasteTimeRangeInto {
+                    clipboard: Arc::new(
+                        before
+                            .capture_time_range(&range(96_000 - length, 120_000))
+                            .unwrap(),
+                    ),
+                    target: range(96_000, 120_000 + length),
+                },
+                1,
+            ),
+        ] {
+            let mut editor = Editor::new(before.clone(), 4).unwrap();
+            editor.execute(Command::from(command)).unwrap();
+            let expected = base_count + usize::from(length == 1_500);
+            assert_eq!(editor.project().track(a).unwrap().clips().len(), expected);
+            assert_eq!(
+                editor.project().track(b).unwrap().midi_clips().len(),
+                expected
+            );
+            assert_eq!(editor.undo(), expected > 1);
+            assert_eq!(editor.project().tracks(), before.tracks());
+        }
+    }
+}
