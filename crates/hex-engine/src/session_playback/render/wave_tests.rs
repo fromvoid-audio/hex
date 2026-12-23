@@ -1968,10 +1968,11 @@ fn hybrid_tracks_with_foreign_and_native_stages_execute_in_parallel_bit_exact() 
     let mut parallel_foreign = ScaleForeignProcessors::new();
     let mut exec = CountingWaveExecutor::new(4);
 
-    // Warm up past PDC horizon (32 + 64 = 96 frames), then render 2 steady-state blocks.
-    for block in 0..3 {
-        let mut s_out = vec![[0.0; 2]; 256];
-        let mut p_out = vec![[0.0; 2]; 256];
+    // Require work on the first callback as well as after the 96-frame horizon.
+    for (block, frames) in [128, 256, 256].into_iter().enumerate() {
+        let before = exec.tasks_pushed;
+        let mut s_out = vec![[0.0; 2]; frames];
+        let mut p_out = vec![[0.0; 2]; frames];
         serial
             .render_internal_borrowed::<dyn MediaPages>(
                 &mut s_out,
@@ -2013,20 +2014,17 @@ fn hybrid_tracks_with_foreign_and_native_stages_execute_in_parallel_bit_exact() 
                 "hybrid track wave diverged at block {block} frame {i}"
             );
         }
+        // Tracks 0 through 3 each have a native run ready on the first pass.
+        assert!(
+            exec.tasks_pushed - before >= 4,
+            "expected four parallel native runs at block {block}, got {}",
+            exec.tasks_pushed - before
+        );
     }
 
-    assert!(
-        exec.waves_started >= 2,
-        "steady-state hybrid track blocks must execute native runs in parallel waves"
-    );
+    assert!(exec.waves_started >= 3);
     assert_eq!(exec.waves_started, exec.waves_finished);
     assert_eq!(exec.tasks_pushed, exec.tasks_reclaimed);
-    // Tracks 0, 1, 2, 3 all have ready native runs on pass 0 of each steady-state block.
-    assert!(
-        exec.tasks_pushed >= 8,
-        "expected >= 8 parallel native stage tasks across 2 steady-state blocks, got {}",
-        exec.tasks_pushed
-    );
     assert!(parallel_foreign.calls > 0);
 }
 
