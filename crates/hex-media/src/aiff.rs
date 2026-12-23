@@ -351,7 +351,8 @@ pub(super) fn parse_ieee_extended_rate(bytes: &[u8]) -> Result<u32, ImportError>
     let mantissa = u64::from_be_bytes([
         bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9],
     ]);
-    if negative || exponent == 0 || exponent == 0x7FFF || mantissa == 0 {
+    // Normal extended values store the leading integer bit explicitly.
+    if negative || exponent == 0 || exponent == 0x7FFF || mantissa & (1_u64 << 63) == 0 {
         return Err(ImportError::Invalid("invalid AIFF sample rate"));
     }
     // Value is mantissa * 2^(exponent - 16383 - 63).
@@ -362,11 +363,7 @@ pub(super) fn parse_ieee_extended_rate(bytes: &[u8]) -> Result<u32, ImportError>
         ));
     }
     let shift = 63 - unbiased as u32;
-    let fractional_mask = if shift == 64 {
-        u64::MAX
-    } else {
-        (1_u64 << shift) - 1
-    };
+    let fractional_mask = (1_u64 << shift) - 1;
     if (mantissa & fractional_mask) != 0 {
         return Err(ImportError::Invalid(
             "fractional AIFF sample rates are unsupported",
