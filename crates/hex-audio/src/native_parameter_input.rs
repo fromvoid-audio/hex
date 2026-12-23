@@ -103,6 +103,14 @@ struct Command {
     kind: Kind,
 }
 
+impl Command {
+    // The control FIFO sends exactly one initial Set (sequence 1) per gesture.
+    // Later Sets can race an unread abort, but must never recreate a slot.
+    fn begins_gesture(self) -> bool {
+        self.sequence == 1 && matches!(self.kind, Kind::Set { .. })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Finishing {
     Release,
@@ -207,12 +215,6 @@ pub(crate) struct Callback {
     // The engine retains overrides between blocks. When membership changes,
     // retire the previous input set before staging all surviving values.
     restage: bool,
-    // Control issues strictly increasing gesture serials. Keep a monotonic
-    // watermark for all serials below active gestures plus a bounded inline
-    // set for out-of-order terminations while sibling concurrent slots remain open.
-    terminated_watermark: u64,
-    terminated_recent: [u64; CAPACITY],
-    terminated_recent_len: usize,
     pub(crate) receipt_fault: bool,
 }
 
@@ -237,9 +239,6 @@ pub(crate) fn channel() -> (Control, Box<Callback>) {
             slots: [None; MAX_CONCURRENT_TARGETS],
             pending: Pending::default(),
             restage: false,
-            terminated_watermark: 0,
-            terminated_recent: [0; CAPACITY],
-            terminated_recent_len: 0,
             receipt_fault: false,
         }),
     )
@@ -657,53 +656,6 @@ impl Callback {
             })
     }
 
-    fn terminated(&self, target: Target) -> bool {
-        target.gesture_serial <= self.terminated_watermark
-            || self.terminated_recent[..self.terminated_recent_len].contains(&target.gesture_serial)
-    }
-
-    fn mark_terminated(&mut self, gesture_serial: u64) {
-        if self.slots.iter().all(Option::is_none) {
-            let mut watermark = self.terminated_watermark.max(gesture_serial);
-            for &serial in &self.terminated_recent[..self.terminated_recent_len] {
-                watermark = watermark.max(serial);
-            }
-            self.terminated_watermark = watermark;
-            self.terminated_recent_len = 0;
-        } else if gesture_serial > self.terminated_watermark
-            && !self.terminated_recent[..self.terminated_recent_len].contains(&gesture_serial)
-        {
-            if self.terminated_recent_len < CAPACITY {
-                self.terminated_recent[self.terminated_recent_len] = gesture_serial;
-                self.terminated_recent_len += 1;
-            } else {
-                // Compact below the smallest active gesture serial.
-                let min_active = self
-                    .slots
-                    .iter()
-                    .flatten()
-                    .map(|s| s.target.gesture_serial)
-                    .min()
-                    .unwrap_or(u64::MAX);
-                let mut write = 0usize;
-                for read in 0..self.terminated_recent_len {
-                    let s = self.terminated_recent[read];
-                    if s < min_active {
-                        self.terminated_watermark = self.terminated_watermark.max(s);
-                    } else {
-                        self.terminated_recent[write] = s;
-                        write += 1;
-                    }
-                }
-                self.terminated_recent_len = write;
-                if self.terminated_recent_len < CAPACITY {
-                    self.terminated_recent[self.terminated_recent_len] = gesture_serial;
-                    self.terminated_recent_len += 1;
-                }
-            }
-        }
-    }
-
     fn emit(&mut self, receipt: Receipt) {
         if self.receipts.push(receipt).is_err() {
             self.receipt_fault = true;
@@ -758,10 +710,7 @@ impl Callback {
         for receipt in to_discard[..discard_len].iter().flatten().copied() {
             self.emit(receipt);
         }
-        if !self.terminated(target) {
-            self.mark_terminated(target.gesture_serial);
-            self.emit(Receipt::Aborted { target, reason });
-        }
+        self.emit(Receipt::Aborted { target, reason });
     }
 
     pub(crate) fn prepare_slots(
@@ -784,9 +733,7 @@ impl Callback {
             };
             match command.kind {
                 Kind::Cancel => {
-                    if !self.terminated(command.target)
-                        && let Some(idx) = self.find_slot(command.target)
-                    {
+                    if let Some(idx) = self.find_slot(command.target) {
                         self.abort_slot(idx, AbortReason::Cancelled);
                     }
                 }
@@ -821,10 +768,6 @@ impl Callback {
                     }
                 }
                 Kind::Set { value, release } => {
-                    if self.terminated(command.target) {
-                        self.discard(command);
-                        continue;
-                    }
                     if let Some(idx) = self.find_slot(command.target) {
                         if let Err(reason) = admit(command.target) {
                             self.discard(command);
@@ -840,6 +783,10 @@ impl Callback {
                             slot_mut.staged = Some(command);
                         }
                     } else {
+                        if !command.begins_gesture() {
+                            self.discard(command);
+                            continue;
+                        }
                         let conflict = self
                             .slots
                             .iter()
@@ -851,7 +798,6 @@ impl Callback {
                         }
                         if let Err(reason) = admit(command.target) {
                             self.discard(command);
-                            self.mark_terminated(command.target.gesture_serial);
                             self.emit(Receipt::Aborted {
                                 target: command.target,
                                 reason,
@@ -860,7 +806,6 @@ impl Callback {
                         }
                         let Some(empty_idx) = self.slots.iter().position(Option::is_none) else {
                             self.discard(command);
-                            self.mark_terminated(command.target.gesture_serial);
                             self.emit(Receipt::Aborted {
                                 target: command.target,
                                 reason: AbortReason::OutputFailed,
@@ -880,9 +825,6 @@ impl Callback {
                     }
                 }
                 Kind::Release => {
-                    if self.terminated(command.target) {
-                        continue;
-                    }
                     let Some(idx) = self.find_slot(command.target) else {
                         continue;
                     };
@@ -978,10 +920,6 @@ impl Callback {
                 };
                 match command.kind {
                     Kind::Set { value, release } => {
-                        if self.terminated(command.target) {
-                            self.discard(command);
-                            continue;
-                        }
                         if let Some(idx) = self.find_slot(command.target) {
                             if let Some(prev) =
                                 self.slots[idx].as_mut().and_then(|s| s.staged.take())
@@ -992,7 +930,8 @@ impl Callback {
                                 slot_mut.value = Some(NativeTransientOperation::Set(value));
                                 slot_mut.staged = Some(command);
                             }
-                        } else if let Some(empty_idx) = self.slots.iter().position(Option::is_none)
+                        } else if command.begins_gesture()
+                            && let Some(empty_idx) = self.slots.iter().position(Option::is_none)
                         {
                             self.slots[empty_idx] = Some(CallbackSlot {
                                 last_application: None,
@@ -1100,7 +1039,6 @@ impl Callback {
                 }
             }
             self.slots[idx] = None;
-            self.mark_terminated(target.gesture_serial);
         }
         true
     }
@@ -1187,7 +1125,6 @@ impl Callback {
                     self.slots[idx] = None;
                     self.restage = true;
                 }
-                self.mark_terminated(target.gesture_serial);
                 finished = true;
             }
         }
@@ -1202,7 +1139,7 @@ impl Callback {
                 if let Some(command) = slot.staged {
                     self.discard(command);
                 }
-                if !self.terminated(slot.target) && aborted_len < MAX_CONCURRENT_TARGETS {
+                if aborted_len < MAX_CONCURRENT_TARGETS {
                     aborted_targets[aborted_len] = Some(slot.target);
                     aborted_len += 1;
                 }
@@ -1219,15 +1156,7 @@ impl Callback {
         let count = self.commands.slots().min(CAPACITY);
         for _ in 0..count {
             if let Ok(command) = self.commands.pop() {
-                let already_recorded = aborted_targets[..aborted_len]
-                    .iter()
-                    .flatten()
-                    .any(|&t| t == command.target);
-                if !self.terminated(command.target)
-                    && !already_recorded
-                    && !matches!(command.kind, Kind::FlushAll | Kind::FlushOwner(_))
-                    && aborted_len < MAX_CONCURRENT_TARGETS
-                {
+                if command.begins_gesture() && aborted_len < MAX_CONCURRENT_TARGETS {
                     aborted_targets[aborted_len] = Some(command.target);
                     aborted_len += 1;
                 }
@@ -1235,10 +1164,7 @@ impl Callback {
             }
         }
         for target in aborted_targets[..aborted_len].iter().flatten().copied() {
-            if !self.terminated(target) {
-                self.mark_terminated(target.gesture_serial);
-                self.emit(Receipt::Aborted { target, reason });
-            }
+            self.emit(Receipt::Aborted { target, reason });
         }
     }
 }

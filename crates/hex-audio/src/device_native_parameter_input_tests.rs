@@ -1670,3 +1670,56 @@ fn coordinated_stop_keeps_the_delayed_device_clock_across_loop_wraps() {
         shutdown(&mut control, &mut callback);
     }
 }
+
+#[test]
+fn long_latch_cannot_revive_a_refused_sibling_from_a_late_change() {
+    use crate::native_parameter_input::{MAX_PENDING_RECEIPTS, ReleaseMode, channel};
+
+    let (mut control, mut callback, bypass, mut gain) = utility_pair();
+    let (mut input, mut endpoint) = channel();
+    input.bind_status(Arc::clone(&control.status));
+    input
+        .begin_with_release(
+            bypass,
+            NativeTransientValue::HostBypass(false),
+            ReleaseMode::HoldLatch,
+        )
+        .unwrap();
+    input.release_for(bypass).unwrap();
+    for _ in 0..=MAX_PENDING_RECEIPTS {
+        input.begin(gain, value(0.5)).unwrap();
+        counted(|| {
+            endpoint.prepare_slots(|target| {
+                if target == gain {
+                    Err(AbortReason::SourceChanged)
+                } else {
+                    Ok(())
+                }
+            })
+        });
+        assert!(
+            matches!(input.try_receipt(), Some(Receipt::Superseded {target, sequence: 1}) if target == gain)
+        );
+        // The terminal is unread, so the control can still send a change.
+        input.change_for(gain, value(0.25)).unwrap();
+        counted(|| endpoint.prepare_slots(|_| Ok(())));
+        assert!(endpoint.active_targets().eq([bypass]), "revived {gain:?}");
+        assert!(
+            matches!(input.try_receipt(), Some(Receipt::Aborted {target, ..}) if target == gain)
+        );
+        assert!(
+            matches!(input.try_receipt(), Some(Receipt::Superseded {target, sequence: 2}) if target == gain)
+        );
+        assert!(input.try_receipt().is_none());
+        gain.gesture_serial += 1;
+    }
+    counted(|| endpoint.abort(AbortReason::TransportChanged));
+    // The held Set was staged but never rendered through a sink.
+    assert!(
+        matches!(input.try_receipt(), Some(Receipt::Superseded {target, sequence: 1}) if target == bypass)
+    );
+    assert!(matches!(input.try_receipt(), Some(Receipt::Aborted {target, ..}) if target == bypass));
+    assert!(input.try_receipt().is_none());
+    assert_eq!(input.active_count(), 0);
+    shutdown(&mut control, &mut callback);
+}
