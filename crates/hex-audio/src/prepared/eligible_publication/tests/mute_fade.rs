@@ -38,6 +38,7 @@ fn resident_live_mute_solo_and_clip_moves_fade_smoothly_with_zero_allocations() 
     const LEN: usize = 8192;
     const SIG_A: Frame = [0.4, -0.2];
     const SIG_B: Frame = [0.2, 0.3];
+    const REVERSED_B: Frame = [0.1, 0.1];
     const SUM: Frame = [SIG_A[0] + SIG_B[0], SIG_A[1] + SIG_B[1]];
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Imported {
@@ -70,15 +71,14 @@ fn resident_live_mute_solo_and_clip_moves_fade_smoothly_with_zero_allocations() 
     else {
         panic!("track b");
     };
+    let mut samples_b = vec![SIG_B; LEN];
+    samples_b[LEN / 2..].fill(REVERSED_B);
     let media = BTreeMap::from([
         (
             asset_a,
             hex_engine::Audio::new(RATE, vec![SIG_A; LEN]).unwrap(),
         ),
-        (
-            asset_b,
-            hex_engine::Audio::new(RATE, vec![SIG_B; LEN]).unwrap(),
-        ),
+        (asset_b, hex_engine::Audio::new(RATE, samples_b).unwrap()),
     ]);
     let table = Arc::new(hex_devices::SineTable::new());
     let build = |project: &Project| {
@@ -159,7 +159,7 @@ fn resident_live_mute_solo_and_clip_moves_fade_smoothly_with_zero_allocations() 
     assert!((unmute_pcm.last().unwrap()[0] - SUM[0]).abs() < 1e-5);
     control.reclaim();
 
-    // Drop B away from the playhead and back over it. A must never dip.
+    // Move B away and back, then reverse it in place and restore it. A must never dip.
     let mut moved = Editor::new(both.clone(), 4).unwrap();
     moved
         .execute(Command::from(
@@ -170,7 +170,17 @@ fn resident_live_mute_solo_and_clip_moves_fade_smoothly_with_zero_allocations() 
             },
         ))
         .unwrap();
-    for (project, before, after) in [(moved.project(), SUM, SIG_A), (&both, SIG_A, SUM)] {
+    let mut reversed = Editor::new(both.clone(), 4).unwrap();
+    reversed
+        .execute(hex_project::ClipCommand::ReverseClips(vec![clip_b]).into())
+        .unwrap();
+    let reversed_sum = [SIG_A[0] + REVERSED_B[0], SIG_A[1] + REVERSED_B[1]];
+    for (project, before, after) in [
+        (moved.project(), SUM, SIG_A),
+        (&both, SIG_A, SUM),
+        (reversed.project(), SUM, reversed_sum),
+        (&both, reversed_sum, SUM),
+    ] {
         let revision = control
             .publish_with_policy(build(project), PublicationPolicy::InheritRuntime)
             .unwrap();
