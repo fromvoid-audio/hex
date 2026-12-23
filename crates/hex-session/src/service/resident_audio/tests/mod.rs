@@ -931,7 +931,7 @@ fn range_copy_reports_source_refusal_only_before_commit() {
     let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
     let service = Service::with_audio_sink_and_native_reservation(
         16,
-        1024,
+        4096,
         None,
         Box::new(OfflineSink {
             observed: Arc::clone(&observed),
@@ -946,7 +946,7 @@ fn range_copy_reports_source_refusal_only_before_commit() {
                 max_construction_peak_bytes: retained
                     + hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
             },
-            max_scan_frames: 1024,
+            max_scan_frames: 4096,
         },
     )
     .unwrap();
@@ -1038,10 +1038,15 @@ fn range_copy_reports_source_refusal_only_before_commit() {
             .len(),
         1
     );
-    let files = sampler_export::tests::Files::new(false);
-    service
-        .submit(Request::Import(files.source().to_owned()))
-        .unwrap();
+    // Both trims must pass the 1/64 edit floor to exercise sink refusal.
+    let directory = crate::service::service_tests::TestDir::new();
+    let path = directory.0.join("trim.wav");
+    std::fs::write(
+        &path,
+        crate::service::service_tests::wav_mono(&[4096; 4096]),
+    )
+    .unwrap();
+    service.submit(Request::Import(path)).unwrap();
     let imported = receive();
     assert!(imported.error.is_none(), "{:?}", imported.error);
     let clip = imported
@@ -1055,7 +1060,9 @@ fn range_copy_reports_source_refusal_only_before_commit() {
         .id();
     for operation in [
         hex_project::AudioViewResizeOperation::PlayStart { position: 2 },
-        hex_project::AudioViewResizeOperation::OuterEnd { project_frame: 12 },
+        hex_project::AudioViewResizeOperation::OuterEnd {
+            project_frame: 2048,
+        },
     ] {
         let edit = || {
             Request::Edit(Command::from(
@@ -1989,7 +1996,13 @@ fn resident_publication_charges_large_pause_graph_separately() {
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
     let state = hex_project::default_instrument_state().unwrap();
     let (mut session, track) = session_with_paused_instrument(44_100, state);
-    // Frozen delays reserve the full 16-second rings even before playback.
+    // Below 64 bpm, live Delay still needs the full 16-second history.
+    // Keep one graph below 192 MiB and the two independent graphs above it.
+    session
+        .command(Command::from(hex_project::TrackCommand::SetProjectTempo {
+            tempo: hex_project::Tempo::new(60_000_000).unwrap(),
+        }))
+        .unwrap();
     let delay = delay::DEFINITION
         .patch_parameter(
             &delay::DEFINITION.default_state().unwrap(),
@@ -2012,7 +2025,7 @@ fn resident_publication_charges_large_pause_graph_separately() {
     };
     let context = hex_engine::AudioSourceContext {
         project_generation: 0,
-        editor_revision: 11,
+        editor_revision: 12,
     };
     let storage = &mut session.native_reservation.as_mut().unwrap().storage;
     let original = *storage;

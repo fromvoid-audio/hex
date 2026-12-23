@@ -21,7 +21,25 @@ fn runtime_limit(installed: u64) -> usize {
 fn memory() -> (u64, u64) {
     let mut system = sysinfo::System::new();
     system.refresh_memory_specifics(sysinfo::MemoryRefreshKind::new().with_ram());
-    (system.total_memory(), system.available_memory())
+    let installed = system.total_memory();
+    #[cfg(target_os = "macos")]
+    let available = macos_headroom(installed, system.used_memory(), system.available_memory());
+    #[cfg(not(target_os = "macos"))]
+    let available = system.available_memory();
+    (installed, available)
+}
+
+// sysinfo 0.31 on Darwin subtracts compressor pages from free + inactive.
+// Its used count already includes the compressor alongside active, wired
+// and speculative pages. Use that single accounting basis so an old
+// compression backlog cannot hide otherwise reusable pages.
+#[cfg(any(test, target_os = "macos"))]
+fn macos_headroom(total: u64, used: u64, reported: u64) -> u64 {
+    if used == 0 {
+        reported
+    } else {
+        total.saturating_sub(used)
+    }
 }
 
 /// Call before quoting the first native graph. Standalone hosts without a
@@ -114,6 +132,16 @@ mod tests {
         assert_eq!(editor.project().tracks()[0].devices().len(), 1);
         assert!(editor.undo());
         assert!(editor.project().tracks()[0].devices().is_empty());
+    }
+
+    #[test]
+    fn compressor_pages_are_charged_once_on_macos() {
+        let total = 24 << 30;
+        let reusable = macos_headroom(total, 17 << 30, 600 << 20);
+        assert_eq!(reusable, 7 << 30);
+        assert!(check_headroom(332 * MIB, total, reusable).is_ok());
+        assert_eq!(macos_headroom(total, total + 1, 0), 0);
+        assert_eq!(macos_headroom(total, 0, 0), 0);
     }
 
     #[test]
