@@ -185,6 +185,12 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
                 }
                 true
             });
+            callback.trace_publication_output(
+                &block[..frames],
+                delivered,
+                info.timestamp().playback,
+                offset_frames,
+            );
             if !delivered {
                 data[end_sample..complete].fill(T::from_sample(0.0));
                 break;
@@ -264,11 +270,12 @@ where
         });
     };
     let error_callback = move |error: cpal::Error| {
-        if error.kind() == cpal::ErrorKind::Xrun {
-            return;
-        }
         if let Some(owner) = error_guard.owner_mut() {
-            owner.report();
+            if error.kind() == cpal::ErrorKind::Xrun {
+                owner.report_xrun();
+            } else {
+                owner.report();
+            }
         }
     };
     #[cfg(target_os = "macos")]

@@ -123,6 +123,23 @@ pub enum AudioDiagnosticKind {
     },
     PublicationPrepared,
     PublicationApplied,
+    /// A short window of host chunks around a graph change. Levels are
+    /// absolute linear amplitudes in millionths. The fingerprint is only a
+    /// repeat indicator. Identical audio (including silence) can be intentional.
+    PublicationOutput {
+        audible_frame: u64,
+        latency_frames: Option<u32>,
+        restart: Option<hex_engine::playback::PlaybackRestart>,
+        playing: bool,
+        delivered: bool,
+        output_xruns: u64,
+        host_playback_ns: u64,
+        offset_frames: usize,
+        previous_peak: u32,
+        peak: u32,
+        silent_frames: usize,
+        fingerprint: u64,
+    },
     PublicationRejected {
         reason: hex_engine::PlaybackHandoffRejection,
     },

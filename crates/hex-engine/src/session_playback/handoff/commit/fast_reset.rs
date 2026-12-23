@@ -256,6 +256,12 @@ impl SessionPlayback {
         self.clocks.authored_epoch = authored_clock_epoch;
         previous.capture_gain.capture_epoch = donor_epoch;
         self.handoff_policy.candidate_admission_open = false;
+        if running_restart || running_relocate {
+            self.handoff_policy.restart_diagnostic = Some(crate::playback::PlaybackRestart {
+                fallback: None,
+                copied_compensation: keep_chase_history,
+            });
+        }
         self.main_chain
             .transfer_history_from(&mut previous.main_chain);
         if let Some((frame, beat)) = cursor {

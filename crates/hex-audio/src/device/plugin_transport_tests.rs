@@ -1113,3 +1113,88 @@ fn actual_callback_to_persistent_sdk_fixture_has_exact_pipeline_latency() {
     drop((callback, worker, control, transport, helper));
 }
 }
+
+#[test]
+fn publication_trace_follows_delivered_audio_for_a_bounded_window() {
+    use crate::audio_diagnostics::{AudioDiagnosticKind, AudioDiagnosticsFlags};
+    let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+    let info = cpal::OutputCallbackInfo::new(cpal::OutputStreamTimestamp {
+        callback: cpal::StreamInstant::new(1, 0),
+        playback: cpal::StreamInstant::new(1, 100),
+    });
+    let config = super::callback::HostCallbackConfig {
+        origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
+        channels: 2,
+        rate: 48_000,
+        bridge_quantum: None,
+        callback_clock: crate::callback_clock::CallbackClock::prewarm_monotonic(),
+    };
+    let mut previous = None;
+    control.publish(original_graph()).unwrap();
+    control.command(hex_engine::PlaybackCommand::Play).unwrap();
+    let mut output = [0.0_f32; 128];
+    render_host_callback(
+        &mut callback,
+        &control.status,
+        &mut output,
+        &info,
+        config,
+        &mut previous,
+    );
+    assert!(control.take_audio_diagnostic().is_none());
+    control.set_audio_diagnostics(AudioDiagnosticsFlags::PUBLICATION);
+    let revision = control.publish(original_graph()).unwrap();
+    for index in 0..50 {
+        let mut render = || {
+            render_host_callback(
+                &mut callback,
+                &control.status,
+                &mut output,
+                &info,
+                config,
+                &mut previous,
+            )
+        };
+        #[cfg(feature = "allocation-probe")]
+        {
+            let measured = allocation_counter::measure(&mut render);
+            assert_eq!(
+                (
+                    measured.count_total,
+                    measured.bytes_total,
+                    measured.count_current,
+                    measured.bytes_current
+                ),
+                (0, 0, 0, 0)
+            );
+        }
+        #[cfg(not(feature = "allocation-probe"))]
+        render();
+        assert!(output.chunks_exact(2).all(|pair| pair == [0.75, -0.5]));
+        let chunks: Vec<_> = std::iter::from_fn(|| control.take_audio_diagnostic())
+            .filter(|event| matches!(event.kind, AudioDiagnosticKind::PublicationOutput { .. }))
+            .collect();
+        assert_eq!(chunks.len(), usize::from(index < 48));
+        if let Some(event) = chunks.first() {
+            assert_eq!(event.revision, revision);
+            assert_eq!(event.performance_frame, (index + 2) * 64);
+            assert!(
+                matches!(
+                    event.kind,
+                    AudioDiagnosticKind::PublicationOutput {
+                        restart: None,
+                        playing: true,
+                        delivered: true,
+                        previous_peak: 750_000,
+                        peak: 750_000,
+                        silent_frames: 0,
+                        host_playback_ns: 1_000_000_100,
+                        offset_frames: 0,
+                        ..
+                    }
+                ),
+                "{event:?}"
+            );
+        }
+    }
+}

@@ -65,6 +65,11 @@ impl ErrorCallbackOwner {
     pub(crate) fn test_drop_probe(&mut self, probe: impl FnMut() + Send + 'static) {
         self.probe = Some(DropProbe(Box::new(probe)));
     }
+    pub(crate) fn report_xrun(&self) {
+        self.status
+            .output_xruns
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     pub(crate) fn report(&self) {
         self.status
             .device_fault
@@ -238,6 +243,20 @@ fn reserve_carriers(
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    #[test]
+    fn backend_xruns_are_counted_without_stopping_the_device() {
+        let owner = ErrorCallbackOwner {
+            status: Arc::new(Status::default()),
+            probe: None,
+        };
+        owner.report_xrun();
+        owner.report_xrun();
+        assert_eq!(owner.status.output_xruns.load(Ordering::Relaxed), 2);
+        assert!(!owner.status.device_fault.load(Ordering::Acquire));
+        owner.report();
+        assert!(owner.status.device_fault.load(Ordering::Acquire));
+    }
+
     #[cfg(feature = "allocation-probe")]
     #[test]
     fn explicit_endpoint_close_is_inert_and_only_terminal_control_destroys_actual_box() {

@@ -361,6 +361,10 @@ impl SessionPlayback {
                     },
                 )
                 .map(|mut report| {
+                    if !is_preview && let Some(reset) = &mut self.handoff_policy.restart_diagnostic
+                    {
+                        reset.fallback = Some(error);
+                    }
                     report.restarted_midi_chase = report.running_audio_restart
                         && !confirmed_insert
                         && error == SessionPlaybackError::MutableInstrumentChase;

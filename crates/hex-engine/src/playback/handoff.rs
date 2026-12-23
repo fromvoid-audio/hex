@@ -2,6 +2,11 @@
 use super::*;
 
 impl Playback {
+    /// Running reset committed by this runtime's handoff, excluding previews.
+    pub fn restart_diagnostic(&self) -> Option<PlaybackRestart> {
+        self.runtime.session()?.handoff_policy.restart_diagnostic
+    }
+
     /// Copy transport position and play state onto this playback graph.
     /// Native publication uses `try_inherit_runtime_from` to carry Session
     /// routes and DSP history. A changed tempo map keeps the cursor's
@@ -413,6 +418,7 @@ impl Playback {
                 (&mut self.runtime, &mut previous.runtime)
         {
             next.swap_keyboard_inputs(old);
+            old.handoff_policy.restart_diagnostic = None;
             std::mem::swap(next, old);
             previous.cancel_computer_keyboard();
             self.inherit_metronome(previous);
@@ -819,6 +825,13 @@ mod tests {
             .try_restart_runtime_under_arrangement_fence(&mut previous, Some(7), Some(7))
             .unwrap();
         assert!(candidate.playing());
+        assert_eq!(
+            candidate.restart_diagnostic(),
+            Some(PlaybackRestart {
+                fallback: None,
+                copied_compensation: false,
+            })
+        );
         assert_eq!(candidate.position(), previous.position());
         assert!(!keyboard.is_cancelled());
         assert!(!expression.is_cancelled());
