@@ -65,14 +65,14 @@ pub fn bind_text_input_keys(cx: &mut App) {
         gpui::KeyBinding::new("right", TextRight, Some("hex_text_input")),
         gpui::KeyBinding::new("shift-left", TextSelectLeft, Some("hex_text_input")),
         gpui::KeyBinding::new("shift-right", TextSelectRight, Some("hex_text_input")),
-        gpui::KeyBinding::new("cmd-a", TextSelectAll, Some("hex_text_input")),
+        gpui::KeyBinding::new("secondary-a", TextSelectAll, Some("hex_text_input")),
         gpui::KeyBinding::new("home", TextHome, Some("hex_text_input")),
-        gpui::KeyBinding::new("cmd-left", TextHome, Some("hex_text_input")),
+        gpui::KeyBinding::new("secondary-left", TextHome, Some("hex_text_input")),
         gpui::KeyBinding::new("end", TextEnd, Some("hex_text_input")),
-        gpui::KeyBinding::new("cmd-right", TextEnd, Some("hex_text_input")),
-        gpui::KeyBinding::new("cmd-v", TextPaste, Some("hex_text_input")),
-        gpui::KeyBinding::new("cmd-c", TextCopy, Some("hex_text_input")),
-        gpui::KeyBinding::new("cmd-x", TextCut, Some("hex_text_input")),
+        gpui::KeyBinding::new("secondary-right", TextEnd, Some("hex_text_input")),
+        gpui::KeyBinding::new("secondary-v", TextPaste, Some("hex_text_input")),
+        gpui::KeyBinding::new("secondary-c", TextCopy, Some("hex_text_input")),
+        gpui::KeyBinding::new("secondary-x", TextCut, Some("hex_text_input")),
     ]);
 }
 

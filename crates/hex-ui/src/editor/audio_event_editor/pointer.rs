@@ -97,7 +97,7 @@ impl EditorView {
                         if fade {
                             view.update_audio_event_fade_pointer(
                                 event.position,
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                                 event.modifiers.shift,
                                 event.modifiers.alt,
                                 window,
@@ -118,7 +118,7 @@ impl EditorView {
                         if fade {
                             view.finish_audio_event_fade_pointer(
                                 event.position,
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                                 event.modifiers.shift,
                                 event.modifiers.alt,
                                 window,

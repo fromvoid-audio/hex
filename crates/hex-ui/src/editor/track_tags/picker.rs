@@ -57,7 +57,16 @@ impl EditorView {
         });
         let hint = tag.map_or_else(
             || "tag track".to_owned(),
-            |tag| format!("{} · click to edit · right click to select or filter · shift adds · cmd/ctrl toggles", tag.as_str()),
+            |tag| {
+                format!(
+                    shortcut!(
+                        "{} · click to edit · right click to select or filter · shift adds · ",
+                        cmd,
+                        " toggles"
+                    ),
+                    tag.as_str()
+                )
+            },
         );
         let tag = tag.cloned();
         div()
@@ -83,7 +92,7 @@ impl EditorView {
                     cx.stop_propagation();
                     let modifiers = event.modifiers();
                     if let Some(tag) = &tag
-                        && (modifiers.shift || modifiers.platform)
+                        && (modifiers.shift || modifiers.secondary())
                     {
                         view.select_tag_tracks(tag, modifiers, Some(id), window, cx);
                     } else {

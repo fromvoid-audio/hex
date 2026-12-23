@@ -75,7 +75,7 @@ pub(super) fn register_roll_events(
         let height = f32::from(bounds.size.height);
         let x = f32::from(event.position.x - bounds.origin.x);
         let y = f32::from(event.position.y - bounds.origin.y);
-        let effective_grid = midi_drag::effective_grid(grid, event.modifiers.platform);
+        let effective_grid = midi_drag::effective_grid(grid, event.modifiers.secondary());
         let gesture_bounds = [
             f32::from(bounds.origin.x),
             f32::from(bounds.origin.y),
@@ -132,7 +132,7 @@ pub(super) fn register_roll_events(
                 if view.begin_midi_grid_time_selection(
                     rendered_context.bounds,
                     f32::from(event.position.x),
-                    event.modifiers.platform,
+                    event.modifiers.secondary(),
                     window,
                     view_cx,
                 ) {

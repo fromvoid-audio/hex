@@ -194,13 +194,14 @@ impl super::EditorView {
         // Additive ranges retain explicit hidden members, while new range
         // members are limited to visible Console columns.
         let previous =
-            (self.mode == super::EditorMode::Session && modifiers.shift && modifiers.platform)
+            (self.mode == super::EditorMode::Session && modifiers.shift && modifiers.secondary())
                 .then(|| self.tracks.selection.ids.clone());
-        if self
-            .tracks
-            .selection
-            .select(&state.project, track, modifiers.shift, modifiers.platform)
-        {
+        if self.tracks.selection.select(
+            &state.project,
+            track,
+            modifiers.shift,
+            modifiers.secondary(),
+        ) {
             if modifiers.shift && self.mode == super::EditorMode::Session {
                 let visible: std::collections::BTreeSet<_> = self
                     .timeline_nav
@@ -249,7 +250,7 @@ impl super::EditorView {
             &state.project,
             tag,
             modifiers.shift,
-            modifiers.platform,
+            modifiers.secondary(),
             preferred,
         );
         let ids = self.tracks.selection.ordered(&state.project);

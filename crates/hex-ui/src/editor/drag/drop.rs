@@ -19,7 +19,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        drag.snap_modifier.set(window.modifiers().platform);
+        drag.snap_modifier.set(window.modifiers().secondary());
         self.set_clip_alignment(drag, window.modifiers().shift);
         drag.copy_modifier.set(window.modifiers().alt);
         let owns_gesture = self
@@ -179,7 +179,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        drag.snap_modifier.set(window.modifiers().platform);
+        drag.snap_modifier.set(window.modifiers().secondary());
         self.set_clip_alignment(drag, window.modifiers().shift);
         drag.copy_modifier.set(window.modifiers().alt);
         if !self
@@ -367,7 +367,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let held = modifiers.platform;
+        let held = modifiers.secondary();
         let copy = modifiers.alt;
         if let Some(drag) = self.interaction.active_clip_drag.clone() {
             let alignment_changed = self.set_clip_alignment(&drag, modifiers.shift);

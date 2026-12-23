@@ -293,7 +293,7 @@ impl EditorView {
             if event.modifiers().alt {
                 view.toggle_solo_lock(track_id);
             } else {
-                view.toggle_solo(track_id, !event.modifiers().platform);
+                view.toggle_solo(track_id, !event.modifiers().secondary());
             }
             cx.notify();
         }));

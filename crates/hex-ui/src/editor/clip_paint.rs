@@ -223,13 +223,13 @@ impl EditorView {
                         view.finish_clip_paint(
                             f32::from(position.x),
                             f32::from(position.y),
-                            modifiers.platform,
+                            modifiers.secondary(),
                         );
                     } else {
                         view.update_clip_paint(
                             f32::from(position.x),
                             f32::from(position.y),
-                            modifiers.platform,
+                            modifiers.secondary(),
                         );
                     }
                     cx.notify();

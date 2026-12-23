@@ -228,7 +228,7 @@ impl EditorView {
     }
 
     pub(super) fn event_update_pointer(&mut self, x: f32, modifiers: gpui::Modifiers) {
-        let platform = modifiers.platform;
+        let platform = modifiers.secondary();
         if let Some(Kind::Fade(fade)) = self.audio_detail.event.gesture.as_ref().map(|g| g.kind) {
             self.event_update_fade_pointer(
                 x,
@@ -450,7 +450,7 @@ impl EditorView {
             return self.event_update_fade_pointer(
                 pointer,
                 fade.last_y,
-                modifiers.platform,
+                modifiers.secondary(),
                 modifiers.shift,
                 modifiers.alt,
             );

@@ -339,7 +339,7 @@ pub(super) fn plot(
                             if started && inline && view.tracks.gain_lane.marquee.is_some() {
                                 let grid = view
                                     .timeline_nav.snap_grid
-                                    .with_platform_modifier(event.modifiers.platform);
+                                    .with_platform_modifier(event.modifiers.secondary());
                                 if let Some(frame) = super::super::seek::pointer_to_frame(
                                     f32::from(event.position.x),
                                     rect[0],
@@ -390,7 +390,7 @@ pub(super) fn plot(
                             }
                             let changed = view.move_gain_pointer(
                                 [f32::from(event.position.x), f32::from(event.position.y)],
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                             );
                             if changed {
                                 cx.notify();
@@ -426,7 +426,7 @@ pub(super) fn plot(
                             }
                             let finished = view.finish_gain_pointer(
                                 [f32::from(event.position.x), f32::from(event.position.y)],
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                             );
                             if finished {
                                 cx.notify();

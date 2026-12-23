@@ -18,7 +18,7 @@ pub(super) struct StrokeModifiers {
 impl StrokeModifiers {
     pub(super) fn from_platform(modifiers: gpui::Modifiers) -> Self {
         Self {
-            snap: modifiers.platform,
+            snap: modifiers.secondary(),
             pitch: modifiers.alt,
         }
     }

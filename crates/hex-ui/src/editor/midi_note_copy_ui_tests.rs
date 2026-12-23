@@ -83,7 +83,7 @@ fn at(
 fn note_activation_and_copy_keep_inactive_source_notes(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     authored(&editor, &mut visual, clip);
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_keystrokes("/");
     pump(&editor, &mut visual);
     assert!(
@@ -123,7 +123,7 @@ fn note_activation_and_copy_keep_inactive_source_notes(cx: &mut TestAppContext) 
     pump(&editor, &mut visual);
     let after = notes(&editor, &visual, clip);
     assert_eq!(after.iter().filter(|note| note.active()).count(), 2);
-    visual.simulate_keystrokes("cmd-z");
+    visual.simulate_keystrokes("secondary-z");
     pump(&editor, &mut visual);
     assert!(
         notes(&editor, &visual, clip)
@@ -136,7 +136,7 @@ fn note_activation_and_copy_keep_inactive_source_notes(cx: &mut TestAppContext) 
 fn note_activation_does_not_interrupt_a_held_note_gesture(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     authored(&editor, &mut visual, clip);
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     let down = at(&editor, &mut visual, 0.625, 60);
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
@@ -161,10 +161,10 @@ fn repeated_keyboard_copy_tracks_only_acknowledged_new_ids_and_roundtrips(cx: &m
     let (mut visual, editor, environment, clip) = fixture(cx);
     authored(&editor, &mut visual, clip);
     let original = notes(&editor, &visual, clip);
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     let mut history =
         vec![editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot())];
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("secondary-d");
     pump(&editor, &mut visual);
     assert_eq!(notes(&editor, &visual, clip), original);
     for repeat in 1..=3 {
@@ -256,7 +256,7 @@ fn option_drag_copies_single_and_group_with_preview_cancel_and_source_growth(
         authored(&editor, &mut visual, clip);
         let originals = notes(&editor, &visual, clip);
         if group {
-            visual.simulate_keystrokes("cmd-a");
+            visual.simulate_keystrokes("secondary-a");
         } else {
             editor.update(&mut visual, |v, cx| {
                 v.midi_editor.selection.set_single(originals[0].id());

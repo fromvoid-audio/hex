@@ -95,7 +95,7 @@ impl EditorView {
             || self.interaction.time_range_move_gesture.is_some()
             || self.locked_play_start_drag_active()
             || modifiers.alt
-            || modifiers.control
+            || (cfg!(target_os = "macos") && modifiers.control)
             || !x.is_finite()
             || !f32::from(position.y).is_finite()
         {
@@ -125,7 +125,7 @@ impl EditorView {
                 last_projection: None,
                 moved: false,
                 click_disqualified: false,
-                toggle_on_click: modifiers.platform,
+                toggle_on_click: modifiers.secondary(),
                 select_extent_on_click: super::time_selection::is_extent_selection_click(modifiers),
             });
             return true;
@@ -137,7 +137,7 @@ impl EditorView {
             frame,
             viewport,
             timeline_width,
-            modifiers.platform,
+            modifiers.secondary(),
         ) else {
             return false;
         };
@@ -179,7 +179,7 @@ impl EditorView {
             || gesture.loop_region != state.project.loop_region()
             || gesture.viewport != self.visible_viewport(state.timeline_frames)
             || modifiers.alt
-            || modifiers.control
+            || (cfg!(target_os = "macos") && modifiers.control)
             || self.has_blocking_overlay()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -205,7 +205,7 @@ impl EditorView {
         let input = ProjectionInput {
             frame,
             grid: self.timeline_nav.snap_grid,
-            unsnapped: modifiers.platform,
+            unsnapped: modifiers.secondary(),
             stepped: modifiers.shift,
             moved: gesture.moved,
         };
@@ -234,7 +234,7 @@ impl EditorView {
                     candidate,
                     gesture.viewport,
                     gesture.timeline_width,
-                    modifiers.platform,
+                    modifiers.secondary(),
                 )
                 .map(|start| start.min(u64::MAX - (original.end() - original.start())))
             };
@@ -256,7 +256,7 @@ impl EditorView {
             frame,
             gesture.viewport,
             gesture.timeline_width,
-            modifiers.platform,
+            modifiers.secondary(),
         ) else {
             self.interaction.loop_rail_gesture = Some(gesture);
             return false;
@@ -318,7 +318,7 @@ impl EditorView {
             }
             return true;
         }
-        if !gesture.click_disqualified && gesture.toggle_on_click && modifiers.platform {
+        if !gesture.click_disqualified && gesture.toggle_on_click && modifiers.secondary() {
             self.toggle_loop();
             return true;
         }
@@ -485,7 +485,7 @@ pub(super) fn view(
                 }))
                 .tooltip(|_, cx| {
                     cx.new(|_| super::transport::MiniTooltip { kind: crate::tooltips::Kind::control("scope bar"),
-                        description: "drag empty rail to set scope · drag scope bar to move · [/] sets start/end · shift-click selects scope · shift-drag steps scope length · cmd-click toggles · cmd-drag is free".into(),
+                        description: shortcut!("drag empty rail to set scope · drag scope bar to move · [/] sets start/end · shift-click selects scope · shift-drag steps scope length · ", cmd, "-click toggles · ", cmd, "-drag is free").into(),
                     })
                     .into()
                 })

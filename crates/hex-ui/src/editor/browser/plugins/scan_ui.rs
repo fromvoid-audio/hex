@@ -416,7 +416,9 @@ impl EditorView {
                     view.select_browser_row(current, event.modifiers);
                     view.browser.results_focus.focus(window);
                     window.prevent_default();
-                    if event.click_count >= 2 && !event.modifiers.shift && !event.modifiers.platform
+                    if event.click_count >= 2
+                        && !event.modifiers.shift
+                        && !event.modifiers.secondary()
                     {
                         view.browser_activate(window, cx);
                     }

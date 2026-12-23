@@ -281,7 +281,17 @@ impl EditorView {
         });
         self.select_section_metadata(id);
         self.status = if matches!(mode, Mode::Reorder(_)) {
-            "scene drag · insert or replace song content · option copies · option-command edits markers only · command toggles snap"
+            shortcut!(
+                "scene drag · insert or replace song content · ",
+                option,
+                " copies · ",
+                option,
+                "-",
+                command,
+                " edits markers only · ",
+                command,
+                " toggles snap"
+            )
         } else if matches!(
             mode,
             Mode::ContentStart(_)
@@ -291,7 +301,13 @@ impl EditorView {
                     ..
                 }
         ) {
-            "scene resize · crossed time becomes empty · option-command preserves music"
+            shortcut!(
+                "scene resize · crossed time becomes empty · ",
+                option,
+                "-",
+                command,
+                " preserves music"
+            )
         } else {
             "scene marker edit · musical content stays in place"
         }

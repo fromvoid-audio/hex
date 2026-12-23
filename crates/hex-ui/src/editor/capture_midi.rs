@@ -438,9 +438,15 @@ impl EditorView {
 
     pub(super) fn capture_midi_label(&self) -> &'static str {
         if self.has_capturable_midi() {
-            "capture midi · option+cmd+c"
+            shortcut!("capture midi · ", option, "+", cmd, "+c")
         } else {
-            "capture midi · play notes to capture · option+cmd+c"
+            shortcut!(
+                "capture midi · play notes to capture · ",
+                option,
+                "+",
+                cmd,
+                "+c"
+            )
         }
     }
 

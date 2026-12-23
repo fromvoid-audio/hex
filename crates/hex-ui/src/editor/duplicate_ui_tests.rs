@@ -660,7 +660,7 @@ fn alias_and_independent_intentions_keep_order_through_delayed_terminals(cx: &mu
     let mut visual = VisualTestContext::from_window(handle, cx);
     click(&mut visual, originals[0], false);
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().revision);
-    visual.simulate_keystrokes("cmd-d d cmd-d");
+    visual.simulate_keystrokes("secondary-d d secondary-d");
     editor.read_with(&visual, |v, _| {
         assert_eq!(
             v.interaction
@@ -813,7 +813,7 @@ fn console_alias_duplicate_selects_committed_cell_and_repeats_in_order(cx: &mut 
                 cx.notify();
             })
         });
-        visual.simulate_keystrokes("cmd-d cmd-d");
+        visual.simulate_keystrokes("secondary-d secondary-d");
         editor.read_with(&visual, |v, _| {
             assert_eq!(
                 v.session_grid.selected_cell,
@@ -871,7 +871,7 @@ fn alias_keys_leave_text_and_foreground_automation_ownership_intact(cx: &mut Tes
     let (_files, handle, editor, originals) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     click(&mut visual, originals[0], false);
-    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("secondary-d");
     pump(&editor, &mut visual);
     let (clip, revision, alias) = editor.read_with(&visual, |v, _| {
         let clip = v.selected_clip.unwrap();
@@ -881,8 +881,8 @@ fn alias_keys_leave_text_and_foreground_automation_ownership_intact(cx: &mut Tes
             v.state.as_ref().unwrap().project.clip_alias(clip).unwrap(),
         )
     });
-    visual.simulate_keystrokes("cmd-r");
-    visual.simulate_keystrokes("d i cmd-d");
+    visual.simulate_keystrokes("secondary-r");
+    visual.simulate_keystrokes("d i secondary-d");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
         assert!(v.interaction.clip_name_edit.is_some());
@@ -902,7 +902,7 @@ fn alias_keys_leave_text_and_foreground_automation_ownership_intact(cx: &mut Tes
         })
     });
     visual.run_until_parked();
-    visual.simulate_keystrokes("d i cmd-d");
+    visual.simulate_keystrokes("d i secondary-d");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
         assert!(!v.interaction.duplicate_intent.is_pending());

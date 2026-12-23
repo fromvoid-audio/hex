@@ -96,10 +96,10 @@ impl RectangleSelectionPolicy {
     pub fn intent(self, modifiers: Modifiers) -> RectangleSelection {
         match self {
             Self::Range if modifiers.shift => RectangleSelection::Range {
-                additive: modifiers.platform,
+                additive: modifiers.secondary(),
             },
-            Self::Range if modifiers.platform => RectangleSelection::Toggle,
-            Self::Section if modifiers.shift && modifiers.platform => RectangleSelection::Toggle,
+            Self::Range if modifiers.secondary() => RectangleSelection::Toggle,
+            Self::Section if modifiers.shift && modifiers.secondary() => RectangleSelection::Toggle,
             Self::Section if modifiers.shift => RectangleSelection::Range { additive: false },
             _ => RectangleSelection::Replace,
         }

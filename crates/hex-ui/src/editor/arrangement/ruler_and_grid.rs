@@ -118,9 +118,14 @@ impl EditorView {
             .tooltip(|_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Help,
-                    description:
-                        "drag to seek · option-click or drag to lock play start · hold cmd to invert snap"
-                            .into(),
+                    description: shortcut!(
+                        "drag to seek · ",
+                        option,
+                        "-click or drag to lock play start · hold ",
+                        cmd,
+                        " to invert snap"
+                    )
+                    .into(),
                 })
                 .into()
             })
@@ -169,7 +174,7 @@ impl EditorView {
                                 f32::from(event.position.x),
                                 seek_viewport,
                                 bounds,
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                             ) {
                                 view.focus.focus(window);
                                 cx.notify();
@@ -192,7 +197,7 @@ impl EditorView {
                                 let changed = if event.pressed_button == Some(MouseButton::Left) {
                                     view.update_locked_play_start_drag(
                                         event.position,
-                                        event.modifiers.platform,
+                                        event.modifiers.secondary(),
                                     )
                                 } else {
                                     view.cancel_locked_play_start_drag()
@@ -206,7 +211,7 @@ impl EditorView {
                                 if event.pressed_button == Some(MouseButton::Left) {
                                     let changed = view.update_scrub(
                                         f32::from(event.position.x),
-                                        event.modifiers.platform,
+                                        event.modifiers.secondary(),
                                         false,
                                     );
                                     (changed, changed)
@@ -219,7 +224,7 @@ impl EditorView {
                                             crate::editor::edit_cursor::TimelineHoverSurface::Ruler,
                                             event.position,
                                             bounds,
-                                            event.modifiers.platform,
+                                            event.modifiers.secondary(),
                                         )
                                     } else {
                                         view.clear_timeline_cursor_hover(Some(
@@ -253,7 +258,7 @@ impl EditorView {
                             }
                             let changed = view.update_scrub(
                                 f32::from(event.position.x),
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                                 true,
                             );
                             if changed {

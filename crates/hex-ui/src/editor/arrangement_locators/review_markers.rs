@@ -65,7 +65,7 @@ impl ReviewDrag {
         };
         let Some(state) = &view.state else { return };
         let grid = view.timeline_nav.snap_grid;
-        if modifiers.platform || grid.is_off() {
+        if modifiers.secondary() || grid.is_off() {
             self.preview = frame;
             return;
         }

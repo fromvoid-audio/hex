@@ -394,7 +394,7 @@ impl EditorView {
         *payload.grab_delta.borrow_mut() = delta;
         let pointer_x = f32::from(window.mouse_position().x);
         payload.last_pointer_x.set(Some(pointer_x));
-        payload.snap_modifier.set(window.modifiers().platform);
+        payload.snap_modifier.set(window.modifiers().secondary());
         payload.stretch_modifier.set(window.modifiers().shift);
         payload
             .repeat
@@ -458,7 +458,7 @@ impl EditorView {
         *payload.grab_delta.borrow_mut() = delta;
         let pointer_x = f32::from(window.mouse_position().x);
         payload.last_pointer_x.set(Some(pointer_x));
-        payload.snap_modifier.set(window.modifiers().platform);
+        payload.snap_modifier.set(window.modifiers().secondary());
         payload.stretch_modifier.set(window.modifiers().shift);
         payload
             .repeat

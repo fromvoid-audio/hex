@@ -242,7 +242,7 @@ impl EditorView {
             )
             .on_drag(payload, move |payload, _, window, cx| {
                 let pointer = window.mouse_position();
-                payload.snap_modifier.set(window.modifiers().platform);
+                payload.snap_modifier.set(window.modifiers().secondary());
                 payload.copy_modifier.set(window.modifiers().alt);
                 let active = entity.update(cx, |view, cx| {
                     let current = view

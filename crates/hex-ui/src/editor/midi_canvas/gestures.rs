@@ -141,10 +141,10 @@ impl EditorView {
         let y = f32::from(pointer.y);
         let mut changed = self.update_midi_copy_modifier(modifiers.alt);
         if let Some(gesture) = self.midi_editor.group_gesture.as_mut() {
-            changed |= gesture.update([x, y], modifiers.platform);
+            changed |= gesture.update([x, y], modifiers.secondary());
         }
         if let Some(gesture) = self.midi_editor.note_gesture.as_mut() {
-            changed |= midi_drag::update_with_modifier(gesture, x, y, modifiers.platform);
+            changed |= midi_drag::update_with_modifier(gesture, x, y, modifiers.secondary());
         }
         if let Some(bounds) = self
             .midi_editor
@@ -159,7 +159,7 @@ impl EditorView {
             .midi_editor
             .stroke
             .as_ref()
-            .is_none_or(|stroke| stroke.modifiers_match(modifiers.platform, modifiers.alt));
+            .is_none_or(|stroke| stroke.modifiers_match(modifiers.secondary(), modifiers.alt));
         changed | (!modifiers_match && self.cancel_midi_stroke())
     }
 

@@ -235,7 +235,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        drag.snap_modifier.set(window.modifiers().platform);
+        drag.snap_modifier.set(window.modifiers().secondary());
         drag.copy_modifier.set(window.modifiers().alt);
         let (preview, lane_hovered) = self.browser_audio_drop_position(
             drag,

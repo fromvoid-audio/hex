@@ -198,11 +198,21 @@ impl EditorView {
         let hint = match (track, can_record, sampling, recording) {
             (None, _, true, _) => "disarm for sampling",
             (None, _, false, _) => "arm for sampling",
-            (_, false, true, _) => "option+click to disarm sampling",
-            (_, false, false, _) => "option+click to arm for sampling",
-            (_, _, true, _) => "arm for recording · option+click to disarm sampling",
-            (_, _, _, true) => "disarm recording · option+click to arm for sampling",
-            _ => "arm for recording · cmd+click to arm multiple · option+click to arm for sampling",
+            (_, false, true, _) => shortcut!(option, "+click to disarm sampling"),
+            (_, false, false, _) => shortcut!(option, "+click to arm for sampling"),
+            (_, _, true, _) => {
+                shortcut!("arm for recording · ", option, "+click to disarm sampling")
+            }
+            (_, _, _, true) => {
+                shortcut!("disarm recording · ", option, "+click to arm for sampling")
+            }
+            _ => shortcut!(
+                "arm for recording · ",
+                cmd,
+                "+click to arm multiple · ",
+                option,
+                "+click to arm for sampling"
+            ),
         };
         let (key, id) = arm.identity(self.mode);
         toggle_button_with_style(
@@ -237,7 +247,7 @@ impl EditorView {
         self.sync_sample_arm_context();
         if let Arm::Output(OutputCaptureId::Track(track)) = arm {
             if !modifiers.alt {
-                self.toggle_track_arm(track, generation, modifiers.platform);
+                self.toggle_track_arm(track, generation, modifiers.secondary());
                 if self.is_track_armed(track) {
                     self.device_panel
                         .sample_recorder
@@ -881,7 +891,7 @@ mod tests {
         click(&mut visual, header, ordinary, true, false);
         let second = Box::leak(format!("{header}-{}", other.value()).into_boxed_str());
         let center = visual.debug_bounds(second).unwrap().center();
-        visual.simulate_click(center, Modifiers::command());
+        visual.simulate_click(center, Modifiers::secondary_key());
         visual.run_until_parked();
         click(&mut visual, header, option, false, true);
         editor.read_with(&visual, |v, _| assert!(v.is_track_armed(other)));
@@ -1008,7 +1018,7 @@ mod tests {
 
         // Press Cmd+Shift+I to isolate the selected track for the rolling recorder.
         // Ordinary solo/mute and track selection must remain completely unchanged.
-        visual.simulate_keystrokes("cmd-shift-i");
+        visual.simulate_keystrokes("secondary-shift-i");
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert_eq!(
@@ -1039,7 +1049,7 @@ mod tests {
         });
 
         // Pressing Cmd+Shift+I again returns to Main mix.
-        visual.simulate_keystrokes("cmd-shift-i");
+        visual.simulate_keystrokes("secondary-shift-i");
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert_eq!(
@@ -1088,7 +1098,7 @@ mod tests {
         editor.update(&mut visual, |view, cx| {
             view.toggle_project_spectrum_pane(cx)
         });
-        visual.simulate_keystrokes("cmd-shift-k");
+        visual.simulate_keystrokes("secondary-shift-k");
         visual.run_until_parked();
 
         // Wait for the background WAV keep writer to publish into sample_recorder.recent.

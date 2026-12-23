@@ -77,7 +77,7 @@ impl EditorView {
             viewport.length,
             self.timeline_nav
                 .snap_grid
-                .with_platform_modifier(modifiers.platform),
+                .with_platform_modifier(modifiers.secondary()),
             x,
             lane,
         )?;

@@ -528,7 +528,7 @@ impl EditorView {
                         cx.new(|_| super::waveform::ClipTooltip {
                             kind: crate::tooltips::Kind::control("clip gain"),
                             name: format!(
-                                "gain {:+.1} db · option-drag · shift for fine",
+                                shortcut!("gain {:+.1} db · ", option, "-drag · shift for fine"),
                                 f64::from(value) / 1000.0
                             ),
                         })

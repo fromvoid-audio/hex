@@ -223,7 +223,13 @@ impl EditorView {
                     .browser_random_context_entries(cx)
                     .iter()
                     .any(|entry| entry.kind == EntryKind::WaveAudio));
-        let description = theme::text("random sample · r (folder) · cmd+option+r (all matching)");
+        let description = theme::text(shortcut!(
+            "random sample · r (folder) · ",
+            cmd,
+            "+",
+            option,
+            "+r (all matching)"
+        ));
         // Draw an outlined die in the theme's muted ink so it matches sibling
         // browser icons instead of painting a solid bright block.
         let icon = canvas(
@@ -271,7 +277,7 @@ impl EditorView {
                 cx.listener(|view, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     window.prevent_default();
-                    if event.modifiers.platform {
+                    if event.modifiers.secondary() {
                         view.browser_random_sample_in_context(window, cx);
                     } else {
                         view.browser_random_sample(window, cx);

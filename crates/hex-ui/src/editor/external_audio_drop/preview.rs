@@ -142,9 +142,10 @@ impl EditorView {
                     .w_full()
                     .bg(rgb(theme::color_in(active_theme, PaletteRole::Raised)))
                     .text_color(rgb(theme::color_in(active_theme, PaletteRole::Text)))
-                    .child(theme::text(
-                        "track limit reached · drop on an existing track without option",
-                    )),
+                    .child(theme::text(shortcut!(
+                        "track limit reached · drop on an existing track without ",
+                        option
+                    ))),
             );
         }
         let bottom = self

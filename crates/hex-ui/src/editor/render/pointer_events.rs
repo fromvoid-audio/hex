@@ -539,19 +539,20 @@ impl EditorView {
                 if view.refresh_locked_play_start_drag_modifiers(event.modifiers) {
                     cx.notify();
                 }
-                if view.refresh_scrub_modifiers(event.modifiers.platform) {
+                if view.refresh_scrub_modifiers(event.modifiers.secondary()) {
                     cx.notify();
                 }
-                if view.refresh_timeline_cursor_hover_modifiers(event.modifiers.platform) {
+                if view.refresh_timeline_cursor_hover_modifiers(event.modifiers.secondary()) {
                     cx.notify();
                 }
                 view.refresh_drag_modifiers(event.modifiers, window, cx);
                 if view.refresh_review_snap(event.modifiers) {
                     cx.notify();
                 }
-                if view
-                    .refresh_time_gesture_modifiers(event.modifiers.platform, event.modifiers.alt)
-                {
+                if view.refresh_time_gesture_modifiers(
+                    event.modifiers.secondary(),
+                    event.modifiers.alt,
+                ) {
                     cx.notify();
                 }
                 if view.refresh_audio_event_modifiers(event.modifiers) {
@@ -559,18 +560,18 @@ impl EditorView {
                 }
                 view.update_fade_gesture(
                     window.mouse_position(),
-                    event.modifiers.platform,
+                    event.modifiers.secondary(),
                     event.modifiers.shift,
                     event.modifiers.alt,
                     cx,
                 );
                 view.refresh_trim_snap_modifier(
-                    event.modifiers.platform,
+                    event.modifiers.secondary(),
                     event.modifiers.shift,
                     cx,
                 );
                 view.refresh_midi_trim_snap_modifier(
-                    event.modifiers.platform,
+                    event.modifiers.secondary(),
                     event.modifiers.shift,
                     cx,
                 );

@@ -760,7 +760,7 @@ impl EditorView {
                     _ => None,
                 };
                 payload.grab_offset.set(offset);
-                payload.snap_modifier.set(window.modifiers().platform);
+                payload.snap_modifier.set(window.modifiers().secondary());
                 payload.copy_modifier.set(window.modifiers().alt);
                 cx.set_active_drag_cursor_style(
                     drag::copy_cursor(payload.copy_modifier.get()),

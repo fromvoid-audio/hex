@@ -212,9 +212,14 @@ impl EditorView {
             .tooltip(|_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::control("waveform vertical zoom"),
-                    description:
-                        "click to toggle · option-click to reset · cmd-alt-+/−/0 (display only)"
-                            .into(),
+                    description: shortcut!(
+                        "click to toggle · ",
+                        option,
+                        "-click to reset · ",
+                        cmd,
+                        "-alt-+/−/0 (display only)"
+                    )
+                    .into(),
                 })
                 .into()
             })
@@ -256,9 +261,12 @@ impl EditorView {
             .tooltip(|_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::control("waveform zoom level"),
-                    description:
-                        "drag up/down or scroll to zoom 0..+48 db · shift fine · double-click or option-click to reset"
-                            .into(),
+                    description: shortcut!(
+                        "drag up/down or scroll to zoom 0..+48 db · shift fine · double-click or ",
+                        option,
+                        "-click to reset"
+                    )
+                    .into(),
                 })
                 .into()
             })
@@ -524,8 +532,8 @@ mod tests {
         });
 
         // Keyboard shortcuts step +3 dB, -3 dB, and reset to 0 dB globally.
-        visual.simulate_keystrokes("cmd-alt-=");
-        visual.simulate_keystrokes("cmd-alt-=");
+        visual.simulate_keystrokes("secondary-alt-=");
+        visual.simulate_keystrokes("secondary-alt-=");
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
             assert_eq!(
@@ -537,7 +545,7 @@ mod tests {
                 WaveformVerticalZoom::from_tenths_db(60)
             );
         });
-        visual.simulate_keystrokes("cmd-alt--");
+        visual.simulate_keystrokes("secondary-alt--");
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
             assert_eq!(
@@ -545,7 +553,7 @@ mod tests {
                 WaveformVerticalZoom::from_tenths_db(30)
             );
         });
-        visual.simulate_keystrokes("cmd-alt-0");
+        visual.simulate_keystrokes("secondary-alt-0");
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
             assert_eq!(view.global_waveform_zoom(), WaveformVerticalZoom::UNITY);

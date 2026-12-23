@@ -51,9 +51,9 @@ impl EditorView {
                 }
                 super::super::session_navigation::ArrowTarget::Arrangement => {
                     if let Some(clip) = view.selected_arrangement_midi_clip_data() {
-                        view.nudge_midi_clip(clip, false, window.modifiers().platform);
+                        view.nudge_midi_clip(clip, false, window.modifiers().secondary());
                     } else if let Some((_, clip, ..)) = view.selected_clip_data() {
-                        view.nudge_audio_clip(clip, false, window.modifiers().platform);
+                        view.nudge_audio_clip(clip, false, window.modifiers().secondary());
                     }
                 }
             }
@@ -89,9 +89,9 @@ impl EditorView {
                 }
                 super::super::session_navigation::ArrowTarget::Arrangement => {
                     if let Some(clip) = view.selected_arrangement_midi_clip_data() {
-                        view.nudge_midi_clip(clip, true, window.modifiers().platform);
+                        view.nudge_midi_clip(clip, true, window.modifiers().secondary());
                     } else if let Some((_, clip, ..)) = view.selected_clip_data() {
-                        view.nudge_audio_clip(clip, true, window.modifiers().platform);
+                        view.nudge_audio_clip(clip, true, window.modifiers().secondary());
                     }
                 }
             }

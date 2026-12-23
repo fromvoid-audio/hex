@@ -2,7 +2,11 @@
 use super::super::*;
 use std::ops::ControlFlow;
 
-const EMPTY_CLIPBOARD: &str = "time clipboard is empty · cmd-x to cut or cmd-c to copy a selection";
+const EMPTY_CLIPBOARD: &str = if cfg!(target_os = "macos") {
+    "time clipboard is empty · cmd-x to cut or cmd-c to copy a selection"
+} else {
+    "time clipboard is empty · ctrl-x to cut or ctrl-c to copy a selection"
+};
 
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
     match request {

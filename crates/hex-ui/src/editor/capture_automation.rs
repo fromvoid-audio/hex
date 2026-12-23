@@ -233,9 +233,15 @@ impl EditorView {
 
     pub(super) fn capture_automation_label(&self) -> &'static str {
         if self.has_capturable_automation() {
-            "capture automation · option+cmd+a"
+            shortcut!("capture automation · ", option, "+", cmd, "+a")
         } else {
-            "capture automation · move parameters to capture · option+cmd+a"
+            shortcut!(
+                "capture automation · move parameters to capture · ",
+                option,
+                "+",
+                cmd,
+                "+a"
+            )
         }
     }
 

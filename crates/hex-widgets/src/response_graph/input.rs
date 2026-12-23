@@ -33,7 +33,7 @@ impl ResponseGraph {
             let command_grab = self.marquee_start == MarqueeStart::Blank
                 && event.click_count == 1
                 && self.creation_drag_enabled
-                && event.modifiers == Modifiers::command();
+                && event.modifiers == Modifiers::secondary_key();
             let create = self.creation_enabled
                 && match self.marquee_start {
                     MarqueeStart::Blank => event.click_count == 2 || command_grab,
@@ -152,9 +152,9 @@ impl ResponseGraph {
         if !self.capture_pointer(window, cx) {
             return;
         }
-        let relative_command_y = event.modifiers.platform
+        let relative_command_y = event.modifiers.secondary()
             && !event.modifiers.alt
-            && !event.modifiers.control
+            && (!cfg!(target_os = "macos") || !event.modifiers.control)
             && self.relative_command_y_nodes.contains(&node_id);
         self.press = Some(Press {
             double_click: event.click_count == 2,

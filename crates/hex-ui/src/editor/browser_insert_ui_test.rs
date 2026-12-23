@@ -743,7 +743,7 @@ fn project_sample_enter_reuses_asset_and_undoes_placement(cx: &mut TestAppContex
         assert_eq!(view.browser.section, BrowserSection::ProjectSamples);
         assert!(view.browser_project_samples(cx).unwrap().rows.is_empty());
     });
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("Loop");
     visual.run_until_parked();
     editor.read_with(visual, |view, cx| {
@@ -1254,7 +1254,7 @@ fn browser_insert_enter_in_query_cannot_enqueue_sample_or_commit_ime(cx: &mut Te
     let (handle, editor, _directory, _path) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
     select_sample(&editor, visual);
-    visual.simulate_keystrokes("cmd-f");
+    visual.simulate_keystrokes("secondary-f");
     visual.simulate_input("Loop");
     visual.run_until_parked();
     let before = editor.read_with(visual, |view, cx| {
@@ -2078,7 +2078,7 @@ fn project_search_jumps_to_sample_without_inserting_it(cx: &mut TestAppContext) 
     });
     receive_worker(&editor, visual, false);
     let before = editor.read_with(visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
-    visual.simulate_keystrokes("cmd-shift-f");
+    visual.simulate_keystrokes("secondary-shift-f");
     visual.run_until_parked();
     visual.simulate_input("sample loop.wav");
     visual.simulate_keystrokes("enter");
@@ -2119,7 +2119,7 @@ fn marked_sample_follows_v_taps_across_tracks_without_following_browser_focus(
     visual.simulate_keystrokes("c");
     visual.run_until_parked();
     assert!(visual.debug_bounds("browser-sample-mark-0").is_none());
-    visual.simulate_keystrokes("cmd-c");
+    visual.simulate_keystrokes("secondary-c");
     visual.run_until_parked();
     assert!(visual.debug_bounds("browser-sample-mark-0").is_some());
     visual.simulate_keystrokes("v");
@@ -2167,7 +2167,7 @@ fn marked_sample_follows_v_taps_across_tracks_without_following_browser_focus(
         assert_eq!(clips[1].start(), 400);
     });
     for remaining in [1, 0] {
-        visual.simulate_keystrokes("cmd-z");
+        visual.simulate_keystrokes("secondary-z");
         receive_worker(&editor, visual, false);
         editor.read_with(visual, |view, _| {
             let p = &view.state.as_ref().unwrap().project;

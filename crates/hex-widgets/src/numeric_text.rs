@@ -534,7 +534,7 @@ mod tests {
             assert!(control.is_editing());
             assert_eq!(control.value(), 0.0);
         });
-        visual.simulate_keystrokes("cmd-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.update(|window, cx| {
             control.update(cx, |control, cx| {
                 control.replace_and_mark_text_in_range(None, "🎹\r\n5", Some(4..5), window, cx);

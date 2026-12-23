@@ -126,7 +126,7 @@ impl EditorView {
             ).size(px(18.0)).rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS)))
             .child(self.browser_icon(
                 "×",
-                "close browser · cmd+alt+b",
+                shortcut!("close browser · ", cmd, "+alt+b"),
                 |view, window, cx| {
                     view.browser.results_focused = false;
                     view.toggle_browser(window, cx);

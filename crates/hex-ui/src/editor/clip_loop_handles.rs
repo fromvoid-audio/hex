@@ -233,9 +233,15 @@ pub(super) fn decorate(
                     TrimEdge::Right => "clip end",
                 }),
                 description: if repeat_available {
-                    "drag: resize · shift: stretch · option: repeat · cmd: invert snapping"
+                    shortcut!(
+                        "drag: resize · shift: stretch · ",
+                        option,
+                        ": repeat · ",
+                        cmd,
+                        ": invert snapping"
+                    )
                 } else {
-                    "drag: resize · shift: stretch · cmd: invert snapping"
+                    shortcut!("drag: resize · shift: stretch · ", cmd, ": invert snapping")
                 }
                 .into(),
             })
@@ -246,8 +252,12 @@ pub(super) fn decorate(
     surface.tooltip(move |_, cx| {
         cx.new(|_| super::super::transport::MiniTooltip {
             kind: crate::tooltips::Kind::control("first repeat boundary"),
-            description: "drag first repeat boundary · keep clip duration · cmd: invert snapping"
-                .into(),
+            description: shortcut!(
+                "drag first repeat boundary · keep clip duration · ",
+                cmd,
+                ": invert snapping"
+            )
+            .into(),
         })
         .into()
     })

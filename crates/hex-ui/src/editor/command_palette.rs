@@ -109,7 +109,7 @@ const COMMANDS: &[CommandEntry] = &[
         "toggle-metronome",
         Transport,
         "toggle metronome",
-        "cmd+k / §",
+        shortcut!(cmd, "+k / §"),
         "click count rhythm",
         ToggleMetronome
     ),
@@ -117,7 +117,7 @@ const COMMANDS: &[CommandEntry] = &[
         "toggle-loop",
         Transport,
         "toggle loop playback",
-        "cmd+l",
+        shortcut!(cmd, "+l"),
         "cycle repeat region",
         ToggleLoop
     ),
@@ -133,7 +133,7 @@ const COMMANDS: &[CommandEntry] = &[
         "capture-midi",
         Transport,
         "capture recent midi",
-        "cmd+alt+c",
+        shortcut!(cmd, "+alt+c"),
         "retrospective record notes",
         CaptureMidi
     ),
@@ -141,7 +141,7 @@ const COMMANDS: &[CommandEntry] = &[
         "capture-automation",
         Transport,
         "capture recent automation",
-        "cmd+alt+a",
+        shortcut!(cmd, "+alt+a"),
         "retrospective parameter recording",
         CaptureAutomation
     ),
@@ -149,7 +149,7 @@ const COMMANDS: &[CommandEntry] = &[
         "keep-rolling-audio",
         Transport,
         "keep rolling audio capture",
-        "cmd+shift+k",
+        shortcut!(cmd, "+shift+k"),
         "retrospective audio buffer",
         KeepRollingAudioCapture
     ),
@@ -166,7 +166,7 @@ const COMMANDS: &[CommandEntry] = &[
         "new-project",
         File,
         "new project",
-        "cmd+n",
+        shortcut!(cmd, "+n"),
         "create document blank",
         NewProject
     ),
@@ -174,7 +174,7 @@ const COMMANDS: &[CommandEntry] = &[
         "open-project",
         File,
         "open project…",
-        "cmd+o",
+        shortcut!(cmd, "+o"),
         "load file document",
         OpenProject
     ),
@@ -182,7 +182,7 @@ const COMMANDS: &[CommandEntry] = &[
         "save-project",
         File,
         "save project",
-        "cmd+s",
+        shortcut!(cmd, "+s"),
         "write document disk",
         SaveProject
     ),
@@ -190,7 +190,7 @@ const COMMANDS: &[CommandEntry] = &[
         "save-as-project",
         File,
         "save project as…",
-        "cmd+shift+s",
+        shortcut!(cmd, "+shift+s"),
         "duplicate copy document",
         SaveAsProject
     ),
@@ -214,7 +214,7 @@ const COMMANDS: &[CommandEntry] = &[
         "export-project",
         File,
         "export audio…",
-        "cmd+shift+e",
+        shortcut!(cmd, "+shift+e"),
         "render bounce mixdown wav flac stems",
         ExportProject
     ),
@@ -222,18 +222,32 @@ const COMMANDS: &[CommandEntry] = &[
         "close-window",
         File,
         "close window",
-        "cmd+w",
+        shortcut!(cmd, "+w"),
         "dismiss editor window",
         CloseWindow
     ),
     // Edit
-    action_cmd!("undo", Edit, "undo", "cmd+z", "history revert", Undo),
-    action_cmd!("redo", Edit, "redo", "cmd+shift+z", "history reapply", Redo),
+    action_cmd!(
+        "undo",
+        Edit,
+        "undo",
+        shortcut!(cmd, "+z"),
+        "history revert",
+        Undo
+    ),
+    action_cmd!(
+        "redo",
+        Edit,
+        "redo",
+        shortcut!(cmd, "+shift+z"),
+        "history reapply",
+        Redo
+    ),
     action_cmd!(
         "toggle-undo-history",
         Edit,
         "open undo history",
-        "cmd+alt+z",
+        shortcut!(cmd, "+alt+z"),
         "stack steps timeline revisions",
         ToggleUndoHistory
     ),
@@ -241,7 +255,7 @@ const COMMANDS: &[CommandEntry] = &[
         "cut-selection",
         Edit,
         "cut time selection",
-        "cmd+x",
+        shortcut!(cmd, "+x"),
         "clipboard remove",
         CutTimeSelection
     ),
@@ -249,7 +263,7 @@ const COMMANDS: &[CommandEntry] = &[
         "copy-selection",
         Edit,
         "copy time selection",
-        "cmd+c",
+        shortcut!(cmd, "+c"),
         "clipboard clone",
         CopyTimeSelection
     ),
@@ -257,7 +271,7 @@ const COMMANDS: &[CommandEntry] = &[
         "paste-selection",
         Edit,
         "paste time selection",
-        "cmd+v",
+        shortcut!(cmd, "+v"),
         "clipboard insert",
         PasteTimeSelection
     ),
@@ -265,7 +279,7 @@ const COMMANDS: &[CommandEntry] = &[
         "paste-over-selection",
         Edit,
         "paste over arrangement selection",
-        "cmd+y",
+        shortcut!(cmd, "+y"),
         "clipboard clips time range",
         PasteOverSelection
     ),
@@ -281,7 +295,7 @@ const COMMANDS: &[CommandEntry] = &[
         "insert-arrangement-time",
         Edit,
         "insert arrangement time",
-        "cmd+i",
+        shortcut!(cmd, "+i"),
         "ripple silence space",
         InsertArrangementTime
     ),
@@ -289,7 +303,7 @@ const COMMANDS: &[CommandEntry] = &[
         "duplicate-arrangement-time",
         Edit,
         "duplicate arrangement time",
-        "cmd+shift+d",
+        shortcut!(cmd, "+shift+d"),
         "ripple repeat bar section",
         DuplicateArrangementTime
     ),
@@ -297,7 +311,7 @@ const COMMANDS: &[CommandEntry] = &[
         "delete-arrangement-time",
         Edit,
         "delete arrangement time",
-        "cmd+shift+backspace",
+        shortcut!(cmd, "+shift+backspace"),
         "ripple cut remove bars",
         DeleteArrangementTime
     ),
@@ -305,7 +319,7 @@ const COMMANDS: &[CommandEntry] = &[
         "search-project",
         Edit,
         "search project items…",
-        "cmd+shift+f",
+        shortcut!(cmd, "+shift+f"),
         "find track clip device parameter jump",
         SearchProject
     ),
@@ -322,7 +336,7 @@ const COMMANDS: &[CommandEntry] = &[
         "add-midi-track",
         Track,
         "add midi track",
-        "cmd+shift+t",
+        shortcut!(cmd, "+shift+t"),
         "new instrument synth lane",
         AddMidiTrack
     ),
@@ -394,7 +408,7 @@ const COMMANDS: &[CommandEntry] = &[
         "previous-locator",
         Track,
         "jump to previous locator",
-        "cmd+alt+left",
+        shortcut!(cmd, "+alt+left"),
         "marker cue back",
         PreviousLocator
     ),
@@ -402,7 +416,7 @@ const COMMANDS: &[CommandEntry] = &[
         "next-locator",
         Track,
         "jump to next locator",
-        "cmd+alt+right",
+        shortcut!(cmd, "+alt+right"),
         "marker cue forward",
         NextLocator
     ),
@@ -411,7 +425,7 @@ const COMMANDS: &[CommandEntry] = &[
         "add-midi-clip",
         Clip,
         "insert midi clip",
-        "cmd+shift+m",
+        shortcut!(cmd, "+shift+m"),
         "new pattern region notes",
         AddMidiClip
     ),
@@ -435,7 +449,7 @@ const COMMANDS: &[CommandEntry] = &[
         "duplicate-alias-clip",
         Clip,
         "duplicate linked alias clip",
-        "cmd+d",
+        shortcut!(cmd, "+d"),
         "clone shared instance",
         DuplicateAliasClip
     ),
@@ -467,7 +481,7 @@ const COMMANDS: &[CommandEntry] = &[
         "create-selection-fades",
         Clip,
         "create selection fades",
-        "cmd+alt+f",
+        shortcut!(cmd, "+alt+f"),
         "crossfade range ramp",
         CreateSelectionFades
     ),
@@ -483,7 +497,7 @@ const COMMANDS: &[CommandEntry] = &[
         "bounce-to-new-tracks",
         Clip,
         "bounce selection to new tracks",
-        "cmd+b",
+        shortcut!(cmd, "+b"),
         "render audio keep original",
         BounceToNewTracks
     ),
@@ -491,7 +505,7 @@ const COMMANDS: &[CommandEntry] = &[
         "bounce-mixed-range",
         Clip,
         "bounce mixed range",
-        "cmd+shift+b",
+        shortcut!(cmd, "+shift+b"),
         "resample stereo print",
         BounceMixedRange
     ),
@@ -523,7 +537,7 @@ const COMMANDS: &[CommandEntry] = &[
         "toggle-browser",
         View,
         "toggle browser sidebar",
-        "cmd+alt+b",
+        shortcut!(cmd, "+alt+b"),
         "files samples plugins library",
         ToggleBrowser
     ),
@@ -531,7 +545,7 @@ const COMMANDS: &[CommandEntry] = &[
         "search-browser",
         View,
         "focus browser search",
-        "cmd+f",
+        shortcut!(cmd, "+f"),
         "find sample device plugin",
         SearchBrowser
     ),
@@ -624,7 +638,7 @@ const COMMANDS: &[CommandEntry] = &[
         "open-settings",
         Tools,
         "open settings…",
-        "cmd+,",
+        shortcut!(cmd, "+,"),
         "preferences audio theme scale midi plugins",
         OpenSettings
     ),
@@ -632,7 +646,7 @@ const COMMANDS: &[CommandEntry] = &[
         "open-tuning",
         Tools,
         "open tuning and microtonality…",
-        "cmd+alt+t",
+        shortcut!(cmd, "+alt+t"),
         "scale scl kbm mts temperaments",
         OpenTuning
     ),
@@ -980,7 +994,7 @@ impl EditorView {
                         div()
                             .text_size(px(10.5))
                             .text_color(rgb(active.color(PaletteRole::Muted)))
-                            .child(theme::text("cmd+shift+p · cmd+/")),
+                            .child(theme::text(shortcut!(cmd, "+shift+p · ", cmd, "+/"))),
                     ),
             )
             .child(palette.input.clone())
@@ -1071,7 +1085,7 @@ mod tests {
         let all = filter_commands("", Category::All);
         assert_eq!(all.len(), COMMANDS.len());
 
-        let metronome_by_shortcut = filter_commands("cmd+k", Category::All);
+        let metronome_by_shortcut = filter_commands(shortcut!(cmd, "+k"), Category::All);
         assert!(
             metronome_by_shortcut
                 .iter()
@@ -1113,7 +1127,7 @@ mod ui_tests {
         visual.update(|window, cx| editor.read(cx).focus.focus(window));
 
         // Open with cmd-shift-p and dismiss with escape.
-        visual.simulate_keystrokes("cmd-shift-p");
+        visual.simulate_keystrokes("secondary-shift-p");
         visual.run_until_parked();
         assert!(visual.debug_bounds("command-palette-panel").is_some());
         editor.read_with(visual, |view, _| {
@@ -1127,7 +1141,7 @@ mod ui_tests {
         assert!(visual.debug_bounds("command-palette-panel").is_none());
 
         // Open with cmd-/ shortcut reference chord, filter to console view, and run with enter.
-        visual.simulate_keystrokes("cmd-/");
+        visual.simulate_keystrokes("secondary-/");
         visual.run_until_parked();
         assert!(visual.debug_bounds("command-palette-panel").is_some());
         visual.simulate_input("console");

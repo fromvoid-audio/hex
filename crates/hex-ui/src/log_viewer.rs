@@ -68,7 +68,7 @@ pub(crate) fn open(path: PathBuf, cx: &mut App) -> Result<(), String> {
     if cx.try_global::<LogInputBindings>().is_none() {
         hex_widgets::bind_text_input_keys(cx);
         cx.bind_keys([gpui::KeyBinding::new(
-            "cmd-f",
+            "secondary-f",
             crate::editor::SearchBrowser,
             None,
         )]);

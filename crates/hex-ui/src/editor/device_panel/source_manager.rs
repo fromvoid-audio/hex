@@ -30,12 +30,12 @@ pub(in crate::editor) fn bind_keys(cx: &mut App) {
     ]);
     cx.bind_keys(
         [
-            "cmd-z",
-            "cmd-shift-z",
-            "cmd-n",
-            "cmd-o",
-            "cmd-s",
-            "cmd-shift-s",
+            "secondary-z",
+            "secondary-shift-z",
+            "secondary-n",
+            "secondary-o",
+            "secondary-s",
+            "secondary-shift-s",
         ]
         .map(|key| gpui::KeyBinding::new(key, gpui::NoAction, Some("hex_source_name"))),
     );

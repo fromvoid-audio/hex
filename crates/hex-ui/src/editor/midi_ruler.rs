@@ -160,8 +160,8 @@ impl EditorView {
                         view.midi_editor.ruler.cancel()
                     } else {
                         let invert_snap = moved
-                            .map(|e| e.modifiers.platform)
-                            .or_else(|| released.map(|e| e.modifiers.platform))
+                            .map(|e| e.modifiers.secondary())
+                            .or_else(|| released.map(|e| e.modifiers.secondary()))
                             .unwrap_or(false);
                         if released.is_some() {
                             view.finish_midi_ruler(
@@ -622,7 +622,7 @@ impl EditorView {
                             ) || view.begin_midi_time_selection(
                                 context,
                                 f32::from(event.position.x),
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                                 window,
                                 cx,
                             )) {
@@ -655,7 +655,7 @@ impl EditorView {
         );
         let source_row=div().h(px(super::timeline_strip::RULER_HEIGHT)).flex_shrink_0().flex()
             .child(div().id("midi-source-ruler-label").w(px(key_width)).flex_shrink_0().text_size(px(8.0)).child(theme::text("start"))
-                .tooltip(|_,cx|cx.new(|_|super::transport::MiniTooltip { kind: crate::tooltips::Kind::control("clip start"), description:"drag start marker · drag blank ruler to select time · d duplicate · hold cmd/control to invert snap · no seek".into() }).into()))
+                .tooltip(|_,cx|cx.new(|_|super::transport::MiniTooltip { kind: crate::tooltips::Kind::control("clip start"), description:shortcut!("drag start marker · drag blank ruler to select time · d duplicate · hold ", cmd, " to invert snap · no seek").into() }).into()))
             .children([ruler]);
         div()
             .flex_shrink_0()

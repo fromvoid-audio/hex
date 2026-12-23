@@ -30,14 +30,14 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
     console_returns::bind_keys(cx);
     device_panel::bind_modulator_keys(cx);
     cx.bind_keys([
-        KeyBinding::new("cmd-,", OpenSettings, None),
-        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("secondary-,", OpenSettings, None),
+        KeyBinding::new("secondary-w", CloseWindow, None),
         KeyBinding::new("escape", ThemeSettingsEscape, Some("hex_theme_settings")),
         KeyBinding::new("`", ToggleRecord, Some(TRANSPORT_KEY_CONTEXT)),
         KeyBinding::new("§", ToggleMetronome, Some(TRANSPORT_KEY_CONTEXT)),
         KeyBinding::new("§", ToggleMetronome, Some("hex_browser")),
-        KeyBinding::new("cmd-k", ToggleMetronome, Some(TRANSPORT_KEY_CONTEXT)),
-        KeyBinding::new("cmd-k", ToggleMetronome, Some("hex_browser")),
+        KeyBinding::new("secondary-k", ToggleMetronome, Some(TRANSPORT_KEY_CONTEXT)),
+        KeyBinding::new("secondary-k", ToggleMetronome, Some("hex_browser")),
         // `s` (toggle isolated solo for selected track(s)), `shift-s`
         // (additively toggle selected track(s) solo), `alt-s` (clear regular
         // solos while retaining locked solos), `shift-alt-s` (toggle locked
@@ -51,8 +51,8 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         // computer MIDI keyboard / tuning audition, active text editing (including
         // numeric text entry), and blocking modals; `\` yields to free-text inputs
         // and blocking modals; `shift-r` yields only to free-text inputs.
-        KeyBinding::new("cmd-shift-i", ToggleRollingRecorderIsolation, Some("hex_editor")),
-        KeyBinding::new("cmd-shift-k", KeepRollingAudioCapture, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-i", ToggleRollingRecorderIsolation, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-k", KeepRollingAudioCapture, Some("hex_editor")),
         KeyBinding::new(
             "up",
             PreviousTrack,
@@ -72,50 +72,50 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("escape", CancelDragOrStop, Some("hex_track_io_menu")),
         KeyBinding::new("escape", CancelDragOrStop, Some("hex_send_menu")),
         KeyBinding::new("t", AddTrack, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
-        KeyBinding::new("cmd-alt-b", ToggleBrowser, None),
-        KeyBinding::new("cmd-shift-f", SearchProject, None),
-        KeyBinding::new("cmd-shift-p", OpenCommandPalette, None),
-        KeyBinding::new("cmd-/", OpenCommandPalette, None),
-        KeyBinding::new("cmd-alt-z", ToggleUndoHistory, None),
-        KeyBinding::new("cmd-f", SearchBrowser, None),
+        KeyBinding::new("secondary-alt-b", ToggleBrowser, None),
+        KeyBinding::new("secondary-shift-f", SearchProject, None),
+        KeyBinding::new("secondary-shift-p", OpenCommandPalette, None),
+        KeyBinding::new("secondary-/", OpenCommandPalette, None),
+        KeyBinding::new("secondary-alt-z", ToggleUndoHistory, None),
+        KeyBinding::new("secondary-f", SearchBrowser, None),
         KeyBinding::new("alt-f", ApplyClipFades, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
-        KeyBinding::new("cmd-alt-f", CreateSelectionFades, None),
+        KeyBinding::new("secondary-alt-f", CreateSelectionFades, None),
         KeyBinding::new("up", BrowserPrevious, Some("hex_browser")),
         KeyBinding::new("down", BrowserNext, Some("hex_browser")),
         KeyBinding::new("right", BrowserPreviewSelected, Some("hex_browser")),
         KeyBinding::new("r", BrowserRandomSample, Some("hex_browser")),
-        KeyBinding::new("cmd-r", BrowserRenameSelected, Some("hex_browser")),
-        KeyBinding::new("cmd-alt-r", BrowserRandomSampleInContext, Some("hex_browser")),
+        KeyBinding::new("secondary-r", BrowserRenameSelected, Some("hex_browser")),
+        KeyBinding::new("secondary-alt-r", BrowserRandomSampleInContext, Some("hex_browser")),
         KeyBinding::new("left", BrowserCollapseFolder, Some("hex_browser")),
         KeyBinding::new("escape", BrowserEscape, Some("hex_browser")),
         KeyBinding::new("up", BrowserPrevious, Some("hex_browser_search")),
         KeyBinding::new("down", BrowserNext, Some("hex_browser_search")),
         KeyBinding::new("enter", BrowserActivate, Some("hex_browser_search")),
         KeyBinding::new(
-            "cmd-alt-r",
+            "secondary-alt-r",
             BrowserRandomSampleInContext,
             Some("hex_browser_search"),
         ),
         KeyBinding::new("escape", BrowserEscape, Some("hex_browser_search")),
-        KeyBinding::new("cmd-shift-t", AddMidiTrack, Some("hex_editor")),
-        KeyBinding::new("cmd-shift-m", AddMidiClip, Some("hex_editor")),
-        KeyBinding::new("cmd-o", OpenProject, Some("hex_editor")),
-        KeyBinding::new("cmd-n", NewProject, Some("hex_editor")),
-        KeyBinding::new("cmd-s", SaveProject, Some("hex_editor")),
-        KeyBinding::new("cmd-shift-s", SaveAsProject, Some("hex_editor")),
-        KeyBinding::new("cmd-shift-e", ExportProject, Some("hex_editor")),
-        KeyBinding::new("cmd-alt-t", OpenTuning, None),
+        KeyBinding::new("secondary-shift-t", AddMidiTrack, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-m", AddMidiClip, Some("hex_editor")),
+        KeyBinding::new("secondary-o", OpenProject, Some("hex_editor")),
+        KeyBinding::new("secondary-n", NewProject, Some("hex_editor")),
+        KeyBinding::new("secondary-s", SaveProject, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-s", SaveAsProject, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-e", ExportProject, Some("hex_editor")),
+        KeyBinding::new("secondary-alt-t", OpenTuning, None),
         KeyBinding::new("escape", CloseTuning, Some("hex_tuning")),
         KeyBinding::new("enter", CommitTuningName, Some("hex_tuning_name")),
         KeyBinding::new("escape", CancelTuningName, Some("hex_tuning_name")),
-        KeyBinding::new("cmd-z", Undo, Some("hex_tuning")),
-        KeyBinding::new("cmd-shift-z", Redo, Some("hex_tuning")),
-        KeyBinding::new("cmd-z", Undo, Some("hex_editor")),
-        KeyBinding::new("cmd-z", Undo, Some("hex_gain_numeric_editor")),
-        KeyBinding::new("cmd-shift-z", Redo, Some("hex_editor")),
-        KeyBinding::new("cmd-shift-z", Redo, Some("hex_gain_numeric_editor")),
-        KeyBinding::new("cmd-z", Undo, Some("hex_device_overlay > hex_response_graph")),
-        KeyBinding::new("cmd-shift-z", Redo, Some("hex_device_overlay > hex_response_graph")),
+        KeyBinding::new("secondary-z", Undo, Some("hex_tuning")),
+        KeyBinding::new("secondary-shift-z", Redo, Some("hex_tuning")),
+        KeyBinding::new("secondary-z", Undo, Some("hex_editor")),
+        KeyBinding::new("secondary-z", Undo, Some("hex_gain_numeric_editor")),
+        KeyBinding::new("secondary-shift-z", Redo, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-z", Redo, Some("hex_gain_numeric_editor")),
+        KeyBinding::new("secondary-z", Undo, Some("hex_device_overlay > hex_response_graph")),
+        KeyBinding::new("secondary-shift-z", Redo, Some("hex_device_overlay > hex_response_graph")),
         KeyBinding::new("left", MoveLeft, Some("hex_editor")),
         KeyBinding::new("right", MoveRight, Some("hex_editor")),
         KeyBinding::new("shift-left", TrimLeft, Some("hex_editor")),
@@ -127,8 +127,8 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             DeleteClip,
             Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_device_selection && !hex_response_graph_remove && !hex_track_header"),
         ),
-        KeyBinding::new("alt-cmd-backspace", DeleteSectionMarker, Some("hex_editor")),
-        KeyBinding::new("alt-cmd-delete", DeleteSectionMarker, Some("hex_editor")),
+        KeyBinding::new("alt-secondary-backspace", DeleteSectionMarker, Some("hex_editor")),
+        KeyBinding::new("alt-secondary-delete", DeleteSectionMarker, Some("hex_editor")),
         KeyBinding::new("shift-g", RegroupAudioLoop, Some(ARRANGEMENT_GROUP_KEY_CONTEXT)),
         KeyBinding::new("g", GroupSelection, Some(ARRANGEMENT_GROUP_KEY_CONTEXT)),
         KeyBinding::new(
@@ -141,52 +141,52 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             ConsolidateSelection,
             Some(ARRANGEMENT_GROUP_KEY_CONTEXT),
         ),
-        KeyBinding::new("cmd-c", CopyTimeSelection, Some("hex_editor")),
-        KeyBinding::new("cmd-shift-c", CopyArrangementTime, Some("hex_editor")),
+        KeyBinding::new("secondary-c", CopyTimeSelection, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-c", CopyArrangementTime, Some("hex_editor")),
         KeyBinding::new(
-            "cmd-alt-c",
+            "secondary-alt-c",
             CaptureMidi,
             Some("hex_editor && !hex_text_editing && !hex_text_input"),
         ),
         KeyBinding::new(
-            "cmd-alt-a",
+            "secondary-alt-a",
             CaptureAutomation,
             Some("hex_editor && !hex_text_editing && !hex_text_input"),
         ),
-        KeyBinding::new("cmd-x", CutTimeSelection, Some("hex_editor")),
-        KeyBinding::new("cmd-shift-x", CutArrangementTime, Some("hex_editor")),
-        KeyBinding::new("cmd-v", PasteTimeSelection, Some("hex_editor")),
-        KeyBinding::new("cmd-shift-v", InsertTimeSelection, Some("hex_editor")),
-        KeyBinding::new("cmd-shift-d", DuplicateArrangementTime, Some("hex_editor")),
-        KeyBinding::new("cmd-shift-backspace", DeleteArrangementTime, Some("hex_editor")),
-        KeyBinding::new("cmd-shift-delete", DeleteArrangementTime, Some("hex_editor")),
+        KeyBinding::new("secondary-x", CutTimeSelection, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-x", CutArrangementTime, Some("hex_editor")),
+        KeyBinding::new("secondary-v", PasteTimeSelection, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-v", InsertTimeSelection, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-d", DuplicateArrangementTime, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-backspace", DeleteArrangementTime, Some("hex_editor")),
+        KeyBinding::new("secondary-shift-delete", DeleteArrangementTime, Some("hex_editor")),
         KeyBinding::new(
-            "cmd-i",
+            "secondary-i",
             InsertArrangementTime,
             Some("hex_editor && !hex_text_editing && !hex_text_input"),
         ),
         // `'` (track marks brush mode toggle / hold-`'` brush selector) is
         // handled directly in `capture_key_down`/`capture_key_up` (`focal_points`)
         // so tapping `'` toggles brush mode on/off and holding `'` picks the active brush.
-        KeyBinding::new("cmd-d", DuplicateAliasClip, Some("hex_editor && !hex_midi")),
-        KeyBinding::new("cmd-d", DuplicateClip, Some("hex_audio_events")),
+        KeyBinding::new("secondary-d", DuplicateAliasClip, Some("hex_editor && !hex_midi")),
+        KeyBinding::new("secondary-d", DuplicateClip, Some("hex_audio_events")),
         KeyBinding::new("d", DuplicateAudioEvent, Some("hex_audio_events && !hex_text_editing && !hex_text_input")),
         KeyBinding::new("shift-d", DuplicateTracksWithoutClips, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control && !hex_midi && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("d", DuplicateClip, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("i", AddLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
-        KeyBinding::new("cmd-alt-left", PreviousLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
-        KeyBinding::new("cmd-alt-right", NextLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
+        KeyBinding::new("secondary-alt-left", PreviousLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
+        KeyBinding::new("secondary-alt-right", NextLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("shift-i", MakeClipUnique, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
-        KeyBinding::new("cmd-alt-up", MoveSceneUp, Some("hex_editor")),
-        KeyBinding::new("cmd-alt-down", MoveSceneDown, Some("hex_editor")),
+        KeyBinding::new("secondary-alt-up", MoveSceneUp, Some("hex_editor")),
+        KeyBinding::new("secondary-alt-down", MoveSceneDown, Some("hex_editor")),
         KeyBinding::new("e", SplitClip, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new(
             "y",
             ToggleObjectTimeSelection,
             Some(EDITOR_PRINTABLE_KEY_CONTEXT),
         ),
-        KeyBinding::new("cmd-y", PasteOverSelection, Some(ARRANGEMENT_EDIT_KEY_CONTEXT)),
-        KeyBinding::new("cmd-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
+        KeyBinding::new("secondary-y", PasteOverSelection, Some(ARRANGEMENT_EDIT_KEY_CONTEXT)),
+        KeyBinding::new("secondary-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
         // `b` toggles draw mode inside the midi editor (`hex_midi`).
         // Arrangement has no draw mode, so `b` bounces and mutes sources there,
         // while `cmd-b` bounces while retaining the originals unmuted.
@@ -196,7 +196,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             Some(ARRANGEMENT_EDIT_KEY_CONTEXT),
         ),
         KeyBinding::new(
-            "cmd-b",
+            "secondary-b",
             BounceToNewTracks,
             Some("hex_editor && !hex_text_editing && !hex_midi && !hex_audio_events"),
         ),
@@ -206,7 +206,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             Some(ARRANGEMENT_EDIT_KEY_CONTEXT),
         ),
         KeyBinding::new(
-            "cmd-shift-b",
+            "secondary-shift-b",
             BounceMixedRange,
             Some(ARRANGEMENT_EDIT_KEY_CONTEXT),
         ),
@@ -231,7 +231,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             SetScopeEnd,
             Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control"),
         ),
-        KeyBinding::new("cmd-=", ZoomIn, Some("hex_editor")),
+        KeyBinding::new("secondary-=", ZoomIn, Some("hex_editor")),
         KeyBinding::new(
             "+",
             CoarserGrid,
@@ -242,13 +242,13 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             FinerGrid,
             Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi"),
         ),
-        KeyBinding::new("cmd-+", ZoomIn, Some("hex_editor")),
-        KeyBinding::new("cmd--", ZoomOut, Some("hex_editor")),
-        KeyBinding::new("cmd-alt-=", WaveformZoomIn, Some("hex_editor")),
-        KeyBinding::new("cmd-alt-+", WaveformZoomIn, Some("hex_editor")),
-        KeyBinding::new("cmd-alt--", WaveformZoomOut, Some("hex_editor")),
-        KeyBinding::new("cmd-alt-0", WaveformZoomReset, Some("hex_editor")),
-        KeyBinding::new("cmd-0", FitTimeline, Some("hex_editor")),
+        KeyBinding::new("secondary-+", ZoomIn, Some("hex_editor")),
+        KeyBinding::new("secondary--", ZoomOut, Some("hex_editor")),
+        KeyBinding::new("secondary-alt-=", WaveformZoomIn, Some("hex_editor")),
+        KeyBinding::new("secondary-alt-+", WaveformZoomIn, Some("hex_editor")),
+        KeyBinding::new("secondary-alt--", WaveformZoomOut, Some("hex_editor")),
+        KeyBinding::new("secondary-alt-0", WaveformZoomReset, Some("hex_editor")),
+        KeyBinding::new("secondary-0", FitTimeline, Some("hex_editor")),
         KeyBinding::new(
             "z",
             ZoomToFit,
@@ -270,7 +270,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         ),
         KeyBinding::new("alt-left", PanTimelineLeft, Some("hex_editor")),
         KeyBinding::new("alt-right", PanTimelineRight, Some("hex_editor")),
-        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("secondary-q", Quit, None),
         KeyBinding::new(
             "q",
             QuantizeMidiNotes,
@@ -284,13 +284,13 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         #[cfg(target_os = "windows")]
         KeyBinding::new("f11", ToggleFullscreen, None),
         KeyBinding::new(
-            "cmd-a",
+            "secondary-a",
             SelectAllTrackClips,
             Some("hex_arrangement_clip_selection"),
         ),
-        KeyBinding::new("cmd-a", SelectAllMidiNotes, Some("hex_midi")),
-        KeyBinding::new("cmd-a", SelectAllMidiNotes, Some("hex_audio_events")),
-        KeyBinding::new("cmd-4", ToggleSnapGrid, Some("hex_editor")),
+        KeyBinding::new("secondary-a", SelectAllMidiNotes, Some("hex_midi")),
+        KeyBinding::new("secondary-a", SelectAllMidiNotes, Some("hex_audio_events")),
+        KeyBinding::new("secondary-4", ToggleSnapGrid, Some("hex_editor")),
         KeyBinding::new("b", ToggleMidiDrawMode, Some("hex_midi && !hex_text_input")),
         KeyBinding::new("shift-up", MidiOctaveUp, Some("hex_midi")),
         KeyBinding::new("shift-down", MidiOctaveDown, Some("hex_midi")),
@@ -313,12 +313,12 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             "right",
             "shift-left",
             "shift-right",
-            "cmd-shift-m",
-            "cmd-r",
+            "secondary-shift-m",
+            "secondary-r",
             "i",
             "e",
             "b",
-            "cmd-b",
+            "secondary-b",
             "r",
             "g",
             "secondary-g",
@@ -336,9 +336,9 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             "right",
             "shift-left",
             "shift-right",
-            "cmd-shift-m",
+            "secondary-shift-m",
             "b",
-            "cmd-b",
+            "secondary-b",
             "secondary-g",
             "alt-g",
             "i",
@@ -356,13 +356,13 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
     ] {
         cx.bind_keys(
             [
-                "cmd-f",
-                "cmd-alt-b",
-                "cmd-alt-f",
-                "cmd-,",
-                "cmd-alt-t",
-                "cmd-shift-l",
-                "cmd-shift-r",
+                "secondary-f",
+                "secondary-alt-b",
+                "secondary-alt-f",
+                "secondary-,",
+                "secondary-alt-t",
+                "secondary-shift-l",
+                "secondary-shift-r",
             ]
             .map(|key| KeyBinding::new(key, gpui::NoAction, Some(context))),
         );
@@ -386,9 +386,9 @@ mod tests {
         let iso = gpui::Keystroke::parse("§").expect("§ keystroke must parse");
         assert_eq!(iso.key, "§");
         assert_eq!(iso.modifiers, gpui::Modifiers::none());
-        let ansi = gpui::Keystroke::parse("cmd-k").expect("cmd-k keystroke must parse");
+        let ansi = gpui::Keystroke::parse("secondary-k").expect("cmd-k keystroke must parse");
         assert_eq!(ansi.key, "k");
-        assert_eq!(ansi.modifiers, gpui::Modifiers::command());
+        assert_eq!(ansi.modifiers, gpui::Modifiers::secondary_key());
 
         let editor_predicate =
             gpui::KeyBindingContextPredicate::parse(TRANSPORT_KEY_CONTEXT).unwrap();
@@ -424,7 +424,7 @@ mod tests {
             &["hex_browser_inline_edit hex_text_editing"]
         ));
 
-        for chord in ["§", "cmd-k"] {
+        for chord in ["§", "secondary-k"] {
             let editor_binding =
                 KeyBinding::new(chord, ToggleMetronome, Some(TRANSPORT_KEY_CONTEXT));
             let browser_binding = KeyBinding::new(chord, ToggleMetronome, Some("hex_browser"));
@@ -464,9 +464,9 @@ mod tests {
 
     #[test]
     fn command_l_loop_toggle_binding_parses_and_respects_text_editing_context() {
-        let keystroke = gpui::Keystroke::parse("cmd-l").expect("cmd-l keystroke must parse");
+        let keystroke = gpui::Keystroke::parse("secondary-l").expect("cmd-l keystroke must parse");
         assert_eq!(keystroke.key, "l");
-        assert_eq!(keystroke.modifiers, gpui::Modifiers::command());
+        assert_eq!(keystroke.modifiers, gpui::Modifiers::secondary_key());
 
         let predicate = gpui::KeyBindingContextPredicate::parse(TOGGLE_LOOP_KEY_CONTEXT).unwrap();
         let matches = |stack: &[&str]| {
@@ -484,7 +484,7 @@ mod tests {
         assert!(!matches(&["hex_project_tempo_editor hex_text_editing"]));
         assert!(!matches(&["hex_browser_search"]));
 
-        let binding = KeyBinding::new("cmd-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT));
+        let binding = KeyBinding::new("secondary-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT));
         assert_eq!(binding.keystrokes().len(), 1);
     }
 
@@ -680,7 +680,7 @@ mod metronome_shortcut_ui_tests {
 
         // Editor focus: both `§` (ISO) and `cmd-k` (ANSI) queue a metronome toggle.
         visual.update(|window, cx| editor.read(cx).focus.focus(window));
-        for chord in ["§", "cmd-k"] {
+        for chord in ["§", "secondary-k"] {
             visual.simulate_keystrokes(chord);
             visual.run_until_parked();
             editor.update(visual, |view, _| {
@@ -716,7 +716,7 @@ mod metronome_shortcut_ui_tests {
                 "hex_browser"
             );
         });
-        for chord in ["§", "cmd-k"] {
+        for chord in ["§", "secondary-k"] {
             visual.simulate_keystrokes(chord);
             visual.run_until_parked();
             editor.update(visual, |view, _| {
@@ -789,7 +789,7 @@ mod loop_toggle_shortcut_ui_tests {
         };
 
         // Arrangement: cmd-l toggles loop on, preserving bounds.
-        visual.simulate_keystrokes("cmd-l");
+        visual.simulate_keystrokes("secondary-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         let region = loop_region(visual).unwrap();
         assert_eq!(
@@ -798,7 +798,7 @@ mod loop_toggle_shortcut_ui_tests {
         );
 
         // Arrangement: cmd-l toggles loop off, preserving bounds.
-        visual.simulate_keystrokes("cmd-l");
+        visual.simulate_keystrokes("secondary-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         let region = loop_region(visual).unwrap();
         assert_eq!(
@@ -810,7 +810,7 @@ mod loop_toggle_shortcut_ui_tests {
         editor.update(visual, |view, _| {
             view.recording.computer_keyboard.enabled = true;
         });
-        visual.simulate_keystrokes("cmd-l");
+        visual.simulate_keystrokes("secondary-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         assert!(loop_region(visual).unwrap().enabled());
 
@@ -820,7 +820,7 @@ mod loop_toggle_shortcut_ui_tests {
             view.mode = EditorMode::Session;
             cx.notify();
         });
-        visual.simulate_keystrokes("cmd-l");
+        visual.simulate_keystrokes("secondary-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         assert!(!loop_region(visual).unwrap().enabled());
 
@@ -829,7 +829,7 @@ mod loop_toggle_shortcut_ui_tests {
         let tempo = visual.debug_bounds("project-tempo-value").unwrap().center();
         visual.simulate_click(tempo, Modifiers::default());
         visual.run_until_parked();
-        visual.simulate_keystrokes("cmd-l");
+        visual.simulate_keystrokes("secondary-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         editor.read_with(visual, |view, _| {
             assert_eq!(
@@ -849,7 +849,7 @@ mod loop_toggle_shortcut_ui_tests {
         });
         super::super::loop_selection_ui_test::pump(&editor, visual);
         let revision = editor.read_with(visual, |view, _| view.state.as_ref().unwrap().revision);
-        visual.simulate_keystrokes("cmd-l");
+        visual.simulate_keystrokes("secondary-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         assert!(loop_region(visual).is_none());
         editor.read_with(visual, |view, _| {
@@ -882,7 +882,7 @@ mod loop_toggle_shortcut_ui_tests {
         });
         super::super::loop_selection_ui_test::pump(&editor, visual);
 
-        visual.simulate_keystrokes("cmd-w");
+        visual.simulate_keystrokes("secondary-w");
         visual.run_until_parked();
         editor.read_with(visual, |view, _| {
             let region = view.state.as_ref().unwrap().project.loop_region().unwrap();
@@ -894,4 +894,59 @@ mod loop_toggle_shortcut_ui_tests {
             );
         });
     }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn native_shortcuts_route_by_focus_and_keep_plain_duplicate(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        bind_editor_keys(cx);
+        hex_widgets::bind_text_input_keys(cx);
+        hex_widgets::bind_numeric_control_keys(cx);
+        let bindings = cx.key_bindings();
+        let keymap = bindings.borrow();
+        let key = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        let check = |chord: &str, focus: &[&str], expected: &dyn gpui::Action| {
+            let input = gpui::Keystroke::parse(chord).unwrap();
+            let contexts: Vec<_> = focus
+                .iter()
+                .map(|name| gpui::KeyContext::parse(name).unwrap())
+                .collect();
+            let (matches, pending) = keymap.bindings_for_input(&[input], &contexts);
+            assert!(
+                !pending
+                    && matches
+                        .first()
+                        .is_some_and(|binding| binding.action().partial_eq(expected)),
+                "{chord} in {focus:?}"
+            );
+        };
+        let editor = &["hex_editor"];
+        check("d", editor, &DuplicateClip);
+        check(&format!("{key}-d"), editor, &DuplicateAliasClip);
+        check(&format!("{key}-c"), editor, &CopyTimeSelection);
+        check(&format!("{key}-x"), editor, &CutTimeSelection);
+        check(&format!("{key}-v"), editor, &PasteTimeSelection);
+        check(&format!("{key}-shift-v"), editor, &InsertTimeSelection);
+        check(&format!("{key}-alt-b"), editor, &ToggleBrowser);
+        check(&format!("{key}-shift-s"), editor, &SaveAsProject);
+        let text = &["hex_editor", "hex_text_input"];
+        check(&format!("{key}-c"), text, &hex_widgets::TextCopy);
+        check(&format!("{key}-v"), text, &hex_widgets::TextPaste);
+        let blocked = [gpui::KeyContext::parse("hex_missing_media").unwrap()];
+        let browser = gpui::Keystroke::parse(&format!("{key}-alt-b")).unwrap();
+        assert!(keymap.bindings_for_input(&[browser], &blocked).0.is_empty());
+        if !cfg!(target_os = "macos") {
+            assert!(keymap.bindings().all(|binding| {
+                binding
+                    .keystrokes()
+                    .iter()
+                    .all(|stroke| !stroke.modifiers().platform)
+            }));
+        }
+    });
 }

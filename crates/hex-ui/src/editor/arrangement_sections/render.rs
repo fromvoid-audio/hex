@@ -246,7 +246,7 @@ impl EditorView {
                 .w_full()
                 .tooltip(|_, cx| {
                     cx.new(|_| crate::editor::waveform::ClipTooltip { kind: crate::tooltips::Kind::Help,
-                        name: "header: select/reorder · shift-option-drag to console · click lane: place cursor · body drag: time selection · header edge: resize one · header seam: resize both · option: copy · option-command: markers only · command: snap · shift-click: select range · cmd-shift-click: toggle · g: merge · cmd-x/c/v: cut/copy/paste · cmd-d: duplicate · e: split"
+                        name: shortcut!("header: select/reorder · shift-", option, "-drag to console · click lane: place cursor · body drag: time selection · header edge: resize one · header seam: resize both · ", option, ": copy · ", option, "-", command, ": markers only · ", command, ": snap · shift-click: select range · ", cmd, "-shift-click: toggle · g: merge · ", cmd, "-x/c/v: cut/copy/paste · ", cmd, "-d: duplicate · e: split")
                             .into(),
                     })
                     .into()

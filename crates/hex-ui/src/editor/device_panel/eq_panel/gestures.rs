@@ -57,9 +57,9 @@ pub(super) fn paired_event(
             panel.pair_drag = None;
         }
         let mode = if node.kind == eq::NodeKind::Bell
-            && event.modifiers.platform
+            && event.modifiers.secondary()
             && !event.modifiers.alt
-            && !event.modifiers.control
+            && (!cfg!(target_os = "macos") || !event.modifiers.control)
         {
             PairMode::CommandQ
         } else if matches!(

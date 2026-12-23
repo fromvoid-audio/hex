@@ -115,7 +115,7 @@ fn name_case_paste_keyboard_clipboard_and_reopening_preserve_source(cx: &mut Tes
         assert_eq!(input.painted_text(), Some(original.to_lowercase().as_str()));
     });
     visual.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(original.into())));
-    visual.simulate_keystrokes("cmd-a cmd-v home right");
+    visual.simulate_keystrokes("secondary-a secondary-v home right");
     visual.simulate_input("Z");
     visual.run_until_parked();
     let expected = "İZA🎛 /Samples/Kick.WAV";
@@ -123,7 +123,7 @@ fn name_case_paste_keyboard_clipboard_and_reopening_preserve_source(cx: &mut Tes
         assert_eq!(input.text(), expected);
         assert_eq!(input.painted_text(), Some(expected.to_lowercase().as_str()));
     });
-    visual.simulate_keystrokes("cmd-a cmd-x cmd-v cmd-a cmd-c");
+    visual.simulate_keystrokes("secondary-a secondary-x secondary-v secondary-a secondary-c");
     visual.run_until_parked();
     visual.update(|_, cx| assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), expected));
     input.read_with(visual, |input, _| assert_eq!(input.text(), expected));
@@ -174,7 +174,7 @@ fn name_case_marked_unicode_and_scrolled_caret_use_original_utf16(cx: &mut TestA
             );
         })
     });
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     let long = format!("{}END", "İ".repeat(80));
     visual.simulate_input(&long);
     visual.run_until_parked();
@@ -281,7 +281,7 @@ fn name_case_double_click_and_composition_keep_raw_unicode_selection(cx: &mut Te
             assert_eq!(input.marked_text_range(window, cx), None);
         })
     });
-    visual.simulate_keystrokes("cmd-c");
+    visual.simulate_keystrokes("secondary-c");
     visual.update(|_, cx| {
         assert_eq!(
             cx.read_from_clipboard()
@@ -423,7 +423,7 @@ fn search_limits_invalid_ranges_and_disabled_input_preserve_text(cx: &mut TestAp
     input.update(&mut visual, |i, cx| i.set_enabled(false, cx));
     visual.run_until_parked();
     visual.simulate_input("x");
-    visual.simulate_keystrokes("backspace cmd-x");
+    visual.simulate_keystrokes("backspace secondary-x");
     input.read_with(&visual, |i, _| {
         assert_eq!(i.text(), "ab");
         assert!(!i.has_committed_search_text());
@@ -460,7 +460,7 @@ fn block_caret_reserves_a_character_cell_at_empty_and_scrolled_end_positions(
             assert!(caret.left() >= bounds.left() && caret.right() <= bounds.right());
         });
         if !text.is_empty() {
-            visual.simulate_keystrokes("cmd-a");
+            visual.simulate_keystrokes("secondary-a");
             visual.run_until_parked();
             visual.update(|window, cx| {
                 let bounds = input.read(cx).last_bounds.expect("painted input");

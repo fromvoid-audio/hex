@@ -288,7 +288,7 @@ impl EditorView {
                     .map(|event| {
                         (
                             event.position,
-                            event.modifiers.platform,
+                            event.modifiers.secondary(),
                             event.modifiers.shift,
                             event.modifiers.alt,
                         )
@@ -297,7 +297,7 @@ impl EditorView {
                         released.map(|event| {
                             (
                                 event.position,
-                                event.modifiers.platform,
+                                event.modifiers.secondary(),
                                 event.modifiers.shift,
                                 event.modifiers.alt,
                             )

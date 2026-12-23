@@ -604,7 +604,7 @@ impl EditorView {
                                     if view.begin_midi_velocity_time_selection(
                                         captured.bounds,
                                         f32::from(event.position.x),
-                                        event.modifiers.platform,
+                                        event.modifiers.secondary(),
                                         window,
                                         cx,
                                     ) {

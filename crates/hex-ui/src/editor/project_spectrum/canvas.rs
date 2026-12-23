@@ -735,31 +735,39 @@ impl ProjectSpectrumControlsCanvas {
                 MonitorBand::Sub,
                 "project-spectrum-listen-sub",
                 "sub",
-                "listen below 60 hz · cmd-click to combine bands",
+                shortcut!("listen below 60 hz · ", cmd, "-click to combine bands"),
             ),
             (
                 MonitorBand::Low,
                 "project-spectrum-listen-low",
                 "low",
-                "listen from 60 to 250 hz · cmd-click to combine bands",
+                shortcut!(
+                    "listen from 60 to 250 hz · ",
+                    cmd,
+                    "-click to combine bands"
+                ),
             ),
             (
                 MonitorBand::Mid,
                 "project-spectrum-listen-mid",
                 "mid",
-                "listen from 250 hz to 2 khz · cmd-click to combine bands",
+                shortcut!(
+                    "listen from 250 hz to 2 khz · ",
+                    cmd,
+                    "-click to combine bands"
+                ),
             ),
             (
                 MonitorBand::Presence,
                 "project-spectrum-listen-presence",
                 "presence",
-                "listen from 2 to 6 khz · cmd-click to combine bands",
+                shortcut!("listen from 2 to 6 khz · ", cmd, "-click to combine bands"),
             ),
             (
                 MonitorBand::High,
                 "project-spectrum-listen-high",
                 "high",
-                "listen above 6 khz · cmd-click to combine bands",
+                shortcut!("listen above 6 khz · ", cmd, "-click to combine bands"),
             ),
         ];
         row.child(if active.band() == MonitorBand::Full {
@@ -861,7 +869,7 @@ impl ProjectSpectrumControlsCanvas {
             .on_click(move |event, _, cx| {
                 cx.stop_propagation();
                 let _ = editor.update(cx, |view, cx| {
-                    on_click(view, event.modifiers().platform, cx)
+                    on_click(view, event.modifiers().secondary(), cx)
                 });
             })
     }

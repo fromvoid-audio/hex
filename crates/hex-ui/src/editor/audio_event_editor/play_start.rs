@@ -485,21 +485,50 @@ impl EditorView {
         } else {
             "audio-play-start-readonly"
         };
-        let handle = div().id(selector).debug_selector(move || selector.into())
-            .absolute().left(px(handle_left)).top_0().w(px(13.0)).h(px(12.0))
-            .cursor(if selection_mode { gpui::CursorStyle::IBeam } else if editable { gpui::CursorStyle::ResizeLeftRight } else { gpui::CursorStyle::Arrow })
+        let handle = div()
+            .id(selector)
+            .debug_selector(move || selector.into())
+            .absolute()
+            .left(px(handle_left))
+            .top_0()
+            .w(px(13.0))
+            .h(px(12.0))
+            .cursor(if selection_mode {
+                gpui::CursorStyle::IBeam
+            } else if editable {
+                gpui::CursorStyle::ResizeLeftRight
+            } else {
+                gpui::CursorStyle::Arrow
+            })
             .on_hover(cx.listener(|_, _, _, cx| cx.notify()))
-            .tooltip(move |_, cx| cx.new(|_| super::super::transport::MiniTooltip {
-                kind: crate::tooltips::Kind::control("play start"),
-                description: if editable {
-                    "drag saved playback start · hold 2 to select time · cmd/control inverts snap · escape cancels"
-                } else { "play start is read-only for this audio view" }.into(),
-            }).into())
-            .on_mouse_down(MouseButton::Left, cx.listener(move |view, event, window, cx| {
-                if view.interaction.time_selection_key_held { return }
-                if editable { view.begin_audio_play_start(event, window, cx); }
-                cx.stop_propagation();
-            }));
+            .tooltip(move |_, cx| {
+                cx.new(|_| super::super::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::control("play start"),
+                    description: if editable {
+                        shortcut!(
+                            "drag saved playback start · hold 2 to select time · ",
+                            cmd,
+                            " inverts snap · escape cancels"
+                        )
+                    } else {
+                        "play start is read-only for this audio view"
+                    }
+                    .into(),
+                })
+                .into()
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, event, window, cx| {
+                    if view.interaction.time_selection_key_held {
+                        return;
+                    }
+                    if editable {
+                        view.begin_audio_play_start(event, window, cx);
+                    }
+                    cx.stop_propagation();
+                }),
+            );
         let arrow = canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
@@ -615,7 +644,11 @@ impl EditorView {
                 cx.new(|_| super::super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::control("clip end"),
                     description: if editable {
-                        "drag clip end · hold 2 to select time · cmd/control inverts snap · escape cancels"
+                        shortcut!(
+                            "drag clip end · hold 2 to select time · ",
+                            cmd,
+                            " inverts snap · escape cancels"
+                        )
                     } else {
                         "clip end follows loop end while looping"
                     }

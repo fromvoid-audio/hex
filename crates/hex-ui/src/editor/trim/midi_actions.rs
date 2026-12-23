@@ -264,7 +264,7 @@ impl EditorView {
             return true;
         }
         if let Some(drag) = self.interaction.active_trim_drag.clone() {
-            drag.snap_modifier.set(event.modifiers.platform);
+            drag.snap_modifier.set(event.modifiers.secondary());
             drag.stretch_modifier.set(event.modifiers.shift);
             let pointer = retained_timeline_pointer(
                 Some(x),
@@ -280,7 +280,7 @@ impl EditorView {
                 }
             }
         } else if let Some(drag) = self.midi_editor.active_trim_drag.clone() {
-            drag.snap_modifier.set(event.modifiers.platform);
+            drag.snap_modifier.set(event.modifiers.secondary());
             drag.stretch_modifier.set(event.modifiers.shift);
             let pointer = retained_timeline_pointer(
                 Some(x),

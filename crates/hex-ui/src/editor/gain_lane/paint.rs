@@ -221,7 +221,12 @@ pub(in crate::editor) fn view(
             ))
         })
         .unwrap_or_else(|| {
-            "click curve to add · drag a point · cmd for free beat placement".into()
+            shortcut!(
+                "click curve to add · drag a point · ",
+                cmd,
+                " for free beat placement"
+            )
+            .into()
         });
     let display_gain = view.live_track_gain_display(track_id, track.gain());
     let title = format!(

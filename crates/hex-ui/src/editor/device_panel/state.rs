@@ -503,7 +503,7 @@ impl DevicePanelState {
             let Some(b) = order.iter().position(|id| *id == device) else {
                 return;
             };
-            if modifiers.platform {
+            if modifiers.secondary() {
                 if let Some(previous) = self.selected_device {
                     self.selected_others.insert(previous);
                 }
@@ -515,7 +515,7 @@ impl DevicePanelState {
             self.selected_others.remove(&device);
             self.selected_device = Some(device);
             self.selection_anchor = Some(anchor);
-        } else if modifiers.platform {
+        } else if modifiers.secondary() {
             if self.is_selected(device) {
                 self.selected_others.remove(&device);
                 if self.selected_device == Some(device) {

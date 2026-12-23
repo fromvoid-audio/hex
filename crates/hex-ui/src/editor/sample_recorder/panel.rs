@@ -68,7 +68,11 @@ impl EditorView {
                             } else {
                                 "isolate"
                             },
-                            "isolate selected track for 60s ram recorder (cmd-shift-i)",
+                            shortcut!(
+                                "isolate selected track for 60s ram recorder (",
+                                cmd,
+                                "-shift-i)"
+                            ),
                             ("rolling-isolate", 0),
                         )
                         .on_click(cx.listener(|view, _, _, cx| {
@@ -80,7 +84,11 @@ impl EditorView {
                         button(
                             active_theme,
                             "keep 60s",
-                            "keep latest 60s rolling ram audio capture (cmd-shift-k)",
+                            shortcut!(
+                                "keep latest 60s rolling ram audio capture (",
+                                cmd,
+                                "-shift-k)"
+                            ),
                             ("rolling-keep", 0),
                         )
                         .on_click(cx.listener(|view, _, _, cx| {

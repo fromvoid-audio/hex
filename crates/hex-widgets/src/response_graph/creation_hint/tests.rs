@@ -454,7 +454,7 @@ fn creation_hint_distinguishes_curve_grab_command_grab_and_blank_click(cx: &mut 
 
     // Moving with Command held over blank space switches the hint to Grab even when unfocused.
     f.visual
-        .simulate_mouse_move(off_curve, None, Modifiers::command());
+        .simulate_mouse_move(off_curve, None, Modifiers::secondary_key());
     f.visual.run_until_parked();
     assert!(
         f.visual
@@ -474,7 +474,7 @@ fn creation_hint_distinguishes_curve_grab_command_grab_and_blank_click(cx: &mut 
             .is_some()
     );
     f.visual.simulate_event(gpui::ModifiersChangedEvent {
-        modifiers: Modifiers::command(),
+        modifiers: Modifiers::secondary_key(),
         capslock: gpui::Capslock::default(),
     });
     f.visual.run_until_parked();

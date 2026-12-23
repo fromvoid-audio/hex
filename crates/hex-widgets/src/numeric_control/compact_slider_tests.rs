@@ -377,7 +377,7 @@ fn compact_slider_fits_header_slot_and_keeps_capture_cancel_and_text(cx: &mut Te
     let field = visual.debug_bounds("header-volume-value").unwrap().center();
     visual.simulate_mouse_down(field, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(field, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("75%");
     visual.simulate_keystrokes("enter");
     control.read_with(cx, |control, _| {
@@ -929,7 +929,7 @@ fn integer_readout_accumulates_small_pointer_moves_and_refuses_fractional_text(
     let field = visual.debug_bounds("whole-frames-value").unwrap().center();
     visual.simulate_mouse_down(field, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(field, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("0.5 frames");
     visual.simulate_keystrokes("enter");
     control.read_with(cx, |control, _| {
@@ -1060,7 +1060,7 @@ fn explicit_unit_readout_drag_accumulates_fine_motion_clamps_and_cancels(cx: &mu
     visual.simulate_mouse_up(back, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(start, MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_keystrokes("secondary-a");
     visual.simulate_input("0.0625 ms");
     visual.simulate_keystrokes("enter");
     assert_eq!(control.read_with(cx, |c, _| c.value()), 0.0625);

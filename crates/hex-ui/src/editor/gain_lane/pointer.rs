@@ -47,11 +47,11 @@ impl EditorView {
         {
             return false;
         }
-        let free = modifiers.platform;
+        let free = modifiers.secondary();
         let selected = self.tracks.gain_lane.selected;
         let hit = node_hit(state, track.gain_envelope(), viewport, rect, pos, selected);
         if let Some((hit_point, _)) = hit {
-            if click_count == 2 && !modifiers.shift && !modifiers.platform && !modifiers.alt {
+            if click_count == 2 && !modifiers.shift && !modifiers.secondary() && !modifiers.alt {
                 if !track.gain_lane().spans().is_empty() {
                     self.tracks.gain_lane.error = Some(
                         "recorded touch spans are read-only · clear lane before editing the base curve"
@@ -73,8 +73,8 @@ impl EditorView {
                 self.gain_edit(GainLaneEdit::Remove(hit_point.beat), cx);
                 return true;
             }
-            if modifiers.shift || modifiers.platform {
-                let mode = if modifiers.platform {
+            if modifiers.shift || modifiers.secondary() {
+                let mode = if modifiers.secondary() {
                     hex_widgets::MarqueeMode::Toggle
                 } else {
                     hex_widgets::MarqueeMode::Add
@@ -155,14 +155,14 @@ impl EditorView {
         let Some(marquee) = hex_widgets::Marquee::new(pos) else {
             return false;
         };
-        let mode = if modifiers.platform {
+        let mode = if modifiers.secondary() {
             hex_widgets::MarqueeMode::Toggle
         } else if modifiers.shift {
             hex_widgets::MarqueeMode::Add
         } else {
             hex_widgets::MarqueeMode::Replace
         };
-        let explicit = modifiers.shift || modifiers.platform;
+        let explicit = modifiers.shift || modifiers.secondary();
         let base_selection = self.tracks.gain_lane.effective_selected();
         let base_primary = self.tracks.gain_lane.selected;
         if !explicit {

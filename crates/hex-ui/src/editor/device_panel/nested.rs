@@ -448,7 +448,11 @@ impl EditorView {
                     return Err(stale);
                 }
                 if copy {
-                    return Err("release option to move an effect into the nested chain");
+                    return Err(shortcut!(
+                        "release ",
+                        option,
+                        " to move an effect into the nested chain"
+                    ));
                 }
                 if self
                     .device_drag_selection(payload)
