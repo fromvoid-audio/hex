@@ -70,28 +70,33 @@ pub(super) fn validate_density<S: DensitySpan>(
     } else {
         "midi voice density exceeds 64 simultaneous voices per track"
     };
+    let mut held_at_overflow = None;
     if mutable_limits.is_some_and(|limits| limits.steals_releasing_voices) {
         // Stolen releases leave the instrument's slots but keep their proofs:
         // slots bound held density, the per-track ledger bounds releases.
-        if maximum_overlap(spans, DensitySpan::gate_end) > max_voices {
+        let held = maximum_overlap(spans, DensitySpan::gate_end);
+        if held > max_voices {
             return Err(Invalid(message));
         }
         if maximum_overlap(spans, DensitySpan::end) > crate::mutable_instrument::MAX_AUTHORED_PROOFS
         {
-            return Err(Invalid(
-                "midi release history exceeds 128 occurrences per track",
-            ));
+            held_at_overflow = Some(held);
         }
     } else if maximum_overlap(spans, DensitySpan::end) > max_voices {
         return Err(Invalid(message));
     }
     if let Some(limits) = mutable_limits {
-        validate_event_density(
+        let peak_edges = validate_event_density(
             spans,
             limits
                 .max_events_per_query
                 .min(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY),
         )?;
+        if held_at_overflow.is_some_and(|held| !limits.can_reclaim_releases(held, peak_edges)) {
+            return Err(Invalid(
+                "midi release history exceeds 128 occurrences per track",
+            ));
+        }
     }
     Ok(())
 }
@@ -121,7 +126,7 @@ pub(super) fn maximum_overlap<S: DensitySpan>(spans: &[S], end: fn(&S) -> u64) -
 pub(super) fn validate_event_density<S: DensitySpan>(
     spans: &[S],
     max_events: usize,
-) -> Result<(), Invalid> {
+) -> Result<usize, Invalid> {
     let mut edges = Vec::new();
     let edge_count = spans
         .len()
@@ -135,18 +140,20 @@ pub(super) fn validate_event_density<S: DensitySpan>(
         edges.push((span.gate_end(), false));
     }
     edges.sort_unstable_by_key(|(frame, is_on)| (*frame, *is_on));
+    let mut peak = 0;
     for (start_index, (start, _)) in edges.iter().copied().enumerate() {
         let window_end = start
             .checked_add(RENDER_QUERY_FRAMES)
             .ok_or(Invalid("mutable midi event window exceeds frame range"))?;
         let end_index = edges.partition_point(|(frame, _)| *frame < window_end);
-        if end_index - start_index > max_events {
+        peak = peak.max(end_index - start_index);
+        if peak > max_events {
             return Err(Invalid(
                 "mutable midi event density exceeds the instrument capacity per query",
             ));
         }
     }
-    Ok(())
+    Ok(peak)
 }
 
 pub(super) fn validate_onset_density(starts: &[u64]) -> Result<(), Invalid> {

@@ -199,7 +199,9 @@ pub(super) fn validate(
                 "midi voice density exceeds the instrument capacity per track",
             ));
         }
-        if e.voices > crate::mutable_instrument::MAX_AUTHORED_PROOFS {
+        if e.voices > crate::mutable_instrument::MAX_AUTHORED_PROOFS
+            && !limits.can_reclaim_releases(e.held, e.events)
+        {
             return Err(Invalid(
                 "midi release history exceeds 128 occurrences per track",
             ));

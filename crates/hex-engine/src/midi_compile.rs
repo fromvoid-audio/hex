@@ -40,12 +40,28 @@ pub(crate) struct MutableInstrumentLimits {
     pub(crate) max_release_tail_frames: u64,
     /// Both immutable host declarations are required for exact per-note volume.
     pub(crate) supports_clip_volume: bool,
+    /// The callback can confirm which releases have retired before staging new onsets.
+    pub(crate) supports_active_occurrence_ids: bool,
     /// The factory's `steals_releasing_voices` declaration: its voice slots
     /// bound held density only, while releases still bound the proof ledger.
     pub(crate) steals_releasing_voices: bool,
 }
 
 impl MutableInstrumentLimits {
+    /// Match the callback's pressure path and transport-loop admission. Before
+    /// staging a query the runtime can discard only confirmed retired releases.
+    /// Reserve every active ID, every held gate (even if silent), and all edges
+    /// in this query without relying on any overlap between those sets.
+    fn can_reclaim_releases(self, held: usize, edges: usize) -> bool {
+        self.steals_releasing_voices
+            && self.supports_active_occurrence_ids
+            && self
+                .max_active_occurrences
+                .saturating_add(held)
+                .saturating_add(edges)
+                <= crate::mutable_instrument::MAX_AUTHORED_PROOFS
+    }
+
     pub(crate) fn from_factory(
         factory: &dyn hex_lattice::PreparedMutableInstrumentRuntime,
     ) -> Result<Self, Invalid> {
@@ -60,12 +76,14 @@ impl MutableInstrumentLimits {
                 "mutable instrument capacity declaration is unsupported",
             ));
         }
+        let supports_active_occurrence_ids = factory.supports_active_occurrence_ids();
         Ok(Self {
             max_events_per_query,
             max_active_occurrences,
             max_release_tail_frames: factory.max_release_tail_frames(),
+            supports_active_occurrence_ids,
             supports_clip_volume: factory.supports_occurrence_gain()
-                && factory.supports_active_occurrence_ids(),
+                && supports_active_occurrence_ids,
             steals_releasing_voices: factory.steals_releasing_voices(),
         })
     }
@@ -672,6 +690,7 @@ mod declared_capacity_tests {
             max_active_occurrences: voices,
             max_release_tail_frames: 0,
             supports_clip_volume: false,
+            supports_active_occurrence_ids: false,
             steals_releasing_voices: false,
         }
     }
@@ -794,6 +813,26 @@ mod declared_capacity_tests {
             validate_density(&releases, Some(stealing(1))),
             Err(Invalid(
                 "midi release history exceeds 128 occurrences per track",
+            ))
+        );
+        let identifiable = MutableInstrumentLimits {
+            supports_active_occurrence_ids: true,
+            ..stealing(64)
+        };
+        assert_eq!(validate_density(&releases, Some(identifiable)), Ok(()));
+        // Too many new attacks can still exhaust the ledger within one query.
+        let burst = (0..516)
+            .step_by(4)
+            .map(|start| Span {
+                start,
+                gate_end: start + 1,
+                end: 20_000,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            validate_density(&burst, Some(identifiable)),
+            Err(Invalid(
+                "midi release history exceeds 128 occurrences per track"
             ))
         );
     }
