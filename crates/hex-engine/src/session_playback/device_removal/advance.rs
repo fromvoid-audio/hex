@@ -39,7 +39,13 @@ fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
         (Some((a, x)), Some((b, y)))
             if x == y && a.start == b.start && read_origin(a) == read_origin(b) =>
         {
-            return false;
+            // Reversing or replacing resident audio can leave placement
+            // unchanged. Compare the cut whenever the prepared PCM differs.
+            match (&a.audio, &b.audio) {
+                (Some(left), Some(right)) if left.shares_pcm_with(right) => return false,
+                (None, None) => return false,
+                _ => {}
+            }
         }
         _ => {}
     }

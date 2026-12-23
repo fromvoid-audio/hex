@@ -532,7 +532,7 @@ fn held_clip_only_needs_a_placement_fade_when_moved() {
 }
 
 #[test]
-fn play_start_fades_only_when_the_sample_at_the_cut_changes() {
+fn play_start_and_reverse_fade_only_when_the_sample_at_the_cut_changes() {
     use hex_project::{AudioViewResizeOperation, ClipCommand};
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
@@ -581,4 +581,15 @@ fn play_start_fades_only_when_the_sample_at_the_cut_changes() {
         );
         assert!(editor.undo());
     }
+    // A reverse can replace the prepared PCM at exactly the same placement.
+    let mut old = prepare(&editor);
+    old.apply(SessionPlaybackCommand::Play).unwrap();
+    old.render(&mut [[0.0; 2]; 64]).unwrap();
+    editor
+        .execute(ClipCommand::ReverseClips(vec![clip]).into())
+        .unwrap();
+    assert_eq!(
+        prepare(&editor).advance_mute_fade_from(&mut old).unwrap(),
+        NativeRemovalProgress::Fading,
+    );
 }
