@@ -71,9 +71,10 @@ impl Preview {
 impl Identity {
     pub(super) fn source_origin(&self) -> ResidentSourceOrigin {
         match self {
-            Self::Device(_) | Self::Clip(clip_audition::Target::Automation(_)) => {
-                ResidentSourceOrigin::DevicePreview
-            }
+            Self::Device(_)
+            | Self::Clip(
+                clip_audition::Target::Automation(_) | clip_audition::Target::SamplerEdit(_),
+            ) => ResidentSourceOrigin::DevicePreview,
             Self::Tuning(_) => ResidentSourceOrigin::TuningPreview,
             Self::Clip(clip_audition::Target::Move(_)) => ResidentSourceOrigin::ClipMovePreview,
             Self::Clip(clip_audition::Target::Stretch(_)) => {
@@ -512,6 +513,7 @@ pub(super) enum Edit {
     Command(Command),
     File(ArrangementFileAudition),
     Sampler(SamplerFileAudition),
+    SamplerControl(SamplerAudition),
 }
 
 fn prepare_preview(

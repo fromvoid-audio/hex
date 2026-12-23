@@ -8,6 +8,7 @@ pub(in crate::service) enum Target {
     Sample(ArrangementSampleAudition),
     File(ArrangementFileAudition),
     Sampler(SamplerFileAudition),
+    SamplerEdit(SamplerAudition),
     Stretch(ArrangementStretchAudition),
     PlayStart(ArrangementPlayStartAudition),
     Move(ArrangementMoveAudition),
@@ -19,6 +20,7 @@ pub(in crate::service) enum Target {
 pub(in crate::service) enum Kind {
     Variation,
     Sample,
+    SamplerEdit,
     Stretch,
     PlayStart,
     Move,
@@ -31,6 +33,7 @@ impl Target {
         match self {
             Self::Variation(_) => Kind::Variation,
             Self::Sample(_) | Self::File(_) | Self::Sampler(_) => Kind::Sample,
+            Self::SamplerEdit(_) => Kind::SamplerEdit,
             Self::Stretch(_) => Kind::Stretch,
             Self::PlayStart(_) => Kind::PlayStart,
             Self::Move(_) => Kind::Move,
@@ -45,6 +48,7 @@ impl Target {
             Self::Sample(target) => target.context,
             Self::File(target) => target.context,
             Self::Sampler(target) => target.context,
+            Self::SamplerEdit(target) => target.context,
             Self::Stretch(target) => target.context,
             Self::PlayStart(target) => target.context,
             Self::Move(target) => target.context,
@@ -62,6 +66,7 @@ impl Target {
 
     pub(in crate::service) fn edit(&self) -> resident_preview::Edit {
         resident_preview::Edit::Command(match self {
+            Self::SamplerEdit(target) => return resident_preview::Edit::SamplerControl(*target),
             Self::Sampler(target) => return resident_preview::Edit::Sampler(target.clone()),
             Self::File(target) => return resident_preview::Edit::File(target.clone()),
             Self::Variation(target) => target.command(),
@@ -93,6 +98,7 @@ impl Target {
         match (self, other) {
             (Self::Variation(a), Self::Variation(b)) => a == b,
             (Self::Sample(a), Self::Sample(b)) => a == b,
+            (Self::SamplerEdit(a), Self::SamplerEdit(b)) => a.same_gesture(*b),
             (Self::Sampler(a), Self::Sampler(b)) => a == b,
             (Self::File(a), Self::File(b)) => a == b,
             (Self::Stretch(a), Self::Stretch(b)) => a.clip == b.clip && a.edge == b.edge,
@@ -182,6 +188,9 @@ impl Target {
                     && *vst3_class == lane.vst3_class
             );
         }
+        if let Self::SamplerEdit(edit) = self {
+            return edit.matches_release(request);
+        }
         if let Self::Sampler(file) = self {
             return matches!(request, Request::SamplerEdit(SamplerEdit::Replacement(edit))
                 if edit.project_generation == file.context.project_generation
@@ -212,7 +221,11 @@ impl Target {
             ),
             Self::PlayStart(target) => PlayStartEdit::from_command(command)
                 .is_some_and(|edit| edit.clip() == target.edit.clip()),
-            Self::Sampler(_) | Self::Move(_) | Self::File(_) | Self::Automation(_) => false,
+            Self::SamplerEdit(_)
+            | Self::Sampler(_)
+            | Self::Move(_)
+            | Self::File(_)
+            | Self::Automation(_) => false,
             Self::Gain(target) => target.edit.matches_release(command),
         }
     }

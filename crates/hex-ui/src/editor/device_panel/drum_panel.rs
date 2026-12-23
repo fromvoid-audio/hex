@@ -24,7 +24,7 @@ pub(super) struct Target {
     revision: u64,
     pub(super) device: DeviceId,
     pub(super) receive_note: u8,
-    pad: NonZeroU64,
+    pub(super) pad: NonZeroU64,
 }
 
 #[derive(Clone)]
@@ -563,12 +563,13 @@ pub(super) fn render_body(
                 .child(button(cx, target, "clear", Edit::Clear)),
         );
     }
-    if selected
+    if (selected
         .occupied_type
         .is_none_or(|t| t.as_str() != Ok("hex.instrument.sampler"))
-        || view.device_panel.drum_picker.is_some()
+        || view.device_panel.drum_picker.is_some())
+        && view.device_panel.drum_sample.take().is_some()
     {
-        view.device_panel.drum_sample = None;
+        view.service.audition_sampler_edit(None);
     }
     let chain = chain::render(view, cx, target, track, selected, voice);
     let body = panel
@@ -1333,6 +1334,19 @@ mod tests {
         visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
         visual.run_until_parked();
+        editor.read_with(&visual, |v, _| {
+            assert!(
+                matches!(
+                    v.service.held_sampler_audition_for_test().map(|a| a.edit),
+                    Some(hex_session::service::SamplerDrag::Parameter {
+                        pad: Some(pad),
+                        parameter: hex_engine::SamplerParameter::StartFrame,
+                        ..
+                    }) if pad == pad_id
+                ),
+                "pad trim must reach audio before release"
+            )
+        });
         visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
 

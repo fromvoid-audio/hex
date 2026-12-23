@@ -244,22 +244,47 @@ impl Controls {
                 return cell.child(theme::text("unavailable")).into_any_element();
             };
             let entity = cx.new(|cx| NumericControl::from_config(cx, config));
-            let subscription =
-                cx.subscribe(&entity, move |view, _, event: &NumericControlEvent, cx| {
+            let subscription = cx.subscribe(
+                &entity,
+                move |view, emitter, event: &NumericControlEvent, cx| {
+                    let Some(current) = view
+                        .device_panel
+                        .drum_sample
+                        .as_ref()
+                        .filter(|c| {
+                            c.fields
+                                .get(&p)
+                                .is_some_and(|(field, _)| field.entity_id() == emitter.entity_id())
+                        })
+                        .map(|c| c.target)
+                    else {
+                        return;
+                    };
                     match event.phase {
                         NumericEventPhase::Commit => {
-                            if let Some(current_target) =
-                                view.device_panel.drum_sample.as_ref().map(|c| c.target)
-                            {
-                                current_target.submit(view, p, event.value, cx);
-                            }
+                            current.submit(view, p, event.value, cx);
+                            view.finish_sampler_drag();
                         }
-                        NumericEventPhase::Begin
-                        | NumericEventPhase::Change
-                        | NumericEventPhase::Cancel => {}
+                        NumericEventPhase::Change
+                            if current.sampler(view).is_some() && !view.edit_pending() =>
+                        {
+                            view.audition_sampler_drag(
+                                current.device,
+                                hex_session::service::SamplerDrag::parameter(
+                                    Some(current.pad),
+                                    p,
+                                    event.value,
+                                ),
+                            );
+                        }
+                        NumericEventPhase::Cancel | NumericEventPhase::Change => {
+                            view.service.audition_sampler_edit(None)
+                        }
+                        NumericEventPhase::Begin => {}
                     }
                     cx.notify();
-                });
+                },
+            );
             entry.insert((entity, subscription));
         }
         if let Some((entity, _)) = self.fields.get(&p) {
@@ -386,6 +411,7 @@ pub(super) fn render(
             fields: BTreeMap::new(),
         });
     if !controls.target.same_pad(target) || controls.frames != frames {
+        view.service.audition_sampler_edit(None);
         controls.fields.clear();
         controls.frames = frames;
     }

@@ -184,6 +184,10 @@ fn sampler_handles_capture_loss_never_submits_late_release(cx: &mut TestAppConte
                     v.device_panel.sampler_cursor.boundary.is_none(),
                     "end={end} loss={loss}"
                 );
+                assert!(
+                    v.service.held_sampler_audition_for_test().is_none(),
+                    "end={end} loss={loss}"
+                );
                 assert!(!v.sampler_parameter_pending(), "end={end} loss={loss}");
                 assert!(v.pending_requests.is_empty());
                 assert_eq!(v.worker_requests_pending, 0);

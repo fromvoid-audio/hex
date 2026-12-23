@@ -1,5 +1,5 @@
-//! Captured final sampler controls. Widgets own local previews; Session owns
-//! authored state and the ordinary prepared-device transaction owns audio.
+//! Sampler drags audition through Session's coalescing mailbox. Only release
+//! enters the canonical edit queue and owns the pending display receipt.
 use super::*;
 use gpui::{Entity, Focusable, div, prelude::*};
 use hex_engine::SamplerParameter;
@@ -147,7 +147,7 @@ impl PendingTarget {
 #[derive(Default)]
 pub(super) struct State {
     serial: u64,
-    // The closed parameter enum bounds this map to twelve entries.
+    audition_released: bool,
     controls: BTreeMap<SamplerParameter, Control>,
     pending: Option<Pending>,
     // Retired controls from this panel cycle only; drained at every render.
@@ -234,6 +234,37 @@ impl Target {
 }
 
 impl EditorView {
+    pub(super) fn audition_sampler_drag(
+        &mut self,
+        device: hex_project::DeviceId,
+        edit: hex_session::service::SamplerDrag,
+    ) {
+        // A new drag can start after a receipt but before the next editor tick.
+        self.device_panel.sampler_parameter.audition_released = false;
+        let target = self
+            .state
+            .as_ref()
+            .map(|state| hex_session::service::SamplerAudition {
+                context: hex_engine::AudioSourceContext {
+                    project_generation: self.project_generation,
+                    editor_revision: state.revision,
+                },
+                device,
+                edit,
+            });
+        self.service.audition_sampler_edit(target);
+    }
+
+    /// Keep the last applied audio only if release actually admitted an edit.
+    pub(super) fn finish_sampler_drag(&mut self) {
+        if self.sampler_parameter_pending() || self.pending_edits.pending_drum_sampler.is_some() {
+            self.service.finish_sampler_audition();
+            self.device_panel.sampler_parameter.audition_released = true;
+        } else {
+            self.service.audition_sampler_edit(None);
+        }
+    }
+
     /// Geometry owners capture this existing adapter's revision-bound target;
     /// they never publish an independent sampler edit or receipt.
     pub(super) fn sampler_boundary_target(
@@ -636,6 +667,7 @@ impl EditorView {
         self.device_panel.sampler_parameter.pending.is_some()
     }
     pub(super) fn retire_sampler_parameter(&mut self) {
+        self.service.audition_sampler_edit(None);
         if let Some(p) = self.device_panel.sampler_parameter.pending.take() {
             p.cancel.store(true, Ordering::Release);
         }
@@ -660,6 +692,13 @@ impl EditorView {
         }
     }
     pub(super) fn tick_sampler_parameter(&mut self) -> bool {
+        if self.device_panel.sampler_parameter.audition_released
+            && !self.sampler_parameter_pending()
+            && self.pending_edits.pending_drum_sampler.is_none()
+        {
+            self.service.retire_sampler_audition();
+            self.device_panel.sampler_parameter.audition_released = false;
+        }
         if self
             .device_panel
             .sampler_parameter

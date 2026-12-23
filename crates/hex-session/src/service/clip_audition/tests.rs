@@ -711,3 +711,53 @@ fn fade_auditions_coalesce_by_target_and_match_only_their_own_release() {
         }
     }
 }
+
+#[test]
+fn sampler_motion_coalesces_until_the_control_changes_or_the_drag_ends() {
+    use hex_engine::SamplerParameter::{AttackMs, DecayMs};
+    let files = sampler_export::tests::Files::new(false);
+    let (session, _) = sampler_export::tests::direct_sampler(&files);
+    let track = &session.project().tracks()[0];
+    let device = track.instrument().unwrap().id();
+    let context = hex_engine::AudioSourceContext {
+        project_generation: 1,
+        editor_revision: 3,
+    };
+    let drag = |parameter, value| {
+        Target::SamplerEdit(SamplerAudition {
+            context,
+            device,
+            edit: SamplerDrag::parameter(None, parameter, value),
+        })
+    };
+    let mailbox = Mailbox::default();
+    let first = drag(AttackMs, 1.);
+    mailbox.set(first.clone());
+    let preparing = mailbox.claim(first).unwrap();
+    mailbox.set(drag(AttackMs, 2.));
+    mailbox.set(drag(AttackMs, 3.));
+    assert!(!preparing.load(Ordering::Acquire));
+    assert!(mailbox.lock().intent == Intent::Held(drag(AttackMs, 3.)));
+    let decay = drag(DecayMs, 50.);
+    mailbox.set(decay.clone());
+    assert!(preparing.load(Ordering::Acquire));
+    let preparing = mailbox.claim(decay.clone()).unwrap();
+    mailbox.release(Kind::SamplerEdit);
+    assert!(preparing.load(Ordering::Acquire));
+    mailbox.clear(Some(Kind::SamplerEdit), true);
+    assert!(mailbox.lock().intent == Intent::Released(decay.clone()));
+    let release = |parameter| {
+        Request::SamplerEdit(SamplerEdit::Parameter(SamplerParameterEdit {
+            request_id: 1,
+            project_generation: 1,
+            revision: 3,
+            owner: SamplerParameterOwner::Track(track.id()),
+            device,
+            parameter,
+            value: 60.,
+            cancel: Arc::new(AtomicBool::new(false)),
+        }))
+    };
+    assert!(decay.matches_release(&release(DecayMs)));
+    assert!(!decay.matches_release(&release(AttackMs)));
+}

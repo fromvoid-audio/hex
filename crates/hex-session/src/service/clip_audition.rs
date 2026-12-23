@@ -1,4 +1,4 @@
-//! The latest held Arrangement clip or automation edit. Bounded shared
+//! The latest held clip, automation or Sampler edit. Bounded shared
 //! selections and curves stay on control/worker threads. Prepared PCM and publication
 //! stay with the corresponding playback owner; preview and cancellation never
 //! edit history.
@@ -12,7 +12,9 @@ use std::{
 
 mod edits;
 mod lane;
+mod sampler;
 mod target;
+pub use sampler::{SamplerAudition, SamplerDrag};
 #[cfg(test)]
 mod tests;
 mod verified_gain;

@@ -309,6 +309,12 @@ impl Session {
         };
         let committed = NativeSamplerSources::Committed(&self.native_assets);
         let result = match edit {
+            resident_preview::Edit::SamplerControl(edit) => {
+                if edit.context != context {
+                    return Err(SessionError::Invalid("sampler preview target changed"));
+                }
+                prepare(edit.command(self.project())?, None, committed)
+            }
             resident_preview::Edit::Sampler(file) => {
                 if file.context != context {
                     return Err(SessionError::Invalid("sampler preview target changed"));

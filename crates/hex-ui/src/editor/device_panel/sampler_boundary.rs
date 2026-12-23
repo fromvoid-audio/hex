@@ -1,4 +1,4 @@
-//! Original-frame and envelope pointer drafts. Release transfers the value to the existing
+//! Pointer movement auditions the validated draft. Release transfers the value to the existing
 //! sampler parameter serial or the selected pad’s rack edit barrier; input cancellation never cancels an admitted edit.
 //! The Window lease owns only the held handle, independently of that serial.
 use super::*;
@@ -184,7 +184,11 @@ impl Draft {
 }
 
 pub(in crate::editor) fn cancel(view: &mut EditorView) -> bool {
-    view.device_panel.sampler_cursor.boundary.take().is_some()
+    if view.device_panel.sampler_cursor.boundary.take().is_some() {
+        view.service.audition_sampler_edit(None);
+        return true;
+    }
+    false
 }
 
 pub(super) fn reconcile(view: &mut EditorView) {
@@ -1110,7 +1114,39 @@ pub(super) fn move_pointer(
     if event.pressed_button != Some(MouseButton::Left) {
         return cancel(view);
     }
-    update(view, bounds, event.position, event.modifiers.shift)
+    let updated = update(view, bounds, event.position, event.modifiers.shift);
+    if let Some(gesture) = view
+        .device_panel
+        .sampler_cursor
+        .boundary
+        .as_ref()
+        .filter(|g| !g.invalid && g.value != g.original)
+    {
+        use hex_session::service::SamplerDrag;
+        let (device, pad) = match gesture.source.destination {
+            Destination::Direct(_, device) => (device, None),
+            Destination::Pad(target) => (target.device, Some(target.pad)),
+        };
+        let edit = match gesture.draft {
+            Draft::LoopBody {
+                current_start,
+                current_end,
+                ..
+            } => SamplerDrag::LoopRegion {
+                start: current_start,
+                end: current_end,
+            },
+            Draft::Slice { index, .. } => SamplerDrag::Slice {
+                index,
+                frame: gesture.value as usize,
+            },
+            _ => SamplerDrag::parameter(pad, gesture.parameter, gesture.value),
+        };
+        view.audition_sampler_drag(device, edit);
+    } else {
+        view.service.audition_sampler_edit(None);
+    }
+    updated
 }
 
 pub(super) fn release(
@@ -1167,6 +1203,7 @@ pub(super) fn release(
             }
         }
     }
+    view.finish_sampler_drag();
     true
 }
 
