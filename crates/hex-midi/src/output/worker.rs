@@ -217,18 +217,24 @@ fn validate_discovered_ports(ports: Vec<OutputPort>) -> Result<Vec<OutputPort>, 
     Ok(ports)
 }
 
-fn pop_next_in_order(handoff: &SharedOutputHandoff) -> Option<QueuedOutputItem> {
-    match (handoff.normal.peek(), handoff.priority.peek()) {
-        (Some(n), Some(p)) => {
-            if n.sequence <= p.sequence {
-                handoff.normal.pop()
-            } else {
-                handoff.priority.pop()
-            }
-        }
-        (Some(_), None) => handoff.normal.pop(),
-        (None, Some(_)) => handoff.priority.pop(),
-        (None, None) => None,
+/// Finish a drain decision from the sole consumer's first normal-lane peek.
+/// Only the producer may advance either queue between that peek and this call.
+pub(super) fn pop_next_in_order(
+    handoff: &SharedOutputHandoff,
+    normal: Option<QueuedOutputItem>,
+) -> Option<QueuedOutputItem> {
+    let Some(priority) = handoff.priority.peek() else {
+        return normal.and_then(|_| handoff.normal.pop());
+    };
+    // Acquiring the spill also observes all earlier normal pushes. If the
+    // first peek found an empty lane, it may have filled before that spill.
+    if normal
+        .or_else(|| handoff.normal.peek())
+        .is_some_and(|item| item.sequence <= priority.sequence)
+    {
+        handoff.normal.pop()
+    } else {
+        handoff.priority.pop()
     }
 }
 
@@ -425,7 +431,7 @@ fn run_output_worker<B: OutputBackend>(
                             skip_batch = true;
                             break;
                         }
-                        let Some(item) = pop_next_in_order(&handoff) else {
+                        let Some(item) = pop_next_in_order(&handoff, handoff.normal.peek()) else {
                             break;
                         };
                         // Drop any stale-activation slot pushed concurrently across a reconnect.
