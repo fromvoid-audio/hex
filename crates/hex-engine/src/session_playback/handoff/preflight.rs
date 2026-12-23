@@ -383,20 +383,18 @@ impl SessionPlayback {
     /// Pairs track chains by route identity and Return chains by bus identity,
     /// as the planner does; read-only, bounded and allocation-free.
     pub(in crate::session_playback) fn device_transition_busy(&self, previous: &Self) -> bool {
-        let tracks =
-            self.route_state
-                .routes
-                .iter()
-                .zip(&self.device_chains)
-                .any(|(route, chain)| {
-                    previous
-                        .route_state
-                        .routes
-                        .iter()
-                        .position(|old| old.id == route.id)
+        let tracks = self
+            .route_state
+            .routes
+            .iter()
+            .zip(&self.device_chains)
+            .enumerate()
+            .any(|(index, (route, chain))| {
+                !chain.is_empty()
+                    && matching_route(&previous.route_state.routes, index, route.id)
                         .and_then(|index| previous.device_chains.get(index))
                         .is_some_and(|old| chain.transition_busy_from(old))
-                });
+            });
         let returns = self
             .revision
             .arrangement()
@@ -421,12 +419,14 @@ impl SessionPlayback {
     /// `device_transition_busy`. Only called while `previous` renders no
     /// device chains; bounded by the existing chains and allocation-free.
     pub(super) fn settle_idle_device_transitions(&self, previous: &mut Self) {
-        for (route, chain) in self.route_state.routes.iter().zip(&self.device_chains) {
-            if let Some(old) = previous
-                .route_state
-                .routes
-                .iter()
-                .position(|old| old.id == route.id)
+        for (index, (route, chain)) in self
+            .route_state
+            .routes
+            .iter()
+            .zip(&self.device_chains)
+            .enumerate()
+        {
+            if let Some(old) = matching_route(&previous.route_state.routes, index, route.id)
                 .and_then(|index| previous.device_chains.get_mut(index))
             {
                 old.settle_idle_transitions_for(chain);

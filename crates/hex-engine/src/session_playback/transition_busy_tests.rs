@@ -75,6 +75,18 @@ fn full_device_transition_capacity_defers_the_whole_handoff_until_it_drains() {
     let mut candidate = playback(&project, &table);
     candidate.device_chains[0] = fixture_chain(device, 1 - mode, &probe);
     assert!(candidate.device_transition_busy(&previous));
+    // Inserting an empty track moves the busy chain off its original slot.
+    let mut editor = hex_project::Editor::new(project.clone(), 1).unwrap();
+    editor
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::InsertDefaultTrack {
+                before_track: Some(project.tracks()[0].id()),
+            },
+        ))
+        .unwrap();
+    let mut shifted = playback(editor.project(), &table);
+    shifted.device_chains[1] = fixture_chain(device, 1 - mode, &probe);
+    assert!(shifted.device_transition_busy(&previous));
     let refused = candidate.try_inherit_state_from(&mut previous);
     assert_eq!(
         refused.err(),
