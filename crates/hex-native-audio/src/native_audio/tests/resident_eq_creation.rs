@@ -603,7 +603,7 @@ fn held_sampler_note_survives_eq_creation_commit_and_history_inside_a_launched_l
         panic!("track")
     };
     (applied, _) = h.applied(applied);
-    h.run(Request::LoadFirstSampler {
+    let loaded = h.run(Request::LoadFirstSampler {
         request_id: 1,
         project_generation: 0,
         revision: added.state.revision,
@@ -617,6 +617,28 @@ fn held_sampler_note_survives_eq_creation_commit_and_history_inside_a_launched_l
         path: periodic_source(&files, 192_000),
         cancel: Arc::new(AtomicBool::new(false)),
     });
+    (applied, _) = h.applied(applied);
+    // First load defaults to one-shot. This fixture needs note-off to
+    // release the voice, independently of natural sample exhaustion.
+    let sampler = loaded
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap();
+    let state = hex_engine::patch_sampler_parameter_on_control(
+        hex_engine::SamplerParameter::Mode,
+        sampler.state(),
+        0.0,
+    )
+    .unwrap();
+    h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: sampler.id(),
+            state,
+        },
+    )));
     (applied, _) = h.applied(applied);
     h.run(Request::Edit(Command::from(
         hex_project::MidiCommand::PlaceMidiClip {
