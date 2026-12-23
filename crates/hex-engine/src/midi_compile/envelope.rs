@@ -35,13 +35,14 @@ fn peak(edges: &mut [Edge], mut active: usize) -> usize {
 }
 
 fn bound(spans: &[&CompiledNoteSpan], measure: Measure) -> Result<usize, Invalid> {
-    // Two clips can overlap only in a release tail, yet summing their run
-    // peaks charges both full chords at the join. Sweep exact frame edges
-    // for small multi-clip voice proofs, shared by linear and loop admission.
+    // A cropped gate, tempo boundary or second clip can overlap a run away
+    // from its peak. Sweep actual edges for small mixed groups instead of
+    // charging the full chord throughout each run. Spans are sorted by group.
     // Large runs retain the compressed upper bound irrespective of duration.
     if matches!(measure, Measure::Held | Measure::Voices)
         && let (Some(first), Some(last)) = (spans.first(), spans.last())
-        && first.clip != last.clip
+        && (first.clip != last.clip
+            || first.repeat.map(|run| run.origin) != last.repeat.map(|run| run.origin))
         && spans.iter().any(|span| span.repeat.is_some())
         && let Some(count) = spans.iter().try_fold(0_u64, |count, span| {
             count
