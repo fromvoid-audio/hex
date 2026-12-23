@@ -1259,6 +1259,36 @@ fn selected_solo_waveform_uses_final_stereo_output_only_for_the_complete_solo_se
             .unwrap();
         check(model.project(), &[kick], 7, false);
         check(model.project(), &[kick, other], 7, true);
+
+        // A commit can reach the editor before the next analyzed block.
+        // Another fresh frame from the same output must keep its proven
+        // main overlay instead of flashing the direct taps for one paint.
+        model
+            .execute(Command::from(TrackCommand::Gain {
+                track: kick,
+                gain: 0.5,
+            }))
+            .unwrap();
+        publish(view, model.project().clone());
+        let next = crate::editor::audio_admission::ProjectRevision {
+            generation: view.project_generation,
+            revision: view.state.as_ref().unwrap().revision,
+        };
+        view.audio_pub.audio_admission.canonical_revision(next);
+        view.audio_pub.audio_admission.applied(next, 8);
+        let spectrum = &mut view.device_panel.project_spectrum;
+        let old = spectrum.result.as_mut().unwrap();
+        old.main_insight = Arc::new((*old.main_insight).clone());
+        spectrum.insight_cache = None;
+        let (wf, _) = view.project_insight_data(Instant::now());
+        assert_eq!(wf.columns[1].selected_peak_l, 0.9);
+        assert_eq!(wf.columns[0].selected_peak_l, 0.0);
+
+        let spectrum = &mut view.device_panel.project_spectrum;
+        spectrum.result.as_mut().unwrap().selection.token += 1;
+        spectrum.insight_cache = None;
+        let (wf, _) = view.project_insight_data(Instant::now());
+        assert_eq!(wf.columns[0].selected_peak_l, 0.6);
     });
 }
 
