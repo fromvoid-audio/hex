@@ -1518,7 +1518,7 @@ fn group_bounds_occurrence_enumeration_for_minimum_retained_tail() {
         let mut note = p.midi_clip(f.midi).unwrap().notes()[0].clone();
         note.id = NoteId(p.allocate_id().unwrap());
         note.duration = BeatTime::from_raw(1);
-        let length = BeatTime::from_raw(BeatTime::ONE.raw() / 65_536);
+        let length = BeatTime::from_raw(BeatTime::ONE.raw() / midi_note_capacity() as u64);
         let victim = p
             .track_mut(f.tracks[0])
             .unwrap()
