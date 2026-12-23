@@ -6813,3 +6813,153 @@ fn live_restart_keeps_an_active_instrument_with_an_unchanged_bypassed_peer() {
     assert_eq!(release.2.kind, Off);
     assert_eq!(release.2.note_id, onset.2.note_id);
 }
+
+#[test]
+fn live_duplicate_hosted_track_keeps_original_gate_and_accepts_solo() {
+    duplicate_with_held_instrument(true);
+}
+
+#[test]
+fn live_duplicate_native_track_keeps_hosted_gate_and_accepts_solo() {
+    duplicate_with_held_instrument(false);
+}
+
+fn duplicate_with_held_instrument(hosted: bool) {
+    let (mut editor, first) = fixture_at_rate(44_100, BeatTime::ONE);
+    let original_track = editor.project().tracks()[0].id();
+    let track = if hosted {
+        original_track
+    } else {
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "native".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: hex_devices::fm4::device::Fm4Definition
+                        .default_state()
+                        .unwrap(),
+                },
+            ))
+            .unwrap();
+        let clip = editor.project().tracks()[0].midi_clips()[0].id();
+        editor
+            .execute(Command::from(hex_project::MidiCommand::CopyMidiClipTo {
+                clip,
+                track,
+                start: BeatTime::ZERO,
+            }))
+            .unwrap();
+        track
+    };
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+                .unwrap(),
+        }))
+        .unwrap();
+    let prepare_playback = |editor: &Editor, second| {
+        use crate::native_device_resources::{PreparedDeviceResources, ResidentDeviceAssets};
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let resources = PreparedDeviceResources::prepare_on_control(
+            &ResidentDeviceAssets::default(),
+            editor.project(),
+            1 << 20,
+            &cancel,
+        )
+        .unwrap();
+        let definition = InstrumentDefinition {
+            identity: first,
+            second,
+            paired_move_timing: false,
+            instrument_profile: true,
+            epoch: 1,
+        };
+        let definitions: [&dyn NativeDeviceDefinition; 2] =
+            [&definition, &hex_devices::utility::UTILITY_DEFINITION];
+        let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+        let revision = PreparedRevision::prepare_with_device_resources_and_effect_registry(
+            editor.project(),
+            &std::collections::BTreeMap::new(),
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                transforms: &crate::audio_transform::AudioTransformPreparation::default(),
+                resources: &resources,
+                max_scan_frames: 128,
+                cancel: &cancel,
+            },
+            &registry,
+            None,
+        )
+        .unwrap();
+        SessionPlayback::new_with_device_resources(Arc::new(revision), &resources).unwrap()
+    };
+    let mut playing = prepare_playback(&editor, None);
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    let mut block = [[0.; 2]; 128];
+    endpoint.render(&mut playing, &mut block).unwrap();
+    assert_eq!(endpoint.notes.len(), 1);
+    let (original, _, onset) = endpoint.notes.remove(0);
+    assert_eq!(onset.kind, On);
+    editor
+        .execute(Command::from(hex_project::TrackCommand::DuplicateTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+            without_clips: false,
+        }))
+        .unwrap();
+    let copy = editor.project().tracks().last().unwrap().id();
+    let device = editor.project().track(copy).unwrap().instrument().unwrap();
+    let second = ProcessorInstanceIdentity::new(
+        ProcessorChainOwner::Track(copy.value()),
+        device.id().value(),
+    )
+    .unwrap();
+    for solo in [false, true] {
+        if solo {
+            editor
+                .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+                    track: original_track,
+                    exclusive: true,
+                }))
+                .unwrap();
+        }
+        let mut next = prepare_playback(&editor, hosted.then_some(second));
+        let cursor = playing.performance_frame();
+        let report = next.inherit_state_live(&mut playing, None).unwrap();
+        assert!(!report.running_audio_restart);
+        assert_eq!(next.performance_frame(), cursor);
+        endpoint.render(&mut next, &mut block).unwrap();
+        assert!(block.iter().all(|frame| *frame != [0.0; 2]));
+        assert!(endpoint.notes.iter().all(|(id, _, _)| *id != original));
+        playing = next;
+    }
+    endpoint.notes.clear();
+    let end = editor
+        .project()
+        .tempo_map()
+        .beat_to_frame(BeatTime::ONE)
+        .unwrap();
+    let remaining = (end - playing.performance_frame()) as usize;
+    endpoint
+        .render(&mut playing, &mut vec![[0.0; 2]; remaining + 1])
+        .unwrap();
+    let releases: Vec<_> = endpoint
+        .notes
+        .iter()
+        .filter(|(id, _, _)| *id == original)
+        .collect();
+    assert_eq!(releases.len(), 1);
+    let &(_, offset, off) = releases[0];
+    assert_eq!((off.kind, off.note_id), (Off, onset.note_id));
+    assert_eq!(offset + usize::from(off.frame), remaining);
+}

@@ -131,9 +131,17 @@ impl SignalGraph {
             FreshHistory::Track(_) | FreshHistory::ColdTrack(_) | FreshHistory::RemovedTrack { .. }
         );
         let allow_sends = cold || matches!(owner, FreshHistory::RemovedTrack { staged: true, .. });
-        let group_edge = if let Some(track) = self.tracks.iter().find(|track| track.id == Some(id))
-        {
-            if !track.devices.is_empty() {
+        let local = self.tracks.iter().find(|track| track.id == Some(id));
+        let group_edge = if let Some(track) = local {
+            // New zero-latency inserts have no delayed PCM. Their device
+            // nodes still participate in the ordinary retained timing proof.
+            if !track.devices.is_empty()
+                && (!matches!(owner, FreshHistory::Track(_))
+                    || track
+                        .devices
+                        .iter()
+                        .any(|&node| self.plan.nodes()[node].latency_frames != 0))
+            {
                 return false;
             }
             match track.output {
@@ -151,7 +159,14 @@ impl SignalGraph {
             let Some((from, to)) = self.pre_main_endpoints(index) else {
                 return false;
             };
-            match (from.belongs_to_track(id), to.belongs_to_track(id)) {
+            let belongs = |node: NodeId| {
+                node.belongs_to_track(id)
+                    || (matches!(node, NodeId::Device(_))
+                        && local.is_some_and(|track| {
+                            track.devices.iter().any(|&i| self.typed[i] == node)
+                        }))
+            };
+            match (belongs(from), belongs(to)) {
                 (true, false) => {
                     from == NodeId::Fader(id.value())
                         && (to == NodeId::Main

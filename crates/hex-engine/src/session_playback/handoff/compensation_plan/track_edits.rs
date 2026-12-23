@@ -6,6 +6,43 @@ pub(in super::super) fn fresh_unconnected_track(
     candidate: &[Track],
     previous: &[Track],
 ) -> Option<TrackId> {
+    // A duplicated instrument has a new source and no predecessor rings.
+    // Only its own MIDI and native inserts may travel with it. The signal
+    // graph still proves route isolation, arrival times and retained history.
+    if previous.len().checked_add(1) == Some(candidate.len()) {
+        let index = previous
+            .iter()
+            .zip(candidate)
+            .position(|(old, new)| old.canonical_track_id() != new.canonical_track_id())
+            .unwrap_or(previous.len());
+        let added = &candidate[index];
+        if let (Some(id), Some(source)) = (added.canonical_track_id(), added.source_id)
+            && added.instrument_id.is_some()
+            && added.source_receiver_index == Some(index)
+            && added.midi_source_index.is_none()
+            && added.clips.is_empty()
+            && !added.device_chain.iter().any(|device| {
+                matches!(
+                    device.definition,
+                    Some(hex_lattice::PreparedProcessorFactory::Foreign(_))
+                )
+            })
+            && !previous
+                .iter()
+                .any(|old| old.canonical_track_id() == Some(id) || old.source_id == Some(source))
+            && candidate
+                .iter()
+                .filter(|track| track.source_id == Some(source))
+                .count()
+                == 1
+            && previous[index..]
+                .iter()
+                .zip(&candidate[index + 1..])
+                .all(|(old, new)| old.canonical_track_id() == new.canonical_track_id())
+        {
+            return Some(id);
+        }
+    }
     let unconnected = |track: &Track| {
         track.clips.is_empty() && track.device_chain.is_empty() && track.midi_source_index.is_none()
     };
