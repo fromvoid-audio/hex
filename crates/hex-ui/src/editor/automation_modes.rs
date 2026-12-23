@@ -25,9 +25,9 @@ enum WriteStyle {
 #[derive(Default)]
 pub(in crate::editor) struct ConsoleAutomationState {
     pub(in crate::editor) pass: AutomationPassCoordinator,
-    /// Last live/latched display value per lane so controls remain highlighted
-    /// at their latched value after mouse-up until Stop or mode switch.
-    pub(in crate::editor) latched_values: BTreeMap<AutomationPassLaneKey, f32>,
+    /// Last discrete click per lane supplies both display value and the
+    /// earliest valid release when Stop arrives before the next callback.
+    latched_events: BTreeMap<AutomationPassLaneKey, AutomationPassEvent>,
     pub(super) graph_pair: Option<graph_pair::GraphPairTake>,
     pub(super) pending_graph: Option<(graph_pair::GraphPreview, super::pending_edit::Receipt)>,
     style: WriteStyle,
@@ -41,27 +41,27 @@ impl ConsoleAutomationState {
     }
 
     pub(in crate::editor) fn is_active(&self) -> bool {
-        self.graph_pair.is_some() || self.pass.is_active() || !self.latched_values.is_empty()
+        self.graph_pair.is_some() || self.pass.is_active() || !self.latched_events.is_empty()
     }
 
     pub(in crate::editor) fn has_latched(&self) -> bool {
         self.graph_pair.as_ref().is_some_and(|t| t.latched)
             || self.pass.has_latched_lanes()
-            || !self.latched_values.is_empty()
+            || !self.latched_events.is_empty()
     }
 
     pub(in crate::editor) fn latched_value(&self, key: AutomationPassLaneKey) -> Option<f32> {
-        self.latched_values.get(&key).copied()
+        self.latched_events.get(&key).map(|event| event.value)
     }
 
     pub(in crate::editor) fn is_lane_latched(&self, key: AutomationPassLaneKey) -> bool {
-        self.pass.is_lane_latched(key) || self.latched_values.contains_key(&key)
+        self.pass.is_lane_latched(key) || self.latched_events.contains_key(&key)
     }
 
     pub(in crate::editor) fn clear(&mut self) {
         self.graph_pair = None;
         self.pass.clear();
-        self.latched_values.clear();
+        self.latched_events.clear();
     }
 
     fn next_seq(&mut self) -> u64 {
@@ -120,7 +120,7 @@ impl EditorView {
             || self
                 .recording
                 .console_automation
-                .latched_values
+                .latched_events
                 .keys()
                 .copied()
                 .any(owns)
@@ -318,8 +318,8 @@ impl EditorView {
             Ok(None) => {
                 self.recording
                     .console_automation
-                    .latched_values
-                    .insert(key, value);
+                    .latched_events
+                    .insert(key, event);
             }
             Ok(Some(commit)) => {
                 if !commit.is_empty() {
@@ -356,6 +356,23 @@ impl EditorView {
             self.error = Some("automation clock unavailable · take still pending".into());
             return false;
         };
+        // A pass excludes its end. Give a same-frame latch click the same
+        // one-frame extent as a Touch toggle, including across loop wrap.
+        let end = if self
+            .recording
+            .console_automation
+            .latched_events
+            .values()
+            .any(|event| event.clock == end)
+        {
+            let Some(next) = toggle_end(end, project.loop_region()) else {
+                self.error = Some("automation clock exhausted · take still pending".into());
+                return false;
+            };
+            next
+        } else {
+            end
+        };
         let commit = match self.recording.console_automation.pass.flush_all(
             &project,
             end,
@@ -367,7 +384,7 @@ impl EditorView {
                 return false;
             }
         };
-        self.recording.console_automation.latched_values.clear();
+        self.recording.console_automation.latched_events.clear();
         if commit.is_empty() {
             return false;
         }
@@ -436,7 +453,18 @@ mod unit_tests {
         let mut state = ConsoleAutomationState::default();
         assert!(!state.is_active());
         assert!(!state.has_latched());
-        state.latched_values.insert(key, 1.0);
+        state.latched_events.insert(
+            key,
+            AutomationPassEvent {
+                sequence: 1,
+                clock: AutomationPassClock {
+                    performance_frame: 0,
+                    content_frame: 0,
+                    loop_pass: 0,
+                },
+                value: 1.0,
+            },
+        );
         assert!(state.is_active());
         assert!(state.has_latched());
         assert!(state.is_lane_latched(key));
@@ -646,7 +674,8 @@ mod unit_tests {
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
         let mut clicks = 0;
-        while clicks < 2 {
+        let mut final_frame = 0;
+        while clicks < 3 {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             editor.update(cx, |view, cx| {
                 view.tick(cx);
@@ -673,12 +702,54 @@ mod unit_tests {
                 });
                 let bypass =
                     state.latched_value(AutomationPassLaneKey::NativeDevice { device, target });
-                assert_eq!([mute, bypass], [Some(clicks as f32); 2]);
+                assert_eq!([mute, bypass], [Some((clicks % 2) as f32); 2]);
                 clicks += 1;
+                if clicks == 3 {
+                    final_frame = view.current_pass_clock().unwrap().content_frame;
+                    // Stop recording before another callback advances the clock.
+                    view.toggle_normal_record();
+                    assert!(view.error.is_none(), "{:?}", view.error);
+                    assert!(!view.recording.console_automation.has_latched());
+                }
             });
             assert!(
                 std::time::Instant::now() < deadline,
                 "switch recording timed out"
+            );
+            std::thread::yield_now();
+        }
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            let done = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "{:?}", view.error);
+                if view.worker_requests_pending != 0 || !view.pending_requests.is_empty() {
+                    return false;
+                }
+                let project = &view.state.as_ref().unwrap().project;
+                let mute = project.tracks()[0].mute_lane();
+                let bypass = project.main_devices()[0].automation_target(target).unwrap();
+                for (frame, value) in [
+                    (final_frame - 1, 1.0),
+                    (final_frame, 0.0),
+                    (final_frame + 1, 1.0),
+                ] {
+                    let beat = project.tempo_map().frame_to_beat(frame).unwrap();
+                    assert_eq!(mute.value_at(beat), Some(value), "mute at {frame}");
+                    assert_eq!(
+                        bypass.value_at(beat).unwrap().get(),
+                        value,
+                        "bypass at {frame}"
+                    );
+                }
+                true
+            });
+            if done {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "switch commit timed out"
             );
             std::thread::yield_now();
         }
