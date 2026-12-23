@@ -66,6 +66,14 @@ impl PlaybackRuntime {
     }
 }
 
+/// Diagnostic for an actual running reset at graph installation. A fallback
+/// carries the continuity refusal that triggered the second admission attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaybackRestart {
+    pub fallback: Option<crate::SessionPlaybackError>,
+    pub copied_compensation: bool,
+}
+
 /// Playback graph executing exclusively through [`PlaybackRuntime::Session`],
 /// with explicit refusal via [`PlaybackRuntime::Unavailable`] when runtime
 /// admission fails.

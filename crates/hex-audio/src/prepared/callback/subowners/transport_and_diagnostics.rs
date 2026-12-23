@@ -4,6 +4,7 @@ use super::*;
 pub(in crate::prepared) struct TransportAndDiagnostics {
     host_callback_entry: Option<Instant>,
     diagnostics: audio_diagnostics::TraceWriter,
+    output_trace_remaining: u8,
     action_writer: Option<action_outcomes::Writer>,
     commands: Consumer<QueuedCommand>,
     status: Arc<Status>,
@@ -29,6 +30,7 @@ impl TransportAndDiagnostics {
         Self {
             host_callback_entry: None,
             diagnostics,
+            output_trace_remaining: 0,
             action_writer: None,
             commands,
             status,
@@ -71,8 +73,34 @@ impl TransportAndDiagnostics {
 
     #[inline]
     pub fn push_diagnostic(&mut self, event: AudioDiagnosticEvent) {
+        if event.host_callback_entry.is_some()
+            && matches!(
+                event.kind,
+                AudioDiagnosticKind::PublicationAttempt | AudioDiagnosticKind::PublicationApplied
+            )
+        {
+            // 139 ms at 44.1 kHz / 128 frames, including delayed Main effects.
+            self.output_trace_remaining = 48;
+        }
         self.diagnostics
             .push(event, &self.status.diagnostics_dropped);
+    }
+
+    #[inline]
+    pub fn take_output_trace_slot(&mut self) -> bool {
+        if self.output_trace_remaining == 0 {
+            return false;
+        }
+        if !self
+            .status
+            .audio_diagnostics_flags()
+            .contains(AudioDiagnosticsFlags::PUBLICATION)
+        {
+            self.output_trace_remaining = 0;
+            return false;
+        }
+        self.output_trace_remaining -= 1;
+        true
     }
 
     #[inline]

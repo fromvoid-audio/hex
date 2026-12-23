@@ -58,6 +58,8 @@ pub struct Status {
     pub cpu_meter: crate::cpu_meter::CpuMeter,
     pub callback_max_ns: AtomicU64,
     pub deadline_misses: AtomicU64,
+    /// Nonfatal backend xruns, independent of our measured callback time.
+    pub(crate) output_xruns: AtomicU64,
     pub peak_left: AtomicU32,
     pub peak_right: AtomicU32,
     /// Callback-latched maximum peak bits accumulated between UI polls (drained on read).
@@ -375,6 +377,7 @@ impl Status {
             cpu_meter: crate::cpu_meter::CpuMeter::default(),
             callback_max_ns: AtomicU64::new(0),
             deadline_misses: AtomicU64::new(0),
+            output_xruns: AtomicU64::new(0),
             peak_left: AtomicU32::new(0),
             peak_right: AtomicU32::new(0),
             latched_peak_left: AtomicU32::new(0),

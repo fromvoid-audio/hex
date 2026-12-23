@@ -726,6 +726,7 @@ impl SessionPlayback {
                 linear_arrangement_export,
                 current_sampler_console: false,
                 candidate_admission_open: true,
+                restart_diagnostic: None,
                 require_continuous_insert: false,
                 hosted_move: None,
                 foreign_continuation: None,

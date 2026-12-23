@@ -124,6 +124,7 @@ impl SessionPlayback {
                     linear_arrangement_export,
                     current_sampler_console: _,
                     candidate_admission_open,
+                    restart_diagnostic: _,
                     require_continuous_insert: _,
                     hosted_move: _,
                     foreign_continuation,

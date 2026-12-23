@@ -176,6 +176,7 @@ pub(crate) struct HandoffPolicyState {
     pub(super) linear_arrangement_export: bool,
     pub(super) current_sampler_console: bool,
     pub(super) candidate_admission_open: bool,
+    pub(crate) restart_diagnostic: Option<crate::playback::PlaybackRestart>,
     pub(crate) require_continuous_insert: bool,
     pub(crate) hosted_move: Option<crate::playback::HostedMoveRequest>,
     pub(crate) foreign_continuation: Option<Box<crate::playback::StoredForeignContinuation>>,
