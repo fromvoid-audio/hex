@@ -513,6 +513,52 @@ mod unit_tests {
 
     #[cfg(feature = "ui-test-support")]
     #[gpui::test]
+    fn latch_mute_changes_the_sounding_track_before_stop(cx: &mut gpui::TestAppContext) {
+        let mut fixture = super::super::worker_ui_fixture::open_feedback(cx, true, false);
+        let editor = fixture.editor.clone();
+        let track = editor.update(cx, |view, _| {
+            view.recording.console_automation.latch_for_test();
+            view.toggle_play();
+            view.state.as_ref().unwrap().project.tracks()[0].id()
+        });
+        let mut block = [[0.0; 2]; 256];
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            fixture.backend.render(&mut block).unwrap();
+            if editor.update(cx, |view, cx| {
+                view.tick(cx);
+                view.current_pass_clock().is_some()
+            }) && block.iter().flatten().any(|v| v.abs() > 0.001)
+            {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+        }
+        editor.update(cx, |view, _| {
+            view.recording.mode.set_normal_record(true);
+            view.toggle_automation_record();
+        });
+        for muted in [true, false] {
+            editor.update(cx, |view, _| {
+                view.toggle_mute(track);
+                assert!(view.recording.console_automation.has_latched());
+            });
+            for _ in 0..3 {
+                fixture.backend.render(&mut block).unwrap();
+                editor.update(cx, |view, cx| {
+                    view.tick(cx);
+                    assert!(view.error.is_none(), "{:?}", view.error);
+                });
+            }
+            let peak = block.iter().flatten().fold(0.0_f32, |p, v| p.max(v.abs()));
+            assert_eq!(peak < 1e-6, muted, "muted={muted}, peak={peak}");
+        }
+        editor.update(cx, |view, _| view.stop());
+        fixture.finish(cx);
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
     fn latched_mute_and_bypass_commit_on_both_sides_of_a_loop_wrap(cx: &mut gpui::TestAppContext) {
         use hex_lattice_contract::{DeviceAutomationTarget, NativeDeviceMetadata};
         use hex_project::TrackCommand;
