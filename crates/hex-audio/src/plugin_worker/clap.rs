@@ -68,7 +68,11 @@ impl ClapWorker {
     pub fn start(effect: InstalledClapEffect) -> Result<(Self, Callback), String> {
         let (control, callback, worker) = channel(effect.binding(), effect.quantum_frames())
             .map_err(|e| format!("clap channel refused: {e:?}"))?;
-        let editor = Arc::new(AtomicU8::new(CLOSED));
+        let editor = Arc::new(AtomicU8::new(if effect.editor_active() {
+            OPEN
+        } else {
+            CLOSED
+        }));
         let captures = Arc::new(crossbeam_queue::ArrayQueue::new(1));
         let instance = Instance {
             captures: Arc::clone(&captures),
@@ -151,6 +155,10 @@ impl ClapWorker {
     pub fn owns_callback(&self, callback: &Callback) -> bool {
         callback.matches_control(&self.reaper.control)
     }
+    pub(crate) fn revoked_for_stop(&self) -> bool {
+        self.reaper.control.was_revoked_for_stop()
+            && !self.reaper.completed.has_failure_diagnostic()
+    }
     pub fn is_revoked(&self) -> bool {
         self.reaper.control.is_revoked()
     }
@@ -180,8 +188,11 @@ impl ClapWorker {
         self.reaper.wake_worker();
         Ok(())
     }
+    pub fn finish(self) -> Result<hex_lattice_contract::NativeDeviceState, String> {
+        self.into_effect()?.finish()
+    }
     /// Stop the queue first, then recover the original effect on control.
-    pub fn finish(mut self) -> Result<hex_lattice_contract::NativeDeviceState, String> {
+    pub(crate) fn into_effect(mut self) -> Result<InstalledClapEffect, String> {
         self.reaper
             .join_on_control()
             .map_err(|e| format!("clap worker failed: {e:?}"))?;
@@ -190,6 +201,6 @@ impl ClapWorker {
         else {
             return Err("clap worker lost its session".into());
         };
-        instance.effect.finish()
+        Ok(instance.effect)
     }
 }

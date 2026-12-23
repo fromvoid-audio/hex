@@ -118,6 +118,7 @@ impl InstalledClapSource<'_> {
             latency: ready.latency_frames,
             tail: ready.tail_frames,
             sequence: 0,
+            frame_origin: 0,
         })
     }
 }
@@ -145,6 +146,7 @@ pub struct InstalledClapEffect {
     latency: u32,
     tail: u32,
     sequence: u64,
+    frame_origin: u64,
 }
 
 impl InstalledClapEffect {
@@ -189,6 +191,9 @@ impl InstalledClapEffect {
         }
         Ok(())
     }
+    pub fn editor_active(&self) -> bool {
+        self.session.active_gui_gen().is_some()
+    }
     pub fn close_editor(&mut self) -> Result<(), String> {
         if self.session.active_gui_gen().is_some() {
             self.session.gui_destroy().map_err(|e| e.to_string())?;
@@ -223,6 +228,29 @@ impl InstalledClapEffect {
         self.tail
     }
 
+    /// The helper counts frames for its entire lifetime. Each returned graph
+    /// starts a new transport sequence at zero while retaining the same editor.
+    pub fn renew_on_control(&mut self, next: Binding) -> Result<(), String> {
+        if next.root != self.binding.root
+            || next.instance != self.binding.instance
+            || next.graph < self.binding.graph
+            || next.epoch <= self.binding.epoch
+        {
+            return Err("invalid clap renewal binding".into());
+        }
+        let origin = self
+            .sequence
+            .checked_mul(u64::from(self.quantum))
+            .and_then(|n| self.frame_origin.checked_add(n))
+            .ok_or("clap frame clock exhausted")?;
+        self.session
+            .reset(self.session.token())
+            .map_err(|e| e.to_string())?;
+        self.frame_origin = origin;
+        self.sequence = 0;
+        self.binding = next;
+        Ok(())
+    }
     /// Worker only. Transport fault revokes this epoch, with no request replay.
     pub fn process(&mut self, mut block: Block) -> Result<Block, Fault> {
         block.valid(self.binding, self.quantum, self.sequence)?;
@@ -253,7 +281,7 @@ impl InstalledClapEffect {
             .map_err(|_| Fault::Protocol)?;
         if output.left.len() != n
             || output.right.len() != n
-            || output.start_frame != block.first_frame
+            || Some(output.start_frame) != self.frame_origin.checked_add(block.first_frame)
             || output.latency_frames != self.latency
         {
             return Err(Fault::Protocol);

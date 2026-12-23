@@ -42,7 +42,7 @@ impl Custody {
                 || slot.endpoint_loaned
                 || slot.endpoint_return.is_some()
                 || slot.cancellation_requested
-                || slot.cancellation.is_none()
+                || (slot.cancellation.is_none() && !matches!(cell.owner, Some(Owner::Clap(_))))
                 || bank.publication.references_native_source(index)
                 || cell.pending
                 || cell.first_panic.is_some()
@@ -51,6 +51,53 @@ impl Custody {
                 || cell.disposal.is_some()
             {
                 return Err(NativeControlError::EpochRequiresOriginalGraphReturn);
+            }
+            if let Some(Owner::Clap(effect)) = cell.owner.as_ref() {
+                if editor_reservation.is_some()
+                    || slot.retiring_edit_reserved
+                    || effect.loaned()
+                    || effect.binding() != previous
+                    || slot.identity != Some(effect.identity())
+                    || slot.processor != Some(effect.prepared())
+                {
+                    return Err(NativeControlError::failed("clap epoch custody differs"));
+                }
+                let binding = Binding {
+                    graph,
+                    epoch: bank.sources.next_epoch,
+                    ..previous
+                };
+                if binding.epoch <= previous.epoch {
+                    return Err(NativeControlError::failed("clap epoch must advance"));
+                }
+                bank.sources.next_epoch = binding
+                    .epoch
+                    .checked_add(1)
+                    .ok_or_else(|| NativeControlError::failed("clap epoch exhausted"))?;
+                bank.sources.slots[index].starting = true;
+                drop(bank);
+                let cell = &mut work.sources.cells[index];
+                let result = Self::renew_clap(cell.owner.take(), binding);
+                let mut bank = lock(&self.bank);
+                let closing = bank.closing;
+                let slot = &mut bank.sources.slots[index];
+                slot.starting = false;
+                match result {
+                    Ok(renewed) => {
+                        slot.processor = Some(renewed.prepared());
+                        cell.owner = Some(Owner::Clap(renewed));
+                        if closing || slot.retiring {
+                            slot.retiring = true;
+                            return Err(NativeControlError::EpochOutputClosing);
+                        }
+                        slot.binding = Some(binding);
+                        return Ok(binding);
+                    }
+                    Err(error) => {
+                        *slot = Slot::vacant();
+                        return Err(NativeControlError::failed(error));
+                    }
+                }
             }
             let Some(Owner::Effect(effect)) = cell.owner.as_ref() else {
                 return Err(NativeControlError::failed(
