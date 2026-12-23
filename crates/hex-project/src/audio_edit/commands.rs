@@ -176,6 +176,12 @@ pub(crate) fn trim_view(
     frame: u64,
     tempo: &TempoMap,
 ) -> Result<Clip, Invalid> {
+    let recovered = if edge == TrimEdge::Right {
+        recover_pitch_tail(clip, frame, tempo)?
+    } else {
+        None
+    };
+    let clip = recovered.as_ref().unwrap_or(clip);
     let mut result = trim_view_source(clip, edge, frame, tempo)?;
     retain_outer_fade_crop_context(clip, &mut result, tempo)?;
     Ok(result)
@@ -444,7 +450,11 @@ pub(crate) fn apply(
             if !(-4_800..=4_800).contains(&cents) {
                 return Err(Invalid("audio pitch must be within -4800..4800 cents"));
             }
+            let resize = cents < 0 || edit.domain.pitch_cents < 0;
             Arc::make_mut(&mut edit.domain).pitch_cents = cents;
+            if resize {
+                retain_unwarped_tail(edit, project.tempo_map())?;
+            }
         }
         ClipCommand::SetAudioClipMusical { enabled, .. } => {
             if enabled {
@@ -465,6 +475,9 @@ pub(crate) fn apply(
                 domain.warp_enabled = true;
             } else {
                 Arc::make_mut(&mut edit.domain).warp_enabled = false;
+                if edit.domain.pitch_cents < 0 {
+                    retain_unwarped_tail(edit, project.tempo_map())?;
+                }
             }
         }
         ClipCommand::SetAudioClipSampleBpm { tempo, .. } => {
@@ -523,6 +536,82 @@ pub(crate) fn apply(
     validate_clip(project, &clip)?;
     crate::clip_group::replace_audio(project, clip)
 }
+
+/// Older full-file edits stored only the gate. Recover their implicit event
+/// on an explicit extension, leaving opened projects and authored crops alone.
+pub(super) fn recover_pitch_tail(
+    clip: &Clip,
+    end: u64,
+    tempo: &TempoMap,
+) -> Result<Option<Clip>, Invalid> {
+    if end <= clip.start().saturating_add(clip.duration())
+        || !clip.audio_edit().is_some_and(|edit| {
+            edit.domain.pitch_cents < 0
+                && edit.placement.is_none()
+                && edit.is_plain_pitch_source(clip)
+        })
+    {
+        return Ok(None);
+    }
+    let mut recovered = clip.clone();
+    if let Some(edit) = recovered.audio_edit_mut() {
+        retain_unwarped_tail(edit, tempo)?;
+    }
+    Ok(Some(recovered))
+}
+
+/// A pitch drag changes the full one-shot event, never its Arrangement gate.
+/// Crops, explicit event sequences and repeats have their own authored bounds.
+fn retain_unwarped_tail(edit: &mut AudioClipEdit, tempo: &TempoMap) -> Result<(), Invalid> {
+    let domain = &edit.domain;
+    if domain.warp_enabled
+        || domain.looping
+        || domain.events.is_some()
+        || domain.musical_event_source.is_some()
+        || edit.content_view.is_some()
+        || edit.processing_projection.is_some()
+        || edit.view_start != 0
+        || edit.view_end != domain.clock.length()
+        || edit
+            .placement
+            .is_some_and(|p| p.mode != AudioViewMode::Once || p.cycle_phase != 0)
+    {
+        return Ok(());
+    }
+
+    // Long files keep their streaming-only pitch representation.
+    let frames = edit.unwarped_source_frames().max(domain.source_length);
+    if frames > MAX_AUDIO_DOMAIN_FRAMES {
+        return Ok(());
+    }
+    let clock = match domain.clock {
+        AudioDomainClock::Frames(_) => AudioDomainClock::Frames(frames),
+        AudioDomainClock::Beats(_) => {
+            let tempo = edit.processing_tempo(tempo);
+            let origin = edit.processing_origin()?;
+            let end = audio_projection_beat(
+                tempo,
+                audio_projection_frame(tempo, origin)? + i128::from(frames),
+            )?;
+            let ticks =
+                u64::try_from(end - origin).map_err(|_| Invalid("audio pitch extent overflow"))?;
+            AudioDomainClock::Beats(BeatTime::from_raw(ticks))
+        }
+    };
+    if edit.loop_range.is_some_and(|(_, end)| end > clock.length()) {
+        return Ok(());
+    }
+    let outer_length = edit.placement.map_or(domain.clock, |p| p.outer_length);
+    edit.view_end = clock.length();
+    edit.placement = (outer_length != clock).then_some(AudioViewPlacement {
+        mode: AudioViewMode::Once,
+        outer_length,
+        cycle_phase: 0,
+    });
+    Arc::make_mut(&mut edit.domain).clock = clock;
+    Ok(())
+}
+
 pub(crate) fn validate_clip(project: &crate::Project, clip: &Clip) -> Result<(), Invalid> {
     let frames = project
         .asset(clip.asset)

@@ -3138,3 +3138,63 @@ fn long_recording_split_with_auto_fades_stays_file_backed() {
     );
     verified(reopened.state.canonical_audio_source.as_ref().unwrap());
 }
+
+#[test]
+fn unwarped_pitch_publishes_the_stretched_waveform_and_recovers_the_last_hit() {
+    use hex_project::{AudioViewResizeOperation, ClipCommand};
+    let files = Files::new();
+    let path = files.wav("two-hits.wav", 44_100, 8_000, 0);
+    let mut bytes = fs::read(&path).unwrap();
+    for frame in [1_000, 7_500] {
+        let start = 44 + 2 * frame;
+        bytes[start..start + 2].copy_from_slice(&16_384_i16.to_le_bytes());
+    }
+    fs::write(&path, &bytes).unwrap();
+    let service = Service::new(44_100, 16, 16).unwrap();
+    next(&service);
+    let new = || Request::NewWithAudioMode {
+        mode: DocumentAudioMode::Resident,
+        reservation: Some(reservation(4)),
+    };
+    run(&service, new());
+    let imported = run(&service, Request::Import(path.clone()));
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+    verified(imported.state.canonical_audio_source.as_ref().unwrap());
+    let edit = |command: ClipCommand| run(&service, Request::Edit(command.into()));
+    for (cents, stretch) in [(-1200, 2), (-2400, 4), (-1200, 2)] {
+        let pitched = edit(ClipCommand::SetAudioClipPitch { clip, cents });
+        let wave = pitched
+            .state
+            .audio_clip_waveforms
+            .get(&clip)
+            .expect("pitched file waveform");
+        assert_eq!(wave.length, 8_000);
+        let full = &wave.preview_root.as_ref().unwrap().waveform;
+        assert_eq!(full.source_frames(), 8_000 * stretch);
+        let tail = 7_500 * stretch;
+        assert!(full.peaks_for_frames(tail, tail + 1).unwrap()[0].max > 0.4);
+        let peak = |at| wave.waveform.peaks_for_frames(at, at + 1).unwrap()[0].max;
+        assert!(peak(1_000 * stretch) > 0.4);
+        assert!(peak(1000).abs() < 0.01);
+    }
+    let extended = edit(ClipCommand::ResizeAudioClipView {
+        clip,
+        operation: AudioViewResizeOperation::OuterEnd {
+            project_frame: 16_000,
+        },
+    });
+    let check_tail = |state: &ViewState| {
+        let wave = &state.audio_clip_waveforms[&clip];
+        assert_eq!(wave.length, 16_000);
+        let hit = wave.waveform.bounded_samples(15_000..15_001, 1).unwrap();
+        assert!(hit[0][0] > 0.4);
+    };
+    check_tail(&extended.state);
+    let saved = files.0.join("pitched.hex");
+    run(&service, Request::SaveNew(saved.clone()));
+    run(&service, new());
+    let opened = run(&service, Request::Open(saved));
+    assert_eq!(opened.state.project, extended.state.project);
+    check_tail(&opened.state);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}

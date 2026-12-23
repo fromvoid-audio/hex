@@ -217,7 +217,7 @@ pub(crate) fn prepare_with_waveforms_using_options(
     let run = || {
         transforms.transaction(|| {
             let prepared = prepare()?;
-            if prepared.arrangement().audio_clip_views().is_empty() {
+            if prepared.arrangement().audio_clip_views().is_empty() && media.verified.is_empty() {
                 return Ok((prepared, BTreeMap::new()));
             }
             // At most 262144 leaf bins per accepted revision (plus bounded pyramid
@@ -225,8 +225,24 @@ pub(crate) fn prepare_with_waveforms_using_options(
             // Only placed or directed clips can request a separate preview root.
             // Index those once; Project::clip scans every Arrangement track.
             let mut preview_clips = Vec::new();
+            let mut pitched = Vec::new();
             for clip in project.tracks().iter().flat_map(|track| track.clips()) {
-                if clip
+                // Direct file pitch streams have no resident prepared clip view.
+                // Reuse the verified source summary without decoding the file again.
+                if let Some(edit) = clip.audio_edit()
+                    && edit.domain.pitch_cents < 0
+                    && let Some(source) = media
+                        .verified
+                        .get(&clip.asset())
+                        .and_then(|file| file.cached_waveform())
+                    && !project.asset_offline(clip.asset())
+                    && crate::audio_sources::plain_pitch_requirement(project, clip).is_some()
+                {
+                    pitched.try_reserve(1).map_err(|_| {
+                        hex_engine::Invalid("pitch waveform index allocation failed")
+                    })?;
+                    pitched.push((clip, edit, source));
+                } else if clip
                     .audio_edit()
                     .is_some_and(|edit| edit.placement.is_some() || edit.content_view.is_some())
                 {
@@ -260,6 +276,7 @@ pub(crate) fn prepare_with_waveforms_using_options(
                     .arrangement()
                     .audio_clip_views()
                     .len()
+                    .saturating_add(pitched.len())
                     .saturating_add(preview_roots)
                     .saturating_add(repeat_roots)
                     .max(1))
@@ -274,6 +291,12 @@ pub(crate) fn prepare_with_waveforms_using_options(
             let mut old_by_root: Option<HashMap<(usize, WaveformShape, usize), Arc<Waveform>>> =
                 None;
             let mut next = BTreeMap::new();
+            for (clip, edit, source) in pitched {
+                next.insert(
+                    clip.id(),
+                    pitched_waveform(clip, edit, source, requested_bins)?,
+                );
+            }
             let mut musical_tempo = None;
             let mut event_roots: HashMap<usize, EventWaveformRoot> = HashMap::new();
             let mut section_views = HashMap::new();
@@ -825,4 +848,60 @@ pub(crate) fn tuning_prepared_transition(
     } else {
         Ok(prepared)
     }
+}
+
+/// Map the full source summary to the slower playback clock. The Arrangement
+/// reads only the gate, while the event editor can inspect the complete tail.
+fn pitched_waveform(
+    clip: &hex_project::Clip,
+    edit: &hex_project::AudioClipEdit,
+    source: &Waveform,
+    requested_bins: usize,
+) -> Result<service::AudioClipWaveform, hex_engine::Invalid> {
+    let invalid = || hex_engine::Invalid("invalid pitched waveform extent");
+    let frames = usize::try_from(edit.unwarped_source_frames()).map_err(|_| invalid())?;
+    let count = requested_bins.min(source.bins().len());
+    let mut peaks = Vec::new();
+    peaks
+        .try_reserve_exact(count)
+        .map_err(|_| hex_engine::Invalid("pitch waveform allocation failed"))?;
+    let original = source.source_frames();
+    if let Some(grouped) = source.evenly_grouped_peaks(count)
+        && (count == source.bins().len() || original.is_multiple_of(source.bins().len()))
+    {
+        peaks.extend_from_slice(grouped);
+    } else {
+        // The summary grid gives one extra frame to each leading remainder bin.
+        let boundary = |i: usize| i * (original / count) + i.min(original % count);
+        for i in 0..count {
+            peaks.push(
+                source
+                    .peaks_for_frames(boundary(i), boundary(i + 1))
+                    .ok_or_else(invalid)?,
+            );
+        }
+    }
+    let mut waveform =
+        Waveform::from_preview_peaks(original, frames, peaks).map_err(|_| invalid())?;
+    if source.has_identical_channels() {
+        waveform = waveform.with_identical_channels().map_err(|_| invalid())?;
+    }
+    let waveform = Arc::new(waveform);
+    Ok(service::AudioClipWaveform {
+        preview_root: edit.placement.map(|_| service::AudioPreviewWaveform {
+            waveform: Arc::clone(&waveform),
+            origin: 0,
+        }),
+        event_source: Some(service::AudioEventSourceWaveform {
+            waveform: Arc::clone(&waveform),
+            musical_clock: None,
+            repeat: None,
+            occurrences: None,
+        }),
+        waveform,
+        offset: 0,
+        length: clip.duration(),
+        neutral_musical: None,
+        event_sources: None,
+    })
 }
