@@ -272,6 +272,7 @@ impl EditorView {
         let looping = loop_handles::audio_repeats(&preview_clip);
         if self.track_body_height(track_id) > crate::editor::track_layout::HEADER_ONLY_HEIGHT
             && let Some(waveform) = crate::editor::waveform::preview_waveform_view_cached(
+                &state.project,
                 crate::editor::waveform::WaveformPreview {
                     original: &original_clip,
                     preview: &preview_clip,

@@ -58,8 +58,16 @@ fn trim_preview_requires_matching_accepted_processing_root(_cx: &mut TestAppCont
         prepared: Some(&prepared),
         ink: crate::theme::ActiveTheme::default().color(crate::theme::PaletteRole::Waveform),
     };
+    let accepted = canonical.project().clone();
     let check = |request| {
-        super::preview_waveform_view_cached(request, 4_103, 96_000, Default::default(), None)
+        super::preview_waveform_view_cached(
+            &accepted,
+            request,
+            4_103,
+            96_000,
+            Default::default(),
+            None,
+        )
     };
     assert!(
         check(request).is_some(),

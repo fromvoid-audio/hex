@@ -178,6 +178,7 @@ fn retained_audio_trim_paints_fade_at_the_new_edge_through_ack(cx: &mut TestAppC
     assert!(held.right() < before.right());
     visual.simulate_mouse_up(target, MouseButton::Left, mods);
     visual.run_until_parked();
+    assert!(visual.debug_bounds("clip-waveform-body").is_some());
     let released = visual
         .debug_bounds(shade)
         .expect("fade is painted at release");
@@ -190,6 +191,7 @@ fn retained_audio_trim_paints_fade_at_the_new_edge_through_ack(cx: &mut TestAppC
             Some(&preview)
         );
     });
+    assert!(visual.debug_bounds("clip-waveform-body").is_some());
     let committed = visual
         .debug_bounds(shade)
         .expect("fade is painted after acknowledgement");
