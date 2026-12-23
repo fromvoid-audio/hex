@@ -140,6 +140,9 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn start_open_picker(&mut self) -> Option<(u64, u64)> {
+        if self.console_pass_blocks_replacement() {
+            return None;
+        }
         if self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.saving_project

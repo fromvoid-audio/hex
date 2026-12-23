@@ -104,6 +104,16 @@ pub(super) fn install_project_actions(cx: &mut gpui::App) {
 }
 
 impl EditorView {
+    // A console latch can remain active without a device gesture or pending
+    // worker edit. Its target IDs belong only to the current document.
+    fn console_pass_blocks_replacement(&mut self) -> bool {
+        if !self.recording.console_automation.is_active() {
+            return false;
+        }
+        self.error = Some("stop or disarm automation recording before changing projects".into());
+        true
+    }
+
     pub(super) fn open_dialog(
         &mut self,
         mode: hex_session::DocumentAudioMode,
@@ -194,6 +204,9 @@ impl EditorView {
         path: std::path::PathBuf,
         mode: hex_session::DocumentAudioMode,
     ) {
+        if self.console_pass_blocks_replacement() {
+            return;
+        }
         if path.as_os_str().len() > 4_096 {
             self.error = Some("project path exceeds the 4096-byte limit".into());
             return;
@@ -255,6 +268,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.console_pass_blocks_replacement() {
+            return;
+        }
         if self.persistence.opening_project
             || self.persistence.project_open.busy()
             || self.persistence.pending_open_path.is_some()
@@ -302,6 +318,9 @@ impl EditorView {
     }
 
     pub(super) fn begin_open_request(&mut self, request: Request) -> bool {
+        if self.console_pass_blocks_replacement() {
+            return false;
+        }
         if self.persistence.project_open.busy() {
             self.error =
                 Some("finish the current project action before replacing the project".into());
