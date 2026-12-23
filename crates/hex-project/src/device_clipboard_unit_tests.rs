@@ -333,3 +333,72 @@ fn serial_clipboard_refusals_preserve_media_ids_and_redo() {
     );
     assert!(!other_rate.can_undo());
 }
+
+#[test]
+fn remove_devices_includes_midi_processors_in_one_undo() {
+    let (mut editor, owner, ids, _) = fixture(2);
+    let DeviceChainOwner::Track(track) = owner else {
+        panic!("track")
+    };
+    let mut processors = Vec::new();
+    for shift in [0, 7] {
+        let state = hex_lattice_contract::NativeDeviceState::new(
+            hex_lattice_contract::DeviceTypeId::from_static("hex.midi.pitch"),
+            1,
+            vec![shift, 0, 127, 0],
+        )
+        .unwrap();
+        let Created::Device(id) = editor
+            .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
+                track,
+                state,
+            }))
+            .unwrap()
+        else {
+            panic!("processor")
+        };
+        processors.push(id);
+    }
+    let before = editor.project().clone();
+    let remove = |ids: &[DeviceId]| {
+        Command::from(crate::DeviceCommand::RemoveDevices {
+            owner,
+            selected: DeviceSelectionIds::new(ids).unwrap(),
+        })
+    };
+    editor.execute(remove(&[processors[0], ids[0]])).unwrap();
+    let after = editor.project().clone();
+    let result = after.track(track).unwrap();
+    assert_eq!(
+        result
+            .midi_processors()
+            .iter()
+            .map(Device::id)
+            .collect::<Vec<_>>(),
+        [processors[1]]
+    );
+    assert_eq!(
+        result.devices().iter().map(Device::id).collect::<Vec<_>>(),
+        [ids[3]]
+    );
+    assert!(editor.execute(remove(&[processors[1], ids[0]])).is_err());
+    assert_eq!(editor.project(), &after);
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &after);
+    assert!(editor.undo());
+
+    editor.execute(remove(&processors)).unwrap();
+    assert!(
+        editor
+            .project()
+            .track(track)
+            .unwrap()
+            .midi_processors()
+            .is_empty()
+    );
+    assert_eq!(devices(editor.project(), owner), devices(&before, owner));
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+}

@@ -200,6 +200,38 @@ pub(crate) fn remove(
     owner: DeviceChainOwner,
     selected: &DeviceSelectionIds,
 ) -> Result<Created, Invalid> {
+    // Pre-instrument processors are individual devices outside the clipboard's
+    // serial units. Validate the entire selection before removing either kind.
+    if let DeviceChainOwner::Track(id) = owner
+        && let Some(track) = project.track(id)
+        && !track.midi_processors().is_empty()
+    {
+        let (processors, units): (Vec<_>, Vec<_>) =
+            selected.ids().iter().copied().partition(|id| {
+                track
+                    .midi_processors()
+                    .iter()
+                    .any(|device| device.id() == *id)
+            });
+        if !processors.is_empty() {
+            if !units.is_empty() {
+                remove_units(project, owner, &DeviceSelectionIds::new(&units)?)?;
+            }
+            for id in processors {
+                project.apply(Command::from(crate::DeviceCommand::RemoveDevice(id)))?;
+            }
+            return Ok(Created::None);
+        }
+    }
+    remove_units(project, owner, selected)?;
+    Ok(Created::None)
+}
+
+fn remove_units(
+    project: &mut Project,
+    owner: DeviceChainOwner,
+    selected: &DeviceSelectionIds,
+) -> Result<(), Invalid> {
     let captured = project.capture_devices(owner, selected)?;
     // An ancestor's RemoveDevice already removes its captured descendants.
     for member in &captured.members {
@@ -222,7 +254,7 @@ pub(crate) fn remove(
         };
         project.apply(command)?;
     }
-    Ok(Created::None)
+    Ok(())
 }
 
 pub(crate) fn paste(
