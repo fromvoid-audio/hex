@@ -688,23 +688,7 @@ impl EditorView {
     pub(super) fn toggle_mute(&mut self, track: TrackId) {
         let selected = self.selected_track_ids();
         let multi = selected.len() > 1 && selected.contains(&track);
-        if !multi
-            && let Some(current_muted) = self
-                .state
-                .as_ref()
-                .and_then(|s| s.project.track(track))
-                .map(|t| {
-                    let key = hex_session::automation_pass::AutomationPassLaneKey::TrackMixer {
-                        track,
-                        target: hex_project::MixerLaneTarget::Mute,
-                    };
-                    self.recording
-                        .console_automation
-                        .latched_value(key)
-                        .map_or(t.muted(), |v| v >= 0.5)
-                })
-            && self.try_record_live_mute_toggle(track, !current_muted)
-        {
+        if !multi && self.try_record_live_mute_toggle(track) {
             return;
         }
         let command = if multi {
