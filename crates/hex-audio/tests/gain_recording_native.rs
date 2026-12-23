@@ -151,6 +151,62 @@ fn callback_scope(action: impl FnOnce()) {
 }
 
 #[test]
+fn armed_gain_and_pan_touches_remain_independent() {
+    check_concurrent_touches(fixture(), [0.0, 0.0], 0);
+}
+
+#[cfg(feature = "allocation-probe")]
+#[test]
+fn compensated_armed_gain_and_pan_touches_remain_independent() {
+    check_concurrent_touches(compensated_fixture(false), [0.25, -0.5], 7);
+}
+
+fn check_concurrent_touches(
+    (mut control, mut callback, gain): (prepared::Control, prepared::Callback, Target),
+    other_track: [f32; 2],
+    delay: usize,
+) {
+    let pan = Target {
+        control: hex_engine::MixerRecordingControl::Balance,
+        gesture_serial: 2,
+        ..gain
+    };
+    let mut previous = [0.0; 2];
+    let mut check = |expected: [f32; 2]| {
+        let mut output = [[0.0; 2]; 256];
+        for block in output.chunks_mut(16) {
+            callback_scope(|| {
+                callback.begin_block();
+                callback.render(block).unwrap();
+                callback.finish_gain_recording_quantum(true);
+            });
+        }
+        // Each gesture changes one control at a time over five milliseconds.
+        for (i, frame) in output.iter().enumerate() {
+            let progress = (i + 1).saturating_sub(delay).min(240) as f32 / 240.0;
+            for ch in 0..2 {
+                let value = previous[ch] + (expected[ch] - previous[ch]) * progress;
+                assert!(
+                    (frame[ch] - other_track[ch] - value).abs() < 1e-6,
+                    "frame {i}, channel {ch}: {frame:?}, expected {value} before summing"
+                );
+            }
+        }
+        previous = expected;
+    };
+    control.gain_recording.begin(gain, 0.8).unwrap();
+    check([0.2, -0.4]);
+    control.gain_recording.begin(pan, 1.0).unwrap();
+    check([0.0, -0.4]);
+    control.gain_recording.change_for(gain, 0.4).unwrap();
+    check([0.0, -0.2]);
+    control.gain_recording.release_for(pan).unwrap();
+    check([0.1, -0.2]);
+    control.gain_recording.release_for(gain).unwrap();
+    check([0.0, 0.0]);
+}
+
+#[test]
 fn unchanged_touch_input_survives_multiple_callback_quantums() {
     let (mut control, mut callback, target) = fixture();
     control.gain_recording.begin(target, 0.8).unwrap();
@@ -356,7 +412,7 @@ fn compensated_touch_waits_for_the_main_sample_and_preserves_release_to_read() {
 }
 
 #[cfg(feature = "allocation-probe")]
-fn check_compensated_touch(automated: bool) {
+fn compensated_fixture(automated: bool) -> (prepared::Control, prepared::Callback, Target) {
     use hex_lattice::{NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentRegistry};
     use hex_lattice_contract::NativeDeviceMetadata;
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
@@ -449,6 +505,12 @@ fn check_compensated_touch(automated: bool) {
         gesture_serial: 1,
         sample_rate: 48000,
     };
+    (control, callback, target)
+}
+
+#[cfg(feature = "allocation-probe")]
+fn check_compensated_touch(automated: bool) {
+    let (mut control, mut callback, target) = compensated_fixture(automated);
     control.gain_recording.begin(target, 0.8).unwrap();
     let mut output = [[0.0; 2]; 4];
     callback_scope(|| {

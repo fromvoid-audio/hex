@@ -273,7 +273,7 @@ impl SessionPlayback {
             compensation.fader_mix_override_split(
                 track,
                 index,
-                live_mixer.gain,
+                live_mixer.gain.or(live_gain),
                 live_mixer.balance,
                 live_mixer.muted,
             )
