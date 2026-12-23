@@ -54,12 +54,15 @@ pub(super) fn history_needs_replacement(session: &Session, redo: bool) -> bool {
                             || (!session.media.contains_key(&id)
                                 && !session.verified_sources.contains_key(&id)))
                         && !session.native_assets.contains(id)
-                        // The reference player owns its own decoded media. A retained
-                        // reference is not a missing clip or device binding.
+                        // Retained and superseded references have no engine binding.
+                        // Restore through normal verification if the reference changes
+                        // ownership or either snapshot uses the asset for playback.
                         && !(source.asset(id) == Some(asset)
                             && !source.asset_offline(id)
-                            && super::reference_audio::is_reference_only_asset(target, id)
-                            && super::reference_audio::is_reference_only_asset(source, id))
+                            && source.reference_track().is_some_and(|r| r.asset == id)
+                                == target.reference_track().is_some_and(|r| r.asset == id)
+                            && super::reference_audio::has_no_playback_binding(target, id)
+                            && super::reference_audio::has_no_playback_binding(source, id))
                 })
         })
         .unwrap_or(false)

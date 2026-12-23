@@ -186,6 +186,12 @@ pub(crate) fn is_reference_only_asset(project: &Project, asset: AssetId) -> bool
     {
         return false;
     }
+    has_no_playback_binding(project, asset)
+}
+
+/// Earlier reference imports can remain in the asset catalog after the
+/// reference changes. They require no clip or device playback resources.
+pub(super) fn has_no_playback_binding(project: &Project, asset: AssetId) -> bool {
     for track in project.tracks() {
         if track.frozen().is_some_and(|frozen| frozen.asset == asset) {
             return false;

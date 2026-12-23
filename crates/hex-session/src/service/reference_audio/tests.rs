@@ -346,3 +346,57 @@ fn reference_zoom_separates_adjacent_transients_inside_one_overview_bin() {
     let detail = wave.bounded_samples(start..start + 2, 2).unwrap();
     assert_eq!(detail, &[[0.5; 2], [-0.25; 2]]);
 }
+
+#[test]
+fn replacing_reference_keeps_soloed_duplicate_history_in_place() {
+    let dir = TestDir::new();
+    let service = Service::new(48_000, 32, 1_000_000).unwrap();
+    service
+        .events
+        .recv_timeout(crate::test_wait::HANG_BOUND)
+        .unwrap();
+    for (name, sample) in [("first.wav", 400), ("second.wav", 800)] {
+        let path = dir.0.join(name);
+        std::fs::write(&path, wav_mono_at_rate(48_000, &[sample; 256])).unwrap();
+        let event = run(&service, Request::ImportReferenceTrack { path });
+        assert!(event.error.is_none(), "{:?}", event.error);
+    }
+    let edit = |command| {
+        let event = run(&service, Request::Edit(command));
+        assert!(event.error.is_none(), "{:?}", event.error);
+        assert!(!event.project_replaced);
+        event
+    };
+    let added = edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
+        name: "lead".into(),
+    }));
+    assert_eq!(added.state.project.assets().count(), 2);
+    let track = added.state.project.tracks().last().unwrap().id();
+    edit(Command::from(TrackCommand::ToggleSolo {
+        track,
+        exclusive: true,
+    }));
+    let duplicated = edit(Command::from(TrackCommand::DuplicateTracks {
+        tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+        without_clips: false,
+    }));
+    let copy = duplicated.state.project.tracks().last().unwrap().id();
+    assert_ne!(copy, track);
+    for (request, present) in [(Request::Undo, false), (Request::Redo, true)] {
+        let event = run(&service, request);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        assert!(
+            !event.project_replaced,
+            "ordinary history reopened the document"
+        );
+        assert_eq!(event.state.project.track(copy).is_some(), present);
+        assert!(event.state.project.track(track).unwrap().soloed());
+    }
+    for id in [track, copy] {
+        let event = edit(Command::from(TrackCommand::ToggleSolo {
+            track: id,
+            exclusive: true,
+        }));
+        assert!(!event.state.project.track(id).unwrap().soloed());
+    }
+}
