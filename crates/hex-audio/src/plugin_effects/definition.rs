@@ -149,8 +149,13 @@ impl<'a> NativeEffectDefinition<'a> {
             .map_err(|_| DeviceContractError::RuntimeBudgetExceeded)?;
         for entry in entries {
             entry.state.require_asset_free_processing()?;
-            hex_plugin_state::decode(entry.state)
-                .map_err(|_| DeviceContractError::MalformedState)?;
+            if entry.state.type_id() == hex_plugin_state::clap::TYPE_ID {
+                hex_plugin_state::clap::decode(entry.state)
+                    .map_err(|_| DeviceContractError::MalformedState)?;
+            } else {
+                hex_plugin_state::decode(entry.state)
+                    .map_err(|_| DeviceContractError::MalformedState)?;
+            }
             let identity = ProcessorInstanceIdentity::new(entry.owner, entry.device_id)?;
             if effects
                 .iter()
@@ -465,14 +470,24 @@ impl<'a> NativeEffectDefinition<'a> {
         Ok(self)
     }
     pub(super) fn clap_definition(&self) -> Result<ClapEffectDefinition<'a>, DeviceContractError> {
-        Self::from_selected(
+        let mut definition = Self::from_selected(
             self.effects
                 .iter()
                 .copied()
                 .filter(|e| e.state.type_id() == hex_plugin_state::clap::TYPE_ID)
                 .map(|e| (e, true)),
-        )
-        .map(ClapEffectDefinition)
+        )?;
+        definition
+            .unavailable
+            .try_reserve_exact(self.unavailable.len())
+            .map_err(|_| DeviceContractError::RuntimeBudgetExceeded)?;
+        definition.unavailable.extend(
+            self.unavailable
+                .iter()
+                .copied()
+                .filter(|(_, state)| state.type_id() == hex_plugin_state::clap::TYPE_ID),
+        );
+        Ok(ClapEffectDefinition(definition))
     }
     /// Semantic and runtime compilation must see the same format registrations.
     pub(crate) fn with_candidate_effects<T>(
@@ -485,6 +500,10 @@ impl<'a> NativeEffectDefinition<'a> {
             .effects
             .iter()
             .any(|e| e.state.type_id() == hex_plugin_state::clap::TYPE_ID)
+            || self
+                .unavailable
+                .iter()
+                .any(|(_, s)| s.type_id() == hex_plugin_state::clap::TYPE_ID)
         {
             let clap = self
                 .clap_definition()
@@ -688,6 +707,29 @@ mod unavailable_tests {
             controller: Some(&[]),
         })
         .unwrap();
+        assert_preserved(state);
+    }
+
+    #[test]
+    fn unavailable_clap_preserves_opaque_bytes_without_creating_a_processor() {
+        use hex_plugin_state::clap::*;
+        assert_preserved(
+            encode(ClapState {
+                identity: ClapIdentity {
+                    plugin_id: "org.hex.pair",
+                    profile: "clap-stereo-effect-v1",
+                    binary: ClapBinaryIdentity {
+                        executable_sha256: [1; 32],
+                        info_sha256: [2; 32],
+                    },
+                },
+                state: Some(&[1, 2, 3]),
+            })
+            .unwrap(),
+        );
+    }
+
+    fn assert_preserved(state: NativeDeviceState) {
         let original = state.clone();
         let owner = hex_lattice::ProcessorChainOwner::Main;
         let definition = NativeEffectDefinition::unavailable(&[UnavailableEffect {
@@ -696,7 +738,8 @@ mod unavailable_tests {
             state: &state,
         }])
         .unwrap();
-        let definitions: [&dyn NativeDeviceDefinition; 1] = [&definition];
+        let clap = definition.clap_definition().unwrap();
+        let definitions: [&dyn NativeDeviceDefinition; 2] = [&definition, &clap];
         let registry = hex_lattice::NativeDeviceRegistry::new(&definitions).unwrap();
         let context = DevicePreparationContext {
             sample_rate: 48_000,

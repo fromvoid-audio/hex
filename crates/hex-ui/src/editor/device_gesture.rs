@@ -755,7 +755,8 @@ mod barrier_unit_tests {
                 cid: [0x11; 16],
                 executable_sha256: "a".repeat(64),
                 info_sha256: "b".repeat(64),
-            },
+            }
+            .into(),
             destination: PluginEffectDestination::Main,
             before: None,
             track_device_name: None,

@@ -87,7 +87,7 @@ fn resident_vst3_removal_and_stopped_history_wait_for_callback_receipts() {
     )));
     (applied, _) = h.applied(applied);
     let mut insertion = request(&authored.state, PluginEffectDestination::Instrument(track));
-    insertion.selection = selected;
+    insertion.selection = selected.into();
     h.run(Request::InsertPluginEffect(insertion));
     let before = terminal(&mut h);
     assert!(before.plugin_effect_complete[0].accepted);

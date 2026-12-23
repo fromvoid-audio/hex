@@ -657,7 +657,7 @@ fn rendered_vst3_bounce(
         imported.state
     };
     let mut insertion = request(&state, PluginEffectDestination::Track(track));
-    insertion.selection = selected;
+    insertion.selection = selected.into();
     h.service
         .submit(Request::InsertPluginEffect(insertion))
         .unwrap();

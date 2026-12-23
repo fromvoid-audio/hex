@@ -339,6 +339,22 @@ impl EditorView {
         device: &hex_project::Device,
     ) -> gpui::SharedString {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if device.state().type_id() == hex_lattice_contract::CLAP_DEVICE_TYPE_ID {
+            if let Ok(saved) = hex_audio::plugin_effects::clap_state::decode(device.state()) {
+                let id = saved.identity.plugin_id;
+                let descriptor = self
+                    .browser
+                    .plugins
+                    .catalog
+                    .clap_entries
+                    .iter()
+                    .flat_map(|entry| &entry.descriptors)
+                    .find(|d| d.id == id);
+                return theme::text(descriptor.map_or(id, |d| d.name.as_str()));
+            }
+            return theme::text("clap");
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if let Ok(identity) =
             hex_audio::plugin_effects::Hosting::saved_identity_on_control(device.state())
             && let Some(name) = self.browser.plugins.catalog.saved_class_name(
@@ -364,7 +380,17 @@ impl EditorView {
         let payload = self
             .state
             .as_ref()
-            .zip(row.selection)
+            .zip(row.selection.map(drag::PluginDrag::Vst3).or_else(|| {
+                let hex_plugin_catalog::RowClass::Clap(id) = &row.class else {
+                    return None;
+                };
+                self.browser
+                    .plugins
+                    .catalog
+                    .select_clap_effect(&row.module, id)
+                    .ok()
+                    .map(|selection| drag::PluginDrag::Clap(std::sync::Arc::new(selection)))
+            }))
             .map(|(state, selection)| drag::NativeDeviceDrag {
                 project_generation: self.project_generation,
                 revision: state.revision,

@@ -2279,7 +2279,7 @@ fn vst3_instrument_browser_drop_on_existing_empty_track_header_lane_and_session(
 #[gpui::test]
 fn clap_browser_click_and_catalog_refresh_follow_descriptor_id(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
-    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let (handle, editor, track, directory, _) = browser_drag_fixture(cx);
     let path = directory.0.canonicalize().unwrap().join("Pair.clap");
     let second_name = "séCoNd\u{2068}FX\u{2069}";
     let descriptor = |id: &str, name: &str, feature: &str| {
@@ -2319,12 +2319,29 @@ fn clap_browser_click_and_catalog_refresh_follow_descriptor_id(cx: &mut TestAppC
     let mut visual = VisualTestContext::from_window(handle, cx);
     wait_for_plugin_scan(&mut visual, &editor);
     editor.update(&mut visual, |view, cx| {
+        view.selected_track = Some(track);
         view.select_browser_source(BrowserSection::Plugins, cx);
         view.apply_plugin_catalog(catalog.clone(), cx);
         cx.notify();
     });
     visual.run_until_parked();
     let second = visual.debug_bounds("browser-vst3-row-1").unwrap();
+    let source = second.center();
+    visual.simulate_mouse_down(source, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(source.x + px(12.0), source.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.device_panel.active_native_drag.is_some(),
+            "CLAP effect should start a device drag"
+        )
+    });
+    visual.simulate_mouse_up(source, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
     visual.simulate_click(second.center(), Modifiers::default());
     editor.update(&mut visual, |view, cx| {
         assert_eq!(
@@ -2346,11 +2363,16 @@ fn clap_browser_click_and_catalog_refresh_follow_descriptor_id(cx: &mut TestAppC
     });
     visual.simulate_keystrokes("enter");
     editor.read_with(&visual, |view, _| {
+        let pending = view
+            .device_panel
+            .pending_plugin_effect
+            .as_ref()
+            .unwrap_or_else(|| panic!("CLAP insertion failed: {:?}", view.error));
         assert_eq!(
-            view.error.as_ref().map(ToString::to_string).as_deref(),
-            Some("select an available vst3 class")
+            pending.proposal.destination,
+            hex_session::service::PluginEffectDestination::Track(track)
         );
-        assert!(view.audio_pub.pending_audio_commands.is_empty());
+        assert!(view.status.starts_with("loading clap"));
     });
 }
 

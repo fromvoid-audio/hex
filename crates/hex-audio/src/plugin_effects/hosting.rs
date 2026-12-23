@@ -611,7 +611,8 @@ impl Hosting {
     ) -> Result<hex_engine::PreparedRevision, String> {
         let definition =
             NativeEffectDefinition::unavailable(unavailable).map_err(|error| error.to_string())?;
-        AudioCandidateEffects::with_host_definitions(&[&definition], prepare)
+        definition
+            .with_candidate_effects(prepare)
             .map_err(|error| error.to_string())
     }
 }

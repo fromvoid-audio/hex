@@ -300,10 +300,18 @@ impl EditorView {
     pub(super) fn activate_browser_plugin(
         &mut self,
         module: &std::path::Path,
-        cid: Option<[u8; 16]>,
+        class: &hex_plugin_catalog::RowClass,
         cx: &App,
     ) {
-        let selected = cid
+        if let hex_plugin_catalog::RowClass::Clap(id) = class {
+            match self.browser.plugins.catalog.select_clap_effect(module, id) {
+                Ok(selection) => self.insert_browser_clap_effect(selection, cx),
+                Err(error) => self.error = Some(error.into()),
+            }
+            return;
+        }
+        let selected = class
+            .vst3_cid()
             .ok_or_else(|| "select an available vst3 class".to_string())
             .and_then(|cid| self.browser.plugins.catalog.select_plugin(module, cid));
         match selected {

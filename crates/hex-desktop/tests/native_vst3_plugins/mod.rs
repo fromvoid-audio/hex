@@ -53,6 +53,12 @@ fn host() -> Hosting {
     ))
     .unwrap()
 }
+fn vst3_class(selection: &hex_session::service::PluginSourceSelection) -> [u8; 16] {
+    let hex_session::service::PluginSourceSelection::Vst3(vst) = selection else {
+        panic!("vst3 fixture")
+    };
+    vst.cid
+}
 fn selection() -> PluginEffectSelection {
     signed_effect_selection("processing")
 }
@@ -115,7 +121,7 @@ fn request(
                 .project_generation,
             editor_revision: state.revision,
         },
-        selection: selection(),
+        selection: selection().into(),
         destination,
         before: None,
         track_device_name: None,
@@ -2717,7 +2723,7 @@ fn installed_vst3_effect_inserts_and_renders_in_desktop_audio_graph() {
     let track = imported.state.project.tracks()[0].id();
     let mut insertion = request(&imported.state, PluginEffectDestination::Track(track));
     insertion.selection =
-        installed_selection(&catalog, &bundle, hex_plugin_catalog::PluginRole::Effect);
+        installed_selection(&catalog, &bundle, hex_plugin_catalog::PluginRole::Effect).into();
     h.service
         .submit(Request::InsertPluginEffect(insertion))
         .unwrap();

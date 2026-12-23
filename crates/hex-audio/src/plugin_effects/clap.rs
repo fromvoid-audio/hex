@@ -191,12 +191,13 @@ impl NativeDeviceDefinition for ClapEffectDefinition<'_> {
         context: &DevicePreparationContext<'_>,
     ) -> Result<NativeDeviceState, DeviceContractError> {
         self.migrate_state(state)?;
-        self.0
+        match self
+            .0
             .exact_configuration(identity, state, context.sample_rate)?
-            .ok_or(DeviceContractError::ForeignProcessingUnavailable)?
-            .state
-            .clone()
-            .with_host_metadata_from(state)
+        {
+            Some(effect) => effect.state.clone().with_host_metadata_from(state),
+            None => Ok(state.clone()),
+        }
     }
     fn prepare_matrix(
         &self,

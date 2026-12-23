@@ -16,6 +16,7 @@ use hex_session::service::{
     PluginEffectControl, PluginEffectDestination, PluginEffectPreparation,
     PluginEffectPreparationState,
 };
+mod clap;
 mod degraded;
 mod editor;
 mod editor_close;

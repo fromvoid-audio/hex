@@ -16,14 +16,64 @@ pub struct PluginEffectSelection {
     pub executable_sha256: String,
     pub info_sha256: String,
 }
+
+/// A CLAP descriptor is scoped to the selected bundle and binary, independently
+/// of display labels and descriptor order. Only effects are admitted for CLAP.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginSourceSelection {
+    Vst3(PluginEffectSelection),
+    Clap {
+        module: PathBuf,
+        plugin_id: String,
+        executable_sha256: String,
+        info_sha256: Option<String>,
+    },
+}
+impl From<PluginEffectSelection> for PluginSourceSelection {
+    fn from(selection: PluginEffectSelection) -> Self {
+        Self::Vst3(selection)
+    }
+}
+fn digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+impl PluginSourceSelection {
+    fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Vst3(selection) => selection.validate(),
+            Self::Clap {
+                module,
+                plugin_id,
+                executable_sha256,
+                info_sha256,
+            } => {
+                if !module.is_absolute()
+                    || module.as_os_str().len() > 4096
+                    || module.as_os_str().as_encoded_bytes().contains(&0)
+                    || module.components().count() > 64
+                    || module
+                        .components()
+                        .any(|part| !matches!(part, Component::RootDir | Component::Normal(_)))
+                    || module.extension().and_then(|s| s.to_str()) != Some("clap")
+                    || plugin_id.is_empty()
+                    || plugin_id.len() > 256
+                    || plugin_id.chars().any(char::is_control)
+                    || !digest(executable_sha256)
+                    || info_sha256.as_deref().is_some_and(|s| !digest(s))
+                {
+                    return Err("invalid selected clap effect metadata".into());
+                }
+                Ok(())
+            }
+        }
+    }
+}
 impl PluginEffectSelection {
     pub fn validate(&self) -> Result<(), String> {
-        let digest = |value: &str| {
-            value.len() == 64
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        };
         if !self.module.is_absolute()
             || self.module.as_os_str().len() > 4096
             || self.module.as_os_str().as_encoded_bytes().contains(&0)
@@ -269,7 +319,7 @@ impl PluginEffectControl {
 #[derive(Clone, Debug)]
 pub struct PluginEffectInsertion {
     pub context: hex_engine::AudioSourceContext,
-    pub selection: PluginEffectSelection,
+    pub selection: PluginSourceSelection,
     pub destination: PluginEffectDestination,
     pub before: Option<hex_project::DeviceId>,
     /// The catalog label for naming a newly created instrument track.
@@ -286,6 +336,11 @@ impl PluginEffectInsertion {
             return Err("vst3 insertion cancelled · source changed".into());
         }
         self.selection.validate()?;
+        if matches!(self.selection, PluginSourceSelection::Clap { .. })
+            && self.destination.is_instrument()
+        {
+            return Err("select an effect destination for clap".into());
+        }
         if let PluginEffectDestination::NewTrack {
             before_track,
             gain,
@@ -377,7 +432,11 @@ impl PluginEffectInsertion {
         &self,
         state: hex_lattice_contract::NativeDeviceState,
     ) -> Result<Command, String> {
-        if state.type_id() != hex_lattice_contract::DeviceTypeId::from_static("hex.vst3") {
+        let expected = match self.selection {
+            PluginSourceSelection::Vst3(_) => hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+            PluginSourceSelection::Clap { .. } => hex_lattice_contract::CLAP_DEVICE_TYPE_ID,
+        };
+        if state.type_id() != expected {
             return Err("native preparation returned a different device provider".into());
         }
         Ok(match self.destination {
@@ -694,12 +753,42 @@ mod tests {
                 cid: [1; 16],
                 executable_sha256: "a".repeat(64),
                 info_sha256: "b".repeat(64),
-            },
+            }
+            .into(),
             destination,
             before: None,
             track_device_name: None,
             control: Arc::default(),
         }
+    }
+
+    #[test]
+    fn clap_insert_requires_the_selected_effect_provider() {
+        let context = hex_engine::AudioSourceContext {
+            project_generation: 3,
+            editor_revision: 2,
+        };
+        let mut request = replacement_request(context, PluginEffectDestination::Main);
+        let clap =
+            NativeDeviceState::new(hex_lattice_contract::CLAP_DEVICE_TYPE_ID, 1, vec![1]).unwrap();
+        assert!(request.command(clap.clone()).is_err());
+        let selection = |plugin_id: &str| PluginSourceSelection::Clap {
+            module: "/fixtures/Pair.clap".into(),
+            plugin_id: plugin_id.into(),
+            executable_sha256: "c".repeat(64),
+            info_sha256: None,
+        };
+        request.selection = selection("org.hex.second");
+        let project = Project::new(48000).unwrap();
+        request.validate(context, &project).unwrap();
+        assert!(request.command(clap).is_ok());
+        assert!(
+            request
+                .command(NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap())
+                .is_err()
+        );
+        request.selection = selection("");
+        assert!(request.validate(context, &project).is_err());
     }
 
     #[test]

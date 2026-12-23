@@ -694,6 +694,7 @@ mod pool_reclamation_tests {
 
         let binding = plugins.sources[0].binding;
         plugins.editor_ops.push(editor::EditorPending {
+            clap_pending: false,
             binding,
             generation: 1,
             action: editor::EditorAction::Detach,

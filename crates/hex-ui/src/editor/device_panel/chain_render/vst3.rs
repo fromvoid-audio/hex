@@ -122,6 +122,17 @@ pub(in crate::editor) fn vst3_status_body(
         return vst3_degraded_body(view, device_id, cx);
     }
     let availability = audible_vst3_processor(view, device_id);
+    if device.state().type_id() == hex_lattice_contract::CLAP_DEVICE_TYPE_ID {
+        let message = match availability {
+            Ok(PreparedDeviceProcessing::Foreign) => "clap · active",
+            Ok(PreparedDeviceProcessing::PoweredOff) => "clap powered off · saved state preserved",
+            Ok(_) => "clap unavailable · saved state preserved",
+            Err(_) => "clap · awaiting audio status",
+        };
+        return div().id(("device-body", device_id.value())).child(
+            crate::device_composition::unsupported_body(&*cx, theme::text(message)),
+        );
+    }
     let parameters = match availability {
         Ok(PreparedDeviceProcessing::Foreign) => Some(vst3_parameters::body(view, device_id, cx)),
         Ok(_) => None,

@@ -46,7 +46,7 @@ fn in_flight_duplicate_recovers_a_revoked_native_source(cx: &mut gpui::TestAppCo
     let track = imported.state.project.tracks()[0].id();
     let clip = imported.state.project.track(track).unwrap().clips()[0].id();
     let mut insertion = request(&imported.state, PluginEffectDestination::Main);
-    insertion.selection = selected;
+    insertion.selection = selected.into();
     h.service
         .submit(Request::InsertPluginEffect(insertion))
         .unwrap();

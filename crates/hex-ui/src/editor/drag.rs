@@ -23,8 +23,8 @@ pub(super) use logic::{
 };
 pub(super) use payloads::{
     BrowserAudioDrag, BrowserDropDestination, EffectBusDropSlot, NativeDeviceDrag,
-    NativeDeviceDragSource, NativeDeviceDropTarget, ReturnDeviceDropTarget, browser_start,
-    copy_cursor,
+    NativeDeviceDragSource, NativeDeviceDropTarget, PluginDrag, ReturnDeviceDropTarget,
+    browser_start, copy_cursor,
 };
 
 #[cfg(all(test, feature = "ui-test-support"))]

@@ -81,7 +81,7 @@ fn resident_held_range_deactivation_releases_note_and_keeps_later_mixer_edits() 
     )));
     (revision, _) = h.applied(revision);
     let mut insertion = request(&authored.state, PluginEffectDestination::Instrument(track));
-    insertion.selection = selected;
+    insertion.selection = selected.into();
     h.run(Request::InsertPluginEffect(insertion));
     let installed = terminal(&mut h);
     assert!(

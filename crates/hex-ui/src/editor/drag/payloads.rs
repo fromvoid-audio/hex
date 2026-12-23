@@ -56,6 +56,19 @@ pub(in crate::editor) struct NativeDeviceDropTarget {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::editor) enum PluginDrag {
+    Vst3(std::sync::Arc<hex_plugin_catalog::PluginSelection>),
+    Clap(std::sync::Arc<hex_plugin_catalog::ClapEffectSelection>),
+}
+impl PluginDrag {
+    pub(in crate::editor) fn role(&self) -> hex_plugin_catalog::PluginRole {
+        match self {
+            Self::Vst3(selection) => selection.role,
+            Self::Clap(_) => hex_plugin_catalog::PluginRole::Effect,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::editor) enum NativeDeviceDragSource {
     Preset {
         path: std::path::PathBuf,
@@ -65,7 +78,7 @@ pub(in crate::editor) enum NativeDeviceDragSource {
         class: hex_engine::NativeDeviceClass,
         type_id: hex_lattice_contract::DeviceTypeId,
     },
-    PluginEffect(std::sync::Arc<hex_plugin_catalog::PluginSelection>),
+    PluginEffect(PluginDrag),
     Existing {
         device: hex_project::DeviceId,
         class: hex_engine::NativeDeviceClass,
@@ -75,10 +88,10 @@ pub(in crate::editor) enum NativeDeviceDragSource {
 
 impl NativeDeviceDragSource {
     pub(in crate::editor) fn is_catalog_vst3_effect(&self) -> bool {
-        matches!(self, Self::PluginEffect(selection) if selection.role == hex_plugin_catalog::PluginRole::Effect)
+        matches!(self, Self::PluginEffect(selection) if selection.role() == hex_plugin_catalog::PluginRole::Effect)
     }
     pub(in crate::editor) fn is_catalog_vst3_instrument(&self) -> bool {
-        matches!(self, Self::PluginEffect(selection) if selection.role == hex_plugin_catalog::PluginRole::Instrument)
+        matches!(self, Self::PluginEffect(selection) if selection.role() == hex_plugin_catalog::PluginRole::Instrument)
     }
 }
 

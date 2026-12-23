@@ -36,6 +36,7 @@ pub(super) struct EditorPending {
     pub(super) generation: u64,
     pub(super) action: EditorAction,
     pub(super) request: Option<NativeWorkerControllerQuery>,
+    pub(super) clap_pending: bool,
     pub(super) admission_deadline: Instant,
     pub(super) retry_after: Option<Instant>,
 }
@@ -121,6 +122,7 @@ impl Plugins {
             generation,
             action,
             request: None,
+            clap_pending: false,
             admission_deadline: Instant::now() + Duration::from_millis(250),
             retry_after: None,
         };
@@ -499,36 +501,54 @@ impl Plugins {
                     "vst3 editor target changed",
                 ))
             } else {
-                match control.begin_native_source_controller_query_on_control(
-                    op.binding,
-                    op.action.request(),
-                ) {
-                    Ok(token) => {
-                        op.request = Some(token);
+                let Some(state) = control.native_source_prepared_state(op.binding) else {
+                    if Instant::now() < op.admission_deadline {
                         index += 1;
                         continue;
                     }
-                    Err(
-                        hex_audio::prepared::NativeControlError::PreparationBusy
-                        | hex_audio::prepared::NativeControlError::ControllerMailboxBusy,
-                    ) if Instant::now() < op.admission_deadline => {
-                        index += 1;
-                        continue;
+                    completed.push((
+                        op.binding,
+                        op.generation,
+                        op.action,
+                        Err("editor source unavailable".into()),
+                    ));
+                    index += 1;
+                    continue;
+                };
+                if state.type_id() == hex_audio::plugin_effects::clap_state::TYPE_ID {
+                    clap::editor_progress(control, op)
+                } else {
+                    match control.begin_native_source_controller_query_on_control(
+                        op.binding,
+                        op.action.request(),
+                    ) {
+                        Ok(token) => {
+                            op.request = Some(token);
+                            index += 1;
+                            continue;
+                        }
+                        Err(
+                            hex_audio::prepared::NativeControlError::PreparationBusy
+                            | hex_audio::prepared::NativeControlError::ControllerMailboxBusy,
+                        ) if Instant::now() < op.admission_deadline => {
+                            index += 1;
+                            continue;
+                        }
+                        Err(hex_audio::prepared::NativeControlError::ControllerQueryPending)
+                            if Instant::now() < op.admission_deadline =>
+                        {
+                            index += 1;
+                            continue;
+                        }
+                        Err(
+                            hex_audio::prepared::NativeControlError::PreparationBusy
+                            | hex_audio::prepared::NativeControlError::ControllerMailboxBusy
+                            | hex_audio::prepared::NativeControlError::ControllerQueryPending,
+                        ) => Err(hex_audio::prepared::NativeControlError::failed(
+                            "vst3 editor is busy",
+                        )),
+                        Err(error) => Err(error),
                     }
-                    Err(hex_audio::prepared::NativeControlError::ControllerQueryPending)
-                        if Instant::now() < op.admission_deadline =>
-                    {
-                        index += 1;
-                        continue;
-                    }
-                    Err(
-                        hex_audio::prepared::NativeControlError::PreparationBusy
-                        | hex_audio::prepared::NativeControlError::ControllerMailboxBusy
-                        | hex_audio::prepared::NativeControlError::ControllerQueryPending,
-                    ) => Err(hex_audio::prepared::NativeControlError::failed(
-                        "vst3 editor is busy",
-                    )),
-                    Err(error) => Err(error),
                 }
             };
             let result = match progress {

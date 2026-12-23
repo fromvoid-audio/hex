@@ -59,7 +59,7 @@ fn native_vst3_effect_chain_bounces_streamed_audio_with_compensated_pcm_and_hist
     let mut source = trimmed;
     for _ in 0..2 {
         let mut insertion = request(&source.state, PluginEffectDestination::Track(track));
-        insertion.selection = selected.clone();
+        insertion.selection = selected.clone().into();
         h.service
             .submit(Request::InsertPluginEffect(insertion))
             .unwrap();
@@ -275,7 +275,7 @@ fn native_effect_export_case(limit: u64, refusal: Option<&str>) {
     let (applied, _) = h.applied(applied);
     let track = imported.state.project.tracks()[0].id();
     let mut insertion = request(&imported.state, PluginEffectDestination::Track(track));
-    insertion.selection = selected;
+    insertion.selection = selected.into();
     h.service
         .submit(Request::InsertPluginEffect(insertion))
         .unwrap();

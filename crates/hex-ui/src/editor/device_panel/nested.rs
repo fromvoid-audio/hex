@@ -494,7 +494,7 @@ impl EditorView {
                 )))
             }
             NativeDeviceDragSource::PluginEffect(ref selection)
-                if selection.role == hex_plugin_catalog::PluginRole::Effect =>
+                if selection.role() == hex_plugin_catalog::PluginRole::Effect =>
             {
                 Err(
                     "add the plug-in to this chain first, then drag its title into the nested chain",

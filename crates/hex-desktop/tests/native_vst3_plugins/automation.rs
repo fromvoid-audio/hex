@@ -208,7 +208,7 @@ fn signed_vst3_rows_admit_only_matching_arrangement_lane_edits() {
     let initial = h.next();
     h.applied(0);
     let insert = request(&initial.state, PluginEffectDestination::Main);
-    let exact_class = insert.selection.cid;
+    let exact_class = vst3_class(&insert.selection);
     h.run(Request::InsertPluginEffect(insert));
     let accepted = terminal(&mut h);
     assert!(accepted.error.is_none(), "{:?}", accepted.error);
@@ -498,7 +498,7 @@ fn eq_creation_commits_and_cancels_after_vst3_worker_receives_the_preview() {
     (applied, _) = h.applied(applied);
 
     let insert = request(&added.state, PluginEffectDestination::Main);
-    let class = insert.selection.cid;
+    let class = vst3_class(&insert.selection);
     h.run(Request::InsertPluginEffect(insert));
     let accepted = terminal(&mut h);
     assert!(accepted.plugin_effect_complete[0].accepted);

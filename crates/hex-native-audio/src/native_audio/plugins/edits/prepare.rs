@@ -176,6 +176,12 @@ impl Plugins {
             // retained source may reuse the exact worker whose sequenced
             // capture became canonical during a UI/editor gesture. The
             // original prepared state can predate that capture.
+            if state.type_id() == hex_audio::plugin_effects::clap_state::TYPE_ID {
+                if original_state(control, source.binding, cancellation)?.processing_eq(state) {
+                    return Ok(Some(source.binding));
+                }
+                continue;
+            }
             if (allows_approved_captured_state_reuse(
                 retain_source,
                 input.preparing_edit(),
@@ -223,7 +229,10 @@ impl Plugins {
             // unrelated project edits without tearing down healthy plugins.
             return Ok(());
         }
-        self.extend_edit_targets(control, target, desired, cancellation, options)?;
+        let is_clap = state.type_id() == hex_audio::plugin_effects::clap_state::TYPE_ID;
+        if !is_clap {
+            self.extend_edit_targets(control, target, desired, cancellation, options)?;
+        }
         if !fresh_source
             && !powering_on
             && self
@@ -233,7 +242,184 @@ impl Plugins {
             return Ok(());
         }
         let authored = requested_selection(input, device)?;
-        let identity = Hosting::saved_identity_on_control(state)?;
+        if blocks_edit_source_for_pending_insert(
+            self.pending.is_some(),
+            input.preparing_edit(),
+            self.device_insert_control(context).is_some(),
+        ) || self.restore.is_some()
+            || self.reopen.is_some()
+        {
+            return Err("another vst3 source operation is pending".into());
+        }
+        if !self.configured {
+            return Err("vst3 source/history capacity is full".into());
+        }
+        if self.sources.len() >= self.sources.capacity() {
+            self.wait_for_reclaimed_slot(control, desired, cancellation)?;
+        }
+        if self.edit.is_some_and(|current| current != context) {
+            return Err("vst3 edit source changed".into());
+        }
+        self.edit = Some(context);
+        let preparation_deadline = std::time::Instant::now() + PREPARATION_TIMEOUT;
+        let (binding, predecessor) = if is_clap {
+            let catalog = self.load_catalog_cached()?;
+            let selection = clap::saved(&catalog, state)?;
+            // Grouping may change the input clock and require a new worker.
+            // Retain edits made in the original window only for the same device
+            // and unchanged project state. Undo of a state edit uses its own bytes.
+            let mut live = None;
+            if !powering_on
+                && input.reload_plugin_device() != Some(device)
+                && let Some(previous) =
+                    desired.filter(|s| s.context().project_generation == context.project_generation)
+                && let Some(source) = self.sources.iter().rev().find(|s| {
+                    s.device == device
+                        && s.accepted
+                        && !s.retiring
+                        && s.project_generation == context.project_generation
+                })
+                && !self.is_binding_degraded_on_control(control, source.binding)
+            {
+                let mut unchanged = false;
+                previous
+                    .effect_preparation()
+                    .visit_plugin_devices(|_, old, prior| {
+                        unchanged |= old == device && prior.processing_eq(state);
+                        Ok(())
+                    })?;
+                if unchanged
+                    && original_state(control, source.binding, cancellation)?.processing_eq(state)
+                {
+                    live = Some(
+                        control
+                            .capture_clap_on_control(source.binding)
+                            .map_err(|e| e.to_string())?,
+                    );
+                }
+            }
+            let binding = loop {
+                check_busy_deadline(
+                    preparation_deadline,
+                    cancellation,
+                    "timed out preparing clap effect",
+                )?;
+                match clap::begin(
+                    control,
+                    &selection,
+                    owner,
+                    device,
+                    context.editor_revision.max(1),
+                    Some(hex_audio::plugin_effects::ClapRestore {
+                        canonical: state,
+                        live: live.as_ref(),
+                    }),
+                ) {
+                    Ok(binding) => break binding,
+                    Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
+                        poll_control(control)
+                    }
+                    Err(error) => return Err(error.to_string()),
+                }
+            };
+            (binding, None)
+        } else {
+            let Some(started) = self.begin_vst3_edit(
+                output,
+                target,
+                desired,
+                cancellation,
+                powering_on,
+                preparation_deadline,
+            )?
+            else {
+                return Ok(());
+            };
+            started
+        };
+        self.sources.push(Source {
+            binding,
+            owner,
+            device,
+            project_generation: context.project_generation,
+            operation: SourceOperation::Edit {
+                context,
+                predecessor,
+            },
+            authored,
+            accepted: false,
+            retiring: false,
+            queued: false,
+            observes_latency: false,
+            editor_open: false,
+            editor_transfer: false,
+            editor_open_on_insert: false,
+            provider: None,
+            edit_backlog: false,
+            edit_recovery: None,
+            open_editor_group: None,
+            editor_retirement: Default::default(),
+            pending_touch: None,
+            #[cfg(all(test, feature = "allocation-probe"))]
+            observed_latency_receipt: false,
+            #[cfg(all(test, feature = "allocation-probe"))]
+            attempts: 0,
+        });
+        loop {
+            check_busy_deadline(
+                preparation_deadline,
+                cancellation,
+                "timed out preparing vst3 edit",
+            )?;
+            let control = output.publication.control().ok_or("native output closed")?;
+            poll_control(control);
+            let source = self
+                .sources
+                .iter_mut()
+                .find(|source| source.binding == binding)
+                .ok_or("original vst3 edit source unavailable")?;
+            #[cfg(not(all(test, feature = "allocation-probe")))]
+            let presentation = None;
+            #[cfg(all(test, feature = "allocation-probe"))]
+            let presentation = self.presentation;
+            let ready = advance_source(
+                self.host
+                    .as_ref()
+                    .ok_or("qualified vst3 helper unavailable")?,
+                presentation,
+                control,
+                source,
+            )?;
+            self.poll(output, desired);
+            if let Some(ready) = ready {
+                return if ready.processing_eq(state) {
+                    Ok(())
+                } else {
+                    Err("vst3 restored state differs from the edit".into())
+                };
+            }
+        }
+    }
+
+    fn begin_vst3_edit(
+        &mut self,
+        output: &mut WorkerPreparedOutput,
+        target: EditDeviceTarget<'_>,
+        desired: Option<&CanonicalAudioSourceSnapshot>,
+        cancellation: Option<&RequestCancellation>,
+        powering_on: bool,
+        preparation_deadline: std::time::Instant,
+    ) -> Result<Option<(Binding, Option<EditorPreparationCut>)>, String> {
+        let EditDeviceTarget {
+            input,
+            destination,
+            device,
+            state,
+        } = target;
+        let owner = destination.owner();
+        let context = input.context();
+        let control = output.publication.control().ok_or("native output closed")?;
+        let provider = provider_identity(state)?;
         // Resolve code only: provider identity is class + binary hashes, not a
         // path or another device's instance (hex-plugin-state owns that contract).
         // begin_on_control below always mints the target device's fresh binding
@@ -244,11 +430,7 @@ impl Plugins {
                 && source.accepted
                 && !source.retiring
                 && !self.is_binding_degraded_on_control(control, source.binding)
-                && Hosting::saved_identity_on_control(&original_state(
-                    control,
-                    source.binding,
-                    cancellation,
-                )?)? == identity
+                && source.provider == Some(provider)
             {
                 original = Some(source.binding);
                 break;
@@ -259,7 +441,7 @@ impl Plugins {
             // or catalog entry is available (e.g. fixture reload tests).
             for source in self.sources.iter().rev() {
                 if source.project_generation == context.project_generation
-                    && source.provider == Some(provider_identity(state)?)
+                    && source.provider == Some(provider)
                     && control.native_source_metadata(source.binding).is_ok()
                 {
                     original = Some(source.binding);
@@ -309,7 +491,7 @@ impl Plugins {
                     }
                     return if preserved {
                         // Unavailable devices still duplicate their authored state.
-                        Ok(())
+                        Ok(None)
                     } else {
                         Err(format!(
                             "original vst3 source unavailable for the changed state · {reason}"
@@ -319,26 +501,7 @@ impl Plugins {
             };
             reopen::catalog_selection(&catalog)
         };
-        if blocks_edit_source_for_pending_insert(
-            self.pending.is_some(),
-            input.preparing_edit(),
-            self.device_insert_control(context).is_some(),
-        ) || self.restore.is_some()
-            || self.reopen.is_some()
-        {
-            return Err("another vst3 source operation is pending".into());
-        }
-        if !self.configured {
-            return Err("vst3 source/history capacity is full".into());
-        }
-        if self.sources.len() >= self.sources.capacity() {
-            self.wait_for_reclaimed_slot(control, desired, cancellation)?;
-        }
-        if self.edit.is_some_and(|current| current != context) {
-            return Err("vst3 edit source changed".into());
-        }
-        self.edit = Some(context);
-        let provider = provider_identity(state)?;
+
         let predecessor_source = self
             .sources
             .iter()
@@ -418,7 +581,7 @@ impl Plugins {
                 (cut, state.clone(), None)
             };
         let control = output.publication.control().ok_or("native output closed")?;
-        let preparation_deadline = std::time::Instant::now() + PREPARATION_TIMEOUT;
+
         let binding = loop {
             check_busy_deadline(
                 preparation_deadline,
@@ -459,70 +622,8 @@ impl Plugins {
                 Err(error) => return Err(error.to_string()),
             }
         };
-        self.sources.push(Source {
-            binding,
-            owner,
-            device,
-            project_generation: context.project_generation,
-            operation: SourceOperation::Edit {
-                context,
-                predecessor,
-            },
-            authored,
-            accepted: false,
-            retiring: false,
-            queued: false,
-            observes_latency: false,
-            editor_open: false,
-            editor_transfer: false,
-            editor_open_on_insert: false,
-            provider: None,
-            edit_backlog: false,
-            edit_recovery: None,
-            open_editor_group: None,
-            editor_retirement: Default::default(),
-            pending_touch: None,
-            #[cfg(all(test, feature = "allocation-probe"))]
-            observed_latency_receipt: false,
-            #[cfg(all(test, feature = "allocation-probe"))]
-            attempts: 0,
-        });
-        loop {
-            check_busy_deadline(
-                preparation_deadline,
-                cancellation,
-                "timed out preparing vst3 edit",
-            )?;
-            let control = output.publication.control().ok_or("native output closed")?;
-            poll_control(control);
-            let source = self
-                .sources
-                .iter_mut()
-                .find(|source| source.binding == binding)
-                .ok_or("original vst3 edit source unavailable")?;
-            #[cfg(not(all(test, feature = "allocation-probe")))]
-            let presentation = None;
-            #[cfg(all(test, feature = "allocation-probe"))]
-            let presentation = self.presentation;
-            let ready = advance_source(
-                self.host
-                    .as_ref()
-                    .ok_or("qualified vst3 helper unavailable")?,
-                presentation,
-                control,
-                source,
-            )?;
-            self.poll(output, desired);
-            if let Some(ready) = ready {
-                return if ready.processing_eq(state) {
-                    Ok(())
-                } else {
-                    Err("vst3 restored state differs from the edit".into())
-                };
-            }
-        }
+        Ok(Some((binding, predecessor)))
     }
-
     /// Reuse the exact original controller token. A source which cannot be
     /// observed has no ordering proof. Continue servicing existing controller
     /// clients while trying to admit, and drain an admitted token before

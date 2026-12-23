@@ -158,7 +158,7 @@ pub use open_progress::{PROJECT_OPEN_CANCELLED, ProjectOpenProgress, ProjectOpen
 pub use plugin_effect::{
     NativeDeviceState, PluginEffectCompletion, PluginEffectControl, PluginEffectDestination,
     PluginEffectInsertion, PluginEffectPreparation, PluginEffectPreparationState,
-    PluginEffectSelection,
+    PluginEffectSelection, PluginSourceSelection,
 };
 use request_cancellation::QueuedRequest;
 pub use request_cancellation::RequestCancellation;

@@ -16,7 +16,10 @@ pub(super) fn frame(
     leading: impl IntoElement,
     actions: impl IntoElement,
 ) -> Div {
-    let title = if device.state().type_id().as_str() == Ok("hex.vst3") {
+    let title = if matches!(
+        device.state().type_id(),
+        hex_lattice_contract::VST3_DEVICE_TYPE_ID | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+    ) {
         view.vst3_device_title(device)
     } else {
         theme::text(metadata.map_or_else(

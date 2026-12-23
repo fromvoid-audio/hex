@@ -14,7 +14,7 @@ mod installed;
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "test-support"))]
 pub use hex_clap_scan::user_folder::inspect_clap_bundle;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub use installed::{InstalledClapEffect, InstalledClapSource};
+pub use installed::{ClapRestore, InstalledClapEffect, InstalledClapSource};
 mod block;
 mod gui;
 mod layout;

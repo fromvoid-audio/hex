@@ -237,7 +237,7 @@ impl EditorView {
                 .focus_handle()
                 .is_focused(window)
             {
-                self.activate_browser_plugin(&module, class.vst3_cid(), cx);
+                self.activate_browser_plugin(&module, &class, cx);
             }
             cx.notify();
             return;

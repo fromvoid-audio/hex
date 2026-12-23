@@ -129,7 +129,7 @@ impl EditorView {
             NativeDeviceDragSource::PluginEffect(selection)
                 if self.device_panel.pending_plugin_effect.is_none() =>
             {
-                Some(selection.role)
+                Some(selection.role())
             }
             _ => return,
         };
@@ -245,7 +245,7 @@ impl EditorView {
         {
             match preview.destination {
                 ArrangementDeviceDestination::ExistingTrack { track, instrument } => {
-                    let destination = match (selection.role, instrument) {
+                    let destination = match (selection.role(), instrument) {
                         (PluginRole::Instrument, Some(instrument)) => {
                             PluginEffectDestination::ReplaceInstrument { track, instrument }
                         }
@@ -254,7 +254,7 @@ impl EditorView {
                         }
                         (PluginRole::Effect, _) => PluginEffectDestination::Track(track),
                     };
-                    self.insert_plugin_effect(selection, destination, None, cx);
+                    self.insert_dragged_plugin(selection, destination, None, cx);
                 }
                 ArrangementDeviceDestination::NewTrack { before_track } => {
                     self.insert_plugin_track(selection, before_track, cx);

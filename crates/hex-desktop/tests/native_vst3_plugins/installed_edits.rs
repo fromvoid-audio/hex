@@ -135,7 +135,7 @@ fn fourth_installed_instrument_lane_accepts_repeated_arrangement_edits() {
     };
     let (applied, _) = h.applied(applied);
     let mut insert = request(&added.state, PluginEffectDestination::Instrument(track));
-    insert.selection = selected;
+    insert.selection = selected.into();
     h.service
         .submit(Request::InsertPluginEffect(insert))
         .unwrap();
@@ -297,7 +297,7 @@ fn stopped_diva_history_case(interrupt: Option<bool>) {
     };
     let (applied, _) = h.applied(applied);
     let mut insert = request(&added.state, PluginEffectDestination::Instrument(track));
-    insert.selection = selected;
+    insert.selection = selected.into();
     h.service
         .submit(Request::InsertPluginEffect(insert))
         .unwrap();
@@ -558,7 +558,7 @@ fn distinct_instrument_parameters_commit_and_read_back_while_playing() {
                 .as_ref()
                 .unwrap()
                 .context(),
-            selection: selected,
+            selection: selected.into(),
             destination: PluginEffectDestination::Instrument(track),
             before: None,
             track_device_name: None,

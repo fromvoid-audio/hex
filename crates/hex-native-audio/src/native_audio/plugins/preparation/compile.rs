@@ -738,7 +738,11 @@ pub(in crate::native_audio::plugins) fn advance_source_at_progress(
             Err(reason) => return Err(reason.to_string()),
         },
         Some(Progress::Effect { .. }) => {
-            if source.editor_retirement.lease.is_none() {
+            let Some(state) = control.native_source_prepared_state(source.binding) else {
+                return Ok(None);
+            };
+            let is_clap = state.type_id() == hex_audio::plugin_effects::clap_state::TYPE_ID;
+            if !is_clap && source.editor_retirement.lease.is_none() {
                 match control.reserve_native_retiring_edits_on_control(source.binding) {
                     Ok(lease) => source.editor_retirement.lease = Some(lease),
                     Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
@@ -765,10 +769,9 @@ pub(in crate::native_audio::plugins) fn advance_source_at_progress(
                 }
             }
             if control.native_source_endpoint_installed(source.binding) == Some(true) {
-                let Some(state) = control.native_source_prepared_state(source.binding) else {
-                    return Ok(None);
-                };
-                source.provider = Some(provider_identity(&state)?);
+                if !is_clap {
+                    source.provider = Some(provider_identity(&state)?);
+                }
                 return Ok(Some(state));
             }
         }

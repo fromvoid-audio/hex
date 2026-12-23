@@ -9,6 +9,14 @@ use hex_lattice_contract::{ForeignProcessorBinding as Binding, NativeDeviceState
 use hex_plugin_state::clap::{self, ClapBinaryIdentity, ClapIdentity, ClapState};
 use std::path::Path;
 
+/// A graph edit can restore live bytes while compilation still compares the
+/// exact project envelope. Both must match the independently inspected binary.
+#[derive(Clone, Copy)]
+pub struct ClapRestore<'a> {
+    pub canonical: &'a NativeDeviceState,
+    pub live: Option<&'a NativeDeviceState>,
+}
+
 pub struct InstalledClapSource<'a> {
     pub helper: &'a Path,
     pub bundle: &'a ClapBundleIdentity,
@@ -54,17 +62,37 @@ impl InstalledClapSource<'_> {
         quantum: u16,
         restore: Option<&NativeDeviceState>,
     ) -> Result<InstalledClapEffect, String> {
+        self.prepare_with_capture(
+            binding,
+            rate,
+            quantum,
+            restore.map(|canonical| ClapRestore {
+                canonical,
+                live: None,
+            }),
+        )
+    }
+
+    pub fn prepare_with_capture(
+        &self,
+        binding: Binding,
+        rate: u32,
+        quantum: u16,
+        restore: Option<ClapRestore<'_>>,
+    ) -> Result<InstalledClapEffect, String> {
         if !binding.is_valid() || quantum == 0 || usize::from(quantum) > MAX_FRAMES {
             return Err("invalid clap quantum".into());
         }
+        let identity = self.identity()?;
         if let Some(state) = restore {
+            clap::available(state.canonical, Some(&identity)).map_err(|e| e.to_string())?;
             state
+                .canonical
                 .require_asset_free_processing()
                 .map_err(|e| format!("clap host metadata unavailable: {e:?}"))?;
         }
-        let identity = self.identity()?;
         let restored = restore
-            .map(|state| clap::available(state, Some(&identity)))
+            .map(|state| clap::available(state.live.unwrap_or(state.canonical), Some(&identity)))
             .transpose()
             .map_err(|e| e.to_string())?;
         let descriptors = PersistentClapSession::discover_installed(self.helper, self.bundle)
@@ -101,7 +129,7 @@ impl InstalledClapSource<'_> {
             return Err("clap effect requires a single stereo input and output".into());
         }
         let state = if let Some(state) = restore {
-            state.clone()
+            state.canonical.clone()
         } else {
             capture(&mut session, identity)?
         };

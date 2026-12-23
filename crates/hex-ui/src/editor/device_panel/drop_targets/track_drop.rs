@@ -293,7 +293,7 @@ impl EditorView {
                 use hex_plugin_catalog::PluginRole;
                 use hex_session::service::PluginEffectDestination;
                 let (destination, insert_before) =
-                    match (selection.role, drop_target.replace, target_section) {
+                    match (selection.role(), drop_target.replace, target_section) {
                         (PluginRole::Instrument, Some(instrument), _) => (
                             PluginEffectDestination::ReplaceInstrument {
                                 track: drop_target.track,
@@ -320,7 +320,7 @@ impl EditorView {
                     };
                 self.clear_native_device_drag(drag);
                 self.error = None;
-                self.insert_plugin_effect(selection, destination, insert_before, cx);
+                self.insert_dragged_plugin(selection, destination, insert_before, cx);
                 let admitted = self.error.is_none()
                     && (self.device_panel.pending_plugin_effect.is_some()
                         || self.device_panel.insert_confirmation.is_some());

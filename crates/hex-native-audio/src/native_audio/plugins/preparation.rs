@@ -179,30 +179,49 @@ impl Plugins {
                 .diagnostics
                 .as_ref()
                 .map(|_| (std::time::Instant::now(), EffectStartupTimings::default()));
-            let begin = self
-                .host
-                .as_ref()
-                .ok_or("qualified vst3 helper unavailable")?
-                .begin_insert_on_control(
-                    control,
-                    hex_audio::plugin_effects::BeginEffectRequest {
-                        selection: EffectSelection {
-                            module: &selection.module,
-                            executable: &selection.executable,
-                            cid: selection.cid,
-                            executable_sha256: &selection.executable_sha256,
-                            info_sha256: &selection.info_sha256,
+            use hex_session::service::PluginSourceSelection;
+            let begin = match selection {
+                PluginSourceSelection::Clap {
+                    module,
+                    plugin_id,
+                    executable_sha256,
+                    info_sha256,
+                } => {
+                    let catalog = self.load_catalog_cached()?;
+                    let choice = clap::selected(
+                        &catalog,
+                        module,
+                        plugin_id,
+                        executable_sha256,
+                        info_sha256.as_deref(),
+                    )?;
+                    clap::begin(control, &choice, owner, input.device_id, graph, None)
+                }
+                PluginSourceSelection::Vst3(selection) => self
+                    .host
+                    .as_ref()
+                    .ok_or("qualified vst3 helper unavailable")?
+                    .begin_insert_on_control(
+                        control,
+                        hex_audio::plugin_effects::BeginEffectRequest {
+                            selection: EffectSelection {
+                                module: &selection.module,
+                                executable: &selection.executable,
+                                cid: selection.cid,
+                                executable_sha256: &selection.executable_sha256,
+                                info_sha256: &selection.info_sha256,
+                            },
+                            owner,
+                            device_id: input.device_id,
+                            graph,
+                            sample_rate: output.sample_rate,
+                            profile: hosting_profile(input.insertion.destination),
+                            restore: None,
+                            timings: timing.as_mut().map(|(_, timings)| timings),
                         },
-                        owner,
-                        device_id: input.device_id,
-                        graph,
-                        sample_rate: output.sample_rate,
-                        profile: hosting_profile(input.insertion.destination),
-                        restore: None,
-                        timings: timing.as_mut().map(|(_, timings)| timings),
-                    },
-                    input.insertion.control.opens_editor(),
-                );
+                        input.insertion.control.opens_editor(),
+                    ),
+            };
             let binding = match begin {
                 Ok(binding) => binding,
                 // Root's contended Work mutex refuses before reserving a slot

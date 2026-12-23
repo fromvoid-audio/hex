@@ -34,7 +34,8 @@ fn insertion(state: &ViewState) -> PluginEffectInsertion {
             cid: [1; 16],
             executable_sha256: "1".repeat(64),
             info_sha256: "2".repeat(64),
-        },
+        }
+        .into(),
         destination: PluginEffectDestination::Main,
         before: None,
         track_device_name: None,
@@ -165,12 +166,15 @@ fn invalid_plugin_metadata_and_stale_context_never_reach_native_preparation() {
     let (service, observed, initial) = service();
     for case in 0..6 {
         let mut request = insertion(&initial.state);
+        let crate::service::PluginSourceSelection::Vst3(selection) = &mut request.selection else {
+            panic!("vst3 fixture")
+        };
         match case {
             0 => request.context.project_generation += 1,
-            1 => request.selection.module = "/original\0fixture.vst3".into(),
-            2 => request.selection.executable = "../other".into(),
-            3 => request.selection.executable_sha256 = "A".repeat(64),
-            4 => request.selection.cid = [0; 16],
+            1 => selection.module = "/original\0fixture.vst3".into(),
+            2 => selection.executable = "../other".into(),
+            3 => selection.executable_sha256 = "A".repeat(64),
+            4 => selection.cid = [0; 16],
             _ => {
                 assert!(request.control.cancel());
             }

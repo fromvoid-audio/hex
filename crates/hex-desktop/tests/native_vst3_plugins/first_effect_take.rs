@@ -52,7 +52,7 @@ fn records_first_raw_zero_effect_lane_without_mutating_the_base() {
     assert!(imported.error.is_none());
     let (applied, _) = h.applied(applied);
     let insert = request(&imported.state, PluginEffectDestination::Main);
-    let class = insert.selection.cid;
+    let class = vst3_class(&insert.selection);
     h.run(Request::InsertPluginEffect(insert));
     let before = terminal(&mut h);
     assert!(before.error.is_none());

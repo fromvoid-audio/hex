@@ -30,7 +30,7 @@ impl Custody {
         source: InstalledClapSource<'_>,
         rate: u32,
         quantum: u16,
-        restore: Option<&NativeDeviceState>,
+        restore: Option<crate::plugin_effects::ClapRestore<'_>>,
     ) -> Result<(Binding, NativeDeviceState), NativeControlError> {
         let mut work = self
             .work
@@ -83,7 +83,7 @@ impl Custody {
             (index, binding)
         };
         let result = source
-            .prepare(binding, rate, quantum, restore)
+            .prepare_with_capture(binding, rate, quantum, restore)
             .and_then(|effect| ClapEffect::new(identity, effect))
             .map(Box::new);
         let mut bank = lock(&self.bank);
@@ -120,7 +120,7 @@ impl CandidateRoot {
         source: InstalledClapSource<'_>,
         rate: u32,
         quantum: u16,
-        restore: Option<&NativeDeviceState>,
+        restore: Option<crate::plugin_effects::ClapRestore<'_>>,
     ) -> Result<(Binding, NativeDeviceState), NativeControlError> {
         self.require_native_source_control_open()?;
         let result = self

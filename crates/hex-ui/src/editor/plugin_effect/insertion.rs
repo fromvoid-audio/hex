@@ -62,7 +62,7 @@ impl EditorView {
 
     pub(in super::super) fn insert_plugin_track(
         &mut self,
-        selection: &hex_plugin_catalog::PluginSelection,
+        selection: &crate::editor::drag::PluginDrag,
         before_track: Option<TrackId>,
         cx: &App,
     ) {
@@ -78,11 +78,11 @@ impl EditorView {
                 return;
             }
         };
-        self.insert_plugin_effect(
+        self.insert_dragged_plugin(
             selection,
             PluginEffectDestination::NewTrack {
                 before_track,
-                slot: match selection.role {
+                slot: match selection.role() {
                     PluginRole::Instrument => TrackDeviceSlot::Instrument,
                     PluginRole::Effect => TrackDeviceSlot::Effect,
                 },
@@ -453,9 +453,60 @@ impl EditorView {
         selection: hex_plugin_catalog::PluginSelection,
         cx: &App,
     ) {
-        let Some(state) = self.state.as_ref() else {
-            return;
-        };
+        if let Some(destination) = self.browser_effect_destination() {
+            self.insert_plugin_effect(&selection, destination, None, cx);
+        }
+    }
+
+    pub(in super::super) fn insert_browser_clap_effect(
+        &mut self,
+        selection: hex_plugin_catalog::ClapEffectSelection,
+        cx: &App,
+    ) {
+        if let Some(destination) = self.browser_effect_destination() {
+            self.insert_clap_effect(&selection, destination, None, cx);
+        }
+    }
+
+    pub(in super::super) fn insert_dragged_plugin(
+        &mut self,
+        selection: &crate::editor::drag::PluginDrag,
+        destination: PluginEffectDestination,
+        before: Option<hex_project::DeviceId>,
+        cx: &App,
+    ) {
+        use crate::editor::drag::PluginDrag;
+        match selection {
+            PluginDrag::Vst3(choice) => self.insert_plugin_effect(choice, destination, before, cx),
+            PluginDrag::Clap(choice) => self.insert_clap_effect(choice, destination, before, cx),
+        }
+    }
+
+    pub(in super::super) fn insert_clap_effect(
+        &mut self,
+        selection: &hex_plugin_catalog::ClapEffectSelection,
+        destination: PluginEffectDestination,
+        before: Option<hex_project::DeviceId>,
+        cx: &App,
+    ) {
+        let bundle = &selection.bundle;
+        self.submit_plugin_effect(
+            hex_session::service::PluginSourceSelection::Clap {
+                module: bundle.supplied_path.clone(),
+                plugin_id: selection.plugin_id.clone(),
+                executable_sha256: bundle.executable_sha256.clone(),
+                info_sha256: bundle.info_plist_sha256.clone(),
+            },
+            &selection.name,
+            None,
+            destination,
+            before,
+            cx,
+        );
+    }
+
+    fn browser_effect_destination(&mut self) -> Option<PluginEffectDestination> {
+        let state = self.state.as_ref()?;
         let destination = match device_panel::selected_owner(self, state) {
             Some(device_panel::DevicePanelOwner::Track(id)) => PluginEffectDestination::Track(id),
             Some(device_panel::DevicePanelOwner::Return(id)) => PluginEffectDestination::Return(id),
@@ -463,10 +514,10 @@ impl EditorView {
             None | Some(device_panel::DevicePanelOwner::Source(_)) => {
                 self.error =
                     Some("select a track, return or main before inserting an effect".into());
-                return;
+                return None;
             }
         };
-        self.insert_plugin_effect(&selection, destination, None, cx);
+        Some(destination)
     }
 
     pub(in super::super) fn resolve_plugin_destination(
@@ -535,6 +586,39 @@ impl EditorView {
                 return;
             }
         };
+        self.submit_plugin_effect(
+            PluginEffectSelection {
+                module: selection.module.clone(),
+                executable: selection.executable_relative_path.clone(),
+                cid: selection.cid,
+                executable_sha256: selection.executable_sha256.clone(),
+                info_sha256: selection.info_sha256.clone(),
+            }
+            .into(),
+            &selection.class_name,
+            Some(super::super::recent_devices::vst3_recent_device(selection)),
+            destination,
+            before,
+            cx,
+        );
+    }
+
+    fn submit_plugin_effect(
+        &mut self,
+        selection: hex_session::service::PluginSourceSelection,
+        name: &str,
+        recent: Option<hex_preferences::RecentDevice>,
+        destination: PluginEffectDestination,
+        before: Option<hex_project::DeviceId>,
+        cx: &App,
+    ) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let clap = matches!(
+            selection,
+            hex_session::service::PluginSourceSelection::Clap { .. }
+        );
         if self.device_panel.pending_plugin_effect.is_some() {
             self.error = Some("wait for the pending device insertion".into());
             return;
@@ -545,31 +629,24 @@ impl EditorView {
                 project_generation: self.project_generation,
                 editor_revision: state.revision,
             },
-            selection: PluginEffectSelection {
-                module: selection.module.clone(),
-                executable: selection.executable_relative_path.clone(),
-                cid: selection.cid,
-                executable_sha256: selection.executable_sha256.clone(),
-                info_sha256: selection.info_sha256.clone(),
-            },
+            selection,
             destination,
             before,
             track_device_name: matches!(destination, PluginEffectDestination::NewTrack { .. })
-                .then(|| selection.class_name.clone()),
+                .then(|| name.to_owned()),
             control: Arc::clone(&control),
         };
         let trace = crate::diagnostics::PluginLoad::new(
             cx,
-            &selection.class_name,
+            name,
             request.context,
             destination,
             state.project.sample_rate(),
         );
         if self.enqueue_device_barrier(Request::InsertPluginEffect(request)) {
-            self.track_pending_recent_device(
-                Arc::clone(&control),
-                super::super::recent_devices::vst3_recent_device(selection),
-            );
+            if let Some(recent) = recent {
+                self.track_pending_recent_device(Arc::clone(&control), recent);
+            }
             if let Some(trace) = &trace {
                 trace.submitted();
             }
@@ -580,10 +657,12 @@ impl EditorView {
                     | PluginEffectDestination::ReplaceReturnEffect { .. }
             ) {
                 "loading replacement"
+            } else if clap {
+                "loading clap"
             } else {
                 "loading vst3"
             };
-            let status = format!("{loading} · {}", selection.class_name);
+            let status = format!("{loading} · {name}");
             self.status.clone_from(&status);
             self.device_panel.pending_plugin_effect = Some(PendingPluginEffect {
                 control,
@@ -593,7 +672,7 @@ impl EditorView {
                 proposal: PluginProposal {
                     destination,
                     before,
-                    name: selection.class_name.clone(),
+                    name: name.to_owned(),
                     loading,
                     before_empty: self.pending_edits.next_empty_track_id,
                 },
