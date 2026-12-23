@@ -14,6 +14,10 @@ pub(crate) const MAX_CACHED_LOOP_REGION: u64 = 262_144;
 const ENERGY_CHUNK_FRAMES: u64 = 4_096;
 const MAX_SPECTRAL_HOPS_PER_STEP: usize = 8;
 
+pub(super) fn separation(sample_rate: u32) -> u64 {
+    u64::from((sample_rate / 1000).max(1))
+}
+
 pub(crate) fn fft_length(rate: u32) -> usize {
     ((rate as usize * 16 / 1000).next_power_of_two()).clamp(128, 4096)
 }
@@ -87,7 +91,7 @@ pub(crate) struct OnsetScanner {
     sample_rate: u32,
     region_length: u64,
     looping: bool,
-    strict_cap: bool,
+    resident_limit: Option<usize>,
     separation: u64,
     n: usize,
     half: usize,
@@ -104,7 +108,7 @@ pub(crate) struct OnsetScanner {
 
 impl OnsetScanner {
     pub(crate) fn new(sample_rate: u32, region_length: u64, looping: bool) -> Result<Self, Error> {
-        Self::new_inner(sample_rate, region_length, looping, false, true, 64)
+        Self::new_inner(sample_rate, region_length, looping, true, None)
     }
 
     pub(super) fn new_resident(
@@ -112,37 +116,30 @@ impl OnsetScanner {
         region_length: u64,
         looping: bool,
         seed_zero: bool,
+        limit: usize,
     ) -> Result<Self, Error> {
-        Self::new_inner(
-            sample_rate,
-            region_length,
-            looping,
-            true,
-            seed_zero,
-            MAX_DETECTED_TRANSIENTS,
-        )
+        Self::new_inner(sample_rate, region_length, looping, seed_zero, Some(limit))
     }
 
     fn new_inner(
         sample_rate: u32,
         region_length: u64,
         looping: bool,
-        strict_cap: bool,
         seed_zero: bool,
-        initial_capacity: usize,
+        resident_limit: Option<usize>,
     ) -> Result<Self, Error> {
         let n = fft_length(sample_rate);
         let half = n / 2;
         let bins = half + 1;
         let hop = n / 4;
-        let separation = u64::from((sample_rate / 1000).max(1));
+
         let mut window = buffer(n, 0.0_f64)?;
         for (i, value) in window.iter_mut().enumerate() {
             *value = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / (n - 1) as f64).cos();
         }
         let mut onsets = Vec::new();
         onsets
-            .try_reserve_exact(initial_capacity)
+            .try_reserve_exact(resident_limit.unwrap_or(64))
             .map_err(|_| Error::Allocation)?;
         if seed_zero {
             onsets.push(0);
@@ -151,8 +148,8 @@ impl OnsetScanner {
             sample_rate,
             region_length,
             looping,
-            strict_cap,
-            separation,
+            resident_limit,
+            separation: separation(sample_rate),
             n,
             half,
             bins,
@@ -525,8 +522,10 @@ impl OnsetScanner {
         if index < self.onsets.len() && self.onsets[index] == at {
             return Ok(());
         }
-        if self.onsets.len() == MAX_DETECTED_TRANSIENTS {
-            if self.strict_cap || (self.looping && self.region_length <= MAX_CACHED_LOOP_REGION) {
+        if self.onsets.len() >= self.resident_limit.unwrap_or(MAX_DETECTED_TRANSIENTS) {
+            if self.resident_limit.is_some()
+                || (self.looping && self.region_length <= MAX_CACHED_LOOP_REGION)
+            {
                 return Err(Error::Invalid("transients exceed bounded source plan"));
             }
             // Sliding long-file window: drop oldest entry outside active neighborhood.
@@ -764,8 +763,14 @@ mod tests {
         };
         work.scratch(scratch(rate) + MAX_DETECTED_TRANSIENTS * 8)
             .unwrap();
-        let mut scanner =
-            OnsetScanner::new_resident(rate, source.len() as u64, false, true).unwrap();
+        let mut scanner = OnsetScanner::new_resident(
+            rate,
+            source.len() as u64,
+            false,
+            true,
+            MAX_DETECTED_TRANSIENTS,
+        )
+        .unwrap();
         let mut src = InputSource(Input {
             frames: source,
             sample_rate: rate,
