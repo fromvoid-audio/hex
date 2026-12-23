@@ -177,20 +177,7 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn toggle_device_bypass(&mut self, device: DeviceId) {
-        if let Some(current_bypassed) = self.state.as_ref().and_then(|s| {
-            let dev = s.project.device(device)?;
-            let key = hex_session::automation_pass::AutomationPassLaneKey::NativeDevice {
-                device,
-                target: hex_lattice_contract::DeviceAutomationTarget::HostBypass,
-            };
-            Some(
-                self.recording
-                    .console_automation
-                    .latched_value(key)
-                    .map_or(dev.bypassed(), |v| v >= 0.5),
-            )
-        }) && self.try_record_live_device_bypass_toggle(device, !current_bypassed)
-        {
+        if self.try_record_live_device_bypass_toggle(device) {
             return;
         }
         let id = self.device_panel.bypass.allocate_id();

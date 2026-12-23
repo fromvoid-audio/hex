@@ -216,16 +216,18 @@ impl EditorView {
     /// Attempt to route a live Track Mute button click into active Touch/Latch
     /// automation capture instead of mutating static track mute directly.
     /// Returns `true` when captured as live automation.
-    pub(in crate::editor) fn try_record_live_mute_toggle(
-        &mut self,
-        track: TrackId,
-        next_muted: bool,
-    ) -> bool {
+    pub(in crate::editor) fn try_record_live_mute_toggle(&mut self, track: TrackId) -> bool {
         let key = AutomationPassLaneKey::TrackMixer {
             track,
             target: MixerLaneTarget::Mute,
         };
-        self.record_automation_toggle(key, next_muted)
+        self.record_automation_toggle(key, |project, beat, reading| {
+            let track = project.track(track)?;
+            Some(
+                track.muted()
+                    || (reading && track.mute_lane().value_at(beat).is_some_and(|v| v >= 0.5)),
+            )
+        })
     }
 
     /// Attempt to route a live Device `HostBypass` toggle into active Touch/Latch
@@ -234,16 +236,28 @@ impl EditorView {
     pub(in crate::editor) fn try_record_live_device_bypass_toggle(
         &mut self,
         device: DeviceId,
-        next_bypassed: bool,
     ) -> bool {
         let key = AutomationPassLaneKey::NativeDevice {
             device,
             target: hex_lattice_contract::DeviceAutomationTarget::HostBypass,
         };
-        self.record_automation_toggle(key, next_bypassed)
+        self.record_automation_toggle(key, |project, beat, reading| {
+            let device = project.device(device)?;
+            Some(
+                device
+                    .automation_target(hex_lattice_contract::DeviceAutomationTarget::HostBypass)
+                    .filter(|lane| reading && lane.is_reading())
+                    .and_then(|lane| lane.value_at(beat))
+                    .map_or(device.bypassed(), |v| v.get() >= 0.5),
+            )
+        })
     }
 
-    fn record_automation_toggle(&mut self, key: AutomationPassLaneKey, enabled: bool) -> bool {
+    fn record_automation_toggle(
+        &mut self,
+        key: AutomationPassLaneKey,
+        read: impl FnOnce(&hex_project::Project, hex_project::BeatTime, bool) -> Option<bool>,
+    ) -> bool {
         let Some(mode) = self.automation_write_mode() else {
             return false;
         };
@@ -260,7 +274,25 @@ impl EditorView {
         let Some(project) = self.state.as_ref().map(|s| s.project.clone()) else {
             return false;
         };
-        let value = if enabled { 1.0 } else { 0.0 };
+        // Resolve the switch at the exact clock used for this event. A
+        // previous latch takes precedence until the pass is committed.
+        let current = if let Some(value) = self.recording.console_automation.latched_value(key) {
+            value >= 0.5
+        } else {
+            let Ok(beat) = project.tempo_map().frame_to_beat(clock.content_frame) else {
+                self.error = Some("automation clock exhausted".into());
+                return true;
+            };
+            let reading = key
+                .owner_in_project(&project)
+                .and_then(|owner| project.automation_mode(owner))
+                .is_some_and(AutomationMode::reads_automation);
+            let Some(current) = read(&project, beat, reading) else {
+                return false;
+            };
+            current
+        };
+        let value = if current { 0.0 } else { 1.0 };
         let seq = self.recording.console_automation.next_seq();
         let event = AutomationPassEvent {
             sequence: seq,
@@ -540,6 +572,113 @@ mod unit_tests {
             assert!(
                 std::time::Instant::now() < deadline,
                 "loop recording timed out: started={started}, flushed={flushed}"
+            );
+            std::thread::yield_now();
+        }
+        fixture.finish(cx);
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn latched_switches_reverse_the_reading_lane_then_the_last_click(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use hex_lattice_contract::{DeviceAutomationTarget, NativeDeviceMetadata};
+        use hex_project::{
+            AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
+            MixerAutomationPoint, TrackCommand,
+        };
+        let target = DeviceAutomationTarget::HostBypass;
+        let mut fixture = super::super::worker_ui_fixture::open_with_setup(
+            cx,
+            false,
+            true,
+            None,
+            false,
+            |edit| {
+                let project = edit(Command::from(TrackCommand::AddTrack {
+                    name: "test".into(),
+                }));
+                let track = project.tracks()[0].id();
+                let project = edit(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: hex_devices::utility::UTILITY_DEFINITION
+                            .default_state()
+                            .unwrap(),
+                    },
+                ));
+                let device = project.main_devices()[0].id();
+                let points = [
+                    (BeatTime::ZERO, 0.0),
+                    (project.tempo_map().frame_to_beat(128).unwrap(), 1.0),
+                ];
+                edit(Command::from(AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: MixerLaneTarget::Mute,
+                    points: points
+                        .map(|(beat, value)| MixerAutomationPoint {
+                            beat,
+                            value,
+                            outgoing: AutomationInterpolation::Step,
+                        })
+                        .into(),
+                }));
+                edit(Command::from(
+                    AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device,
+                        target,
+                        points: points
+                            .map(|(beat, value)| AutomationPoint {
+                                beat,
+                                value: AutomationValue::new(value).unwrap(),
+                                outgoing: AutomationInterpolation::Step,
+                            })
+                            .into(),
+                    },
+                ));
+            },
+        );
+        let editor = fixture.editor.clone();
+        editor.update(cx, |view, _| {
+            view.recording.console_automation.style = WriteStyle::Latch;
+            view.toggle_play();
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
+        let mut clicks = 0;
+        while clicks < 2 {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            editor.update(cx, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "{:?}", view.error);
+                if view
+                    .current_pass_clock()
+                    .is_none_or(|clock| clock.content_frame < 192)
+                {
+                    return;
+                }
+                if clicks == 0 {
+                    view.recording.mode.set_normal_record(true);
+                    view.toggle_automation_record();
+                }
+                let project = &view.state.as_ref().unwrap().project;
+                let track = project.tracks()[0].id();
+                let device = project.main_devices()[0].id();
+                view.toggle_mute(track);
+                view.toggle_device_bypass(device);
+                let state = &view.recording.console_automation;
+                let mute = state.latched_value(AutomationPassLaneKey::TrackMixer {
+                    track,
+                    target: MixerLaneTarget::Mute,
+                });
+                let bypass =
+                    state.latched_value(AutomationPassLaneKey::NativeDevice { device, target });
+                assert_eq!([mute, bypass], [Some(clicks as f32); 2]);
+                clicks += 1;
+            });
+            assert!(
+                std::time::Instant::now() < deadline,
+                "switch recording timed out"
             );
             std::thread::yield_now();
         }
