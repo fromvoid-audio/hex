@@ -697,3 +697,23 @@ fn project_stages_are_optional_and_keyed_by_full_path() {
     assert_eq!(restored.project_stage(&first), None);
     assert_eq!(restored.project_stage(&other), Some(ProjectStage::Mixing));
 }
+
+#[test]
+fn legacy_hidden_samples_stay_hidden_after_an_icon_edit() {
+    let directory = TestDirectory::new("hex-browser-places");
+    let config = directory.0.join("browser.json");
+    let mut legacy = BrowserPlaces::default();
+    legacy.set_builtin_hidden(BrowserBuiltin::Samples, true);
+
+    let section = BrowserSidebarSection::Samples;
+    for icon in [Some("waveform"), None] {
+        save(&config, &legacy).unwrap();
+        let mut places = load(&config).unwrap();
+        assert!(places.sidebar_section_hidden(section));
+        places.set_sidebar_section_icon(section, icon).unwrap();
+        save(&config, &places).unwrap();
+        let reopened = load(&config).unwrap();
+        assert!(reopened.sidebar_section_hidden(section));
+        assert_eq!(reopened.sidebar_section_icon(section), icon);
+    }
+}
