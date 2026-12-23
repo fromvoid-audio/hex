@@ -1963,3 +1963,74 @@ fn section_delete_and_paste_preserve_curved_segment_limits_at_seams() {
     assert_eq!(at_paste_start[0].value, expected_left_limit);
     assert_eq!(at_paste_start[1].value, AutomationValue::new(1.0).unwrap());
 }
+
+#[test]
+fn section_edits_preserve_partial_device_curves() {
+    use crate::SectionCommand;
+    let (mut editor, _, device) = fixture();
+    let beat = |n| BeatTime::from_quarters(n).unwrap();
+    let Created::ArrangementSection(section) = editor
+        .execute(Command::from(SectionCommand::AddArrangementSection {
+            name: "arc".into(),
+            color: crate::ElementColor::Cyan,
+            start: beat(2),
+            end: beat(6),
+        }))
+        .unwrap()
+    else {
+        panic!("section")
+    };
+    let curve = AutomationInterpolation::Curve(CurveTension::from_millis(800).unwrap());
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ParameterId::from_static(1),
+                points: vec![
+                    point(0, 0.0, curve),
+                    point(8, 1.0, AutomationInterpolation::Step),
+                ],
+            },
+        ))
+        .unwrap();
+    let lane = |editor: &Editor| editor.project().device(device).unwrap().automation()[0].clone();
+    let original = lane(&editor);
+    let clipboard = std::sync::Arc::new(
+        editor
+            .project()
+            .capture_arrangement_section(section)
+            .unwrap(),
+    );
+    for command in [
+        SectionCommand::DuplicateArrangementSection(section),
+        SectionCommand::PasteArrangementSection {
+            clipboard,
+            at: beat(6),
+            gap_name: "gap".into(),
+            gap_color: crate::ElementColor::Cyan,
+        },
+        SectionCommand::DeleteArrangementSection(section),
+    ] {
+        let delete = matches!(command, SectionCommand::DeleteArrangementSection(_));
+        editor.execute(Command::from(command)).unwrap();
+        let edited = lane(&editor);
+        for n in 0..=if delete { 4 } else { 12 } {
+            let source = if delete && n >= 2 {
+                n + 4
+            } else if !delete && n >= 6 {
+                n - 4
+            } else {
+                n
+            };
+            let actual = edited.value_at(beat(n)).unwrap().get();
+            let expected = original.value_at(beat(source)).unwrap().get();
+            // The retained shape is quantized to one millipart of tension.
+            assert!(
+                (actual - expected).abs() < 0.001,
+                "beat {n}: {actual} vs {expected}"
+            );
+        }
+        assert!(editor.undo());
+        assert_eq!(lane(&editor), original);
+    }
+}

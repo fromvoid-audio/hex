@@ -126,6 +126,7 @@ fn assemble_points(
     for placement in placements {
         let (value, outgoing) = base_sample(source, placement.start, false)
             .ok_or(Invalid("missing device automation section boundary"))?;
+        let outgoing = outgoing.for_section(source, placement.start, placement.end, |p| p.beat);
         if let Some(end) = previous_end
             && points
                 .last()
@@ -162,6 +163,9 @@ fn assemble_points(
         for point in &source[first..last] {
             points.push(AutomationPoint {
                 beat: placement.map(point.beat)?,
+                outgoing: point
+                    .outgoing
+                    .for_section(source, point.beat, placement.end, |p| p.beat),
                 ..*point
             });
         }
@@ -268,6 +272,8 @@ pub(crate) fn capture_section(
             } else {
                 let (start_value, start_outgoing) = base_sample(&lane.points, start, false)
                     .ok_or(Invalid("missing device automation capture start"))?;
+                let start_outgoing =
+                    start_outgoing.for_section(&lane.points, start, Some(end), |p| p.beat);
                 let (end_incoming, _) = base_sample(&lane.points, end, true)
                     .ok_or(Invalid("missing device automation capture end"))?;
                 let start_authored = lane.points.iter().any(|point| point.beat == start);
@@ -279,6 +285,12 @@ pub(crate) fn capture_section(
                     .map_err(|_| Invalid("could not reserve device automation section capture"))?;
                 for point in &lane.points[first..last] {
                     interior.push(AutomationPoint {
+                        outgoing: point.outgoing.for_section(
+                            &lane.points,
+                            point.beat,
+                            Some(end),
+                            |p| p.beat,
+                        ),
                         beat: BeatTime::from_raw(
                             point
                                 .beat
@@ -464,6 +476,11 @@ fn splice_pasted_points(
         }
         let last = source.partition_point(|point| point.beat < at);
         points.extend_from_slice(&source[first..last]);
+        if let Some(last) = points.last_mut() {
+            last.outgoing = last
+                .outgoing
+                .for_section(source, last.beat, Some(at), |p| p.beat);
+        }
     }
 
     // 2. Inserted slice [at, end).
@@ -527,6 +544,7 @@ fn splice_pasted_points(
     if !source.is_empty() {
         let (suffix_val, suffix_out) = base_sample(source, at, false)
             .ok_or(Invalid("missing device automation paste suffix start"))?;
+        let suffix_out = suffix_out.for_section(source, at, None, |p| p.beat);
         if let Some(incoming) = inserted_end_incoming
             && points
                 .last()

@@ -115,6 +115,39 @@ impl AutomationInterpolation {
         }
     }
 
+    /// Keep the original arc over the part of a segment retained by a section
+    /// edit. The value at each cut is sampled separately from the source lane.
+    pub(crate) fn for_section<P>(
+        self,
+        points: &[P],
+        start: BeatTime,
+        end: Option<BeatTime>,
+        beat: impl Fn(&P) -> BeatTime,
+    ) -> Self {
+        let Self::Curve(tension) = self else {
+            return self;
+        };
+        let next = points.partition_point(|point| beat(point) <= start);
+        let (before, after) = points.split_at(next);
+        let (Some(left), Some(right)) = (before.last(), after.first()) else {
+            return self;
+        };
+        let (left, right) = (beat(left), beat(right));
+        let stop = end.unwrap_or(right).min(right);
+        if start == left && stop == right {
+            return self;
+        }
+        // Normalize the rational arc on [a,b]. Its denominator stays
+        // positive because MAX_BOW < 1. Quantize only once, even for two cuts.
+        let span = (right.raw() - left.raw()) as f64;
+        let a = (start.raw() - left.raw()) as f64 / span;
+        let b = (stop.raw() - left.raw()) as f64 / span;
+        let scale = (b - a) / (1.0 + tension.as_f64() * CurveTension::MAX_BOW * (1.0 - a - b));
+        Self::Curve(CurveTension(
+            (f64::from(tension.millis()) * scale).round() as i16
+        ))
+    }
+
     pub fn interpolate(self, start: f64, end: f64, fraction: f64) -> f64 {
         match self {
             Self::Step => start,
