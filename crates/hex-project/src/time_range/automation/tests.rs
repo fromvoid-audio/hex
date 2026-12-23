@@ -875,3 +875,60 @@ fn paste_time_range_into_empty_clipboard_is_o1_and_caps_huge_non_empty_tiling() 
         .unwrap_err();
     assert_eq!(err, Invalid("tiled automation repeat limit reached"));
 }
+
+#[test]
+fn time_edits_preserve_partial_device_curves() {
+    let (mut editor, track, _, _, fx, _) = automated_fixture();
+    let curve = AutomationInterpolation::Curve(crate::CurveTension::from_millis(650).unwrap());
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomation {
+                device: fx,
+                parameter: ParameterId::from_static(1),
+                points: vec![
+                    dev_pt(beat(0), 0.0, curve),
+                    dev_pt(beat(8), 1.0, AutomationInterpolation::Step),
+                ],
+            },
+        ))
+        .unwrap();
+    let before = editor.project().clone();
+    let range = |a, b| TimeRange::new(vec![track], a * BEAT_FRAMES, b * BEAT_FRAMES).unwrap();
+    let clipboard = Arc::new(before.capture_time_range(&range(1, 3)).unwrap());
+    // Each pair maps a half-beat position in the result to the original.
+    for (command, samples) in [
+        (
+            crate::ClipCommand::PasteTimeRangeInto {
+                clipboard: clipboard.clone(),
+                target: range(4, 7),
+            },
+            &[(10, 4), (13, 3), (4, 4), (15, 15)][..],
+        ),
+        (
+            crate::ClipCommand::InsertTimeRange {
+                clipboard,
+                track,
+                frame: 4 * BEAT_FRAMES,
+            },
+            &[(10, 4), (4, 4), (16, 12)][..],
+        ),
+        (
+            crate::ClipCommand::DeleteTimeRange { range: range(1, 3) },
+            &[(1, 1), (10, 10)][..],
+        ),
+    ] {
+        editor.execute(Command::from(command)).unwrap();
+        for &(dst, src) in samples {
+            let actual = eval_device(editor.project(), fx, half_beat(dst));
+            let expected = eval_device(&before, fx, half_beat(src));
+            // Tension is quantized to thousandths at each cut.
+            assert!(
+                (actual - expected).abs() < 0.001,
+                "at {dst}/2: {actual} instead of {expected}"
+            );
+        }
+        assert!(editor.undo());
+        assert_eq!(editor.project().tracks(), before.tracks());
+        assert_eq!(editor.project().native_sources(), before.native_sources());
+    }
+}
