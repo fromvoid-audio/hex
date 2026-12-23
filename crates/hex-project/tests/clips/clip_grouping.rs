@@ -1463,6 +1463,98 @@ fn grouped_event_fade_bounds_follow_its_retained_source_not_container_length() {
 }
 
 #[test]
+fn time_group_keeps_whole_hits_when_a_bar_line_rounds_one_frame_inside() {
+    use hex_project::{ClipCommand, Tempo, TimeRange, TrackCommand};
+    let mut e = Editor::new(Project::new(44_100).unwrap(), 4).unwrap();
+    e.execute(Command::from(TrackCommand::SetTempoPoint {
+        beat: BeatTime::ZERO,
+        tempo: Tempo::new(142_000_000).unwrap(),
+    }))
+    .unwrap();
+    let t = track(&mut e);
+    let frame = |beat| e.project().tempo_map().beat_to_frame(b(beat)).unwrap();
+    let (start, end) = (frame(144), frame(160));
+    // Placing a four-bar phrase measured at zero extends one frame
+    // past the independently rounded bar 41 boundary.
+    let length = frame(16);
+    assert_eq!(start + length, end + 1);
+    let Created::Asset(asset) = e
+        .execute(Command::from(ClipCommand::AddAsset {
+            path: "hits.wav".into(),
+            sample_rate: 44_100,
+            frames: length,
+        }))
+        .unwrap()
+    else {
+        panic!("asset")
+    };
+    let mut ids = Vec::new();
+    for i in 0..64 {
+        let offset = i * length / 64;
+        let duration = (i + 1) * length / 64 - offset;
+        let Created::Clip(id) = e
+            .execute(Command::from(ClipCommand::PlaceClip {
+                track: t,
+                asset,
+                start: start + offset,
+                duration,
+                source_offset: 0,
+                source_length: duration,
+                looping: false,
+            }))
+            .unwrap()
+        else {
+            panic!("hit")
+        };
+        ids.push(id);
+    }
+    let before = e.project().clone();
+    let mut direct = Editor::new(before.clone(), 1).unwrap();
+    direct
+        .execute(Command::from(ClipCommand::GroupClips(ids)))
+        .unwrap();
+    for (left, right, create) in [
+        (start, end, true),
+        (start + 1, end + 1, false),
+        (start + 1, end, true),
+    ] {
+        let range = TimeRange::new(vec![t], left, right).unwrap();
+        let command = Command::from(if create {
+            ClipCommand::GroupTimeRangeOrCreate(range)
+        } else {
+            ClipCommand::GroupTimeRange(range)
+        });
+        let mut editor = Editor::new(before.clone(), 1).unwrap();
+        before.validate_clip_edit_length(&command).unwrap();
+        editor.execute(command).unwrap();
+        assert_eq!(editor.project(), direct.project());
+        assert!(editor.undo());
+        assert_eq!(editor.project().track(t), before.track(t));
+        assert!(editor.redo());
+        assert_eq!(editor.project(), direct.project());
+    }
+    // A repeat of the gesture on the resulting clip must be a no-op.
+    let grouped = direct.project().clone();
+    let mut again = Editor::new(grouped.clone(), 1).unwrap();
+    again
+        .execute(Command::from(ClipCommand::GroupTimeRange(
+            TimeRange::new(vec![t], start, end).unwrap(),
+        )))
+        .unwrap();
+    assert_eq!(again.project(), &grouped);
+    assert!(!again.can_undo());
+
+    // A real two-frame remainder is still subject to the edit minimum.
+    let cut = Command::from(ClipCommand::GroupTimeRange(
+        TimeRange::new(vec![t], start, end - 1).unwrap(),
+    ));
+    assert_eq!(
+        before.validate_clip_edit_length(&cut),
+        Err(hex_project::Invalid("clip would be shorter than 1/64"))
+    );
+}
+
+#[test]
 fn time_group_cuts_audio_edges_preserves_gaps_sources_and_one_history_step() {
     let (mut e, t, clips) = audio_fixture();
     let original = e.project().clone();
