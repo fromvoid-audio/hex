@@ -1,6 +1,33 @@
 //! `Custody` retiring-edit reservation, polling, receipt acknowledgement, and shutdown drain.
 use super::*;
 
+impl Drain {
+    fn new(stage: Stage) -> Self {
+        Self {
+            stage,
+            ordinal: 0,
+            delivery: None,
+            accepted_latency: None,
+            retained: Vec::new(),
+        }
+    }
+}
+
+// A reservation can outlive the controller when stopped renewal consumes
+// the original worker and returns only a failure owner for disposal.
+fn refused_renewal(slot: &Slot, cell: &Execution) -> bool {
+    slot.phase == Phase::Cleaning
+        && slot.retiring
+        && slot.processor.is_none()
+        && !slot.endpoint_loaned
+        && slot.endpoint_return.is_none()
+        && cell.constructor_refused
+        && matches!(
+            cell.owner,
+            Some(Owner::Refused(_) | Owner::WorkerRefused(_))
+        )
+}
+
 impl Custody {
     pub(in super::super) fn reserve_retiring_edits(
         &self,
@@ -66,13 +93,26 @@ impl Custody {
         }
         if !slot.retiring_edit_reserved
             || !self.retiring_edit_alive[index].load(Ordering::Acquire)
-            || slot.phase != Phase::Accepted
             || cell.first_panic.is_some()
-            || cell.cause().is_some()
             || cell.cleanup_error.is_some()
             || cell.disposal.is_some()
             || cell.retiring_edits.is_some()
         {
+            return Err(NativeControlError::failed(
+                "native retiring edit claim differs",
+            ));
+        }
+        // No live controller remains to seal. Only an unclaimed reservation
+        // without an admitted read can start resolved. An existing drain must
+        // keep its original pages and outstanding receipt.
+        if recovery.is_none()
+            && refused_renewal(slot, cell)
+            && !bank.publication.references_native_source(index)
+        {
+            cell.retiring_edits = Some(Drain::new(Stage::Resolved));
+            return Ok(());
+        }
+        if slot.phase != Phase::Accepted || cell.cause().is_some() {
             return Err(NativeControlError::failed(
                 "native retiring edit claim differs",
             ));
@@ -109,13 +149,7 @@ impl Custody {
                 return Err(NativeControlError::EditObservationModeDiffers);
             }
         };
-        cell.retiring_edits = Some(Drain {
-            stage,
-            ordinal: 0,
-            delivery: None,
-            accepted_latency: None,
-            retained: Vec::new(),
-        });
+        cell.retiring_edits = Some(Drain::new(stage));
         Ok(())
     }
 
@@ -161,9 +195,7 @@ impl Custody {
             }
             if !slot.retiring_edit_reserved
                 || !self.retiring_edit_alive[index].load(Ordering::Acquire)
-                || slot.phase != Phase::Accepted
                 || cell.first_panic.is_some()
-                || cell.cause().is_some()
                 || cell.cleanup_error.is_some()
                 || cell.disposal.is_some()
             {
@@ -175,6 +207,21 @@ impl Custody {
                 && !(slot.endpoint_loaned
                     || slot.endpoint_return.is_some()
                     || bank.publication.references_native_source(index));
+            if quiescent
+                && refused_renewal(slot, cell)
+                && cell
+                    .retiring_edits
+                    .as_ref()
+                    .is_some_and(|drain| matches!(drain.stage, Stage::Resolved))
+            {
+                drop(bank);
+                return Ok(self.finish_retiring_edits(work, index));
+            }
+            if slot.phase != Phase::Accepted || cell.cause().is_some() {
+                return Err(NativeControlError::failed(
+                    "native retiring edit custody differs",
+                ));
+            }
             match cell.owner.as_ref() {
                 Some(Owner::Effect(owner))
                     if owner.binding() == binding
@@ -360,12 +407,7 @@ impl Custody {
                     ordinal: drain.ordinal,
                 }));
             }
-            Stage::Resolved => {
-                lock(&self.bank).sources.slots[index].retiring_edit_reserved = false;
-                self.retiring_edit_alive[index].store(false, Ordering::Release);
-                cell.retiring_edits = None;
-                return Ok(Progress::Complete);
-            }
+            Stage::Resolved => return Ok(self.finish_retiring_edits(work, index)),
             Stage::Drain => {
                 let batch = owner.poll_sealed_edits()?;
                 let latency_delivered = batch.pending_latency_restart.is_none_or(|ordinal| {
@@ -389,10 +431,7 @@ impl Custody {
                             ordinal: drain.ordinal,
                         }));
                     }
-                    lock(&self.bank).sources.slots[index].retiring_edit_reserved = false;
-                    self.retiring_edit_alive[index].store(false, Ordering::Release);
-                    cell.retiring_edits = None;
-                    return Ok(Progress::Complete);
+                    return Ok(self.finish_retiring_edits(work, index));
                 }
                 Some(batch)
             }
@@ -409,6 +448,13 @@ impl Custody {
             ));
         }
         Ok(Progress::Pending)
+    }
+
+    fn finish_retiring_edits(&self, work: &mut Work, index: usize) -> Progress {
+        lock(&self.bank).sources.slots[index].retiring_edit_reserved = false;
+        self.retiring_edit_alive[index].store(false, Ordering::Release);
+        work.cells[index].retiring_edits = None;
+        Progress::Complete
     }
 
     /// Retain an admitted page before allowing the source to deliver another.
