@@ -43,7 +43,15 @@ fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
             // unchanged. Compare the cut whenever the prepared PCM differs.
             match (&a.audio, &b.audio) {
                 (Some(left), Some(right)) if left.shares_pcm_with(right) => return false,
-                (None, None) => return false,
+                (None, None) => {
+                    // A streamed cut cannot inspect pages here. Reusing the
+                    // placement requires the same source and read direction.
+                    let left = a.metadata.as_deref();
+                    let right = b.metadata.as_deref();
+                    return left.is_some_and(|m| m.reversed) != right.is_some_and(|m| m.reversed)
+                        || left.and_then(|m| m.streamed.as_ref())
+                            != right.and_then(|m| m.streamed.as_ref());
+                }
                 _ => {}
             }
         }

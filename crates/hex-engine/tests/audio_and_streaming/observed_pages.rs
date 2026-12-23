@@ -646,3 +646,85 @@ fn ordinary_exact_demand_covers_return_feed_render_and_keeps_resident_pcm_and_cl
     }
     assert_eq!(f.pages.requests, 0);
 }
+
+#[test]
+fn streamed_reverse_fades_before_replacing_the_active_read() {
+    use hex_engine::session_playback::NativeRemovalProgress;
+    use hex_project::ClipCommand;
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported { asset, clip, .. } = editor
+        .execute(
+            ClipCommand::ImportAudioTrack {
+                name: "stream".into(),
+                path: "stream.wav".into(),
+                sample_rate: 48_000,
+                frames: 1024,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let key = StreamSourceKey::new(7, asset);
+    let table = Arc::new(SineTable::new());
+    let prepare = |editor: &Editor, fingerprint: u8| {
+        let source = StreamedSourceMetadata::new(
+            key,
+            48_000,
+            48_000,
+            1024,
+            1024,
+            hex_project::IDENTITY_CONVERSION,
+            [fingerprint; 32],
+        )
+        .unwrap();
+        let bank = BTreeMap::from([(asset, PreparedAudioSource::Streamed(Arc::new(source)))]);
+
+        let revision = PreparedRevision::prepare_with_prepared_audio_sources(
+            editor.project(),
+            &bank,
+            7,
+            Arc::clone(&table),
+            None,
+        )
+        .unwrap();
+        assert!(revision.contains_streamed_sources());
+        SessionPlayback::new(Arc::new(revision)).unwrap()
+    };
+    let mut pages = Pages {
+        key,
+        frames: vec![[0.25; 2]; 1024],
+        missing: false,
+        requests: 0,
+    };
+    pages.frames[512..].fill([-0.25; 2]);
+    let mut old = prepare(&editor, 17);
+    old.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut output = [[0.0; 2]; 64];
+    old.render_with_pages(&mut output, &mut pages).unwrap();
+    assert_eq!(output[63], [0.25; 2]);
+    assert_eq!(
+        prepare(&editor, 17)
+            .advance_mute_fade_from(&mut old)
+            .unwrap(),
+        NativeRemovalProgress::NotApplicable
+    );
+    let mut replacement = prepare(&editor, 18);
+    assert_eq!(
+        replacement.advance_mute_fade_from(&mut old).unwrap(),
+        NativeRemovalProgress::Fading
+    );
+    replacement.cancel_native_removal_from(&mut old);
+    editor
+        .execute(ClipCommand::ReverseClips(vec![clip]).into())
+        .unwrap();
+    let mut next = prepare(&editor, 17);
+    assert_eq!(
+        next.advance_mute_fade_from(&mut old).unwrap(),
+        NativeRemovalProgress::Fading
+    );
+    old.render_with_pages(&mut output, &mut pages).unwrap();
+    assert!(output[63][0] > 0.0 && output[63][0] < output[0][0]);
+    assert_eq!(pages.requests, 0);
+}
