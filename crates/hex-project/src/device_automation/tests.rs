@@ -1993,6 +1993,29 @@ fn section_edits_preserve_partial_device_curves() {
             },
         ))
         .unwrap();
+    let bypass = DeviceAutomationTarget::HostBypass;
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: bypass,
+                points: vec![
+                    point(0, 0.0, AutomationInterpolation::Linear),
+                    point(8, 1.0, AutomationInterpolation::Step),
+                ],
+            },
+        ))
+        .unwrap();
+    let power = |editor: &Editor| {
+        editor
+            .project()
+            .device(device)
+            .unwrap()
+            .automation_target(bypass)
+            .unwrap()
+            .clone()
+    };
+    let original_power = power(&editor);
     let lane = |editor: &Editor| editor.project().device(device).unwrap().automation()[0].clone();
     let original = lane(&editor);
     let clipboard = std::sync::Arc::new(
@@ -2014,6 +2037,7 @@ fn section_edits_preserve_partial_device_curves() {
         let delete = matches!(command, SectionCommand::DeleteArrangementSection(_));
         editor.execute(Command::from(command)).unwrap();
         let edited = lane(&editor);
+        let edited_power = power(&editor);
         for n in 0..=if delete { 4 } else { 12 } {
             let source = if delete && n >= 2 {
                 n + 4
@@ -2022,6 +2046,11 @@ fn section_edits_preserve_partial_device_curves() {
             } else {
                 n
             };
+            assert_eq!(
+                edited_power.value_at(beat(n)),
+                original_power.value_at(beat(source)),
+                "power at beat {n}"
+            );
             let actual = edited.value_at(beat(n)).unwrap().get();
             let expected = original.value_at(beat(source)).unwrap().get();
             // The retained shape is quantized to one millipart of tension.
@@ -2032,6 +2061,7 @@ fn section_edits_preserve_partial_device_curves() {
         }
         assert!(editor.undo());
         assert_eq!(lane(&editor), original);
+        assert_eq!(power(&editor), original_power);
     }
 }
 
