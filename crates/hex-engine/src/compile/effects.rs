@@ -410,6 +410,9 @@ pub(crate) fn compile_effect_devices_reusing_previous(
         .try_reserve_exact(remaining)
         .map_err(|_| Invalid("could not reserve prepared device chain"))?;
 
+    // A tempo map edit requires full preparation. Live controls can change
+    // every timing parameter, but cannot change the prepared clock range.
+    let mut minimum_tempo = None;
     let mut previous_power = if native_input.is_none() && external_inputs.is_empty() {
         previous.and_then(|prev| {
             let old_devices = prev.devices?;
@@ -555,7 +558,7 @@ pub(crate) fn compile_effect_devices_reusing_previous(
         let prepared_device = registry
             .prepare_runtime_from_prepared(&prepared_state, context, parameters)
             .map_err(|_| Invalid("native device state or automation could not be prepared"))?;
-        let processor = if device.state().type_id() == hex_devices::container::TYPE_ID {
+        let mut processor = if device.state().type_id() == hex_devices::container::TYPE_ID {
             let prepared = hex_devices::container::prepare_owned(
                 prepared_state.state(),
                 parameters,
@@ -568,6 +571,21 @@ pub(crate) fn compile_effect_devices_reusing_previous(
         } else {
             prepared_device.processor
         };
+        if has_external_for_device
+            && let Some(hex_lattice::PreparedProcessorFactory::Owned(factory)) = &mut processor
+            && let Some(factory) = Arc::get_mut(factory)
+        {
+            let minimum = minimum_tempo.get_or_insert_with(|| {
+                arrangement
+                    .tempo_map()
+                    .points()
+                    .iter()
+                    .map(|point| point.tempo().micro_bpm())
+                    .min()
+                    .unwrap_or(0)
+            });
+            factory.set_minimum_tempo_micro_bpm(*minimum);
+        }
         if retained
             && !matches!(&processor, Some(hex_lattice::PreparedProcessorFactory::Foreign(facts))
                 if !facts.is_instrument_profile()

@@ -14,6 +14,11 @@ pub const MAX_RESERVED_BYPASS_FRAMES: u32 = 4096;
 /// Control-prepared owned transaction factory, independent of the legacy twin
 /// factory. Construction is fallible and finishes before audio publication.
 pub trait PreparedOwnedProcessorRuntime: Send + Sync {
+    /// Optional control-side sizing hint before quoting a fresh factory.
+    /// The host must reprepare if the clock can fall below this tempo.
+    /// Without a hint, providers must cover the unrestricted clock range.
+    fn set_minimum_tempo_micro_bpm(&mut self, _minimum: u32) {}
+
     /// Opt in to independent Drum Rack twins with exact history transfer.
     /// Report factory allocations outside the Arc payload, excluding the
     /// process-wide module lease. No external ports or resource dependencies.

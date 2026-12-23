@@ -686,6 +686,101 @@ mod tests {
     }
 
     #[test]
+    fn live_delay_insert_fits_twelve_tracks_with_all_timing_controls_armed() {
+        use hex_devices::delay::{DEFINITION, LEFT_DIVISION, LFO_DELAY};
+        use hex_project::TrackCommand::{AddTrack, SetTempoPoint};
+        let tempo = |beat, micro_bpm| {
+            Command::from(SetTempoPoint {
+                beat,
+                tempo: hex_project::Tempo::new(micro_bpm).unwrap(),
+            })
+        };
+        let mut editor = Editor::new(Project::new(44_100).unwrap(), 32).unwrap();
+        editor.execute(tempo(BeatTime::ZERO, 142_000_000)).unwrap();
+        let mut tracks = Vec::new();
+        for index in 0..12 {
+            let Created::Track(track) = editor
+                .execute(
+                    AddTrack {
+                        name: format!("delay {index}"),
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            tracks.push(track);
+        }
+        let insert = |track| {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: DEFINITION.default_state().unwrap(),
+            })
+        };
+        let prepare = |project: &Project| {
+            PreparedRevision::prepare_with_armed_automation_tracks(
+                project,
+                &Default::default(),
+                Arc::new(crate::SineTable::new()),
+                None,
+                &Default::default(),
+                &tracks,
+            )
+            .unwrap()
+        };
+        for &track in &tracks[..11] {
+            editor.execute(insert(track)).unwrap();
+        }
+        // A later slow passage needs the full sync range even when the
+        // transport starts at 142 BPM.
+        editor.execute(tempo(BeatTime::ONE, 40_000_000)).unwrap();
+        let slow = prepare(editor.project());
+        let bytes = |revision: &PreparedRevision| {
+            revision.arrangement().tracks()[0].device_chain[0]
+                .definition
+                .as_ref()
+                .unwrap()
+                .declared_pair_bytes()
+                .unwrap()
+        };
+        assert!(editor.undo());
+        let Created::Device(device) = editor.execute(insert(tracks[11])).unwrap() else {
+            panic!("delay")
+        };
+        let previous = editor.project().clone();
+        let prepared = prepare(&previous);
+        assert!(bytes(&prepared) < bytes(&slow));
+        let state = DEFINITION
+            .patch_parameter(
+                previous.device(device).unwrap().state(),
+                LEFT_DIVISION,
+                hex_lattice_contract::ParameterValue::Choice(7),
+            )
+            .unwrap();
+        editor
+            .execute(hex_project::DeviceCommand::ReplaceDeviceState { device, state }.into())
+            .unwrap();
+        let live = PreparedRevision::try_prepare_resident_incremental(
+            &previous,
+            editor.project(),
+            &prepared,
+        )
+        .unwrap()
+        .expect("single-chain timing edit");
+        for revision in [&live, &prepared] {
+            for track in revision.arrangement().tracks() {
+                let factory = track.device_chain[0].definition.as_ref().unwrap();
+                assert!(factory.supports_parameter_automation(LEFT_DIVISION));
+                assert!(factory.supports_parameter_automation(LFO_DELAY));
+                assert_eq!(factory.declared_pair_bytes(), Some(bytes(&prepared)));
+            }
+        }
+        SessionPlayback::new(Arc::new(live)).unwrap();
+    }
+
+    #[test]
     fn resident_fade_only_reuses_preparation_and_matches_full_render() {
         use hex_project::{ClipCommand, ClipFade};
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();

@@ -271,6 +271,34 @@ fn codec_versions_link_laws_validation_and_fully_charged_storage() {
 }
 
 #[test]
+fn live_delay_history_covers_maximum_modulated_time_and_rollback() {
+    let mut settings = Settings::from_legacy([5000.0, 0.0, 1.0]);
+    settings.set(LFO_WAVE, 4.0); // positive square for the first 50 seconds
+    settings.set(LFO_RATE, 0.01);
+    settings.set(LFO_DELAY, 1.0);
+    let state = super::state::encode(settings).unwrap();
+    let mut factory = DelayDefinition::prepare_owned(&state, 8000, &[TIME, LFO_DELAY]).unwrap();
+    let full = factory.declared_pair_bytes();
+    factory.set_minimum_tempo_micro_bpm(40_000_000);
+    assert_eq!(factory.declared_pair_bytes(), full);
+    factory.set_minimum_tempo_micro_bpm(64_000_000);
+    let mut runtime = factory.create_runtime().unwrap();
+    assert_eq!(
+        runtime.fixed_storage_pair_bytes(),
+        Some(factory.declared_pair_bytes())
+    );
+    let mut input = vec![[0.0; 2]; 80_008];
+    input[0] = [1.0, -0.5];
+    let mut speculative = input.clone();
+    runtime.begin_block();
+    runtime.process_block(&mut speculative, &EMPTY_DEVICE_RESOURCES);
+    runtime.rollback_block();
+    let output = render(runtime.as_mut(), &input, &[257]);
+    assert!(output[..80_000].iter().all(|frame| *frame == [0.0; 2]));
+    assert_eq!(output[80_000], input[0]);
+}
+
+#[test]
 fn tiered_delay_rings_bound_short_memory_and_preserve_cross_tier_handoff() {
     // Default free 250 ms delay at 48 kHz uses the 1 s tier (~768 KB) rather than 12.3 MB.
     let short_f = factory(48_000, [250.0, 0.5, 0.5]);
