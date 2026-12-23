@@ -32,7 +32,9 @@ pub enum DeviceChainSection {
 pub struct DeviceSelectionIds(Arc<[DeviceId]>);
 impl DeviceSelectionIds {
     pub fn new(ids: &[DeviceId]) -> Result<Self, Invalid> {
-        if ids.is_empty() || ids.len() > crate::MAX_DEVICES_PER_TRACK + 1 {
+        // The rail includes MIDI processors, an instrument and both effect sections.
+        let capacity = crate::MAX_MIDI_PROCESSORS_PER_TRACK + 1 + crate::MAX_DEVICES_PER_TRACK;
+        if ids.is_empty() || ids.len() > capacity {
             return Err(Invalid("device selection must be nonempty and bounded"));
         }
         let mut values = Vec::new();
