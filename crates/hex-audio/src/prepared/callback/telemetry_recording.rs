@@ -457,6 +457,11 @@ impl Callback {
                 Ok(())
             });
         if let Some(mut active) = active {
+            if prepared.restage && !prepared.is_empty() {
+                // Discard stale single/multi requests, preserving DSP ramps
+                // and the checked-delivery clocks owned by the endpoint.
+                active.playback.finish_native_parameter_input();
+            }
             if prepared.is_empty() {
                 if had_input {
                     active.playback.invalidate_native_parameter_input();

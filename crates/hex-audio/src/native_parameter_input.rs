@@ -162,6 +162,7 @@ pub(crate) struct PreparedNativeOverrides {
     slots: [Option<PreparedNativeSlot>; MAX_CONCURRENT_TARGETS],
     len: usize,
     pub(crate) use_multi: bool,
+    pub(crate) restage: bool,
 }
 
 impl PreparedNativeOverrides {
@@ -170,6 +171,7 @@ impl PreparedNativeOverrides {
             slots: [None; MAX_CONCURRENT_TARGETS],
             len: 0,
             use_multi: false,
+            restage: false,
         }
     }
 
@@ -202,6 +204,9 @@ pub(crate) struct Callback {
     receipts: Producer<Receipt>,
     slots: [Option<CallbackSlot>; MAX_CONCURRENT_TARGETS],
     pending: Pending<Receipt>,
+    // The engine retains overrides between blocks. When membership changes,
+    // retire the previous input set before staging all surviving values.
+    restage: bool,
     // Control issues strictly increasing gesture serials. Keep a monotonic
     // watermark for all serials below active gestures plus a bounded inline
     // set for out-of-order terminations while sibling concurrent slots remain open.
@@ -231,6 +236,7 @@ pub(crate) fn channel() -> (Control, Box<Callback>) {
             receipts: returning,
             slots: [None; MAX_CONCURRENT_TARGETS],
             pending: Pending::default(),
+            restage: false,
             terminated_watermark: 0,
             terminated_recent: [0; CAPACITY],
             terminated_recent_len: 0,
@@ -729,6 +735,7 @@ impl Callback {
         let Some(slot) = self.slots[slot_index].take() else {
             return;
         };
+        self.restage = true;
         if let Some(command) = slot.staged {
             self.discard(command);
         }
@@ -860,6 +867,7 @@ impl Callback {
                             });
                             continue;
                         };
+                        self.restage |= self.slots.iter().any(Option::is_some);
                         self.slots[empty_idx] = Some(CallbackSlot {
                             last_application: None,
                             target: command.target,
@@ -928,6 +936,7 @@ impl Callback {
             }
         }
         prepared.use_multi = prepared.len() > 1 || any_non_legacy;
+        prepared.restage = std::mem::take(&mut self.restage);
         prepared
     }
 
@@ -1176,6 +1185,7 @@ impl Callback {
             if let Receipt::Finished { target, .. } = receipt {
                 if let Some(idx) = self.find_slot(target) {
                     self.slots[idx] = None;
+                    self.restage = true;
                 }
                 self.mark_terminated(target.gesture_serial);
                 finished = true;
