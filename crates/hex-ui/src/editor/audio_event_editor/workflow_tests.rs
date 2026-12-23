@@ -482,6 +482,10 @@ fn option_drag_marks_the_audio_a_duplicate_will_replace(cx: &mut TestAppContext)
             Some(AudioEventEdit::Duplicate { .. })
         ))
     });
+    assert!(
+        visual.debug_bounds("audio-event-waveform-1").is_some(),
+        "the source waveform must remain visible during a duplicate drag"
+    );
     let accent = visual
         .debug_bounds("audio-event-overlap-0")
         .expect("duplicate concealed the audio that will be overwritten");
