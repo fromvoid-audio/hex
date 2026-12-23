@@ -1,6 +1,6 @@
 //! Bounded portable Freqs and Scala (.scl/.kbm) scale text codecs; filesystem
 //! publication belongs to control workers.
-use crate::{Invalid, MAX_DEGREES, Scale};
+use crate::{Invalid, MAX_DEGREES, MIN_GAP_CENTS, Scale};
 use std::fmt::Write;
 
 pub const MAX_PRESET_BYTES: usize = 8192;
@@ -331,9 +331,18 @@ pub fn encode_scl(name: &str, scale: Scale) -> Result<String, Invalid> {
         "! {name}.scl\n! Exported by hex\n{name}\n {}\n!\n",
         scale.count()
     );
-    let base = scale.cents()[0];
-    for &cent in scale.cents().iter().take(scale.count()).skip(1) {
-        let interval = cent - base;
+    // Subtracting a nonzero first degree can round a one-cent gap
+    // inward. Work backwards from the fixed period so each exported
+    // interval leaves room for its successor, even across consecutive minimum gaps.
+    let mut intervals = *scale.cents();
+    let base = intervals[0];
+    let mut next = scale.period_cents();
+    let pitches = &mut intervals[1..scale.count()];
+    for interval in pitches.iter_mut().rev() {
+        *interval = (*interval - base).min(next - MIN_GAP_CENTS);
+        next = *interval;
+    }
+    for &interval in pitches.iter() {
         writeln!(&mut text, " {}", format_scala_cents(interval))
             .map_err(|_| Invalid("cannot encode scala scale"))?;
     }
@@ -591,6 +600,20 @@ mod tests {
         assert!(decode(&"x".repeat(MAX_PRESET_BYTES + 1)).is_err());
         assert!(encode("../scale", Scale::default()).is_err());
         assert!(decode(&text.replace("\n7\n", "\n18446744073709551615\n")).is_err());
+    }
+
+    #[test]
+    fn shifted_scala_export_preserves_minimum_gaps() {
+        let mut cents = [0.0; MAX_DEGREES];
+        cents[..4].copy_from_slice(&[0.001, 6.5, 7.5, 8.5]);
+        let scale = Scale::new(4, cents, 69, 440.0, 2, 1200.0).unwrap();
+        let scl = encode_scl("shifted", scale).unwrap();
+        let restored = decode_scl_with_kbm(&scl, &encode_kbm(scale).unwrap()).unwrap();
+        assert_eq!(restored.scale.root_degree(), scale.root_degree());
+        for i in 0..scale.count() {
+            let expected = cents[i] - cents[0];
+            assert!((restored.scale.cents()[i] - expected).abs() <= f32::EPSILON * expected);
+        }
     }
 
     #[test]
