@@ -207,7 +207,7 @@ impl SessionPlayback {
             let daw_pan = daw.and_then(|d| d.track_pan_at(track_id, frame_index));
             let has_daw_mix = daw_gain.is_some() || daw_pan.is_some();
             let mix = if let Some(gain) = live_gain {
-                track.recording_mix(gain)
+                track.recording_mix(content_frame, gain)
             } else if live_mixer.has_mix_override() || has_daw_mix {
                 track.mix_with_live_override(
                     content_frame,
