@@ -129,6 +129,19 @@ impl EditorView {
                 .is_none_or(|state| state.revision != press.revision)
     }
 
+    /// A live V tap follows the beat leaving Main, including across loop wraps.
+    /// Stopped pastes still target the edit cursor, even after a pause.
+    pub(in crate::editor) fn live_paste_position(&self) -> u64 {
+        if self
+            .audio_status()
+            .is_some_and(|status| status.playing.load(Ordering::Acquire))
+        {
+            self.audible_cursor_position()
+        } else {
+            self.cursor_position()
+        }
+    }
+
     pub(in super::super) fn paste_in_place(&mut self, window: &Window, cx: &Context<Self>) -> bool {
         if !self.paste_shortcut_allowed(window, cx, self.marked_browser_sample_focused(window)) {
             return false;
@@ -165,6 +178,9 @@ impl EditorView {
             self.error = Some("paste in place refused · select an arrangement track".into());
             return true;
         };
+        let status = self.audio_status();
+        let transport_epoch = status.map(|status| status.transport_epoch.load(Ordering::Acquire));
+        let cursor = self.live_paste_position();
         let grid = match self.resolve_input_grid() {
             Ok(grid) => grid,
             Err(error) => {
@@ -172,9 +188,7 @@ impl EditorView {
                 return true;
             }
         };
-        let status = self.audio_status();
-        let transport_epoch = status.map(|status| status.transport_epoch.load(Ordering::Acquire));
-        let frame = match grid.snap_frame(state.project.tempo_map(), self.cursor_position()) {
+        let frame = match grid.snap_frame(state.project.tempo_map(), cursor) {
             Ok(frame) => frame,
             Err(_) => {
                 self.error = Some("paste in place refused · cannot resolve input grid".into());

@@ -494,15 +494,21 @@ impl EditorView {
             .selected_track
             .filter(|id| state.project.track(*id).is_some())
             .ok_or("sample insertion refused · select an arrangement track")?;
-        let grid = self.resolve_input_grid()?;
         let status = self.audio_status();
         let transport_epoch = status.map(|status| status.transport_epoch.load(Acquire));
-        let cursor = self.cursor_position();
+        let scheduled = self.cursor_position();
+        let placement = if live_paste {
+            self.live_paste_position()
+        } else {
+            scheduled
+        };
+        let grid = self.resolve_input_grid()?;
+        // Monitoring can only launch on a frame the graph has yet to render.
         let live_launch = live_paste
-            .then(|| grid.next_frame(state.project.tempo_map(), cursor).ok())
+            .then(|| grid.next_frame(state.project.tempo_map(), scheduled).ok())
             .flatten();
         let start = grid
-            .snap_frame(state.project.tempo_map(), cursor)
+            .snap_frame(state.project.tempo_map(), placement)
             .map_err(|_| "sample insertion refused · cannot resolve input grid")?;
         let audition_timing = status.zip(transport_epoch).and_then(|(status, epoch)| {
             let output_identity = self.audio.as_ref()?.control.output_identity()?;

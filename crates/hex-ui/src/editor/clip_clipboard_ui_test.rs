@@ -1336,7 +1336,10 @@ fn v_paste_in_place_adaptive_grid_refusals_and_input_isolation(cx: &mut TestAppC
 fn v_paste_in_place_captures_audition_timing_only_when_playing_in_resident_mode(
     cx: &mut TestAppContext,
 ) {
-    use std::sync::{Arc, atomic::Ordering::Acquire};
+    use std::sync::{
+        Arc,
+        atomic::Ordering::{Acquire, Relaxed},
+    };
     let _guard =
         crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::status_fixture_guard();
     cx.update(super::bind_editor_keys);
@@ -1434,7 +1437,14 @@ fn v_paste_in_place_captures_audition_timing_only_when_playing_in_resident_mode(
     visual.simulate_keystrokes("cmd-c");
     pump(&editor, &mut visual);
 
-    // Stopped: `v` submits PasteInPlace with no audition_timing.
+    let set_clocks = |view: &EditorView, scheduled, audible| {
+        let status = view.audio_status().unwrap();
+        status.position.store(scheduled, Relaxed);
+        status.audible_position.store(audible, Relaxed);
+    };
+
+    // A paused output can have a frozen playhead behind the edit cursor.
+    editor.read_with(&visual, |view, _| set_clocks(view, 24_000, 10_000));
     visual.simulate_keystrokes("v");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
@@ -1459,6 +1469,8 @@ fn v_paste_in_place_captures_audition_timing_only_when_playing_in_resident_mode(
     let expected_epoch = editor.read_with(&visual, |view, _| {
         let status = view.audio_status().unwrap();
         assert!(status.playing.load(Acquire));
+        // Main latency straddles the midpoint between quarter notes.
+        set_clocks(view, 60_123, 59_835);
         status.transport_epoch.load(Acquire)
     });
     let expected_grid = editor.read_with(&visual, |view, _| view.resolve_input_grid().unwrap());
@@ -1473,8 +1485,17 @@ fn v_paste_in_place_captures_audition_timing_only_when_playing_in_resident_mode(
         assert_eq!(timing.grid, expected_grid);
     });
 
+    // With no input grid, keep the exact audible frame in both playback modes.
+    editor.update(&mut visual, |view, _| {
+        view.set_input_quantization(hex_project::InputQuantization::Off);
+        set_clocks(view, 84_123, 83_835);
+    });
+    visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
+
     // Playing in VerifiedStreaming mode: `v` omits audition_timing.
     editor.update(&mut visual, |view, _| {
+        set_clocks(view, 108_123, 107_835);
         view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::VerifiedStreaming;
         view.test_probes.last_paste_in_place_audition = None;
     });
@@ -1490,6 +1511,8 @@ fn v_paste_in_place_captures_audition_timing_only_when_playing_in_resident_mode(
     // A marked sample routes V through browser insertion with the same live clock.
     editor.update(&mut visual, |view, _| {
         view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+        // The render cursor has wrapped already, while Main is still on the prior pass.
+        set_clocks(view, 123, 131_835);
         let asset = view
             .state
             .as_ref()
@@ -1504,13 +1527,20 @@ fn v_paste_in_place_captures_audition_timing_only_when_playing_in_resident_mode(
         view.test_probes.last_paste_in_place_audition = None;
     });
     visual.simulate_keystrokes("v");
+    pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         let Some(Some(timing)) = view.test_probes.last_paste_in_place_audition.as_ref() else {
             panic!("expected live timing for marked sample: {:?}", view.error);
         };
         assert_eq!(timing.output_identity, output_identity);
         assert_eq!(timing.transport_epoch, expected_epoch);
-        assert_eq!(timing.grid, expected_grid);
+        assert_eq!(timing.grid, hex_project::ResolvedInputGrid::off());
+        let starts: Vec<_> = view.state.as_ref().unwrap().project.tracks()[0]
+            .clips()
+            .iter()
+            .map(|clip| clip.start())
+            .collect();
+        assert_eq!(starts, [0, 24_000, 48_000, 83_835, 107_835, 131_835]);
     });
 
     editor.update(&mut visual, |view, _| {
