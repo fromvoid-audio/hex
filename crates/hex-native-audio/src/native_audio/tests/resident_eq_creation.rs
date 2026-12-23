@@ -349,12 +349,30 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
                 .nodes,
                 vec![node]
             );
-            let held = level(&h);
+            let mut held = level(&h);
+            let mut draft = draft;
+            let mut terminal_sequence = 2;
             if launched_section {
                 assert_runtime_loop(&h);
             }
             if kind == NodeKind::Bell {
                 assert!(held > dry * 1.5, "owner={owner} held={held} dry={dry}");
+                // Cross from boost to cut so stale audio and cancellation
+                // back to dry are independently observable.
+                node.gain_db = -12.0;
+                node.q = 1.5;
+                draft.node = node;
+                let moved = h.run(Request::device_gesture(GestureRequest::ChangeEqCreation {
+                    key,
+                    sequence: 2,
+                    snapshot: draft,
+                }));
+                assert!(moved.gesture_ack.unwrap().accepted);
+                assert_eq!(moved.state.project.snapshot(), before);
+                held = level(&h);
+                assert!(held < dry * 0.8, "owner={owner} held={held} dry={dry}");
+                assert_eq!(h.submitted.unwrap().0, preview_audio);
+                terminal_sequence = 3;
             } else {
                 assert!(
                     held < dry * 0.8,
@@ -364,11 +382,11 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
             if owner == 0 && kind == NodeKind::Bell {
                 h.refuse.store(true, Ordering::Release);
                 let mut changed = draft;
-                changed.node.gain_db = -12.0;
+                changed.node.gain_db = 6.0;
                 h.service
                     .submit(Request::device_gesture(GestureRequest::CommitEqCreation {
                         key,
-                        sequence: 2,
+                        sequence: terminal_sequence,
                         snapshot: changed,
                     }))
                     .unwrap();
@@ -376,15 +394,31 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
                 let ack = refused.gesture_ack.unwrap();
                 assert!(!ack.accepted && ack.preview_retained);
                 assert_eq!(refused.state.project.snapshot(), before);
+                let retained = refused.device_preview.as_ref().unwrap();
+                assert_eq!(retained.identity, metadata.device_preview.unwrap());
+                let state = retained.state.project.device(device).unwrap().state();
+                assert_eq!(EqState::decode(state).unwrap().nodes, vec![node]);
                 assert!(
                     (level(&h) - held).abs() < held * 0.1,
                     "refused final state cannot replace accepted preview"
                 );
+                let refused = h.run(Request::device_gesture(GestureRequest::Cancel { key }));
+                let ack = refused.gesture_ack.unwrap();
+                assert!(!ack.accepted && ack.preview_retained);
+                assert!((level(&h) - held).abs() < held * 0.1);
+                // Otherwise the restored level probe ends exactly on the
+                // 4096-frame section fade. Advance eight signal periods.
+                h.render_frames::<512>();
                 h.refuse.store(false, Ordering::Release);
                 let cancelled = h.run(Request::device_gesture(GestureRequest::Cancel { key }));
                 (applied, _) = h.applied(preview_audio);
+                assert!(cancelled.gesture_ack.unwrap().accepted);
                 assert_eq!(cancelled.state.project.snapshot(), before);
-                assert!((level(&h) - dry).abs() < dry * 0.05);
+                let restored = level(&h);
+                assert!(
+                    (restored - dry).abs() < dry * 0.05,
+                    "restored={restored} dry={dry} held={held} applied={applied}"
+                );
                 assert_runtime_loop(&h);
                 // The cancelled creation consumed no history: undo removes the EQ.
                 h.run(Request::Undo);
@@ -393,7 +427,7 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
             }
             let committed = h.run(Request::device_gesture(GestureRequest::CommitEqCreation {
                 key,
-                sequence: 2,
+                sequence: terminal_sequence,
                 snapshot: draft,
             }));
             (applied, _) = h.applied(preview_audio);
@@ -569,7 +603,7 @@ fn held_sampler_note_survives_eq_creation_commit_and_history_inside_a_launched_l
         panic!("track")
     };
     (applied, _) = h.applied(applied);
-    h.run(Request::LoadFirstSampler {
+    let loaded = h.run(Request::LoadFirstSampler {
         request_id: 1,
         project_generation: 0,
         revision: added.state.revision,
@@ -583,6 +617,28 @@ fn held_sampler_note_survives_eq_creation_commit_and_history_inside_a_launched_l
         path: periodic_source(&files, 192_000),
         cancel: Arc::new(AtomicBool::new(false)),
     });
+    (applied, _) = h.applied(applied);
+    // First load defaults to one-shot. This fixture needs note-off to
+    // release the voice, independently of natural sample exhaustion.
+    let sampler = loaded
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap();
+    let state = hex_engine::patch_sampler_parameter_on_control(
+        hex_engine::SamplerParameter::Mode,
+        sampler.state(),
+        0.0,
+    )
+    .unwrap();
+    h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: sampler.id(),
+            state,
+        },
+    )));
     (applied, _) = h.applied(applied);
     h.run(Request::Edit(Command::from(
         hex_project::MidiCommand::PlaceMidiClip {

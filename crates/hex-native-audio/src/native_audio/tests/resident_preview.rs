@@ -467,9 +467,8 @@ fn held_single_audio_move_uses_single_commit_and_restores_on_cancel() {
     assert!(h.render().iter().all(|f| *f == [0.0; 2]));
     assert!(!h.service.audition_arrangement_move(None));
     let (restored, restored_metadata) = h.applied(preview);
-    check_preview_fade(&h, 0.0, 0.25);
     assert!(restored_metadata.clip_preview.is_none());
-    assert_loop_pcm(&h, 0.25);
+    assert_loop_replacement(&h, 0.0, 0.25);
     assert!(h.service.audition_arrangement_move(Some(target.clone())));
     let (preview, _) = h.applied(restored);
     h.service.finish_arrangement_move_audition();
@@ -489,8 +488,7 @@ fn held_single_audio_move_uses_single_commit_and_restores_on_cancel() {
     assert!(h.render().iter().all(|f| *f == [0.0; 2]));
     assert_eq!(h.run(Request::Undo).state.project.snapshot(), original);
     h.applied(committed_audio);
-    check_preview_fade(&h, 0.0, 0.25);
-    assert_loop_pcm(&h, 0.25);
+    assert_loop_replacement(&h, 0.0, 0.25);
 }
 
 #[test]
