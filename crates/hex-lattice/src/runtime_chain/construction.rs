@@ -102,7 +102,7 @@ impl NativeRuntimeChain {
                         .ok_or(DeviceContractError::RuntimeBudgetExceeded)?,
                 )
                 .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
-            if automation_bytes > MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2 {
+            if automation_bytes > crate::processor_pair_limit_bytes() {
                 return Err(DeviceContractError::RuntimeBudgetExceeded);
             }
             if let Some(configuration) = &instance.configuration {
@@ -157,7 +157,7 @@ impl NativeRuntimeChain {
                     if stateful_count > MAX_STATEFUL_PROCESSORS
                         || declared_pair_bytes
                             .checked_add(automation_bytes)
-                            .is_none_or(|bytes| bytes > MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2)
+                            .is_none_or(|bytes| bytes > crate::processor_pair_limit_bytes())
                     {
                         return Err(DeviceContractError::RuntimeBudgetExceeded);
                     }
@@ -279,7 +279,7 @@ impl NativeRuntimeChain {
                                 .storage_bytes()
                                 .ok_or(DeviceContractError::RuntimeBudgetExceeded)?,
                         )
-                        .filter(|bytes| *bytes <= MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2)
+                        .filter(|bytes| *bytes <= crate::processor_pair_limit_bytes())
                         .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
                     effect.modulation = Some(Box::new(modulation));
                     None
@@ -344,7 +344,7 @@ impl NativeRuntimeChain {
                             .ok_or(DeviceContractError::RuntimeBudgetExceeded)?,
                     )
                     .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
-                if automation_bytes > MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2 {
+                if automation_bytes > crate::processor_pair_limit_bytes() {
                     return Err(DeviceContractError::RuntimeBudgetExceeded);
                 }
             }

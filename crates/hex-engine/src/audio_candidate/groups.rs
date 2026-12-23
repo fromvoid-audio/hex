@@ -123,7 +123,7 @@ impl<'a> Transfer<'a> {
             .planned_runtime_bytes
             .checked_add(bytes)
             .ok_or(invalid)?;
-        if next_bytes > crate::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES {
+        if next_bytes > crate::runtime_storage_limit_bytes() {
             return Err(invalid);
         }
         self.journal.push(TransferRow {
@@ -181,7 +181,7 @@ impl<'a> Transfer<'a> {
             .planned_runtime_bytes
             .checked_add(bytes)
             .ok_or(invalid)?;
-        if next_bytes > crate::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES {
+        if next_bytes > crate::runtime_storage_limit_bytes() {
             return Err(invalid);
         }
         self.journal.push(TransferRow {
@@ -1052,7 +1052,7 @@ mod tests {
         // transfer. Failure must precede every owner/origin move, not merely
         // suppress a receipt after moving the filters.
         let original_budget = b
-            .test_set_owned_runtime_reservation(crate::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES)
+            .test_set_owned_runtime_reservation(crate::runtime_storage_limit_bytes())
             .unwrap();
         assert!(
             b.try_inherit_and_retire_in_place(&mut previous, &mut retired, &mut ab)
@@ -1216,7 +1216,7 @@ mod reserved_dry_tests {
             }];
             let mut journal = Vec::with_capacity(1);
             let journal_pointer = journal.as_ptr();
-            let mut runtime_bytes = crate::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES - required + extra;
+            let mut runtime_bytes = crate::runtime_storage_limit_bytes() - required + extra;
             let original_bytes = runtime_bytes;
             let result = {
                 let mut plan =

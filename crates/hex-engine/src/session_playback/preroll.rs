@@ -18,7 +18,7 @@ pub(super) use storage::*;
 /// interactive candidates, private control samplers) spend it; ordinary
 /// interactive and section destinations render no prefix.
 pub const MAX_ARRANGEMENT_PREROLL_FRAMES: u64 = 8_388_608;
-/// Maximum accounted owned runtime storage for the returned candidate.
+/// Baseline for standalone hosts. Native hosts use [`crate::runtime_storage_limit_bytes`].
 /// Shared immutable prepared graph data and allocator bookkeeping are excluded.
 pub const MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES: usize = 192 * 1024 * 1024;
 const PREROLL_BLOCK_FRAMES: usize = 256;
@@ -111,7 +111,7 @@ impl SessionPlayback {
             .map_err(|error| SessionPlaybackError::MutableInstrumentDiagnostic(error.0))?;
         let bytes = arrangement_runtime_storage_preflight_bytes(revision)
             .and_then(|base| base.checked_add(retained)?.checked_add(scratch))
-            .filter(|bytes| *bytes <= MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES)
+            .filter(|bytes| *bytes <= crate::runtime_storage_limit_bytes())
             .ok_or(SessionPlaybackError::Allocation)?;
         Ok(bytes)
     }
@@ -150,7 +150,7 @@ impl SessionPlayback {
                 destination_frame: region.start(),
                 work_budget_frames,
                 start_playing: true,
-                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                storage_budget_bytes: crate::runtime_storage_limit_bytes(),
                 policy: PrerollRuntimePolicy::SectionLoop(region, note_chase),
                 resources,
             },
@@ -183,7 +183,7 @@ impl SessionPlayback {
             destination_frame,
             work_budget_frames,
             start_playing,
-            MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+            crate::runtime_storage_limit_bytes(),
             || cancelled.load(Ordering::Acquire),
         )
     }
@@ -203,7 +203,7 @@ impl SessionPlayback {
             destination_frame,
             work_budget_frames,
             start_playing,
-            MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+            crate::runtime_storage_limit_bytes(),
             || cancelled.load(Ordering::Acquire),
         )
     }
@@ -256,7 +256,7 @@ impl SessionPlayback {
                 destination_frame,
                 work_budget_frames,
                 start_playing,
-                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                storage_budget_bytes: crate::runtime_storage_limit_bytes(),
                 policy: PrerollRuntimePolicy::Interactive(note_chase),
                 resources: None,
             },
@@ -291,7 +291,7 @@ impl SessionPlayback {
                 destination_frame,
                 work_budget_frames,
                 start_playing,
-                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                storage_budget_bytes: crate::runtime_storage_limit_bytes(),
                 policy: PrerollRuntimePolicy::HistoryPreservingInteractive,
                 resources,
             },
@@ -385,7 +385,7 @@ impl SessionPlayback {
                 destination_frame,
                 work_budget_frames,
                 start_playing,
-                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                storage_budget_bytes: crate::runtime_storage_limit_bytes(),
                 policy: PrerollRuntimePolicy::Interactive(note_chase),
                 resources: Some(resources),
             },
@@ -440,7 +440,7 @@ impl SessionPlayback {
                 destination_frame,
                 work_budget_frames,
                 start_playing,
-                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                storage_budget_bytes: crate::runtime_storage_limit_bytes(),
                 policy: section.map_or(PrerollRuntimePolicy::Interactive(note_chase), |region| {
                     PrerollRuntimePolicy::SectionLoop(region, note_chase)
                 }),
@@ -472,7 +472,7 @@ impl SessionPlayback {
                 destination_frame,
                 work_budget_frames,
                 start_playing,
-                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                storage_budget_bytes: crate::runtime_storage_limit_bytes(),
                 policy: PrerollRuntimePolicy::HistoryPreservingInteractive,
                 resources,
             },

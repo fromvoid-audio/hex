@@ -340,6 +340,7 @@ pub(super) fn prepare_single_effect_chain(
     } else {
         Vec::new()
     };
+    let external = crate::compile::EffectInputs::new(&external)?;
     match target {
         EffectChainTarget::Track(index) => {
             let old_track = &previous_project.tracks()[index];
@@ -469,8 +470,8 @@ pub(super) fn prepare_single_effect_chain(
                         .ok_or(Invalid("stateful pair byte count overflow"))?,
                 )
                 .ok_or(Invalid("stateful device runtime budget overflow"))?;
-            if stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2 {
-                return Err(Invalid("effect runtime memory exceeds 128 mib"));
+            if stateful_bytes > hex_lattice::processor_pair_limit_bytes() {
+                return Err(Invalid("effect memory exceeds the device budget"));
             }
         }
     }

@@ -404,7 +404,7 @@ impl AudioCandidateReservationQuote {
             .checked_add(prepared_pcm_bytes)
             .ok_or(AudioStorageError::Overflow)?
             .checked_add(input_data_bytes)
-            .and_then(|n| n.checked_add(crate::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES))
+            .and_then(|n| n.checked_add(crate::runtime_storage_limit_bytes()))
             .ok_or(AudioStorageError::Overflow)?;
         // A second input collection may coexist during fresh consuming copies.
         let peak = retained

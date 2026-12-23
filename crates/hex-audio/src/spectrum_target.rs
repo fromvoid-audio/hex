@@ -58,16 +58,31 @@ struct TargetCommand {
     targets: SpectrumTargets,
 }
 
+// Allocate both sets once on control. Moving endpoints must not copy an
+// entire chain onto the native callback or worker stack.
+struct TargetSets {
+    current: SpectrumTargets,
+    queued: Option<TargetCommand>,
+}
+
+impl TargetSets {
+    fn new() -> Box<Self> {
+        Box::new(Self {
+            current: SpectrumTargets::empty(),
+            queued: None,
+        })
+    }
+}
+
 /// Control-side target publisher. A failed queue push retains the latest full
 /// command for the caller's next UI/control tick, while the epoch immediately
 /// invalidates stale callback output.
 pub struct SpectrumTargetControl {
     producer: Producer<TargetCommand>,
     desired_epoch: Arc<AtomicU64>,
-    desired: SpectrumTargets,
+    sets: Box<TargetSets>,
     next_epoch: u64,
     next_token: u64,
-    pending: Option<TargetCommand>,
     terminal: Option<TargetError>,
 }
 
@@ -76,8 +91,7 @@ pub struct SpectrumTargetCallback {
     consumer: Consumer<TargetCommand>,
     desired_epoch: Arc<AtomicU64>,
     active_epoch: u64,
-    active: SpectrumTargets,
-    future: Option<TargetCommand>,
+    sets: Box<TargetSets>,
 }
 
 pub fn channel() -> (SpectrumTargetControl, SpectrumTargetCallback) {
@@ -87,18 +101,16 @@ pub fn channel() -> (SpectrumTargetControl, SpectrumTargetCallback) {
         SpectrumTargetControl {
             producer,
             desired_epoch: Arc::clone(&desired_epoch),
-            desired: SpectrumTargets::empty(),
+            sets: TargetSets::new(),
             next_epoch: 1,
             next_token: 1,
-            pending: None,
             terminal: None,
         },
         SpectrumTargetCallback {
             consumer,
             desired_epoch,
             active_epoch: 0,
-            active: SpectrumTargets::empty(),
-            future: None,
+            sets: TargetSets::new(),
         },
     )
 }
@@ -106,10 +118,10 @@ pub fn channel() -> (SpectrumTargetControl, SpectrumTargetCallback) {
 impl SpectrumTargetControl {
     /// First slot for callers that explicitly select a single target.
     pub fn desired(&self) -> Option<SpectrumTarget> {
-        self.desired.iter().next().map(|(_, target)| target)
+        self.sets.current.iter().next().map(|(_, target)| target)
     }
     pub fn desired_targets(&self) -> &SpectrumTargets {
-        &self.desired
+        &self.sets.current
     }
 
     /// Publish a complete desired set. Unchanged requests retain tokens and
@@ -122,7 +134,7 @@ impl SpectrumTargetControl {
         if let Some(error) = self.terminal {
             return Err(error);
         }
-        let (targets, next_token) = match self.desired.replacing(requests, self.next_token) {
+        let (targets, next_token) = match self.sets.current.replacing(requests, self.next_token) {
             Ok(next) => next,
             Err(error @ TargetError::TokenExhausted) => {
                 self.fail_closed(error);
@@ -130,13 +142,13 @@ impl SpectrumTargetControl {
             }
             Err(error) => return Err(error),
         };
-        if targets == self.desired {
+        if targets == self.sets.current {
             return Ok(self.retry_pending());
         }
         let epoch = self.reserve_epoch()?;
         self.next_token = next_token;
-        self.desired = targets;
-        self.pending = Some(TargetCommand { epoch, targets });
+        self.sets.current = targets;
+        self.sets.queued = Some(TargetCommand { epoch, targets });
         self.desired_epoch.store(epoch, Release);
         Ok(self.retry_pending())
     }
@@ -168,7 +180,7 @@ impl SpectrumTargetControl {
     /// Retry a previously full queue. Call from the control/UI pump, never from
     /// the audio callback.
     pub fn retry_pending(&mut self) -> TargetUpdate {
-        if crate::retry_pending_push(&mut self.pending, &mut self.producer) {
+        if crate::retry_pending_push(&mut self.sets.queued, &mut self.producer) {
             TargetUpdate::Queued
         } else {
             TargetUpdate::PendingQueueFull
@@ -189,8 +201,8 @@ impl SpectrumTargetControl {
     }
 
     fn fail_closed(&mut self, error: TargetError) {
-        self.desired = SpectrumTargets::empty();
-        self.pending = None;
+        self.sets.current = SpectrumTargets::empty();
+        self.sets.queued = None;
         self.terminal = Some(error);
         // MAX is reserved as the terminal invalidation epoch and is never
         // assigned to a selectable target.
@@ -204,7 +216,11 @@ impl SpectrumTargetCallback {
     ) -> Option<crate::native_callback_owner::ChannelStorage> {
         use crate::native_callback_owner::ChannelStorage;
         ChannelStorage::ring(self.consumer.buffer())?
-            .plus(ChannelStorage::paired_payload(self.desired_epoch.as_ref()))
+            .plus(ChannelStorage::paired_payload(self.desired_epoch.as_ref()))?
+            .plus(ChannelStorage {
+                data_bytes: 2 * std::mem::size_of::<TargetSets>(),
+                ..Default::default()
+            })
     }
 
     /// Apply at most eight queued target changes at a render-block boundary.
@@ -217,7 +233,7 @@ impl SpectrumTargetCallback {
 
     fn begin_block_after_epoch_load(&mut self, observed_epoch: u64) {
         if observed_epoch != self.active_epoch {
-            self.active = SpectrumTargets::empty();
+            self.sets.current = SpectrumTargets::empty();
             self.active_epoch = observed_epoch;
         }
         let count = self.consumer.slots().min(MAX_TARGET_COMMANDS_PER_BLOCK);
@@ -230,33 +246,34 @@ impl SpectrumTargetCallback {
             if let Some(command) = wrapped.last().or_else(|| first.last())
                 && command.epoch >= observed_epoch
                 && self
-                    .future
+                    .sets
+                    .queued
                     .as_ref()
                     .is_none_or(|future| command.epoch >= future.epoch)
             {
-                self.future = Some(*command);
+                self.sets.queued = Some(*command);
             }
             batch.commit_all();
         }
 
         let current_epoch = self.desired_epoch.load(Acquire);
         if current_epoch != self.active_epoch {
-            self.active = SpectrumTargets::empty();
+            self.sets.current = SpectrumTargets::empty();
             self.active_epoch = current_epoch;
         }
-        match self.future.as_ref() {
+        match self.sets.queued.as_ref() {
             Some(command) if command.epoch == current_epoch => {
-                self.active = command.targets;
-                self.future = None;
+                self.sets.current = command.targets;
+                self.sets.queued = None;
             }
-            Some(command) if command.epoch < current_epoch => self.future = None,
+            Some(command) if command.epoch < current_epoch => self.sets.queued = None,
             _ => {}
         }
     }
 
     /// Return active membership only while the complete desired epoch matches.
     pub fn current_targets(&self) -> Option<&SpectrumTargets> {
-        (self.desired_epoch.load(Acquire) == self.active_epoch).then_some(&self.active)
+        (self.desired_epoch.load(Acquire) == self.active_epoch).then_some(&self.sets.current)
     }
     pub fn current(&self) -> Option<SpectrumTarget> {
         self.current_targets()?
@@ -274,7 +291,8 @@ impl SpectrumTargetCallback {
 pub(crate) fn constructor_storage_quote() -> Option<usize> {
     use crate::native_callback_owner::ChannelStorage;
     ChannelStorage::ring_bytes::<TargetCommand>(TARGET_COMMAND_CAPACITY)?
-        .checked_add(std::mem::size_of::<AtomicU64>())
+        .checked_add(std::mem::size_of::<AtomicU64>())?
+        .checked_add(2 * std::mem::size_of::<TargetSets>())
 }
 
 #[cfg(test)]
@@ -340,7 +358,8 @@ mod tests {
             callback.current_targets().unwrap().len(),
             MAX_SPECTRUM_TARGETS - 2
         );
-        requests.extend([request(65), request(66)]);
+        let next = MAX_SPECTRUM_TARGETS as u64 + 1;
+        requests.extend([request(next), request(next + 1)]);
         control.set_targets(&requests).unwrap();
         callback.begin_block();
         let current = callback.current_targets().unwrap();
@@ -352,7 +371,7 @@ mod tests {
             );
         }
         assert!(current.find(request(1).identity).is_none());
-        assert!(current.find(request(65).identity).is_some());
+        assert!(current.find(request(next).identity).is_some());
         assert_eq!(current.len(), MAX_SPECTRUM_TARGETS);
     }
 

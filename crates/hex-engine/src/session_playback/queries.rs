@@ -41,7 +41,7 @@ impl SessionPlayback {
             .accounted_runtime_storage_bytes()
             .and_then(|total| total.checked_sub(runtime.midi_processor_storage_bytes()?))
             .and_then(|total| total.checked_add(stage.storage_bytes()?));
-        if storage.is_none_or(|bytes| bytes > MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES) {
+        if storage.is_none_or(|bytes| bytes > crate::runtime_storage_limit_bytes()) {
             return Err(SessionPlaybackError::MutableInstrumentRuntime);
         }
         // The revision already owns charges for effects and instruments. Add the

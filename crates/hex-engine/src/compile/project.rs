@@ -80,6 +80,7 @@ pub(super) fn compile_project_inner<'a>(
     } else {
         external_inputs
     };
+    let external_inputs = &super::EffectInputs::new(external_inputs)?;
     let (foreign_bytes, _) = crate::foreign_automation::candidate::quote_ordinary(snapshot)
         .map_err(|_| Invalid("authored vst3 project exceeds its preparation bounds"))?;
     if foreign_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES {
@@ -312,8 +313,8 @@ pub(super) fn compile_project_inner<'a>(
                             .ok_or(Invalid("stateful pair byte count overflow"))?,
                     )
                     .ok_or(Invalid("stateful device runtime budget overflow"))?;
-                if stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2 {
-                    return Err(Invalid("effect runtime memory exceeds 128 mib"));
+                if stateful_bytes > hex_lattice::processor_pair_limit_bytes() {
+                    return Err(Invalid("effect memory exceeds the device budget"));
                 }
             }
         }
@@ -535,8 +536,8 @@ pub(super) fn compile_project_inner<'a>(
                             .ok_or(Invalid("stateful pair byte count overflow"))?,
                     )
                     .ok_or(Invalid("stateful device runtime budget overflow"))?;
-                if stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2 {
-                    return Err(Invalid("effect runtime memory exceeds 128 mib"));
+                if stateful_bytes > hex_lattice::processor_pair_limit_bytes() {
+                    return Err(Invalid("effect memory exceeds the device budget"));
                 }
             }
         }
@@ -569,8 +570,8 @@ pub(super) fn compile_project_inner<'a>(
                         .ok_or(Invalid("stateful pair byte count overflow"))?,
                 )
                 .ok_or(Invalid("stateful device runtime budget overflow"))?;
-            if stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2 {
-                return Err(Invalid("effect runtime memory exceeds 128 mib"));
+            if stateful_bytes > hex_lattice::processor_pair_limit_bytes() {
+                return Err(Invalid("effect memory exceeds the device budget"));
             }
         }
     }

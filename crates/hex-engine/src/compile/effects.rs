@@ -1,8 +1,36 @@
 //! Effect-chain and source-effect suffix compilation for tracks, Return buses,
 //! and Main.
 
+use crate::NativeParameterInputTarget;
 use crate::{Invalid, Project, serial_effect_power::EffectPower};
 use std::sync::Arc;
+
+/// Resident preparation supplies every live parameter in the project. Group
+/// once per revision, preserving order within each device even after a reorder.
+/// Keep duplicate inputs so per-device validation can reject them.
+#[derive(Default)]
+pub(crate) struct EffectInputs<'a>(std::borrow::Cow<'a, [NativeParameterInputTarget]>);
+
+impl<'a> EffectInputs<'a> {
+    pub(crate) fn new(inputs: &'a [NativeParameterInputTarget]) -> Result<Self, Invalid> {
+        if inputs.is_sorted_by_key(|target| target.device()) {
+            return Ok(Self(std::borrow::Cow::Borrowed(inputs)));
+        }
+        let mut sorted = Vec::new();
+        sorted
+            .try_reserve_exact(inputs.len())
+            .map_err(|_| Invalid("could not group effect inputs"))?;
+        sorted.extend_from_slice(inputs);
+        sorted.sort_by_key(|target| target.device());
+        Ok(Self(std::borrow::Cow::Owned(sorted)))
+    }
+
+    fn for_device(&self, id: hex_project::DeviceId) -> &[NativeParameterInputTarget] {
+        let start = self.0.partition_point(|target| target.device() < id);
+        let rest = &self.0[start..];
+        &rest[..rest.partition_point(|target| target.device() == id)]
+    }
+}
 
 fn is_foreign_effect_type(type_id: hex_lattice_contract::DeviceTypeId) -> bool {
     matches!(
@@ -38,7 +66,7 @@ pub(crate) fn compile_device_effects(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     context: &hex_lattice::DevicePreparationContext<'_>,
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+    external_inputs: &EffectInputs<'_>,
 ) -> Result<CompiledEffectPlan, Invalid> {
     compile_device_effects_reusing_previous(
         track,
@@ -57,7 +85,7 @@ pub(crate) fn compile_device_effects_reusing_previous(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     context: &hex_lattice::DevicePreparationContext<'_>,
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+    external_inputs: &EffectInputs<'_>,
     previous: Option<PreviousEffectChain<'_>>,
 ) -> Result<CompiledEffectPlan, Invalid> {
     compile_effect_devices_reusing_previous(
@@ -143,7 +171,7 @@ pub(crate) fn prepare_source_effect_recipes(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     context: &hex_lattice::DevicePreparationContext<'_>,
     native_input: Option<crate::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+    external_inputs: &EffectInputs<'_>,
 ) -> Result<Vec<crate::source_effect_stage::PreparedSourceEffects>, Invalid> {
     let count = compiled
         .tracks
@@ -220,7 +248,14 @@ pub fn prepare_source_effect_suffix(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     context: &hex_lattice::DevicePreparationContext<'_>,
 ) -> Result<Vec<hex_lattice::PreparedRuntimeInstance>, Invalid> {
-    prepare_source_effect_suffix_with_input(arrangement, source_id, registry, context, None, &[])
+    prepare_source_effect_suffix_with_input(
+        arrangement,
+        source_id,
+        registry,
+        context,
+        None,
+        &EffectInputs::default(),
+    )
 }
 
 fn prepare_source_effect_suffix_with_input(
@@ -229,7 +264,7 @@ fn prepare_source_effect_suffix_with_input(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     context: &hex_lattice::DevicePreparationContext<'_>,
     native_input: Option<crate::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+    external_inputs: &EffectInputs<'_>,
 ) -> Result<Vec<hex_lattice::PreparedRuntimeInstance>, Invalid> {
     let source = arrangement
         .native_source(source_id)
@@ -289,7 +324,7 @@ pub(crate) fn compile_effect_devices(
     context: &hex_lattice::DevicePreparationContext<'_>,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+    external_inputs: &EffectInputs<'_>,
 ) -> Result<CompiledEffectPlan, Invalid> {
     compile_effect_devices_reusing_previous(
         source_devices,
@@ -399,7 +434,7 @@ pub(crate) fn compile_effect_devices_reusing_previous(
     context: &hex_lattice::DevicePreparationContext<'_>,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
-    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+    external_inputs: &EffectInputs<'_>,
     previous: Option<PreviousEffectChain<'_>>,
 ) -> Result<CompiledEffectPlan, Invalid> {
     let sample_rate = context.sample_rate;
@@ -413,7 +448,7 @@ pub(crate) fn compile_effect_devices_reusing_previous(
     // A tempo map edit requires full preparation. Live controls can change
     // every timing parameter, but cannot change the prepared clock range.
     let mut minimum_tempo = None;
-    let mut previous_power = if native_input.is_none() && external_inputs.is_empty() {
+    let mut previous_power = if native_input.is_none() && external_inputs.0.is_empty() {
         previous.and_then(|prev| {
             let old_devices = prev.devices?;
             (old_devices.len() == remaining && prev.instances.len() == remaining)
@@ -515,18 +550,14 @@ pub(crate) fn compile_effect_devices_reusing_previous(
                 hex_lattice_contract::DeviceAutomationTarget::Vst3 { .. }
             )
         });
-        let has_external_for_device = external_inputs
-            .iter()
-            .any(|target| target.device() == device.id());
+        let external_inputs = external_inputs.for_device(device.id());
+        let has_external_for_device = !external_inputs.is_empty();
         let mut automation = if !reads_auto && !has_external_for_device {
             hex_lattice::PreparedParameterAutomation::default()
         } else if !reads_auto {
             crate::device_automation::prepare_external_only(device, registry, external_inputs)?
         } else if has_vst3_lane {
-            if external_inputs
-                .iter()
-                .any(|target| target.device() == device.id())
-            {
+            if has_external_for_device {
                 return Err(Invalid(
                     "recorded native automation cannot target a foreign effect",
                 ));

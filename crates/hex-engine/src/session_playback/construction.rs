@@ -128,7 +128,7 @@ impl SessionPlayback {
             }
         };
         bytes
-            .filter(|n| *n <= MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES)
+            .filter(|n| *n <= crate::runtime_storage_limit_bytes())
             .ok_or(SessionPlaybackError::MutableInstrumentDiagnostic(
                 match policy {
                     RenderConstruction::Interactive => {

@@ -27,8 +27,8 @@
 //! `Project::edit_device` / `edit_source_device`, not mutated independently.
 //!
 //! Bound depth to eight nodes including the root. Count every descendant against
-//! the existing owning-chain and global device budgets: 64 local/Main/Return
-//! effect nodes, or 65 nodes in a source including its designated instrument.
+//! the existing owning-chain and global device budgets: 224 local/Main/Return
+//! effect nodes, or 225 nodes in a source including its designated instrument.
 //! Do not raise those budgets by nesting. Validate depth, counts, identity ranges
 //! and checked payload/resource quotes before allocation or partial mutation.
 //! Provider-internal Rack resources retain their own admission/accounting; they
@@ -93,7 +93,9 @@ mod unit_removal_tests;
 #[path = "device_unit_track_tests.rs"]
 mod unit_track_tests;
 
-pub const MAX_DEVICES_PER_TRACK: usize = 64;
+/// Keep the full track/return inventory plus instruments within 16-bit indices.
+/// Only the actual chain is stored and charged to playback.
+pub const MAX_DEVICES_PER_TRACK: usize = 224;
 /// Maximum number of pre-instrument native MIDI processors chained on one ordinary track.
 pub const MAX_MIDI_PROCESSORS_PER_TRACK: usize = 8;
 pub const MAX_DEVICES: usize = crate::MAX_TRACKS * (MAX_DEVICES_PER_TRACK + 1)

@@ -64,7 +64,11 @@ pub(super) struct PluginPolicy {
 }
 const PLUGIN_CONTROL_METADATA_BYTES: usize = 512 * 1024;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub(super) const PLUGIN_ACTIVE_CAPACITY: usize = 64;
+fn plugin_active_capacity() -> usize {
+    // Scale record slots with the graph envelope. The 256-cell native pool
+    // also needs scratch and retirement headroom. DSP is admitted separately.
+    (hex_engine::runtime_storage_limit_bytes() / (4 << 20)).clamp(64, 224)
+}
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(super) const PLUGIN_SCRATCH_CAPACITY: usize = 4;
 // Conservative per-cell shared-handle allowance covering hex-audio's
@@ -79,7 +83,7 @@ pub(super) const PLUGIN_CONTROL_DATA_BYTES: usize = PLUGIN_CONTROL_METADATA_BYTE
 impl PluginPolicy {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn new() -> Result<Self, String> {
-        let active_capacity = PLUGIN_ACTIVE_CAPACITY;
+        let active_capacity = plugin_active_capacity();
         let scratch_capacity = PLUGIN_SCRATCH_CAPACITY;
         let pool_capacity = active_capacity
             .checked_add(scratch_capacity)
@@ -131,8 +135,9 @@ pub(super) const RUNTIME_CELLS: usize = 3;
 
 /// Until callback return each resident cell may own both the Arrangement
 /// and an independent paused source graph. The exporter only owns one.
-pub(super) const RESIDENT_RUNTIME_BYTES: usize =
-    2 * hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
+pub(super) fn resident_runtime_bytes() -> usize {
+    2 * hex_engine::runtime_storage_limit_bytes()
+}
 const MAX_SOURCE_FRAMES: u64 = 8_000_000;
 // Preserve the original allowance for source PCM and graph transitions
 // alongside the machine-specific derived PCM limit. No up-front allocation.
@@ -166,6 +171,7 @@ impl AudioPolicy {
         }
     }
     pub(super) fn new() -> Result<Self, String> {
+        hex_engine::configure_device_memory_on_control();
         let plugins = PluginPolicy::new()?;
         let granular = GranularPolicy::initial();
         let stream = hex_stream::StreamConfig::initial();
@@ -325,7 +331,7 @@ impl AudioPolicy {
             .ok_or("native control storage quote overflow")?;
         let legacy_hold_bytes = native_quote
             .metadata_data_bytes
-            .checked_add(hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES)
+            .checked_add(hex_engine::runtime_storage_limit_bytes())
             .and_then(|n| n.checked_add(control_backing_quote))
             .ok_or("legacy native hold overflow")?;
         // One physical PCM allowance is shared by Session/staged/export/native
@@ -335,9 +341,9 @@ impl AudioPolicy {
         let immutable_roles = RUNTIME_CELLS.checked_mul(2).ok_or("native role overflow")?;
         let source_programs =
             hex_engine::PreparedSessionInventory::instrument_automation_reservation();
-        let runtime_bytes = RESIDENT_RUNTIME_BYTES
+        let runtime_bytes = resident_runtime_bytes()
             .checked_mul(RUNTIME_CELLS)
-            .and_then(|bytes| bytes.checked_add(hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES))
+            .and_then(|bytes| bytes.checked_add(hex_engine::runtime_storage_limit_bytes()))
             .ok_or("native runtime overflow")?;
         let native_retained = input
             .checked_add(
@@ -586,7 +592,10 @@ mod tests {
     #[test]
     fn plugin_policy_separates_active_and_scratch_capacities() {
         let policy = AudioPolicy::new().unwrap();
-        assert!(policy.plugins.active_capacity > 16);
+        assert!(policy.plugins.active_capacity >= 64);
+        if hex_engine::runtime_storage_limit_bytes() >= 1 << 30 {
+            assert!(policy.plugins.active_capacity >= hex_project::MAX_DEVICES_PER_TRACK);
+        }
         assert!(policy.plugins.scratch_capacity >= 2);
         assert_eq!(
             policy.plugins.pool_capacity,

@@ -655,7 +655,7 @@ fn reserve_chain(
         .checked_add(chain.len())
         .ok_or(SessionPlaybackError::ReleaseBankFull)?;
     if *processor_count > hex_lattice::MAX_STATEFUL_PROCESSORS
-        || *runtime_bytes > 2 * hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES
+        || *runtime_bytes > hex_lattice::processor_pair_limit_bytes()
         || *entry_count > super::super::MAX_RETAINED_SUFFIX_ENTRIES
     {
         return Err(SessionPlaybackError::ReleaseBankFull);
