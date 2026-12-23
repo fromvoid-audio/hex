@@ -322,3 +322,53 @@ fn cached_session_template_recomputes_voice_proof_when_release_limit_changes() {
     MUTABLE_EVENT_CAPACITY_OVERRIDE.with(|limit| limit.set(None));
     MUTABLE_VOICE_CAPACITY_OVERRIDE.with(|limit| limit.set(None));
 }
+
+#[test]
+fn duplicate_periodic_midi_counts_only_concurrent_releases() {
+    let id = hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
+    let definition = mutable_definition(id, 8);
+    let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
+    let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
+    let project = with_test_instrument(
+        &project_at_tempo(1.0, 0, 1 << 32, Tempo::new(143_000_000).unwrap()),
+        id,
+        0,
+    );
+    let mut snapshot = project.snapshot();
+    snapshot.session = Default::default();
+    snapshot.sample_rate = 44_100;
+    let clip = match &mut snapshot.tracks[0].content {
+        TrackContentSnapshot::Instrument(clips)
+        | TrackContentSnapshot::Hybrid {
+            midi_clips: clips, ..
+        } => &mut clips[0],
+        TrackContentSnapshot::Audio(_) => panic!("instrument fixture"),
+    };
+    clip.loop_end_raw = 1 << 32;
+    clip.looping = true;
+    let project = Project::from_snapshot(snapshot).unwrap();
+    let track = project.tracks()[0].id();
+    let mut editor = hex_project::Editor::new(project, 4).unwrap();
+    MUTABLE_VOICE_CAPACITY_OVERRIDE.with(|limit| limit.set(Some(2)));
+    prepared_with_registry(editor.project(), &registry).unwrap();
+    editor
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::CopyTimeRangeTo {
+                range: hex_project::TimeRange::new(vec![track], 0, 296_056).unwrap(),
+                track,
+                frame: 296_056,
+            },
+        ))
+        .unwrap();
+    prepared_with_registry(editor.project(), &registry).unwrap();
+    let mut looped = editor.project().snapshot();
+    looped.loop_region = Some(hex_project::LoopRegion::new(0, 296_056, true).unwrap());
+    let looped = Project::from_snapshot(looped).unwrap();
+    SessionPlayback::new(prepared_with_registry(&looped, &registry).unwrap()).unwrap();
+    MUTABLE_VOICE_CAPACITY_OVERRIDE.with(|limit| limit.set(Some(1)));
+    assert_eq!(
+        prepared_with_registry(editor.project(), &registry).unwrap_err(),
+        crate::Invalid("midi voice density exceeds the instrument capacity per track")
+    );
+    MUTABLE_VOICE_CAPACITY_OVERRIDE.with(|limit| limit.set(None));
+}

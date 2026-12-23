@@ -35,6 +35,37 @@ fn peak(edges: &mut [Edge], mut active: usize) -> usize {
 }
 
 fn bound(spans: &[&CompiledNoteSpan], measure: Measure) -> Result<usize, Invalid> {
+    // Two clips can overlap only in a release tail, yet summing their run
+    // peaks charges both full chords at the join. Sweep exact frame edges
+    // for small multi-clip voice proofs, shared by linear and loop admission.
+    // Large runs retain the compressed upper bound irrespective of duration.
+    if matches!(measure, Measure::Held | Measure::Voices)
+        && let (Some(first), Some(last)) = (spans.first(), spans.last())
+        && first.clip != last.clip
+        && spans.iter().any(|span| span.repeat.is_some())
+        && let Some(count) = spans.iter().try_fold(0_u64, |count, span| {
+            count
+                .checked_add(span.repeat.map_or(1, |run| run.count))
+                .filter(|&total| total <= 4096)
+        })
+    {
+        let mut edges = Vec::new();
+        edges
+            .try_reserve_exact(count as usize * 2)
+            .map_err(|_| Invalid("midi density allocation failed"))?;
+        for span in spans {
+            span.visit_window(0, u64::MAX, None, |hit| {
+                let end = if matches!(measure, Measure::Held) {
+                    hit.gate_end
+                } else {
+                    hit.end
+                };
+                edges.push((hit.start, true, 1));
+                edges.push((end, false, 1));
+            });
+        }
+        return Ok(peak(&mut edges, 0));
+    }
     let mut timeline = Vec::new();
     let mut cycle = Vec::new();
     for edges in [&mut timeline, &mut cycle] {
