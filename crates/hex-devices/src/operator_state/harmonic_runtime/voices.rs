@@ -74,29 +74,43 @@ impl Ledger {
             .copied()
     }
 }
-fn slot(voices: &[EventVoice; VOICES], settings: global::Settings, pitch: u8) -> usize {
+fn slot(
+    voices: &[EventVoice; VOICES],
+    settings: global::Settings,
+    pitch: u8,
+    ledger: &Ledger,
+) -> usize {
     let capacity = settings.capacity();
     if capacity == 1 {
         return 0;
     }
-    if settings.retrigger
-        && let Some(i) = voices[..capacity]
-            .iter()
-            .position(|v| v.id != 0 && v.gate.is_none() && v.pitch == pitch)
-    {
-        return i;
-    }
-    voices[..capacity]
+    // The ledger already includes this onset. Silent displaced gates keep
+    // their IDs, so even a same-pitch retrigger can need a release slot.
+    let audible = &voices[..capacity];
+    let releases = audible
         .iter()
-        .position(|v| v.id == 0)
-        .unwrap_or_else(|| {
-            // Prefer stealing the oldest already-releasing voice before a held voice.
-            voices[..capacity]
+        .filter(|v| v.id != 0 && v.gate.is_some())
+        .count();
+    let must_reclaim =
+        releases != 0 && ledger.held.iter().filter(|h| h.id != 0).count() + releases > VOICES;
+    if !must_reclaim {
+        if settings.retrigger
+            && let Some(i) = audible
                 .iter()
-                .enumerate()
-                .min_by_key(|(_, v)| (v.gate.is_none(), v.sequence))
-                .map_or(0, |(i, _)| i)
-        })
+                .position(|v| v.id != 0 && v.gate.is_none() && v.pitch == pitch)
+        {
+            return i;
+        }
+        if let Some(i) = audible.iter().position(|v| v.id == 0) {
+            return i;
+        }
+    }
+    // Prefer the oldest releasing voice before displacing a held voice.
+    audible
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, v)| (v.gate.is_none(), v.sequence))
+        .map_or(0, |(i, _)| i)
 }
 impl EventProof {
     fn apply_expression(
@@ -200,7 +214,7 @@ impl EventProof {
                 )?;
                 prepared.update_effective(factory, self.expression)?;
                 let held = self.ledger.on(occurrence_id, pitch, velocity)?;
-                let index = slot(&self.voices, factory.settings.global, pitch);
+                let index = slot(&self.voices, factory.settings.global, pitch, &self.ledger);
                 let legato = factory.settings.global.capacity() == 1
                     && self.voices[index].id != 0
                     && self.voices[index].gate.is_none()
@@ -347,7 +361,7 @@ impl Runtime {
                 let held = self.ledger.on(occurrence_id, pitch, velocity)?;
                 let views =
                     std::array::from_fn(|i| EventVoice::read(&self.voices[i], &self.factory));
-                let index = slot(&views, self.factory.settings.global, pitch);
+                let index = slot(&views, self.factory.settings.global, pitch, &self.ledger);
                 let legato = self.factory.settings.global.capacity() == 1
                     && self.voices[index].id != 0
                     && self.voices[index].gate.is_none()

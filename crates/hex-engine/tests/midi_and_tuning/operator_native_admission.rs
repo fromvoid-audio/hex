@@ -1087,3 +1087,61 @@ fn registered_operator_feedback_wraps_with_partition_independent_attack() {
             .any(|frame| frame[0].abs() > 1.0e-6)
     );
 }
+
+#[test]
+fn vector_long_release_on_a_three_note_loop_uses_the_voice_pool() {
+    use hex_project::{DeviceCommand, TrackContentSnapshot};
+    let mut f = fixture();
+    let default = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Instrument,
+        OPERATOR,
+    )
+    .unwrap();
+    for seconds in [19.353_582, 37.692_093] {
+        let state = hex_engine::patch_native_device_parameter_for_class(
+            hex_engine::NativeDeviceClass::Instrument,
+            &default,
+            ParameterId::from_static(38),
+            ParameterValue::Float(seconds),
+        )
+        .unwrap();
+        f.editor
+            .execute(Command::from(DeviceCommand::ReplaceDeviceState {
+                device: f.instrument,
+                state,
+            }))
+            .unwrap();
+        let mut snapshot = f.editor.project().snapshot();
+        snapshot.session = Default::default();
+        let clips = match &mut snapshot.tracks[0].content {
+            TrackContentSnapshot::Instrument(clips)
+            | TrackContentSnapshot::Hybrid {
+                midi_clips: clips, ..
+            } => clips,
+            TrackContentSnapshot::Audio(_) => panic!("instrument track"),
+        };
+        let clip = &mut clips[0];
+        let mut third = clip.notes[0].clone();
+        third.id = snapshot.next_id;
+        snapshot.next_id += 1;
+        clip.notes.push(third);
+        for (i, note) in clip.notes.iter_mut().enumerate() {
+            note.start_raw = (i as u64) << 26;
+            note.duration_raw = 1 << 25;
+            note.pitch = 60 + i as u8;
+        }
+        clip.looping = true;
+        clip.loop_end_raw = 1 << 28;
+        clip.length_raw = 2 << 32;
+        let project = Project::from_snapshot(snapshot).unwrap();
+        let revision =
+            PreparedRevision::prepare(&project, &BTreeMap::new(), Arc::new(SineTable::new()), None)
+                .unwrap();
+        let mut playback = start_route(Arc::new(revision), None);
+        let mut block = [[0.0; 2]; 128];
+        for _ in 0..360 {
+            playback.render(&mut block).unwrap();
+        }
+        assert!(block.iter().any(|frame| frame[0].abs() > 0.0001));
+    }
+}
