@@ -1012,14 +1012,19 @@ fn fitted_resize_release_keeps_accepted_pan_horizon_until_exact_worker_terminal(
 
 #[gpui::test]
 fn partial_clamped_audio_source_pan_does_not_overshoot_applied_edge(cx: &mut TestAppContext) {
-    check_partial_clamped_pan(cx, false);
+    check_partial_clamped_pan(cx, false, false);
 }
 #[gpui::test]
 fn partial_clamped_midi_minimum_pan_does_not_overshoot_applied_edge(cx: &mut TestAppContext) {
-    check_partial_clamped_pan(cx, true);
+    check_partial_clamped_pan(cx, true, true);
 }
-fn check_partial_clamped_pan(cx: &mut TestAppContext, midi: bool) {
-    let viewport = if midi {
+#[gpui::test]
+fn partial_clamped_audio_minimum_pan_does_not_overshoot_applied_edge(cx: &mut TestAppContext) {
+    check_partial_clamped_pan(cx, false, true);
+}
+
+fn check_partial_clamped_pan(cx: &mut TestAppContext, midi: bool, inward: bool) {
+    let viewport = if inward {
         Viewport {
             start: 100_000,
             length: 192_000,
@@ -1033,7 +1038,7 @@ fn check_partial_clamped_pan(cx: &mut TestAppContext, midi: bool) {
     let (handle, editor, track, clip, _files) = fixture(cx, midi, Some(viewport));
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
-    if !midi {
+    if !inward {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(Request::Edit(Command::from(
                 hex_project::ClipCommand::SetClipLooping {
@@ -1059,7 +1064,7 @@ fn check_partial_clamped_pan(cx: &mut TestAppContext, midi: bool) {
     let pointer = editor.read_with(&visual, |v, _| {
         let lane = v.timeline_caches.drag_lanes[&track];
         point(
-            px(if midi {
+            px(if inward {
                 lane.left + 3.0
             } else {
                 lane.left + lane.width - 3.0
@@ -1089,7 +1094,8 @@ fn check_partial_clamped_pan(cx: &mut TestAppContext, midi: bool) {
     };
     let before_edge = editor.read_with(&visual, |v, _| preview_edge(v));
     let before_view = editor.read_with(&visual, |v, _| v.viewport.unwrap());
-    let boundary = if midi { 96_000 } else { 192_000 };
+    // At 120 bpm and 48 kHz the editor minimum is 1/16 beat (1,500 frames).
+    let boundary = if inward { 96_000 + 1_500 } else { 192_000 };
     let remaining = before_edge.abs_diff(boundary);
     let requested = (before_view.length as f64 * 1.5 * 0.05).round() as u64;
     assert!(
@@ -1108,47 +1114,34 @@ fn check_partial_clamped_pan(cx: &mut TestAppContext, midi: bool) {
     let after_view = editor.read_with(&visual, |v, _| v.viewport.unwrap());
     let pan = after_view.start.abs_diff(before_view.start);
     let applied = after_edge.abs_diff(before_edge);
-    eprintln!(
-        "partial clamped actual midi={midi} before={before_edge} after={after_edge} viewport={before_view:?}->{after_view:?} applied={applied} pan={pan} requested={requested}"
-    );
     assert!(pan > 0 && applied > 0);
     assert!(
         pan.abs_diff(applied) <= 1,
-        "viewport may consume only actual applied edge change (one frame rounding tolerance)"
+        "viewport moved {pan} frames for an applied edge change of {applied} frames"
     );
     assert_eq!(after_edge, boundary);
     if midi {
-        // The canonical minimum is one Q32 beat unit. Both endpoints project
-        // to the same integer frame, so existing track painting omits it. This
-        // checks the actual representation, not a fabricated visible rectangle;
-        // the pan-distance and real release/Undo assertions still apply.
         editor.read_with(&visual, |v, _| {
-            let p = v
-                .midi_editor
-                .active_trim_drag
-                .as_ref()
-                .unwrap()
-                .preview
-                .borrow();
-            let p = p.as_ref().unwrap();
-            assert_eq!(p.length().raw(), 1);
-            let tempo = v.state.as_ref().unwrap().project.tempo_map();
-            assert_eq!(tempo.beat_to_frame(p.start()).unwrap(), boundary);
+            let drag = v.midi_editor.active_trim_drag.as_ref().unwrap();
+            let preview = drag.preview.borrow().unwrap();
+            assert_eq!(preview.length().raw(), BeatTime::ONE.raw() / 16);
             assert_eq!(
-                tempo
-                    .beat_to_frame(BeatTime::from_raw(p.start().raw() + p.length().raw()))
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .tempo_map()
+                    .beat_to_frame(preview.start())
                     .unwrap(),
-                boundary
+                96_000
             );
         });
-        assert!(visual.debug_bounds(selector).is_none());
-    } else {
-        let after_bounds = visual.debug_bounds(selector).unwrap();
-        assert!(
-            (f32::from(before_bounds.right()) - f32::from(after_bounds.right())).abs() <= 4.0,
-            "stationary edge stays aligned (existing3px minimum visual width plus1px rounding)"
-        );
     }
+    let after_bounds = visual.debug_bounds(selector).unwrap();
+    assert!(
+        (f32::from(before_bounds.right()) - f32::from(after_bounds.right())).abs() <= 4.0,
+        "stationary edge stays aligned within the 3px minimum width plus 1px rounding"
+    );
     held_tick(&editor, &mut visual, now + Duration::from_secs(1));
     editor.read_with(&visual, |v, _| {
         assert_eq!(
@@ -1164,7 +1157,10 @@ fn check_partial_clamped_pan(cx: &mut TestAppContext, midi: bool) {
         assert!(v.error.is_none(), "{:?}", v.error);
         let project = &v.state.as_ref().unwrap().project;
         if midi {
-            assert_eq!(project.midi_clip(clip).unwrap().length().raw(), 1);
+            assert_eq!(
+                project.midi_clip(clip).unwrap().length().raw(),
+                BeatTime::ONE.raw() / 16
+            );
         } else {
             let clip = project.clip(clip).unwrap();
             assert_eq!(clip.start() + clip.duration(), boundary);

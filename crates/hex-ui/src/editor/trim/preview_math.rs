@@ -194,8 +194,12 @@ pub(in crate::editor) fn snapped_edge_frame(
         .snap_grid
         .with_platform_modifier(drag.snap_modifier.get())
         .snap_frame(project, edge, viewport, lane.width)?;
+    clamp_audio_edge(drag, project, snapped)
+}
+
+pub(super) fn clamp_audio_edge(drag: &TrimDrag, project: &Project, candidate: u64) -> Option<u64> {
     if effective_loop_kind(drag) == Some(LoopHandleKind::FirstBoundary) {
-        return Some(snapped);
+        return Some(candidate);
     }
     let tempo = project.tempo_map();
     let fixed = tempo
@@ -204,7 +208,7 @@ pub(in crate::editor) fn snapped_edge_frame(
     let limit = tempo.beat_to_frame(inner_limit(drag.edge, fixed)).ok()?;
     Some(clamp_trim(
         drag.edge,
-        snapped,
+        candidate,
         edge_frame(&drag.clip, drag.edge)?,
         limit,
     ))
@@ -357,13 +361,17 @@ pub(in crate::editor) fn snapped_midi_edge_beat(
         .snap_grid
         .with_platform_modifier(drag.snap_modifier.get())
         .snap_beat(project, candidate, viewport, lane.width)?;
+    clamp_midi_edge(drag, snapped)
+}
+
+pub(super) fn clamp_midi_edge(drag: &MidiTrimDrag, candidate: BeatTime) -> Option<BeatTime> {
     if midi_loop_kind(drag) == Some(LoopHandleKind::FirstBoundary) {
-        return Some(snapped);
+        return Some(candidate);
     }
     let fixed = midi_edge_beat(&drag.clip, opposite(drag.edge))?;
     Some(clamp_trim(
         drag.edge,
-        snapped,
+        candidate,
         midi_edge_beat(&drag.clip, drag.edge)?,
         inner_limit(drag.edge, fixed),
     ))
