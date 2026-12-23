@@ -772,11 +772,11 @@ impl EditorView {
         }
         if let (Some(track), Some(state)) = (self.selected_track, self.state.as_ref())
             && state.project.track(track).is_some()
+            && self.enqueue_device_barrier(Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveTrack(track),
+            )))
         {
             self.interaction.duplicate_intent.cancel_chain();
-            self.enqueue_device_barrier(Request::Edit(Command::from(
-                hex_project::TrackCommand::RemoveTrack(track),
-            )));
             self.selected_track = None;
             self.selected_clip = None;
         }
@@ -944,6 +944,34 @@ mod tests {
     use gpui::{Modifiers, Pixels, TestAppContext, VisualTestContext, px, size};
     use hex_project::{Command, Created, Editor, Project, TrackCommand};
     use std::sync::Arc;
+
+    #[gpui::test]
+    fn refused_track_removal_keeps_the_clip_and_track_selected(cx: &mut TestAppContext) {
+        let (handle, editor, track, clip) =
+            super::super::clip_view_ui_test::audio_detail_fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        editor.update(&mut visual, |view, _| {
+            view.pending_requests
+                .resize_with(crate::editor::UI_REQUEST_CAPACITY, || Request::Undo);
+        });
+        visual.update(|window, cx| {
+            window.dispatch_action(Box::new(crate::editor::RemoveTrack), cx);
+        });
+        editor.update(&mut visual, |view, _| {
+            assert_eq!(
+                view.error.as_deref(),
+                Some("request queue full · edit was not applied")
+            );
+            assert_eq!(
+                view.pending_requests.len(),
+                crate::editor::UI_REQUEST_CAPACITY
+            );
+            view.pending_requests.clear();
+            assert_eq!(view.selected_track, Some(track));
+            assert_eq!(view.selected_clip, Some(clip));
+        });
+    }
 
     fn multi_track_editor(
         cx: &mut TestAppContext,
