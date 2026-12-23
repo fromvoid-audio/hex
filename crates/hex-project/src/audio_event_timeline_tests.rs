@@ -907,6 +907,37 @@ fn linked_moves_cannot_shift_the_shared_origin_under_peer_windows() {
         assert_eq!(editor.project(), &before);
     }
     place(&mut editor, clip, 1, 20).unwrap();
+    let moved = editor.project().clone();
+    let (left, _) = moved.audio_event_drag_bounds(clip, 20, 60).unwrap();
+    assert_eq!(left, 0);
+    let operation = AudioEventEdit::PlaceRange {
+        start: 20,
+        end: 60,
+        destination: left,
+        fade_ms: None,
+    };
+    let preview = moved.preview_audio_event_edit(clip, &operation).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+            clip,
+            operation,
+        }))
+        .unwrap();
+    assert_eq!(editor.project().clip(clip).unwrap(), preview.clip());
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &moved);
+
+    let (first, last) = moved.audio_event_drag_bounds(clip, 20, 120).unwrap();
+    assert_eq!(first, 0);
+    assert_eq!(last as u64, crate::MAX_AUDIO_DOMAIN_FRAMES - 100);
+    let destination = (-20_i64).clamp(first, last);
+    let preview = moved
+        .preview_audio_event_placement(clip, 1, destination)
+        .unwrap();
+    place(&mut editor, clip, 1, destination).unwrap();
+    assert_eq!(editor.project().clip(clip).unwrap(), preview.clip());
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &moved);
     assert!(editor.undo());
     assert_eq!(editor.project(), &before);
 }
