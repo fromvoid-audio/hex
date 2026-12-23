@@ -481,7 +481,10 @@ fn project_sample_rows_and_audition_recheck_a_replaced_snapshot_at_the_same_revi
     cx.run_until_parked();
     let mut frames = [[0.0; 2]; 2];
     backend.render(&mut frames).unwrap();
-    assert_eq!(frames, [[4_000.0 / 32_768.0; 2]; 2]);
+    assert_eq!(
+        frames,
+        [[4_000.0 / 32_768.0 * 10_f32.powf(-12.0 / 20.0); 2]; 2]
+    );
     editor.update(cx, |view, cx| {
         view.poll_browser_sample_playback();
         assert_eq!(
@@ -682,7 +685,10 @@ fn project_sample_audition_uses_resident_audio_after_a_device_comparison(cx: &mu
         view.audio.take().unwrap().control.close();
     });
     backend.close();
-    assert_eq!(frames[..24], [[4_000.0 / 32_768.0; 2]; 24]);
+    assert_eq!(
+        frames[..24],
+        [[4_000.0 / 32_768.0 * 10_f32.powf(-12.0 / 20.0); 2]; 24]
+    );
     assert_eq!(frames[24], [0.0; 2]);
 }
 
