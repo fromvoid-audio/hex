@@ -1055,3 +1055,55 @@ fn section_splices_preserve_linear_left_limits_and_relocated_touch_provenance() 
         new.snapshot()
     );
 }
+
+#[test]
+fn live_gain_release_rejoins_automation_across_loop_wrap() {
+    use hex_engine::{PlaybackCommand, playback::Playback};
+    let mut f = fixture(1024);
+    let end = f.editor.project().tempo_map().frame_to_beat(1024).unwrap();
+    lane(
+        &mut f,
+        vec![
+            point(BeatTime::ZERO, 0.0, GainInterpolation::Linear),
+            point(end, 1.0, GainInterpolation::Step),
+        ],
+    );
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 512,
+            enabled: true,
+        }))
+        .unwrap();
+    let revision = Arc::new(
+        PreparedRevision::prepare_for_gain_recording(
+            f.editor.project(),
+            &media(&f),
+            Arc::new(SineTable::new()),
+            None,
+            f.track,
+        )
+        .unwrap(),
+    );
+    let mut runtime = Playback::try_from_prepared_with_session(revision).unwrap();
+    runtime.apply(PlaybackCommand::Play);
+    runtime
+        .set_gain_recording_override(f.track.value(), 1.0)
+        .unwrap();
+    runtime.render(&mut [[0.0; 2]; 400]).unwrap();
+    runtime.release_gain_recording_override();
+    let mut output = [[0.0; 2]; 256];
+    for block in output.chunks_mut(64) {
+        runtime.render(block).unwrap();
+    }
+    // The last 128 release frames are on the next pass. The wrapped
+    // ramp should move smoothly, even across a callback boundary.
+    assert!(output[112..240].windows(2).all(|pair| {
+        let drop = pair[0][0] - pair[1][0];
+        (0.0..0.002).contains(&drop)
+    }));
+    for (offset, sample) in output.iter().enumerate().skip(239) {
+        let gain = (400 + offset - 512) as f32 / 1024.0;
+        assert_eq!(*sample, [0.25 * gain, -0.5 * gain], "offset {offset}");
+    }
+}
