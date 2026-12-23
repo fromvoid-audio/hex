@@ -49,6 +49,9 @@ impl ContributorFadeIn {
 /// pointer, so it remains valid after its prepared graph retires.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct MutableOccurrenceSignature {
+    // A warm section jump restarts the Arrangement pass counter. Retained
+    // releases still own their voice IDs, but cannot prove a new onset.
+    pub(super) before_jump: bool,
     pub(super) key: MutableOccurrenceKey,
     pub(super) onset_beat: BeatTime,
     pub(super) gate_end_beat: BeatTime,
@@ -60,6 +63,7 @@ pub(crate) struct MutableOccurrenceSignature {
 impl MutableOccurrenceSignature {
     pub(crate) fn new(onset: MutableNoteOnset) -> Self {
         Self {
+            before_jump: false,
             key: onset.key,
             onset_beat: onset.onset_beat,
             gate_end_beat: onset.gate_end_beat,
@@ -78,6 +82,7 @@ impl MutableOccurrenceSignature {
         velocity: u8,
     ) -> Self {
         Self {
+            before_jump: false,
             key,
             onset_beat,
             gate_end_beat,
@@ -85,6 +90,10 @@ impl MutableOccurrenceSignature {
             channel,
             velocity,
         }
+    }
+
+    pub(crate) fn matches_current_key(self, key: MutableOccurrenceKey) -> bool {
+        !self.before_jump && self.key == key
     }
 
     pub(crate) const fn key(self) -> MutableOccurrenceKey {

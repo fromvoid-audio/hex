@@ -260,7 +260,9 @@ pub(super) fn render_mutable_instrument_inner<
                                     && span.start < region.start()
                                     && span.gate_end > region.start()
                             })
-                            && !runtime.proofs().any(|proof| proof.signature.key() == key);
+                            && !runtime
+                                .proofs()
+                                .any(|proof| proof.signature.matches_current_key(key));
                         let is_start_chase = chase_at_start
                             && span.start < arrangement_frame
                             && span.gate_end > arrangement_frame;

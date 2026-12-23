@@ -274,7 +274,7 @@ impl SessionPlayback {
         {
             if let (Some(dst), Some(src)) = (dst.as_mut(), src.as_ref()) {
                 let _ = dst.inherit_from(src);
-                dst.cut_gate_deadlines_at(due);
+                dst.release_for_arrangement_jump(due);
             }
         }
 

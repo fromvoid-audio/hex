@@ -423,7 +423,7 @@ pub(in crate::session_playback::handoff) fn mutable_key_has_live_proof(
     key: crate::mutable_instrument::MutableOccurrenceKey,
 ) -> bool {
     let matches_key = |proof: crate::mutable_instrument::MutableOccurrence| {
-        proof.signature.key() == key
+        proof.signature.matches_current_key(key)
             && proof.onset_frame < playback.clocks.performance_frame
             && proof.quiet_deadline_frame > playback.clocks.performance_frame
     };
