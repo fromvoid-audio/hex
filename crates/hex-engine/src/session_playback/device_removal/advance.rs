@@ -19,6 +19,21 @@ fn audio_placement(track: &crate::Track, frame: u64) -> Option<(&crate::Clip, u6
     placement
 }
 
+// Use the renderer's offset, wrap and reverse mapping for exactly one frame.
+// Visiting a span only inspects prepared metadata and never requests a page.
+fn streamed_read(
+    clip: &crate::Clip,
+    frame: u64,
+) -> Option<(&crate::StreamedSourceMetadata, u64, bool)> {
+    let source = clip.metadata.as_deref()?.streamed.as_deref()?;
+    let mut read = None;
+    clip.visit_streamed_spans(frame, frame + 1, |_, span| {
+        read = Some((source, span.source_frame, span.reversed));
+        span.count
+    });
+    read
+}
+
 // Compare the audible cut, including fades and repeat phase. Moving identical
 // material should not duck the track. A fixed end alone cannot prove that a
 // left trim kept the sample at the cursor. Never fetch stream pages here.
@@ -36,23 +51,16 @@ fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
     };
     match (before, after) {
         (None, None) => return false,
+        (Some((a, x)), Some((b, y))) if a.audio.is_none() && b.audio.is_none() => {
+            return streamed_read(a, x) != streamed_read(b, y);
+        }
         (Some((a, x)), Some((b, y)))
             if x == y && a.start == b.start && read_origin(a) == read_origin(b) =>
         {
-            // Reversing or replacing resident audio can leave placement
-            // unchanged. Compare the cut whenever the prepared PCM differs.
-            match (&a.audio, &b.audio) {
-                (Some(left), Some(right)) if left.shares_pcm_with(right) => return false,
-                (None, None) => {
-                    // A streamed cut cannot inspect pages here. Reusing the
-                    // placement requires the same source and read direction.
-                    let left = a.metadata.as_deref();
-                    let right = b.metadata.as_deref();
-                    return left.is_some_and(|m| m.reversed) != right.is_some_and(|m| m.reversed)
-                        || left.and_then(|m| m.streamed.as_ref())
-                            != right.and_then(|m| m.streamed.as_ref());
-                }
-                _ => {}
+            if let (Some(left), Some(right)) = (&a.audio, &b.audio)
+                && left.shares_pcm_with(right)
+            {
+                return false;
             }
         }
         _ => {}
@@ -74,11 +82,8 @@ fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
     };
     match (at_cut(old, before), at_cut(new, after)) {
         (Some(a), Some(b)) => a != b,
-        // Plain streamed left trims keep the same read position while both
-        // placements cover the cut. Entering or leaving the clip needs a ramp.
-        _ => {
-            !matches!((before, after), (Some((a,_)), Some((b,_))) if a.start != b.start && a.end == b.end)
-        }
+        // A stream starts, stops or changes between resident and streamed.
+        _ => true,
     }
 }
 

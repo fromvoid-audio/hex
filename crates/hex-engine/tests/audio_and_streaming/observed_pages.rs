@@ -710,6 +710,28 @@ fn streamed_reverse_fades_before_replacing_the_active_read() {
             .unwrap(),
         NativeRemovalProgress::NotApplicable
     );
+    editor
+        .execute(
+            ClipCommand::TrimClipEdge {
+                clip,
+                edge: hex_project::TrimEdge::Left,
+                frame: 16,
+            }
+            .into(),
+        )
+        .unwrap();
+    let mut trimmed = prepare(&editor, 17);
+    assert_eq!(
+        trimmed.advance_mute_fade_from(&mut old).unwrap(),
+        NativeRemovalProgress::NotApplicable
+    );
+    let mut changed = prepare(&editor, 18);
+    assert_eq!(
+        changed.advance_mute_fade_from(&mut old).unwrap(),
+        NativeRemovalProgress::Fading
+    );
+    changed.cancel_native_removal_from(&mut old);
+    assert!(editor.undo());
     let mut replacement = prepare(&editor, 18);
     assert_eq!(
         replacement.advance_mute_fade_from(&mut old).unwrap(),
