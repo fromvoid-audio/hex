@@ -42,35 +42,15 @@ pub(crate) use source_instruments::{
 };
 
 use crate::Invalid;
-use std::sync::OnceLock;
 
-static BUILTIN_DEVICE_REGISTRY: OnceLock<hex_lattice::NativeDeviceRegistry<'static>> =
-    OnceLock::new();
-static BUILTIN_INSTRUMENT_REGISTRY: OnceLock<hex_lattice::NativeInstrumentRegistry<'static>> =
-    OnceLock::new();
-
-pub(crate) fn builtin_native_registry()
--> Result<&'static hex_lattice::NativeDeviceRegistry<'static>, Invalid> {
-    if let Some(registry) = BUILTIN_DEVICE_REGISTRY.get() {
-        return Ok(registry);
-    }
-    let created = hex_devices::native_registry()
-        .map_err(|_| Invalid("invalid built-in native device registry"))?;
-    let _ = BUILTIN_DEVICE_REGISTRY.set(created);
-    BUILTIN_DEVICE_REGISTRY
-        .get()
-        .ok_or(Invalid("invalid built-in native device registry"))
+// Each control-side preparation needs the currently published definitions.
+// hex-devices keeps prior snapshots alive for already prepared playback.
+pub(crate) fn native_registry() -> Result<hex_lattice::NativeDeviceRegistry<'static>, Invalid> {
+    hex_devices::native_registry().map_err(|_| Invalid("invalid native device registry"))
 }
 
-pub(crate) fn builtin_native_instrument_registry()
--> Result<&'static hex_lattice::NativeInstrumentRegistry<'static>, Invalid> {
-    if let Some(registry) = BUILTIN_INSTRUMENT_REGISTRY.get() {
-        return Ok(registry);
-    }
-    let created = hex_devices::native_instrument_registry()
-        .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
-    let _ = BUILTIN_INSTRUMENT_REGISTRY.set(created);
-    BUILTIN_INSTRUMENT_REGISTRY
-        .get()
-        .ok_or(Invalid("invalid built-in native instrument registry"))
+pub(crate) fn native_instrument_registry()
+-> Result<hex_lattice::NativeInstrumentRegistry<'static>, Invalid> {
+    hex_devices::native_instrument_registry()
+        .map_err(|_| Invalid("invalid native instrument registry"))
 }
