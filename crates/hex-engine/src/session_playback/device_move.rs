@@ -154,6 +154,15 @@ mod tests {
 
     #[test]
     fn exact_delay_move_stages_and_restores_both_routes() {
+        check_delay_move(false);
+    }
+
+    #[test]
+    fn automated_delay_move_stages_and_restores_both_routes() {
+        check_delay_move(true);
+    }
+
+    fn check_delay_move(automated: bool) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let mut media = BTreeMap::new();
         let mut tracks = Vec::new();
@@ -185,6 +194,21 @@ mod tests {
         else {
             panic!("delay")
         };
+        if automated {
+            editor
+                .execute(Command::from(
+                    hex_project::AutomationCommand::SetTrackMixerAutomation {
+                        track: tracks[1],
+                        target: hex_project::MixerLaneTarget::Balance,
+                        points: vec![hex_project::MixerAutomationPoint {
+                            beat: hex_project::BeatTime::ZERO,
+                            value: 0.5,
+                            outgoing: hex_project::AutomationInterpolation::Step,
+                        }],
+                    },
+                ))
+                .unwrap();
+        }
         let prepare = |project: &Project| {
             Arc::new(
                 PreparedRevision::prepare(project, &media, Arc::new(crate::SineTable::new()), None)
@@ -264,7 +288,9 @@ mod tests {
         }
         let mut old = SessionPlayback::new(before).unwrap();
         old.apply(SessionPlaybackCommand::Play).unwrap();
-        old.render(&mut [[0.0; 2]; 32]).unwrap();
+        let mut initial = [[0.0; 2]; 32];
+        old.render(&mut initial).unwrap();
+        assert!(initial[31][1] > 0.25);
         let mut next = SessionPlayback::new(after).unwrap();
         assert!(next.direct_audio_track_move_from(&old).is_some());
         next.route_state.routes[1].owner = RouteOwner::Silence;
@@ -283,7 +309,12 @@ mod tests {
                 .track_faders
                 .iter()
                 .take(2)
-                .all(|fader| fader.removal_ready())
+                .enumerate()
+                .all(|(index, fader)| if automated && index == 1 {
+                    fader.mute_ready()
+                } else {
+                    fader.removal_ready()
+                })
         );
         next.cancel_native_removal_from(&mut old);
         old.render(&mut faded).unwrap();
@@ -294,7 +325,7 @@ mod tests {
                 .take(2)
                 .all(|fader| !fader.active())
         );
-        assert!(faded[239][0] > 0.25);
+        assert_eq!(faded[239], initial[31]);
         assert_eq!(
             next.advance_native_removal_from(&mut old).unwrap(),
             super::super::NativeRemovalProgress::Fading
@@ -305,6 +336,12 @@ mod tests {
             super::super::NativeRemovalProgress::Ready
         );
         next.try_inherit_state_live_from(&mut old).unwrap();
+        next.render(&mut faded).unwrap();
+        assert!(faded[0][1] > 0.0 && faded[0][1] < 0.01);
+        assert!(faded[239][1] > 0.25);
+        if automated {
+            assert!(faded[239][0] < faded[239][1]);
+        }
     }
 
     #[test]

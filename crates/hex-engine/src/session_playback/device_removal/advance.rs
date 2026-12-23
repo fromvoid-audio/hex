@@ -325,13 +325,21 @@ impl SessionPlayback {
             let started = match pending.transition {
                 RemovalTransition::Move(movement) => {
                     let indices = movement.indices();
-                    let valid = indices
-                        .into_iter()
-                        .all(|index| previous.route_state.track_faders.get(index).is_some());
+                    let arrangement = previous.revision.arrangement();
+                    let valid = indices.into_iter().all(|index| {
+                        index < arrangement.tracks().len()
+                            && index < previous.route_state.track_faders.len()
+                    });
                     if valid {
-                        let rate = previous.revision.arrangement().sample_rate();
+                        let rate = arrangement.sample_rate();
                         for index in indices {
-                            if let Some(fader) = previous.route_state.track_faders.get_mut(index) {
+                            let fader = &mut previous.route_state.track_faders[index];
+                            // Automation replaces the fader gain every frame. Ramp its
+                            // independent mute multiplier so the lane keeps running
+                            // through the cut and the ordinary unmute handoff.
+                            if arrangement.tracks()[index].has_gain_automation() {
+                                fader.begin_mute(rate);
+                            } else {
                                 fader.begin_removal(rate);
                             }
                         }
@@ -618,10 +626,14 @@ impl SessionPlayback {
                         if let Some(track) = arrangement.tracks().get(index)
                             && let Some(fader) = previous.route_state.track_faders.get_mut(index)
                         {
-                            fader.cancel_removal(
-                                track.mix().channel_gain(),
-                                arrangement.sample_rate(),
-                            );
+                            if track.has_gain_automation() {
+                                fader.cancel_mute(arrangement.sample_rate());
+                            } else {
+                                fader.cancel_removal(
+                                    track.mix().channel_gain(),
+                                    arrangement.sample_rate(),
+                                );
+                            }
                         }
                     }
                 }
