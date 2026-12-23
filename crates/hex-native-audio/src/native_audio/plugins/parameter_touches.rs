@@ -362,6 +362,7 @@ impl Plugins {
             Err(_) => return ReceiptProgress::Waiting, // Busy preserves the admitted request and prior touch.
         };
         if let Some(batch) = batch {
+            let playing = control.status.playing.load(Acquire);
             source.edit_backlog = batch.edits.pending != 0;
             for edit in batch.edits.as_slice() {
                 match edit.kind {
@@ -383,7 +384,7 @@ impl Plugins {
             {
                 let _ = log.record_typed(hex_diagnostics::Level::Debug, hex_diagnostics::Category::Audio,
                         &format!("vst3_editor v=1 stage=drain device={} binding={:?} transport_playing={} first_sequence={} last_sequence={} first_frame={} last_frame={} receipts={} pending={} ready={}",
-                        source.device, source.binding, control.status.playing.load(Acquire), first.sequence,
+                        source.device, source.binding, playing, first.sequence,
                         last.sequence, first.first_frame, last.first_frame, batch.edits.as_slice().len(), batch.edits.pending, batch.edits.ready));
             }
             #[cfg(all(test, feature = "allocation-probe"))]
@@ -464,19 +465,42 @@ impl Plugins {
                 }
             }
             self.observe_recording_order(binding, batch.edits.as_slice());
-            if requested_recovery
-                && batch.pending_latency_restart.is_some()
-                && let Some(next_notice) = LatencyNotice::next_for(self.latency_notice, active, now)
-            {
-                self.latency_notice = Some(next_notice);
+            return self.batch_progress(active, read, &batch, live, playing, now);
+        }
+        ReceiptProgress::Waiting
+    }
+
+    fn batch_progress(
+        &mut self,
+        active: AppliedAudioSource,
+        read: EditorRead,
+        batch: &RecoveryEdits,
+        live: bool,
+        playing: bool,
+        now: Instant,
+    ) -> ReceiptProgress {
+        if batch.pending_latency_restart.is_some() {
+            // Capture must refuse even during notification backoff. Only the
+            // normal poll loop owns the transport notice.
+            if matches!(read, EditorRead::IdleSave { .. }) {
                 return ReceiptProgress::Recover(active);
             }
-            if live && batch.edits.ready != 0 && !batch.edits.as_slice().is_empty() {
-                return ReceiptProgress::ReadyBacklog;
+            // A stopped preset can span multiple idle flushes. Recovery pauses
+            // polling, so let the live reader finish first. The worker repeats
+            // its uncovered restart until reactivation.
+            if live && !playing && batch.edits.pending != 0 {
+                return ReceiptProgress::Waiting;
             }
-            if batch.edits.pending == 0 {
-                return ReceiptProgress::QueueDrained;
+            if let Some(notice) = LatencyNotice::next_for(self.latency_notice, active, now) {
+                self.latency_notice = Some(notice);
+                return ReceiptProgress::Recover(active);
             }
+        }
+        if live && batch.edits.ready != 0 && !batch.edits.as_slice().is_empty() {
+            return ReceiptProgress::ReadyBacklog;
+        }
+        if batch.edits.pending == 0 {
+            return ReceiptProgress::QueueDrained;
         }
         ReceiptProgress::Waiting
     }
@@ -508,7 +532,6 @@ impl Plugins {
         open_group_err: &'static str,
         timing_err: &'static str,
     ) -> Result<bool, &'static str> {
-        let previous_notice = self.latency_notice;
         let progress = self.poll_parameter_source(
             control,
             active,
@@ -522,11 +545,7 @@ impl Plugins {
             }
             ReceiptProgress::QueueDrained => Ok(true),
             ReceiptProgress::Waiting | ReceiptProgress::ReadyBacklog => Ok(false),
-            ReceiptProgress::Recover(_) => {
-                // The normal worker loop owns the transport notification.
-                self.latency_notice = previous_notice;
-                Err(timing_err)
-            }
+            ReceiptProgress::Recover(_) => Err(timing_err),
         }
     }
 
@@ -635,6 +654,58 @@ mod tests {
         };
         let sources = (1..=24).map(|id| source(id, active, 42)).collect();
         (active, sources)
+    }
+
+    fn latency_batch(pending: u16) -> RecoveryEdits {
+        let mut batch = RecoveryEdits {
+            edits: Default::default(),
+            pending_latency_restart: std::num::NonZeroU64::new(1),
+        };
+        batch.edits.pending = pending;
+        batch
+    }
+
+    #[test]
+    fn stopped_preset_drains_before_latency_recovery() {
+        let (active, _) = scheduling_sources();
+        let mut plugins = Plugins::default();
+        let now = Instant::now();
+        let read = EditorRead::Observe {
+            recover_latency: true,
+        };
+        // A preset can still have callbacks on the main thread with none ready
+        // in the worker handoff.
+        for pending in [74, 65, 1, 0] {
+            let batch = latency_batch(pending);
+            let notice = poll_source_turn(false, || {
+                plugins.batch_progress(active, read, &batch, true, false, now)
+            });
+            assert_eq!(
+                notice,
+                (pending == 0).then_some(active),
+                "pending={pending}"
+            );
+        }
+    }
+
+    #[test]
+    fn pending_latency_blocks_idle_capture_even_during_notice_backoff() {
+        let (active, _) = scheduling_sources();
+        let mut plugins = Plugins::default();
+        let now = Instant::now();
+        let batch = latency_batch(65);
+        let observe = EditorRead::Observe {
+            recover_latency: true,
+        };
+        let capture = EditorRead::IdleSave { epoch: 1 };
+        assert!(matches!(
+            plugins.batch_progress(active, observe, &batch, true, true, now),
+            ReceiptProgress::Recover(_)
+        ));
+        assert!(matches!(
+            plugins.batch_progress(active, capture, &latency_batch(0), true, false, now),
+            ReceiptProgress::Recover(_)
+        ));
     }
 
     #[test]
@@ -904,14 +975,23 @@ mod tests {
             |mode| {
                 assert!(mode);
                 Ok(StoppedEditProgress::Completed(Box::new(RecoveryEdits {
-                    edits: Default::default(),
                     pending_latency_restart: Some(latency),
+                    ..latency_batch(1)
                 })))
             },
         )
         .unwrap()
         .unwrap();
         assert_eq!(received.pending_latency_restart, Some(latency));
+        // A revoked reader cannot request a further flush.
+        let observe = EditorRead::Observe {
+            recover_latency: true,
+        };
+        let mut plugins = Plugins::default();
+        let notice = poll_source_turn(false, || {
+            plugins.batch_progress(source, observe, &received, false, false, Instant::now())
+        });
+        assert_eq!(notice, Some(source));
         assert!(
             continue_stopped_read(
                 Err(NativeControlError::EditSourceNotLive),
