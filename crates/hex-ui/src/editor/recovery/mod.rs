@@ -155,8 +155,8 @@ impl EditorView {
         )
     }
 
-    /// Display-only playhead: the frame now leaving Main output, which trails
-    /// the scheduled cursor by the graph's Main latency.
+    /// Playhead for display and live gestures timed to the frame leaving Main.
+    /// This trails the scheduled cursor by the graph's Main latency.
     pub(super) fn audible_cursor_position(&self) -> u64 {
         cursor_frame(
             self.audio_pub.recovery.position(),

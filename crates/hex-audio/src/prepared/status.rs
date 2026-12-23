@@ -112,8 +112,8 @@ pub struct Status {
     /// Recording, scheduling and edits use this position.
     pub position: AtomicU64,
     /// Arrangement frame now leaving Main output: `position` delayed by the
-    /// graph's Main output latency, mapped back across loop wraps. Use it only
-    /// to display the playhead; see `prepared::audible_clock`.
+    /// graph's Main output latency, mapped back across loop wraps. Use this for
+    /// the playhead and taps aligned to it. Scheduling still uses `position`.
     pub audible_position: AtomicU64,
     // Last callback-published cursor, frozen before fault Stop rewinds the graph.
     pub(super) recovery_position: AtomicU64,
