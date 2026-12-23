@@ -770,7 +770,56 @@ impl EditorView {
         }
     }
 
+    pub(in crate::editor) fn monitor_latched_bypass(
+        &mut self,
+        device: DeviceId,
+        bypassed: bool,
+        provenance: hex_session::automation_pass::PassProvenance,
+    ) -> Result<(), &'static str> {
+        let Some(audio) = self.audio.as_mut() else {
+            return Ok(());
+        };
+        let state = self
+            .state
+            .as_ref()
+            .ok_or("automation source is unavailable")?;
+        let input = hex_engine::native_parameter_input_target(
+            &state.project,
+            device,
+            DeviceAutomationTarget::HostBypass,
+        )
+        .map_err(|error| error.0)?;
+        let source = audio
+            .status()
+            .and_then(|status| status.recording_source())
+            .filter(|s| {
+                s.context.project_generation == provenance.project_generation
+                    && s.context.editor_revision == provenance.canonical_revision
+                    && s.audio_revision == provenance.audio_revision
+            })
+            .ok_or("bypass monitoring source changed")?;
+        let rec = &mut self.recording.native_automation;
+        let serial = rec
+            .serial
+            .checked_add(1)
+            .ok_or("automation gesture limit reached")?;
+        audio.control.monitor_latched_bypass(
+            Target {
+                source,
+                input,
+                transport_epoch: provenance.transport_epoch,
+                gesture_serial: serial,
+            },
+            bypassed,
+        )?;
+        rec.serial = serial;
+        Ok(())
+    }
+
     pub(in crate::editor) fn tick_native_automation_recording(&mut self) -> bool {
+        if let Some(audio) = self.audio.as_mut() {
+            audio.control.retire_bypass_monitors();
+        }
         let mut changed = self.tick_plugin_editor_recording();
         changed |= self.tick_plugin_preview();
         changed |= self.tick_plugin_latches();

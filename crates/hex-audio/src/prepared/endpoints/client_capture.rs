@@ -189,6 +189,25 @@ impl Client {
             .owner_ref()
             .map_or(0, |e| e.native_parameter_input.active_count())
     }
+    /// Audition a console latch without taking ownership of native parameter drafts.
+    pub fn monitor_latched_bypass(
+        &mut self,
+        target: crate::native_parameter_input::Target,
+        bypassed: bool,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .native_parameter_input
+            .monitor_bypass(target, bypassed)
+    }
+
+    pub fn retire_bypass_monitors(&mut self) {
+        if let Some(endpoints) = self.endpoints.owner_mut() {
+            endpoints.native_parameter_input.retire_monitors();
+        }
+    }
+
     pub fn native_parameter_begin(
         &mut self,
         target: crate::native_parameter_input::Target,

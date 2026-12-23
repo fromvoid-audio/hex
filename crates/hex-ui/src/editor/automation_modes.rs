@@ -341,6 +341,15 @@ impl EditorView {
                         self.error = Some(reason.into());
                     }
                 }
+                if let AutomationPassLaneKey::NativeDevice {
+                    device,
+                    target: hex_lattice_contract::DeviceAutomationTarget::HostBypass,
+                } = key
+                    && let Err(reason) =
+                        self.monitor_latched_bypass(device, value >= 0.5, provenance)
+                {
+                    self.error = Some(reason.into());
+                }
             }
             Ok(Some(commit)) => {
                 if !commit.is_empty() {
@@ -535,7 +544,45 @@ mod unit_tests {
     #[cfg(feature = "ui-test-support")]
     #[gpui::test]
     fn latch_mute_changes_the_sounding_track_before_stop(cx: &mut gpui::TestAppContext) {
-        let mut fixture = super::super::worker_ui_fixture::open_feedback(cx, true, false);
+        check_sounding_toggle(cx, None);
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn latch_bypass_changes_the_sounding_device_before_stop(cx: &mut gpui::TestAppContext) {
+        use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
+        let utility = hex_engine::patch_native_device_parameter(
+            &hex_devices::utility::UTILITY_DEFINITION
+                .default_state()
+                .unwrap(),
+            hex_devices::utility::parameter::MUTE,
+            ParameterValue::Bool(true),
+        )
+        .unwrap();
+        check_sounding_toggle(cx, Some(utility));
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    fn check_sounding_toggle(
+        cx: &mut gpui::TestAppContext,
+        effect: Option<hex_lattice_contract::NativeDeviceState>,
+    ) {
+        use hex_project::DeviceCommand;
+        let mut device = None;
+        let mut fixture =
+            super::super::worker_ui_fixture::open_feedback_with_edits(cx, true, false, |edit| {
+                if let Some(state) = effect {
+                    let project = edit(Command::from(DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state,
+                    }));
+                    let id = project.main_devices()[0].id();
+                    edit(Command::from(DeviceCommand::ToggleDeviceBypass {
+                        device: id,
+                    }));
+                    device = Some(id);
+                }
+            });
         let editor = fixture.editor.clone();
         let track = editor.update(cx, |view, _| {
             view.recording.console_automation.latch_for_test();
@@ -561,7 +608,10 @@ mod unit_tests {
         });
         for muted in [true, false, true] {
             editor.update(cx, |view, _| {
-                view.toggle_mute(track);
+                match device {
+                    Some(id) => view.toggle_device_bypass(id),
+                    None => view.toggle_mute(track),
+                }
                 assert!(view.recording.console_automation.has_latched());
             });
             for _ in 0..3 {
@@ -583,8 +633,23 @@ mod unit_tests {
                 view.tick(cx);
                 assert!(view.error.is_none(), "{:?}", view.error);
                 let project = &view.state.as_ref().unwrap().project;
-                view.audio.as_ref().unwrap().control.gain_active_count() == 0
-                    && !project.track(track).unwrap().mute_lane().is_empty()
+                let control = &view.audio.as_ref().unwrap().control;
+                match device {
+                    Some(id) => {
+                        control.native_parameter_active_count() == 0
+                            && project
+                                .device(id)
+                                .unwrap()
+                                .automation_target(
+                                    hex_lattice_contract::DeviceAutomationTarget::HostBypass,
+                                )
+                                .is_some()
+                    }
+                    None => {
+                        control.gain_active_count() == 0
+                            && !project.track(track).unwrap().mute_lane().is_empty()
+                    }
+                }
             }) {
                 break;
             }
