@@ -115,9 +115,6 @@ fn range_source(
     before: &AudioClipEdit,
     after: &AudioClipEdit,
 ) -> Option<Source> {
-    if !matches!(before.domain.clock, AudioDomainClock::Frames(_)) {
-        return None;
-    }
     let (events, clock) = if before.domain.clock == after.domain.clock {
         // Re-evaluate the container fade at the destination.
         (
@@ -186,7 +183,10 @@ impl Preview {
             .audio_clip_waveforms
             .get(&clip)
             .and_then(|p| prepared_event_root_waveform(original, p));
-        let needs_projection = matches!(operation, AudioEventEdit::PlaceRange { .. })
+        // A split frame clip may have asset peaks but no processed root.
+        // Moving or copying a single event needs the same projection as a range.
+        let needs_projection = !matches!(operation, AudioEventEdit::GroupRange { .. })
+            && matches!(before.domain.clock, AudioDomainClock::Frames(_))
             && ((prepared.is_none() && original.audio_edit().is_some())
                 || after.domain.events.as_ref().is_some_and(|events| {
                     events
