@@ -585,7 +585,7 @@ fn audio_saved_start_release_modifier_and_outside_clamp_use_final_pointer(cx: &m
                 .unwrap()
                 .unwrap();
             let expected = if outside {
-                95_999
+                96_000 - 1_500 // one sixty-fourth at 120 bpm, 48 kHz
             } else if fine {
                 28_800
             } else {
@@ -793,7 +793,7 @@ fn directed_audio_saved_start_is_explicitly_readonly_until_its_read_contract_is_
 }
 
 #[gpui::test]
-fn frozen_start_outside_release_retains_a_readable_last_source_frame(cx: &mut TestAppContext) {
+fn frozen_start_outside_release_keeps_the_minimum_playable_duration(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     for command in [
         Command::from(hex_project::ClipCommand::SetAudioClipMusical {
@@ -843,10 +843,8 @@ fn frozen_start_outside_release_retains_a_readable_last_source_frame(cx: &mut Te
         let frame = root
             .root_frame_at(position, state.project.tempo_map())
             .unwrap();
-        assert!(
-            frame >= end - 2 && frame < end,
-            "last source frame: {frame}/{end}"
-        );
+        assert_eq!(source.duration(), 2_000, "one sixty-fourth at 90 bpm");
+        assert_eq!(end - frame, source.duration());
         assert!(
             AudioViewProjection::new(source, state.project.tempo_map())
                 .unwrap()
@@ -1022,10 +1020,8 @@ fn live_musical_outside_start_release_keeps_a_readable_source_quantum(cx: &mut T
             source.start() + source.duration(),
             "unlooped play start ends cleanly at clip_end without silent tail"
         );
-        assert!(
-            source.duration() < span.1,
-            "slipping unlooped play start shortens duration to clip_end - play_start"
-        );
+        assert!(source.duration() < span.1);
+        assert_eq!(source.duration(), 1_500, "minimum at the placement tempo");
         state.project.snapshot()
     });
     assert!(visual.debug_bounds("audio-play-start-handle").is_some());

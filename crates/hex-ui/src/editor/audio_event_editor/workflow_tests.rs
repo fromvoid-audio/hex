@@ -3157,6 +3157,7 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
     use crate::editor::waveform_geometry::painted_clip_waveform_outline;
 
     let (_files, mut visual, editor, first) = open_fade_fixture(cx);
+    let segment = 2_000; // Both the cropped clips and their gap must allow a 1/64 cut.
     let (track, asset, start, length) = editor.read_with(&visual, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
         let c = p.clip(first).unwrap();
@@ -3171,10 +3172,10 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
         Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
-            start: start + length + 1_000,
-            duration: 1_000,
+            start: start + length + segment,
+            duration: segment,
             source_offset: 0,
-            source_length: 1_000,
+            source_length: segment,
             looping: false,
         }),
     );
@@ -3199,7 +3200,7 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
         &mut visual,
         Command::from(hex_project::ClipCommand::GroupAudioEventRange {
             clip: group,
-            start: length - 1_000,
+            start: length - segment,
             end: length,
         }),
     );
@@ -3221,8 +3222,8 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
         &mut visual,
         Command::from(hex_project::ClipCommand::GroupAudioEventRange {
             clip: tail,
-            start: length + 1_000,
-            end: length + 2_000,
+            start: length + segment,
+            end: length + 2 * segment,
         }),
     );
     let other = editor.read_with(&visual, |v, _| v.selected_clip.unwrap());
@@ -4133,9 +4134,9 @@ fn grouped_event_warp_marker_drag_forks_only_the_selected_source(cx: &mut TestAp
             track,
             asset,
             start: end + 1_000,
-            duration: 1_000,
+            duration: 2_000,
             source_offset: 0,
-            source_length: 1_000,
+            source_length: 2_000,
             looping: false,
         }),
     ] {

@@ -188,7 +188,8 @@ impl EditorView {
         x: f32,
         platform: bool,
     ) -> Option<u64> {
-        let tempo = self.state.as_ref()?.project.tempo_map();
+        let state = self.state.as_ref()?;
+        let tempo = state.project.tempo_map();
         let width = f64::from(f32::from(self.audio_detail.event.bounds?.size.width));
         if !x.is_finite() || !width.is_finite() || width <= 0.0 {
             return None;
@@ -222,15 +223,43 @@ impl EditorView {
         };
         // The live musical phase can change its processing clock. Reuse the
         // owner's scalar resolution for held, pending and canonical markers.
-        let state = self.state.as_ref()?;
         let source = state.project.clip(self.detail_clip_id()?)?;
-        let resolved = hex_project::preview_view_resize(
-            source,
-            tempo,
-            hex_project::AudioViewResizeOperation::PlayStart { position },
-        )
-        .ok()?;
-        resolved.play_start_position
+        let preview = |position| {
+            hex_project::preview_view_resize(
+                source,
+                tempo,
+                hex_project::AudioViewResizeOperation::PlayStart { position },
+            )
+            .ok()
+        };
+        let resolved = preview(position)?;
+        let original_end = source.start().checked_add(source.duration())?;
+        if resolved.frame_end == original_end {
+            return resolved.play_start_position;
+        }
+        let minimum_end = tempo
+            .minimum_clip_end_frame(tempo.frame_to_beat(source.start()).ok()?)
+            .ok()?;
+        if resolved.frame_end >= minimum_end {
+            return resolved.play_start_position;
+        }
+        // Unlooped slips shorten the placement. Search only for an overshoot:
+        // the last legal root tick depends on the projected tempo and rounding.
+        // An intact short import can keep its existing start.
+        if original_end < minimum_end {
+            return Some(gesture.anchor);
+        }
+        let mut valid = gesture.anchor;
+        let mut invalid = position;
+        while invalid.saturating_sub(valid) > 1 {
+            let mid = u64::midpoint(valid, invalid);
+            if preview(mid)?.frame_end >= minimum_end {
+                valid = mid;
+            } else {
+                invalid = mid;
+            }
+        }
+        preview(valid)?.play_start_position
     }
     pub(super) fn begin_audio_play_start(
         &mut self,
