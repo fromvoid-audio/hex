@@ -24,7 +24,7 @@ impl SessionPlayback {
             .as_mut()
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
         let bus = &self.revision.arrangement().return_buses()[index];
-        apply_return_bus_mix(buf, bus, &mut self.scratch.return_fade);
+        apply_return_bus_mix(buf, bus, &mut self.scratch.return_fade, None);
         let main_edge = compensation.graph.returns[index].main;
         compensation
             .edge_block(main_edge, buf)

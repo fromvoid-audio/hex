@@ -1554,7 +1554,7 @@ mod tests {
     }
 
     #[test]
-    fn neutral_group_preserves_track_mixer_modulation() {
+    fn neutral_group_preserves_mixer_modulation() {
         let (mut base, track, assets) = constant_audio_project(1024, 0.5);
         let (ret, host) = add_return_and_host(&mut base, track);
         for target in [
@@ -1564,8 +1564,23 @@ mod tests {
                 track,
                 return_track: ret,
             },
+            MixerModulationTarget::ReturnGain(ret),
+            MixerModulationTarget::ReturnPan(ret),
+            MixerModulationTarget::MainGain,
         ] {
             let mut editor = Editor::new(base.project().clone(), 16).unwrap();
+            if matches!(
+                target,
+                MixerModulationTarget::ReturnGain(_) | MixerModulationTarget::ReturnPan(_)
+            ) {
+                editor
+                    .execute(Command::from(TrackCommand::SetReturnSend {
+                        track,
+                        return_track: ret,
+                        gain: 0.5,
+                    }))
+                    .unwrap();
+            }
             modulate_mixer(&mut editor, host, target);
             let expected = render_project(editor.project(), &assets, 512);
             assert!(expected.iter().any(|frame| *frame != expected[0]));
