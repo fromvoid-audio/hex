@@ -1163,3 +1163,58 @@ fn replacing_reference_retires_the_previous_loop_drag_and_monitor(cx: &mut TestA
         });
     }
 }
+
+#[gpui::test]
+fn failed_reference_load_does_not_restart_on_every_tick(cx: &mut TestAppContext) {
+    let dir = TestDir::new("reference-retry");
+    let path = dir.path().join("reference.wav");
+    let moved = dir.path().join("moved.wav");
+    std::fs::write(&path, wav_mono(48_000, 4_800)).unwrap();
+    let (window, editor) = editor_window(cx, Project::new(48_000).unwrap(), Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.import_reference_track_path(path.clone(), cx));
+    });
+    pump(&editor, &mut visual);
+    std::fs::rename(&path, &moved).unwrap();
+    editor.update(&mut visual, |view, cx| {
+        assert_eq!(view.device_panel.reference_player.total_frames, 4_800);
+        view.retire_reference_media(cx);
+        assert!(view.tick_reference_player(cx));
+    });
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        let error = view.device_panel.reference_player.error.clone().unwrap();
+        for _ in 0..3 {
+            view.tick_reference_player(cx);
+            let rp = &view.device_panel.reference_player;
+            assert!(rp.loading_key.is_none());
+            assert_eq!(rp.error.as_ref(), Some(&error));
+        }
+        std::fs::rename(&moved, &path).unwrap();
+        let (_, failed_at) = view
+            .device_panel
+            .reference_player
+            .failed_load
+            .as_mut()
+            .unwrap();
+        *failed_at -= LOAD_RETRY_DELAY;
+        assert!(view.tick_reference_player(cx));
+    });
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        let rp = &view.device_panel.reference_player;
+        assert_eq!(rp.total_frames, 4_800);
+        assert!(rp.error.is_none());
+
+        std::fs::rename(&path, &moved).unwrap();
+        view.retire_reference_media(cx);
+        view.tick_reference_player(cx);
+    });
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.device_panel.reference_player.error.is_some());
+        view.reference_clear_track(cx);
+        assert!(view.device_panel.reference_player.error.is_none());
+    });
+}

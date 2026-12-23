@@ -32,6 +32,8 @@ use std::{
 
 const GAIN_STEP_MILLIDB: i32 = 1_000;
 const MIN_VIEW_FRAMES: u64 = 256;
+// Keep automatic recovery when a missing file returns without decoding on every editor tick.
+const LOAD_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LoadedReferenceKey {
@@ -74,6 +76,7 @@ pub(in crate::editor) struct ReferencePlayerState {
     pub(in crate::editor) monitor_reference: bool,
     loaded_key: Option<LoadedReferenceKey>,
     loading_key: Option<LoadedReferenceKey>,
+    failed_load: Option<(LoadedReferenceKey, std::time::Instant)>,
     cancel_load: Arc<AtomicBool>,
     audio: Option<Arc<hex_engine::Audio>>,
     waveform: Option<Arc<hex_session::CachedWaveform>>,
@@ -110,6 +113,7 @@ impl Default for ReferencePlayerState {
             monitor_reference: false,
             loaded_key: None,
             loading_key: None,
+            failed_load: None,
             cancel_load: Arc::new(AtomicBool::new(false)),
             audio: None,
             waveform: None,
@@ -184,11 +188,18 @@ impl ReferencePlayerState {
         effective.is_finite().then_some(effective)
     }
 
+    fn record_load_failure(&mut self, key: LoadedReferenceKey, error: String) {
+        self.failed_load = Some((key, std::time::Instant::now()));
+        self.error = Some(error);
+    }
+
     fn reset_media(&mut self) {
         self.cancel_load.store(true, Ordering::Relaxed);
         self.cancel_load = Arc::new(AtomicBool::new(false));
         self.loaded_key = None;
         self.loading_key = None;
+        self.failed_load = None;
+        self.error = None;
         self.audio = None;
         self.waveform = None;
         self.integrated_lufs = None;
@@ -914,6 +925,7 @@ impl EditorView {
         let rp = &self.device_panel.reference_player;
         let has_media = rp.loaded_key.is_some()
             || rp.loading_key.is_some()
+            || rp.failed_load.is_some()
             || rp.monitor_reference
             || rp.compare_spectrum;
         let Some((key, offline, gain_millidb, active_slot)) = target else {
@@ -975,8 +987,13 @@ impl EditorView {
             self.device_panel.reference_player.applied_slot = active_slot.clone();
         }
 
-        let needs_load = self.device_panel.reference_player.loaded_key.as_ref() != Some(&key)
-            && self.device_panel.reference_player.loading_key.as_ref() != Some(&key);
+        let rp = &self.device_panel.reference_player;
+        let needs_load = rp.loaded_key.as_ref() != Some(&key)
+            && rp.loading_key.as_ref() != Some(&key)
+            && rp
+                .failed_load
+                .as_ref()
+                .is_none_or(|(failed, when)| failed != &key || when.elapsed() >= LOAD_RETRY_DELAY);
         if needs_load {
             self.device_panel
                 .reference_player
@@ -985,6 +1002,7 @@ impl EditorView {
             let cancel = Arc::new(AtomicBool::new(false));
             self.device_panel.reference_player.cancel_load = Arc::clone(&cancel);
             self.device_panel.reference_player.loading_key = Some(key.clone());
+            self.device_panel.reference_player.failed_load = None;
             self.device_panel.reference_player.error = None;
             let path = key.path.clone();
             let output_rate = key.sample_rate;
@@ -1065,12 +1083,16 @@ impl EditorView {
                                     }
                                 }
                                 Err(err) => {
-                                    view.device_panel.reference_player.error = Some(err.0.into());
+                                    view.device_panel
+                                        .reference_player
+                                        .record_load_failure(key, err.0.into());
                                 }
                             }
                         }
                         Err(reason) => {
-                            view.device_panel.reference_player.error = Some(reason);
+                            view.device_panel
+                                .reference_player
+                                .record_load_failure(key, reason);
                         }
                     }
                     cx.notify();
