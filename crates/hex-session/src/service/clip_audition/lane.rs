@@ -308,6 +308,8 @@ impl VerifiedLane {
 #[derive(Default)]
 pub(in crate::service) struct Lane {
     attempted: Option<Target>,
+    live_curve: Option<hex_engine::AudioSourceContext>,
+    curve_serial: u64,
     pub(super) next_attempt: Option<Instant>,
 }
 
@@ -326,6 +328,25 @@ pub(in crate::service) struct AuditionDriveContext<'a> {
 }
 
 impl Lane {
+    // Separate worker-owned curve drags from UI-issued device gesture tokens.
+    // A delayed clear receipt must never retire a later drag on the same source.
+    fn curve_key(
+        &self,
+        context: hex_engine::AudioSourceContext,
+    ) -> crate::device_gesture::GestureKey {
+        crate::device_gesture::GestureKey {
+            generation: context.project_generation,
+            token: (1 << 63) | self.curve_serial,
+        }
+    }
+
+    fn clear_curve(&mut self, sink: &mut dyn WorkerAudioSink) {
+        if let Some(context) = self.live_curve.take() {
+            sink.clear_live_parameter_preview(context, self.curve_key(context));
+            self.curve_serial = self.curve_serial.wrapping_add(1);
+        }
+    }
+
     /// Runs only after the canonical FIFO and ready continuations were checked.
     /// Publication never holds the mailbox lock. Rejected preparations leave the
     /// last accepted graph running; restore retries at bounded cadence.
@@ -349,6 +370,17 @@ impl Lane {
             }
             _ => None,
         };
+        // Preserve the last audible value through release. A successful edit
+        // invalidates it on graph installation. Cancellation and refusal
+        // restore the running graph's original points, without publication.
+        let keep_curve = matches!(held, Some(Target::Automation(_)))
+            || matches!(&desired, Intent::Released(Target::Automation(lane)) if lane.context == context);
+        if self
+            .live_curve
+            .is_some_and(|source| source != context || !keep_curve)
+        {
+            self.clear_curve(sink);
+        }
         if held.is_none() {
             self.attempted = None;
         }
@@ -408,6 +440,35 @@ impl Lane {
             let started = Instant::now();
             let kind = target.kind();
             self.attempted = Some(target.clone());
+            // After adding a point, the first prepared preview owns the new
+            // lane shape. Subsequent motion is relative to that audible graph.
+            if let Target::Automation(lane) = &target
+                && lane.vst3_class.is_none()
+                && audition
+                    .as_ref()
+                    .is_none_or(|active| active.same_gesture(&target))
+                && super::super::device_automation_control::accepts_lane_target(
+                    session,
+                    lane.device,
+                    lane.target,
+                    None,
+                )
+                && let Some(patch) = hex_engine::build_curve_preview(
+                    preview
+                        .as_ref()
+                        .map_or_else(|| session.project(), |p| p.project.as_ref()),
+                    lane.device,
+                    lane.target,
+                    &lane.points,
+                )
+                && !cancel.load(Ordering::Acquire)
+                && sink.set_curve_preview(context, self.curve_key(context), patch)
+            {
+                self.live_curve = Some(context);
+                self.next_attempt = Some(started + MOVE_PREVIEW_INTERVAL);
+                return true;
+            }
+            self.clear_curve(sink);
             let result = resident_preview::clip_audition(
                 session,
                 canonical_source,

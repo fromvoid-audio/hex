@@ -430,6 +430,8 @@ impl RuntimeMut<'_> {
         match (self, batch) {
             (Self::Ordinary(p), Value::Device(batch)) => p.set_live_parameter_preview(batch),
             (Self::Eligible(p), Value::Device(batch)) => p.set_live_parameter_preview(batch),
+            (Self::Ordinary(p), Value::Curve(patch)) => p.set_curve_preview(patch),
+            (Self::Eligible(p), Value::Curve(patch)) => p.set_curve_preview(patch),
             (Self::Ordinary(p), Value::TrackGain(gain)) => p.set_track_gain_preview(gain),
             (Self::Eligible(p), Value::TrackGain(gain)) => p.set_track_gain_preview(gain),
         }

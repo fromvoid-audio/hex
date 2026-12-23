@@ -60,11 +60,7 @@ impl PreparedParameterAutomation {
             let before = old.block(None, 0).normalized_at_beat(prior, beat);
             let after = self.block(None, 0).normalized_at_beat(index, beat);
             if let (Some(a), Some(b)) = (before, after) {
-                let residual = if cursor.remaining > 0 {
-                    old.lanes[prior].edit_delta * cursor.remaining as f32 / cursor.total as f32
-                } else {
-                    0.0
-                };
+                let residual = cursor.residual(old.lanes[prior].edit_delta);
                 self.lanes[index].edit_delta = (a + residual).clamp(0.0, 1.0) - b;
                 changed |= a != b;
             }
@@ -107,5 +103,58 @@ impl ParameterAutomationBlock<'_> {
         } else {
             self.value_at_beat(index, beat)
         }
+    }
+}
+
+impl EditCursor {
+    fn residual(self, delta: f32) -> f32 {
+        if self.remaining == 0 {
+            0.0
+        } else {
+            delta * self.remaining as f32 / self.total as f32
+        }
+    }
+
+    pub(super) fn last_value(
+        self,
+        program: &PreparedParameterAutomation,
+        index: usize,
+    ) -> Option<f32> {
+        if !matches!(
+            program.lanes[index].mapping,
+            Mapping::Float {
+                increment: None,
+                ..
+            }
+        ) {
+            return None;
+        }
+        program
+            .block(None, 0)
+            .normalized_at_beat(index, self.last_beat?)
+    }
+
+    /// The edit cursor is shared by the device. When restarting it, preserve
+    /// the remaining correction on every lane, including rapid reversals.
+    pub(super) fn rebase(
+        &mut self,
+        program: &mut PreparedParameterAutomation,
+        index: usize,
+        previous: Option<f32>,
+        rate: u32,
+    ) {
+        let (Some(a), Some(b)) = (previous, self.last_value(program, index)) else {
+            return;
+        };
+        if a == b {
+            return;
+        }
+        for lane in &mut program.lanes {
+            lane.edit_delta = self.residual(lane.edit_delta);
+        }
+        let delta = &mut program.lanes[index].edit_delta;
+        *delta = (a + *delta).clamp(0.0, 1.0) - b;
+        self.total = hex_dsp::ramp_frames_for_ms(rate, 5.0).unwrap_or(1).max(1);
+        self.remaining = self.total;
     }
 }

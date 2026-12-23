@@ -24,12 +24,13 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::VecDeque;
 use std::sync::{Arc, atomic::Ordering::Acquire};
 
-/// Device and fader changes share one gesture owner, queue and terminal clear.
+/// Device, automation curve and fader changes share one gesture owner, queue and terminal clear.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)] // Inline Copy payloads keep the callback allocation-free.
 pub enum Value {
     Device(NativeTransientBatch),
     TrackGain(hex_engine::TrackGainPreview),
+    Curve(hex_engine::CurvePreview),
 }
 
 impl From<NativeTransientBatch> for Value {

@@ -156,6 +156,18 @@ pub trait WorkerAudioSink: Send {
     fn take_plugin_parameter_observation(&mut self) -> Option<PluginParameterObservation> {
         None
     }
+
+    /// Exchange an existing native effect curve on the running source.
+    /// Unsupported outputs retain the prepared-preview path.
+    fn set_curve_preview(
+        &mut self,
+        _context: AudioSourceContext,
+        _key: GestureKey,
+        _patch: hex_engine::CurvePreview,
+    ) -> bool {
+        false
+    }
+
     /// Share the source-fenced live preview lifecycle for one static fader.
     fn set_track_gain_preview(
         &mut self,

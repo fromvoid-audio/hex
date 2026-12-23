@@ -63,7 +63,7 @@ pub mod foreign {
     };
 }
 pub use parameter_automation::{
-    ExternalParameterAutomation, HostAutomationLane, NativeParameterAutomation,
+    CurvePreview, ExternalParameterAutomation, HostAutomationLane, NativeParameterAutomation,
     NativeTransientOperation, NativeTransientValue, NormalizedAutomationValue,
     ParameterAutomationBlock, ParameterAutomationLane, ParameterAutomationPoint,
     ParameterAutomationTouchSpan, PreparedParameterAutomation, PreparedParameterAutomationLane,

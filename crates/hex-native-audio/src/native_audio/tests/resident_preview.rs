@@ -1396,6 +1396,11 @@ fn advance_clip_preview(h: &mut ResidentHarness, after: u64) -> (u64, ResidentPu
 }
 
 #[test]
+fn held_automation_reaches_callback_for_overdrive_mix() {
+    check_held_automation("hex.overdrive", 6, 524_288);
+}
+
+#[test]
 fn held_automation_reaches_callback_for_filter_cutoff() {
     check_held_automation("hex.filter", 3, 524_288);
 }
@@ -1492,23 +1497,59 @@ fn check_held_automation(kind: &'static str, parameter: u32, frame_limit: u64) {
             .map(|(x, y)| (x - y).abs())
             .fold(0.0_f32, f32::max)
     };
+    // Settle Overdrive's filters before using one period as a reference.
+    if kind == "hex.overdrive" {
+        for _ in 0..128 {
+            h.render();
+        }
+    }
     let initial = steady(&h);
-    let hold = |h: &ResidentHarness| {
+    let hold = |h: &ResidentHarness, value| {
         h.service
             .audition_arrangement_automation(Some(ArrangementAutomationAudition {
                 context: metadata.context,
                 device,
                 target,
                 vst3_class: None,
-                points: points(0.35).into(),
+                points: points(value).into(),
             }))
     };
-    hold(&h);
-    let (preview, _) = advance_clip_preview(&mut h, base);
+    let wait_for_change = |h: &mut ResidentHarness, previous| {
+        let deadline = Instant::now() + Duration::from_millis(750);
+        loop {
+            h.pump();
+            let block = h.render();
+            let applied = h
+                .audio
+                .as_ref()
+                .unwrap()
+                .status()
+                .unwrap()
+                .applied_revision
+                .load(Acquire);
+            assert_eq!(
+                applied, base,
+                "{kind} replaced playback during a curve drag"
+            );
+            if difference(block, previous) > 1e-4 {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{kind} curve did not reach playback"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    hold(&h, 0.5);
+    wait_for_change(&mut h, initial);
+    let middle = steady(&h);
+    hold(&h, 0.35);
+    wait_for_change(&mut h, middle);
     let held = steady(&h);
     assert!(difference(initial, held) > 1e-4);
     h.service.audition_arrangement_automation(None);
-    let (restored, _) = advance_clip_preview(&mut h, preview);
+    wait_for_change(&mut h, held);
     let after = steady(&h);
     assert!(
         difference(after, initial) < 1e-5,
@@ -1517,8 +1558,8 @@ fn check_held_automation(kind: &'static str, parameter: u32, frame_limit: u64) {
         held[0],
         after[0]
     );
-    hold(&h);
-    let (preview, _) = advance_clip_preview(&mut h, restored);
+    hold(&h, 0.35);
+    wait_for_change(&mut h, after);
     assert!(difference(steady(&h), held) < 1e-5);
     h.service.finish_arrangement_automation_audition();
     let commit = h.run(request(metadata.context, 0.35));
@@ -1536,7 +1577,7 @@ fn check_held_automation(kind: &'static str, parameter: u32, frame_limit: u64) {
             .unwrap()
             .applied_revision
             .load(Acquire);
-        if applied > preview && h.submitted.is_some_and(|(revision, _)| revision == applied) {
+        if applied > base && h.submitted.is_some_and(|(revision, _)| revision == applied) {
             break;
         }
         assert!(Instant::now() < deadline);
@@ -3152,6 +3193,15 @@ pub(crate) fn emit_replay_fixture_edit(trace: &std::path::Path) {
 }
 
 impl WorkerAudioSink for ResidentSink {
+    fn set_curve_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+        patch: hex_engine::CurvePreview,
+    ) -> bool {
+        self.inner.set_curve_preview(context, key, patch)
+    }
+
     fn set_track_gain_preview(
         &mut self,
         context: AudioSourceContext,
