@@ -341,6 +341,7 @@ impl Runtime {
             voice_end: self
                 .voices
                 .iter()
+                .take(self.voice_scan_end)
                 .rposition(|voice| voice.id != 0)
                 .map_or(0, |i| i + 1),
             has_fading: self.fading.iter().any(|fade| fade.remaining > 0),
@@ -364,6 +365,9 @@ impl Runtime {
             && self.parameters.is_none()
             && self.filter.is_settled()
         {
+            if self.factory.settings.global.active {
+                self.voice_scan_end = 0;
+            }
             self.advance_constant_lfo(delta, frames.len());
             self.filter.advance_by(frames.len() as u32);
             self.local_frame = self.local_frame.saturating_add(frames.len() as u64);
@@ -606,6 +610,9 @@ impl Runtime {
             sub_start = sub_end;
         }
 
+        if quality {
+            self.voice_scan_end = voice_state.voice_end;
+        }
         if !frames.is_empty() {
             if mask != 0 {
                 let last = frames.len() - 1;

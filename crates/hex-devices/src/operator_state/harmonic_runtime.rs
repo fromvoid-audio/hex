@@ -422,6 +422,10 @@ pub(super) fn steal_fade_frames(rate: u32) -> u16 {
 pub(super) struct Runtime {
     factory: Factory,
     voices: [Voice; VOICES],
+    // Exclusive upper bound on slots with history between blocks. Events
+    // rescan the entire bank before rendering. Keep the full range after
+    // imports and retargets, and in legacy mode where an empty slot can have a gate.
+    voice_scan_end: usize,
     fading: [StealFade; STEAL_FADE_SLOTS],
     source: Spectrum,
     elapsed: u32,
@@ -594,6 +598,7 @@ impl PreparedMutableInstrumentRuntime for Factory {
         Box::new(Runtime {
             factory: self.clone(),
             voices: [Voice::default(); VOICES],
+            voice_scan_end: VOICES,
             fading: [StealFade::default(); STEAL_FADE_SLOTS],
             source: self.target,
             elapsed: 0,
