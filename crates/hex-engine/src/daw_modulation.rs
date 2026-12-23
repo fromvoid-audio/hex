@@ -1494,19 +1494,28 @@ mod tests {
 
     #[test]
     fn send_modulation_preserves_track_gain_ramp() {
-        let frames = 1_024;
-        let (mut editor, track, assets) = constant_audio_project(frames, 0.5);
-        let (ret, host) = add_return_and_host(&mut editor, track);
+        check_send_gain_ramp(false);
+    }
 
-        modulate_mixer(
-            &mut editor,
-            host,
-            MixerModulationTarget::TrackSend {
-                track,
-                return_track: ret,
-            },
-        );
-        // Isolate the dry output while the send remains modulated.
+    #[test]
+    fn live_send_touch_preserves_track_gain_ramp() {
+        check_send_gain_ramp(true);
+    }
+
+    fn check_send_gain_ramp(live_touch: bool) {
+        let (mut editor, track, assets) = constant_audio_project(1_024, 0.5);
+        let (ret, host) = add_return_and_host(&mut editor, track);
+        if !live_touch {
+            modulate_mixer(
+                &mut editor,
+                host,
+                MixerModulationTarget::TrackSend {
+                    track,
+                    return_track: ret,
+                },
+            );
+        }
+        // Isolate the dry output while the send changes.
         editor
             .execute(Command::from(TrackCommand::ToggleReturnMute(ret)))
             .unwrap();
@@ -1521,6 +1530,14 @@ mod tests {
             .unwrap();
         let mut next = prepared_playback(editor.project(), &assets);
         next.try_inherit_state_from(&mut old).unwrap();
+        if live_touch {
+            next.set_mixer_recording_override(
+                track.value(),
+                crate::MixerRecordingControl::Send(ret.value()),
+                0.75,
+            )
+            .unwrap();
+        }
         let mut output = [[0.0; 2]; 256];
         for block in output.chunks_mut(32) {
             next.render(block).unwrap();
