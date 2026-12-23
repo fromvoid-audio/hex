@@ -645,11 +645,8 @@ fn clip_waveform_palette_uses_a_contrasting_hue(cx: &mut TestAppContext) {
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
     visual.run_until_parked();
-    for identity in [
-        hex_project::ElementColor::Green,
-        hex_project::ElementColor::Rose,
-    ] {
-        editor.update(&mut visual, |view, _| {
+    let set_color = |identity, visual: &mut VisualTestContext| {
+        editor.update(&mut *visual, |view, _| {
             view.timeline_caches
                 .waveform_geometry_cache
                 .borrow_mut()
@@ -661,7 +658,16 @@ fn clip_waveform_palette_uses_a_contrasting_hue(cx: &mut TestAppContext) {
                 }
             ))));
         });
-        pump(&editor, &mut visual);
+        pump(&editor, visual);
+    };
+    // Imported tracks can already be green. A no-op keeps the cached paint,
+    // so start from a known color before observing each actual transition.
+    set_color(hex_project::ElementColor::Rose, &mut visual);
+    for identity in [
+        hex_project::ElementColor::Green,
+        hex_project::ElementColor::Rose,
+    ] {
+        set_color(identity, &mut visual);
         let body_bounds = visual.debug_bounds("clip-waveform-body");
         editor.read_with(&visual, |view, cx| {
             let state = view.state.as_ref().unwrap();
