@@ -6,6 +6,11 @@ mod voice;
 use super::*;
 use voice::{VoiceRenderContext, VoiceSampleParams, render_voice_sample_dispatch};
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static GENERAL_VOICE_FRAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Maximum event-free sub-block size for voice-outer / sample-inner rendering.
 const SUB_BLOCK: usize = 64;
 

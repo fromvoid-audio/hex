@@ -31,6 +31,8 @@ pub(super) fn render_voice_sample_dispatch(
     params: VoiceSampleParams,
     voice_cached_filter: &mut VoiceCachedFilter,
 ) -> StereoFrame {
+    #[cfg(test)]
+    GENERAL_VOICE_FRAMES.set(GENERAL_VOICE_FRAMES.get() + 1);
     if let Some(amount) = source.sample.spectrum_amount {
         render_voice_sample_ramping_spectrum(voice, source, amount, params, voice_cached_filter)
     } else {
@@ -224,7 +226,7 @@ fn render_voice_sample<const QUALITY_SINE: bool>(
         if let Some(held) = gate_held {
             [factory
                 .configuration
-                .uniform_level_with_gate_held(age, gate, held[0]); 4]
+                .first_level_with_gate_held(age, gate, held[0]); 4]
         } else {
             factory.configuration.uniform_envelope_levels(age, gate)
         }

@@ -161,6 +161,45 @@ fn uniform_ordinary_envelopes_match_independent_render_across_handoff_and_releas
 }
 
 #[test]
+fn edited_single_carrier_keeps_bounded_envelope_work_and_matches_full_render() {
+    let mut s = OperatorSettings::defaults();
+    s.fields[CORE_FIELDS..CORE_FIELDS + ENVELOPE_FIELDS]
+        .copy_from_slice(&[0.0, 0.9, 0.6, 0.001, 0.002, 0.003]);
+    let mut fast = runtime(s);
+    let mut reference = runtime(s);
+    assert!(!fast.factory.uniform_envelopes);
+    let amount = automation::target_index(parameter::LFO_AMOUNT).unwrap();
+    let mut heard = false;
+    for (events, count) in [(&[on(1, 60)][..], 128), (&[][..], 65), (&[off(1)][..], 256)] {
+        render::GENERAL_VOICE_FRAMES.set(0);
+        let actual = process(&mut fast, events, count);
+        assert_eq!(render::GENERAL_VOICE_FRAMES.get(), 0);
+        // An unchanged LFO amount lane forces the general per-frame renderer.
+        let mut expected = vec![[0.0; 2]; count];
+        reference
+            .preflight_events(events, count, &hex_lattice::EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        reference.process_inner(events, &mut expected, None, &[], None, 1 << amount);
+        assert_eq!(render::GENERAL_VOICE_FRAMES.get(), count);
+        heard |= actual.iter().any(|frame| *frame != [0.0; 2]);
+        for (frame, baseline) in actual.iter().zip(expected) {
+            assert_eq!(frame.map(f32::to_bits), baseline.map(f32::to_bits));
+        }
+        assert_eq!(fast.voices[0].phases, reference.voices[0].phases);
+        assert_eq!(fast.voices[0].previous, reference.voices[0].previous);
+    }
+    assert!(heard);
+
+    // A nonzero modulator must restore the full graph even if it is not a carrier.
+    s.fields[4] = 0.5;
+    let mut modulated = runtime(s);
+    render::GENERAL_VOICE_FRAMES.set(0);
+    process(&mut modulated, &[on(1, 60)], 128);
+    assert_eq!(render::GENERAL_VOICE_FRAMES.get(), 128);
+    assert_ne!(modulated.voices[0].previous[1], 0.0);
+}
+
+#[test]
 fn held_voice_preflight_rejects_frame_and_age_overflow() {
     for global in [false, true] {
         let mut s = settings();

@@ -115,7 +115,7 @@ impl Runtime {
                 };
                 gate.map(|g| {
                     if factory.uniform_envelopes {
-                        [factory.configuration.uniform_held_level(g); 4]
+                        [factory.configuration.first_held_level(g); 4]
                     } else {
                         factory.configuration.held_levels(g)
                     }
@@ -123,9 +123,9 @@ impl Runtime {
             } else {
                 None
             };
-            // Specialized single-carrier pure-sine uniform quality fast loop
-            // (matches Operator default patch bit-for-bit without 4-op routing
-            // dispatch or per-sample mode/filter/LFO/envelope-gate overhead).
+            // Only operator A contributes when the other levels and carriers
+            // are zero. Its envelope need not match the silent operators.
+            // Keep advancing all phases and use the full bank's release bound.
             if can_fast_drain
                 && voice.envelope_ramp.remaining == 0
                 && voice.released_envelopes.is_none()
@@ -135,7 +135,6 @@ impl Runtime {
                 && timbre_boost.is_none()
                 && !voice.modulated_filter.is_some_and(|f| f.armed)
                 && u.filter_frame.is_none()
-                && factory.uniform_envelopes
                 && factory.target.is_operator_pure_sine(0)
             {
                 let levels: [f64; 4] = std::array::from_fn(|i| {
@@ -242,9 +241,9 @@ impl Runtime {
                         let mut amp0 = if gate_held.is_some() {
                             factory
                                 .configuration
-                                .uniform_level_with_gate_held(age, gate, gate_held0)
+                                .first_level_with_gate_held(age, gate, gate_held0)
                         } else {
-                            factory.configuration.uniform_held_level(age)
+                            factory.configuration.first_held_level(age)
                         };
                         if let Some(scale) = vel_scale0 {
                             amp0 *= scale;
