@@ -76,8 +76,8 @@ pub(super) fn admit_transport_loop_density(
 }
 
 /// Held-only density of the same sources: every voice ends at its gate.
-/// Instruments that steal releasing voices admit slots by this count, while
-/// `admit_voice_density` (releases included) still sizes span buffers.
+/// Instruments that steal releasing voices admit slots by this count.
+/// Indexing gates alone also requires proof that releases can be reclaimed.
 pub(super) fn admit_held_voice_density(
     intro: &[VoiceSpan],
     repeats: &[VoiceSpan],

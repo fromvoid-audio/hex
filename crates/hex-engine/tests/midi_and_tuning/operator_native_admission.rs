@@ -1097,7 +1097,42 @@ fn vector_long_release_on_a_three_note_loop_uses_the_voice_pool() {
         OPERATOR,
     )
     .unwrap();
-    for seconds in [19.353_582, 37.692_093] {
+    let mut snapshot = f.editor.project().snapshot();
+    let clips = match &mut snapshot.tracks[0].content {
+        TrackContentSnapshot::Instrument(clips)
+        | TrackContentSnapshot::Hybrid {
+            midi_clips: clips, ..
+        } => clips,
+        TrackContentSnapshot::Audio(_) => panic!("instrument track"),
+    };
+    let clip = &mut clips[0];
+    let mut third = clip.notes[0].clone();
+    third.id = snapshot.next_id;
+    snapshot.next_id += 1;
+    clip.notes.push(third);
+    for (i, note) in clip.notes.iter_mut().enumerate() {
+        note.start_raw = (i as u64) << 26;
+        note.duration_raw = 1 << 25;
+        note.pitch = 60 + i as u8;
+    }
+    clip.looping = true;
+    clip.loop_end_raw = 1 << 28;
+    // 192 onsets exceed the 128-entry history unless retired voices are reclaimed.
+    clip.length_raw = 4 << 32;
+    let hex_project::SessionCellContentSnapshot::Midi(cell) =
+        &mut snapshot.session.cells[0].content
+    else {
+        panic!("expected Session MIDI clip");
+    };
+    cell.source.looping = true;
+    cell.source.loop_end_raw = clip.loop_end_raw;
+    cell.source.notes.clone_from(&clip.notes);
+    for note in &mut cell.source.notes {
+        note.id = snapshot.next_id;
+        snapshot.next_id += 1;
+    }
+    f.editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 16).unwrap();
+    let set_release = |f: &mut Fixture, seconds| {
         let state = hex_engine::patch_native_device_parameter_for_class(
             hex_engine::NativeDeviceClass::Instrument,
             &default,
@@ -1111,37 +1146,30 @@ fn vector_long_release_on_a_three_note_loop_uses_the_voice_pool() {
                 state,
             }))
             .unwrap();
-        let mut snapshot = f.editor.project().snapshot();
-        snapshot.session = Default::default();
-        let clips = match &mut snapshot.tracks[0].content {
-            TrackContentSnapshot::Instrument(clips)
-            | TrackContentSnapshot::Hybrid {
-                midi_clips: clips, ..
-            } => clips,
-            TrackContentSnapshot::Audio(_) => panic!("instrument track"),
-        };
-        let clip = &mut clips[0];
-        let mut third = clip.notes[0].clone();
-        third.id = snapshot.next_id;
-        snapshot.next_id += 1;
-        clip.notes.push(third);
-        for (i, note) in clip.notes.iter_mut().enumerate() {
-            note.start_raw = (i as u64) << 26;
-            note.duration_raw = 1 << 25;
-            note.pitch = 60 + i as u8;
-        }
-        clip.looping = true;
-        clip.loop_end_raw = 1 << 28;
-        // 192 onsets exceed the 128-entry history unless retired voices are reclaimed.
-        clip.length_raw = 4 << 32;
-        let project = Project::from_snapshot(snapshot).unwrap();
-        let revision =
-            PreparedRevision::prepare(&project, &BTreeMap::new(), Arc::new(SineTable::new()), None)
-                .unwrap();
-        let mut playback = start_route(Arc::new(revision), None);
+    };
+    set_release(&mut f, 0.005);
+    let initial = prepared(&f, None);
+    for seconds in [9.805_811, 19.353_582, 37.692_093] {
+        set_release(&mut f, seconds);
+        let revision = prepared(&f, Some(initial.session()));
+        let mut playback = start_route(Arc::clone(&revision), None);
+        // Change release while the first note is still held. Its first
+        // NoteOff and all later repeats must use the new envelope.
+        let mut before = start_route(Arc::clone(&initial), Some(f.session_clip));
+        before.render(&mut [[0.0; 2]; 128]).unwrap();
+        playback.render(&mut [[0.0; 2]; 128]).unwrap();
+        let mut session = SessionPlayback::new(revision).unwrap();
+        session.try_inherit_state_live_from(&mut before).unwrap();
+        assert_eq!(session.performance_frame(), 128);
         let mut block = [[0.0; 2]; 128];
+        let mut actual = block;
         for _ in 0..720 {
             playback.render(&mut block).unwrap();
+            session.render(&mut actual).unwrap();
+            assert_eq!(
+                actual, block,
+                "Session vs Arrangement at {seconds}s release"
+            );
         }
         assert!(block.iter().any(|frame| frame[0].abs() > 0.0001));
     }

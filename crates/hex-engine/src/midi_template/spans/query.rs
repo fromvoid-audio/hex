@@ -2,8 +2,9 @@
 use super::*;
 
 impl PreparedMidiInstrumentTemplate {
-    /// Fill caller storage with every gate/release interval intersecting the
-    /// half-open frame window. Errors clear the visible span count.
+    /// Fill caller storage with intervals intersecting the half-open window.
+    /// For mutable instruments with runtime-owned long releases, query only
+    /// gates and retain their release deadlines. Errors clear the visible count.
     pub fn query<T: MidiTiming + ?Sized>(
         &self,
         launch: BeatTime,

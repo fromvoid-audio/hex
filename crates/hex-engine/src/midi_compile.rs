@@ -52,7 +52,7 @@ impl MutableInstrumentLimits {
     /// staging a query the runtime can discard only confirmed retired releases.
     /// Reserve every active ID, every held gate (even if silent), and all edges
     /// in this query without relying on any overlap between those sets.
-    fn can_reclaim_releases(self, held: usize, edges: usize) -> bool {
+    pub(crate) fn can_reclaim_releases(self, held: usize, edges: usize) -> bool {
         self.steals_releasing_voices
             && self.supports_active_occurrence_ids
             && self

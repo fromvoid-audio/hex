@@ -52,6 +52,86 @@ fn fixture_at(looping: bool, sample_rate: u32) -> (Editor, TrackId, ClipId, Note
     };
     (e, track, clip, note)
 }
+
+#[test]
+fn long_event_releases_require_confirmed_retirement_and_bounded_held_gates() {
+    use crate::midi_compile::MutableInstrumentLimits;
+    let (mut editor, track, clip, _) = fixture(true);
+    let timing = PreparedTempoMap::prepare(editor.project().tempo_map().clone(), 8_000).unwrap();
+    let source = |editor: &Editor| {
+        PreparedMidiSourceTemplate::prepare(
+            track,
+            editor.project().midi_clip(clip).unwrap(),
+            &timing,
+        )
+        .unwrap()
+    };
+    let limits = MutableInstrumentLimits {
+        max_events_per_query: 256,
+        max_active_occurrences: 64,
+        max_release_tail_frames: 600 * 8_000,
+        supports_clip_volume: false,
+        supports_active_occurrence_ids: true,
+        steals_releasing_voices: true,
+    };
+    let pattern = source(&editor);
+    for strict in [
+        MutableInstrumentLimits {
+            supports_active_occurrence_ids: false,
+            ..limits
+        },
+        MutableInstrumentLimits {
+            steals_releasing_voices: false,
+            ..limits
+        },
+    ] {
+        assert_eq!(
+            PreparedMidiInstrumentTemplate::prepare_events(&pattern, strict).unwrap_err(),
+            MidiTemplateError::TooManyVoices
+        );
+    }
+    let template = PreparedMidiInstrumentTemplate::prepare_events(&pattern, limits).unwrap();
+    assert_eq!(template.admitted_voices(), 1);
+    assert_eq!(template.max_active_voices(), limits.max_active_occurrences);
+    // The source repeats every three beats. Even past 400 releases, only
+    // this gate needs reporting. The device still gets its full deadline.
+    let onset = timing.beat_to_frame(b(2 + 500 * 3)).unwrap();
+    let mut buffer = MidiSpanBuffer::default();
+    for instrument in [
+        &template,
+        &template
+            .reprepare_for_source_on_control(&pattern, Some(limits))
+            .unwrap(),
+    ] {
+        instrument
+            .query(b(0), &timing, onset, onset + 128, &mut buffer)
+            .unwrap();
+        assert_eq!(buffer.len(), 1);
+        let gate = buffer.spans().next().unwrap();
+        assert_eq!(gate.start_frame, onset);
+        assert_eq!(
+            gate.end_frame - gate.gate_end_frame,
+            limits.max_release_tail_frames
+        );
+    }
+    for pitch in 61..=124 {
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: b(2),
+                duration: b(2),
+                pitch,
+                channel: 0,
+                velocity: 93,
+            }))
+            .unwrap();
+    }
+    assert_eq!(
+        PreparedMidiInstrumentTemplate::prepare_events(&source(&editor), limits).unwrap_err(),
+        MidiTemplateError::TooManyVoices
+    );
+}
+
 #[test]
 fn elapsed_window_source_edges_gates_and_handoff_use_original_iteration() {
     let (e, track, clip, note) = fixture(true);
