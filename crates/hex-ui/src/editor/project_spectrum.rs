@@ -86,6 +86,7 @@ pub(super) struct ProjectSpectrumState {
     compact_drag: canvas::EdgeDrag,
     response_cache: Option<(MonitorSelection, u32, f32, SpectrumPlotResponse)>,
     insight_cache: Option<InsightCache>,
+    main_overlay: Option<MainOverlaySource>,
     options: DisplayOptions,
     max_peak_dbfs: Option<[f32; SPECTRUM_BANDS]>,
     max_peak_epoch: u64,
@@ -149,6 +150,7 @@ impl Default for ProjectSpectrumState {
             compact_drag: Default::default(),
             response_cache: None,
             insight_cache: None,
+            main_overlay: None,
             options: DisplayOptions::default(),
             max_peak_dbfs: None,
             max_peak_epoch: 0,
@@ -178,6 +180,16 @@ struct PlotCache {
     ),
     layers: SpectrumPlotLayers,
     legend: Vec<SpectrumPlotLegendItem>,
+}
+
+/// Only reuse the main mix for the exact selection and audio revision
+/// whose solo membership the editor has already verified.
+#[derive(PartialEq, Eq)]
+struct MainOverlaySource {
+    output: Option<u64>,
+    generation: u64,
+    selection_token: u64,
+    audio_revision: u64,
 }
 
 struct InsightCache {

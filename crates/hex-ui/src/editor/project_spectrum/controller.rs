@@ -510,26 +510,36 @@ impl EditorView {
             waveform.threshold_dbfs = threshold_dbfs;
             return (waveform, cache.stereo.clone());
         }
-        let full_mix = if monitor_reference {
+        let overlay = MainOverlaySource {
+            output: self.device_panel.project_spectrum.output_identity,
+            generation: result.selection.generation,
+            selection_token: result.selection.token,
+            audio_revision: result.applied_revision,
+        };
+        let full_mix = if monitor_reference || !tracks_match || ids.is_empty() {
             false
-        } else {
-            // Direct taps precede group processing, returns and Main. Their timing and
-            // gain can differ even when the selection accounts for the entire mix.
-            // Only apply the current solo state to audio from its published revision.
+        } else if self
+            .audio_pub
+            .audio_admission
+            .published_audio_revision(self.project_generation, state.revision)
+            == Some(result.applied_revision)
+        {
+            // Direct taps precede group processing, returns and Main. Only
+            // classify a capture using the solo state of its own revision.
             let tracks = state.project.tracks();
             let mut solos = tracks
                 .iter()
                 .filter(|t| t.soloed() || t.solo_locked())
                 .peekable();
-            !ids.is_empty()
-                && self
-                    .audio_pub
-                    .audio_admission
-                    .published_audio_revision(self.project_generation, state.revision)
-                    == Some(result.applied_revision)
-                && (ids.len() == tracks.len()
-                    || (solos.peek().is_some()
-                        && solos.all(|t| ids.binary_search(&t.id().value()).is_ok())))
+            let full = ids.len() == tracks.len()
+                || (solos.peek().is_some()
+                    && solos.all(|t| ids.binary_search(&t.id().value()).is_ok()));
+            self.device_panel.project_spectrum.main_overlay = full.then_some(overlay);
+            full
+        } else {
+            // The edit can arrive ahead of the analyzer. Keep mapping fresh
+            // captures of the old mix consistently until the stream catches up.
+            self.device_panel.project_spectrum.main_overlay.as_ref() == Some(&overlay)
         };
         let columns: Arc<[MultibandWaveformSample]> = insight
             .waveform_columns()

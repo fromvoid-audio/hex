@@ -3165,6 +3165,171 @@ fn one_shot_fixture(pitch: u8) -> Fixture {
 }
 
 #[test]
+fn parameter_commit_keeps_session_one_shots() {
+    on_control(|| {
+        let mut f = one_shot_fixture(36);
+        let Created::Scene(scene) = f
+            .editor
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: "session".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        let Created::SessionClip(clip) = f
+            .editor
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: f.receiver,
+                    scene,
+                    name: "hits".into(),
+                    source_length: BeatTime::ONE,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        for (frame, pitch) in [(0, 60), (16, 36)] {
+            f.editor
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: f.editor.project().tempo_map().frame_to_beat(frame).unwrap(),
+                    duration: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
+                    pitch,
+                    channel: 0,
+                    velocity: 127,
+                }))
+                .unwrap();
+        }
+        check_parameter_commit(f, Some(clip), None);
+    });
+}
+
+#[test]
+fn parameter_commit_keeps_muted_contributor_silent() {
+    on_control(|| {
+        let mut f = fixture();
+        f.editor
+            .execute(Command::from(hex_project::TrackCommand::Mute {
+                track: f.contributor,
+                muted: true,
+            }))
+            .unwrap();
+        let Created::Track(track) = f
+            .editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "other".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Device(effect) = f
+            .editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: crate::default_native_device_state(
+                    hex_devices::overdrive::OVERDRIVE_TYPE_ID,
+                )
+                .unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("overdrive")
+        };
+        check_parameter_commit(f, None, Some(effect));
+    });
+}
+
+#[test]
+fn parameter_commit_keeps_sampler_phase_with_a_soloed_receiver() {
+    on_control(|| {
+        let mut f = fixture();
+        f.editor
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+                track: f.receiver,
+                exclusive: true,
+            }))
+            .unwrap();
+        check_parameter_commit(f, None, None);
+    });
+}
+
+#[test]
+fn parameter_commit_keeps_arrangement_one_shots() {
+    on_control(|| check_parameter_commit(one_shot_fixture(36), None, None));
+}
+
+fn check_parameter_commit(
+    mut f: Fixture,
+    clip: Option<hex_project::ClipId>,
+    effect: Option<hex_project::DeviceId>,
+) {
+    let mut previous = playback(&f);
+    let mut oracle = playback(&f);
+    // End the first one-shot in a separate block. At the edit the second
+    // voice (or the looping sample) is two frames into a four-frame cycle.
+    for runtime in [&mut previous, &mut oracle] {
+        if let Some(clip) = clip {
+            runtime
+                .apply(SessionPlaybackCommand::LaunchClip {
+                    clip,
+                    quantization: crate::LaunchQuantization::Immediate,
+                })
+                .unwrap();
+        }
+        runtime.apply(SessionPlaybackCommand::Play).unwrap();
+        runtime.render(&mut [[0.0; 2]; 8]).unwrap();
+        runtime.render(&mut [[0.0; 2]; 10]).unwrap();
+    }
+    let device = effect.unwrap_or_else(|| {
+        f.editor
+            .project()
+            .track(f.receiver)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id()
+    });
+    let original = f.editor.project().device(device).unwrap().state();
+    let state = if effect.is_some() {
+        crate::patch_native_device_parameter(
+            original,
+            hex_devices::overdrive::parameter::DRIVE,
+            hex_lattice_contract::ParameterValue::Float(0.75),
+        )
+        .unwrap()
+    } else {
+        let mut settings =
+            hex_devices::sampler::state::SamplerState::from_native(original).unwrap();
+        settings.gain = 0.5;
+        settings.replace_in(original).unwrap()
+    };
+    f.editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
+        .unwrap();
+    let mut next = playback(&f);
+    let report = next.try_inherit_state_live_from(&mut previous).unwrap();
+    let mut actual = [[0.0; 2]; 32];
+    let mut expected = actual;
+    next.render(&mut actual).unwrap();
+    oracle.render(&mut expected).unwrap();
+    if effect.is_none() {
+        for sample in expected.iter_mut().flatten() {
+            *sample *= 0.5;
+        }
+    }
+    assert!(expected.iter().flatten().any(|sample| *sample != 0.0));
+    assert!(!report.running_audio_restart());
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn unrelated_mute_preserves_overlapping_one_shots() {
     on_control(|| {
         for shared in [false, true] {
@@ -3982,6 +4147,11 @@ fn shared_authored_note_started_muted_resumes_when_unmuted() {
         let mut old = playback(&f);
         old.apply(SessionPlaybackCommand::Play).unwrap();
         check_pcm(&mut old, 0, 7, 0.25);
+        // An intervening publication must neither chase the muted note
+        // nor manufacture a suppression that would block the unmute.
+        let mut retained = playback(&f);
+        retained.try_inherit_state_from(&mut old).unwrap();
+        let mut old = retained;
         f.editor
             .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,

@@ -349,10 +349,34 @@ impl SessionPlayback {
                     candidate_owner,
                     RouteOwner::Arrangement | RouteOwner::Session { .. }
                 );
+            // Contributor-only descriptors use a bounded Arrangement query.
+            let same_midi = || {
+                source_matches
+                    || (matches!(candidate_owner, RouteOwner::Arrangement)
+                        && previous.revision.bounded_mutable_arrangement_sources_match(
+                            &self.revision,
+                            new_route.id,
+                            64,
+                        ))
+            };
+            // A muted input can legitimately lack a dispatch proof. Preserve
+            // the receiver without suppressing a later unmute of the held note.
+            let remains_muted = source_carried
+                && !self.revision.arrangement().tracks()[new_index].source_input_enabled()
+                && old_index.is_some_and(|old| {
+                    !previous.revision.arrangement().tracks()[old].source_input_enabled()
+                })
+                && ((stable_route && same_midi())
+                    || previous
+                        .live_input
+                        .computer_keyboard
+                        .as_ref()
+                        .is_some_and(|keyboard| {
+                            keyboard.track() == new_route.id && keyboard.has_muted_source_onset()
+                        }));
             // A quiet block clears the dispatch proof of a finished one-shot.
             // Another note can already be sounding at this cut. Carry its exact
             // kernel and suppress past onsets, without requiring global silence.
-            // Contributor-only descriptors use the bounded source query.
             let unchanged_input = source_carried
                 && stable_route
                 && matches!(candidate_owner, RouteOwner::Arrangement)
@@ -370,12 +394,7 @@ impl SessionPlayback {
                                         .is_some_and(|runtime| runtime.source_has_rendered())
                             })
                 })
-                && (source_matches
-                    || previous.revision.bounded_mutable_arrangement_sources_match(
-                        &self.revision,
-                        new_route.id,
-                        64,
-                    ));
+                && same_midi();
             suppress_past_onsets[new_index] = fresh_install || unchanged_input;
             let pending_start = source_carried
                 && stable_timing
@@ -457,19 +476,7 @@ impl SessionPlayback {
                     && !suppress_past_onsets[new_index]
                     && !completed_source
                     && !pending_start
-                    && !(source_carried
-                        && !self.revision.arrangement().tracks()[new_index].source_input_enabled()
-                        && old_index.is_some_and(|index| {
-                            !previous.revision.arrangement().tracks()[index].source_input_enabled()
-                        })
-                        && previous
-                            .live_input
-                            .computer_keyboard
-                            .as_ref()
-                            .is_some_and(|keyboard| {
-                                keyboard.track() == new_route.id
-                                    && keyboard.has_muted_source_onset()
-                            }))
+                    && !remains_muted
                     && !(newly_authored_notes[new_index]
                         && previous.revision.newly_authored_mutable_note(
                             &self.revision,
