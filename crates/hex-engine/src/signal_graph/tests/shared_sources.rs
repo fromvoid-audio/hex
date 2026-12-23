@@ -695,3 +695,54 @@ fn solo_shared_contributor_admits_receiver_group_without_receiver_local_content(
     assert!(!receiver.source_input_enabled());
     assert!(!receiver.audio_content_enabled());
 }
+
+#[test]
+fn solo_shared_contributor_keeps_the_receiver_output_bus_open() {
+    let (mut f, _, _) = shared_fixture();
+    let Created::Track(bus) = f
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "bus".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("bus")
+    };
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: f.tracks[0],
+            destination: hex_project::TrackOutputDestination::Track(bus),
+        }))
+        .unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track: f.tracks[1],
+            exclusive: true,
+        }))
+        .unwrap();
+    for muted in [false, true] {
+        if muted {
+            f.editor
+                .execute(Command::from(hex_project::TrackCommand::ToggleMute(bus)))
+                .unwrap();
+        }
+        let compiled = compile(&f);
+        let track = |id| {
+            compiled
+                .tracks
+                .iter()
+                .find(|t| t.canonical_track_id() == Some(id))
+                .unwrap()
+        };
+        assert!(!track(f.tracks[0]).mix.muted);
+        assert!(!track(f.tracks[0]).source_input_enabled());
+        assert!(!track(f.tracks[0]).audio_content_enabled());
+        assert_eq!(track(bus).mix.muted, muted);
+        assert!(!track(bus).audio_content_enabled());
+        let facts = crate::MixInspection::new(f.editor.project())
+            .at(bus, 0)
+            .unwrap();
+        assert!(!facts.excluded_by_solo);
+        assert_eq!(facts.explicit_mute, muted);
+    }
+}
