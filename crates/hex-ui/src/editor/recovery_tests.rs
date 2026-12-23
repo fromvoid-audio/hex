@@ -2287,8 +2287,16 @@ fn recovered_cursor_retries_a_success_for_another_output(cx: &mut gpui::TestAppC
     recovered_cursor(cx, RecoveryResult::ForeignAcceptance);
 }
 
+#[gpui::test]
+fn console_latency_restore_keeps_a_paused_cursor_inside_a_sampler_note(
+    cx: &mut gpui::TestAppContext,
+) {
+    recovered_cursor(cx, RecoveryResult::LatencyRestart);
+}
+
 #[derive(Clone, Copy)]
 enum RecoveryResult {
+    LatencyRestart,
     Restored,
     Retargeted,
     AdvancedTwice,
@@ -2341,7 +2349,9 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
         remaining_advances: AtomicUsize::new(match result {
             RecoveryResult::Restored | RecoveryResult::Retargeted => 1,
             RecoveryResult::AdvancedTwice => 2,
-            RecoveryResult::Failed | RecoveryResult::ForeignAcceptance => 0,
+            RecoveryResult::Failed
+            | RecoveryResult::ForeignAcceptance
+            | RecoveryResult::LatencyRestart => 0,
         }),
         fail: AtomicBool::new(matches!(result, RecoveryResult::Failed)),
         foreign_acceptance: AtomicBool::new(matches!(result, RecoveryResult::ForeignAcceptance)),
@@ -2525,6 +2535,30 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
     }
     editor.update(cx, |view, cx| {
         assert_eq!(view.current_seek_requires_preroll(), Some(true));
+        if matches!(result, RecoveryResult::LatencyRestart) {
+            use super::super::audio_admission::{LatencyRebuild, ProjectRevision};
+            let output = view
+                .audio
+                .as_ref()
+                .unwrap()
+                .control
+                .output_identity()
+                .unwrap();
+            let audio_revision = view.audio_status().unwrap().applied_revision.load(Acquire);
+            view.audio_pub.latency_rebuild = Some(LatencyRebuild::Restoring {
+                project: ProjectRevision {
+                    generation: view.project_generation,
+                    revision: view.state.as_ref().unwrap().revision,
+                },
+                output,
+                frame: recovery_position,
+                resume: false,
+                runtime_audio: Some(audio_revision),
+                installed: true,
+            });
+            assert!(view.tick_latency_rebuild());
+            return;
+        }
         let generation = view.audio_pub.recovery.begin(129).unwrap();
         view.audio_pub.recovery.opened(generation);
         view.audio_pub.recovery.restored(generation);
@@ -2569,6 +2603,17 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
                     || view.audio_pub.prepared_seek.is_some(),
                 "recovery must retain or release its exact pending request"
             );
+            if matches!(result, RecoveryResult::LatencyRestart) {
+                let status = view.audio_status().unwrap();
+                assert_eq!(
+                    status.rejected_action(),
+                    None,
+                    "paused cursor restore was rejected"
+                );
+                assert!(!status.playing.load(Acquire));
+                assert!(view.error.is_none(), "{:?}", view.error);
+                return !view.seek_pending() && status.position.load(Acquire) == recovery_position;
+            }
             view.audio_pub.recovery.generation().is_none()
         });
         if done {

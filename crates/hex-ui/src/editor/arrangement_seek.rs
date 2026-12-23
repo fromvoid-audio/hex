@@ -31,8 +31,11 @@ impl EditorView {
         generation: u64,
         revision: u64,
         recovery: Option<u64>,
+        kind: SeekKind,
     ) -> bool {
-        (self.mode == super::EditorMode::Arrangement || recovery.is_some())
+        (self.mode == super::EditorMode::Arrangement
+            || recovery.is_some()
+            || matches!(kind, SeekKind::LatencyRestore))
             && self.project_generation == generation
             && self
                 .state
@@ -72,8 +75,9 @@ impl EditorView {
         revision: u64,
         preview: Option<DevicePreviewIdentity>,
         recovery: Option<u64>,
+        kind: SeekKind,
     ) -> bool {
-        self.seek_context_is_current(generation, revision, recovery)
+        self.seek_context_is_current(generation, revision, recovery, kind)
             && self.worker_requests_pending == 0
             && self.pending_requests.is_empty()
             && match preview {
@@ -111,6 +115,7 @@ impl EditorView {
                 pending.project_revision,
                 pending.device_preview_identity,
                 pending.recovery_generation,
+                pending.kind,
             ),
         }
     }
@@ -142,6 +147,7 @@ impl EditorView {
                     state.revision,
                     None,
                     self.audio_pub.recovery.generation(),
+                    SeekKind::Fresh,
                 )
             }))
     }
@@ -237,6 +243,10 @@ impl EditorView {
 
     pub(super) fn request_prepared_seek(&mut self, destination_frame: u64, start_playing: bool) {
         self.request_prepared_seek_with_kind(destination_frame, start_playing, SeekKind::Fresh);
+    }
+
+    pub(super) fn request_prepared_latency_restore(&mut self, frame: u64) {
+        self.request_prepared_seek_with_kind(frame, false, SeekKind::LatencyRestore);
     }
 
     /// Start only from the exact applied graph for a complete committed locator view.

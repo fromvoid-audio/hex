@@ -54,6 +54,8 @@ impl SeekAudioControl for Client {
 #[derive(Clone, Copy)]
 pub(crate) enum SeekKind {
     Fresh,
+    /// Reposition a paused Arrangement after a latency rebuild, even in Console.
+    LatencyRestore,
     CommittedLocator {
         source: hex_audio::prepared::AppliedAudioSource,
         quantization: Option<hex_engine::LaunchQuantization>,
@@ -93,9 +95,10 @@ impl SeekKind {
 
     pub(crate) fn mode(self) -> ArrangementSeekMode {
         match self {
-            Self::Fresh | Self::CommittedLocator { .. } | Self::Locator(_) => {
-                ArrangementSeekMode::Interactive
-            }
+            Self::Fresh
+            | Self::LatencyRestore
+            | Self::CommittedLocator { .. }
+            | Self::Locator(_) => ArrangementSeekMode::Interactive,
             Self::History => ArrangementSeekMode::HistoryPreservingInteractive,
             Self::Section(section) => section.mode(),
         }
