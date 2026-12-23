@@ -217,6 +217,7 @@ impl EditorView {
         }
         self.cancel_midi_note_gesture();
         cancel_eq8_audition(self);
+        self.session_grid.focused_return = None;
         self.device_panel.active = false;
         if self.midi_editor.focus.is_focused(window) || self.audio_detail.focus.is_focused(window) {
             self.focus.focus(window);
