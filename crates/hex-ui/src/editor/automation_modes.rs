@@ -28,6 +28,7 @@ pub(in crate::editor) struct ConsoleAutomationState {
     /// Last discrete click per lane supplies both display value and the
     /// earliest valid release when Stop arrives before the next callback.
     latched_events: BTreeMap<AutomationPassLaneKey, AutomationPassEvent>,
+    last_switch_source: Option<PassProvenance>,
     pub(super) graph_pair: Option<graph_pair::GraphPairTake>,
     pub(super) pending_graph: Option<(graph_pair::GraphPreview, super::pending_edit::Receipt)>,
     style: WriteStyle,
@@ -62,12 +63,23 @@ impl ConsoleAutomationState {
         self.graph_pair = None;
         self.pass.clear();
         self.latched_events.clear();
+        self.last_switch_source = None;
     }
 
     fn next_seq(&mut self) -> u64 {
         self.next_sequence = self.next_sequence.saturating_add(1).max(1);
         self.next_sequence
     }
+}
+
+fn playing_clock(
+    observation: hex_audio::prepared::TransportObservation,
+) -> Option<AutomationPassClock> {
+    observation.playing.then_some(AutomationPassClock {
+        performance_frame: observation.performance_frame,
+        content_frame: observation.arrangement_frame,
+        loop_pass: observation.loop_state.map_or(0, |state| state.pass),
+    })
 }
 
 /// A Touch toggle occupies one scheduled frame, even at the last frame of a loop.
@@ -161,11 +173,7 @@ impl EditorView {
         // The displayed cursor is latency-compensated. Automation is scheduled
         // against the applied graph's matching arrangement and performance clocks.
         let observation = self.capture_transport_snapshot().1?;
-        observation.playing.then_some(AutomationPassClock {
-            performance_frame: observation.performance_frame,
-            content_frame: observation.arrangement_frame,
-            loop_pass: observation.loop_state.map_or(0, |state| state.pass),
-        })
+        playing_clock(observation)
     }
 
     fn current_pass_provenance(&self) -> Option<PassProvenance> {
@@ -316,6 +324,7 @@ impl EditorView {
         self.show_recording_automation();
         match released {
             Ok(None) => {
+                self.recording.console_automation.last_switch_source = Some(provenance);
                 self.recording
                     .console_automation
                     .latched_events
@@ -408,6 +417,26 @@ impl EditorView {
         }
     }
 
+    /// A preview can publish its revision before the next transport clock.
+    /// Only finish an existing pass with its own last complete observation.
+    fn previous_switch_clock(&self) -> Option<AutomationPassClock> {
+        let source = self.recording.console_automation.last_switch_source?;
+        let status = self.audio_status()?;
+        let observation = status.transport_observation()?;
+        let current = self.current_pass_provenance()?;
+        let observed_source = PassProvenance {
+            audio_revision: observation.audio_revision,
+            ..current
+        };
+        if !status.playing.load(Acquire)
+            || observation.audio_revision > current.audio_revision
+            || source != observed_source
+        {
+            return None;
+        }
+        playing_clock(observation)
+    }
+
     fn seal_switches(
         &mut self,
         clock: Option<AutomationPassClock>,
@@ -416,7 +445,7 @@ impl EditorView {
             return None;
         }
         let project = &self.state.as_ref()?.project;
-        let Some(end) = clock else {
+        let Some(end) = clock.or_else(|| self.previous_switch_clock()) else {
             self.error = Some("automation clock unavailable · take still pending".into());
             return None;
         };
@@ -449,6 +478,7 @@ impl EditorView {
             }
         };
         self.recording.console_automation.latched_events.clear();
+        self.recording.console_automation.last_switch_source = None;
         Some(commit)
     }
 
@@ -681,8 +711,20 @@ mod unit_tests {
     #[cfg(feature = "ui-test-support")]
     #[gpui::test]
     fn latched_mute_and_bypass_commit_on_both_sides_of_a_loop_wrap(cx: &mut gpui::TestAppContext) {
+        check_latched_loop(cx, false);
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn latched_switches_seal_during_a_preview_clock_gap(cx: &mut gpui::TestAppContext) {
+        check_latched_loop(cx, true);
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    fn check_latched_loop(cx: &mut gpui::TestAppContext, clock_gap: bool) {
         use hex_lattice_contract::{DeviceAutomationTarget, NativeDeviceMetadata};
         use hex_project::TrackCommand;
+        use std::sync::atomic::Ordering::Release;
         let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
             cx,
             vec![
@@ -736,7 +778,29 @@ mod unit_tests {
                     assert!(view.writing_track_automation(track));
                     started = true;
                 } else if started && !flushed && clock.arrangement_frame == 384 {
+                    if clock_gap {
+                        view.audio_status()
+                            .unwrap()
+                            .applied_revision
+                            .store(clock.audio_revision + 1, Release);
+                        assert!(view.current_pass_clock().is_none());
+                        view.project_generation += 1;
+                        assert!(view.previous_switch_clock().is_none());
+                        view.project_generation -= 1;
+                        let status = view.audio_status().unwrap();
+                        let epoch = status.transport_epoch.load(Acquire);
+                        status.transport_epoch.store(epoch + 1, Release);
+                        assert!(view.previous_switch_clock().is_none());
+                        status.transport_epoch.store(epoch, Release);
+                    }
                     view.toggle_normal_record();
+                    if clock_gap {
+                        view.audio_status()
+                            .unwrap()
+                            .applied_revision
+                            .store(clock.audio_revision, Release);
+                    }
+                    assert!(view.error.is_none(), "{:?}", view.error);
                     assert!(view.automation_record_enabled());
                     assert!(!view.automation_record_active());
                     assert!(!view.recording.console_automation.has_latched());
