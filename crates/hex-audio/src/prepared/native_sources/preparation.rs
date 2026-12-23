@@ -107,6 +107,26 @@ impl PublicationControl {
         request: crate::candidate_custody::NativeSourcePreparationRequest<'_>,
         canonical_state: Option<NativeDeviceState>,
     ) -> Result<Binding, NativeControlError> {
+        let request = self.checked_source_request(request)?;
+        self.candidate_root
+            .begin_native_source_preparation_with_canonical(request, canonical_state)
+    }
+
+    pub(crate) fn begin_native_source_pair(
+        &mut self,
+        [first, second]: [crate::candidate_custody::NativeSourcePreparationRequest<'_>; 2],
+    ) -> Result<[Binding; 2], NativeControlError> {
+        self.candidate_root.begin_native_source_pair([
+            self.checked_source_request(first)?,
+            self.checked_source_request(second)?,
+        ])
+    }
+
+    fn checked_source_request<'a>(
+        &self,
+        request: crate::candidate_custody::NativeSourcePreparationRequest<'a>,
+    ) -> Result<crate::candidate_custody::NativeSourcePreparationRequest<'a>, NativeControlError>
+    {
         if !self.native_custody
             || self.status.closing.load(Acquire)
             || request.preparation.sample_rate != f64::from(self.rate)
@@ -120,11 +140,7 @@ impl PublicationControl {
             self.plugin_output_fence_on_control().is_some()
                 && std::env::var_os("HEX_VST3_DISABLE_WORKER_DEADLINE").is_none(),
         );
-        self.candidate_root
-            .begin_native_source_preparation_with_canonical(
-                crate::candidate_custody::NativeSourcePreparationRequest { source, ..request },
-                canonical_state,
-            )
+        Ok(crate::candidate_custody::NativeSourcePreparationRequest { source, ..request })
     }
     /// Supply the presentation plan. The exact Pending becomes a Root-held Prepared or retained
     /// refusal. Ok acknowledges custody only; inspect progress/error separately.

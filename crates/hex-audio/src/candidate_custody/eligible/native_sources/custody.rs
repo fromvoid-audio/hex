@@ -147,24 +147,92 @@ impl Custody {
         after_reservation: impl FnOnce(),
     ) -> Result<Binding, crate::prepared::NativeControlError> {
         use crate::prepared::NativeControlError;
-        let NativeSourcePreparationRequest {
-            identity,
-            graph,
-            build,
-            source,
-            mut preparation,
-            restore,
-            trust,
-            timings,
-        } = request;
-        let canonical_bytes = validate_canonical_state_input(
-            canonical_state.as_ref(),
-            restore.is_some(),
-            source.identity(),
-        )?;
-        let Ok(mut work) = self.work.try_lock() else {
-            return Err(NativeControlError::PreparationBusy);
+        let mut work = self
+            .work
+            .try_lock()
+            .map_err(|_| NativeControlError::PreparationBusy)?;
+        let mut request = request;
+        let index = self.reserve_source(&work.sources, &mut request, canonical_state.as_ref())?;
+        let binding = request.preparation.binding;
+        let cell = &mut work.sources.cells[index];
+        cell.canonical_state = canonical_state;
+        self.construct_source(index, cell, request, make_cancellation, after_reservation);
+        Ok(binding)
+    }
+
+    /// Keep the execution lock across both starts. Each constructor gets one
+    /// reserved cell and cancellation pair, never a loan on the other's worker.
+    pub(in crate::candidate_custody) fn begin_source_pair(
+        &self,
+        [mut first, mut second]: [NativeSourcePreparationRequest<'_>; 2],
+        first_start: impl FnOnce(),
+        second_start: impl FnOnce() + Send,
+    ) -> Result<[Binding; 2], crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        let mut work = self
+            .work
+            .try_lock()
+            .map_err(|_| NativeControlError::PreparationBusy)?;
+        let a = self.reserve_source(&work.sources, &mut first, None)?;
+        let b = self
+            .reserve_source(&work.sources, &mut second, None)
+            .inspect_err(|_| {
+                // Neither constructor has run. The epoch stays consumed.
+                lock(&self.bank).sources.slots[a] = Slot::vacant();
+            })?;
+        let bindings = [first.preparation.binding, second.preparation.binding];
+        let Ok([left, right]) = work.sources.cells.get_disjoint_mut([a, b]) else {
+            let mut bank = lock(&self.bank);
+            bank.sources.slots[a] = Slot::vacant();
+            bank.sources.slots[b] = Slot::vacant();
+            return Err(NativeControlError::failed(
+                "native preparation cells overlap",
+            ));
         };
+        let mut other = Some(move || {
+            self.construct_source(
+                b,
+                right,
+                second,
+                native::PreparationCancellation::new_on_control,
+                second_start,
+            );
+        });
+        std::thread::scope(|scope| {
+            let _thread = std::thread::Builder::new().spawn_scoped(scope, || {
+                if let Some(run) = other.take() {
+                    run();
+                }
+            });
+            self.construct_source(
+                a,
+                left,
+                first,
+                native::PreparationCancellation::new_on_control,
+                first_start,
+            );
+        });
+        // Thread creation can fail under resource pressure. Finish serially.
+        if let Some(run) = other {
+            run();
+        }
+        Ok(bindings)
+    }
+
+    fn reserve_source(
+        &self,
+        work: &Work,
+        request: &mut NativeSourcePreparationRequest<'_>,
+        canonical: Option<&NativeDeviceState>,
+    ) -> Result<usize, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        let identity = request.identity;
+        let graph = request.graph;
+        let source = &request.source;
+        let restore = &request.restore;
+        let build = request.build;
+        let canonical_bytes =
+            validate_canonical_state_input(canonical, restore.is_some(), source.identity())?;
         let storage_bound = source
             .preparation_storage_bound_on_control(build, restore.as_ref())
             .ok_or_else(|| {
@@ -238,7 +306,6 @@ impl Custody {
                     NativeControlError::failed("native preparation epoch exhausted")
                 })?;
                 if work
-                    .sources
                     .cells
                     .get(index)
                     .is_none_or(|c| c.owner.is_some() || c.pending)
@@ -258,16 +325,36 @@ impl Custody {
                 bank.sources.next_epoch = next;
                 (index, binding)
             };
-        // This is an initial request, never an existing endpoint/epoch retag.
-        preparation.binding = binding;
-        work.sources.cells[index].pending = true;
-        work.sources.cells[index].canonical_state = canonical_state;
+        request.preparation.binding = binding;
+        Ok(index)
+    }
+
+    fn construct_source(
+        &self,
+        index: usize,
+        cell: &mut Execution,
+        request: NativeSourcePreparationRequest<'_>,
+        make_cancellation: impl FnOnce() -> Result<
+            native::PreparationCancellation,
+            hex_plugin_host::Error,
+        >,
+        after_reservation: impl FnOnce(),
+    ) {
+        let NativeSourcePreparationRequest {
+            build,
+            source,
+            preparation,
+            restore,
+            trust,
+            timings,
+            ..
+        } = request;
+        cell.pending = true;
         let cancellation = match make_cancellation() {
             Ok(cancellation) => cancellation,
             Err(error) => {
                 // This exact production factory failed before the native
                 // constructor was invoked. No instance was ever started.
-                let cell = &mut work.sources.cells[index];
                 cell.error = Some(error);
                 cell.canonical_state = None;
                 drop(source);
@@ -279,7 +366,7 @@ impl Custody {
                 slot.starting = false;
                 slot.retiring = true;
                 slot.phase = Phase::Complete;
-                return Ok(binding);
+                return;
             }
         };
         let cancel = {
@@ -317,7 +404,6 @@ impl Custody {
                 timings,
             ),
         }));
-        let cell = &mut work.sources.cells[index];
         let facts = match result {
             Ok(Ok(owner)) => {
                 let facts = owner.facts();
@@ -332,7 +418,7 @@ impl Custody {
             Err(payload) => {
                 cell.first_panic = Some(payload);
                 self.fail_native_source(index);
-                return Ok(binding);
+                return;
             }
         };
         cell.pending = false;
@@ -347,7 +433,6 @@ impl Custody {
         } else {
             Phase::Cleaning
         };
-        Ok(binding) // Accepted custody, including close/refusal; never graph admission.
     }
 
     pub(in crate::candidate_custody) fn native_source_progress(

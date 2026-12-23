@@ -2785,6 +2785,16 @@ fn running_native_device_duplicate_waits_for_the_exact_install() {
 #[test]
 #[ignore = "explicit original SDK helper and source receipts required"]
 fn native_effect_track_group_duplicate_has_independent_instances_and_one_undo_redo() {
+    check_effect_track_duplicate(false);
+}
+
+#[test]
+#[ignore = "explicit original SDK helper and source receipts required"]
+fn native_effect_track_duplicate_restores_two_effects_on_one_track() {
+    check_effect_track_duplicate(true);
+}
+
+fn check_effect_track_duplicate(single_track: bool) {
     let _native = native_fixture();
     let files = Files::new();
     let wave = files.wav(48_000, 2048);
@@ -2799,12 +2809,14 @@ fn native_effect_track_group_duplicate_has_independent_instances_and_one_undo_re
     let mut state = h.next().state;
     let (mut applied, _) = h.applied(0);
     for gain in [0.75_f32, 1.25] {
-        let imported = h.run(Request::Import(wave.clone()));
-        (applied, _) = h.applied(applied);
-        let track = imported.state.project.tracks().last().unwrap().id();
+        if !single_track || state.project.tracks().is_empty() {
+            state = h.run(Request::Import(wave.clone())).state;
+            (applied, _) = h.applied(applied);
+        }
+        let track = state.project.tracks().last().unwrap().id();
         h.service
             .submit(Request::InsertPluginEffect(request(
-                &imported.state,
+                &state,
                 PluginEffectDestination::Track(track),
             )))
             .unwrap();
@@ -2814,7 +2826,14 @@ fn native_effect_track_group_duplicate_has_independent_instances_and_one_undo_re
         assert!(inserted.error.is_none(), "{:?}", inserted.error);
         state = inserted.state;
         (applied, _) = h.applied(applied);
-        let device = state.project.track(track).unwrap().devices()[0].id();
+        let device = state
+            .project
+            .track(track)
+            .unwrap()
+            .devices()
+            .last()
+            .unwrap()
+            .id();
         let replacement = with_gain(state.project.device(device).unwrap().state(), gain);
         h.service
             .submit(Request::Edit(Command::from(
@@ -2830,6 +2849,8 @@ fn native_effect_track_group_duplicate_has_independent_instances_and_one_undo_re
         (applied, _) = h.applied(applied);
     }
     let source_tracks = state.project.tracks().to_vec();
+    let count = source_tracks.len();
+    assert_eq!(count, if single_track { 1 } else { 2 });
     let selected = hex_project::TrackSelectionIds::new(
         &source_tracks
             .iter()
@@ -2850,7 +2871,7 @@ fn native_effect_track_group_duplicate_has_independent_instances_and_one_undo_re
     let duplicated = ordinary_terminal(&mut h);
     assert!(duplicated.error.is_none(), "{:?}", duplicated.error);
     assert_eq!(duplicated.state.revision, state.revision + 1);
-    assert_eq!(duplicated.state.project.tracks().len(), 4);
+    assert_eq!(duplicated.state.project.tracks().len(), count * 2);
     (applied, _) = h.applied(applied);
     // Superseded preparation records can still be awaiting their Root return
     // after the four active processors have installed.
@@ -2875,7 +2896,16 @@ fn native_effect_track_group_duplicate_has_independent_instances_and_one_undo_re
         duplicated.state.project.tracks()
     );
     (applied, _) = h.applied(applied);
-    let device = redone.state.project.tracks()[3].devices()[0].id();
+    let device = redone
+        .state
+        .project
+        .tracks()
+        .last()
+        .unwrap()
+        .devices()
+        .last()
+        .unwrap()
+        .id();
     let state = with_gain(redone.state.project.device(device).unwrap().state(), 0.75);
     h.service
         .submit(Request::Edit(Command::from(
@@ -2887,15 +2917,18 @@ fn native_effect_track_group_duplicate_has_independent_instances_and_one_undo_re
     h.applied(applied);
     for (original, copied) in source_tracks
         .iter()
-        .zip(&changed.state.project.tracks()[2..])
+        .zip(&changed.state.project.tracks()[count..])
     {
         assert_ne!(original.id(), copied.id());
-        assert_ne!(original.devices()[0].id(), copied.devices()[0].id());
+        assert_eq!(original.devices().len(), copied.devices().len());
+        for (source, copy) in original.devices().iter().zip(copied.devices()) {
+            assert_ne!(source.id(), copy.id());
+        }
         assert_eq!(original.clips()[0].asset(), copied.clips()[0].asset());
         assert_eq!(original.clips()[0].start(), copied.clips()[0].start());
         assert_eq!(original.clips()[0].duration(), copied.clips()[0].duration());
     }
-    assert_eq!(&changed.state.project.tracks()[..2], source_tracks);
+    assert_eq!(&changed.state.project.tracks()[..count], source_tracks);
     h.audio
         .as_mut()
         .unwrap()
@@ -2907,12 +2940,24 @@ fn native_effect_track_group_duplicate_has_independent_instances_and_one_undo_re
         pcm.extend(h.render_plugin_block());
         workers_idle(&h);
     }
-    assert!(pcm[..512].iter().all(|frame| *frame == [0.0; 2]));
-    for (index, frame) in pcm.iter().enumerate().skip(512) {
-        let scale = 0.5 + ((index - 512) / 256) as f32 * 0.125;
+    // Series effects multiply within each track. Parallel tracks sum.
+    let (delay, gain) = if single_track {
+        (1024, 0.75 * 1.25 + 0.75 * 0.75)
+    } else {
+        (512, 3.5)
+    };
+    assert!(pcm[..delay].iter().all(|frame| *frame == [0.0; 2]));
+    for (index, frame) in pcm.iter().enumerate().skip(delay) {
+        let block = (index - delay) / 256;
+        let fixture_gain = |block: usize| 0.5 + block as f32 * 0.125;
+        // The second processor sees this sample two bridge quanta later.
+        let mut scale = fixture_gain(block);
+        if single_track {
+            scale *= fixture_gain(block + 2);
+        }
         assert_eq!(
             *frame,
-            [0.25 * 3.5 * scale; 2],
+            [0.25 * gain * scale; 2],
             "independent copy sample {index}"
         );
     }
