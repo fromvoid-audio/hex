@@ -370,3 +370,96 @@ fn timed_mixed_stream_and_foreign_replay_does_not_allocate_or_free() {
     assert_eq!(pages.requests, 0);
     assert!(output.iter().flatten().any(|sample| *sample != 0.0));
 }
+
+#[test]
+fn duplicate_native_track_keeps_foreign_processor_without_allocation() {
+    let (mut editor, identity) = instrument_fixture();
+    let definition = Definition(identity);
+    let definitions: [&dyn NativeDeviceDefinition; 2] =
+        [&definition, &hex_devices::utility::UTILITY_DEFINITION];
+    let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+    let prepare = |editor: &Editor| {
+        Playback::from_prepared(Arc::new(
+            PreparedRevision::prepare_with_effect_registry(
+                editor.project(),
+                &BTreeMap::new(),
+                Arc::new(SineTable::new()),
+                None,
+                &registry,
+            )
+            .unwrap(),
+        ))
+    };
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "native".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_devices::fm4::device::Fm4Definition
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_devices::utility::UTILITY_DEFINITION
+                .default_state()
+                .unwrap(),
+        }))
+        .unwrap();
+    let mut before = prepare(&editor);
+    let mut output = [[0.0; 2]; 128];
+    let mut endpoint = Endpoint::default();
+    before
+        .render_with_timed_transport_and_foreign_processors(
+            &mut output,
+            &[TimedTransportCommand {
+                offset: 0,
+                command: PlaybackCommand::PlayFrom(0),
+            }],
+            &mut endpoint,
+        )
+        .unwrap();
+    assert_eq!(endpoint.events, 1);
+    editor
+        .execute(Command::from(hex_project::TrackCommand::DuplicateTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+            without_clips: false,
+        }))
+        .unwrap();
+    let mut after = prepare(&editor);
+    let mut endpoint = Endpoint::default();
+    let mut handoff = Ok(());
+    let mut render = Ok(());
+    let counts = allocation_counter::measure(|| {
+        handoff = after.try_inherit_runtime_from(&mut before);
+        render = after.render_with_timed_transport_and_foreign_processors(
+            &mut output,
+            &[],
+            &mut endpoint,
+        );
+    });
+    handoff.unwrap();
+    render.unwrap();
+    assert_eq!(
+        (
+            counts.count_total,
+            counts.bytes_total,
+            counts.count_current,
+            counts.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(endpoint.events, 0);
+    assert_eq!(output, [[0.25; 2]; 128]);
+}
