@@ -32,9 +32,10 @@ use render::{ShiftedForeign, remapped_linear_position, with_part_offset, with_sh
 pub(crate) use types::StoredForeignContinuation;
 pub use types::{
     BrowserAuditionTiming, HostedInstrumentMove, HostedMoveRequest, HostedTrackEffectMove,
-    HostedTrackEffectReorder, LivePaste, NoteChase, PlaybackAction, PlaybackActionError,
-    PlaybackActionRejection, PlaybackCommand, PlaybackHandoffError, PlaybackHandoffRejection,
-    PlaybackStartFade, SessionCapability, SessionCapabilityStatus, StreamQuantumProjectionError,
+    HostedTrackEffectReorder, LivePaste, LivePasteReceipt, LivePasteTarget, LivePasteWindow,
+    NoteChase, PlaybackAction, PlaybackActionError, PlaybackActionRejection, PlaybackCommand,
+    PlaybackHandoffError, PlaybackHandoffRejection, PlaybackStartFade, SessionCapability,
+    SessionCapabilityStatus, StreamQuantumProjectionError,
 };
 
 /// Exclusive playback engine owner for [`Playback`].

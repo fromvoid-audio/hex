@@ -25,7 +25,7 @@ pub(crate) struct ClientEndpoints {
     input_monitor: input_monitor::Control,
     pub(in crate::prepared) resident_forwarding: Arc<resident_forwarding::ResidentForwarding>,
     spectrum_reader: Option<crate::spectrum_worker::SpectrumReader>,
-    taps: Producer<LiveTap>,
+    taps: TapSender,
     commands: Producer<QueuedCommand>,
     spectrum_target: spectrum_target::SpectrumTargetControl,
     processor_audition: processor_audition::ProcessorAuditionTargetControl,

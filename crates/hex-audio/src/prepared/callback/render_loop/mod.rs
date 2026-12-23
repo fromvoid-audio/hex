@@ -203,17 +203,44 @@ impl Callback {
             }
         }
         if !output.is_empty() {
-            if let Ok((revision, epoch, tap)) = self.taps.pop()
-                && self.transport.status().transport_epoch.load(Acquire) == epoch
-                && !self.transport.status().closing.load(Acquire)
-                && let Some(active) = self
+            if !self.taps.is_empty()
+                && let Ok(slot) = self.return_tap.write_chunk_uninit(1)
+                && let Ok((revision, epoch, tap)) = self.taps.pop()
+            {
+                let player = self
                     .custody
                     .active_mut()
                     .and_then(ActivePublication::current_mut)
-                && active.revision == revision
-                && let runtime_view::RuntimeMut::Ordinary(player) = active.playback
-            {
-                player.trigger_live_paste(tap);
+                    .filter(|active| {
+                        active.revision == revision
+                            && self.transport.status().transport_epoch.load(Acquire) == epoch
+                            && !self.transport.status().closing.load(Acquire)
+                    })
+                    .and_then(|active| match active.playback {
+                        runtime_view::RuntimeMut::Ordinary(player) => Some(player),
+                        _ => None,
+                    });
+                match tap {
+                    LiveTap::Resident(tap) => {
+                        if let Some(player) = player {
+                            player.trigger_live_paste(tap);
+                        }
+                    }
+                    LiveTap::Window(target, window) => {
+                        let mut returned = Some(window);
+                        if let Some(player) = player {
+                            player.trigger_live_paste_window(
+                                target.track,
+                                target.start,
+                                target.launch_frame,
+                                &mut returned,
+                            );
+                        }
+                        if let Some(window) = returned {
+                            slot.fill_from_iter(std::iter::once(window));
+                        }
+                    }
+                }
             }
             self.prepare_midi_recording_quantum(output.len());
         }

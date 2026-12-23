@@ -461,6 +461,7 @@ fn late_marked_sample_plays_once_from_attack_through_tail() {
         track,
         START,
         hex_engine::playback::BrowserAuditionTiming {
+            live_paste: None,
             grid: hex_project::ResolvedInputGrid::off(),
             output_identity: control.output_identity().unwrap(),
             transport_epoch: control.status.transport_epoch.load(Acquire),
@@ -500,6 +501,7 @@ fn late_marked_sample_plays_once_from_attack_through_tail() {
         track,
         start,
         hex_engine::playback::BrowserAuditionTiming {
+            live_paste: None,
             grid: hex_project::ResolvedInputGrid::off(),
             output_identity: control.output_identity().unwrap(),
             transport_epoch: control.status.transport_epoch.load(Acquire) + 1,

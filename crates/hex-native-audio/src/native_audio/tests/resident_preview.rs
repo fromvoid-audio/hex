@@ -2339,8 +2339,16 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
     let track = added.state.project.tracks()[0].id();
     let project_generation = metadata.context.project_generation;
     // Keep the first placement out of earshot. Only the repeated paste can sound.
+    let path = files.wav(48_000, 32_768);
+    let mut wav = std::fs::read(&path).unwrap();
+    wav[44..46].copy_from_slice(&24_576_i16.to_le_bytes());
+    // Distinguish the performance clock's first page from the authored second page.
+    for sample in wav[44 + 4096 * 2..].chunks_exact_mut(2) {
+        sample.copy_from_slice(&4096_i16.to_le_bytes());
+    }
+    std::fs::write(&path, wav).unwrap();
     let (request, _control) = Request::browser_audio_batch(
-        files.wav(48_000, 32_768),
+        path,
         track,
         96_000,
         AudioBatchContext {
@@ -2354,14 +2362,15 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
     let imported = h.run(request);
     let (applied, _) = h.applied(applied);
     let asset = imported.state.project.track(track).unwrap().clips()[0].asset();
-    let fingerprint = |event: &Event| {
+    let verified = |event: &Event| {
         let source = event.state.canonical_audio_source.as_ref().unwrap();
         let hex_session::AudioSourceBinding::VerifiedFile(file) = &source.sources()[&asset] else {
             panic!("expected file-backed browser audio");
         };
-        *file.fingerprint()
+        file.clone()
     };
-    let original = fingerprint(&imported);
+    let original = verified(&imported);
+    let head = original.live_paste_window(|| false).unwrap();
 
     h.audio
         .as_mut()
@@ -2372,23 +2381,64 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
     assert!(h.render().iter().all(|frame| *frame == [0.0; 2]));
     let audio = h.audio.as_ref().unwrap();
     let status = audio.status().unwrap();
-    let start = status.position.load(Acquire);
-    let pasted = h.run(Request::InsertProjectSample {
-        project_generation,
-        revision: imported.state.revision,
-        asset,
-        destination: AudioBatchDestination::Track { track, start },
-        new_track_gain: None,
-        warp: hex_project::AudioImportWarp::Off,
-        audition_timing: Some(BrowserAuditionTiming {
-            output_identity: audio.control.output_identity().unwrap(),
-            grid: hex_project::ResolvedInputGrid::off(),
-            transport_epoch: status.transport_epoch.load(Acquire),
-        }),
-    });
+    // Monitoring is ahead of the audible playhead by more than one page.
+    for _ in 0..80 {
+        h.render();
+    }
+    let launch_frame = status.position.load(Acquire);
+    let start = launch_frame - 5_120;
+    let epoch = status.transport_epoch.load(Acquire);
+    let revision = status.applied_revision.load(Acquire);
+    let (entered, resume, _) = h.probe_next_native_publication();
+    let mut timing = BrowserAuditionTiming {
+        live_paste: None,
+        output_identity: audio.control.output_identity().unwrap(),
+        grid: hex_project::ResolvedInputGrid::off(),
+        transport_epoch: epoch,
+    };
+    let head = head.for_press(&mut timing);
+    h.service
+        .submit(Request::InsertProjectSample {
+            project_generation,
+            revision: imported.state.revision,
+            asset,
+            destination: AudioBatchDestination::Track { track, start },
+            new_track_gain: None,
+            warp: hex_project::AudioImportWarp::Off,
+            audition_timing: Some(timing),
+        })
+        .unwrap();
+    entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    let target = hex_engine::playback::LivePasteTarget {
+        track,
+        start,
+        launch_frame,
+    };
+    h.audio.as_mut().unwrap().control.trigger_live_paste_window(
+        target,
+        head.clone(),
+        epoch,
+        revision + 1,
+    );
+    let stale = h.render();
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .trigger_live_paste_window(target, head, epoch, revision);
+    let before_commit = h.render();
+    resume.send(()).unwrap();
+    let pasted = h.next();
+    assert!(pasted.error.is_none(), "{:?}", pasted.error);
+    assert_eq!(stale, [[0.0; 2]; 64]);
+    assert_eq!(
+        before_commit[0], [0.75; 2],
+        "V must sound before publication"
+    );
+    assert_eq!(before_commit[1..], [[0.25; 2]; 63]);
     let (applied, _) = h.applied(applied);
     assert_eq!(pasted.state.project.assets().count(), 1);
-    assert_eq!(fingerprint(&pasted), original);
+    assert_eq!(verified(&pasted), original);
     let clips = pasted.state.project.track(track).unwrap().clips();
     assert_eq!(clips.len(), 2);
     assert!(
@@ -2396,15 +2446,11 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
             && clip.start() == start
             && clip.duration() == 32_768)
     );
-    // Allow the 5 ms route fade to finish before checking the mono fixture.
-    for _ in 0..4 {
-        h.render();
+    // The edit must reserve the performance page before taking over.
+    for _ in 0..6 {
+        let block = h.render();
+        assert_eq!(block, [[0.25; 2]; 64], "streamed handoff broke the hit");
     }
-    assert!(
-        h.render()
-            .iter()
-            .all(|frame| (frame[0] - 0.25).abs() < 0.001)
-    );
 
     // Undo restores the original placement without recycling the new clip ID.
     let mut expected = imported.state.project.snapshot();
@@ -2503,6 +2549,7 @@ fn late_browser_audition(quantized: bool, looped: bool) {
             active_gesture: false,
         },
         Some(BrowserAuditionTiming {
+            live_paste: None,
             output_identity: h.audio.as_ref().unwrap().control.output_identity().unwrap(),
             grid,
             transport_epoch: h
@@ -2604,6 +2651,7 @@ fn late_browser_audition(quantized: bool, looped: bool) {
         let epoch = client.status().unwrap().transport_epoch.load(Acquire);
         let revision = client.status().unwrap().applied_revision.load(Acquire);
         let timing = BrowserAuditionTiming {
+            live_paste: None,
             output_identity: client.control.output_identity().unwrap(),
             grid: ResolvedInputGrid::off(),
             transport_epoch: epoch,
@@ -2727,6 +2775,7 @@ fn browser_insert_audition_keeps_superseded_tracks_silent_on_the_actual_callback
                 active_gesture: false,
             },
             Some(BrowserAuditionTiming {
+                live_paste: None,
                 output_identity: h.audio.as_ref().unwrap().control.output_identity().unwrap(),
                 grid: ResolvedInputGrid::off(),
                 transport_epoch: status.transport_epoch.load(Acquire),
@@ -2786,6 +2835,7 @@ fn browser_insert_audition_does_not_follow_a_restarted_output_with_the_same_epoc
             active_gesture: false,
         },
         Some(BrowserAuditionTiming {
+            live_paste: None,
             output_identity: original,
             grid: ResolvedInputGrid::off(),
             transport_epoch: epoch,
@@ -2863,6 +2913,7 @@ fn browser_insert_audition_replaces_the_voice_and_does_not_restart_after_stop() 
                 active_gesture: false,
             },
             Some(BrowserAuditionTiming {
+                live_paste: None,
                 output_identity: h.audio.as_ref().unwrap().control.output_identity().unwrap(),
                 grid: ResolvedInputGrid::off(),
                 transport_epoch: epoch,

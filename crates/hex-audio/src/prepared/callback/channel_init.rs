@@ -11,7 +11,8 @@ use crate::prepared::*;
 /// publication custody, native plugin bank, capture/preview engines, and
 /// transport/diagnostics.
 pub struct Callback {
-    pub(super) taps: Consumer<LiveTap>,
+    pub(super) taps: Consumer<TapMessage>,
+    pub(super) return_tap: Producer<LiveWindow>,
     pub(in crate::prepared) custody: PublicationCustody,
     pub(in crate::prepared) plugins: NativePluginBank,
     pub(in crate::prepared) capture: CaptureAndPreview,
@@ -91,7 +92,12 @@ pub(crate) fn channel_with_interface_and_buffer(
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     let (returning_native_endpoints, native_endpoint_returns) =
         RingBuffer::new(NATIVE_ENDPOINT_QUEUE_CAPACITY);
-    let (taps, live_taps) = RingBuffer::new(1);
+    let (send, live_taps) = RingBuffer::new(1);
+    let (return_tap, retired_taps) = RingBuffer::new(1);
+    let taps = TapSender {
+        send,
+        retired: retired_taps,
+    };
     let (commands, events) = RingBuffer::new(COMMANDS);
     let (trace_writer, trace_reader) = audio_diagnostics::channel();
     let mut status = Status::try_new()?;
@@ -126,8 +132,11 @@ pub(crate) fn channel_with_interface_and_buffer(
         .and_then(|n| n.checked_add(std::mem::size_of_val(commands.buffer())))
         .and_then(|n| {
             n.checked_add(crate::native_callback_owner::ChannelStorage::ring_bytes::<
-                LiveTap,
-            >(1)?)
+                TapMessage,
+            >(1)?)?
+                .checked_add(crate::native_callback_owner::ChannelStorage::ring_bytes::<
+                    LiveWindow,
+                >(1)?)
         })
         .and_then(|n| n.checked_add(trace_writer.storage_bytes()?))
         .ok_or(Invalid("command queue storage overflow"))?;
@@ -183,6 +192,7 @@ pub(crate) fn channel_with_interface_and_buffer(
         },
         Callback {
             taps: live_taps,
+            return_tap,
             audition_stop: transport_fade::AuditionStop::default(),
             custody: PublicationCustody::new(incoming, returning, candidate_root),
             plugins: NativePluginBank::new(

@@ -5,7 +5,7 @@
 use super::{BrowserItemKey, EditorMode, EditorView};
 use crate::editor::pending_edit::{Disposition, Receipt};
 use gpui::Context;
-use hex_engine::playback::BrowserAuditionTiming;
+use hex_engine::playback::{BrowserAuditionTiming, LivePasteTarget, LivePasteWindow};
 use hex_session::import_batch::AudioBatchDestination;
 use hex_session::import_batch_decode::{AudioBatchContext, AudioBatchControl};
 use hex_session::service::Request;
@@ -111,6 +111,76 @@ impl BrowserInsertionFlight {
     }
 }
 
+/// The active mark owns at most one prepared head. Replacing the mark drops
+/// its task and result, so late reads cannot supply a different sample.
+pub(in crate::editor) struct MarkedWindow {
+    ready: Arc<std::sync::OnceLock<LivePasteWindow>>,
+    _task: gpui::Task<()>,
+}
+
+impl MarkedWindow {
+    fn prepare(
+        view: &EditorView,
+        source: &PendingBrowserInsertionSource,
+        cx: &gpui::App,
+    ) -> Option<Self> {
+        let state = view.state.as_ref()?;
+        let rate = state.project.sample_rate();
+        enum Source {
+            Browser(PathBuf),
+            Project(hex_session::VerifiedAudioFile),
+        }
+        let source = match source {
+            PendingBrowserInsertionSource::AudioFile(path) => Source::Browser(path.clone()),
+            PendingBrowserInsertionSource::ProjectSample(asset) => {
+                let hex_session::AudioSourceBinding::VerifiedFile(file) = state
+                    .canonical_audio_source
+                    .as_ref()?
+                    .sources()
+                    .get(asset)?
+                else {
+                    return None;
+                };
+                Source::Project(file.clone())
+            }
+        };
+        let ready = Arc::new(std::sync::OnceLock::new());
+        let target = Arc::downgrade(&ready);
+        let task = cx.background_executor().spawn(async move {
+            let cancelled = || target.strong_count() == 0;
+            let head = match source {
+                Source::Project(file) => file.live_paste_window(cancelled).ok(),
+                Source::Browser(path) => Self::read_browser_head(path, rate, cancelled),
+            };
+            if let (Some(target), Some(head)) = (target.upgrade(), head) {
+                let _ = target.set(head);
+            }
+        });
+        Some(Self { ready, _task: task })
+    }
+
+    fn read_browser_head(
+        path: PathBuf,
+        rate: u32,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<LivePasteWindow> {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut source = super::PreviewWindowSource::open(path, rate, &cancel).ok()?;
+        let count = source
+            .output_frames()
+            .min(LivePasteWindow::MAX_FRAMES as u64) as usize;
+        let mut frames = Vec::with_capacity(count);
+        while frames.len() < count {
+            if cancelled() {
+                return None;
+            }
+            let len = (count - frames.len()).min(super::BROWSER_PREVIEW_WINDOW_FRAMES);
+            frames.extend(source.read_window(frames.len() as u64, len, &cancel).ok()?);
+        }
+        LivePasteWindow::new(rate, &frames).ok()
+    }
+}
+
 impl EditorView {
     pub(in crate::editor) fn marked_browser_sample_focused(&self, window: &gpui::Window) -> bool {
         self.browser.marked_sample.is_some()
@@ -149,9 +219,11 @@ impl EditorView {
         self.browser.marked_asset = None;
         if toggle && self.browser.marked_sample.as_ref() == Some(&source) {
             self.browser.marked_sample = None;
+            self.browser.marked_window = None;
             self.status = "sample mark cleared".into();
         } else {
             self.status = "sample marked · v to place".into();
+            self.browser.marked_window = MarkedWindow::prepare(self, &source, cx);
             self.browser.marked_sample = Some(source);
         }
         cx.notify();
@@ -516,12 +588,13 @@ impl EditorView {
                 && status.playing.load(Acquire)
                 && status.transport_epoch.load(Acquire) == epoch)
                 .then_some(BrowserAuditionTiming {
+                    live_paste: None,
                     grid,
                     output_identity,
                     transport_epoch: epoch,
                 })
         });
-        let insertion = PendingBrowserInsertion {
+        let mut insertion = PendingBrowserInsertion {
             live_launch,
             project_generation: self.project_generation,
             source,
@@ -530,6 +603,34 @@ impl EditorView {
             start,
             audition_timing,
         };
+        // Monitor at admission, including when another placement owns the worker.
+        // Each edit carries its own launch receipt through the insertion FIFO.
+        if insertion.warp == hex_project::AudioImportWarp::Off
+            && let Some(launch_frame) = insertion.live_launch
+            && let Some(timing) = insertion.audition_timing.as_mut()
+            && let Some(head) = self
+                .browser
+                .marked_window
+                .as_ref()
+                .and_then(|mark| mark.ready.get())
+            && let Some(destination) = state.project.track(track)
+            && !destination.is_group()
+            && destination.frozen().is_none()
+            && let Some(applied) = status.map(|s| s.applied_revision.load(Acquire))
+            && let Some(audio) = self.audio.as_mut()
+        {
+            audio.control.trigger_live_paste_window(
+                LivePasteTarget {
+                    track,
+                    start,
+                    launch_frame,
+                },
+                head.for_press(timing),
+                timing.transport_epoch,
+                applied,
+            );
+            insertion.live_launch = None;
+        }
         self.error = None;
         if queued {
             self.browser.pending_insertions.push_back(insertion);

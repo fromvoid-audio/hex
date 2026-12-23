@@ -302,7 +302,8 @@ pub(crate) fn worker_publication_queue_storage_quote() -> Option<usize> {
         .checked_add(ChannelStorage::ring_bytes::<ReturnedPublication>(RETIRED)?)?
         .checked_add(native_endpoint_queue_bytes)?
         .checked_add(ChannelStorage::ring_bytes::<QueuedCommand>(COMMANDS)?)?
-        .checked_add(ChannelStorage::ring_bytes::<LiveTap>(1)?)?
+        .checked_add(ChannelStorage::ring_bytes::<TapMessage>(1)?)?
+        .checked_add(ChannelStorage::ring_bytes::<LiveWindow>(1)?)?
         .checked_add(ChannelStorage::ring_bytes::<AudioDiagnosticEvent>(
             audio_diagnostics::TRACE_CAPACITY,
         )?)?

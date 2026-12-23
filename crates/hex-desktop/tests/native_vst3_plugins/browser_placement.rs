@@ -71,6 +71,7 @@ fn check_browser_insert_contention(case: Contention) {
     let status = audio.status().unwrap();
     let start = status.position.load(Acquire);
     let timing = BrowserAuditionTiming {
+        live_paste: None,
         output_identity: audio.control.output_identity().unwrap(),
         transport_epoch: status.transport_epoch.load(Acquire),
         grid: hex_project::ResolvedInputGrid::off(),

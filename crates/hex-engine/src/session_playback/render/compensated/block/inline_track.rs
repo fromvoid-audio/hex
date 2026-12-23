@@ -158,6 +158,7 @@ impl SessionPlayback {
                             pages.as_deref_mut(),
                             SourceStage::audio(
                                 self.aux_routers.browser_audition.voices.for_track(&route),
+                                self.aux_routers.browser_audition.window.as_ref(),
                             ),
                         )?;
                     }

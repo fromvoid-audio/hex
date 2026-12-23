@@ -22,24 +22,30 @@ pub(in crate::session_playback::render) struct RouteSourceContext<'a, T> {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::session_playback::render) enum SourceStage {
+pub(in crate::session_playback::render) enum SourceStage<'a> {
     Whole,
     Audio,
-    Audition(browser_audition::Voices),
+    Audition(
+        browser_audition::Voices,
+        Option<&'a crate::playback::LivePasteWindow>,
+    ),
     Instrument,
 }
 
-impl SourceStage {
-    pub(in crate::session_playback::render) fn audio(audition: browser_audition::Voices) -> Self {
+impl<'a> SourceStage<'a> {
+    pub(in crate::session_playback::render) fn audio(
+        audition: browser_audition::Voices,
+        window: Option<&'a crate::playback::LivePasteWindow>,
+    ) -> Self {
         if audition.is_empty() {
             Self::Audio
         } else {
-            Self::Audition(audition)
+            Self::Audition(audition, window)
         }
     }
 
     pub(in crate::session_playback::render) fn is_audio(self) -> bool {
-        matches!(self, Self::Audio | Self::Audition(_))
+        matches!(self, Self::Audio | Self::Audition(..))
     }
 }
 
@@ -102,14 +108,14 @@ pub(in crate::session_playback::render) fn render_route_source_chunk<
         pages.as_deref_mut(),
         stage,
     )?;
-    if let SourceStage::Audition(audition) = stage
+    if let SourceStage::Audition(audition, window) = stage
         && let Some(track) = revision.arrangement().tracks().get(index)
         && track.audio_content_enabled()
     {
         if !matches!(route.owner, RouteOwner::Arrangement) {
-            audition.add_committed(track, performance_frame, output);
+            audition.add_committed(track, performance_frame, output, pages.as_deref_mut());
         }
-        audition.add_early(revision.arrangement(), performance_frame, output);
+        audition.add_early(revision.arrangement(), window, performance_frame, output);
     }
     let Some(release) = route.audio_release else {
         return Ok(());
@@ -212,7 +218,7 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
     };
     match route.owner {
         RouteOwner::Arrangement => {
-            if let SourceStage::Audition(audition) = stage {
+            if let SourceStage::Audition(audition, _) = stage {
                 return audition
                     .arrangement(
                         track,
@@ -332,7 +338,7 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                         )
                     }
                 }
-                SourceStage::Audio | SourceStage::Audition(_) => {
+                SourceStage::Audio | SourceStage::Audition(..) => {
                     if let Some(page_provider) = pages.as_deref_mut() {
                         track.render_audio_additive_with_pages(
                             arrangement_frame,

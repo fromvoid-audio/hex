@@ -146,11 +146,27 @@ impl Client {
         epoch: u64,
         revision: u64,
     ) {
+        self.send_tap(LiveTap::Resident(tap), epoch, revision);
+    }
+
+    /// Monitor a bounded attack prepared when the sample was marked.
+    pub fn trigger_live_paste_window(
+        &mut self,
+        target: hex_engine::playback::LivePasteTarget,
+        window: LiveWindow,
+        epoch: u64,
+        revision: u64,
+    ) {
+        self.send_tap(LiveTap::Window(target, window), epoch, revision);
+    }
+
+    fn send_tap(&mut self, tap: LiveTap, epoch: u64, revision: u64) {
         if let Some(endpoints) = self.endpoints.owner_mut()
             && endpoints.status.client_exposed.load(Acquire)
             && endpoints.status.playing.load(Acquire)
         {
-            let _ = endpoints.taps.push((revision, epoch, tap));
+            let _ = endpoints.taps.retired.pop();
+            let _ = endpoints.taps.send.push((revision, epoch, tap));
         }
     }
 

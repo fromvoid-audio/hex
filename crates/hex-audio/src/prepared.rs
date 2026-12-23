@@ -47,8 +47,18 @@ use std::time::Instant;
 // is needed when a later post-cut ticket remains queued.
 const COMMANDS: usize = 32;
 
-// Applied graph revision, transport epoch and a non-owning PCM trigger.
-type LiveTap = (u64, u64, hex_engine::playback::LivePaste);
+// One opportunistic tap per callback. Reserve the return slot before taking
+// a window so stale and displaced PCM always leave on the control side.
+type LiveWindow = hex_engine::playback::LivePasteWindow;
+enum LiveTap {
+    Resident(hex_engine::playback::LivePaste),
+    Window(hex_engine::playback::LivePasteTarget, LiveWindow),
+}
+type TapMessage = (u64, u64, LiveTap);
+struct TapSender {
+    send: Producer<TapMessage>,
+    retired: Consumer<LiveWindow>,
+}
 
 mod action_outcomes;
 mod audible_clock;

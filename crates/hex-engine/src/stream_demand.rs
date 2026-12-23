@@ -97,6 +97,27 @@ pub(crate) fn visit_page_range(
 }
 
 impl Clip {
+    pub(crate) fn visit_stream_demand(
+        &self,
+        start: u64,
+        end: u64,
+        visit: &mut impl FnMut(StreamPageExtent) -> Result<(), Invalid>,
+    ) -> Result<(), Invalid> {
+        let mut result = Ok(());
+        self.visit_streamed_spans(start, end, |source, span| {
+            let first = if span.reversed {
+                span.source_frame.checked_sub((span.count - 1) as u64)
+            } else {
+                Some(span.source_frame)
+            };
+            result = first
+                .ok_or(Invalid("reverse stream demand underflow"))
+                .and_then(|first| visit_page_range(source, first, span.count, visit));
+            if result.is_ok() { span.count } else { 0 }
+        });
+        result
+    }
+
     // Returning the actual consumed width preserves legacy rendering semantics.
     pub(crate) fn visit_streamed_spans(
         &self,
@@ -219,17 +240,7 @@ impl Track {
                 if result.is_err() {
                     return;
                 }
-                clip.visit_streamed_spans(start, end, |source, span| {
-                    let first = if span.reversed {
-                        span.source_frame.checked_sub((span.count - 1) as u64)
-                    } else {
-                        Some(span.source_frame)
-                    };
-                    result = first
-                        .ok_or(Invalid("reverse stream demand underflow"))
-                        .and_then(|first| visit_page_range(source, first, span.count, visit));
-                    if result.is_ok() { span.count } else { 0 }
-                });
+                result = clip.visit_stream_demand(start, end, visit);
             },
         );
         result

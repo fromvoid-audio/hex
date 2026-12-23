@@ -67,7 +67,21 @@ impl Playback {
             .is_some_and(|session| session.trigger_live_paste(tap))
     }
 
-    /// Arm the resident clip in this exact candidate. Audio remains owned by
+    /// Start a preloaded mark before publication. Swap the previous window
+    /// back to the caller for control-side retirement, even on refusal.
+    pub fn trigger_live_paste_window(
+        &mut self,
+        track: hex_project::TrackId,
+        start: u64,
+        launch_frame: u64,
+        window: &mut Option<LivePasteWindow>,
+    ) {
+        if let Some(session) = self.runtime.session_mut() {
+            session.trigger_live_paste_window(track, start, launch_frame, window);
+        }
+    }
+
+    /// Arm the clip in this exact candidate. Audio remains owned by
     /// the prepared revision; the gesture carries only track, placement and grid.
     pub fn arm_browser_audition(
         &mut self,

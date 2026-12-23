@@ -1019,6 +1019,7 @@ fn active_browser_insert_blocks_match_single_frames_through_launch_finish_and_wr
                 track,
                 247,
                 crate::playback::BrowserAuditionTiming {
+                    live_paste: None,
                     output_identity: 7,
                     grid: grid.clone(),
                     transport_epoch: 1,
@@ -1090,6 +1091,7 @@ fn completed_browser_insert_audition_restores_compensated_blocks() {
         f.tracks[0],
         0,
         crate::playback::BrowserAuditionTiming {
+            live_paste: None,
             output_identity: 7,
             grid: ResolvedInputGrid::off(),
             transport_epoch: 1,
@@ -1124,6 +1126,7 @@ fn completed_browser_insert_audition_restores_compensated_blocks() {
             f.tracks[0],
             0,
             crate::playback::BrowserAuditionTiming {
+                live_paste: None,
                 grid,
                 output_identity: 7,
                 transport_epoch: 1,

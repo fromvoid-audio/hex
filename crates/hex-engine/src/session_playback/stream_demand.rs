@@ -375,6 +375,12 @@ impl SessionPlayback {
         let window = demand
             .window
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+        // Browser audition follows the performance clock independently of
+        // scalar delay history, including on an uncompensated graph.
+        if !fenced_restart && window.frames != 0 {
+            self.visit_audition_pages(&window, Some(previous), visit)
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+        }
         Ok((window, report))
     }
 
