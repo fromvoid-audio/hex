@@ -593,6 +593,42 @@ mod tests {
     }
 
     #[test]
+    fn parent_switch_does_not_advance_child_bypass() {
+        let lane = |start, end, beat| DeviceAutomation {
+            read_selection: AutomationReadSelection::Authored,
+            target: DeviceAutomationTarget::HostBypass,
+            vst3_class: None,
+            points: vec![
+                AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(start).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                },
+                AutomationPoint {
+                    beat: BeatTime::from_quarters(beat).unwrap(),
+                    value: AutomationValue::new(end).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+            touch: Vec::new(),
+        };
+        let parent = lane(1.0, 0.0, 3);
+        let child = lane(0.0, 1.0, 4);
+        let merged =
+            merge_host_bypass_lanes(&[Some((false, &parent))], (false, Some(&child))).unwrap();
+        for (beat, expected) in [(2, 1.0), (3, 0.0), (4, 1.0)] {
+            assert_eq!(
+                merged
+                    .value_at(BeatTime::from_quarters(beat).unwrap())
+                    .unwrap()
+                    .get(),
+                expected,
+                "beat {beat}"
+            );
+        }
+    }
+
+    #[test]
     fn processing_bypass_disables_track_and_main_effects_while_preserving_instruments() {
         use crate::{PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
         use hex_lattice_contract::{ParameterId, ParameterValue};
