@@ -1459,6 +1459,72 @@ fn one_new_aborts_when_an_admitted_edit_is_refused_before_confirmation(cx: &mut 
 }
 
 #[gpui::test]
+fn latched_mute_stays_with_its_document_until_disarmed(cx: &mut TestAppContext) {
+    use hex_session::DocumentAudioMode::Resident;
+    let mut fixture = crate::editor::worker_ui_fixture::open_with_section_support(
+        cx,
+        vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "take".into(),
+            },
+        )],
+        false,
+        true,
+    );
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        view.recording.console_automation.latch_for_test();
+        view.toggle_play();
+    });
+    let mut settle = |cx: &mut TestAppContext| {
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            if editor.update(cx, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "{:?}", view.error);
+                view.current_pass_clock().is_some() && !view.edit_pending()
+            }) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    };
+    settle(cx);
+    cx.update_window(fixture.handle, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+            view.recording.mode.set_normal_record(true);
+            view.toggle_automation_record();
+            view.toggle_mute(track);
+            assert!(view.recording.console_automation.has_latched());
+            assert!(view.start_open_picker().is_none());
+            view.choose_project("other.hex".into(), Resident);
+            assert!(view.persistence.pending_open_path.is_none());
+            view.new_project(Resident, window, cx);
+            assert!(!view.persistence.project_open.busy());
+            assert!(view.recording.console_automation.has_latched());
+            view.error = None;
+            view.toggle_normal_record();
+        });
+    })
+    .unwrap();
+    settle(cx);
+    editor.update(cx, |view, _| {
+        assert!(
+            !view.state.as_ref().unwrap().project.tracks()[0]
+                .mute_lane()
+                .is_empty()
+        );
+        let (generation, serial) = view.start_open_picker().expect("finished recording");
+        assert!(view.finish_open_picker(generation, serial));
+        view.stop();
+    });
+    fixture.finish(cx);
+}
+
+#[gpui::test]
 fn audio_recording_blocks_document_actions_overlay_blocks_ab_and_cancel_drains_queued_open(
     cx: &mut TestAppContext,
 ) {
