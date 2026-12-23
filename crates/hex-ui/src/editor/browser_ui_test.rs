@@ -193,6 +193,10 @@ fn windowed_audition_matches_resident_pcm(cx: &mut TestAppContext, rate: u32, fr
         view.browser.section = BrowserSection::Samples;
         view.browser.loading = false;
         view.browser.error = None;
+        // Compare unscaled PCM across window boundaries and resampling.
+        view.surfaces
+            .browser
+            .update(cx, |surface, _| surface.state.audition_gain = 1.0);
         view.play_browser_sample_from(path, fraction, cx);
         assert!(
             view.browser.playback_in_flight.is_some(),

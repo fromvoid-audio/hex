@@ -477,6 +477,9 @@ fn browser_audition_volume_drag_preserves_playback_position_and_selection_level(
         view.browser.auto_audition = false;
         view.refresh_browser_tree(cx);
         view.browser.playback_fraction = 0.25;
+        view.surfaces
+            .browser
+            .update(cx, |surface, _| surface.state.audition_gain = 1.0);
         cx.notify();
     });
     visual.run_until_parked();

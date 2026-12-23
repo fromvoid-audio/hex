@@ -55,7 +55,7 @@ pub(in crate::editor) struct BrowserSurfaceState {
 impl Default for BrowserSurfaceState {
     fn default() -> Self {
         Self {
-            audition_gain: 1.0,
+            audition_gain: 10_f32.powf(-12.0 / 20.0),
             audition_gain_dragging: false,
         }
     }

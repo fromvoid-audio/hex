@@ -1,5 +1,8 @@
 use super::*;
 
+// −12 dB expressed as a linear amplitude.
+const PREVIEW_GAIN: f32 = 0.251_188_64;
+
 #[gpui::test]
 fn consumed_browser_search_key_is_redacted_from_action_diagnostics(cx: &mut TestAppContext) {
     let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
@@ -142,6 +145,8 @@ fn browser_audition_stage_diagnostics_capture_windowed_and_fallback_timings_with
         view.play_browser_sample_from(adpcm_path, 0.0, cx);
         assert!(view.browser.playback_pending.is_some());
         let client = &mut view.audio.as_mut().unwrap().control;
+        // The recorder restores unity when it takes the preview output.
+        client.preview_set_gain(1.0).unwrap();
         let token = client.preview_request().unwrap();
         client
             .preview_publish(
@@ -277,7 +282,7 @@ fn browser_windowed_audition_supersession_wakes_backpressure_wait_without_timer_
         visual.run_until_parked();
         let mut frame = [[0.0; 2]; 1];
         backend.render(&mut frame).unwrap();
-        if frame == [[4_000.0 / 32_768.0; 2]; 1] {
+        if frame == [[4_000.0 / 32_768.0 * PREVIEW_GAIN; 2]; 1] {
             break;
         }
         assert!(
@@ -303,7 +308,7 @@ fn browser_windowed_audition_supersession_wakes_backpressure_wait_without_timer_
     backend.render(&mut frame).unwrap();
     assert_eq!(
         frame,
-        [[12_000.0 / 32_768.0; 2]; 1],
+        [[12_000.0 / 32_768.0 * PREVIEW_GAIN; 2]; 1],
         "replacement sample must start immediately without waiting for the old 5 ms backpressure timer"
     );
     editor.read_with(&visual, |view, _| {
@@ -360,7 +365,7 @@ fn browser_windowed_audition_supersession_and_stop_silence_the_old_source(cx: &m
         visual.run_until_parked();
         let mut frame = [[0.0; 2]; 1];
         backend.render(&mut frame).unwrap();
-        if frame == [[4_000.0 / 32_768.0; 2]; 1] {
+        if frame == [[4_000.0 / 32_768.0 * PREVIEW_GAIN; 2]; 1] {
             break;
         }
         assert!(
@@ -379,7 +384,7 @@ fn browser_windowed_audition_supersession_and_stop_silence_the_old_source(cx: &m
         let mut frame = [[0.0; 2]; 1];
         backend.render(&mut frame).unwrap();
         assert!(
-            frame == [[0.0; 2]; 1] || frame == [[8_000.0 / 32_768.0; 2]; 1],
+            frame == [[0.0; 2]; 1] || frame == [[8_000.0 / 32_768.0 * PREVIEW_GAIN; 2]; 1],
             "old source returned after supersession"
         );
         let playing = editor.read_with(&visual, |view, _| {
@@ -393,7 +398,7 @@ fn browser_windowed_audition_supersession_and_stop_silence_the_old_source(cx: &m
                 == Phase::Playing
         });
         if playing {
-            assert_eq!(frame, [[8_000.0 / 32_768.0; 2]; 1]);
+            assert_eq!(frame, [[8_000.0 / 32_768.0 * PREVIEW_GAIN; 2]; 1]);
             break;
         }
         assert!(
@@ -448,7 +453,7 @@ fn browser_windowed_audition_reports_source_change_and_stops(cx: &mut TestAppCon
         visual.run_until_parked();
         let mut frame = [[0.0; 2]; 1];
         backend.render(&mut frame).unwrap();
-        if frame == [[4_000.0 / 32_768.0; 2]; 1] {
+        if frame == [[4_000.0 / 32_768.0 * PREVIEW_GAIN; 2]; 1] {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "source did not start");
@@ -615,7 +620,10 @@ fn browser_adpcm_audition_keeps_resident_fallback(cx: &mut TestAppContext) {
                 == Phase::Playing
         });
         if playing {
-            assert_eq!(frame[0], expected.frames()[0]);
+            assert_eq!(
+                frame[0],
+                expected.frames()[0].map(|sample| sample * PREVIEW_GAIN)
+            );
             break;
         }
         assert!(
@@ -671,7 +679,8 @@ fn browser_adpcm_audition_keeps_resident_fallback(cx: &mut TestAppContext) {
     let mut frame = [[0.0; 2]; 1];
     backend.render(&mut frame).unwrap();
     assert_eq!(
-        frame, [[0.75; 2]; 1],
+        frame,
+        [[0.75 * PREVIEW_GAIN; 2]; 1],
         "late decode failure silenced the newer audition"
     );
     editor.update(&mut visual, |view, _| {
@@ -768,7 +777,7 @@ fn stale_browser_audition_cannot_cancel_a_replacement_output_or_request(cx: &mut
     loop {
         visual.run_until_parked();
         backend.render(&mut frame).unwrap();
-        if frame == [[4_000.0 / 32_768.0; 2]; 1] {
+        if frame == [[4_000.0 / 32_768.0 * PREVIEW_GAIN; 2]; 1] {
             break;
         }
         assert!(
@@ -796,7 +805,7 @@ fn stale_browser_audition_cannot_cancel_a_replacement_output_or_request(cx: &mut
             .advance_clock(std::time::Duration::from_millis(5));
         visual.run_until_parked();
         backend.render(&mut frame).unwrap();
-        if frame == [[0.875; 2]; 1] {
+        if frame == [[0.875 * PREVIEW_GAIN; 2]; 1] {
             replacement_started = true;
         } else {
             assert!(
@@ -840,7 +849,7 @@ fn windowed_browser_audition_handles_device_fault_and_output_replacement(cx: &mu
         visual.run_until_parked();
         let mut frame = [[0.0; 2]; 1];
         backend.render(&mut frame).unwrap();
-        if frame == [[4_000.0 / 32_768.0; 2]; 1] {
+        if frame == [[4_000.0 / 32_768.0 * PREVIEW_GAIN; 2]; 1] {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "source did not start");
@@ -1414,7 +1423,7 @@ fn browser_audition_sync_starts_on_the_applied_beat_and_scrubbing_bypasses_sync(
             let mut frame = [[0.0; 2]; 1];
             backend.render(&mut frame).unwrap();
             if frame[0][0] != 0.0 {
-                assert_eq!(frame, [[expected; 2]; 1]);
+                assert_eq!(frame, [[expected * PREVIEW_GAIN; 2]; 1]);
                 break;
             }
             assert!(
