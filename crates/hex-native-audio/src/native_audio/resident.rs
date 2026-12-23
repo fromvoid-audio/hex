@@ -183,7 +183,7 @@ impl Resident {
         control: &mut hex_audio::prepared::PublicationControl,
         context: AudioSourceContext,
         key: hex_session::device_gesture::GestureKey,
-        batch: hex_engine::NativeTransientBatch,
+        batch: impl Into<hex_audio::live_parameter_preview::Value>,
     ) -> bool {
         use hex_audio::live_parameter_preview::Target;
         if self.pending.is_some() {

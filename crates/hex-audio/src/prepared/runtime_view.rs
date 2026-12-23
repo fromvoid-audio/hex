@@ -424,11 +424,14 @@ impl RuntimeMut<'_> {
     }
     pub(super) fn set_live_parameter_preview(
         &mut self,
-        batch: hex_lattice::NativeTransientBatch,
+        batch: crate::live_parameter_preview::Value,
     ) -> Result<(), Invalid> {
-        match self {
-            Self::Ordinary(p) => p.set_live_parameter_preview(batch),
-            Self::Eligible(p) => p.set_live_parameter_preview(batch),
+        use crate::live_parameter_preview::Value;
+        match (self, batch) {
+            (Self::Ordinary(p), Value::Device(batch)) => p.set_live_parameter_preview(batch),
+            (Self::Eligible(p), Value::Device(batch)) => p.set_live_parameter_preview(batch),
+            (Self::Ordinary(p), Value::TrackGain(gain)) => p.set_track_gain_preview(gain),
+            (Self::Eligible(p), Value::TrackGain(gain)) => p.set_track_gain_preview(gain),
         }
     }
     pub(super) fn release_live_parameter_preview(&mut self) {

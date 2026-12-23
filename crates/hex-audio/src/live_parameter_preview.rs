@@ -13,7 +13,7 @@
 //!   or dropping terminal `Clear`.
 //! - Each callback quantum drains at most `MAX_COMMANDS_PER_BLOCK = 32` queued
 //!   commands, coalescing consecutive `Set` updates for the same target so only
-//!   the latest `NativeTransientBatch` is validated and applied once per block.
+//!   the latest preview value is validated and applied once per block.
 //! - Source fencing checks `AppliedAudioSource` (output identity, project
 //!   generation, audio revision) on both control and callback; any replacement
 //!   graph publication, closing output, or output fault clears active preview
@@ -23,6 +23,20 @@ use hex_lattice::NativeTransientBatch;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::VecDeque;
 use std::sync::{Arc, atomic::Ordering::Acquire};
+
+/// Device and fader changes share one gesture owner, queue and terminal clear.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // Inline Copy payloads keep the callback allocation-free.
+pub enum Value {
+    Device(NativeTransientBatch),
+    TrackGain(hex_engine::TrackGainPreview),
+}
+
+impl From<NativeTransientBatch> for Value {
+    fn from(batch: NativeTransientBatch) -> Self {
+        Self::Device(batch)
+    }
+}
 
 pub const COMMAND_CAPACITY: usize = 32;
 pub const RECEIPT_CAPACITY: usize = 64;
@@ -68,7 +82,7 @@ enum Command {
     Set {
         target: Target,
         sequence: u64,
-        batch: NativeTransientBatch,
+        batch: Value,
     },
     Clear {
         target: Target,
@@ -82,7 +96,7 @@ pub(crate) enum Action {
     Set {
         target: Target,
         sequence: u64,
-        batch: NativeTransientBatch,
+        batch: Value,
     },
     // Only an explicit clear on a valid output may ramp back to authored gain.
     Release,
@@ -194,18 +208,17 @@ impl Control {
         }
     }
 
-    /// Stage a live-preview `NativeTransientBatch` for `target`.
+    /// Stage a live preview for `target`.
     ///
     /// Returns the assigned monotonic sequence number on acceptance. Never
     /// blocks: if the bounded ring is momentarily full, retains the latest
     /// `Set` in `pending_set` without disturbing queued terminal `Clear`s.
-    pub fn set(
-        &mut self,
-        target: Target,
-        batch: NativeTransientBatch,
-    ) -> Result<u64, RejectReason> {
+    pub fn set(&mut self, target: Target, batch: impl Into<Value>) -> Result<u64, RejectReason> {
         self.check_status(target)?;
-        if batch.validate_structure().is_err() || batch.is_empty() {
+        let batch = batch.into();
+        if let Value::Device(device) = batch
+            && (device.validate_structure().is_err() || device.is_empty())
+        {
             return Err(RejectReason::InvalidTarget);
         }
         let sequence = self
@@ -530,7 +543,7 @@ mod tests {
         assert!(!std::mem::needs_drop::<super::Command>());
         assert!(!std::mem::needs_drop::<super::Receipt>());
 
-        let (_editor, _media, revision, identity, node_id) = eq_fixture();
+        let (editor, _media, revision, identity, node_id) = eq_fixture();
         let (mut control, mut callback) = prepared::channel(48_000).unwrap();
         control
             .configure_device_resource_publication_on_control(
@@ -661,6 +674,32 @@ mod tests {
             .live_parameter_preview
             .drain_receipts(|r| receipts.push(r));
         assert!(receipts.contains(&Receipt::Cleared { target }));
+
+        let track = editor.project().tracks()[0].id();
+        assert!(hex_engine::TrackGainPreview::prepare(&revision, track, f32::NAN).is_none());
+        #[cfg(feature = "allocation-probe")]
+        {
+            let gain = hex_engine::TrackGainPreview::prepare(&revision, track, 0.0).unwrap();
+            control
+                .live_parameter_preview
+                .set(target, Value::TrackGain(gain))
+                .unwrap();
+            let measured = allocation_counter::measure(|| {
+                callback.begin_block();
+                callback.render(&mut live_block).unwrap();
+            });
+            assert_eq!(
+                (
+                    measured.count_total,
+                    measured.bytes_total,
+                    measured.count_current,
+                    measured.bytes_current
+                ),
+                (0, 0, 0, 0)
+            );
+            assert_eq!(live_block[255], [0.0; 2]);
+            assert_eq!(control.status.applied_revision.load(Acquire), pub_rev);
+        }
 
         // Replacement graph publication invalidates an active preview cleanly.
         let target2 = Target {

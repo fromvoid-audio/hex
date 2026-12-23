@@ -156,13 +156,26 @@ impl WorkerAudioSink for NativeAudioSink {
         self.plugins.take_parameter_observation()
     }
 
+    fn set_track_gain_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+        gain: hex_engine::TrackGainPreview,
+    ) -> bool {
+        self.sink_set_live_parameter_preview(
+            context,
+            key,
+            hex_audio::live_parameter_preview::Value::TrackGain(gain),
+        )
+    }
+
     fn set_live_parameter_preview(
         &mut self,
         context: AudioSourceContext,
         key: hex_session::device_gesture::GestureKey,
         batch: hex_engine::NativeTransientBatch,
     ) -> bool {
-        self.sink_set_live_parameter_preview(context, key, batch)
+        self.sink_set_live_parameter_preview(context, key, batch.into())
     }
 
     fn clear_live_parameter_preview(

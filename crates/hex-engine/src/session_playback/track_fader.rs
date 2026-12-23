@@ -36,6 +36,7 @@ pub(super) struct TrackFader {
     current: Frame,
     target: Frame,
     remaining: u32,
+    previewing: bool,
     removing: bool,
     automation_blend_start: Frame,
     automation_blend_remaining: u32,
@@ -54,6 +55,7 @@ impl TrackFader {
             current: gain,
             target: gain,
             remaining: 0,
+            previewing: false,
             removing: false,
             automation_blend_start: [0.0; 2],
             automation_blend_remaining: 0,
@@ -67,7 +69,15 @@ impl TrackFader {
         }
     }
 
+    /// Keep the route on the fader path after the ramp settles. The static
+    /// fast path still holds the committed mix until graph publication.
+    pub(super) fn preview(&mut self, target: Frame, sample_rate: u32) {
+        self.retarget(target, sample_rate);
+        self.previewing = true;
+    }
+
     pub(super) fn retarget(&mut self, target: Frame, sample_rate: u32) {
+        self.previewing = false;
         self.automation_blend_remaining = 0;
         self.automation_blend_total = 0;
         if self.target != target {
@@ -80,6 +90,7 @@ impl TrackFader {
     /// into an edited or newly enabled automated gain curve. Clears any static
     /// ramp so the handoff blend is the single transition owner.
     pub(super) fn begin_automation_handoff(&mut self, sample_rate: u32) {
+        self.previewing = false;
         let total = Self::fade_frames(sample_rate);
         self.automation_blend_start = self.current;
         self.automation_blend_remaining = total;
@@ -93,7 +104,8 @@ impl TrackFader {
     }
 
     pub(super) fn active(self) -> bool {
-        self.removing
+        self.previewing
+            || self.removing
             || self.remaining != 0
             || self.automation_blend_remaining != 0
             || self.muting
@@ -244,6 +256,7 @@ impl TrackFader {
     }
 
     pub(super) fn follow(&mut self, gain: Frame) {
+        self.previewing = false;
         self.current = gain;
         self.target = gain;
         self.remaining = 0;

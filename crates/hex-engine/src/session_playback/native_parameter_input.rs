@@ -40,6 +40,7 @@ pub(super) struct InlineTransient {
     pub(super) multi_processing: Option<MultiProcessing>,
     pub(super) multi_applications:
         [Option<NativeParameterApplication>; MAX_CONCURRENT_NATIVE_OVERRIDES],
+    gain_preview: Option<usize>,
     pub(super) live_preview: Option<hex_lattice::NativeTransientBatch>,
     pub(super) live_preview_processing: Option<crate::native_parameter_input::Processing>,
 }
@@ -54,6 +55,7 @@ impl Default for InlineTransient {
             multi_slots: [None; MAX_CONCURRENT_NATIVE_OVERRIDES],
             multi_processing: None,
             multi_applications: [None; MAX_CONCURRENT_NATIVE_OVERRIDES],
+            gain_preview: None,
             live_preview: None,
             live_preview_processing: None,
         }
@@ -754,6 +756,43 @@ impl crate::SessionPlayback {
         self.supports_source_instrument_preview(batch)
     }
 
+    pub(crate) fn set_track_gain_preview(
+        &mut self,
+        preview: crate::TrackGainPreview,
+    ) -> Result<(), Invalid> {
+        let arrangement = self.revision.arrangement();
+        let track = arrangement
+            .tracks()
+            .get(preview.index)
+            .filter(|t| t.canonical_track_id() == Some(preview.track) && !t.has_gain_automation())
+            .ok_or(Invalid("track gain preview target is not current"))?;
+        if self.handoff_policy.linear_arrangement_export
+            || self.route_state.track_faders[preview.index].is_removing()
+        {
+            return Err(Invalid("track gain preview is unavailable"));
+        }
+        let gain = track
+            .mix_with_live_override(0, Some(preview.gain), None, None)
+            .channel_gain();
+        let rate = arrangement.sample_rate();
+        if self.native_input.live_native_input.gain_preview != Some(preview.index) {
+            self.release_live_parameter_preview();
+        }
+        self.route_state.track_faders[preview.index].preview(gain, rate);
+        self.native_input.live_native_input.gain_preview = Some(preview.index);
+        Ok(())
+    }
+
+    fn release_track_gain_preview(&mut self) {
+        if let Some(index) = self.native_input.live_native_input.gain_preview.take() {
+            let arrangement = self.revision.arrangement();
+            self.route_state.track_faders[index].retarget(
+                arrangement.tracks()[index].mix().channel_gain(),
+                arrangement.sample_rate(),
+            );
+        }
+    }
+
     /// Validate and stage a bounded live-preview batch on the active runtime
     /// without recompiling or swapping the playback graph.
     pub fn set_live_parameter_preview(
@@ -789,6 +828,7 @@ impl crate::SessionPlayback {
         {
             chain.invalidate_transient_output_gain(previous.identity);
         }
+        self.release_track_gain_preview();
         self.native_input.live_native_input.live_preview = Some(batch);
         Ok(())
     }
@@ -811,6 +851,7 @@ impl crate::SessionPlayback {
         &mut self,
         end: impl FnOnce(&mut hex_lattice::NativeRuntimeChain, hex_lattice::ProcessorInstanceIdentity),
     ) {
+        self.release_track_gain_preview();
         if let Some(batch) = self.native_input.live_native_input.live_preview.take()
             && batch
                 .operation_for(hex_lattice_contract::DeviceAutomationTarget::HostOutputGain)

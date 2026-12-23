@@ -295,6 +295,15 @@ impl ObservedSink {
     }
 }
 impl WorkerAudioSink for ObservedSink {
+    fn set_track_gain_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+        gain: hex_engine::TrackGainPreview,
+    ) -> bool {
+        self.inner.set_track_gain_preview(context, key, gain)
+    }
+
     fn set_live_parameter_preview(
         &mut self,
         context: AudioSourceContext,
