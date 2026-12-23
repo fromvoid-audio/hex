@@ -545,6 +545,14 @@ fn device_error_aborts_a_queued_native_parameter_gesture() {
 
 #[test]
 fn native_input_successful_release_observes_actual_restoration_and_failure_never_applies() {
+    check_native_touch_end(|input, _| input.release().unwrap());
+    check_native_touch_end(|input, target| {
+        input.flush_owner(target.input.identity().owner()).unwrap()
+    });
+    check_native_touch_end(|input, _| input.flush_all().unwrap());
+}
+
+fn check_native_touch_end(end: impl FnOnce(&mut crate::native_parameter_input::Control, Target)) {
     let (mut control, mut callback, target) = fixture(false);
     control
         .native_parameter_input
@@ -558,7 +566,7 @@ fn native_input_successful_release_observes_actual_restoration_and_failure_never
         control.native_parameter_input.try_receipt(),
         Some(Receipt::Applied { .. })
     ));
-    control.native_parameter_input.release().unwrap();
+    end(&mut control.native_parameter_input, target);
     let rendered = render(&mut callback, &mut source);
     assert!(rendered.is_ok());
     assert_eq!(source, [[0.25, -0.5]]);
