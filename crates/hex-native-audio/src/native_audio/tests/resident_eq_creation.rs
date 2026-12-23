@@ -357,8 +357,10 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
             }
             if kind == NodeKind::Bell {
                 assert!(held > dry * 1.5, "owner={owner} held={held} dry={dry}");
-                // Drag the reserved node back to unity without replacing the graph.
-                node.gain_db = 0.0;
+                // Cross from boost to cut so stale audio and cancellation
+                // back to dry are independently observable.
+                node.gain_db = -12.0;
+                node.q = 1.5;
                 draft.node = node;
                 let moved = h.run(Request::device_gesture(GestureRequest::ChangeEqCreation {
                     key,
@@ -368,10 +370,7 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
                 assert!(moved.gesture_ack.unwrap().accepted);
                 assert_eq!(moved.state.project.snapshot(), before);
                 held = level(&h);
-                assert!(
-                    (held - dry).abs() < dry * 0.05,
-                    "owner={owner} held={held} dry={dry}"
-                );
+                assert!(held < dry * 0.8, "owner={owner} held={held} dry={dry}");
                 assert_eq!(h.submitted.unwrap().0, preview_audio);
                 terminal_sequence = 3;
             } else {
@@ -383,7 +382,7 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
             if owner == 0 && kind == NodeKind::Bell {
                 h.refuse.store(true, Ordering::Release);
                 let mut changed = draft;
-                changed.node.gain_db = -12.0;
+                changed.node.gain_db = 6.0;
                 h.service
                     .submit(Request::device_gesture(GestureRequest::CommitEqCreation {
                         key,
@@ -403,11 +402,23 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
                     (level(&h) - held).abs() < held * 0.1,
                     "refused final state cannot replace accepted preview"
                 );
+                let refused = h.run(Request::device_gesture(GestureRequest::Cancel { key }));
+                let ack = refused.gesture_ack.unwrap();
+                assert!(!ack.accepted && ack.preview_retained);
+                assert!((level(&h) - held).abs() < held * 0.1);
+                // Otherwise the restored level probe ends exactly on the
+                // 4096-frame section fade. Advance eight signal periods.
+                h.render_frames::<512>();
                 h.refuse.store(false, Ordering::Release);
                 let cancelled = h.run(Request::device_gesture(GestureRequest::Cancel { key }));
                 (applied, _) = h.applied(preview_audio);
+                assert!(cancelled.gesture_ack.unwrap().accepted);
                 assert_eq!(cancelled.state.project.snapshot(), before);
-                assert!((level(&h) - dry).abs() < dry * 0.05);
+                let restored = level(&h);
+                assert!(
+                    (restored - dry).abs() < dry * 0.05,
+                    "restored={restored} dry={dry} held={held} applied={applied}"
+                );
                 assert_runtime_loop(&h);
                 // The cancelled creation consumed no history: undo removes the EQ.
                 h.run(Request::Undo);
