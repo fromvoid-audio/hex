@@ -978,6 +978,8 @@ pub(crate) fn time_range(
             }
             continue;
         }
+        let mut audio_start = range.start();
+        let mut audio_end = range.end();
         // Only a selection contained in a single loop inherits its prefix.
         // Leave the left edge intact so notes crossing it keep their gates.
         let mut lead_in = false;
@@ -992,6 +994,19 @@ pub(crate) fn time_range(
                     .checked_add(clip.duration())
                     .ok_or(Invalid("clip end overflow"))?;
                 if clip.start() < frame && frame < end {
+                    // A duration rounded before placement can land one frame
+                    // beyond a rounded grid line. Keep that outside frame with
+                    // the clip, without changing MIDI or explicit loop bounds.
+                    if !duplicate && repeat_end.is_none() {
+                        if frame == range.start() && frame - clip.start() == 1 {
+                            audio_start = clip.start();
+                            continue;
+                        }
+                        if frame == range.end() && end - frame == 1 {
+                            audio_end = end;
+                            continue;
+                        }
+                    }
                     if duplicate && frame == range.start() && clip.repeats() && end >= range.end() {
                         lead_in = true;
                         continue;
@@ -1026,6 +1041,13 @@ pub(crate) fn time_range(
         let row = candidate
             .track(*track)
             .ok_or(Invalid("selected track no longer exists"))?;
+        let adjusted;
+        let range = if audio_start != range.start() || audio_end != range.end() {
+            adjusted = crate::TimeRange::new(vec![*track], audio_start, audio_end)?;
+            &adjusted
+        } else {
+            range
+        };
         let mut ids = Vec::new();
         for clip in row.clips() {
             if clip.start().saturating_add(clip.duration()) > range.start()
