@@ -271,7 +271,7 @@ impl SessionPlayback {
         self.route_state.pending_shared_live = None;
         self.clocks.historical_floor = None;
         self.clocks.route_historical_floors.fill(None);
-        self.restart_sources(&[false; MAX_TRACKS], continue_effects);
+        self.restart_sources(&[false; MAX_TRACKS], continue_effects, false);
         for route in &mut self.route_state.routes {
             route.midi_paste = None;
             route.pending = None;
@@ -296,19 +296,21 @@ impl SessionPlayback {
 
     /// The seek law's audio cut without moving the transport: analytic
     /// releases/continuations, device chains, return/effect tails, the
-    /// compensation epoch start empty. A confirmed publication can keep
-    /// already-staged generators at the same clock. Allocation-free.
+    /// compensation epoch start empty except for a proven same-clock MIDI
+    /// chase. A confirmed publication can keep staged generators.
     pub(in crate::session_playback) fn restart_audio_history(
         &mut self,
         retained_instruments: &[bool; MAX_TRACKS],
+        keep_chase_history: bool,
     ) {
-        self.restart_sources(retained_instruments, false);
+        self.restart_sources(retained_instruments, false, keep_chase_history);
     }
 
     fn restart_sources(
         &mut self,
         retained_instruments: &[bool; MAX_TRACKS],
         continue_effects: bool,
+        keep_chase_history: bool,
     ) {
         if let Some(delay) = self.device_transitions.main_pass_delay.as_mut() {
             delay.reset();
@@ -346,7 +348,7 @@ impl SessionPlayback {
             }
         }
         self.return_effect_tails.reset();
-        if let Some(compensation) = self.compensation.as_mut() {
+        if !keep_chase_history && let Some(compensation) = self.compensation.as_mut() {
             compensation.delays.reset_epoch();
         }
         for chain in self.tails.groups.iter_mut().flatten() {

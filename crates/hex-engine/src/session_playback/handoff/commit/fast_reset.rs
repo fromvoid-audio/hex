@@ -1,10 +1,10 @@
-//! Stopped, relocated, or restarted zero-history fast-reset handoff path.
+//! Stopped, relocated, or restarted fast-reset handoff path.
 use super::super::*;
 use super::compensation_plan::CompensationPlan;
 use super::preflight::PreflightPlan;
 
 impl SessionPlayback {
-    /// Whether this handoff qualifies for the zero-history fast reset instead
+    /// Whether this handoff qualifies for the fast reset instead
     /// of the full live chain/tail planner.
     pub(super) fn can_fast_reset_handoff(
         &self,
@@ -24,7 +24,8 @@ impl SessionPlayback {
             && self.main_chain.can_inherit_from(&previous.main_chain)
     }
 
-    /// Commit (or enumerate planning demand for) a zero-history fast reset.
+    /// Commit (or enumerate planning demand for) a fast reset. A same-clock MIDI
+    /// chase may retain compatible compensation delays.
     ///
     /// Stop/explicit reset removed every in-flight sample; a donor with
     /// admitted stopped monitoring must use the full source planner.
@@ -164,6 +165,7 @@ impl SessionPlayback {
             }
             None => None,
         };
+        let keep_chase_history = comp.keep_chase_history && cursor.is_none();
         if let Some(demand) = demand {
             // This stopped reset is also a publication planning boundary.
             // Enumerate its candidate routes before either runtime's capture
@@ -195,7 +197,11 @@ impl SessionPlayback {
                         maximum_frames: demand.maximum_frames,
                     },
                     &mut demand.visit,
-                    super::super::super::stream_demand::ScalarOriginHistory::Empty,
+                    if keep_chase_history {
+                        super::super::super::stream_demand::ScalarOriginHistory::Current(previous)
+                    } else {
+                        super::super::super::stream_demand::ScalarOriginHistory::Empty
+                    },
                 )
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?,
             );
@@ -232,6 +238,17 @@ impl SessionPlayback {
         } else {
             ([None; MAX_TRACKS], [false; MAX_TRACKS])
         };
+        if keep_chase_history {
+            // Restart retries have no allocation-group transfer journal.
+            // Copy into the prepared candidate before touching the donor.
+            let (new, old) = self
+                .compensation
+                .as_mut()
+                .zip(previous.compensation.as_ref())
+                .ok_or(SessionPlaybackError::DeviceRuntime)?;
+            new.copy_from(old, None)
+                .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
+        }
         self.route_state
             .routes
             .copy_from_slice(&self.scratch.routes);
@@ -262,7 +279,7 @@ impl SessionPlayback {
             self.handoff_policy.monitor_source_releases |=
                 previous.handoff_policy.monitor_source_releases;
             self.clocks.interactive_onset_floor = restart_floor;
-            self.restart_audio_history(&retained_instruments);
+            self.restart_audio_history(&retained_instruments, keep_chase_history);
             self.clocks.interactive_start_frame = Some(self.clocks.performance_frame);
             self.clocks.playing = previous.clocks.playing;
             self.route_state.generation = previous.route_state.generation.wrapping_add(1);

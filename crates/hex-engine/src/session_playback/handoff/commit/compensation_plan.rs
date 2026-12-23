@@ -24,6 +24,7 @@ pub(super) struct CompensationPlan {
     pub(super) restart_return_prefixes: [Option<usize>; hex_project::MAX_RETURN_TRACKS],
     pub(super) compatible_instrument_loop_edit: bool,
     pub(super) running_restart: bool,
+    pub(super) keep_chase_history: bool,
     pub(super) preserve_restart_clock: bool,
     pub(super) keep_foreign_gates: bool,
     pub(super) carried_cut: Option<(u64, u64)>,

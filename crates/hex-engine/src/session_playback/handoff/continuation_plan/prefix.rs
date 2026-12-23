@@ -94,6 +94,7 @@ pub(in crate::session_playback::handoff) fn mutable_prefix_restoration(
 pub(in crate::session_playback::handoff) enum Restart {
     None,
     Ordinary,
+    MidiChase,
     Baked,
     ConfirmedInsert { force: bool },
 }

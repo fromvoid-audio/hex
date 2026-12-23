@@ -350,6 +350,8 @@ impl SessionPlayback {
                         live: true,
                         restart: if confirmed_insert {
                             Restart::ConfirmedInsert { force: true }
+                        } else if error == SessionPlaybackError::MutableInstrumentChase {
+                            Restart::MidiChase
                         } else {
                             Restart::Ordinary
                         },
