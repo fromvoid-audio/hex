@@ -2034,3 +2034,32 @@ fn section_edits_preserve_partial_device_curves() {
         assert_eq!(lane(&editor), original);
     }
 }
+
+#[test]
+fn bypass_holds_between_switches_and_after_touch_release() {
+    let at = |n| BeatTime::from_quarters(n).unwrap();
+    let lane = DeviceAutomation {
+        target: DeviceAutomationTarget::HostBypass,
+        read_selection: AutomationReadSelection::Authored,
+        vst3_class: None,
+        points: vec![
+            point(0, 0.0, AutomationInterpolation::Linear),
+            point(4, 1.0, AutomationInterpolation::Step),
+        ],
+        touch: vec![DeviceAutomationTouchSpan {
+            start: at(1),
+            end: at(2),
+            steps: vec![DeviceAutomationTouchStep {
+                beat: at(1),
+                value: AutomationValue::new(1.0).unwrap(),
+            }],
+        }],
+    };
+    for (beat, expected) in [(0, 0.0), (1, 1.0), (2, 0.0), (3, 0.0), (4, 1.0)] {
+        assert_eq!(
+            lane.value_at(at(beat)).unwrap().get(),
+            expected,
+            "beat {beat}"
+        );
+    }
+}

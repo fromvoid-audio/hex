@@ -198,10 +198,19 @@ impl DeviceAutomation {
 
     /// Evaluate a validated normalized envelope on canonical Arrangement time.
     /// Endpoint values hold outside the authored range; a preview has no points
-    /// and returns None. This read-only query never allocates or patches DSP.
+    /// and returns None. Host bypass holds the last switch until the next
+    /// point, even when stored with a continuous interpolation marker.
+    /// This read-only query never allocates or patches DSP.
     pub fn value_at(&self, beat: BeatTime) -> Option<AutomationValue> {
         if let Some(value) = touch::value_at(&self.touch, beat) {
             return Some(value);
+        }
+        if self.target == DeviceAutomationTarget::HostBypass {
+            let next = self.points.partition_point(|point| point.beat <= beat);
+            return self
+                .points
+                .get(next.saturating_sub(1))
+                .map(|point| point.value);
         }
         Some(base_sample(&self.points, beat, false)?.0)
     }
