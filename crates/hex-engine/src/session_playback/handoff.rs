@@ -42,6 +42,16 @@ use shared_sources::SharedSourceHandoff;
 const GROUP_ROUTE_HISTORY_TRANSFER: u8 = 4;
 const HOSTED_MOVE_HISTORY_TRANSFER: u8 = 5;
 
+// Most live edits retain track order. Only reuse a slot after checking its
+// unique track ID. Insertions, removals and reorders still resolve by identity.
+fn matching_route(routes: &[TrackRoute], index: usize, id: TrackId) -> Option<usize> {
+    if routes.get(index).is_some_and(|route| route.id == id) {
+        Some(index)
+    } else {
+        routes.iter().position(|route| route.id == id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
