@@ -5,6 +5,7 @@ use hex_lattice_contract::NativeDeviceState;
 #[derive(Clone, Copy)]
 enum TrackLayout {
     WithClip,
+    Automated,
     Empty,
     WithUtility,
     FromUtility,
@@ -13,6 +14,11 @@ enum TrackLayout {
 #[test]
 fn running_delay_cuts_to_fresh_dsp_without_callback_allocations() {
     assert_running_effect_move(feedback_delay(20.0), TrackLayout::WithClip);
+}
+
+#[test]
+fn running_delay_move_preserves_automated_pan_on_both_routes() {
+    assert_running_effect_move(feedback_delay(20.0), TrackLayout::Automated);
 }
 
 #[test]
@@ -193,6 +199,26 @@ fn assert_running_effect_move(state: NativeDeviceState, layout: TrackLayout) {
         wet
     };
     let donor_wet = render_reference(&source);
+    let balance = if matches!(layout, TrackLayout::Automated) {
+        for &track in &tracks[..2] {
+            editor
+                .execute(Command::from(
+                    hex_project::AutomationCommand::SetTrackMixerAutomation {
+                        track,
+                        target: hex_project::MixerLaneTarget::Balance,
+                        points: vec![hex_project::MixerAutomationPoint {
+                            beat: hex_project::BeatTime::ZERO,
+                            value: 0.5,
+                            outgoing: hex_project::AutomationInterpolation::Step,
+                        }],
+                    },
+                ))
+                .unwrap();
+        }
+        [0.5, 1.0]
+    } else {
+        [1.0; 2]
+    };
     let before = prepare(editor.project(), &media);
     editor
         .execute(Command::from(
@@ -275,7 +301,7 @@ fn assert_running_effect_move(state: NativeDeviceState, layout: TrackLayout) {
                 } else {
                     0.25 * source[at][lane] + 0.75 * receiver_wet[at - switch][lane]
                 };
-                let expected = fade * moved + unrelated[at][lane];
+                let expected = fade * balance[lane] * moved + unrelated[at][lane];
                 assert!(
                     (frame[lane] - expected).abs() < 2e-6,
                     "partition={partition} frame={at} lane={lane}: {} vs {expected}",
@@ -322,6 +348,7 @@ fn assert_running_effect_move(state: NativeDeviceState, layout: TrackLayout) {
                     start_gain + (1.0 - start_gain) * (offset + 1).min(FADE) as f32 / FADE as f32;
                 for lane in 0..2 {
                     let expected = gain
+                        * balance[lane]
                         * (0.25 * donor_wet[at][lane] + 0.75 * destination[at][lane])
                         + unrelated[at][lane];
                     assert!(

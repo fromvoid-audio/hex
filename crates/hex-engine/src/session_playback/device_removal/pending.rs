@@ -307,7 +307,14 @@ impl PendingNativeRemoval {
                         .route_state
                         .track_faders
                         .get(index)
-                        .is_some_and(|fader| fader.removal_ready())
+                        .zip(previous.revision.arrangement().tracks().get(index))
+                        .is_some_and(|(fader, track)| {
+                            if track.has_gain_automation() {
+                                fader.mute_ready()
+                            } else {
+                                fader.removal_ready()
+                            }
+                        })
                 }) && self.hosted_effect_move().is_none_or(|effect| {
                     previous
                         .compensation
