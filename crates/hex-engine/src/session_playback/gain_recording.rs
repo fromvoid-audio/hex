@@ -839,11 +839,14 @@ impl SessionPlayback {
             return Err(Invalid("mixer recording target is unavailable"));
         }
         control.validate_value(value)?;
-        // Preserve exact existing armed-gain path when explicitly armed for Gain
-        // in classic Touch (`Rejoin`) mode with no concurrent latched slots.
+        // Keep an armed touch on its original ramp when another control
+        // starts. Moving subsequent updates to a second slot restarts gain
+        // from the saved curve and leaves the first target active.
         if release == LiveOverrideRelease::Rejoin
             && control == MixerRecordingControl::Gain
-            && !self.capture_gain.mixer_recording.is_active()
+            && (self.capture_gain.gain_recording_override.is_some()
+                || self.capture_gain.live_gain.audible().is_some()
+                || !self.capture_gain.mixer_recording.is_active())
             && self
                 .revision
                 .gain_recording_track()
