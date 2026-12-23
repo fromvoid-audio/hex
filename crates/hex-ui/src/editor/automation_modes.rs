@@ -384,11 +384,18 @@ impl EditorView {
         if commit.is_empty() {
             return false;
         }
-        self.enqueue(hex_session::service::Request::CommitAutomationPass {
+        // The native draft must finish against its original revision first.
+        // Only its acknowledged commits may advance the switch pass revision.
+        let request = hex_session::service::Request::CommitAutomationPass {
             project_generation: self.project_generation,
             revision,
             pass: commit,
-        })
+        };
+        if self.can_queue_latch_edit() {
+            self.queue_latch_edit(request)
+        } else {
+            self.enqueue(request)
+        }
     }
 
     fn seal_switches(

@@ -4,6 +4,15 @@ use std::time::{Duration, Instant};
 
 #[gpui::test]
 fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
+    check_delay_latch(cx, false);
+}
+
+#[gpui::test]
+fn delay_latch_and_bypass_survive_stop(cx: &mut gpui::TestAppContext) {
+    check_delay_latch(cx, true);
+}
+
+fn check_delay_latch(cx: &mut gpui::TestAppContext, with_bypass: bool) {
     let env = super::super::test_environment::Environment::new().unwrap();
     use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime};
     let mut fixture = super::super::worker_ui_fixture::open_with_setup(
@@ -46,6 +55,7 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
     let mut first = None;
     let mut paused_at = None;
     let mut feedback_frame = None;
+    let mut bypass_frame = None;
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         fixture
@@ -62,7 +72,10 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
                 view.recording.mode.set_normal_record(true);
                 view.recording.mode.set_automation_record(true);
             } else if step == 5 {
-                if view.recording.native_automation.has_deferred_or_busy() {
+                if view.recording.native_automation.has_deferred_or_busy()
+                    || view.worker_requests_pending > 0
+                    || !view.pending_requests.is_empty()
+                {
                     return false;
                 }
                 let project = &view.state.as_ref().unwrap().project;
@@ -70,6 +83,15 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
                     .tempo_map()
                     .frame_to_beat(feedback_frame.unwrap())
                     .unwrap();
+                if let Some(frame) = bypass_frame {
+                    let bypass = project
+                        .device(device)
+                        .unwrap()
+                        .automation_target(DeviceAutomationTarget::HostBypass)
+                        .expect("recorded bypass");
+                    let click = project.tempo_map().frame_to_beat(frame).unwrap();
+                    assert_eq!(bypass.value_at(click).unwrap().get(), 1.0);
+                }
                 let dry = project
                     .device(device)
                     .unwrap()
@@ -170,6 +192,11 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
                             .native_parameter_active_count(),
                         2
                     );
+                    if with_bypass {
+                        bypass_frame = Some(frame);
+                        view.toggle_device_bypass(device);
+                        assert!(view.recording.console_automation.has_latched());
+                    }
                     let dry = GestureTarget::DeviceParameter {
                         device,
                         parameter: DRY_WET,
@@ -180,7 +207,11 @@ fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
                     );
                 }
                 if step == 4 {
-                    view.finish_automation_pass_before_stop();
+                    if with_bypass {
+                        view.stop();
+                    } else {
+                        view.finish_automation_pass_before_stop();
+                    }
                     step += 1;
                     return false;
                 }
