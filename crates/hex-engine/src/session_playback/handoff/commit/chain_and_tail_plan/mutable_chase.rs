@@ -442,15 +442,12 @@ impl SessionPlayback {
                 let same_key =
                     mutable_key_has_live_proof(previous, new_route.id, candidate.signature.key())
                         || previous.route_state.suppressions.iter().any(|entry| {
-                            entry.track == new_route.id
-                                && (entry.clip, entry.note, entry.iteration)
-                                    == (
-                                        candidate.signature.key().clip,
-                                        candidate.signature.key().note,
-                                        candidate.signature.key().iteration,
-                                    )
-                                && entry.until_frame > previous.clocks.performance_frame
-                                && entry.mutable_signature().is_some()
+                            // A long gate can outlive a wrap. An earlier pass
+                            // cannot prove a conflicting onset on this pass.
+                            entry.until_frame > previous.clocks.performance_frame
+                                && entry.mutable_signature().is_some_and(|signature| {
+                                    signature.key() == candidate.signature.key()
+                                })
                         });
                 if candidate.source_frame < source_frame
                     && exact.is_none()

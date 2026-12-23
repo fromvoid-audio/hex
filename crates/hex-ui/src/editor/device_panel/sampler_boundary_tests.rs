@@ -204,6 +204,19 @@ fn exercise_trim(
                 ),
                 Some(256.0)
             );
+            let preview = view
+                .service
+                .held_sampler_audition_for_test()
+                .expect("trim must reach audio before release");
+            assert_eq!(preview.device, device.id());
+            assert_eq!(
+                preview.edit,
+                hex_session::service::SamplerDrag::parameter(
+                    None,
+                    SamplerParameter::StartFrame,
+                    256.
+                )
+            );
             assert!(view.pending_requests.is_empty());
         });
         visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
@@ -761,6 +774,15 @@ fn envelope_nodes_preview_cancel_and_transfer_one_parameter_to_the_receipt(
                 "{selector}: {down:?} -> {preview:?}, wanted {moved:?}"
             );
             let value = editor.read_with(&visual, |view, cx| {
+                let held = view
+                    .service
+                    .held_sampler_audition_for_test()
+                    .expect("envelope must reach audio before release");
+                assert!(matches!(
+                    held.edit,
+                    hex_session::service::SamplerDrag::Parameter { parameter: p, .. }
+                        if p == parameter
+                ));
                 assert!(!view.sampler_parameter_pending());
                 crate::editor::sampler_parameter::tests::rendered_control_value(view, parameter, cx)
                     .unwrap()
@@ -774,6 +796,7 @@ fn envelope_nodes_preview_cancel_and_transfer_one_parameter_to_the_receipt(
             if cancel {
                 assert_eq!(visual.debug_bounds(selector).unwrap().center(), down);
                 editor.read_with(&visual, |view, _| {
+                    assert!(view.service.held_sampler_audition_for_test().is_none());
                     assert!(!view.sampler_parameter_pending())
                 });
                 continue;
@@ -963,6 +986,9 @@ fn exercise_slice_markers(
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
     visual.run_until_parked();
+    let held = editor.read_with(&visual, |v, _| {
+        v.service.held_sampler_audition_for_test().unwrap()
+    });
     visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
 
@@ -974,6 +1000,10 @@ fn exercise_slice_markers(
     else {
         panic!("expected Move slice edit, got {:?}", move_req.edit);
     };
+    assert_eq!(
+        held.edit,
+        hex_session::service::SamplerDrag::Slice { index, frame }
+    );
     assert_eq!(index, 1);
     assert!(
         (frame as i64 - 768).abs() <= 4,
@@ -1431,6 +1461,9 @@ fn sampler_loop_band_drag_and_crossfade_handle_preserve_delayed_ack_preview(
     visual.simulate_mouse_move(band_drag, Some(MouseButton::Left), Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("sampler-drag-readout").is_some());
+    let held = editor.read_with(&visual, |v, _| {
+        v.service.held_sampler_audition_for_test().unwrap()
+    });
     visual.simulate_mouse_up(band_drag, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
 
@@ -1438,6 +1471,13 @@ fn sampler_loop_band_drag_and_crossfade_handle_preserve_delayed_ack_preview(
         crate::editor::sampler_parameter::tests::pending_loop_region_request(view)
             .expect("loop region shift submitted")
     });
+    assert_eq!(
+        held.edit,
+        hex_session::service::SamplerDrag::LoopRegion {
+            start: loop_req.loop_start,
+            end: loop_req.loop_end
+        }
+    );
     assert_eq!(loop_req.owner, SamplerParameterOwner::Track(track));
     assert_eq!(loop_req.device, device);
     assert_eq!(

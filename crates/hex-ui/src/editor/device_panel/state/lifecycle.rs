@@ -395,6 +395,7 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.pending_values.clear();
     view.device_panel.drum_name = None;
     view.device_panel.drum_grids.clear();
+    view.service.audition_sampler_edit(None);
     view.device_panel.drum_sample = None;
     view.device_panel.drum_voice = None;
     view.device_panel.eq_spectrum.retire_pad_keys();

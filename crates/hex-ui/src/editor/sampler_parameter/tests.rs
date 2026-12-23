@@ -211,6 +211,19 @@ fn unrelated_edit_refuses_during_sampler_drag_and_release_commits(cx: &mut TestA
         gpui::Modifiers::default(),
     );
     editor.update(&mut visual, |view, _| {
+        let preview = view
+            .service
+            .held_sampler_audition_for_test()
+            .expect("attack must reach audio before release");
+        assert_eq!(preview.device, device);
+        assert!(matches!(
+            preview.edit,
+            hex_session::service::SamplerDrag::Parameter {
+                parameter: SamplerParameter::AttackMs,
+                pad: None,
+                ..
+            }
+        ));
         assert!(
             view.device_panel
                 .sampler_parameter

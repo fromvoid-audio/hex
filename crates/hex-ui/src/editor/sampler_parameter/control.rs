@@ -311,6 +311,9 @@ impl EditorView {
                 .controls
                 .remove(&parameter)
             {
+                if control.gesture.is_some() {
+                    self.service.audition_sampler_edit(None);
+                }
                 self.device_panel
                     .sampler_parameter
                     .retired_focus
@@ -353,22 +356,34 @@ impl EditorView {
                     else {
                         return;
                     };
-                    let captured = match event.phase {
-                        NumericEventPhase::Begin => {
-                            control.gesture = Some(control.target);
-                            None
-                        }
+                    match event.phase {
+                        NumericEventPhase::Begin => control.gesture = Some(control.target),
                         NumericEventPhase::Cancel => {
                             control.gesture = None;
-                            None
+                            view.service.audition_sampler_edit(None);
                         }
                         NumericEventPhase::Commit => {
-                            control.gesture.take().or(Some(control.target))
+                            let captured = control.gesture.take().unwrap_or(control.target);
+                            view.submit_sampler_parameter(captured, event.value);
+                            view.finish_sampler_drag();
                         }
-                        NumericEventPhase::Change => None,
-                    };
-                    if let Some(captured) = captured {
-                        view.submit_sampler_parameter(captured, event.value);
+                        NumericEventPhase::Change => {
+                            let captured = control.gesture;
+                            if let Some(target) =
+                                captured.filter(|t| t.current(view) && !view.edit_pending())
+                            {
+                                view.audition_sampler_drag(
+                                    target.device,
+                                    hex_session::service::SamplerDrag::parameter(
+                                        None,
+                                        parameter,
+                                        event.value,
+                                    ),
+                                );
+                            } else {
+                                view.service.audition_sampler_edit(None);
+                            }
+                        }
                     }
                     cx.notify();
                 },

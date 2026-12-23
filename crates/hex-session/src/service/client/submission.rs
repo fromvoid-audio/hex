@@ -123,6 +123,27 @@ impl Service {
             .set(clip_audition::Target::Sampler(target));
     }
 
+    /// Keep one in-flight preparation and the latest held Sampler value.
+    /// Input cancellation never retires a released edit awaiting its receipt.
+    pub fn audition_sampler_edit(&self, target: Option<SamplerAudition>) {
+        if let Some(target) = target {
+            self.clip_audition
+                .set(clip_audition::Target::SamplerEdit(target));
+        } else {
+            self.clip_audition
+                .clear(Some(clip_audition::Kind::SamplerEdit), true);
+        }
+    }
+
+    pub fn finish_sampler_audition(&self) {
+        self.clip_audition.release(clip_audition::Kind::SamplerEdit);
+    }
+
+    pub fn retire_sampler_audition(&self) {
+        self.clip_audition
+            .clear(Some(clip_audition::Kind::SamplerEdit), false);
+    }
+
     /// Retain the exact sample while its canonical command is in flight.
     pub fn finish_arrangement_sample_audition(&self) {
         self.clip_audition.release(clip_audition::Kind::Sample);
@@ -264,6 +285,14 @@ impl Service {
     ) -> Option<ArrangementPlayStartAudition> {
         match self.clip_audition.held()? {
             clip_audition::Target::PlayStart(target) => Some(target),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "source-overview-test-support")]
+    pub fn held_sampler_audition_for_test(&self) -> Option<SamplerAudition> {
+        match self.clip_audition.held()? {
+            clip_audition::Target::SamplerEdit(target) => Some(target),
             _ => None,
         }
     }

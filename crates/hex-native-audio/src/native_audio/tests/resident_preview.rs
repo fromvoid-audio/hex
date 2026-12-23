@@ -5,6 +5,7 @@ use super::*;
 mod native_automation;
 mod native_source_effect;
 mod parameter_tail;
+mod sampler_drag;
 use hex_engine::{
     PreparedPlaybackObservation,
     native_device_resources::{DeviceResourceAdmission, PreparedDeviceResources},
