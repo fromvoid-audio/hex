@@ -152,6 +152,14 @@ fn reset_discards_in_flight_delivery_markers_without_acknowledging_them() {
 
 #[test]
 fn abort_drains_late_old_commands_before_admitting_a_new_take() {
+    check_late_change(|callback| {
+        callback.prepare(|_| Err(AbortReason::TransportChanged));
+    });
+    // A declicked Stop invalidates at both fade start and fade end.
+    check_late_change(|callback| callback.abort(AbortReason::TransportChanged));
+}
+
+fn check_late_change(drain: impl FnOnce(&mut Callback)) {
     let (mut control, mut callback) = channel();
     control.begin(target(), 0.5).unwrap();
     callback.prepare(|_| Ok(clock(0, 0)));
@@ -168,7 +176,14 @@ fn abort_drains_late_old_commands_before_admitting_a_new_take() {
         Some(Receipt::Aborted { .. })
     ));
     assert!(control.begin(target(), 1.0).is_err());
-    callback.prepare(|_| Err(AbortReason::TransportChanged));
+    #[cfg(feature = "allocation-probe")]
+    {
+        let counts = allocation_counter::measure(|| drain(&mut callback));
+        assert_eq!((counts.count_total, counts.bytes_total), (0, 0));
+        assert_eq!((counts.count_current, counts.bytes_current), (0, 0));
+    }
+    #[cfg(not(feature = "allocation-probe"))]
+    drain(&mut callback);
     assert!(matches!(
         control.try_receipt(),
         Some(Receipt::Superseded { .. })
