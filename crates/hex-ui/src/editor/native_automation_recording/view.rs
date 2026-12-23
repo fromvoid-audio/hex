@@ -307,8 +307,13 @@ impl EditorView {
             && (self.recording.native_automation.native_busy()
                 || (!latch && self.recording.native_automation.busy()))
         {
-            if latch && end.is_none() && matches!(gesture, GestureTarget::DeviceParameter { .. }) {
-                return self.resume_native_latch(gesture, value).map(Some);
+            if latch && matches!(gesture, GestureTarget::DeviceParameter { .. }) {
+                let key = self.resume_native_latch(gesture, value)?;
+                // A switch has no later pointer event to deliver its new value or release.
+                if end == Some(End::Release) {
+                    self.update_native_automation_touch(NumericEventPhase::Commit, value)?;
+                }
+                return Ok(Some(key));
             }
             return Err("finish the current automation touch first");
         }
