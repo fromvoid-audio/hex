@@ -20,6 +20,7 @@ pub(super) fn prepare(
         request.input.region_length,
         request.input.looping,
         true,
+        onset_limit(request.input),
     )?;
     let mut scratch_buf = buffer(onsets::fft_length(rate), [0.0; 2])?;
     let mut source = InputSource(request.input);
@@ -44,10 +45,11 @@ pub(super) fn prepare(
         return Err(Error::Invalid("transient cycle count exceeds bounded plan"));
     }
     let mut anchors = Vec::new();
+    let limit = anchor_limit(request);
     let capacity = ((last_cycle - first_cycle + 1).max(0) as usize)
         .saturating_mul(starts.len())
         .saturating_add(2)
-        .min(MAX_MAP_SEGMENTS + 2);
+        .min(limit);
     anchors
         .try_reserve_exact(capacity)
         .map_err(|_| Error::Allocation)?;
@@ -57,7 +59,7 @@ pub(super) fn prepare(
         0,
         false,
         source_only,
-        Some(MAX_MAP_SEGMENTS),
+        Some(limit),
     )?;
     for cycle in first_cycle..=last_cycle {
         work.check(starts.len() as u64)?;
@@ -76,7 +78,7 @@ pub(super) fn prepare(
                     output,
                     attack,
                     source_only,
-                    Some(MAX_MAP_SEGMENTS),
+                    Some(limit),
                 )?;
             }
         }
@@ -87,7 +89,7 @@ pub(super) fn prepare(
         request.output_frames as u64,
         false,
         source_only,
-        Some(MAX_MAP_SEGMENTS),
+        Some(limit),
     )?;
     // Chosen groups schedule the audible first pass. Here all physical source
     // barriers survive, even if a global map would collide or omit their

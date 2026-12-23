@@ -339,7 +339,7 @@ pub(crate) fn push_physical_anchor(
             return Ok(());
         }
     }
-    if max_anchors.is_some_and(|cap| anchors.len() > cap) {
+    if max_anchors.is_some_and(|cap| anchors.len() >= cap) {
         return Err(Error::Invalid("transient schedule exceeds bounded plan"));
     }
     anchors.try_reserve(1).map_err(|_| Error::Allocation)?;
@@ -467,17 +467,49 @@ pub fn detect_transients(
     work.scratch(
         onsets::scratch(sample_rate) + MAX_DETECTED_TRANSIENTS * std::mem::size_of::<u64>(),
     )?;
-    let mut scanner =
-        onsets::OnsetScanner::new_resident(sample_rate, input.region_length, false, false)?;
+    let mut scanner = onsets::OnsetScanner::new_resident(
+        sample_rate,
+        input.region_length,
+        false,
+        false,
+        MAX_DETECTED_TRANSIENTS,
+    )?;
     let mut scratch_buf = buffer(onsets::fft_length(sample_rate), [0.0; 2])?;
     let mut source = InputSource(input);
     scanner.detect_spectral_all(&mut source, &mut scratch_buf, &mut WorkBudget(&mut work))?;
     Ok(scanner.into_onsets())
 }
 
+// Reserve at most half the scratch budget for resident physical attacks and
+// their mapped anchors. Authored markers and streaming windows have separate
+// limits. Include the synthetic origin in addition to the spaced detections.
+const MAX_PHYSICAL_ATTACKS: usize =
+    (MAX_SCRATCH_BYTES / 2 - 2 * size_of::<Anchor>()) / (size_of::<u64>() + size_of::<Anchor>());
+
+fn onset_limit(input: Input<'_>) -> usize {
+    let separation = onsets::separation(input.sample_rate);
+    (input.region_length.div_ceil(separation) + 1).min(MAX_PHYSICAL_ATTACKS as u64) as usize
+}
+
+fn anchor_limit(request: &Request<'_>) -> usize {
+    let mut attacks = onset_limit(request.input);
+    if request.input.looping {
+        // The validated, contiguous map can include partial cycles at both ends.
+        let segments = request.map.segments();
+        let region = i128::from(request.input.region_length) * Q32;
+        let first = segments[0].source_start_q32.div_euclid(region);
+        let last = segments[segments.len() - 1]
+            .source_end_q32
+            .div_euclid(region);
+        let cycles = (last - first + 1).min(MAX_PHYSICAL_ATTACKS as i128) as usize;
+        attacks = attacks.saturating_mul(cycles).min(MAX_PHYSICAL_ATTACKS);
+    }
+    attacks + 2
+}
+
 fn plan_bytes(request: &Request<'_>) -> usize {
-    MAX_DETECTED_TRANSIENTS * std::mem::size_of::<u64>()
-        + (MAX_MAP_SEGMENTS + 2) * std::mem::size_of::<Anchor>()
+    onset_limit(request.input) * size_of::<u64>()
+        + anchor_limit(request) * size_of::<Anchor>()
         + plan::scratch(request)
 }
 
@@ -638,25 +670,31 @@ fn copy(request: &Request<'_>, work: &mut Work<'_>) -> Result<Vec<Frame>, Error>
 mod tests {
     use super::*;
 
-    #[test]
-    fn detected_transients_beyond_the_authored_point_limit_still_anchor_audio() {
-        const ATTACK: Frame = [0.9, -0.45];
-        let mut frames = vec![[0.0; 2]; 132_300];
-        for frame in frames.iter_mut().skip(100).step_by(100) {
+    const ATTACK: Frame = [0.9, -0.45];
+
+    fn render_attacks(
+        region_length: usize,
+        spacing: usize,
+        source_frames: usize,
+        output_frames: usize,
+        pitch_cents: i16,
+        resampler: Resampler,
+    ) -> Vec<Frame> {
+        let mut frames = vec![[0.0; 2]; region_length];
+        for frame in frames.iter_mut().skip(spacing).step_by(spacing) {
             *frame = ATTACK;
         }
-        let output_frames = frames.len() * 11 / 10;
         let map = TimeMap::new(
             vec![MapSegment {
                 output_start: 0,
                 output_end: output_frames as u64,
                 source_start_q32: 0,
-                source_end_q32: frames.len() as i128 * Q32,
+                source_end_q32: source_frames as i128 * Q32,
             }],
             output_frames,
         )
         .unwrap();
-        let rendered = crate::render(
+        let rendered = crate::render_with_resampler(
             &Request {
                 attacks: &[],
                 input: Input {
@@ -665,25 +703,44 @@ mod tests {
                     region_start: 0,
                     region_length: frames.len() as u64,
                     phase: 0,
-                    looping: false,
+                    looping: source_frames > frames.len(),
                     envelope: &[],
                 },
                 map: &map,
                 output_frames,
-                pitch_cents: 0,
+                pitch_cents,
                 mode: Mode::Beats {
                     division_frames: None,
                     tail: Tail::Forward,
                     decay: 100,
                 },
             },
+            resampler,
             &mut || false,
         )
         .unwrap();
         assert_eq!(rendered.frames.len(), output_frames);
-        for attack in [100, 120_000, 132_200] {
-            assert_eq!(rendered.frames[attack * 11 / 10], ATTACK);
-        }
         assert!(rendered.peak_scratch_bytes <= MAX_SCRATCH_BYTES);
+        rendered.frames
+    }
+
+    #[test]
+    fn detected_transients_beyond_the_authored_point_limit_still_anchor_audio() {
+        let pcm = render_attacks(132_300, 100, 132_300, 145_530, 0, Resampler::V1);
+        for attack in [100, 120_000, 132_200] {
+            assert_eq!(pcm[attack * 11 / 10], ATTACK);
+        }
+    }
+
+    #[test]
+    fn dense_beats_pitch_preserves_attacks_beyond_the_map_segment_limit() {
+        // The same mapped extent can exhaust either the source detector or
+        // just the projected schedule when a shorter region repeats.
+        for region in [420_000, 21_000] {
+            let pcm = render_attacks(region, 50, 420_000, 420_000, -926, Resampler::V2);
+            for attack in [50, 409_600, 419_950] {
+                assert_eq!(pcm[attack], ATTACK);
+            }
+        }
     }
 }
