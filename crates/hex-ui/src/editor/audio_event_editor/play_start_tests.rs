@@ -277,6 +277,11 @@ fn audio_start_recovery(
             mode: hex_session::DocumentAudioMode::Resident,
         });
         v.device_panel.degraded_plugins = Default::default();
+        // The fixture installs the fresh endpoint in place of its Opened event.
+        assert_eq!(
+            v.audio_pub.pending_restart_request.take(),
+            Some((v.project_generation, v.audio_pub.restart_request_id))
+        );
         v.audio_pub.applied_project_revision = Some(revision);
         assert!(v.audio_pub.recovery.opened(recovery));
         assert!(v.audio_pub.recovery.restored(recovery));
