@@ -3,6 +3,27 @@
 use super::*;
 
 impl SessionPlayback {
+    // Compare the two lanes at the next fader sample, not the entire curves.
+    // A delayed fader will read the current history after one more stamp is pushed.
+    fn balance_changes_at_cut(
+        &self,
+        old_index: usize,
+        old: &crate::Track,
+        next: &crate::Track,
+        arrangement_cut: u64,
+    ) -> bool {
+        if old.balance_envelope.is_none() && next.balance_envelope.is_none() {
+            return false;
+        }
+        let delayed = self.compensation.as_ref().and_then(|runtime| {
+            let fader = runtime.graph.tracks.get(old_index)?.fader;
+            let arrival = runtime.graph.plan.nodes().get(fader)?.output_arrival_frames;
+            runtime.delays.stamp_at_delay(arrival.checked_sub(1)?)
+        });
+        let frame = delayed.map_or(arrangement_cut, |stamp| stamp.arrangement_frame);
+        old.read_balance_or_base_at(frame) != next.read_balance_or_base_at(frame)
+    }
+
     #[inline(never)]
     pub(super) fn commit_transfer_owned_histories(
         &mut self,
@@ -460,7 +481,13 @@ impl SessionPlayback {
                         .is_none_or(|recording| track.canonical_track_id() != Some(recording))
                     && (!old_track.has_gain_automation()
                         || old_track.gain_envelope != track.gain_envelope
-                        || old_track.mix().channel_gain() != track.mix().channel_gain())
+                        || old_track.mix().channel_gain() != track.mix().channel_gain()
+                        || previous.balance_changes_at_cut(
+                            old_index,
+                            old_track,
+                            track,
+                            arrangement_cut,
+                        ))
                     && !previous.continues_gain_rejoin(track)
                 {
                     self.route_state.track_faders[index].begin_automation_handoff(rate);

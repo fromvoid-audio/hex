@@ -2441,6 +2441,47 @@ fn track_fader_ramp_feeds_capture_and_send_once() {
 }
 
 #[test]
+fn pan_handoff_uses_the_next_delayed_fader_frame() {
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, MixerAutomationPoint, MixerLaneTarget,
+    };
+    let mut f = fixture(&[&[7]], 1024);
+    for audio in f.media.values_mut() {
+        *audio = Audio::new(48000, vec![[1.0; 2]; 1024]).unwrap();
+    }
+    let lane = |value| {
+        let map = f.editor.project().tempo_map();
+        AutomationCommand::SetTrackMixerAutomation {
+            track: f.tracks[0],
+            target: MixerLaneTarget::Balance,
+            points: [(0, 0.0), (25, value), (32, 0.0)]
+                .map(|(frame, value)| MixerAutomationPoint {
+                    beat: map.frame_to_beat(frame).unwrap(),
+                    value,
+                    outgoing: AutomationInterpolation::Step,
+                })
+                .to_vec(),
+        }
+    };
+    let initial = lane(0.0);
+    let changed = lane(1.0);
+    f.editor.execute(initial.into()).unwrap();
+    let mut old = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
+    old.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut pre = [[0.0; 2]; 32];
+    old.render(&mut pre).unwrap();
+    assert_eq!(pre[31], [1.0; 2]);
+    // The next audible frame is 25. The two lanes agree at 24 and 32.
+    f.editor.execute(changed.into()).unwrap();
+    let mut next = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
+    next.try_inherit_state_from(&mut old).unwrap();
+    let mut output = [[0.0; 2]; 8];
+    next.render(&mut output).unwrap();
+    assert_eq!(output[0], [1.0 - 1.0 / 240.0, 1.0]);
+    assert_eq!(output[7], [1.0; 2]);
+}
+
+#[test]
 fn rapid_gain_retarget_and_equivalent_publication_continue_from_current_level() {
     use hex_project::Command;
     let mut f = fixture(&[&[]], 1024);
