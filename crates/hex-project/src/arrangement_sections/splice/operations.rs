@@ -369,6 +369,7 @@ fn apply_transform(
         let mut midi = transform_midi(
             source.midi_clips(),
             transform,
+            &new_tempo,
             &mut next_id,
             &mut note_count,
             &mut clip_count,

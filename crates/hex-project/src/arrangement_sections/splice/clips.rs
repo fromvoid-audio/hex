@@ -199,6 +199,7 @@ fn append_audio(
 pub(in crate::arrangement_sections) fn transform_midi(
     originals: &[crate::MidiClip],
     transform: Transform,
+    tempo: &TempoMap,
     next_id: &mut u64,
     total_notes: &mut crate::midi::NoteBudget<'_>,
     clip_count: &mut usize,
@@ -240,10 +241,30 @@ pub(in crate::arrangement_sections) fn transform_midi(
             if *clip_count >= crate::MAX_CLIPS {
                 return Err(Invalid("clip limit reached"));
             }
+            let destination = if copy {
+                BeatTime::from_raw(
+                    a.checked_add(transform.length())
+                        .ok_or(Invalid("midi section copy placement overflow"))?,
+                )
+            } else {
+                transform.map_position(BeatTime::from_raw(a))?
+            };
             let mut part = if a == start {
                 original.retained_prefix(BeatTime::from_raw(b - a))?
             } else {
-                crate::midi::materialize_section_range(original, a, b, total_notes.remaining)?
+                let slice =
+                    crate::midi::materialize_section_range(original, a, b, total_notes.remaining)?;
+                if has_subframe_gate(&slice, destination, tempo)? {
+                    // As for a MIDI split, keep the source window so playback can
+                    // distinguish a clipped carry from an invalid authored note.
+                    let mut window = original.retained_prefix(BeatTime::from_raw(b - start))?;
+                    let trim =
+                        window.preview_edge_trim(crate::TrimEdge::Left, BeatTime::from_raw(a))?;
+                    window.apply_edge_trim(trim)?;
+                    window
+                } else {
+                    slice
+                }
             };
             if copy || kept_original {
                 part.id = crate::ClipId(reorder::take_id(next_id)?);
@@ -255,14 +276,7 @@ pub(in crate::arrangement_sections) fn transform_midi(
             } else {
                 total_notes.retain(part.id(), part.notes().len())?;
             }
-            part.start = if copy {
-                BeatTime::from_raw(
-                    a.checked_add(transform.length())
-                        .ok_or(Invalid("midi section copy placement overflow"))?,
-                )
-            } else {
-                transform.map_position(BeatTime::from_raw(a))?
-            };
+            part.start = destination;
             row.try_reserve(1)
                 .map_err(|_| Invalid("could not reserve section midi row"))?;
             row.push(part);
@@ -270,6 +284,29 @@ pub(in crate::arrangement_sections) fn transform_midi(
         }
     }
     Ok(row)
+}
+
+/// Frame rounding depends on the new position and tempo, even for a beat-only cut.
+fn has_subframe_gate(
+    slice: &crate::MidiClip,
+    destination: BeatTime,
+    tempo: &TempoMap,
+) -> Result<bool, Invalid> {
+    for note in slice.notes() {
+        let start = destination
+            .raw()
+            .checked_add(note.start().raw())
+            .ok_or(Invalid("midi section onset overflow"))?;
+        let end = start
+            .checked_add(note.duration().raw())
+            .ok_or(Invalid("midi section gate overflow"))?;
+        if tempo.beat_to_frame(BeatTime::from_raw(start))?
+            == tempo.beat_to_frame(BeatTime::from_raw(end))?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(in crate::arrangement_sections) fn assign_note_ids(
