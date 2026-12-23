@@ -875,3 +875,38 @@ fn long_recording_event_splits_keep_the_direct_source_and_history() {
     assert!(editor.redo() && editor.redo());
     assert_eq!(editor.project(), &after);
 }
+
+#[test]
+fn linked_moves_cannot_shift_the_shared_origin_under_peer_windows() {
+    let (mut editor, clip) = imported(100);
+    editor
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(
+            vec![clip],
+        )))
+        .unwrap();
+    let before = editor.project().clone();
+    for operation in [
+        AudioEventEdit::Place {
+            event: 1,
+            start: -20,
+        },
+        AudioEventEdit::PlaceRange {
+            start: 0,
+            end: 40,
+            destination: -20,
+            fade_ms: None,
+        },
+    ] {
+        let preview = before.preview_audio_event_edit(clip, &operation);
+        let result = editor.execute(Command::from(crate::ClipCommand::EditAudioEvents {
+            clip,
+            operation,
+        }));
+        assert!(result.is_err(), "{result:?}");
+        assert!(preview.is_err());
+        assert_eq!(editor.project(), &before);
+    }
+    place(&mut editor, clip, 1, 20).unwrap();
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+}
