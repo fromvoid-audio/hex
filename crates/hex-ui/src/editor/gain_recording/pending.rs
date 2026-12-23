@@ -2,11 +2,13 @@
 //! canonical installation arrive together. Refusal never consumes its events.
 use super::*;
 use crate::editor::pending_edit::{Disposition, Receipt as EditReceipt};
+use hex_project::AutomationCommand;
 use hex_session::service::{Event, GainLaneEdit, ViewState};
 use std::sync::Arc;
 
 pub(super) struct SealedTake {
     target: Target,
+    switches: Option<AutomationPassCommit>,
     end: Option<GainTakeEnd>,
     proposal: Option<Proposal>,
     pending: Option<EditReceipt>,
@@ -24,6 +26,41 @@ enum Proposal {
         points: Vec<hex_project::MixerAutomationPoint>,
     },
 }
+// A queued batch belongs to this take only if its switch payload also
+// matches. A different pass at the same revision cannot claim its receipt.
+fn same_switch(a: &hex_project::Command, b: &hex_project::Command) -> bool {
+    use AutomationCommand::{SetTrackMixerAutomation, SpliceDeviceAutomationTouch};
+    match (a.as_automation(), b.as_automation()) {
+        (
+            Some(SetTrackMixerAutomation {
+                track,
+                target,
+                points,
+            }),
+            Some(SetTrackMixerAutomation {
+                track: t,
+                target: lane,
+                points: values,
+            }),
+        ) => (track, target, points) == (t, lane, values),
+        (
+            Some(SpliceDeviceAutomationTouch {
+                device,
+                target,
+                vst3_class: None,
+                spans,
+            }),
+            Some(SpliceDeviceAutomationTouch {
+                device: id,
+                target: lane,
+                vst3_class: None,
+                spans: values,
+            }),
+        ) => (device, target, spans) == (id, lane, values),
+        _ => false,
+    }
+}
+
 impl SealedTake {
     fn matches(&self, request: &Request) -> bool {
         let Some(proposal) = &self.proposal else {
@@ -32,37 +69,74 @@ impl SealedTake {
         if !self.pending.as_ref().is_some_and(EditReceipt::is_queued) {
             return false;
         }
-        match proposal {
-            Proposal::Gain { spans, .. } => matches!(
-                request,
+        let source_matches = |generation: u64, revision: u64| {
+            generation == self.target.project_generation
+                && revision == self.target.canonical_revision
+        };
+        let gain_matches =
+            |track: hex_project::TrackId, epoch: u64, candidate: &[hex_project::GainTouchSpan]| {
+                track.value() == self.target.track_id
+                    && Some(epoch) == self.target.recording_epoch.checked_sub(1)
+                    && matches!(proposal, Proposal::Gain { spans, .. } if spans == candidate)
+            };
+        let command = match (&self.switches, request) {
+            (
+                None,
                 Request::GainLane {
                     project_generation,
                     revision,
                     track,
-                    edit: GainLaneEdit::SpliceTake {
-                        expected_epoch,
-                        spans: candidate,
-                    },
-                } if *project_generation == self.target.project_generation
-                    && *revision == self.target.canonical_revision
-                    && track.value() == self.target.track_id
-                    && Some(*expected_epoch) == self.target.recording_epoch.checked_sub(1)
-                    && candidate == spans
-            ),
-            Proposal::Mixer { target, points } => matches!(
-                request,
-                Request::Edit(cmd)
-                    if matches!(
-                        cmd.as_automation(),
-                        Some(hex_project::AutomationCommand::SetTrackMixerAutomation {
-                            track,
-                            target: candidate_target,
-                            points: candidate_points,
-                        }) if track.value() == self.target.track_id
-                            && candidate_target == target
-                            && candidate_points == points
-                    )
-            ),
+                    edit:
+                        GainLaneEdit::SpliceTake {
+                            expected_epoch,
+                            spans,
+                        },
+                },
+            ) => {
+                return source_matches(*project_generation, *revision)
+                    && gain_matches(*track, *expected_epoch, spans);
+            }
+            (None, Request::Edit(command)) => command,
+            (
+                Some(switches),
+                Request::CommitAutomationPass {
+                    project_generation,
+                    revision,
+                    pass,
+                },
+            ) => {
+                let Some((command, prefix)) = pass.automation_commands.split_last() else {
+                    return false;
+                };
+                if !source_matches(*project_generation, *revision)
+                    || pass.mode_downgrade.is_some()
+                    || prefix.len() != switches.automation_commands.len()
+                    || !prefix
+                        .iter()
+                        .zip(&switches.automation_commands)
+                        .all(|(a, b)| same_switch(a, b))
+                {
+                    return false;
+                }
+                command
+            }
+            _ => return false,
+        };
+        match command.as_automation() {
+            Some(AutomationCommand::SpliceGainTouchBatch {
+                track,
+                expected_epoch,
+                spans,
+            }) => self.switches.is_some() && gain_matches(*track, *expected_epoch, spans),
+            Some(AutomationCommand::SetTrackMixerAutomation {
+                track,
+                target,
+                points,
+            }) => {
+                track.value() == self.target.track_id
+                    && matches!(proposal, Proposal::Mixer {target: lane, points: values} if lane == target && values == points)
+            }
+            _ => false,
         }
     }
     pub(super) fn complete(&self) -> bool {
@@ -132,6 +206,7 @@ impl Recorder {
             self.mode = Mode::Retained;
             self.sealed = Some(SealedTake {
                 target,
+                switches: self.switches.take(),
                 end: None,
                 proposal: None,
                 pending: None,
@@ -148,8 +223,17 @@ impl EditorView {
     pub(super) fn seal_gain_take(&mut self, target: Target, end: GainTakeEnd) {
         if self.recording.gain.events.is_empty() {
             // A touch wholly superseded before rendering has no delivered work.
+            let switches = self.recording.gain.switches.take();
             self.recording.gain.discard();
-            self.status = "empty gain touch · project unchanged".into();
+            if let Some(pass) = switches {
+                self.enqueue(Request::CommitAutomationPass {
+                    project_generation: target.project_generation,
+                    revision: target.canonical_revision,
+                    pass,
+                });
+            } else {
+                self.status = "empty gain touch · project unchanged".into();
+            }
             return;
         }
         self.recording.gain.target = None;
@@ -160,6 +244,7 @@ impl EditorView {
             || self.recording.audio.capture_active_on_audio();
         let sealed = SealedTake {
             target,
+            switches: self.recording.gain.switches.take(),
             end: Some(end),
             proposal: None,
             pending: None,
@@ -253,6 +338,14 @@ impl EditorView {
         else {
             return;
         };
+        let batch = |mut pass: AutomationPassCommit, command| {
+            pass.automation_commands.push(command);
+            Request::CommitAutomationPass {
+                project_generation: take.target.project_generation,
+                revision: take.target.canonical_revision,
+                pass,
+            }
+        };
         let (proposal, request) = match take.target.control {
             hex_engine::MixerRecordingControl::Gain => {
                 let Some(expected_epoch) = take.target.recording_epoch.checked_sub(1) else {
@@ -306,14 +399,26 @@ impl EditorView {
                             return;
                         }
                     };
-                let request = Request::GainLane {
-                    project_generation: take.target.project_generation,
-                    revision: take.target.canonical_revision,
-                    track,
-                    edit: GainLaneEdit::SpliceTake {
-                        expected_epoch,
-                        spans: spans.clone(),
-                    },
+                let request = if let Some(pass) = take.switches.clone() {
+                    batch(
+                        pass,
+                        AutomationCommand::SpliceGainTouchBatch {
+                            track,
+                            expected_epoch,
+                            spans: spans.clone(),
+                        }
+                        .into(),
+                    )
+                } else {
+                    Request::GainLane {
+                        project_generation: take.target.project_generation,
+                        revision: take.target.canonical_revision,
+                        track,
+                        edit: GainLaneEdit::SpliceTake {
+                            expected_epoch,
+                            spans: spans.clone(),
+                        },
+                    }
                 };
                 (Proposal::Gain { spans, lane }, request)
             }
@@ -356,13 +461,16 @@ impl EditorView {
                         return;
                     }
                 };
-                let request = Request::Edit(hex_project::Command::from(
-                    hex_project::AutomationCommand::SetTrackMixerAutomation {
-                        track,
-                        target: mixer_target,
-                        points: points.clone(),
-                    },
-                ));
+                let command = AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: mixer_target,
+                    points: points.clone(),
+                }
+                .into();
+                let request = match take.switches.clone() {
+                    Some(pass) => batch(pass, command),
+                    None => Request::Edit(command),
+                };
                 (
                     Proposal::Mixer {
                         target: mixer_target,

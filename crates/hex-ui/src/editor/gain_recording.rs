@@ -2,6 +2,7 @@
 use super::*;
 use gpui::{Div, Entity, Subscription, div, prelude::*, px};
 use hex_audio::gain_recording::{Receipt, Target};
+use hex_session::automation_pass::AutomationPassCommit;
 use hex_session::gain_recording::{AppliedGain, GainTakeEnd};
 use hex_widgets::{
     NumericControl, NumericControlConfig, NumericControlEvent, NumericControlKind,
@@ -52,6 +53,7 @@ pub(super) struct Recorder {
     cancelled: bool,
     binding: Option<Binding>,
     sealed: Option<SealedTake>,
+    switches: Option<AutomationPassCommit>,
     deferred_takes: std::collections::VecDeque<DeferredTake>,
     retired: Option<retirement::RetiredCapture>,
     gesture_target: Option<hex_session::device_gesture::GestureTarget>,
@@ -65,6 +67,7 @@ impl Recorder {
         self.pending_gain = None;
         self.events.clear();
         self.sealed = None;
+        self.switches = None;
         self.retired = None;
         self.binding = None;
         self.gesture_target = None;
@@ -73,6 +76,18 @@ impl Recorder {
     pub(super) fn has_deferred_takes(&self) -> bool {
         !self.deferred_takes.is_empty()
     }
+    pub(super) fn can_join_switches(&self, generation: u64, revision: u64) -> bool {
+        self.writing_track().is_some()
+            && self.switches.is_none()
+            && self.target.is_some_and(|target| {
+                target.project_generation == generation && target.canonical_revision == revision
+            })
+    }
+
+    pub(super) fn join_switches(&mut self, pass: AutomationPassCommit) {
+        self.switches = Some(pass);
+    }
+
     pub(super) fn writing_track(&self) -> Option<TrackId> {
         self.track
             .filter(|_| matches!(self.mode, Mode::Touching | Mode::Finishing) && !self.cancelled)

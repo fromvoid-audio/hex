@@ -384,6 +384,16 @@ impl EditorView {
         if commit.is_empty() {
             return false;
         }
+        // A live fader owns the edit fence until its checked end arrives.
+        // Keep the switches with that take for one revision and one Undo.
+        if self
+            .recording
+            .gain
+            .can_join_switches(self.project_generation, revision)
+        {
+            self.recording.gain.join_switches(commit);
+            return true;
+        }
         // The native draft must finish against its original revision first.
         // Only its acknowledged commits may advance the switch pass revision.
         let request = hex_session::service::Request::CommitAutomationPass {
