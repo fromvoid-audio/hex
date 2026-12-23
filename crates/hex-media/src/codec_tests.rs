@@ -525,3 +525,25 @@ fn normalize_aifc_float_attenuates_overs_without_changing_container() {
         )
     );
 }
+
+#[test]
+fn aiff_rejects_unnormal_sample_rate_instead_of_changing_speed() {
+    let mut bytes = build_aiff(b"AIFF", 1, 48_000, 16, 1, None, &[0, 0]);
+    // Clear the explicit integer bit in COMM's 80-bit rate. Treating the
+    // remaining significand as normalized would silently yield 15,232 Hz.
+    bytes[30] &= 0x7f;
+    let path = temp_file("aiff", &bytes);
+    assert!(matches!(
+        crate::source_duration(&path),
+        Err(ImportError::Invalid(_))
+    ));
+    assert!(matches!(
+        decode_audio(&bytes, Limits::new(bytes.len(), 16)),
+        Err(ImportError::Invalid(_))
+    ));
+    let limits = WavReaderLimits::new(bytes.len() as u64, 16, 16, 16);
+    assert!(matches!(
+        VerifiedWavReader::open(&path, VerifiedWavReaderLimits::new(limits, 1024)),
+        Err(ImportError::Invalid(_))
+    ));
+}
