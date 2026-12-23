@@ -212,7 +212,7 @@ fn existing_asset_placement_refusal_preserves_project_and_history() {
 }
 
 #[test]
-fn existing_asset_placement_refuses_unavailable_resident_without_editing() {
+fn existing_asset_placement_refuses_unavailable_audio_without_editing() {
     let mut s = session();
     let id = track(&mut s);
     let result = import(
@@ -245,7 +245,7 @@ fn existing_asset_placement_refuses_unavailable_resident_without_editing() {
     );
     assert!(matches!(
         result,
-        Err(SessionError::Invalid("project sample is not resident"))
+        Err(SessionError::Invalid("project sample audio is unavailable"))
     ));
     assert_eq!(s.project(), &before);
     assert!(s.undo());
@@ -321,7 +321,7 @@ fn lane_concatenation_uses_converted_lengths_and_existing_overwrite() {
     let id = track(&mut s);
     import(
         &mut s,
-        vec![media(48_000, 40, 100)],
+        vec![media(48_000, 4_000, 100)],
         AudioBatchDestination::Track {
             track: id,
             start: 0,
@@ -333,7 +333,7 @@ fn lane_concatenation_uses_converted_lengths_and_existing_overwrite() {
         vec![media(24_000, 4, 1000), media(48_000, 5, 2000)],
         AudioBatchDestination::Track {
             track: id,
-            start: 10,
+            start: 1_500,
         },
     );
     let intervals: Vec<_> = s
@@ -343,10 +343,11 @@ fn lane_concatenation_uses_converted_lengths_and_existing_overwrite() {
         .flat_map(|t| t.clips())
         .map(|c| (c.start(), c.duration()))
         .collect();
-    assert!(intervals.contains(&(10, 8)));
-    assert!(intervals.contains(&(18, 5)));
-    assert!(intervals.contains(&(0, 10)));
-    assert!(intervals.contains(&(23, 17)));
+    // Whole short samples survive. Both generated remnants must meet the 1/64 minimum.
+    assert!(intervals.contains(&(1_500, 8)));
+    assert!(intervals.contains(&(1_508, 5)));
+    assert!(intervals.contains(&(0, 1_500)));
+    assert!(intervals.contains(&(1_513, 2_487)));
     assert!(s.undo()); // Source IDs do not rewind, compare actual clips.
     assert_eq!(
         s.project()
@@ -615,7 +616,7 @@ fn exact_overwrite_fragment_limit_refuses_without_media_or_history_commit() {
     let id = track(&mut s);
     import(
         &mut s,
-        vec![media(48_000, 10, 1)],
+        vec![media(48_000, 3_002, 1)],
         AudioBatchDestination::Track {
             track: id,
             start: 0,
@@ -627,7 +628,7 @@ fn exact_overwrite_fragment_limit_refuses_without_media_or_history_commit() {
         let mut clip = template.clone();
         clip.id = snapshot.next_id;
         snapshot.next_id += 1;
-        clip.start = 100 + (n as u64) * 20;
+        clip.start = (n as u64) * 4_000;
         snapshot.tracks[0].audio_clips_mut().unwrap().push(clip);
     }
     let full = Project::from_snapshot(snapshot).unwrap();
@@ -637,14 +638,15 @@ fn exact_overwrite_fragment_limit_refuses_without_media_or_history_commit() {
         vec![media(48_000, 2, 2)],
         AudioBatchDestination::Track {
             track: id,
-            start: 3,
+            // Leave two 1/64 remnants, so this edit exceeds the clip limit.
+            start: 1_500,
         },
         &before,
         None,
         || Ok(()),
     );
     assert!(matches!(result, Err(SessionError::Project(_))));
-    assert_unchanged(&s, &before, 1, 10, false, false);
+    assert_unchanged(&s, &before, 1, 3_002, false, false);
 }
 
 #[test]

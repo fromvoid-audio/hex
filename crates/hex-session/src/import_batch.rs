@@ -165,8 +165,8 @@ pub(crate) struct PreparedBatchImport<'a> {
 }
 
 impl Session {
-    /// Place one already-resident asset through the same audio import
-    /// transaction as a decoded batch. Its identity and media owners stay put.
+    /// Reuse an existing asset's resident PCM or verified file through the same
+    /// import transaction as a decoded batch. Its identity and media owners stay put.
     pub(crate) fn place_existing_asset_revision_using(
         &mut self,
         import: ProjectSampleImport,
@@ -186,8 +186,8 @@ impl Session {
         } = import;
         admit()?;
         let frames = self.project().existing_import_frames(asset)?;
-        if !self.media.contains_key(&asset) {
-            return Err(SessionError::Invalid("project sample is not resident"));
+        if !self.media.contains_key(&asset) && !self.verified_sources.contains_key(&asset) {
+            return Err(SessionError::Invalid("project sample audio is unavailable"));
         }
         AudioImportOptions {
             warp,
