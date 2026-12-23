@@ -1105,3 +1105,117 @@ fn arming_gain_recording_preserves_active_gain_text(cx: &mut TestAppContext) {
         assert_eq!(view.worker_requests_pending, 0);
     });
 }
+
+#[gpui::test]
+fn latched_gain_and_mute_survive_stop_and_undo_together(cx: &mut TestAppContext) {
+    check_mixed_latch(cx, false);
+}
+
+#[gpui::test]
+fn latched_balance_and_bypass_survive_stop_and_undo_together(cx: &mut TestAppContext) {
+    check_mixed_latch(cx, true);
+}
+
+fn check_mixed_latch(cx: &mut TestAppContext, balance: bool) {
+    use hex_lattice_contract::{DeviceAutomationTarget, NativeDeviceMetadata, ParameterValue};
+    use hex_session::device_gesture::GestureTarget;
+    let mut fixture =
+        super::super::worker_ui_fixture::open_feedback_with_edits(cx, true, false, |edit| {
+            if balance {
+                edit(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: hex_devices::utility::UTILITY_DEFINITION
+                            .default_state()
+                            .unwrap(),
+                    }
+                    .into(),
+                );
+            }
+        });
+    let editor = fixture.editor.clone();
+    let track = editor.update(cx, |view, _| {
+        view.recording.console_automation.latch_for_test();
+        view.toggle_play();
+        view.state.as_ref().unwrap().project.tracks()[0].id()
+    });
+    let mut step = 0;
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        fixture
+            .backend
+            .render_direct(&mut [[0.0; 2]; 64], &mut [0.0; 128])
+            .unwrap();
+        let done = editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "step {step}: {:?}", view.error);
+            match step {
+                0 => {
+                    if view.current_pass_clock().is_none() {
+                        return false;
+                    }
+                    view.recording.mode.set_normal_record(true);
+                    view.recording.mode.set_automation_record(true);
+                    let value = ParameterValue::Float(0.5);
+                    view.begin_unarmed_mixer_automation_touch(
+                        if balance {
+                            GestureTarget::TrackBalance { track }
+                        } else {
+                            GestureTarget::TrackGain { track }
+                        },
+                        value,
+                    )
+                    .unwrap()
+                    .unwrap();
+                    view.update_unarmed_mixer_automation_touch(NumericEventPhase::Commit, value)
+                        .unwrap();
+                }
+                1 => {
+                    assert!(!view.recording.gain.events.is_empty());
+                    if balance {
+                        let device = view.state.as_ref().unwrap().project.main_devices()[0].id();
+                        view.toggle_device_bypass(device);
+                    } else {
+                        view.toggle_mute(track);
+                    }
+                    assert!(view.recording.console_automation.has_latched());
+                }
+                2 => view.stop(),
+                _ => {
+                    if view.recording.gain.blocks_edits()
+                        || view.worker_requests_pending > 0
+                        || !view.pending_requests.is_empty()
+                    {
+                        return false;
+                    }
+                    let channel = view.state.as_ref().unwrap().project.track(track).unwrap();
+                    if balance {
+                        assert_eq!(channel.balance_lane().is_empty(), step == 4);
+                        let device = &view.state.as_ref().unwrap().project.main_devices()[0];
+                        assert_eq!(
+                            device
+                                .automation_target(DeviceAutomationTarget::HostBypass)
+                                .is_none(),
+                            step == 4
+                        );
+                    } else {
+                        assert_eq!(channel.gain_lane().spans().is_empty(), step == 4);
+                        assert_eq!(channel.mute_lane().is_empty(), step == 4);
+                    }
+                    if step == 4 {
+                        return true;
+                    }
+                    assert!(view.enqueue(Request::Undo));
+                }
+            }
+            step += 1;
+            false
+        });
+        if done {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out at {step}");
+        std::thread::yield_now();
+    }
+    fixture.finish(cx);
+}
