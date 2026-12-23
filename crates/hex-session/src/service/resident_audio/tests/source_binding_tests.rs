@@ -2243,16 +2243,40 @@ fn paired_eq_automation_commits_with_resident_sampler_as_one_undo_step() {
             .into()
         })
         .collect();
+    let pass = crate::automation_pass::AutomationPassCommit {
+        automation_commands,
+        mode_downgrade: None,
+    };
+    let lane_count =
+        |project: &hex_project::Project| project.device(device).unwrap().automation().len();
+    for (generation, revision) in [
+        (project_generation, loaded.state.revision),
+        (project_generation + 1, inserted.state.revision),
+    ] {
+        service
+            .submit(Request::CommitAutomationPass {
+                project_generation: generation,
+                revision,
+                pass: pass.clone(),
+            })
+            .unwrap();
+        let refused = receive();
+        assert_eq!(refused.state.revision, inserted.state.revision);
+        assert_eq!(lane_count(&refused.state.project), 0);
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("project changed")),
+            "stale automation must be visibly refused: {:?}",
+            refused.error
+        );
+    }
     let committed = run(Request::CommitAutomationPass {
         project_generation,
         revision: inserted.state.revision,
-        pass: crate::automation_pass::AutomationPassCommit {
-            automation_commands,
-            mode_downgrade: None,
-        },
+        pass,
     });
-    let lane_count =
-        |project: &hex_project::Project| project.device(device).unwrap().automation().len();
     assert_eq!(lane_count(&committed.state.project), 2);
     assert_eq!(lane_count(&run(Request::Undo).state.project), 0);
     assert_eq!(lane_count(&run(Request::Redo).state.project), 2);
