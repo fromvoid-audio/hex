@@ -182,6 +182,53 @@ fn live_track_gain_automation_edit_ramps_smoothly_without_step_click() {
         let mut pb4 = SessionPlayback::new(r4).unwrap();
         pb4.try_inherit_state_from(&mut pb3).unwrap();
         assert!(!pb4.route_state.track_faders[0].active());
+
+        // Editing only balance must still bridge from the last audible stereo gain.
+        let track = p4.tracks()[0].id();
+        let mut editor = hex_project::Editor::new(p4, 4).unwrap();
+        let mut playing = pb4;
+        let mut previous = [0.15; 2];
+        for (balance, frames) in [(1.0, 64), (-1.0, duration)] {
+            editor
+                .execute(
+                    hex_project::AutomationCommand::SetTrackMixerAutomation {
+                        track,
+                        target: hex_project::MixerLaneTarget::Balance,
+                        points: vec![hex_project::MixerAutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: balance,
+                            outgoing: hex_project::AutomationInterpolation::Step,
+                        }],
+                    }
+                    .into(),
+                )
+                .unwrap();
+            let revision =
+                PreparedRevision::prepare(editor.project(), &media, Arc::clone(&table), None)
+                    .unwrap();
+            let mut next = SessionPlayback::new(Arc::new(revision)).unwrap();
+            next.try_inherit_state_from(&mut playing).unwrap();
+            let mut output = vec![[0.0; 2]; frames];
+            next.render(&mut output).unwrap();
+            let target = if balance > 0.0 {
+                [0.0, 0.15]
+            } else {
+                [0.15, 0.0]
+            };
+            for (index, frame) in output.iter().enumerate() {
+                let fraction = (index + 1) as f32 / duration as f32;
+                for side in 0..2 {
+                    let expected = previous[side] + fraction * (target[side] - previous[side]);
+                    assert!(
+                        (frame[side] - expected).abs() < 1e-5,
+                        "return={with_return} frame={index} side={side}: {} vs {expected}",
+                        frame[side]
+                    );
+                }
+            }
+            previous = output[frames - 1];
+            playing = next;
+        }
     }
 }
 
