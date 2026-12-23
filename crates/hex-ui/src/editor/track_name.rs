@@ -425,11 +425,9 @@ impl EditorView {
         true
     }
 
+    /// Ordinary track headers share keyboard focus rules in Arrangement and Console.
     pub(super) fn track_header_focused(&self, window: &Window) -> bool {
-        self.mode == super::EditorMode::Arrangement
-            && self.tracks.name.focuses.iter().any(|(target, focus)| {
-                matches!(target, Target::Track(_)) && focus.is_focused(window)
-            })
+        matches!(self.focused_header_target(window), Some(Target::Track(_)))
     }
     pub(super) fn focused_header_target(&self, window: &Window) -> Option<Target> {
         self.tracks

@@ -774,6 +774,9 @@ fn workspace_tab_from_track_header_preserves_rename_input_and_returns_to_workspa
     editor.read_with(&visual, |v, _| assert!(!v.tracks.name.is_editing()));
     visual.simulate_keystrokes("tab");
     editor.read_with(&visual, |v, _| assert_eq!(v.mode, EditorMode::Session));
+    let header = Box::leak(format!("session-track-{}", track.value()).into_boxed_str());
+    let at = visual.debug_bounds(header).unwrap().center();
+    visual.simulate_click(at, Modifiers::default());
     visual.simulate_keystrokes("tab");
     editor.read_with(&visual, |v, _| assert_eq!(v.mode, EditorMode::Arrangement));
 }
