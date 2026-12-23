@@ -605,6 +605,43 @@ impl Callback {
             .position(|slot| slot.is_some_and(|s| s.target == target))
     }
 
+    // A refused start still owes both its value credit and a terminal
+    // receipt, including when Stop consumes Begin before the first render.
+    fn begin_slot(
+        &mut self,
+        command: Command,
+        gain: f32,
+        release: ReleaseMode,
+        clock: Result<Clock, AbortReason>,
+        flushing: bool,
+    ) {
+        let target = command.target;
+        let admitted = clock.and_then(|clock| {
+            self.slots
+                .iter_mut()
+                .find(|slot| slot.is_none())
+                .map(|slot| (slot, clock))
+                .ok_or(AbortReason::OutputFailed)
+        });
+        match admitted {
+            Ok((slot, clock)) => {
+                *slot = Some(CallbackSlot {
+                    target,
+                    release,
+                    value: Some(gain),
+                    latched: false,
+                    flushing,
+                    staged: Some((command, clock)),
+                    terminal: None,
+                });
+            }
+            Err(reason) => {
+                self.discard(command);
+                self.emit(Receipt::Aborted { target, reason });
+            }
+        }
+    }
+
     fn abort_slot(&mut self, slot_index: usize, reason: AbortReason) -> Option<Target> {
         let slot = self.slots[slot_index].take()?;
         if let Some((command, _)) = slot.staged {
@@ -758,34 +795,7 @@ impl Callback {
                         self.discard(command);
                         continue;
                     }
-                    let clock = match admit(command.target) {
-                        Ok(clock) => clock,
-                        Err(reason) => {
-                            self.discard(command);
-                            self.emit(Receipt::Aborted {
-                                target: command.target,
-                                reason,
-                            });
-                            continue;
-                        }
-                    };
-                    let Some(empty_idx) = self.slots.iter().position(Option::is_none) else {
-                        self.discard(command);
-                        self.emit(Receipt::Aborted {
-                            target: command.target,
-                            reason: AbortReason::OutputFailed,
-                        });
-                        continue;
-                    };
-                    self.slots[empty_idx] = Some(CallbackSlot {
-                        target: command.target,
-                        release,
-                        value: Some(gain),
-                        latched: false,
-                        flushing: false,
-                        staged: Some((command, clock)),
-                        terminal: None,
-                    });
+                    self.begin_slot(command, gain, release, admit(command.target), false);
                 }
                 Kind::Change(gain) => {
                     let Some(idx) = self.find_slot(command.target) else {
@@ -916,21 +926,7 @@ impl Callback {
                 };
                 match command.kind {
                     Kind::Begin { gain, release } => {
-                        if let Ok(clock) = admit(command.target)
-                            && let Some(empty_idx) = self.slots.iter().position(Option::is_none)
-                        {
-                            self.slots[empty_idx] = Some(CallbackSlot {
-                                target: command.target,
-                                release,
-                                value: Some(gain),
-                                latched: false,
-                                flushing: true,
-                                staged: Some((command, clock)),
-                                terminal: None,
-                            });
-                        } else {
-                            self.discard(command);
-                        }
+                        self.begin_slot(command, gain, release, admit(command.target), true);
                     }
                     Kind::Change(gain) => {
                         if let Some(idx) = self.find_slot(command.target)
