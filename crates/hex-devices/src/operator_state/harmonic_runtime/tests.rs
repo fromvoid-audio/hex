@@ -973,7 +973,7 @@ fn single_carrier_pure_sine_and_idle_fast_paths_are_bit_exact_across_lifecycle()
 
     // Verify hoisted gate_held envelope helper matches uniform_envelope_levels bit-for-bit.
     for gate in [0_u64, 1, 100, 240, 2_000, 6_000] {
-        let held = factory.configuration.uniform_held_level(gate);
+        let held = factory.configuration.first_held_level(gate);
         for age in [
             0_u64,
             1,
@@ -987,7 +987,7 @@ fn single_carrier_pure_sine_and_idle_fast_paths_are_bit_exact_across_lifecycle()
             let expected = factory.configuration.uniform_envelope_levels(age, gate)[0];
             let actual = factory
                 .configuration
-                .uniform_level_with_gate_held(age, gate, held);
+                .first_level_with_gate_held(age, gate, held);
             assert_eq!(
                 actual.to_bits(),
                 expected.to_bits(),

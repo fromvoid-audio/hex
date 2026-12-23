@@ -415,12 +415,12 @@ impl PreparedOperatorEnvelopes {
     }
 
     #[inline]
-    pub(crate) fn uniform_held_level(&self, age: u64) -> f64 {
+    pub(crate) fn first_held_level(&self, age: u64) -> f64 {
         self.envelopes[0].held_level_at(age)
     }
 
     #[inline]
-    pub(crate) fn uniform_level_with_gate_held(&self, age: u64, gate: u64, gate_held: f64) -> f64 {
+    pub(crate) fn first_level_with_gate_held(&self, age: u64, gate: u64, gate_held: f64) -> f64 {
         self.envelopes[0].level_with_gate_held(age, gate, gate_held)
     }
 
