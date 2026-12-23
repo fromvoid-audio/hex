@@ -1784,7 +1784,7 @@ fn verified_hosted_insert_installs_original_worker_and_retains_it_for_eq_edit() 
     let state = inserted.state;
     let destination = PluginEffectDestination::Track(track);
     let mut invalid = request(&state, destination);
-    invalid.selection.executable_sha256 = "0".repeat(64);
+    invalidate_vst3_digest(&mut invalid.selection);
     let invalid_operation = Arc::clone(&invalid.control);
     send(&h, Request::InsertPluginEffect(invalid));
     let refused = h.next_with_audio();

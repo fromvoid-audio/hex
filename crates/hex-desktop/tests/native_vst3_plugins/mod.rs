@@ -59,6 +59,12 @@ fn vst3_class(selection: &hex_session::service::PluginSourceSelection) -> [u8; 1
     };
     vst.cid
 }
+fn invalidate_vst3_digest(selection: &mut hex_session::service::PluginSourceSelection) {
+    let hex_session::service::PluginSourceSelection::Vst3(vst) = selection else {
+        panic!("vst3 fixture")
+    };
+    vst.executable_sha256 = "0".repeat(64);
+}
 fn selection() -> PluginEffectSelection {
     signed_effect_selection("processing")
 }
@@ -226,7 +232,7 @@ fn prepared_vst3_effect_drop_creates_one_track_and_undo_restores_the_project() {
         track_identity: identity,
     };
     let mut invalid = request(&original, destination);
-    invalid.selection.executable_sha256 = "0".repeat(64);
+    invalidate_vst3_digest(&mut invalid.selection);
     h.service
         .submit(Request::InsertPluginEffect(invalid))
         .unwrap();
