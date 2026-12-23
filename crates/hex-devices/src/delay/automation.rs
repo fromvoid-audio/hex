@@ -393,6 +393,7 @@ pub(super) fn prepare_factory(
     Ok(Factory {
         settings: decode(state)?,
         rate: sample_rate,
+        minimum_tempo_micro_bpm: 0,
         admitted,
     })
 }

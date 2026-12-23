@@ -9,14 +9,13 @@ const MIN_SYNC_TIER_BPM: f64 = 20.0;
 pub struct Factory {
     pub(in crate::delay) settings: Settings,
     pub(in crate::delay) rate: u32,
+    pub(in crate::delay) minimum_tempo_micro_bpm: u32,
     pub(in crate::delay) admitted: [bool; automation::COUNT],
 }
 
 impl Factory {
-    /// Bounded tiered ring duration in seconds (`1`, `2`, `4`, `8`, or `16`).
-    /// Avoids unconditionally allocating 12.3 MB (48 kHz) / 49.2 MB (192 kHz)
-    /// twin rings for short delays while preserving full 16 s sync/automated
-    /// headroom whenever timing/sync/LFO-delay is automated or configured long.
+    /// Keep static tiers for short settings. Dynamic timing covers the
+    /// entire live control range at every tempo in the prepared map.
     pub(in crate::delay) fn ring_seconds(&self) -> usize {
         let dynamic_timing = [
             TIME,
@@ -32,7 +31,18 @@ impl Factory {
         ]
         .into_iter()
         .any(|id| automation::slot(id).is_some_and(|i| self.admitted[i]));
-        if dynamic_timing || self.settings.flag(FREEZE) {
+        if dynamic_timing {
+            // At 64 BPM or above the longest sync tap (four beats with
+            // +33.3% offset) fits within the five-second free-time maximum.
+            // Full LFO depth can double either tap. Keep the original bound
+            // for slower maps and clocks whose range is unknown.
+            return if self.minimum_tempo_micro_bpm >= 64_000_000 {
+                10
+            } else {
+                MAX_SECONDS
+            };
+        }
+        if self.settings.flag(FREEZE) {
             return MAX_SECONDS;
         }
         let timing = automation::TimingControls::new(self.settings);
@@ -80,6 +90,10 @@ impl Factory {
 }
 
 impl PreparedOwnedProcessorRuntime for Factory {
+    fn set_minimum_tempo_micro_bpm(&mut self, minimum: u32) {
+        self.minimum_tempo_micro_bpm = minimum;
+    }
+
     fn supports_parameter_automation(&self, id: hex_lattice_contract::ParameterId) -> bool {
         automation::slot(id).is_some_and(|i| self.admitted[i])
     }
