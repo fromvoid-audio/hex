@@ -617,6 +617,14 @@ fn solo_toggles(session: bool) {
             }))
             .unwrap();
         let revision = control.publish(graph(editor.project())).unwrap();
+        if iteration % 2 == 0 {
+            // The outgoing instrument retains its delay through the 240-frame fade.
+            for _ in 0..2 {
+                block(&mut callback, &mut output);
+                assert_ne!(control.status.applied_revision.load(Acquire), revision);
+            }
+            assert_eq!(&output[113..], &[[0.0; 2]; 14]);
+        }
         block(&mut callback, &mut output);
         assert_eq!(
             control.status.applied_revision.load(Acquire),
