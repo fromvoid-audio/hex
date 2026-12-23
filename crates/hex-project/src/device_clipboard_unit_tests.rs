@@ -334,31 +334,32 @@ fn serial_clipboard_refusals_preserve_media_ids_and_redo() {
     assert!(!other_rate.can_undo());
 }
 
+fn insert_pitch(editor: &mut Editor, track: TrackId, shift: u8) -> DeviceId {
+    let state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.midi.pitch"),
+        1,
+        vec![shift, 0, 127, 0],
+    )
+    .unwrap();
+    let Created::Device(id) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
+            track,
+            state,
+        }))
+        .unwrap()
+    else {
+        panic!("processor")
+    };
+    id
+}
+
 #[test]
 fn remove_devices_includes_midi_processors_in_one_undo() {
     let (mut editor, owner, ids, _) = fixture(2);
     let DeviceChainOwner::Track(track) = owner else {
         panic!("track")
     };
-    let mut processors = Vec::new();
-    for shift in [0, 7] {
-        let state = hex_lattice_contract::NativeDeviceState::new(
-            hex_lattice_contract::DeviceTypeId::from_static("hex.midi.pitch"),
-            1,
-            vec![shift, 0, 127, 0],
-        )
-        .unwrap();
-        let Created::Device(id) = editor
-            .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
-                track,
-                state,
-            }))
-            .unwrap()
-        else {
-            panic!("processor")
-        };
-        processors.push(id);
-    }
+    let processors = [0, 7].map(|shift| insert_pitch(&mut editor, track, shift));
     let before = editor.project().clone();
     let remove = |ids: &[DeviceId]| {
         Command::from(crate::DeviceCommand::RemoveDevices {
@@ -399,6 +400,64 @@ fn remove_devices_includes_midi_processors_in_one_undo() {
             .is_empty()
     );
     assert_eq!(devices(editor.project(), owner), devices(&before, owner));
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+}
+
+#[test]
+fn select_all_can_remove_a_full_track_chain_and_undo() {
+    let (mut editor, owner, _, _) = fixture(2);
+    let DeviceChainOwner::Track(track) = owner else {
+        panic!("track")
+    };
+    editor
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
+            track,
+            state: crate::default_instrument_state().unwrap(),
+        }))
+        .unwrap();
+    for _ in 0..crate::MAX_MIDI_PROCESSORS_PER_TRACK {
+        insert_pitch(&mut editor, track, 0);
+    }
+    for _ in devices(editor.project(), owner).len()..crate::MAX_DEVICES_PER_TRACK {
+        editor
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: crate::default_instrument_state().unwrap(),
+            }))
+            .unwrap();
+    }
+    let before = editor.project().clone();
+    let mut ids: Vec<_> = before
+        .track(track)
+        .unwrap()
+        .ordered_device_chain()
+        .map(|node| match node {
+            TrackDeviceRef::MidiProcessor(d)
+            | TrackDeviceRef::Instrument(d)
+            | TrackDeviceRef::Effect(d) => d.id(),
+        })
+        .collect();
+    let selected = DeviceSelectionIds::new(&ids).unwrap();
+    assert!(DeviceSelectionIds::new(&[ids[0], ids[0]]).is_err());
+    ids.push(DeviceId(u64::MAX));
+    assert!(DeviceSelectionIds::new(&ids).is_err());
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveDevices {
+            owner,
+            selected,
+        }))
+        .unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .track(track)
+            .unwrap()
+            .ordered_device_chain()
+            .count(),
+        0
+    );
     assert!(editor.undo());
     assert_eq!(editor.project(), &before);
 }
