@@ -112,6 +112,7 @@ enum Finishing {
 
 #[derive(Clone, Copy)]
 struct ControlSlot {
+    monitor: bool,
     target: Target,
     release: ReleaseMode,
     sequence: u64,
@@ -251,7 +252,7 @@ impl Control {
     }
 
     pub fn target(&self) -> Option<Target> {
-        self.slots.iter().flatten().next().map(|slot| slot.target)
+        self.active_targets().next()
     }
 
     pub fn active_count(&self) -> usize {
@@ -259,7 +260,11 @@ impl Control {
     }
 
     pub fn active_targets(&self) -> impl Iterator<Item = Target> + '_ {
-        self.slots.iter().flatten().map(|slot| slot.target)
+        self.slots
+            .iter()
+            .flatten()
+            .filter(|slot| !slot.monitor)
+            .map(|slot| slot.target)
     }
 
     pub fn is_latched(&self, target: Target) -> bool {
@@ -287,6 +292,41 @@ impl Control {
         value: NativeTransientValue,
         release: ReleaseMode,
     ) -> Result<(), &'static str> {
+        self.begin_slot(target, value, release, false)
+    }
+
+    pub(crate) fn monitor_bypass(
+        &mut self,
+        target: Target,
+        bypassed: bool,
+    ) -> Result<(), &'static str> {
+        let value = NativeTransientValue::HostBypass(bypassed);
+        if let Some(slot) = self
+            .slots
+            .iter()
+            .flatten()
+            .find(|s| s.monitor && s.target.input == target.input)
+        {
+            if slot.target.source != target.source
+                || slot.target.transport_epoch != target.transport_epoch
+            {
+                return Err("bypass monitoring source changed");
+            }
+            return self.change_for(slot.target, value);
+        }
+        self.begin_slot(target, value, ReleaseMode::HoldLatch, true)
+    }
+
+    fn begin_slot(
+        &mut self,
+        target: Target,
+        value: NativeTransientValue,
+        release: ReleaseMode,
+        monitor: bool,
+    ) -> Result<(), &'static str> {
+        // Console switches already have a project event. Unlike a parameter
+        // take they can be invalidated by publication without losing a draft.
+        let reserve = !monitor && self.target().is_none();
         let was_empty = self.active_count() == 0;
         if was_empty && !self.credits.is_empty() {
             return Err("finish native parameter input and drain its receipts first");
@@ -330,7 +370,7 @@ impl Control {
         {
             return Err("native parameter input source changed");
         }
-        if was_empty {
+        if reserve {
             status.reserve_parameter_input(crate::prepared::ParameterInputOwner::Native)?;
         }
         if self
@@ -342,12 +382,13 @@ impl Control {
             })
             .is_err()
         {
-            if was_empty {
+            if reserve {
                 status.parameter_input_end(crate::prepared::ParameterInputOwner::Native);
             }
             return Err("native parameter input command queue is full");
         }
         self.slots[empty_index] = Some(ControlSlot {
+            monitor,
             target,
             release,
             sequence: 1,
@@ -548,31 +589,39 @@ impl Control {
     }
 
     pub fn try_receipt(&mut self) -> Option<Receipt> {
-        let receipt = self.receipts.pop().ok()?;
-        if matches!(
-            receipt,
-            Receipt::Applied { .. } | Receipt::Superseded { .. }
-        ) {
-            self.credits.retired();
-        }
-        if matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. }) {
-            let receipt_target = receipt.target();
-            let mut removed = false;
-            for slot in &mut self.slots {
-                if slot.is_some_and(|s| s.target == receipt_target) {
-                    *slot = None;
-                    removed = true;
-                    break;
+        loop {
+            let receipt = self.receipts.pop().ok()?;
+            let slot = self
+                .slots
+                .iter_mut()
+                .find(|slot| slot.is_some_and(|s| s.target == receipt.target()));
+            let monitor = matches!(slot.as_deref(), Some(Some(s)) if s.monitor);
+            match receipt {
+                Receipt::Applied { .. } | Receipt::Superseded { .. } => self.credits.retired(),
+                Receipt::Finished { .. } | Receipt::Aborted { .. } => {
+                    if let Some(slot) = slot {
+                        *slot = None;
+                        if !monitor
+                            && self.target().is_none()
+                            && let Some(status) = &self.status
+                        {
+                            status
+                                .parameter_input_end(crate::prepared::ParameterInputOwner::Native);
+                        }
+                    }
                 }
             }
-            if removed
-                && self.active_count() == 0
-                && let Some(status) = &self.status
-            {
-                status.parameter_input_end(crate::prepared::ParameterInputOwner::Native);
+            if !monitor {
+                return Some(receipt);
             }
         }
-        Some(receipt)
+    }
+
+    pub(crate) fn retire_monitors(&mut self) {
+        if !self.receipts.is_empty() && self.target().is_none() {
+            // With no recording slots only monitor acknowledgements remain.
+            while self.try_receipt().is_some() {}
+        }
     }
 }
 

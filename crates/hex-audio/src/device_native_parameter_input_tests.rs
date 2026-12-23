@@ -225,6 +225,14 @@ fn publish_armed_revision(
     setup: impl FnOnce(&mut prepared::Callback),
 ) -> (prepared::Control, prepared::Callback, Target) {
     let input = revision.native_parameter_input_target().unwrap();
+    publish_revision(revision, input, setup)
+}
+
+fn publish_revision(
+    revision: Arc<PreparedRevision>,
+    input: hex_engine::NativeParameterInputTarget,
+    setup: impl FnOnce(&mut prepared::Callback),
+) -> (prepared::Control, prepared::Callback, Target) {
     let (mut control, mut callback) = prepared::channel(48_000).unwrap();
     setup(&mut callback);
     control
@@ -1159,6 +1167,62 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
     assert!(control.native_parameter_input.try_receipt().is_none());
     shutdown(&mut control, &mut callback);
     shutdown(&mut baseline_control, &mut baseline_callback);
+}
+
+#[test]
+fn bypass_monitor_preserves_concurrent_parameter_receipts() {
+    let (editor, device, media) = utility_project();
+    let revision = PreparedRevision::prepare_with_armed_automation_tracks(
+        editor.project(),
+        &media,
+        Arc::new(SineTable::new()),
+        None,
+        &Default::default(),
+        &[editor.project().tracks()[0].id()],
+    )
+    .unwrap();
+    let gain_input = hex_engine::native_parameter_input_target(
+        editor.project(),
+        device,
+        DeviceAutomationTarget::Parameter(parameter::GAIN),
+    )
+    .unwrap();
+    let (mut control, mut callback, mut gain) =
+        publish_revision(Arc::new(revision), gain_input, |_| {});
+    let bypass = Target {
+        input: hex_engine::native_parameter_input_target(
+            editor.project(),
+            device,
+            DeviceAutomationTarget::HostBypass,
+        )
+        .unwrap(),
+        ..gain
+    };
+    gain.gesture_serial += 1;
+    let input = &mut control.native_parameter_input;
+    input.monitor_bypass(bypass, true).unwrap();
+    assert!(input.target().is_none());
+    input.begin(gain, value(0.5)).unwrap();
+    assert_eq!(input.target(), Some(gain));
+    let mut block = [[0.0; 2]; 64];
+    let rendered = render(&mut callback, &mut block);
+    assert!(write(&mut callback, &mut block, &rendered, 2));
+    input.retire_monitors();
+    assert!(matches!(input.try_receipt(), Some(Receipt::Applied { target, .. }) if target == gain));
+    assert!(input.try_receipt().is_none());
+    assert_eq!(input.active_count(), 2);
+    input.flush_all().unwrap();
+    let rendered = render(&mut callback, &mut block);
+    assert!(write(&mut callback, &mut block, &rendered, 2));
+    let finished = input.try_receipt();
+    assert!(
+        matches!(finished, Some(Receipt::Finished { target, .. }) if target == gain),
+        "{finished:?} active={}",
+        input.active_count()
+    );
+    input.retire_monitors();
+    assert_eq!(input.active_count(), 0);
+    shutdown(&mut control, &mut callback);
 }
 
 #[test]

@@ -134,6 +134,15 @@ pub(super) fn open_feedback(
     section_fixture: bool,
     held_section: bool,
 ) -> WorkerUiFixture {
+    open_feedback_with_edits(cx, section_fixture, held_section, |_| {})
+}
+
+pub(super) fn open_feedback_with_edits(
+    cx: &mut TestAppContext,
+    section_fixture: bool,
+    held_section: bool,
+    extra: impl FnOnce(&mut dyn FnMut(hex_project::Command) -> Arc<hex_project::Project>),
+) -> WorkerUiFixture {
     use hex_project::{BeatTime, Command, ElementColor};
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
@@ -175,6 +184,7 @@ pub(super) fn open_feedback(
             channel: 0,
             velocity: 100,
         }));
+        extra(edit);
         if held_section {
             for section in project.arrangement_sections() {
                 edit(Command::from(
