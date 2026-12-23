@@ -528,17 +528,19 @@ fn slice_captured_row_prefix(
     let balance = row
         .balance
         .as_ref()
-        .map(|lane| slice_captured_mixer_lane(lane, src_len_raw, limit));
+        .map(|lane| slice_captured_mixer_lane(lane, src_len_raw, limit))
+        .transpose()?;
     let mute = row
         .mute
         .as_ref()
-        .map(|lane| slice_captured_mixer_lane(lane, src_len_raw, limit));
+        .map(|lane| slice_captured_mixer_lane(lane, src_len_raw, limit))
+        .transpose()?;
     let mut sends = Vec::new();
     for (ret, lane) in &row.sends {
         sends
             .try_reserve(1)
             .map_err(|_| Invalid("could not reserve sliced send automation"))?;
-        sends.push((*ret, slice_captured_mixer_lane(lane, src_len_raw, limit)));
+        sends.push((*ret, slice_captured_mixer_lane(lane, src_len_raw, limit)?));
     }
     let devices = slice_captured_device_map(&row.devices, src_len_raw, limit)?;
     Ok(CapturedRowAutomation {
