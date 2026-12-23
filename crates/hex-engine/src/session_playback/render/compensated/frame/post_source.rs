@@ -21,6 +21,7 @@ pub(super) struct TrackPostSourceContext<'a, 'obs, 'obs_in> {
 }
 
 pub(super) struct TrackOutputRouting<'a, 'cap> {
+    pub(super) daw: Option<&'a crate::daw_modulation::DawModulationRuntime>,
     pub(super) owner: crate::signal_graph::Owner,
     pub(super) index: usize,
     pub(super) route: TrackRoute,
@@ -336,6 +337,7 @@ impl SessionPlayback {
         routing: TrackOutputRouting<'_, '_>,
     ) -> Result<(), SessionPlaybackError> {
         let TrackOutputRouting {
+            daw,
             owner,
             index,
             route,
@@ -442,26 +444,21 @@ impl SessionPlayback {
                     return_buses,
                     compiled_track,
                 );
-                let gain = if let Some(frame) = send_frame
-                    && live_send_active
-                {
-                    self.scratch
-                        .mixer_recording
-                        .next_send_for_track(
+                let gain = send_frame.map_or(send.gain, |frame| {
+                    let live = if live_send_active {
+                        self.scratch.mixer_recording.next_send_for_track(
                             compiled_track,
                             return_buses,
                             send_index,
                             frame,
                             sample_rate,
                         )
+                    } else {
+                        None
+                    };
+                    live.or_else(|| daw?.track_send_at(route.id, return_buses[send.target].id, 0))
                         .unwrap_or_else(|| compiled_track.send_gain_at(send_index, frame))
-                } else if let Some(frame) = send_frame
-                    && compiled_track.has_send_automation()
-                {
-                    compiled_track.send_gain_at(send_index, frame)
-                } else {
-                    send.gain
-                };
+                });
                 let (target, edge) = (send.target, send.edge);
                 let send_audible = if return_buses[target].pre_fader {
                     pre_fader

@@ -1554,15 +1554,18 @@ mod tests {
     }
 
     #[test]
-    fn neutral_group_preserves_track_gain_and_pan_modulation() {
-        for pan in [false, true] {
-            let (mut editor, track, assets) = constant_audio_project(1024, 0.5);
-            let (_, host) = add_return_and_host(&mut editor, track);
-            let target = if pan {
-                MixerModulationTarget::TrackPan(track)
-            } else {
-                MixerModulationTarget::TrackGain(track)
-            };
+    fn neutral_group_preserves_track_mixer_modulation() {
+        let (mut base, track, assets) = constant_audio_project(1024, 0.5);
+        let (ret, host) = add_return_and_host(&mut base, track);
+        for target in [
+            MixerModulationTarget::TrackGain(track),
+            MixerModulationTarget::TrackPan(track),
+            MixerModulationTarget::TrackSend {
+                track,
+                return_track: ret,
+            },
+        ] {
+            let mut editor = Editor::new(base.project().clone(), 16).unwrap();
             modulate_mixer(&mut editor, host, target);
             let expected = render_project(editor.project(), &assets, 512);
             assert!(expected.iter().any(|frame| *frame != expected[0]));

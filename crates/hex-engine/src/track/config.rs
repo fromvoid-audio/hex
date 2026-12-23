@@ -499,10 +499,6 @@ impl Track {
             || self.mute_envelope.is_some()
     }
 
-    pub(crate) fn has_send_automation(&self) -> bool {
-        self.send_envelopes.iter().any(Option::is_some)
-    }
-
     #[inline]
     pub(crate) fn has_send_automation_for(&self, send_index: usize) -> bool {
         self.send_envelopes
