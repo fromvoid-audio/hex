@@ -105,6 +105,31 @@ fn click_bounds(visual: &mut VisualTestContext, selector: &'static str) {
 }
 
 #[gpui::test]
+fn startup_toggle_changes_only_the_next_launch(cx: &mut TestAppContext) {
+    cx.update(|cx| theme::apply_preferences_in(cx, ThemePreferences::default()));
+    let directory = TestDirectory::new();
+    let path = directory.0.join("recent.json");
+    let recent = hex_preferences::RecentProjects::new([directory.0.join("song.hex")]).unwrap();
+    hex_preferences::save_recent_projects(&path, &recent).unwrap();
+    let (handle, editor) = editor_fixture(cx, &directory);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_keystrokes("cmd-,");
+    click_tab(&mut visual, "settings-tab-editing");
+    for enabled in [true, false] {
+        click_bounds(&mut visual, "open most recent project on startup");
+        visual.run_until_parked();
+        let saved = hex_preferences::load_recent_projects(&path).unwrap();
+        assert_eq!(saved.open_most_recent_on_startup, enabled);
+        assert_eq!(saved.paths(), recent.paths());
+        editor.read_with(&visual, |view, _| {
+            assert!(view.persistence.pending_open_path.is_none());
+            assert!(!view.persistence.project_open.busy());
+            assert!(!view.persistence.opening_project);
+        });
+    }
+}
+
+#[gpui::test]
 fn sample_rate_selector_cancel_and_apply_use_the_current_project(cx: &mut TestAppContext) {
     let directory = TestDirectory::new();
     let (handle, editor) = editor_fixture(cx, &directory);

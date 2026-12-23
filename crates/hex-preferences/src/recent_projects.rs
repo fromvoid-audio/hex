@@ -21,6 +21,8 @@ pub fn recent_projects_path(home: &Path) -> PathBuf {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecentProjects {
     paths: Vec<PathBuf>,
+    /// Reopen the first menu entry once at application launch.
+    pub open_most_recent_on_startup: bool,
 }
 
 // Match ordinary Save's terminal _b<decimal> convention. Keep the original
@@ -111,6 +113,8 @@ impl RecentProjects {
 struct RecentProjectsDocument {
     version: u32,
     paths: Vec<StoredPath>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    open_most_recent_on_startup: bool,
 }
 
 impl VersionedDocument for RecentProjectsDocument {
@@ -128,7 +132,9 @@ pub fn load_recent_projects(path: &Path) -> Result<RecentProjects, PreferencesEr
             .into_iter()
             .map(StoredPath::into_path)
             .collect::<Result<Vec<_>, _>>()?;
-        RecentProjects::new(paths)
+        let mut recent = RecentProjects::new(paths)?;
+        recent.open_most_recent_on_startup = document.open_most_recent_on_startup;
+        Ok(recent)
     })
 }
 
@@ -145,6 +151,7 @@ pub fn save_recent_projects(path: &Path, recent: &RecentProjects) -> Result<(), 
         .collect::<Result<Vec<_>, PreferencesError>>()?;
     let document = RecentProjectsDocument {
         version: DOCUMENT_VERSION,
+        open_most_recent_on_startup: recent.open_most_recent_on_startup,
         paths,
     };
     save_versioned(
@@ -254,6 +261,28 @@ mod tests {
             .record_opened(PathBuf::from("/new.hex"))
             .expect("promote short path");
         assert_eq!(recent.paths(), &[PathBuf::from("/new.hex"), long_b, long_a]);
+    }
+
+    #[test]
+    fn startup_choice_survives_history_updates() {
+        let directory = TestDirectory::new("hex-recent-projects");
+        let path = directory.0.join("recent-projects.json");
+        fs::write(&path, br#"{"version":1,"paths":[]}"#).unwrap();
+        assert!(
+            !load_recent_projects(&path)
+                .unwrap()
+                .open_most_recent_on_startup
+        );
+        fs::write(
+            &path,
+            br#"{"version":1,"paths":[],"open_most_recent_on_startup":true}"#,
+        )
+        .unwrap();
+        let mut recent = load_recent_projects(&path).expect("enabled startup preference");
+        recent.record_opened("/mix.hex".into()).unwrap();
+        save_recent_projects(&path, &recent).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved["open_most_recent_on_startup"], true);
     }
 
     #[test]

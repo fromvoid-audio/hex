@@ -31,6 +31,70 @@ impl Drop for Directory {
 }
 
 #[gpui::test]
+fn startup_reopens_only_the_first_recent_project_once(cx: &mut TestAppContext) {
+    let directory = Directory::new();
+    let path = directory.0.join("latest.hex");
+    hex_storage::save_new(&path, &hex_project::Project::new(48_000).unwrap()).unwrap();
+    let mut recent =
+        hex_preferences::RecentProjects::new([path.clone(), directory.0.join("older.hex")])
+            .unwrap();
+    recent.open_most_recent_on_startup = true;
+    hex_preferences::save_recent_projects(&directory.0.join("recent-projects.json"), &recent)
+        .unwrap();
+    let (handle, editor) = directory.window(cx);
+    let idle = |view: &EditorView| {
+        settled(view)
+            && !view.persistence.project_open.busy()
+            && view.persistence.pending_open_path.is_none()
+            && !view.settings.recent_projects.projects.paths().is_empty()
+    };
+    pump(&editor, cx, idle);
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.state.as_ref().unwrap().document_path.as_ref(),
+            Some(&path),
+            "{:?}",
+            view.error
+        );
+    });
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            view.new_project(hex_session::DocumentAudioMode::Resident, window, cx)
+        })
+    })
+    .unwrap();
+    pump(&editor, cx, idle);
+    editor.read_with(cx, |view, _| {
+        assert!(view.state.as_ref().unwrap().document_path.is_none())
+    });
+}
+
+#[gpui::test]
+fn startup_missing_project_keeps_the_initial_document(cx: &mut TestAppContext) {
+    let directory = Directory::new();
+    let older = directory.0.join("older.hex");
+    hex_storage::save_new(&older, &hex_project::Project::new(48_000).unwrap()).unwrap();
+    let mut recent =
+        hex_preferences::RecentProjects::new([directory.0.join("missing.hex"), older]).unwrap();
+    recent.open_most_recent_on_startup = true;
+    hex_preferences::save_recent_projects(&directory.0.join("recent-projects.json"), &recent)
+        .unwrap();
+    let (_, editor) = directory.window(cx);
+    pump(&editor, cx, |view| {
+        settled(view)
+            && view.error.is_some()
+            && !view.persistence.project_open.busy()
+            && !view.settings.recent_projects.projects.paths().is_empty()
+    });
+    editor.read_with(cx, |view, _| {
+        assert!(view.state.as_ref().unwrap().document_path.is_none());
+        assert_eq!(view.project_generation, 0);
+        assert!(view.persistence.pending_open_path.is_none());
+    });
+    add_track(&editor, cx);
+}
+
+#[gpui::test]
 fn native_new_action_survives_editor_focus_loss(cx: &mut TestAppContext) {
     let directory = Directory::new();
     let (handle, editor) = directory.window(cx);
