@@ -93,6 +93,7 @@ pub fn render_with_resampler(
         limit: match request.mode {
             Mode::Beats { .. } => beats::MAX_RENDER_WORK_UNITS,
             Mode::Resample | Mode::RePitch => resample::MAX_RENDER_WORK_UNITS,
+            Mode::Texture { .. } => granular::MAX_TEXTURE_WORK_UNITS,
             _ => MAX_WORK_UNITS,
         },
         scratch: base_scratch,

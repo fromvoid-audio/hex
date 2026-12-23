@@ -146,3 +146,39 @@ fn stretch_admission_invalid_pitch_stays_refused_even_when_resample_is_exempt() 
         }
     }
 }
+
+#[test]
+fn long_resident_texture_renders_past_the_shared_analysis_budget() {
+    // A saved 95-second texture stretched from a 13.5-second source.
+    let frames = vec![[0.125, -0.25]; 596_281];
+    let output = 4_199_120;
+    let map = line(output, frames.len() as i128 * Q32);
+    let rendered = hex_warp::render_with_resampler(
+        &Request {
+            input: Input {
+                frames: &frames,
+                sample_rate: 44_100,
+                region_start: 0,
+                region_length: frames.len() as u64,
+                phase: 0,
+                looping: false,
+                envelope: &[],
+            },
+            map: &map,
+            output_frames: output,
+            pitch_cents: 0,
+            mode: Mode::Texture {
+                grain_ms: 145,
+                fluctuation: 25,
+                seed: 1,
+            },
+            attacks: &[],
+        },
+        hex_warp::Resampler::V2,
+        &mut || false,
+    )
+    .unwrap();
+    assert!(rendered.work_units > hex_warp::MAX_WORK_UNITS);
+    assert_eq!(rendered.frames.len(), output);
+    assert_eq!(rendered.frames[output / 2], [0.125, -0.25]);
+}
