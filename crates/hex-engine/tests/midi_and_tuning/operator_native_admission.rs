@@ -1132,14 +1132,15 @@ fn vector_long_release_on_a_three_note_loop_uses_the_voice_pool() {
         }
         clip.looping = true;
         clip.loop_end_raw = 1 << 28;
-        clip.length_raw = 2 << 32;
+        // 192 onsets exceed the 128-entry history unless retired voices are reclaimed.
+        clip.length_raw = 4 << 32;
         let project = Project::from_snapshot(snapshot).unwrap();
         let revision =
             PreparedRevision::prepare(&project, &BTreeMap::new(), Arc::new(SineTable::new()), None)
                 .unwrap();
         let mut playback = start_route(Arc::new(revision), None);
         let mut block = [[0.0; 2]; 128];
-        for _ in 0..360 {
+        for _ in 0..720 {
             playback.render(&mut block).unwrap();
         }
         assert!(block.iter().any(|frame| frame[0].abs() > 0.0001));

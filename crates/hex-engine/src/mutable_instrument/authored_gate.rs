@@ -17,6 +17,7 @@ pub(crate) const FOREIGN_GATE_LIMITS: crate::midi_compile::MutableInstrumentLimi
         max_active_occurrences: MAX_FOREIGN_NOTES,
         max_release_tail_frames: 0,
         supports_clip_volume: false,
+        supports_active_occurrence_ids: false,
         steals_releasing_voices: true,
     };
 
