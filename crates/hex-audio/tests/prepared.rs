@@ -11,11 +11,15 @@ use std::{
 };
 
 fn graph(rate: u32, sample: f32) -> Playback {
+    constant_graph(rate, sample, 100)
+}
+
+fn constant_graph(rate: u32, sample: f32, frames: u64) -> Playback {
     let audio = Audio::new(rate, vec![[sample; 2]]).unwrap();
     Playback::new(
         Project::new(
             rate,
-            vec![Track::new(vec![Clip::new(audio, 0, 100, true).unwrap()], 1.0, false).unwrap()],
+            vec![Track::new(vec![Clip::new(audio, 0, frames, true).unwrap()], 1.0, false).unwrap()],
         )
         .unwrap(),
     )
@@ -207,16 +211,31 @@ fn unknown_session_clip() -> hex_project::ClipId {
 #[test]
 fn replacement_preserves_transport_and_returns_old_graph_off_callback() {
     let (mut control, mut callback) = prepared::channel(48_000).unwrap();
-    assert_eq!(publish(&mut control, graph(48_000, 0.25)), 1);
+    assert_eq!(publish(&mut control, constant_graph(48_000, 0.25, 1024)), 1);
     control.command(PlaybackCommand::Play).unwrap();
     callback.begin_block();
     let mut output = [[0.0; 2]; 3];
     callback.render(&mut output).unwrap();
     assert_eq!(output, [[0.25; 2]; 3]);
-    assert_eq!(publish(&mut control, graph(48_000, 0.5)), 2);
+    assert_eq!(publish(&mut control, constant_graph(48_000, 0.5, 1024)), 2);
+    callback.begin_block();
+    // Replacing audible PCM at the cursor fades the donor for 5 ms
+    // before the cut. Transport advances throughout both ramps.
+    assert_eq!(control.status.applied_revision.load(Acquire), 1);
+    assert_eq!(control.status.position.load(Acquire), 3);
+    assert_eq!(control.reclaim(), 0);
+    let mut ramp = [[0.0; 2]; 240];
+    callback.render(&mut ramp).unwrap();
+    assert!(ramp[0][0] > 0.24 && ramp.windows(2).all(|p| p[0][0] >= p[1][0]));
+    assert_eq!(ramp[239], [0.0; 2]);
     callback.begin_block();
     assert_eq!(control.status.applied_revision.load(Acquire), 2);
-    assert_eq!(control.status.position.load(Acquire), 3);
+    assert_eq!(control.status.position.load(Acquire), 243);
+    callback.render(&mut ramp).unwrap();
+    assert!(ramp[0][0] < 0.01 && ramp.windows(2).all(|p| p[0][0] <= p[1][0]));
+    assert_eq!(ramp[239], [0.5; 2]);
+    callback.begin_block();
+    assert_eq!(control.status.position.load(Acquire), 483);
     callback.render(&mut output).unwrap();
     assert_eq!(output, [[0.5; 2]; 3]);
     assert_eq!(control.reclaim(), 1);

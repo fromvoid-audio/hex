@@ -8,7 +8,7 @@ pub(super) struct Cursor {
     pub(super) valid: usize,
 }
 
-/// Both banks are identical outside a transaction. Writes form one circular
+/// Valid history matches outside a transaction in rollback mode. Writes form one circular
 /// interval regardless of block partitioning; after a full turn it is the whole
 /// ring. Finishing therefore needs at most two slice copies and no checkpoints.
 #[derive(Debug)]
@@ -244,9 +244,9 @@ impl<T: Copy + Default> RingPair<T> {
         self.dirty_start = 0;
         self.dirty_len = 0;
     }
+    /// Invalidate both banks without touching their storage. Stamp lookups
+    /// check validity and PCM processing supplies silence for invalid slots.
     pub(in super::super) fn reset(&mut self) {
-        self.committed.fill(T::default());
-        self.scratch.fill(T::default());
         self.committed_cursor = Cursor::default();
         self.scratch_cursor = Cursor::default();
         self.dirty_start = 0;

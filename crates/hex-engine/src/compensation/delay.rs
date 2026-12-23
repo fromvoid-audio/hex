@@ -17,6 +17,7 @@ pub struct DelayPair {
     storage_bytes: usize,
     transaction_active: bool,
     direct_commit: bool,
+    stale_tail: bool,
 }
 
 impl DelayPair {
@@ -45,6 +46,7 @@ impl DelayPair {
             storage_bytes: _,
             transaction_active: _,
             direct_commit: _,
+            stale_tail: _,
         } = self;
         ring.storage_bytes()
     }
@@ -74,6 +76,7 @@ impl DelayPair {
             storage_bytes,
             transaction_active: false,
             direct_commit: false,
+            stale_tail: false,
         })
     }
 
@@ -121,6 +124,19 @@ impl DelayPair {
         (nonzero as usize, any_bits as usize)
     }
 
+    /// Before the first wrap, valid PCM occupies a prefix. A reset may
+    /// leave old samples beyond it. Materialize only the silence this call
+    /// will read. The ordinary dirty interval commits the replacement PCM,
+    /// and rollback restores the old valid length, hiding stale slots again.
+    #[inline]
+    fn prepare_delay_read(&mut self, len: usize) {
+        if self.stale_tail {
+            let start = self.ring.valid_len();
+            let end = start.saturating_add(len).min(self.ring.capacity());
+            self.ring.scratch[start..end].fill([0.0; 2]);
+        }
+    }
+
     pub fn process(
         &mut self,
         input: &[Frame],
@@ -141,6 +157,7 @@ impl DelayPair {
             output.copy_from_slice(input);
             return Ok(());
         }
+        self.prepare_delay_read(len);
         let mut next = self.ring.scratch_cursor.next;
         let scratch = &mut self.ring.scratch;
         if len >= capacity {
@@ -241,7 +258,8 @@ impl DelayPair {
         if capacity == 0 || len == 0 {
             return Ok(());
         }
-        if self.scratch_any_bits == 0
+        if !self.stale_tail
+            && self.scratch_any_bits == 0
             && frames
                 .iter()
                 .all(|f| (f[0].to_bits() | f[1].to_bits()) == 0)
@@ -260,6 +278,7 @@ impl DelayPair {
             }
             return Ok(());
         }
+        self.prepare_delay_read(len);
         let mut next = self.ring.scratch_cursor.next;
         let scratch = &mut self.ring.scratch;
         if len >= capacity {
@@ -405,6 +424,7 @@ impl DelayPair {
             Self::add_frames(output, input);
             return Ok(());
         }
+        self.prepare_delay_read(len);
         let mut next = self.ring.scratch_cursor.next;
         let scratch = &mut self.ring.scratch;
         if len >= capacity {
@@ -484,6 +504,7 @@ impl DelayPair {
             Self::add_scaled_frames(output, input, gain);
             return Ok(());
         }
+        self.prepare_delay_read(len);
         let mut next = self.ring.scratch_cursor.next;
         let scratch = &mut self.ring.scratch;
         if len >= capacity {
@@ -563,6 +584,7 @@ impl DelayPair {
             Self::write_scaled_frames_from_zero(output, input, gain);
             return Ok(());
         }
+        self.prepare_delay_read(len);
         let mut next = self.ring.scratch_cursor.next;
         let scratch = &mut self.ring.scratch;
         if len >= capacity {
@@ -632,6 +654,7 @@ impl DelayPair {
         } else {
             self.ring.commit();
         }
+        self.stale_tail &= !self.history_ready();
         self.committed_nonzero = self.scratch_nonzero;
         self.committed_any_bits = self.scratch_any_bits;
         self.transaction_active = false;
@@ -656,17 +679,19 @@ impl DelayPair {
             && self.ring.capacity() == source.ring.capacity()
     }
     pub(super) fn copy_history_from(&mut self, source: &Self) {
-        if source.committed_any_bits == 0
+        if !self.stale_tail
+            && source.committed_any_bits == 0
             && self.committed_any_bits == 0
             && self.scratch_any_bits == 0
         {
-            // Both banks of both pairs contain only +0.0 bits; preserve exact
-            // ring validity cursor without touching the delay buffers.
+            // The destination is physically zero and all valid source PCM
+            // is +0.0. Only its history length needs to transfer.
             self.ring.copy_zero_cursor_from(&source.ring);
         } else {
             self.ring
                 .copy_history_from_bank(&source.ring, source.direct_commit);
         }
+        self.stale_tail = false;
         // The transfer preflight requires equal ring lengths.
         self.committed_nonzero = source.committed_nonzero;
         self.scratch_nonzero = self.committed_nonzero;
@@ -685,12 +710,44 @@ impl DelayPair {
             .then_some((bank, ring.committed_cursor.next))
     }
 
+    /// Discard history in constant time, including an open transaction.
     pub fn reset_epoch(&mut self) {
+        self.stale_tail |= self.committed_any_bits != 0 || self.scratch_any_bits != 0;
         self.ring.reset();
         self.committed_nonzero = 0;
         self.scratch_nonzero = 0;
         self.committed_any_bits = 0;
         self.scratch_any_bits = 0;
         self.transaction_active = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn epoch_reset_leaves_cold_delay_storage_untouched_until_used() {
+        let mut delay = DelayPair::new(3678, CompensationLimits::default()).unwrap();
+        let old = [0.25, -0.5];
+        let mut history = vec![old; delay.delay_frames() as usize];
+        delay.begin_transaction().unwrap();
+        delay.process_in_place(&mut history).unwrap();
+        delay.commit_transaction().unwrap();
+        delay.reset_epoch();
+
+        // Neither Stop nor a 128-frame restart should write the far end
+        // of either bank. A timing threshold would depend on the machine.
+        let check_cold_slots = |delay: &DelayPair| {
+            assert_eq!(delay.ring.committed.last(), Some(&old));
+            assert_eq!(delay.ring.scratch.last(), Some(&old));
+        };
+        check_cold_slots(&delay);
+        delay.begin_transaction().unwrap();
+        let mut block = [[1.0; 2]; 128];
+        delay.process_in_place(&mut block).unwrap();
+        assert_eq!(block, [[0.0; 2]; 128]);
+        delay.commit_transaction().unwrap();
+        check_cold_slots(&delay);
     }
 }

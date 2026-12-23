@@ -711,6 +711,31 @@ fn csr_heap_topological_plan_matches_smallest_index_reference_across_branching_a
     }
 }
 
+fn reset_filled_delay(delay: &mut DelayPair) {
+    let mut old = vec![[0.25, -0.5]; delay.delay_frames() as usize];
+    delay.begin_transaction().unwrap();
+    delay.process_in_place(&mut old).unwrap();
+    delay.commit_transaction().unwrap();
+    delay.reset_epoch();
+}
+
+#[test]
+fn silent_handoff_after_reset_cannot_revive_discarded_pcm() {
+    let mut target = pair(7);
+    reset_filled_delay(&mut target);
+    let mut source = pair(7);
+    source.begin_transaction().unwrap();
+    source.process_in_place(&mut [[0.0; 2]; 7]).unwrap();
+    source.commit_transaction().unwrap();
+    target.copy_history_from(&source);
+    let (pcm, _) = target.committed_main_pass_pcm().unwrap();
+    assert_eq!(pcm, &[[0.0; 2]; 7]);
+    target.begin_transaction().unwrap();
+    let mut probe = [[1.0; 2]; 7];
+    target.process_in_place(&mut probe).unwrap();
+    assert_eq!(probe, [[0.0; 2]; 7]);
+}
+
 #[test]
 fn delay_pair_chunked_paths_match_fifo_oracle_across_turns_special_floats_and_rollback() {
     let limits = CompensationLimits::default();
@@ -729,6 +754,8 @@ fn delay_pair_chunked_paths_match_fifo_oracle_across_turns_special_floats_and_ro
     for delay_frames in [0_u32, 1, 7, 17, 72] {
         let mut in_place = DelayPair::new(delay_frames, limits).unwrap();
         let mut out_of_place = DelayPair::new(delay_frames, limits).unwrap();
+        reset_filled_delay(&mut in_place);
+        reset_filled_delay(&mut out_of_place);
         let mut fifo = vec![[0.0_f32; 2]; delay_frames as usize];
 
         let mut offset = 0_usize;
@@ -885,6 +912,9 @@ fn delay_pair_process_add_and_scaled_add_match_process_in_place_bitwise() {
         let mut ref_scaled = DelayPair::new(cap, CompensationLimits::default()).unwrap();
         let mut opt_scaled = DelayPair::new(cap, CompensationLimits::default()).unwrap();
         let mut opt_write = DelayPair::new(cap, CompensationLimits::default()).unwrap();
+        for delay in [&mut opt_add, &mut opt_scaled, &mut opt_write] {
+            reset_filled_delay(delay);
+        }
         let mut seed = 0x1234_5678_9abc_def0_u64;
         let mut next_sample = || -> f32 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -1025,6 +1055,7 @@ fn delay_pair_direct_commit_matches_transactional_and_resyncs_on_disable() {
         let mut tx = DelayPair::new(cap, limits).unwrap();
         let mut direct = DelayPair::new(cap, limits).unwrap();
         direct.set_direct_commit(true);
+        reset_filled_delay(&mut direct);
 
         let chunks = [5_usize, 13, 64, 19, 128];
         for (step, &chunk_len) in chunks.iter().enumerate() {
