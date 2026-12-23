@@ -319,7 +319,10 @@ fn inventory_preserves_sparse_cell_order_reuses_unchanged_templates_and_sums_tra
     assert_eq!(initial.work().active_voices, 7);
     assert_eq!(initial.work().query_onsets, 7);
     assert_eq!(initial.work().span_hits, 14);
-    assert_eq!(initial.work().query_visit_ceiling, 32_768);
+    // One source per nonempty MIDI track, with 21 tree levels, 192 hits
+    // and two boundary paths per intro or repeat window.
+    let per_source = 21 * (192 + 2 * (1 + 326));
+    assert_eq!(initial.work().query_visit_ceiling, 2 * per_source);
     let first_bank = initial.midi_clip(first).unwrap().instrument.note_bank();
     assert!(Arc::ptr_eq(
         first_bank,

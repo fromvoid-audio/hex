@@ -206,7 +206,7 @@ impl PreparedMidiInstrumentTemplate {
                 .max()
                 .unwrap_or_else(|| u64::from(source.sample_rate / 20).max(1))
         });
-        let release_raw = release_window_raw(
+        let mut release_raw = release_window_raw(
             release_frames,
             source.sample_rate,
             source.admitted_max_micro_bpm,
@@ -220,15 +220,15 @@ impl PreparedMidiInstrumentTemplate {
         {
             return Err(MidiTemplateError::TooManySourceNotes);
         }
-        let max_active_voices = admit_voice_density(
+        let sounding = admit_voice_density(
             &intro,
             &repeats,
             source.first_pass,
             source.period,
             release_raw,
-        )?;
-        let mut admitted_voices = max_active_voices;
-        if let Some(limits) = mutable_limits {
+        );
+        let mut query_release_frames = release_frames;
+        let (max_active_voices, admitted_voices) = if let Some(limits) = mutable_limits {
             let max_events = limits
                 .max_events_per_query
                 .min(crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY);
@@ -240,19 +240,38 @@ impl PreparedMidiInstrumentTemplate {
             let max_voices = limits
                 .max_active_occurrences
                 .min(crate::midi_compile::MAX_SIMULTANEOUS_VOICES_PER_TRACK);
-            // A stealing instrument frees releasing slots on demand, so its
-            // slots bound held density only; releases still bound the proof
-            // ledger and span buffers through `max_active_voices`.
-            if limits.steals_releasing_voices {
-                admitted_voices =
-                    admit_held_voice_density(&intro, &repeats, source.first_pass, source.period)?;
-            }
-            if admitted_voices > max_voices {
+            let slots = if limits.steals_releasing_voices {
+                admit_held_voice_density(&intro, &repeats, source.first_pass, source.period)?
+            } else {
+                sounding?
+            };
+            if slots > max_voices {
                 return Err(MidiTemplateError::InvalidSource(
                     "mutable midi source exceeds instrument voice capacity",
                 ));
             }
-        }
+            match sounding {
+                Err(MidiTemplateError::TooManyVoices)
+                    if limits.can_reclaim_releases(slots, source.max_query_edges()) =>
+                {
+                    // The runtime owns releases and retires confirmed inactive IDs.
+                    // Index gates only, so a long tail cannot fill the span buffer
+                    // or force a scan of hundreds of previous loop iterations.
+                    // Keep the actual release deadline for each reported gate and
+                    // reserve the full voice pool for aggregate source admission.
+                    for span in intro.iter_mut().chain(&mut repeats) {
+                        span.raw_end = u128::from(span.gate_end);
+                    }
+                    release_raw = 0;
+                    query_release_frames = 0;
+                    (max_voices, slots)
+                }
+                result => (result?, slots),
+            }
+        } else {
+            let voices = sounding?;
+            (voices, voices)
+        };
         let max_query_onsets = source.max_query_onsets();
         let max_span_hits = max_active_voices
             .checked_add(max_query_onsets)
@@ -270,7 +289,7 @@ impl PreparedMidiInstrumentTemplate {
             if !repeats.is_empty() {
                 require_period_query_bound(
                     period,
-                    release_frames,
+                    query_release_frames,
                     source.sample_rate,
                     source.admitted_max_micro_bpm,
                 )?;
@@ -331,13 +350,14 @@ impl PreparedMidiInstrumentTemplate {
         Self::prepare_with_instrument(source, &SilentInstrument)
     }
 
+    /// Conservative reservation for the source, including the full voice
+    /// pool when the runtime reclaims releases beyond the span-query limit.
     pub fn max_active_voices(&self) -> usize {
         self.max_active_voices
     }
 
-    /// Voice slots this template occupies in its admitted instrument: held
-    /// density for an instrument that steals releasing voices, otherwise
-    /// `max_active_voices` (releases included).
+    /// Held density for a provider that steals releases. Other providers need
+    /// a voice slot for each sounding interval, including releases.
     pub(crate) fn admitted_voices(&self) -> usize {
         self.admitted_voices
     }
