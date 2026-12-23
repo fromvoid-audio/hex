@@ -734,12 +734,14 @@ impl Callback {
                         self.abort_slot(idx, AbortReason::Cancelled);
                     }
                 }
-                Kind::FlushOwner(owner) => {
+                Kind::FlushOwner(_) | Kind::FlushAll => {
                     for idx in 0..MAX_CONCURRENT_TARGETS {
                         let Some(slot) = self.slots[idx] else {
                             continue;
                         };
-                        if slot.target.input.identity().owner() != owner || slot.flushing {
+                        if slot.flushing
+                            || matches!(command.kind, Kind::FlushOwner(owner) if slot.target.input.identity().owner() != owner)
+                        {
                             continue;
                         }
                         if let Err(reason) = admit(slot.target) {
@@ -752,36 +754,6 @@ impl Callback {
                         if let Some(slot_mut) = &mut self.slots[idx] {
                             slot_mut.latched = false;
                             slot_mut.flushing = true;
-                            slot_mut.release = ReleaseMode::Rejoin;
-                            slot_mut.value =
-                                Some(NativeTransientOperation::Clear(slot.target.input.target()));
-                            slot_mut.staged = Some(Command {
-                                target: slot.target,
-                                sequence: 0,
-                                kind: Kind::Release,
-                            });
-                        }
-                    }
-                }
-                Kind::FlushAll => {
-                    for idx in 0..MAX_CONCURRENT_TARGETS {
-                        let Some(slot) = self.slots[idx] else {
-                            continue;
-                        };
-                        if slot.flushing {
-                            continue;
-                        }
-                        if let Err(reason) = admit(slot.target) {
-                            self.abort_slot(idx, reason);
-                            continue;
-                        }
-                        if let Some(prev) = self.slots[idx].as_mut().and_then(|s| s.staged.take()) {
-                            self.discard(prev);
-                        }
-                        if let Some(slot_mut) = &mut self.slots[idx] {
-                            slot_mut.latched = false;
-                            slot_mut.flushing = true;
-                            slot_mut.release = ReleaseMode::Rejoin;
                             slot_mut.value =
                                 Some(NativeTransientOperation::Clear(slot.target.input.target()));
                             slot_mut.staged = Some(Command {
@@ -889,14 +861,20 @@ impl Callback {
         let mut prepared = PreparedNativeOverrides::empty();
         let mut any_non_legacy = false;
         for slot in self.slots.iter().flatten() {
-            if slot.release == ReleaseMode::HoldLatch || slot.flushing {
+            // Clear must reach the same processing path as Set. A lone Touch
+            // stays on the single input even when ended by a console flush.
+            if slot.release == ReleaseMode::HoldLatch {
                 any_non_legacy = true;
             }
             if let Some(operation) = slot.value {
                 prepared.push(PreparedNativeSlot {
                     target: slot.target,
                     operation,
-                    release: slot.release,
+                    release: if slot.flushing {
+                        ReleaseMode::Rejoin
+                    } else {
+                        slot.release
+                    },
                 });
             }
         }
