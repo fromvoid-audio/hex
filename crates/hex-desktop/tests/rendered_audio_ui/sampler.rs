@@ -511,14 +511,14 @@ fn rendered_sampler_save_open(
         for _ in 0..2 {
             click(&mut visual, "sampler-mode-toggle");
             loaded_revision += 1;
-            while !h
+            while h
                 .backend
                 .lock()
                 .unwrap()
                 .as_ref()
                 .and_then(|b| b.status())
                 .and_then(|s| s.rendered_current(&h))
-                .is_some_and(|a| a.context.editor_revision == loaded_revision)
+                .is_none_or(|a| a.context.editor_revision != loaded_revision)
             {
                 pulse(&mut visual);
                 assert!(Instant::now() < end, "sampler mode change did not apply");
