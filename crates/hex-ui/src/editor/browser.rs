@@ -428,6 +428,7 @@ pub(super) struct BrowserState {
     // Separate from the highlighted row so browsing and previewing cannot
     // change the source of the next V press.
     pub(in crate::editor) marked_sample: Option<insertion::PendingBrowserInsertionSource>,
+    pub(in crate::editor) marked_window: Option<insertion::MarkedWindow>,
     pub(in crate::editor) marked_asset: Option<hex_project::AssetId>,
     pub(in crate::editor) insertion_flight: Option<insertion::BrowserInsertionFlight>,
     pub(in crate::editor) pending_insertions:
@@ -542,6 +543,7 @@ impl BrowserState {
             device_catalog: None,
             marked_sample: None,
             marked_asset: None,
+            marked_window: None,
             insertion_flight: None,
             pending_insertions: std::collections::VecDeque::new(),
             active_audio_drag: None,

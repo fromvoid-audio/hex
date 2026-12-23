@@ -83,7 +83,10 @@ impl SessionPlayback {
                     ctx.arrangement_frame,
                     audio,
                     pages,
-                    SourceStage::audio(self.aux_routers.browser_audition.voices.for_track(&route)),
+                    SourceStage::audio(
+                        self.aux_routers.browser_audition.voices.for_track(&route),
+                        self.aux_routers.browser_audition.window.as_ref(),
+                    ),
                 )?;
             }
             if let Some(&last) = audio.last() {

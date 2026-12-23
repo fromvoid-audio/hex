@@ -1,9 +1,9 @@
-//! Resident browser and V-paste auditions. The immutable clip and its PCM stay
-//! with the prepared revision. Only source timing moves onto the performance
+//! Browser and V-paste auditions. An immutable, bounded attack can sound
+//! until the prepared revision owns the clip and its PCM or stream pages. Only source timing moves onto the performance
 //! clock for audio. MIDI uses a temporary clip offset until a transport
 //! discontinuity, leaving the canonical notes and subsequent passes intact.
 use super::{SessionPlayback, TrackRoute};
-use crate::playback::LivePaste;
+use crate::playback::{LivePaste, LivePasteWindow};
 use crate::{Clip, Frame, Invalid, MediaPages, Project, Track, playback::BrowserAuditionTiming};
 use hex_project::TrackId;
 
@@ -15,10 +15,20 @@ struct Pending {
 }
 
 #[derive(Clone, Copy)]
+enum EarlySource {
+    Resident {
+        source_index: usize,
+        clip_index: usize,
+        pcm_identity: usize,
+    },
+    Window,
+}
+
+#[derive(Clone, Copy)]
 struct Early {
-    tap: LivePaste,
-    source_index: usize,
-    clip_index: usize,
+    track: TrackId,
+    start: u64,
+    source: EarlySource,
     launch: u64,
     finish: u64,
 }
@@ -75,6 +85,8 @@ pub(super) struct VoiceState {
 #[derive(Default)]
 pub(super) struct BrowserAudition {
     pending: Option<Pending>,
+    // Independent of voice lifetime. Never free PCM on Stop or retrigger.
+    pub(super) window: Option<LivePasteWindow>,
     output_identity: u64,
     output_epoch: u64,
     pub(super) voices: VoiceState,
@@ -94,33 +106,76 @@ impl BrowserAudition {
     }
 
     pub(super) fn retained_bytes(&self) -> Option<usize> {
-        self.pending
-            .as_ref()
-            .map_or(Some(0), |pending| pending.timing.grid.retained_bytes())
+        let Some(pending) = &self.pending else {
+            return Some(0);
+        };
+        let grid = pending.timing.grid.retained_bytes()?;
+        if pending.timing.live_paste.is_some() {
+            grid.checked_add(std::mem::size_of::<std::sync::atomic::AtomicU64>())
+        } else {
+            Some(grid)
+        }
     }
 }
 
 impl SessionPlayback {
-    pub(crate) fn trigger_live_paste(&mut self, tap: LivePaste) -> bool {
+    fn live_launch(&self, track: TrackId, frame: u64) -> Option<u64> {
         if !self.clocks.playing
-            || self.active_loop_region().is_some_and(|region| {
-                tap.launch_frame >= region.end() || tap.launch_frame < region.start()
-            })
+            || self
+                .active_loop_region()
+                .is_some_and(|region| frame >= region.end() || frame < region.start())
         {
-            return false;
+            return None;
         }
-        let project = self.revision.arrangement();
-        let Some(index) = track_index(project, tap.track) else {
+        let index = track_index(self.revision.arrangement(), track)?;
+        if !matches!(
+            self.route_state.routes.get(index)?.owner,
+            super::RouteOwner::Arrangement
+        ) {
+            return None;
+        }
+        self.clocks
+            .performance_frame
+            .checked_add(frame.saturating_sub(self.clocks.arrangement_frame))
+    }
+
+    pub(crate) fn trigger_live_paste_window(
+        &mut self,
+        track: TrackId,
+        start: u64,
+        frame: u64,
+        window: &mut Option<LivePasteWindow>,
+    ) {
+        let Some(launch) = self.live_launch(track, frame) else {
+            return;
+        };
+        let Some(head) = window
+            .as_ref()
+            .filter(|w| w.sample_rate() == self.revision.arrangement().sample_rate())
+        else {
+            return;
+        };
+        let Some(finish) = launch.checked_add(head.frames().len() as u64) else {
+            return;
+        };
+        let audition = &mut self.aux_routers.browser_audition;
+        head.record_launch(launch);
+        std::mem::swap(&mut audition.window, window);
+        audition.voices.completed = None;
+        audition.voices.early = Some(Early {
+            track,
+            start,
+            source: EarlySource::Window,
+            launch,
+            finish,
+        });
+    }
+
+    pub(crate) fn trigger_live_paste(&mut self, tap: LivePaste) -> bool {
+        let Some(launch) = self.live_launch(tap.track, tap.launch_frame) else {
             return false;
         };
-        if !self
-            .route_state
-            .routes
-            .get(index)
-            .is_some_and(|route| matches!(route.owner, super::RouteOwner::Arrangement))
-        {
-            return false;
-        }
+        let project = self.revision.arrangement();
         let Some(source_index) = track_index(project, tap.source_track) else {
             return false;
         };
@@ -133,24 +188,80 @@ impl SessionPlayback {
         else {
             return false;
         };
-        let delay = tap
-            .launch_frame
-            .saturating_sub(self.clocks.arrangement_frame);
-        let Some(launch) = self.clocks.performance_frame.checked_add(delay) else {
-            return false;
-        };
         let Some(finish) = launch.checked_add(audio.frames().len() as u64) else {
             return false;
         };
         self.aux_routers.browser_audition.voices.completed = None;
         self.aux_routers.browser_audition.voices.early = Some(Early {
-            tap,
-            source_index,
-            clip_index,
+            track: tap.track,
+            start: tap.start,
+            source: EarlySource::Resident {
+                source_index,
+                clip_index,
+                pcm_identity: tap.pcm_identity,
+            },
             launch,
             finish,
         });
         true
+    }
+
+    /// Protect the translated first-pass read even when the authored clip
+    /// already ended or its playhead has advanced into another source page.
+    pub(super) fn visit_audition_pages(
+        &self,
+        window: &crate::StreamChunkWindow,
+        donor: Option<&Self>,
+        visit: &mut impl FnMut(crate::StreamResourceExtent) -> Result<(), Invalid>,
+    ) -> Result<(), Invalid> {
+        let project = self.revision.arrangement();
+        let audition = &self.aux_routers.browser_audition;
+        let mut demand = |clip: &Clip, launch: u64| -> Result<(), Invalid> {
+            if !clip.is_streamed() {
+                return Ok(());
+            }
+            let start = clip.start;
+            let skip = launch
+                .saturating_sub(window.performance_frame)
+                .min(window.frames as u64);
+            let position = start.saturating_add(window.performance_frame.saturating_sub(launch));
+            let count = (window.frames as u64 - skip).min(clip.end.saturating_sub(position));
+            if count > 0 {
+                clip.visit_stream_demand(position, position + count, &mut |extent| {
+                    visit(extent.into())
+                })?;
+            }
+            Ok(())
+        };
+        let prior = donor.unwrap_or(self).aux_routers.browser_audition.voices;
+        for voice in [prior.active, prior.pending].into_iter().flatten() {
+            if voice.finish <= window.performance_frame {
+                continue;
+            }
+            let clip = if donor.is_some() {
+                audition_clip(project, voice.track, voice.start).map(|(_, clip)| clip)
+            } else {
+                track_index(project, voice.track)
+                    .and_then(|i| project.tracks().get(i))
+                    .and_then(|track| track.clips.get(voice.clip_index))
+            };
+            if let Some(clip) = clip {
+                demand(clip, voice.launch)?;
+            }
+        }
+        if donor.is_some()
+            && let Some(pending) = audition.pending.as_ref().filter(|p| p.midi_clip.is_none())
+            && let Some((_, clip)) = audition_clip(project, pending.track, pending.start)
+        {
+            let launch = pending
+                .timing
+                .live_paste
+                .as_ref()
+                .and_then(|tap| tap.launch())
+                .unwrap_or(window.performance_frame);
+            demand(clip, launch)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn browser_audition_retained_bytes(&self) -> Option<usize> {
@@ -179,7 +290,7 @@ impl SessionPlayback {
         timing: BrowserAuditionTiming,
     ) {
         let project = self.revision.arrangement();
-        if audition_clip(project, track, start).is_some_and(|(_, clip)| !clip.is_streamed()) {
+        if audition_clip(project, track, start).is_some() {
             self.aux_routers.browser_audition.pending = Some(Pending {
                 track,
                 midi_clip: None,
@@ -319,15 +430,27 @@ impl SessionPlayback {
             // The edit can arrive after the entire sample has played. Keep
             // the original performance clock even then to avoid a second hit.
             let started = prior.early.or(prior.completed).filter(|early| {
-                early.tap.track == pending.track
-                    && early.tap.start == pending.start
-                    && clip.audio.as_ref().is_some_and(|audio| {
-                        audio.frames().as_ptr().addr() == early.tap.pcm_identity
-                    })
+                early.track == pending.track
+                    && early.start == pending.start
+                    && match early.source {
+                        EarlySource::Resident { pcm_identity, .. } => clip
+                            .audio
+                            .as_ref()
+                            .is_some_and(|audio| audio.frames().as_ptr().addr() == pcm_identity),
+                        EarlySource::Window => false,
+                    }
             });
-            if let Some(launch) = started.map(|early| early.launch).or_else(|| {
-                delay.and_then(|delay| self.clocks.performance_frame.checked_add(delay))
-            }) && let Some(finish) = launch.checked_add(clip.end - clip.start)
+            let monitored = pending
+                .timing
+                .live_paste
+                .as_ref()
+                .and_then(|tap| tap.launch());
+            if let Some(launch) = monitored
+                .or_else(|| started.map(|early| early.launch))
+                .or_else(|| {
+                    delay.and_then(|delay| self.clocks.performance_frame.checked_add(delay))
+                })
+                && let Some(finish) = launch.checked_add(clip.end - clip.start)
             {
                 let next_voice = Voice {
                     clip_index,
@@ -375,6 +498,18 @@ impl SessionPlayback {
                 }
             }
         }
+        // A later queued press may already be sounding when this earlier
+        // edit installs. Keep its immutable attack until its own handoff.
+        if let Some(early) = prior
+            .early
+            .filter(|tap| matches!(tap.source, EarlySource::Window))
+            && let Some(head) = &previous.aux_routers.browser_audition.window
+            && !pending.is_some_and(|p| head.belongs_to(&p.timing))
+            && audition.window.is_none()
+        {
+            voices.early = Some(early);
+            self.aux_routers.browser_audition.window = Some(head.clone());
+        }
         self.aux_routers.browser_audition.voices = voices;
     }
 }
@@ -391,7 +526,10 @@ impl VoiceState {
 
     pub(super) fn settle(&mut self, performance: u64, arrangement: u64, pass: u64) {
         if self.early.is_some_and(|early| performance >= early.finish) {
-            self.completed = self.early.take();
+            self.completed = self
+                .early
+                .take()
+                .filter(|tap| matches!(tap.source, EarlySource::Resident { .. }));
         }
         if let Some(next) = self.pending
             && performance >= next.launch
@@ -450,7 +588,7 @@ impl VoiceState {
 
     pub(super) fn for_track(self, route: &TrackRoute) -> Voices {
         Voices {
-            early: self.early.filter(|early| early.tap.track == route.id),
+            early: self.early.filter(|early| early.track == route.id),
             active: self.active.filter(|voice| voice.track == route.id),
             pending_start: self
                 .pending
@@ -494,13 +632,13 @@ impl Voices {
         arrangement: u64,
         performance: u64,
         output: &mut [Frame],
-        pages: Option<&mut P>,
+        mut pages: Option<&mut P>,
         fade: Option<crate::loop_seam::LoopEndFade>,
     ) -> Result<(), Invalid> {
         track.render_raw_audio_excluding(
             arrangement,
             output,
-            pages,
+            pages.as_deref_mut(),
             &[
                 self.active.map(|voice| voice.start),
                 self.pending_start,
@@ -511,30 +649,53 @@ impl Voices {
         if let Some(fade) = fade {
             fade.apply(arrangement, output);
         }
-        self.add_committed(track, performance, output);
+        self.add_committed(track, performance, output, pages);
         Ok(())
     }
 
-    pub(super) fn add_early(self, project: &Project, performance: u64, output: &mut [Frame]) {
-        if let Some(early) = self.early
-            && performance < early.finish
-            && let Some(track) = project.tracks().get(early.source_index)
-            && let Some(audio) = track
-                .clips
-                .get(early.clip_index)
-                .and_then(|c| c.audio.as_ref())
-        {
-            let from = early
-                .launch
-                .saturating_sub(performance)
-                .min(output.len() as u64) as usize;
-            let source = performance.saturating_sub(early.launch) as usize;
-            let len = (output.len() - from).min(audio.frames().len() - source);
-            output[from..from + len].copy_from_slice(&audio.frames()[source..source + len]);
-        }
+    pub(super) fn add_early(
+        self,
+        project: &Project,
+        window: Option<&LivePasteWindow>,
+        performance: u64,
+        output: &mut [Frame],
+    ) {
+        let Some(early) = self.early.filter(|e| performance < e.finish) else {
+            return;
+        };
+        let frames = match early.source {
+            EarlySource::Resident {
+                source_index,
+                clip_index,
+                ..
+            } => project
+                .tracks()
+                .get(source_index)
+                .and_then(|track| track.clips.get(clip_index))
+                .and_then(|clip| clip.audio.as_ref())
+                .map(|audio| audio.frames()),
+            EarlySource::Window => window.map(LivePasteWindow::frames),
+        };
+        let Some(frames) = frames else { return };
+        let from = early
+            .launch
+            .saturating_sub(performance)
+            .min(output.len() as u64) as usize;
+        let source = performance.saturating_sub(early.launch) as usize;
+        let Some(remaining) = frames.get(source..) else {
+            return;
+        };
+        let len = (output.len() - from).min(remaining.len());
+        output[from..from + len].copy_from_slice(&remaining[..len]);
     }
 
-    pub(super) fn add_committed(self, track: &Track, performance: u64, output: &mut [Frame]) {
+    pub(super) fn add_committed<P: MediaPages + ?Sized>(
+        self,
+        track: &Track,
+        performance: u64,
+        output: &mut [Frame],
+        pages: Option<&mut P>,
+    ) {
         let Some(voice) = self.active else { return };
         let offset =
             usize::try_from(voice.launch.saturating_sub(performance)).unwrap_or(usize::MAX);
@@ -552,6 +713,20 @@ impl Voices {
             .start
             .saturating_add(performance.saturating_sub(voice.launch));
         let source_end = source_start.saturating_add(output.len() as u64);
+        if clip.is_streamed() {
+            if let Some(pages) = pages {
+                clip.visit_streamed_spans(source_start, source_end, |source, span| {
+                    crate::streamed_span::render_streamed_page_span(
+                        crate::PreparedTrackMix::identity(),
+                        source,
+                        span,
+                        output,
+                        pages,
+                    )
+                });
+            }
+            return;
+        }
         track.render_resident_clip(
             clip,
             source_start,
@@ -585,12 +760,18 @@ fn retained_clip<'a>(
 ) -> Option<(usize, usize, &'a Clip)> {
     let index = track_index(project, track)?;
     let (slot, clip) = clip_at(project.tracks().get(index)?, start)?;
-    (clip.source_offset == original.source_offset
-        && clip
-            .audio
-            .as_ref()?
-            .shares_pcm_with(original.audio.as_ref()?))
-    .then_some((index, slot, clip))
+    let same_source = match (&clip.audio, &original.audio) {
+        (Some(a), Some(b)) => a.shares_pcm_with(b),
+        (None, None) => {
+            let a = clip.metadata.as_ref()?.streamed.as_ref()?;
+            let b = original.metadata.as_ref()?.streamed.as_ref()?;
+            a.key().same_content(b.key())
+                && a.fingerprint() == b.fingerprint()
+                && a.conversion_version() == b.conversion_version()
+        }
+        _ => false,
+    };
+    (clip.source_offset == original.source_offset && same_source).then_some((index, slot, clip))
 }
 
 #[cfg(test)]

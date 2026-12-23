@@ -201,6 +201,7 @@ impl EditorView {
                 && status.playing.load(Ordering::Acquire)
                 && status.transport_epoch.load(Ordering::Acquire) == epoch)
                 .then_some(hex_engine::playback::BrowserAuditionTiming {
+                    live_paste: None,
                     grid,
                     output_identity,
                     transport_epoch: epoch,

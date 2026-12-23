@@ -6584,6 +6584,7 @@ fn live_v_paste_restarts_audio_history_without_cutting_a_held_vst3_note() {
                 track,
                 start,
                 crate::playback::BrowserAuditionTiming {
+                    live_paste: None,
                     grid: hex_project::ResolvedInputGrid::off(),
                     output_identity: 7,
                     transport_epoch: 1,

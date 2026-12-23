@@ -109,6 +109,11 @@ impl StreamSourceKey {
         }
     }
 
+    /// Catalog generations may change across an edit without changing PCM.
+    pub(crate) fn same_content(self, other: Self) -> bool {
+        self.asset == other.asset && self.content == other.content
+    }
+
     pub const fn is_raw(self) -> bool {
         matches!(self.content, StreamContent::Source)
     }

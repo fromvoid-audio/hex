@@ -548,6 +548,7 @@ fn check_live_range_cut(path: &std::path::Path) {
             track,
             frame,
             audition_timing: Some(hex_engine::playback::BrowserAuditionTiming {
+                live_paste: None,
                 grid: hex_project::ResolvedInputGrid::off(),
                 output_identity: 7,
                 transport_epoch: 1,
@@ -625,6 +626,7 @@ fn check_live_paste(path: &std::path::Path, cut: bool) {
             track,
             frame: 1_000,
             audition_timing: Some(hex_engine::playback::BrowserAuditionTiming {
+                live_paste: None,
                 grid: hex_project::ResolvedInputGrid::off(),
                 output_identity: 7,
                 transport_epoch: 1,
@@ -841,6 +843,7 @@ fn check_midi_paste(lateness: u64, epoch: u64, state: hex_lattice_contract::Nati
             track,
             frame: target,
             audition_timing: Some(BrowserAuditionTiming {
+                live_paste: None,
                 grid: hex_project::ResolvedInputGrid::off(),
                 output_identity: 7,
                 transport_epoch: 1,

@@ -2377,3 +2377,67 @@ fn check_live_v(cx: &mut TestAppContext, cross_track: bool) {
     assert!(block[0][0] > 0.01, "missing V onset {:?}", &block[..4]);
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn live_v_renders_a_marked_file_before_its_first_import(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let mut fixture = crate::editor::worker_ui_fixture::open(
+        cx,
+        vec![Command::from(hex_project::TrackCommand::AddTrack {
+            name: "target".into(),
+        })],
+    );
+    let mut visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
+    fixture.editor.update(&mut visual, |view, cx| {
+        let directory = view.test_environment.root().join("samples");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("hit.wav"), mono_pcm_wav(24)).unwrap();
+        view.browser.auto_audition = false;
+        view.browser.places = vec![directory.clone()];
+        view.select_browser_source(BrowserSection::Place(directory), cx);
+        view.set_input_quantization(hex_project::InputQuantization::Off);
+        view.audio
+            .as_mut()
+            .unwrap()
+            .control
+            .command(hex_engine::playback::PlaybackCommand::Play)
+            .unwrap();
+    });
+    let mut block = [[0.0; 2]; 128];
+    fixture.backend.render(&mut block).unwrap();
+    fixture.editor.update(&mut visual, |view, cx| {
+        view.tick(cx);
+    });
+    select_sample(&fixture.editor, &mut visual);
+    visual.update(|window, cx| {
+        fixture.editor.update(cx, |view, cx| {
+            assert!(
+                view.browser_selected_sample(cx).is_some(),
+                "{:?} {:?}",
+                view.browser.section,
+                view.browser.error
+            );
+            view.browser.results_focus.focus(window);
+        })
+    });
+    visual.simulate_keystrokes("c");
+    visual.run_until_parked();
+    fixture.editor.read_with(&visual, |view, _| {
+        assert!(view.browser.marked_sample.is_some())
+    });
+    let gate = fixture.publication_gate.lock().unwrap();
+    visual.simulate_keystrokes("v");
+    fixture.backend.render(&mut block).unwrap();
+    visual.simulate_keystrokes("v");
+    let mut second = [[0.0; 2]; 128];
+    fixture.backend.render(&mut second).unwrap();
+    drop(gate);
+    assert_eq!(second, block, "a queued V must sound on press");
+    assert_eq!(
+        block[..24],
+        [[4000.0 / 32768.0; 2]; 24],
+        "first V lost the attack"
+    );
+    assert_eq!(block[24..], [[0.0; 2]; 104]);
+    fixture.finish(cx);
+}

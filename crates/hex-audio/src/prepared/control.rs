@@ -426,7 +426,7 @@ pub struct Control {
     pub sample_recording: crate::sample_recording::Control,
     pub rolling_recorder: crate::rolling_recorder::Control,
     pub input_monitor: input_monitor::Control,
-    pub(super) taps: Producer<LiveTap>,
+    pub(super) taps: TapSender,
     pub(super) commands: Producer<QueuedCommand>,
     pub spectrum_target: spectrum_target::SpectrumTargetControl,
     pub processor_audition: processor_audition::ProcessorAuditionTargetControl,

@@ -55,7 +55,7 @@ impl SessionPlayback {
             arrangement_frame,
             render_output,
             io.pages.as_deref_mut(),
-            SourceStage::audio(audition),
+            SourceStage::audio(audition, self.aux_routers.browser_audition.window.as_ref()),
         )?;
         quantized_jump::apply_or_record_track_source(
             &mut self.scratch.routes[index],

@@ -178,6 +178,7 @@ impl EditorView {
             self.audio_pub.vst3_pause_reset_attempted = false;
             self.browser.pending_insertions.clear();
             self.browser.marked_sample = None;
+            self.browser.marked_window = None;
             self.browser.marked_asset = None;
         }
         if event.request_complete

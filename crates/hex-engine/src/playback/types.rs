@@ -89,6 +89,8 @@ impl PlaybackCommand {
 /// older press has no authority to audition in the new transport.
 #[derive(Clone, Debug)]
 pub struct BrowserAuditionTiming {
+    /// Set only for a marked attack submitted ahead of the edit.
+    pub live_paste: Option<LivePasteReceipt>,
     pub grid: hex_project::ResolvedInputGrid,
     pub output_identity: u64,
     pub transport_epoch: u64,
@@ -101,6 +103,85 @@ impl BrowserAuditionTiming {
             && self.output_identity == output_identity
             && self.transport_epoch != 0
             && self.transport_epoch == epoch
+    }
+}
+
+/// Shared by exactly one tap and its edit. The audio owner records the
+/// actual launch, even if a later press replaces the voice before the edit
+/// arrives. A refused tap leaves the ordinary audition intact.
+#[derive(Clone, Debug)]
+pub struct LivePasteReceipt(Arc<std::sync::atomic::AtomicU64>);
+
+impl LivePasteReceipt {
+    pub(crate) fn launch(&self) -> Option<u64> {
+        let frame = self.0.load(std::sync::atomic::Ordering::Acquire);
+        (frame != u64::MAX).then_some(frame)
+    }
+}
+
+/// Destination and clocks captured at a marked-file key press.
+#[derive(Clone, Copy, Debug)]
+pub struct LivePasteTarget {
+    pub track: hex_project::TrackId,
+    pub start: u64,
+    pub launch_frame: u64,
+}
+
+/// A bounded project-rate attack prepared on a control worker while marking
+/// a sample. The immutable frames are shared across repeated taps.
+#[derive(Clone, Debug)]
+pub struct LivePasteWindow {
+    receipt: Option<LivePasteReceipt>,
+    rate: u32,
+    frames: std::sync::Arc<[crate::Frame]>,
+}
+
+impl LivePasteWindow {
+    pub const MAX_FRAMES: usize = 32_768;
+
+    pub fn new(rate: u32, frames: &[crate::Frame]) -> Result<Self, crate::Invalid> {
+        if rate == 0
+            || frames.is_empty()
+            || frames.len() > Self::MAX_FRAMES
+            || !frames.iter().flatten().all(|v| v.is_finite())
+        {
+            return Err(crate::Invalid("invalid live paste window"));
+        }
+        Ok(Self {
+            rate,
+            receipt: None,
+            frames: frames.into(),
+        })
+    }
+
+    /// Pair an immutable attack with its exact placement on the control side.
+    pub fn for_press(&self, timing: &mut BrowserAuditionTiming) -> Self {
+        let receipt = LivePasteReceipt(Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)));
+        timing.live_paste = Some(receipt.clone());
+        Self {
+            receipt: Some(receipt),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn record_launch(&self, frame: u64) {
+        if let Some(receipt) = &self.receipt {
+            receipt.0.store(frame, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    pub(crate) fn belongs_to(&self, timing: &BrowserAuditionTiming) -> bool {
+        self.receipt
+            .as_ref()
+            .zip(timing.live_paste.as_ref())
+            .is_some_and(|(a, b)| Arc::ptr_eq(&a.0, &b.0))
+    }
+
+    pub(crate) fn frames(&self) -> &[crate::Frame] {
+        &self.frames
+    }
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
     }
 }
 

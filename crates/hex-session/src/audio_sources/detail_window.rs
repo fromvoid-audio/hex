@@ -110,6 +110,24 @@ impl VerifiedAudioFile {
         summarize_detail_frames(self.project_rate(), frames, cancelled)
     }
 
+    /// Prepare just the attack of a marked project sample on a control worker.
+    /// Use the same verified data and conversion as streaming playback.
+    pub fn live_paste_window(
+        &self,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<hex_engine::playback::LivePasteWindow, SessionError> {
+        use hex_engine::playback::LivePasteWindow;
+        let end = self
+            .playback_frames()
+            .min(LivePasteWindow::MAX_FRAMES as u64);
+        let mut frames = Vec::with_capacity(end as usize);
+        self.for_each_playback_chunk(0, end, &mut cancelled, &mut |chunk| {
+            frames.extend_from_slice(chunk);
+            Ok(())
+        })?;
+        Ok(LivePasteWindow::new(self.project_rate(), &frames)?)
+    }
+
     /// Stream verified project-rate stereo PCM over `[start..end)` in bounded
     /// chunks without allocating whole-file PCM. Uses the local playback cache
     /// when available and falls back to the verified WAV reader/resampler.

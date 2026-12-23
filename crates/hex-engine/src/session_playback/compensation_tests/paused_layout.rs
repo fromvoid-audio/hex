@@ -908,6 +908,7 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
             f.tracks[0],
             0,
             crate::playback::BrowserAuditionTiming {
+                live_paste: None,
                 output_identity: 7,
                 grid: hex_project::ResolvedInputGrid::off(),
                 transport_epoch: 1,

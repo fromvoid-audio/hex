@@ -64,6 +64,7 @@ fn resizing_a_browser_audition_keeps_its_live_end_and_authored_playback_in_sync(
                 track,
                 start,
                 BrowserAuditionTiming {
+                    live_paste: None,
                     output_identity: 7,
                     grid: ResolvedInputGrid::off(),
                     transport_epoch: 1,
@@ -151,6 +152,7 @@ fn rapid_triggers_on_distinct_tracks_suppress_only_the_monitored_occurrences() {
             track,
             start,
             BrowserAuditionTiming {
+                live_paste: None,
                 output_identity: 7,
                 grid: ResolvedInputGrid::off(),
                 transport_epoch: 1,
@@ -333,6 +335,7 @@ fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppr
             track_a,
             0,
             BrowserAuditionTiming {
+                live_paste: None,
                 output_identity: 9,
                 grid: ResolvedInputGrid::off(),
                 transport_epoch: 1,
@@ -354,6 +357,7 @@ fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppr
             track,
             0,
             BrowserAuditionTiming {
+                live_paste: None,
                 output_identity: 9,
                 grid: grid.clone(),
                 transport_epoch: 1,
@@ -502,6 +506,7 @@ fn live_v_starts_before_publication_and_hands_off_without_retrigger() {
             track_a,
             0,
             BrowserAuditionTiming {
+                live_paste: None,
                 grid: ResolvedInputGrid::off(),
                 output_identity: 7,
                 transport_epoch: 1,

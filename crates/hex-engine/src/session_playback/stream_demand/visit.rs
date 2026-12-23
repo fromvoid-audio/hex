@@ -65,6 +65,7 @@ impl SessionPlayback {
             .arrangement_frame
             .checked_add(window.frames as u64)
             .ok_or(Invalid("stream demand arrangement clock overflow"))?;
+        self.visit_audition_pages(&window, None, visit)?;
         let raw_audio = self
             .compensation
             .as_ref()
