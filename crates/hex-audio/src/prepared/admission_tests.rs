@@ -500,21 +500,25 @@ fn derived_pcm_render_replace_and_retire_never_allocate_or_drop_on_callback() {
     for cents in [137, 211, 337, 411] {
         let (graph, weak) = transformed(cents);
         roots.push(weak);
-        control.publish(graph).unwrap();
+        let revision = control.publish(graph).unwrap();
         control.command(PlaybackCommand::Play).unwrap();
+        // The three replacements need a 5 ms fade at 48 kHz. The final
+        // candidate stays pending because control has not reclaimed either
+        // retired graph. Shutdown must release that candidate too.
+        let blocked = roots.len() > RETIRED + 1;
         let allocation = allocation_counter::measure(|| {
-            callback.begin_block();
-            callback.render(&mut output).unwrap();
+            for _ in 0..=240_usize.div_ceil(output.len()) {
+                callback.begin_block();
+                callback.render(&mut output).unwrap();
+                if blocked || control.status.applied_revision.load(Acquire) == revision {
+                    break;
+                }
+            }
         });
-        assert_eq!(
-            (
-                allocation.count_total,
-                allocation.bytes_total,
-                allocation.count_current,
-                allocation.bytes_current
-            ),
-            (0, 0, 0, 0)
-        );
+        assert_eq!((allocation.count_total, allocation.bytes_total), (0, 0));
+        assert_eq!((allocation.count_current, allocation.bytes_current), (0, 0));
+        let expected = if blocked { revision - 1 } else { revision };
+        assert_eq!(control.status.applied_revision.load(Acquire), expected);
         assert!(
             roots.iter().all(|root| root.strong_count() > 0),
             "retired derived roots remain owned until control reclamation"
@@ -677,11 +681,20 @@ fn arrangement_stopped_gate_holds_play_through_install_and_stop_keeps_priority()
 
 #[test]
 fn live_arrangement_gate_inherits_installation_cursor_and_priority_stop() {
+    // Keep the clip sounding past both sides of the 5 ms replacement cut.
+    let sounding = |level| {
+        let audio = hex_engine::Audio::new(48_000, vec![[level; 2]]).unwrap();
+        let clip = hex_engine::Clip::new(audio, 0, 1024, true).unwrap();
+        let track = hex_engine::Track::new(vec![clip], 1.0, false).unwrap();
+        Playback::from_shared(Arc::new(
+            hex_engine::Project::new(48_000, vec![track]).unwrap(),
+        ))
+    };
     for stop in [false, true] {
         let (mut control, mut callback) = channel(48_000).unwrap();
         let revision = control
             .publish_with_policy_and_context_generation(
-                graph().0,
+                sounding(0.25),
                 PublicationPolicy::InstallFreshRuntime,
                 7,
             )
@@ -703,7 +716,7 @@ fn live_arrangement_gate_inherits_installation_cursor_and_priority_stop() {
         assert!(control.publish(graph().0).is_err());
         let installed = control
             .publish_with_policy_and_context_generation(
-                graph_with_frame([0.5; 2]).0,
+                sounding(0.5),
                 PublicationPolicy::InheritUnderArrangement(gate),
                 7,
             )
@@ -711,26 +724,34 @@ fn live_arrangement_gate_inherits_installation_cursor_and_priority_stop() {
         if stop {
             control.stop();
         }
-        #[cfg(feature = "allocation-probe")]
-        let measured = allocation_counter::measure(|| {
+        let mut ramp = [[0.0; 2]; 480];
+        let run = |callback: &mut Callback, ramp: &mut [Frame], pcm: &mut [Frame]| {
+            if stop {
+                // Stop must silence the current block. The held edit can
+                // inherit the stopped cursor at the very next boundary.
+                callback.begin_block();
+                callback.render(pcm).unwrap();
+                assert_eq!(*pcm, [[0.0; 2]; 8]);
+                assert!(!control.status.playing.load(Acquire));
+            } else {
+                for (i, chunk) in ramp.chunks_mut(8).enumerate() {
+                    callback.begin_block();
+                    callback.render(chunk).unwrap();
+                    let expected = if i < 30 { revision } else { installed };
+                    assert_eq!(control.status.applied_revision.load(Acquire), expected);
+                }
+            }
             callback.begin_block();
-            callback.render(&mut pcm).unwrap();
-        });
-        #[cfg(not(feature = "allocation-probe"))]
+            callback.render(pcm).unwrap();
+        };
+        #[cfg(feature = "allocation-probe")]
         {
-            callback.begin_block();
-            callback.render(&mut pcm).unwrap();
+            let measured = allocation_counter::measure(|| run(&mut callback, &mut ramp, &mut pcm));
+            assert_eq!((measured.count_total, measured.bytes_total), (0, 0));
+            assert_eq!((measured.count_current, measured.bytes_current), (0, 0));
         }
-        #[cfg(feature = "allocation-probe")]
-        assert_eq!(
-            (
-                measured.count_total,
-                measured.bytes_total,
-                measured.count_current,
-                measured.bytes_current
-            ),
-            (0, 0, 0, 0)
-        );
+        #[cfg(not(feature = "allocation-probe"))]
+        run(&mut callback, &mut ramp, &mut pcm);
         assert_eq!(control.status.applied_revision.load(Acquire), installed);
         assert_eq!(control.status.playing.load(Acquire), !stop);
         let active = callback
@@ -742,6 +763,17 @@ fn live_arrangement_gate_inherits_installation_cursor_and_priority_stop() {
             assert_eq!(active.playback.position(), 0);
             assert_eq!(pcm, [[0.0; 2]; 8]);
         } else {
+            for (i, frame) in ramp.iter().enumerate() {
+                let expected = if i < 240 {
+                    0.25 * (1.0 - (i + 1) as f32 / 240.0)
+                } else {
+                    0.5 * (i - 239) as f32 / 240.0
+                };
+                assert!(
+                    frame.iter().all(|v| (*v - expected).abs() < 1e-5),
+                    "frame {i}: {frame:?} expected {expected}"
+                );
+            }
             assert!(active.playback.position() > captured + 8);
             assert_eq!(pcm, [[0.5; 2]; 8]);
         }
