@@ -556,7 +556,7 @@ mod tests {
         };
         for range in [
             None,
-            Some(TimeRange::new(vec![track], 25, 2 * end - 17).unwrap()),
+            Some(TimeRange::new(vec![track], 1_525, 2 * end - 1_517).unwrap()),
         ] {
             let (start, stop) = range
                 .as_ref()
@@ -590,7 +590,10 @@ mod tests {
             let view =
                 crate::AudioViewProjection::new(merged, editor.project().tempo_map()).unwrap();
             assert_eq!(view.repeat_period(), 100);
-            assert_eq!(view.occurrence(0).unwrap().root_start, start);
+            assert_eq!(
+                view.occurrence(0).unwrap().root_start,
+                start % view.repeat_period()
+            );
             assert_eq!(
                 editor.project().track(track).unwrap().clips().len(),
                 if start == 0 { 1 } else { 3 }

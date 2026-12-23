@@ -23,10 +23,22 @@ impl WorkerLoop {
             .or_else(|| self.resolve_device_and_track_edit(&request, exec))
             .or_else(|| self.resolve_clip_edit(&request, exec));
 
-        match resolved_edit {
-            Some(Ok(command)) => (Request::Edit(command), None),
-            Some(Err(reason)) => (request, Some(reason)),
-            None => (request, None),
-        }
+        let request = match resolved_edit {
+            Some(Ok(command)) => Request::Edit(command),
+            Some(Err(reason)) => return (request, Some(reason)),
+            None => request,
+        };
+        let error = if let Request::Edit(command) = &request {
+            self.core
+                .doc
+                .session
+                .project()
+                .validate_clip_edit_length(command)
+                .err()
+                .map(|error| error.to_string())
+        } else {
+            None
+        };
+        (request, error)
     }
 }

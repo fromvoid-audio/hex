@@ -353,6 +353,7 @@ impl Project {
             midi: Vec::new(),
             automation,
         };
+        let mut omitted_fragment = false;
         let mut expanded = 0_usize;
         let mut seen_assets = std::collections::HashSet::new();
         for (row, &index) in indices.iter().enumerate() {
@@ -368,6 +369,7 @@ impl Project {
                     .tempo_map()
                     .keep_frame_fragment(start, end, clip.duration())?
                 {
+                    omitted_fragment |= start < end;
                     continue;
                 }
                 let mut fragment = clip.clone();
@@ -420,6 +422,7 @@ impl Project {
                     end,
                     clip_end_frame.saturating_sub(clip_start_frame),
                 )? {
+                    omitted_fragment |= start < end;
                     continue;
                 }
                 let mut notes = Vec::new();
@@ -530,6 +533,17 @@ impl Project {
                     looping_clip,
                 });
             }
+        }
+        // A tiny move must not clear its source and paste only silence.
+        if omitted_fragment
+            && result.audio.is_empty()
+            && result.midi.is_empty()
+            && range.end
+                < self
+                    .tempo_map()
+                    .minimum_clip_end_frame(self.tempo_map().frame_to_beat(range.start)?)?
+        {
+            return Err(Invalid("selected clip fragment is shorter than 1/64"));
         }
         if result.audio.len().saturating_add(result.midi.len()) > MAX_CLIPS {
             return Err(Invalid("time selection exceeds clip limit"));

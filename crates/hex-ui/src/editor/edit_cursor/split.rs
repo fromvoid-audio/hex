@@ -1,6 +1,6 @@
 //! Scoped canonical split dispatch for Arrangement clips and time selections.
 
-use crate::editor::{EditorMode, EditorView, trim::MIN_CLIP_BEATS};
+use crate::editor::{EditorMode, EditorView};
 use gpui::{Context, Window};
 use hex_project::{BeatTime, ClipCommand, ClipId, Command, SplitTarget, Track, TrackId};
 use hex_session::service::Request;
@@ -36,8 +36,7 @@ fn split_too_short(
     // A cut is addressed in whole frames. A legal 1/64 can round down by
     // part of a frame when converted back to beats. Compare at cursor resolution.
     let short = |clip: ClipId, start: BeatTime, end: u64| {
-        let minimum = BeatTime::from_raw(start.raw().saturating_add(MIN_CLIP_BEATS));
-        let Ok(limit) = tempo.beat_to_frame(minimum) else {
+        let Ok(limit) = tempo.minimum_clip_end_frame(start) else {
             return true;
         };
         if end >= limit {
@@ -71,7 +70,7 @@ fn split_too_short(
                         clip.start().raw().saturating_add(clip.length().raw()),
                         [left.raw(), right.raw()],
                         |a, b| {
-                            b - a < MIN_CLIP_BEATS
+                            b - a < hex_project::MIN_CLIP_LENGTH.raw()
                                 && tempo
                                     .beat_to_frame(BeatTime::from_raw(b))
                                     .map_or(true, |end| {

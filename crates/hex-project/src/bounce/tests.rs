@@ -4240,7 +4240,7 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
         .execute(Command::from(crate::ClipCommand::AddAsset {
             path: "src.wav".into(),
             sample_rate: 48_000,
-            frames: 800,
+            frames: 8_000,
         }))
         .unwrap()
     else {
@@ -4291,9 +4291,9 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
             track: src_a,
             asset,
             start: 0,
-            duration: 200,
+            duration: 2_000,
             source_offset: 0,
-            source_length: 200,
+            source_length: 2_000,
             looping: false,
         }))
         .unwrap()
@@ -4304,10 +4304,10 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
         .execute(Command::from(crate::ClipCommand::PlaceClip {
             track: src_b,
             asset,
-            start: 100,
-            duration: 200,
+            start: 1_000,
+            duration: 2_000,
             source_offset: 0,
-            source_length: 200,
+            source_length: 2_000,
             looping: false,
         }))
         .unwrap();
@@ -4316,9 +4316,9 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
             track: dest,
             asset,
             start: 0,
-            duration: 600,
+            duration: 6_000,
             source_offset: 0,
-            source_length: 600,
+            source_length: 6_000,
             looping: false,
         }))
         .unwrap();
@@ -4328,7 +4328,7 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
     let group_target = BounceTarget::PasteClipboard {
         source: crate::BouncePasteSource::Clips(clip_clipboard.clone()),
         track: group,
-        start: 200,
+        start: 2_000,
     };
     assert!(
         editor
@@ -4340,7 +4340,7 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
     let clips_target = BounceTarget::PasteClipboard {
         source: crate::BouncePasteSource::Clips(clip_clipboard),
         track: dest,
-        start: 200,
+        start: 2_000,
     };
     assert!(clips_target.includes_tails());
     assert!(
@@ -4363,7 +4363,7 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
         .unwrap();
     assert_eq!(plan.len(), 1);
     assert_eq!(plan[0].track, dest);
-    assert_eq!((plan[0].start, plan[0].end), (200, 400));
+    assert_eq!((plan[0].start, plan[0].end), (2_000, 4_000));
     let dest_device_id = editor.project().track(dest).unwrap().devices()[0].id();
 
     let Created::Clip(pasted_clip) = editor
@@ -4375,7 +4375,7 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
                 source: plan[0].source,
                 track: plan[0].track,
                 start: plan[0].start,
-                frames: 260, // 200 span + 60-frame release tail
+                frames: 2_600, // 2_000 span + 600-frame release tail
                 path: "paste-bounce-clips.wav".into(),
             }],
         }))
@@ -4395,14 +4395,14 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
     spans.sort();
     assert_eq!(
         spans,
-        vec![(0, 200), (200, 200), (400, 200)],
-        "paste-bounce overwrites [200, 400) while keeping exterior segments and tail in asset"
+        vec![(0, 2_000), (2_000, 2_000), (4_000, 2_000)],
+        "paste-bounce overwrites [2_000, 4_000) while keeping exterior segments and tail in asset"
     );
     let pasted = editor.project().clip(pasted_clip).unwrap();
-    assert_eq!((pasted.start(), pasted.duration()), (200, 200));
+    assert_eq!((pasted.start(), pasted.duration()), (2_000, 2_000));
     assert_eq!(
         editor.project().asset(pasted.asset()).unwrap().frames(),
-        260
+        2_600
     );
 
     assert!(editor.undo());
@@ -4411,13 +4411,13 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
     assert_eq!(editor.project().track(dest).unwrap().clips().len(), 3);
     assert!(editor.undo());
 
-    // 2. RangeClipboard paste-bounce across [src_a, src_b] [50, 250) pasted at start=100.
-    let range = TimeRange::new(vec![src_a, src_b], 50, 250).unwrap();
+    // 2. RangeClipboard paste-bounce across [src_a, src_b] [500, 2_500) pasted at start=1_000.
+    let range = TimeRange::new(vec![src_a, src_b], 500, 2_500).unwrap();
     let range_clipboard = std::sync::Arc::new(editor.project().capture_time_range(&range).unwrap());
     let range_target = BounceTarget::PasteClipboard {
         source: crate::BouncePasteSource::Range(range_clipboard),
         track: dest,
-        start: 100,
+        start: 1_000,
     };
     assert!(!range_target.includes_tails());
     let plan = editor
@@ -4425,7 +4425,7 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
         .plan_arrangement_bounce(&range_target, false)
         .unwrap();
     assert_eq!(plan.len(), 1);
-    assert_eq!((plan[0].start, plan[0].end), (100, 300));
+    assert_eq!((plan[0].start, plan[0].end), (1_000, 3_000));
     let Created::Clip(range_clip) = editor
         .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
             target: range_target,
@@ -4435,7 +4435,7 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
                 source: plan[0].source,
                 track: plan[0].track,
                 start: plan[0].start,
-                frames: 200,
+                frames: 2_000,
                 path: "paste-bounce-range.wav".into(),
             }],
         }))
@@ -4446,7 +4446,7 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
     let dest_after_range = editor.project().track(dest).unwrap();
     assert_eq!(dest_after_range.devices().len(), 1);
     assert_eq!(dest_after_range.devices()[0].id(), dest_device_id);
-    assert_eq!(editor.project().clip(range_clip).unwrap().duration(), 200);
+    assert_eq!(editor.project().clip(range_clip).unwrap().duration(), 2_000);
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot().tracks, before.tracks);
 }

@@ -275,7 +275,7 @@ fn silent_repeat_can_extend_move_and_paste_a_range_starting_in_the_gap() {
         .execute(Command::from(ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Right,
-            frame: 52,
+            frame: 1_552,
         }))
         .unwrap();
     editor
@@ -285,26 +285,26 @@ fn silent_repeat_can_extend_move_and_paste_a_range_starting_in_the_gap() {
             start: 10,
         }))
         .unwrap();
-    let range = TimeRange::new(vec![track], 49, 62).unwrap();
+    let range = TimeRange::new(vec![track], 49, 1_562).unwrap();
     let clipboard = editor.project().capture_time_range(&range).unwrap();
     editor
         .execute(Command::from(ClipCommand::PasteTimeRange {
             clipboard: clipboard.into(),
             track,
-            frame: 80,
+            frame: 1_580,
         }))
         .unwrap();
     let project = editor.project();
     let pasted = project.tracks()[0]
         .clips()
         .iter()
-        .find(|c| c.start() == 80)
+        .find(|c| c.start() == 1_580)
         .unwrap();
     let view = AudioViewProjection::new(pasted, project.tempo_map()).unwrap();
-    assert_eq!(view.outer_frame_bounds(), (80, 93));
-    assert_eq!(view.root_position_for_frame(80).unwrap(), None);
-    assert_eq!(view.root_position_for_frame(81).unwrap(), Some(0));
-    assert_eq!(view.root_position_for_frame(91).unwrap(), Some(0));
+    assert_eq!(view.outer_frame_bounds(), (1_580, 3_093));
+    assert_eq!(view.root_position_for_frame(1_580).unwrap(), None);
+    assert_eq!(view.root_position_for_frame(1_581).unwrap(), Some(0));
+    assert_eq!(view.root_position_for_frame(1_591).unwrap(), Some(0));
 }
 
 #[test]

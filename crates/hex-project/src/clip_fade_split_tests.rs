@@ -760,6 +760,13 @@ fn musical_event_auto_fade_uses_milliseconds_in_the_processing_clock() {
 fn dragged_ranges_fade_only_cut_edges_including_overwrites_and_overlaps() {
     let outer = ClipFade::new(6_000, 0, 100, 140).unwrap();
     let (mut editor, clip) = imported(6_000, outer);
+    // Keep a 400-frame cut legal while still clamping two 240-frame fades.
+    editor
+        .execute(Command::from(crate::TrackCommand::SetTempoPoint {
+            beat: crate::BeatTime::ZERO,
+            tempo: crate::Tempo::new(480_000_000).unwrap(),
+        }))
+        .unwrap();
     let track = editor.project().tracks()[0].id();
     let before = editor.project().clone();
     for (destination, enabled, expected) in [

@@ -387,3 +387,31 @@ fn clip_review_visible_body_wins_over_occluded_edges(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[gpui::test]
+fn freehand_paint_obeys_the_project_minimum_in_both_directions(cx: &mut TestAppContext) {
+    for direction in [-1.0, 1.0] {
+        let (project, _, track, _) = audio_project();
+        let (handle, editor) = editor_window(cx, project, Arc::default());
+        let visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        editor.update(cx, |view, _| {
+            view.timeline_nav.snap_grid = super::musical_time::SnapGrid::Off;
+            let lane = view.timeline_caches.drag_lanes[&track];
+            let x = lane.left + lane.width * 0.25;
+            let y = lane.top + 22.0;
+            assert!(view.begin_clip_paint(x, y, false));
+            assert!(view.finish_clip_paint(x + direction * lane.width * 0.0001, y, false));
+            let command = view
+                .test_probes
+                .last_enqueued_edit
+                .as_ref()
+                .and_then(Command::as_midi);
+            assert!(matches!(
+                command,
+                Some(hex_project::MidiCommand::PlaceMidiClipWithOverwrite { length, .. })
+                    if *length == hex_project::MIN_CLIP_LENGTH
+            ));
+        });
+    }
+}

@@ -82,14 +82,17 @@ pub(crate) fn apply(project: &mut Project, command: MidiCommand) -> Result<Creat
             track,
             start,
             length,
-        } => apply(
-            project,
-            MidiCommand::PlaceMidiClip {
-                track,
-                start,
-                length,
-            },
-        ),
+        } => {
+            crate::clip_length::require_drawn_length(length)?;
+            apply(
+                project,
+                MidiCommand::PlaceMidiClip {
+                    track,
+                    start,
+                    length,
+                },
+            )
+        }
         MidiCommand::PlaceMidiClip {
             track,
             start,

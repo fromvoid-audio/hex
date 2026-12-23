@@ -148,9 +148,61 @@ mod tests {
     }
 
     #[test]
+    fn direct_split_refuses_a_short_tail_before_publication() {
+        let (service, state, track) = fixture();
+        let before = run(&service, Request::PaintMidiClip(intent(&state, track)));
+        // The painted clip ends at frame 48,000. A sixty-fourth spans 1,500 frames.
+        let split = |frame| {
+            Request::Edit(Command::from(
+                hex_project::ClipCommand::SplitTracksAtFrame {
+                    tracks: vec![track],
+                    frame,
+                },
+            ))
+        };
+        service.submit(split(46_501)).unwrap();
+        let refused = next_event(&service);
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .is_some_and(|reason| reason.contains("1/64")),
+            "{:?}",
+            refused.error
+        );
+        assert!(refused.playback.is_none());
+        assert_eq!(refused.state.revision, before.state.revision);
+        assert_eq!(refused.state.project, before.state.project);
+        let accepted = run(&service, split(46_500));
+        assert_eq!(
+            accepted
+                .state
+                .project
+                .track(track)
+                .unwrap()
+                .midi_clips()
+                .len(),
+            2
+        );
+        let restored = run(&service, Request::Undo);
+        assert_eq!(
+            restored.state.project.tracks(),
+            before.state.project.tracks()
+        );
+    }
+
+    #[test]
     fn stale_and_invalid_paints_leave_content_and_history_unchanged() {
         let (service, before, track) = fixture();
         let captured = intent(&before, track);
+        refused(
+            &service,
+            PaintMidiClip {
+                length: BeatTime::from_raw(hex_project::MIN_CLIP_LENGTH.raw() - 1),
+                ..captured
+            },
+            &before,
+        );
         refused(
             &service,
             PaintMidiClip {

@@ -4,7 +4,7 @@ use super::pending_edit::{Disposition, Receipt};
 use super::{EditorMode, EditorView, ViewState, musical_time::SnapGrid, viewport::Viewport};
 use crate::theme;
 use gpui::{Context, CursorStyle, Div, Window, div, prelude::*, px, relative, rgb};
-use hex_project::{BeatTime, TrackId};
+use hex_project::{BeatTime, MIN_CLIP_LENGTH, TrackId};
 use hex_session::service::{Event, PaintMidiClip, Request};
 use std::sync::Arc;
 
@@ -147,6 +147,10 @@ impl EditorView {
         let Some(minimum_end) = minimum_end.filter(|end| *end > start) else {
             return false;
         };
+        let Some(limit) = start.raw().checked_add(MIN_CLIP_LENGTH.raw()) else {
+            return false;
+        };
+        let minimum_end = minimum_end.max(BeatTime::from_raw(limit));
         self.interaction.clip_paint_gesture = Some(ClipPaintGesture {
             paint: Paint {
                 track,
@@ -274,11 +278,18 @@ impl EditorView {
                 .with_platform_modifier(free)
                 .snap_beat(&state.project, beat, paint.viewport, lane.width)
         {
-            paint.start = end.min(paint.anchor);
-            paint.end = if end == paint.anchor {
-                paint.minimum_end
+            let anchor = paint.anchor.raw();
+            let minimum = MIN_CLIP_LENGTH.raw();
+            (paint.start, paint.end) = if end == paint.anchor {
+                (paint.anchor, paint.minimum_end)
+            } else if end < paint.anchor {
+                let left = end.raw().min(anchor.saturating_sub(minimum));
+                (
+                    BeatTime::from_raw(left),
+                    BeatTime::from_raw(anchor.max(minimum)),
+                )
             } else {
-                end.max(paint.anchor)
+                (paint.anchor, end.max(BeatTime::from_raw(anchor + minimum)))
             };
             if let Some(g) = self.interaction.clip_paint_gesture.as_mut() {
                 g.paint = paint;
