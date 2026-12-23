@@ -3165,6 +3165,58 @@ fn one_shot_fixture(pitch: u8) -> Fixture {
 }
 
 #[test]
+fn scene_copy_preserves_one_shot_playback_after_an_earlier_hit_has_finished() {
+    on_control(|| {
+        // The first hit finishes in four frames. Copy both before and
+        // during the second hit at frame 16, including a cut through the clip.
+        for (second_started, end) in [
+            (false, BeatTime::ONE),
+            (true, BeatTime::ONE),
+            (true, BeatTime::from_ratio(3, 4).unwrap()),
+        ] {
+            let mut f = one_shot_fixture(36);
+            let Created::ArrangementSection(section) = f
+                .editor
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: "intro".into(),
+                        color: hex_project::ElementColor::Cyan,
+                        start: BeatTime::ZERO,
+                        end,
+                    },
+                ))
+                .unwrap()
+            else {
+                panic!("section")
+            };
+            let mut previous = playback(&f);
+            let mut oracle = playback(&f);
+            for runtime in [&mut previous, &mut oracle] {
+                runtime.apply(SessionPlaybackCommand::Play).unwrap();
+                runtime.render(&mut [[0.0; 2]; 8]).unwrap();
+                if second_started {
+                    runtime.render(&mut [[0.0; 2]; 10]).unwrap();
+                }
+            }
+            f.editor
+                .execute(Command::from(
+                    hex_project::SectionCommand::DuplicateArrangementSection(section),
+                ))
+                .unwrap();
+            let mut next = playback(&f);
+            let report = next.try_inherit_state_live_from(&mut previous).unwrap();
+            let mut actual = [[0.0; 2]; 32];
+            let mut expected = actual;
+            next.render(&mut actual).unwrap();
+            oracle.render(&mut expected).unwrap();
+            assert!(expected.iter().flatten().any(|sample| *sample != 0.0));
+            assert_eq!(actual, expected);
+            assert!(!report.running_audio_restart());
+        }
+    });
+}
+
+#[test]
 fn parameter_commit_keeps_session_one_shots() {
     on_control(|| {
         let mut f = one_shot_fixture(36);

@@ -2,6 +2,20 @@
 
 use super::*;
 
+impl PreparedArrangementMidiSource {
+    /// A right trim can shorten a gate but cannot expose a new onset.
+    fn retains_onsets_from(&self, old: &Self) -> bool {
+        self.active
+            && old.active
+            && self.id == old.id
+            && self.content_view == old.content_view
+            && self.source == old.source
+            && self.start == old.start
+            && self.playback_offset == old.playback_offset
+            && self.length <= old.length
+    }
+}
+
 impl PreparedMutableTrackRevision {
     fn arrangement_clip(
         &self,
@@ -243,13 +257,7 @@ impl PreparedRevision {
         }
         let old = old.arrangement_clip(key.clip)?;
         let new = new.arrangement_clip(key.clip)?;
-        (old.active
-            && new.active
-            && old.content_view == new.content_view
-            && old.source == new.source
-            && old.start == new.start
-            && old.playback_offset == new.playback_offset
-            && new.length < old.length)
+        (new.length < old.length && new.retains_onsets_from(old))
             .then(|| {
                 new.start
                     .raw()
@@ -257,6 +265,24 @@ impl PreparedRevision {
                     .map(|end| (hex_project::BeatTime::from_raw(end), new.end_frame))
             })
             .flatten()
+    }
+
+    /// Only for suppressing pre-cut onsets on a carried, already rendered
+    /// source with unchanged timing. This does not prove a live voice or its
+    /// note-off deadline. Lookup uses sorted track/clip IDs and COW identity.
+    pub(crate) fn retains_arrangement_onset(
+        &self,
+        candidate: &Self,
+        key: crate::mutable_instrument::MutableOccurrenceKey,
+    ) -> bool {
+        self.source_track_revision(key.track)
+            .zip(candidate.source_track_revision(key.track))
+            .filter(|(old, new)| old.midi_source_track == new.midi_source_track)
+            .and_then(|(old, new)| {
+                old.arrangement_clip(key.clip)
+                    .zip(new.arrangement_clip(key.clip))
+            })
+            .is_some_and(|(old, new)| new.retains_onsets_from(old))
     }
 
     pub(crate) fn mutable_arrangement_sources_match(
