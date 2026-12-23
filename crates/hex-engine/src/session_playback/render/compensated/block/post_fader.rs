@@ -285,11 +285,17 @@ fn route_compensated_track_sends(
             send_audio
         };
         let send_automated = track.has_send_automation_for(send_index);
+        let modulation = ctx.daw.and_then(|daw| {
+            daw.mixer_values(hex_project::MixerModulationTarget::TrackSend {
+                track: track_id,
+                return_track: return_buses[target].id,
+            })
+        });
         let live_send_active =
             mixer_recording.affects_send(track_id, send_index, return_buses, track);
         let target_unwritten = target < 64 && (*return_written_mask & (1_u64 << target)) == 0;
         let target_buf = return_target.slice_mut(target, count);
-        if !send_automated && !live_send_active {
+        if !send_automated && !live_send_active && modulation.is_none() {
             if target_unwritten {
                 compensation
                     .edge_scaled_write_block(edge, send_audio, static_gain, target_buf)
@@ -317,19 +323,19 @@ fn route_compensated_track_sends(
             let gain = send_origin.arrangement_frame_and_running(i).map_or(
                 static_gain,
                 |(arr_frame, _)| {
-                    if live_send_active {
-                        mixer_recording
-                            .next_send_for_track(
-                                track,
-                                return_buses,
-                                send_index,
-                                arr_frame,
-                                sample_rate,
-                            )
-                            .unwrap_or_else(|| track.send_gain_at(send_index, arr_frame))
+                    let live = if live_send_active {
+                        mixer_recording.next_send_for_track(
+                            track,
+                            return_buses,
+                            send_index,
+                            arr_frame,
+                            sample_rate,
+                        )
                     } else {
-                        track.send_gain_at(send_index, arr_frame)
-                    }
+                        None
+                    };
+                    live.or_else(|| modulation?.get(i).copied())
+                        .unwrap_or_else(|| track.send_gain_at(send_index, arr_frame))
                 },
             );
             *dst = [src[0] * gain, src[1] * gain];

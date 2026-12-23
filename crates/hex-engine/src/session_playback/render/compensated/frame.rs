@@ -604,6 +604,7 @@ impl SessionPlayback {
                         pre_fader[1] += plane[index][1];
                     }
                     self.route_compensated_track_output(post_source::TrackOutputRouting {
+                        daw,
                         owner,
                         index,
                         route,
