@@ -6949,7 +6949,7 @@ fn exercise_mixed_seamless_instrument(
     assert!(retained.iter().all(Option::is_some));
     assert!(before.project.track(track).unwrap().instrument().is_none());
     let mut input = request(before, PluginEffectDestination::Instrument(track));
-    input.selection = instrument.clone();
+    input.selection = instrument.clone().into();
     let operation = Arc::clone(&input.control);
     let (prepared, enqueue, _busy) = h.probe_next_native_publication();
     let (submitted, resume) = h.probe_next_submitted_device_insert();
@@ -7263,7 +7263,7 @@ fn exercise_mixed_hosted_consent(
     };
     for proceed in [false, true] {
         let mut input = request(before, PluginEffectDestination::Main);
-        input.selection = selection.clone();
+        input.selection = selection.clone().into();
         let operation = Arc::clone(&input.control);
         let (submitted, resume) = h.probe_next_submitted_device_insert();
         h.service
