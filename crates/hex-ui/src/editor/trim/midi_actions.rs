@@ -318,9 +318,13 @@ impl EditorView {
         let candidate = |viewport| {
             let pointer_frame = frame_at_x(x, lane, viewport)?;
             let requested = i128::from(pointer_frame) - delta;
-            let frame = corrected_edge_frame(pointer_frame, delta);
+            let frame = clamp_audio_edge(
+                drag,
+                &state.project,
+                corrected_edge_frame(pointer_frame, delta),
+            )?;
             let clip = preview_clip(drag, &state.project, frame).ok()?;
-            let endpoint = if drag.loop_kind == Some(LoopHandleKind::FirstBoundary) {
+            let endpoint = if effective_loop_kind(drag) == Some(LoopHandleKind::FirstBoundary) {
                 u64::try_from(
                     hex_project::AudioViewProjection::new(&clip, state.project.tempo_map())
                         .ok()?
@@ -353,8 +357,9 @@ impl EditorView {
             let beat = midi_pointer_beat(&state.project, x, lane, viewport)?;
             let requested = i128::from(beat.raw()) - delta;
             let beat = BeatTime::from_raw(requested.clamp(0, i128::from(u64::MAX)) as u64);
+            let beat = clamp_midi_edge(drag, beat)?;
             let clip = midi_edge_preview(drag, beat)?;
-            let edge = if drag.loop_kind == Some(LoopHandleKind::FirstBoundary) {
+            let edge = if midi_loop_kind(drag) == Some(LoopHandleKind::FirstBoundary) {
                 clip.boundary(&drag.clip)?.raw()
             } else {
                 match drag.edge {
