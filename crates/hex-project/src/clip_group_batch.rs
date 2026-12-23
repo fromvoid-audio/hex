@@ -10,6 +10,29 @@ type Interval = (u64, u64);
 // One sixty-fourth note in quarter-note units.
 const MIN_REMNANT: u64 = BeatTime::ONE.raw() / 16;
 
+/// A retained one-shot can become a repeat period. Taking the first tick of
+/// the cut frame unconditionally shortens every repeat and can add an attack
+/// just before transport wraps. Keep a whole grid duration within that frame
+/// unless it would expose a note starting in the cut frame (a zero-frame gate).
+fn midi_prefix_end(clip: &MidiClip, first: u64, end: u64) -> u64 {
+    let start = clip.start().raw();
+    let duration = end - start;
+    let grid_end = end - duration % MIN_REMNANT;
+    if grid_end <= first
+        || clip.looping()
+        || clip.pattern_mode()
+        || clip.content_view().is_some()
+        || clip.source_start() != BeatTime::ZERO
+        || clip.playback_offset() != BeatTime::ZERO
+        || clip.notes().iter().any(|note| {
+            (first.saturating_sub(start)..grid_end - start).contains(&note.start().raw())
+        })
+    {
+        return first;
+    }
+    grid_end
+}
+
 #[derive(Default)]
 struct Row {
     touched: bool,
@@ -409,14 +432,9 @@ pub(super) fn apply_with_cuts(
                 if !row.frame_cut_starts.is_empty() {
                     let end_frame = tempo.beat_to_frame(BeatTime::from_raw(end))?;
                     if row.frame_cut_starts.binary_search(&end_frame).is_ok() {
-                        // Pasted MIDI and frame cuts can choose different beat
-                        // endpoints in this same frame. Use its first beat so
-                        // a note starting here gets no zero-frame prefix gate.
-                        // Preserve the frame edge and every authored source
-                        // note. Untouched clips never enter this branch;
-                        // exact beat-only edits retain their existing law.
-                        end = u64::try_from(tempo.beat_lower_bound_for_frame(end_frame)?)
+                        let first = u64::try_from(tempo.beat_lower_bound_for_frame(end_frame)?)
                             .map_err(|_| Invalid("midi frame prefix exceeds beat range"))?;
+                        end = midi_prefix_end(original, first, end);
                     }
                 }
                 let length = BeatTime::from_raw(
@@ -593,6 +611,93 @@ pub(super) fn apply_with_cuts(
 #[cfg(test)]
 mod tests {
     use crate::{Command, Created, Editor, Project};
+
+    #[test]
+    fn frame_cut_keeps_a_grid_aligned_midi_repeat_period() {
+        use crate::{BeatTime, MidiCommand, MidiViewResizeOperation, Tempo, TrackCommand};
+        let mut editor = Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
+        editor
+            .execute(Command::from(TrackCommand::SetProjectTempo {
+                tempo: Tempo::new(143_000_000).unwrap(),
+            }))
+            .unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(MidiCommand::AddMidiTrack {
+                name: "sampler".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Clip(clip) = editor
+            .execute(Command::from(MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(2).unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        editor
+            .execute(Command::from(MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }))
+            .unwrap();
+        let cut = |mut project: Project| {
+            super::apply_with_cuts(
+                &mut project,
+                vec![],
+                super::Mode::ReplaceRenderedRange,
+                &[],
+                &[(track, 18_503, 37_007)],
+            )
+            .unwrap();
+            project.track(track).unwrap().midi_clips()[0].clone()
+        };
+        let prefix = cut(editor.project().clone());
+        let resize = prefix
+            .preview_loop_resize(MidiViewResizeOperation::RepeatOuterEnd {
+                beat: BeatTime::from_quarters(16).unwrap(),
+            })
+            .unwrap();
+        let repeated = crate::midi_loop_resize::materialize(&prefix, resize);
+        let plan = repeated
+            .source_playback()
+            .unwrap()
+            .note_occurrences(BeatTime::ZERO, BeatTime::ONE)
+            .unwrap();
+        assert_eq!(plan.count(), 16);
+        assert_eq!(repeated.loop_end(), BeatTime::ONE);
+
+        // A second pitch just inside the cut frame must stay out of the prefix.
+        let onset = BeatTime::from_raw(BeatTime::ONE.raw() - 1);
+        editor
+            .execute(Command::from(MidiCommand::AddMidiNote {
+                clip,
+                start: onset,
+                duration: BeatTime::ONE,
+                pitch: 62,
+                channel: 0,
+                velocity: 100,
+            }))
+            .unwrap();
+        let prefix = cut(editor.project().clone());
+        assert!(prefix.length() <= onset);
+        assert_eq!(
+            editor
+                .project()
+                .tempo_map()
+                .beat_to_frame(prefix.length())
+                .unwrap(),
+            18_503
+        );
+    }
 
     #[test]
     fn move_and_place_preserve_cow_track_sharing_on_untouched_tracks() {
