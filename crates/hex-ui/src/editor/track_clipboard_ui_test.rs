@@ -15,6 +15,26 @@ fn select(v: &mut VisualTestContext, id: TrackId, toggle: bool) {
     v.simulate_mouse_up(at, MouseButton::Left, modifiers);
     v.run_until_parked();
 }
+fn select_console_header(v: &mut VisualTestContext, e: &Entity<EditorView>, track: TrackId) {
+    e.update(v, |view, cx| {
+        view.set_mode(super::EditorMode::Session);
+        cx.notify();
+    });
+    v.run_until_parked();
+    let header = Box::leak(format!("session-track-{}", track.value()).into_boxed_str());
+    let at = v.debug_bounds(header).unwrap().center();
+    v.simulate_click(at, Modifiers::default());
+}
+
+fn track_shortcut(v: &mut VisualTestContext, e: &Entity<EditorView>, key: &str) {
+    v.simulate_keystrokes(key);
+    assert!(
+        e.read_with(v, |e, _| e.pending_edits.pending_track_clipboard.is_some()),
+        "{key} must dispatch a track edit"
+    );
+    receive(v, e);
+}
+
 fn snapshot(v: &VisualTestContext, e: &Entity<EditorView>) -> hex_project::Snapshot {
     e.read_with(v, |e, _| e.state.as_ref().unwrap().project.snapshot())
 }
@@ -374,14 +394,7 @@ fn g_groups_a_single_track_in_arrangement_and_console(cx: &mut TestAppContext) {
     for mode in [EditorMode::Arrangement, EditorMode::Session] {
         let (mut visual, editor, ids) = live_tracks(cx, 2, false);
         if mode == EditorMode::Session {
-            editor.update(&mut visual, |view, cx| {
-                view.set_mode(mode);
-                cx.notify();
-            });
-            visual.run_until_parked();
-            let header = Box::leak(format!("session-track-{}", ids[0].value()).into_boxed_str());
-            let at = visual.debug_bounds(header).unwrap().center();
-            visual.simulate_click(at, Modifiers::default());
+            select_console_header(&mut visual, &editor, ids[0]);
         } else {
             select(&mut visual, ids[0], false);
         }
@@ -815,6 +828,62 @@ fn console_fold_hides_cells_navigation_and_invalidates_column_frame(cx: &mut Tes
     assert!(visual.debug_bounds(last_header).is_some());
     assert!(visual.debug_bounds(last_cell).is_some());
     assert!(visual.debug_bounds(last_edge).is_some());
+}
+
+#[gpui::test]
+fn console_header_duplicates_track_or_setup(cx: &mut TestAppContext) {
+    let (mut v, e, ids) = live_tracks_with_notes(cx, 1, 1);
+    for (key, clips) in [("cmd-d", 1), ("d", 1), ("shift-d", 0)] {
+        select_console_header(&mut v, &e, ids[0]);
+        let before = snapshot(&v, &e).tracks.len();
+        track_shortcut(&mut v, &e, key);
+        e.read_with(&v, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            assert_eq!(project.tracks().len(), before + 1);
+            let copy = view.selected_track.unwrap();
+            assert_ne!(copy, ids[0]);
+            assert_eq!(project.track(copy).unwrap().midi_clips().len(), clips);
+        });
+    }
+    v.simulate_keystrokes("tab cmd-d");
+    e.read_with(&v, |view, _| {
+        assert_eq!(view.mode, super::EditorMode::Arrangement);
+        assert!(view.pending_edits.pending_track_clipboard.is_none());
+    });
+}
+
+#[gpui::test]
+fn console_header_clipboard_survives_cut_and_yields_to_cells(cx: &mut TestAppContext) {
+    let (mut v, e, ids) = live_tracks(cx, 1, false);
+    e.update(&mut v, |view, _| {
+        assert!(
+            view.enqueue(hex_session::service::Request::Edit(
+                hex_project::ClipCommand::AddScene {
+                    name: "first".into()
+                }
+                .into()
+            ))
+        );
+    });
+    receive(&mut v, &e);
+    select_console_header(&mut v, &e, ids[0]);
+    for (key, count) in [("cmd-x", 0), ("cmd-v", 1), ("cmd-c", 1), ("cmd-v", 2)] {
+        track_shortcut(&mut v, &e, key);
+        assert_eq!(snapshot(&v, &e).tracks.len(), count);
+    }
+    let (track, scene) = e.read_with(&v, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        (project.tracks()[0].id(), project.scenes()[0].id())
+    });
+    let cell =
+        Box::leak(format!("console-cell-{}-{}", track.value(), scene.value()).into_boxed_str());
+    let at = v.debug_bounds(cell).unwrap().center();
+    v.simulate_click(at, Modifiers::default());
+    v.simulate_keystrokes("cmd-d");
+    e.read_with(&v, |view, _| {
+        assert_eq!(view.session_grid.selected_cell, Some((track, scene)));
+        assert!(view.pending_edits.pending_track_clipboard.is_none());
+    });
 }
 
 #[gpui::test]

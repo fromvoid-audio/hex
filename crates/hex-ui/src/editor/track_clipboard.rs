@@ -111,8 +111,7 @@ impl EditorView {
         window: &gpui::Window,
         kind: Shortcut,
     ) -> bool {
-        let retained_context = self.mode == super::EditorMode::Arrangement
-            && self.focus.is_focused(window)
+        let retained_context = self.focus.is_focused(window)
             && self
                 .interaction
                 .selection_intent_epoch
