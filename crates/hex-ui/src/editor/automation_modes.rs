@@ -320,6 +320,27 @@ impl EditorView {
                     .console_automation
                     .latched_events
                     .insert(key, event);
+                if let AutomationPassLaneKey::TrackMixer {
+                    track,
+                    target: MixerLaneTarget::Mute,
+                } = key
+                    && let Some(audio) = self.audio.as_mut()
+                {
+                    let target = hex_audio::gain_recording::Target {
+                        track_id: track.value(),
+                        control: hex_engine::MixerRecordingControl::Mute,
+                        project_generation: provenance.project_generation,
+                        canonical_revision: provenance.canonical_revision,
+                        audio_revision: provenance.audio_revision,
+                        transport_epoch: provenance.transport_epoch,
+                        recording_epoch: 1,
+                        gesture_serial: seq,
+                        sample_rate: provenance.sample_rate,
+                    };
+                    if let Err(reason) = audio.control.monitor_latched_mute(target, value >= 0.5) {
+                        self.error = Some(reason.into());
+                    }
+                }
             }
             Ok(Some(commit)) => {
                 if !commit.is_empty() {
@@ -509,6 +530,70 @@ mod unit_tests {
                 loop_pass: 4,
             })
         );
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn latch_mute_changes_the_sounding_track_before_stop(cx: &mut gpui::TestAppContext) {
+        let mut fixture = super::super::worker_ui_fixture::open_feedback(cx, true, false);
+        let editor = fixture.editor.clone();
+        let track = editor.update(cx, |view, _| {
+            view.recording.console_automation.latch_for_test();
+            view.toggle_play();
+            view.state.as_ref().unwrap().project.tracks()[0].id()
+        });
+        let mut block = [[0.0; 2]; 256];
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            fixture.backend.render(&mut block).unwrap();
+            if editor.update(cx, |view, cx| {
+                view.tick(cx);
+                view.current_pass_clock().is_some()
+            }) && block.iter().flatten().any(|v| v.abs() > 0.001)
+            {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+        }
+        editor.update(cx, |view, _| {
+            view.recording.mode.set_normal_record(true);
+            view.toggle_automation_record();
+        });
+        for muted in [true, false, true] {
+            editor.update(cx, |view, _| {
+                view.toggle_mute(track);
+                assert!(view.recording.console_automation.has_latched());
+            });
+            for _ in 0..3 {
+                fixture.backend.render(&mut block).unwrap();
+                editor.update(cx, |view, cx| {
+                    view.tick(cx);
+                    assert!(view.error.is_none(), "{:?}", view.error);
+                });
+            }
+            let peak = block.iter().flatten().fold(0.0_f32, |p, v| p.max(v.abs()));
+            assert_eq!(peak < 1e-6, muted, "muted={muted}, peak={peak}");
+        }
+        editor.update(cx, |view, _| view.toggle_normal_record());
+        let mut resumed = false;
+        loop {
+            fixture.backend.render(&mut block).unwrap();
+            resumed |= block.iter().flatten().any(|v| v.abs() > 0.001);
+            if editor.update(cx, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "{:?}", view.error);
+                let project = &view.state.as_ref().unwrap().project;
+                view.audio.as_ref().unwrap().control.gain_active_count() == 0
+                    && !project.track(track).unwrap().mute_lane().is_empty()
+            }) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(resumed, "ending the pass must release the live mute");
+        editor.update(cx, |view, _| view.stop());
+        fixture.finish(cx);
     }
 
     #[cfg(feature = "ui-test-support")]
