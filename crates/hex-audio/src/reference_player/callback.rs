@@ -169,8 +169,12 @@ impl Callback {
 
                 if self.was_playing {
                     if loop_active && self.position >= loop_end {
-                        self.fade_origin = self.last_frame;
-                        self.discontinuity_fade = 1.0;
+                        // Repeating the same frame has no source discontinuity.
+                        // Restarting the fade every sample would freeze the gain.
+                        if self.position - loop_start > 1 {
+                            self.fade_origin = self.last_frame;
+                            self.discontinuity_fade = 1.0;
+                        }
                         self.position = loop_start;
                     } else if !loop_active && self.position >= len {
                         self.fade_origin = self.last_frame;

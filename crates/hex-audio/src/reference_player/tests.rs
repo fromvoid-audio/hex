@@ -359,3 +359,39 @@ fn combined_monitor_bands_merge_neighbors_and_match_the_rendered_sum() {
         );
     }
 }
+
+#[test]
+fn one_frame_loop_follows_gain_instead_of_holding_the_previous_sample() {
+    for block in [1, 64] {
+        let (mut control, mut callback) = channel(8_000);
+        let sample = [0.5, -0.25];
+        control.load(constant_audio(8_000, sample, 128)).unwrap();
+        control.set_playing(true).unwrap();
+        let mut render = || {
+            let mut out = [[0.0; 2]; 64];
+            let mut reference = out;
+            for (output, scratch) in out.chunks_mut(block).zip(reference.chunks_mut(block)) {
+                callback.begin_block(false);
+                assert!(callback.render_and_mix(output, scratch));
+            }
+            reference
+        };
+        assert_eq!(render()[63], sample);
+        control.set_loop(true, 63, 64).unwrap();
+        control.set_gain(0.0).unwrap();
+        #[cfg(feature = "allocation-probe")]
+        let muted = {
+            let mut frames = [[0.0; 2]; 64];
+            let usage = allocation_counter::measure(|| frames = render());
+            assert_eq!((usage.count_total, usage.bytes_total), (0, 0));
+            assert_eq!((usage.count_current, usage.bytes_current), (0, 0));
+            frames
+        };
+        #[cfg(not(feature = "allocation-probe"))]
+        let muted = render();
+        assert!(muted[0][0] > 0.4);
+        assert_eq!(muted[63], [0.0; 2]);
+        control.set_gain(1.0).unwrap();
+        assert_eq!(render()[63], sample);
+    }
+}
