@@ -22,9 +22,10 @@ pub enum Request {
         path: PathBuf,
     },
     /// Place an exact current-project asset using the captured import destination.
-    /// Generation and revision must still match; offline, device-owned and
-    /// nonresident media are refused. Warp, new-track gain and optional browser
-    /// audition timing are captured by the caller. Placement is one undo step.
+    /// Ordinary projects can reuse resident PCM or a verified file. Generation
+    /// and revision must still match. Offline and device-owned media are refused.
+    /// The caller captures warp, new-track gain and optional browser audition
+    /// timing. Placement is one undo step.
     InsertProjectSample {
         project_generation: u64,
         revision: u64,

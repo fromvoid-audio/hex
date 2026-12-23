@@ -212,7 +212,7 @@ fn existing_asset_placement_refusal_preserves_project_and_history() {
 }
 
 #[test]
-fn existing_asset_placement_refuses_unavailable_resident_without_editing() {
+fn existing_asset_placement_refuses_unavailable_audio_without_editing() {
     let mut s = session();
     let id = track(&mut s);
     let result = import(
@@ -245,7 +245,7 @@ fn existing_asset_placement_refuses_unavailable_resident_without_editing() {
     );
     assert!(matches!(
         result,
-        Err(SessionError::Invalid("project sample is not resident"))
+        Err(SessionError::Invalid("project sample audio is unavailable"))
     ));
     assert_eq!(s.project(), &before);
     assert!(s.undo());

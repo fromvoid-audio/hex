@@ -2319,6 +2319,101 @@ fn held_midi_play_start_reschedules_notes_in_the_playing_arrangement() {
 }
 
 #[test]
+fn live_paste_reuses_verified_browser_audio_during_playback() {
+    use hex_engine::playback::BrowserAuditionTiming;
+    use hex_session::{
+        import_batch::AudioBatchDestination, import_batch_decode::AudioBatchContext,
+    };
+
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(8192);
+    assert!(h.next().error.is_none());
+    let (initial, _) = h.applied(0);
+    let added = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "paste".into(),
+        },
+    )));
+    let (applied, metadata) = h.applied(initial);
+    let track = added.state.project.tracks()[0].id();
+    let project_generation = metadata.context.project_generation;
+    // Keep the first placement out of earshot. Only the repeated paste can sound.
+    let (request, _control) = Request::browser_audio_batch(
+        files.wav(48_000, 32_768),
+        track,
+        96_000,
+        AudioBatchContext {
+            project_generation,
+            revision: added.state.revision,
+            active_gesture: false,
+        },
+        None,
+    )
+    .unwrap();
+    let imported = h.run(request);
+    let (applied, _) = h.applied(applied);
+    let asset = imported.state.project.track(track).unwrap().clips()[0].asset();
+    let fingerprint = |event: &Event| {
+        let source = event.state.canonical_audio_source.as_ref().unwrap();
+        let hex_session::AudioSourceBinding::VerifiedFile(file) = &source.sources()[&asset] else {
+            panic!("expected file-backed browser audio");
+        };
+        *file.fingerprint()
+    };
+    let original = fingerprint(&imported);
+
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    assert!(h.render().iter().all(|frame| *frame == [0.0; 2]));
+    let audio = h.audio.as_ref().unwrap();
+    let status = audio.status().unwrap();
+    let start = status.position.load(Acquire);
+    let pasted = h.run(Request::InsertProjectSample {
+        project_generation,
+        revision: imported.state.revision,
+        asset,
+        destination: AudioBatchDestination::Track { track, start },
+        new_track_gain: None,
+        warp: hex_project::AudioImportWarp::Off,
+        audition_timing: Some(BrowserAuditionTiming {
+            output_identity: audio.control.output_identity().unwrap(),
+            grid: hex_project::ResolvedInputGrid::off(),
+            transport_epoch: status.transport_epoch.load(Acquire),
+        }),
+    });
+    let (applied, _) = h.applied(applied);
+    assert_eq!(pasted.state.project.assets().count(), 1);
+    assert_eq!(fingerprint(&pasted), original);
+    let clips = pasted.state.project.track(track).unwrap().clips();
+    assert_eq!(clips.len(), 2);
+    assert!(
+        clips.iter().any(|clip| clip.asset() == asset
+            && clip.start() == start
+            && clip.duration() == 32_768)
+    );
+    // Allow the 5 ms route fade to finish before checking the mono fixture.
+    for _ in 0..4 {
+        h.render();
+    }
+    assert!(
+        h.render()
+            .iter()
+            .all(|frame| (frame[0] - 0.25).abs() < 0.001)
+    );
+
+    // Undo restores the original placement without recycling the new clip ID.
+    let mut expected = imported.state.project.snapshot();
+    expected.next_id = pasted.state.project.snapshot().next_id;
+    assert_eq!(h.run(Request::Undo).state.project.snapshot(), expected);
+    h.applied(applied);
+}
+
+#[test]
 fn browser_insert_audition_survives_publication_after_the_entire_clip() {
     for (quantized, looped) in [(false, false), (true, false), (false, true)] {
         late_browser_audition(quantized, looped);
