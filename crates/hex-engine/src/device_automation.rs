@@ -272,6 +272,42 @@ fn effect_input_target(
     })
 }
 
+/// Control-resolved static fader update. The callback rechecks track identity
+/// at this index under the live channel's source revision fence.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackGainPreview {
+    pub(crate) index: usize,
+    pub(crate) track: hex_project::TrackId,
+    pub(crate) gain: f32,
+}
+
+impl TrackGainPreview {
+    pub fn prepare(
+        revision: &crate::PreparedRevision,
+        track: hex_project::TrackId,
+        gain: f32,
+    ) -> Option<Self> {
+        let arrangement = revision.arrangement();
+        if !(0.0..=2.0).contains(&gain)
+            || revision.gain_recording_track() == Some(track)
+            || arrangement
+                .daw_modulation()
+                .is_some_and(|daw| daw.affects_track(track))
+        {
+            return None;
+        }
+        let index = arrangement
+            .tracks()
+            .iter()
+            .position(|t| t.canonical_track_id() == Some(track))?;
+        let route = &arrangement.tracks()[index];
+        if route.has_gain_automation() {
+            return None;
+        }
+        Some(Self { index, track, gain })
+    }
+}
+
 /// Build a bounded, validated `NativeTransientBatch` for zero-swap live preview
 /// of an existing native effect device (Track, Return, Main, or bound Source
 /// post-instrument chain) or bound native source instrument.

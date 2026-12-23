@@ -2845,15 +2845,12 @@ fn track_gain_gesture_reaches_callback_without_a_pcm_step() {
                 .unwrap()
                 .applied_revision
                 .load(Acquire);
-            if let (Some(event), Some((revision, metadata))) = (&event, h.submitted)
-                && event.gesture_ack.as_ref().is_some_and(|ack| ack.accepted)
-                && metadata
-                    .device_preview
-                    .is_some_and(|preview| preview.sequence == sequence)
-                && active == revision
-                && revision > applied
+            assert_eq!(active, applied, "gain change replaced the playing graph");
+            if event
+                .as_ref()
+                .is_some_and(|event| event.gesture_ack.as_ref().is_some_and(|ack| ack.accepted))
+                && (last[0] - 0.25 * gain).abs() < 1e-5
             {
-                applied = revision;
                 break;
             }
             assert!(
@@ -2885,6 +2882,47 @@ fn track_gain_gesture_reaches_callback_without_a_pcm_step() {
             "gain {gain}: PCM step {max_step}, {largest:?}"
         );
     }
+    let cancelled = h.run(Request::device_gesture(GestureRequest::Cancel { key }));
+    assert!(cancelled.gesture_ack.is_some_and(|ack| ack.accepted));
+    for _ in 0..12 {
+        for frame in h.render() {
+            assert!((frame[0] - last[0]).abs() < 0.003);
+            last = frame;
+        }
+    }
+    assert!((last[0] - 0.25).abs() < 1e-5);
+    assert_eq!(
+        h.audio
+            .as_ref()
+            .unwrap()
+            .status()
+            .unwrap()
+            .applied_revision
+            .load(Acquire),
+        applied
+    );
+    let key = GestureKey { token: 2, ..key };
+    for request in [
+        GestureRequest::Begin {
+            key,
+            target: GestureTarget::TrackGain { track },
+        },
+        GestureRequest::Change {
+            key,
+            sequence: 1,
+            value: ParameterValue::Float(1.5),
+        },
+    ] {
+        assert!(
+            h.run(Request::device_gesture(request))
+                .gesture_ack
+                .is_some_and(|ack| ack.accepted)
+        );
+    }
+    for _ in 0..12 {
+        last = h.render()[63];
+    }
+    assert!((last[0] - 0.375).abs() < 1e-5);
     let committed = h.run(Request::device_gesture(GestureRequest::Commit {
         manual_edit: true,
         key,
@@ -3074,6 +3112,15 @@ pub(crate) fn emit_replay_fixture_edit(trace: &std::path::Path) {
 }
 
 impl WorkerAudioSink for ResidentSink {
+    fn set_track_gain_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+        gain: hex_engine::TrackGainPreview,
+    ) -> bool {
+        self.inner.set_track_gain_preview(context, key, gain)
+    }
+
     fn set_live_parameter_preview(
         &mut self,
         context: AudioSourceContext,

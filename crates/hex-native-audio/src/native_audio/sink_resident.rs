@@ -41,7 +41,7 @@ impl NativeAudioSink {
         &mut self,
         context: AudioSourceContext,
         key: hex_session::device_gesture::GestureKey,
-        batch: hex_engine::NativeTransientBatch,
+        batch: hex_audio::live_parameter_preview::Value,
     ) -> bool {
         let Some(control) = self
             .output

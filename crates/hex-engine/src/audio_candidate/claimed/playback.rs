@@ -549,6 +549,17 @@ impl ClaimedAudioCandidateRuntime {
         self.current_playback()
             .is_some_and(|playback| playback.supports_live_parameter_preview(batch))
     }
+    pub fn set_track_gain_preview(
+        &mut self,
+        preview: crate::TrackGainPreview,
+    ) -> Result<(), crate::Invalid> {
+        self.current_playback_mut()
+            .ok_or(crate::Invalid(
+                "track gain preview requires current session playback",
+            ))?
+            .set_track_gain_preview(preview)
+    }
+
     pub fn set_live_parameter_preview(
         &mut self,
         batch: hex_lattice::NativeTransientBatch,

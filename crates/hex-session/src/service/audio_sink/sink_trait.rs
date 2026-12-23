@@ -156,6 +156,16 @@ pub trait WorkerAudioSink: Send {
     fn take_plugin_parameter_observation(&mut self) -> Option<PluginParameterObservation> {
         None
     }
+    /// Share the source-fenced live preview lifecycle for one static fader.
+    fn set_track_gain_preview(
+        &mut self,
+        _context: AudioSourceContext,
+        _key: GestureKey,
+        _gain: hex_engine::TrackGainPreview,
+    ) -> bool {
+        false
+    }
+
     /// Apply a bounded multi-parameter live-preview batch directly on the active
     /// audio runtime without compiling or publishing a replacement graph.
     /// Returns `true` when accepted on the zero-swap live-preview path, or

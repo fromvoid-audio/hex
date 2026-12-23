@@ -154,7 +154,7 @@ pub use device_modulation::{
 
 mod native_parameter_input;
 pub use device_automation::{
-    DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED, NativeParameterInputTarget,
+    DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED, NativeParameterInputTarget, TrackGainPreview,
     armed_track_native_parameter_targets, build_live_parameter_preview_batch,
     global_native_parameter_targets, native_device_automation_target_supported,
     native_parameter_automation_supported, native_parameter_input_target,
