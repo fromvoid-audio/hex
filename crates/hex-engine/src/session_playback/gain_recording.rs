@@ -613,6 +613,7 @@ enum GainMode {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct LiveGain {
     mode: GainMode,
+    next_frame: u64,
     current: f32,
     from: f32,
     target: f32,
@@ -624,6 +625,7 @@ impl Default for LiveGain {
     fn default() -> Self {
         Self {
             mode: GainMode::Read,
+            next_frame: 0,
             current: 0.0,
             from: 0.0,
             target: 0.0,
@@ -687,9 +689,20 @@ impl LiveGain {
                     let force = event.map(|event| event.span) != previous.map(|event| event.span);
                     self.retarget(target, force || !matches!(mode, GainMode::Rejoin(_)), rate);
                     self.mode = GainMode::Rejoin(event);
+                } else if event.is_none() && frame != self.next_frame {
+                    // A loop wrapped during release. Recompute the endpoint on
+                    // the actual content clock without restarting the fade.
+                    let remaining = self.duration.saturating_sub(self.elapsed).max(1);
+                    self.from = self.current;
+                    self.target = track
+                        .base_gain_at(frame.saturating_add(u64::from(remaining - 1)))
+                        .unwrap_or(read);
+                    self.elapsed = 0;
+                    self.duration = remaining;
                 }
             }
         }
+        self.next_frame = frame.saturating_add(1);
         self.elapsed = self.elapsed.saturating_add(1).min(self.duration);
         self.current = if self.elapsed == self.duration {
             self.target
