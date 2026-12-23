@@ -1421,10 +1421,13 @@ pub(super) fn mutable_prefix_refusal_rolls_back_audio_transport_and_occurrence_l
     });
     playback.apply(SessionPlaybackCommand::Play).unwrap();
 
+    // A sounding receiver now releases at a queued stop. Exhaust its
+    // incarnation counter to force refusal after rendering the prefix.
+    playback.route_state.routes[0].current_incarnation = u64::MAX;
     let mut refused = [[1.0; 2]; 16];
     assert_eq!(
         playback.render(&mut refused),
-        Err(SessionPlaybackError::MutableInstrumentActive)
+        Err(SessionPlaybackError::ArithmeticOverflow)
     );
     assert_eq!(refused, [[0.0; 2]; 16]);
     assert_eq!(playback.performance_frame(), 0);
@@ -1433,12 +1436,14 @@ pub(super) fn mutable_prefix_refusal_rolls_back_audio_transport_and_occurrence_l
         Some(SessionPlaybackOwner::Arrangement)
     );
     assert!(playback.route_state.routes[0].pending.is_some());
+    assert_eq!(playback.route_state.routes[0].current_incarnation, u64::MAX);
     assert!(
         playback.mutable_instruments[0]
             .as_ref()
             .is_some_and(MutableInstrumentTrackRuntime::committed_is_quiescent)
     );
 
+    playback.route_state.routes[0].current_incarnation = 0;
     playback.apply(SessionPlaybackCommand::Pause).unwrap();
     playback
         .apply(SessionPlaybackCommand::CancelPending { track: Some(track) })
