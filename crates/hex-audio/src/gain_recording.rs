@@ -1187,12 +1187,9 @@ impl Callback {
         let count = self.commands.slots().min(CAPACITY);
         for _ in 0..count {
             if let Ok(command) = self.commands.pop() {
-                let already_recorded = aborted_targets[..aborted_len]
-                    .iter()
-                    .flatten()
-                    .any(|&t| t == command.target);
-                if !already_recorded
-                    && !matches!(command.kind, Kind::FlushAll | Kind::FlushOwner(_))
+                // Only a queued Begin still owes a terminal. Later commands
+                // belong to a slot above or raced an earlier abort.
+                if matches!(command.kind, Kind::Begin { .. })
                     && aborted_len < MAX_CONCURRENT_TARGETS
                 {
                     aborted_targets[aborted_len] = Some(command.target);
