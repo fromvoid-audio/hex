@@ -568,6 +568,27 @@ fn long_frame_event_roots_refuse_links_and_linked_roots_keep_the_dense_limit() {
 }
 
 #[test]
+fn duplicate_range_refuses_to_overwrite_its_own_source() {
+    let (mut editor, clip) = imported(100);
+    let before = editor.project().clone();
+    for destination in [59, 20, -19] {
+        let operation = AudioEventEdit::DuplicateRange {
+            start: 20,
+            end: 60,
+            destination,
+        };
+        let preview = editor.project().preview_audio_event_edit(clip, &operation);
+        let committed = editor.execute(Command::from(crate::ClipCommand::EditAudioEvents {
+            clip,
+            operation,
+        }));
+        assert!(committed.is_err(), "committed overlap at {destination}");
+        assert!(preview.is_err(), "previewed overlap at {destination}");
+        assert_eq!(editor.project(), &before);
+    }
+}
+
+#[test]
 fn duplicate_range_preserves_source_grows_container_and_undoes_atomically() {
     let (mut editor, clip) = imported(100);
     for op in [

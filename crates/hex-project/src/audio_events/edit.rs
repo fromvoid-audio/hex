@@ -586,10 +586,13 @@ impl AudioEvents {
                 let span = end - start;
                 let destination = u64::try_from(destination)
                     .map_err(|_| Invalid("audio event duplicate precedes its container"))?;
-                destination
+                let dest_end = destination
                     .checked_add(span)
                     .filter(|dest_end| *dest_end <= length)
                     .ok_or(Invalid("audio event duplicate exceeds its container"))?;
+                if destination < end && start < dest_end {
+                    return Err(Invalid("audio event duplicate overlaps its source"));
+                }
                 let copied = next.copy_range(start, end);
                 if copied.is_empty() {
                     return Err(Invalid("selected range contains no audio events"));
