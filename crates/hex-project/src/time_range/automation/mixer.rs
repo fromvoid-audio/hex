@@ -20,62 +20,34 @@ pub(super) fn slice_captured_mixer_lane(
     lane: &CapturedMixerLane,
     src_len_raw: u64,
     limit: BeatTime,
-) -> CapturedMixerLane {
-    let mut prev_beat = BeatTime::ZERO;
-    let mut prev_val = lane.start_value;
-    let mut prev_out = lane.start_outgoing;
-    let mut end_incoming = None;
-    for point in &lane.interior {
-        if point.beat < limit {
-            prev_beat = point.beat;
-            prev_val = point.value;
-            prev_out = point.outgoing;
-        } else if point.beat == limit {
-            end_incoming = Some(if prev_out == AutomationInterpolation::Step {
-                prev_val
-            } else {
-                point.value
-            });
-            break;
-        } else {
-            end_incoming = Some(if prev_out == AutomationInterpolation::Step {
-                prev_val
-            } else {
-                let span = point.beat.raw().saturating_sub(prev_beat.raw());
-                if span == 0 {
-                    prev_val
-                } else {
-                    let frac = (limit.raw() - prev_beat.raw()) as f64 / span as f64;
-                    prev_out.interpolate(f64::from(prev_val), f64::from(point.value), frac) as f32
-                }
-            });
-            break;
-        }
+) -> Result<CapturedMixerLane, Invalid> {
+    let split = lane.interior.partition_point(|point| point.beat < limit);
+    let mut interior = Vec::new();
+    interior
+        .try_reserve_exact(split)
+        .map_err(|_| Invalid("could not reserve sliced mixer automation"))?;
+    interior.extend_from_slice(&lane.interior[..split]);
+    let mut start_outgoing = lane.start_outgoing;
+    let (left, value, outgoing) = match interior.last_mut() {
+        Some(point) => (point.beat, point.value, &mut point.outgoing),
+        None => (BeatTime::ZERO, lane.start_value, &mut start_outgoing),
+    };
+    let (right, incoming) = lane.interior.get(split).map_or(
+        (BeatTime::from_raw(src_len_raw), lane.end_incoming),
+        |point| (point.beat, point.value),
+    );
+    if limit <= left || limit > right {
+        return Err(Invalid("invalid mixer automation slice boundary"));
     }
-    let end_incoming = end_incoming.unwrap_or_else(|| {
-        if prev_out == AutomationInterpolation::Step {
-            prev_val
-        } else {
-            let span = src_len_raw.saturating_sub(prev_beat.raw());
-            if span == 0 {
-                lane.end_incoming
-            } else {
-                let frac = (limit.raw().saturating_sub(prev_beat.raw())) as f64 / span as f64;
-                prev_out.interpolate(f64::from(prev_val), f64::from(lane.end_incoming), frac) as f32
-            }
-        }
-    });
-    CapturedMixerLane {
+    let fraction = (limit.raw() - left.raw()) as f64 / (right.raw() - left.raw()) as f64;
+    let end_incoming = outgoing.interpolate(f64::from(value), f64::from(incoming), fraction) as f32;
+    *outgoing = outgoing.for_section(&[left, right], left, Some(limit), |beat| *beat);
+    Ok(CapturedMixerLane {
         start_value: lane.start_value,
-        start_outgoing: lane.start_outgoing,
+        start_outgoing,
         end_incoming,
-        interior: lane
-            .interior
-            .iter()
-            .copied()
-            .filter(|point| point.beat < limit)
-            .collect(),
-    }
+        interior,
+    })
 }
 
 fn mixer_sample(
@@ -174,15 +146,30 @@ pub(super) fn capture_mixer_lane(
                     .checked_sub(start.raw())
                     .ok_or(Invalid("captured mixer point underflow"))?,
             ),
+            outgoing: point
+                .outgoing
+                .for_section(lane.points(), point.beat, Some(end), |p| p.beat),
             ..*point
         });
     }
     Ok(Some(CapturedMixerLane {
         start_value,
-        start_outgoing,
+        start_outgoing: start_outgoing.for_section(lane.points(), start, Some(end), |p| p.beat),
         end_incoming,
         interior,
     }))
+}
+
+fn retain_prefix_curve(
+    points: &mut [MixerAutomationPoint],
+    source: &[MixerAutomationPoint],
+    end: BeatTime,
+) {
+    if let Some(last) = points.last_mut() {
+        last.outgoing = last
+            .outgoing
+            .for_section(source, last.beat, Some(end), |p| p.beat);
+    }
 }
 
 pub(super) fn clear_mixer_lane(
@@ -212,6 +199,7 @@ pub(super) fn clear_mixer_lane(
         .try_reserve(prefix_end + (source.len() - suffix_start) + 3)
         .map_err(|_| Invalid("could not reserve cleared mixer points"))?;
     points.extend_from_slice(&source[..prefix_end]);
+    retain_prefix_curve(&mut points, source, start);
 
     if has_prefix && has_suffix {
         let (left_val, _) = mixer_sample(source, start, true)
@@ -226,7 +214,7 @@ pub(super) fn clear_mixer_lane(
         points.push(MixerAutomationPoint {
             beat: end,
             value: right_val,
-            outgoing: right_out,
+            outgoing: right_out.for_section(source, end, None, |p| p.beat),
         });
     } else if has_prefix {
         let (left_val, _) = mixer_sample(source, start, true)
@@ -253,7 +241,7 @@ pub(super) fn clear_mixer_lane(
         points.push(MixerAutomationPoint {
             beat: end,
             value: right_val,
-            outgoing: right_out,
+            outgoing: right_out.for_section(source, end, None, |p| p.beat),
         });
     }
 
@@ -296,6 +284,7 @@ pub(super) fn overwrite_mixer_lane(
     } else {
         let prefix_end = existing.partition_point(|point| point.beat < dst_start);
         points.extend_from_slice(&existing[..prefix_end]);
+        retain_prefix_curve(&mut points, existing, dst_start);
         if prefix_end == 0
             && dst_start > BeatTime::ZERO
             && existing[0].value.to_bits() != cp.start_value.to_bits()
@@ -358,7 +347,13 @@ pub(super) fn overwrite_mixer_lane(
         let suffix_start = existing.partition_point(|point| point.beat <= dst_end);
         let (right_val, right_out) = mixer_sample(existing, dst_end, false)
             .ok_or(Invalid("missing mixer overwrite right boundary"))?;
-        push_mixer_seam(&mut points, dst_end, cp.end_incoming, right_val, right_out);
+        push_mixer_seam(
+            &mut points,
+            dst_end,
+            cp.end_incoming,
+            right_val,
+            right_out.for_section(existing, dst_end, None, |p| p.beat),
+        );
         points.extend_from_slice(&existing[suffix_start..]);
     }
 
@@ -448,6 +443,7 @@ pub(super) fn insert_gap_mixer_lane(
         .try_reserve(source.len() + 2)
         .map_err(|_| Invalid("could not reserve shifted mixer points"))?;
     points.extend_from_slice(&source[..split]);
+    retain_prefix_curve(&mut points, source, at_beat);
 
     let crosses = split > 0
         && split < source.len()
@@ -466,7 +462,7 @@ pub(super) fn insert_gap_mixer_lane(
             points.push(MixerAutomationPoint {
                 beat: end_beat,
                 value: right_val,
-                outgoing: right_out,
+                outgoing: right_out.for_section(source, at_beat, None, |p| p.beat),
             });
         }
     }

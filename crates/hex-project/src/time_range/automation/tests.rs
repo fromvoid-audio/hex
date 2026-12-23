@@ -877,8 +877,8 @@ fn paste_time_range_into_empty_clipboard_is_o1_and_caps_huge_non_empty_tiling() 
 }
 
 #[test]
-fn time_edits_preserve_partial_device_curves() {
-    let (mut editor, track, _, _, fx, _) = automated_fixture();
+fn time_edits_preserve_partial_automation_curves() {
+    let (mut editor, track, _, ret, fx, _) = automated_fixture();
     let curve = AutomationInterpolation::Curve(crate::CurveTension::from_millis(650).unwrap());
     editor
         .execute(Command::from(
@@ -892,6 +892,30 @@ fn time_edits_preserve_partial_device_curves() {
             },
         ))
         .unwrap();
+    let bend = AutomationInterpolation::Curve(crate::CurveTension::from_millis(-500).unwrap());
+    for target in [MixerLaneTarget::Balance, MixerLaneTarget::Send(ret)] {
+        editor
+            .execute(Command::from(
+                crate::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target,
+                    points: vec![
+                        mix_pt(beat(0), 0.0, curve),
+                        mix_pt(half_beat(3), 0.75, bend),
+                        mix_pt(beat(8), 0.1, AutomationInterpolation::Step),
+                    ],
+                },
+            ))
+            .unwrap();
+    }
+    let sample = |project: &Project, at| {
+        let owner = project.track(track).unwrap();
+        [
+            eval_device(project, fx, at),
+            owner.balance_lane().value_at(at).unwrap(),
+            owner.send_lane(ret).unwrap().value_at(at).unwrap(),
+        ]
+    };
     let before = editor.project().clone();
     let range = |a, b| TimeRange::new(vec![track], a * BEAT_FRAMES, b * BEAT_FRAMES).unwrap();
     let clipboard = Arc::new(before.capture_time_range(&range(1, 3)).unwrap());
@@ -919,12 +943,15 @@ fn time_edits_preserve_partial_device_curves() {
     ] {
         editor.execute(Command::from(command)).unwrap();
         for &(dst, src) in samples {
-            let actual = eval_device(editor.project(), fx, half_beat(dst));
-            let expected = eval_device(&before, fx, half_beat(src));
+            let actual = sample(editor.project(), half_beat(dst));
+            let expected = sample(&before, half_beat(src));
             // Tension is quantized to thousandths at each cut.
             assert!(
-                (actual - expected).abs() < 0.001,
-                "at {dst}/2: {actual} instead of {expected}"
+                actual
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| (a - b).abs() < 0.001),
+                "at {dst}/2: {actual:?} instead of {expected:?}"
             );
         }
         assert!(editor.undo());
