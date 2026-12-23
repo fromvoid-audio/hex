@@ -161,15 +161,13 @@ fn browser_sample_drop_loads_the_target_sampler_not_the_selected_track(cx: &mut 
 fn browser_sample_real_drop_targets_load_one_sampler_and_preserve_other_tracks(
     cx: &mut TestAppContext,
 ) {
-    exercise_sample_drops(
-        cx,
-        &[
-            "panel",
-            "arrangement-header",
-            "console-header",
-            "sampler-card",
-        ],
-    );
+    exercise_sample_drops(cx, &["panel", "arrangement-header", "console-header"]);
+}
+
+#[gpui::test]
+fn sampler_card_browses_cancels_commits_and_undoes_one_replacement(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    exercise_sample_drops(cx, &["sampler-card"]);
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -371,6 +369,69 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
             }
             assert!(view.browser.active_audio_drag.is_none());
         });
+        if route == "sampler-card" {
+            let next = directory.0.join("next.wav");
+            std::fs::write(&next, mono_pcm_wav(960)).unwrap();
+            editor.update(&mut visual, |view, cx| {
+                view.selected_track = Some(track);
+                view.device_panel.owner = Some(DevicePanelOwner::Track(track));
+                view.browser.scans.generation += 1;
+                let listing = view.browser.listing.as_mut().unwrap();
+                listing.entries.push(LibraryEntry {
+                    name: "next.wav".into(),
+                    path: next.clone(),
+                    kind: EntryKind::WaveAudio,
+                });
+                listing.enumerated_entries += 1;
+                view.browser.samples.invalidate_listing();
+                view.browser.open = false;
+                cx.notify();
+            });
+            visual.run_until_parked();
+            let click = |visual: &mut VisualTestContext, id: &'static str| {
+                let center = visual
+                    .debug_bounds(id)
+                    .unwrap_or_else(|| panic!("missing {id}"))
+                    .center();
+                visual.simulate_click(center, Modifiers::default());
+                visual.run_until_parked();
+            };
+            for key in ["escape", "enter"] {
+                click(&mut visual, "sampler-replace");
+                click(&mut visual, "browser-entry-0");
+                visual.simulate_keystrokes("down");
+                visual.run_until_parked();
+                editor.read_with(&visual, |view, _| {
+                    assert_eq!(view.browser.replacement_file.as_ref(), Some(&next));
+                    assert!(view.browser.playback_output.is_none());
+                    assert_eq!(view.state.as_ref().unwrap().revision, before.revision + 1);
+                });
+                visual.simulate_keystrokes(key);
+                visual.run_until_parked();
+                editor.read_with(&visual, |view, _| {
+                    assert!(view.browser.replacement.is_none())
+                });
+            }
+            wait_for_revision(&mut fixture, &mut visual, before.revision + 2);
+            editor.read_with(&visual, |view, _| {
+                let project = &view.state.as_ref().unwrap().project;
+                let device = project.track(track).unwrap().instrument().unwrap();
+                assert_eq!(Some(device.id()), old_sampler);
+                assert_eq!(
+                    project
+                        .device_asset(device.state().asset_references()[0].asset)
+                        .unwrap()
+                        .path(),
+                    next
+                );
+                assert_eq!(project.assets().count(), 2);
+            });
+            editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+            wait_for_revision(&mut fixture, &mut visual, before.revision + 3);
+            editor.read_with(&visual, |view, _| {
+                assert_eq!(view.state.as_ref().unwrap().project.assets().count(), 1)
+            });
+        }
         if matches!(route, "package-card" | "wavetable-card") {
             editor.update(&mut visual, |view, cx| {
                 view.selected_track = Some(track);

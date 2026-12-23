@@ -1212,6 +1212,31 @@ fn render_source(
                 .when_some(direct_owner, |ruler, (owner, device_id)| {
                     let action_style = theme::action_style(&*cx);
                     ruler
+                        .when_some(
+                            view.sampler_replace_button(owner, device_id),
+                            |row, active| {
+                                let mut style = action_style;
+                                if active {
+                                    style.background = theme::color_in(
+                                        active_theme,
+                                        theme::PaletteRole::Secondary,
+                                    );
+                                    style.text = theme::readable_text(style.background, style.text);
+                                }
+                                row.child(
+                                    ruler_btn("sampler-replace", "replace", style).on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |view, _, window, cx| {
+                                            window.prevent_default();
+                                            cx.stop_propagation();
+                                            view.toggle_sampler_replacement(
+                                                owner, device_id, window, cx,
+                                            );
+                                        }),
+                                    ),
+                                )
+                            },
+                        )
                         .child(
                             ruler_btn("sampler-file-picker", "load", action_style).on_mouse_down(
                                 MouseButton::Left,

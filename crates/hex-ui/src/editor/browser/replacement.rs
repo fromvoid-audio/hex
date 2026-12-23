@@ -1,9 +1,22 @@
-//! An explicit browser mode keeps ordinary insertion and clip replacement exclusive.
+//! An explicit browser mode keeps ordinary insertion and sample replacement exclusive.
 use super::*;
-use hex_session::service::{ArrangementFileAudition, ArrangementSampleAudition};
+use crate::editor::device_panel;
+use hex_session::service::{
+    ArrangementFileAudition, ArrangementSampleAudition, SamplerFileAudition, SamplerParameterOwner,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct Target {
+pub(super) enum Target {
+    Clip(ClipTarget),
+    Sampler {
+        context: hex_engine::AudioSourceContext,
+        owner: SamplerParameterOwner,
+        device: hex_project::DeviceId,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ClipTarget {
     context: hex_engine::AudioSourceContext,
     clip: hex_project::ClipId,
     event: Option<u64>,
@@ -15,7 +28,11 @@ impl EditorView {
         if !self.sample_section_available() {
             return None;
         }
-        self.sample_target(self.browser.replacement.and_then(|target| target.event))
+        match self.browser.replacement {
+            Some(Target::Sampler { owner, device, .. }) => self.sampler_swap_target(owner, device),
+            Some(Target::Clip(clip)) => self.sample_target(clip.event),
+            None => self.sample_target(None),
+        }
     }
 
     fn sample_section_available(&self) -> bool {
@@ -49,7 +66,7 @@ impl EditorView {
         {
             return None;
         }
-        Some(Target {
+        Some(Target::Clip(ClipTarget {
             context: hex_engine::AudioSourceContext {
                 project_generation: self.project_generation,
                 editor_revision: state.revision,
@@ -57,7 +74,7 @@ impl EditorView {
             clip: clip.id(),
             event,
             expected_asset: clip.asset(),
-        })
+        }))
     }
 
     pub(in crate::editor) fn event_replace_button(&self) -> Option<bool> {
@@ -76,10 +93,73 @@ impl EditorView {
         else {
             return;
         };
+        self.toggle_target(target, window, cx);
+    }
+
+    fn sampler_swap_target(
+        &self,
+        owner: SamplerParameterOwner,
+        device: hex_project::DeviceId,
+    ) -> Option<Target> {
+        let state = self.state.as_ref()?;
+        let current = match owner {
+            SamplerParameterOwner::Track(track)
+                if self.selected_track == Some(track)
+                    && self.device_panel.owner
+                        == Some(device_panel::DevicePanelOwner::Track(track)) =>
+            {
+                state.project.track(track)?.instrument()?
+            }
+            SamplerParameterOwner::Source(source)
+                if device_panel::source_owner_current(self, source) =>
+            {
+                state.project.native_source(source)?.instrument()
+            }
+            _ => return None,
+        };
+        (self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
+            && current.id() == device
+            && !current.bypassed()
+            && hex_devices::device_previews::is_sampler(current.state().type_id())
+            && self.sampler_source_target_current(current))
+        .then_some(Target::Sampler {
+            context: hex_engine::AudioSourceContext {
+                project_generation: self.project_generation,
+                editor_revision: state.revision,
+            },
+            owner,
+            device,
+        })
+    }
+
+    pub(in crate::editor) fn sampler_replace_button(
+        &self,
+        owner: SamplerParameterOwner,
+        device: hex_project::DeviceId,
+    ) -> Option<bool> {
+        Some(self.browser.replacement == Some(self.sampler_swap_target(owner, device)?))
+    }
+
+    pub(in crate::editor) fn toggle_sampler_replacement(
+        &mut self,
+        owner: SamplerParameterOwner,
+        device: hex_project::DeviceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(target) = self.sampler_swap_target(owner, device) {
+            self.toggle_target(target, window, cx);
+        }
+    }
+
+    fn toggle_target(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.browser.replacement == Some(target);
         self.cancel_replacement();
         if active {
-            self.audio_detail.focus.focus(window);
+            match target {
+                Target::Clip(_) => self.audio_detail.focus.focus(window),
+                Target::Sampler { .. } => self.focus.focus(window),
+            }
         } else {
             self.cancel_browser_sample_playback();
             self.browser.open = true;
@@ -94,9 +174,11 @@ impl EditorView {
     }
 
     fn file_choice(&self, cx: &App) -> Option<ArrangementFileAudition> {
-        let target = self.browser.replacement?;
+        let Target::Clip(target) = self.browser.replacement? else {
+            return None;
+        };
         if self.browser.section == BrowserSection::ProjectSamples
-            || Some(target) != self.replacement_target()
+            || Some(Target::Clip(target)) != self.replacement_target()
         {
             return None;
         }
@@ -111,7 +193,9 @@ impl EditorView {
     }
 
     fn replacement_choice(&self) -> Option<ArrangementSampleAudition> {
-        let target = self.browser.replacement?;
+        let Target::Clip(target) = self.browser.replacement? else {
+            return None;
+        };
         if self.browser.section != BrowserSection::ProjectSamples {
             return None;
         }
@@ -119,7 +203,7 @@ impl EditorView {
         let BrowserItemKey::ProjectSample(_, _, asset) = key else {
             return None;
         };
-        if Some(target) != self.replacement_target()
+        if Some(Target::Clip(target)) != self.replacement_target()
             || !self.project_sample_current(key)
             || (target.event.is_none() && *asset == target.expected_asset)
         {
@@ -144,8 +228,54 @@ impl EditorView {
         }
     }
 
+    fn sampler_choice(&self, cx: &App) -> Option<SamplerFileAudition> {
+        let target @ Target::Sampler {
+            context,
+            owner,
+            device,
+        } = self.browser.replacement?
+        else {
+            return None;
+        };
+        if self.replacement_target() != Some(target) {
+            return None;
+        }
+        let path = if self.browser.section == BrowserSection::ProjectSamples {
+            let key = self.browser.project_sample_selection.as_ref()?;
+            let BrowserItemKey::ProjectSample(_, _, asset) = key else {
+                return None;
+            };
+            if !self.project_sample_current(key) {
+                return None;
+            }
+            self.state
+                .as_ref()?
+                .project
+                .asset(*asset)?
+                .path()
+                .to_owned()
+        } else {
+            self.browser_selected_sample(cx)?
+        };
+        let owner = match owner {
+            SamplerParameterOwner::Track(id) => hex_project::InstrumentAssetOwner::Track(id),
+            SamplerParameterOwner::Source(id) => hex_project::InstrumentAssetOwner::Source(id),
+        };
+        Some(SamplerFileAudition {
+            context,
+            owner,
+            device,
+            path,
+        })
+    }
+
     pub(super) fn preview_replacement(&mut self, cx: &App) {
         self.browser.replacement_file = None;
+        if let Some(file) = self.sampler_choice(cx) {
+            self.browser.replacement_file = Some(file.path.clone());
+            self.service.audition_sampler_file(file);
+            return;
+        }
         if let Some(file) = self.file_choice(cx) {
             self.browser.replacement_file = Some(file.path.clone());
             self.service.audition_arrangement_file(file);
@@ -155,14 +285,19 @@ impl EditorView {
             .audition_arrangement_sample(self.replacement_choice());
     }
 
-    pub(super) fn replacing_event(&self) -> bool {
-        self.browser
-            .replacement
-            .is_some_and(|target| target.event.is_some())
+    pub(super) fn replacing_sampler(&self) -> bool {
+        matches!(self.browser.replacement, Some(Target::Sampler { .. }))
+    }
+
+    pub(super) fn replacing_from_panel(&self) -> bool {
+        matches!(
+            self.browser.replacement,
+            Some(Target::Sampler { .. } | Target::Clip(ClipTarget { event: Some(_), .. }))
+        )
     }
 
     pub(super) fn reset_replacement_choice(&mut self) {
-        if self.replacing_event() {
+        if self.replacing_from_panel() {
             self.browser.replacement_file = None;
             self.service.audition_arrangement_sample(None);
         } else {
@@ -183,7 +318,7 @@ impl EditorView {
         let Some(target) = self.browser.replacement else {
             return;
         };
-        let searching = target.event.is_some()
+        let searching = self.replacing_from_panel()
             && self
                 .browser
                 .search
@@ -195,17 +330,41 @@ impl EditorView {
             || Some(target) != self.replacement_target()
         {
             self.cancel_replacement();
-        } else if self
-            .browser
-            .replacement_file
-            .as_ref()
-            .is_some_and(|path| self.browser_selected_sample(cx).as_ref() != Some(path))
-        {
+        } else if self.browser.replacement_file.as_ref().is_some_and(|path| {
+            if self.replacing_sampler() {
+                self.sampler_choice(cx).as_ref().map(|file| &file.path) != Some(path)
+            } else {
+                self.browser_selected_sample(cx).as_ref() != Some(path)
+            }
+        }) {
             self.reset_replacement_choice();
         }
     }
 
     pub(super) fn commit_replacement(&mut self, cx: &mut Context<Self>) {
+        if let Some(file) = self.sampler_choice(cx)
+            && self.browser.replacement_file.as_ref() == Some(&file.path)
+        {
+            let target = match self.first_sampler_target(file.path) {
+                Ok(target)
+                    if target.owner == file.owner && self.first_sampler_target_current(&target) =>
+                {
+                    target
+                }
+                _ => {
+                    self.error = Some("sampler target changed or is busy".into());
+                    return;
+                }
+            };
+            self.browser.replacement = None;
+            self.browser.replacement_file = None;
+            self.service.finish_arrangement_sample_audition();
+            self.submit_sampler_replacement(target);
+            if self.sampler_replacement_pending_id().is_none() {
+                self.service.audition_arrangement_sample(None);
+            }
+            return;
+        }
         let request = if let Some(choice) = self.replacement_choice() {
             Request::Edit(choice.command())
         } else if let Some(file) = self.file_choice(cx)

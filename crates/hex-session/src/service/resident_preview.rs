@@ -82,9 +82,11 @@ impl Identity {
             Self::Clip(clip_audition::Target::PlayStart(_)) => {
                 ResidentSourceOrigin::ClipPlayStartPreview
             }
-            Self::Clip(clip_audition::Target::Sample(_) | clip_audition::Target::File(_)) => {
-                ResidentSourceOrigin::ClipSamplePreview
-            }
+            Self::Clip(
+                clip_audition::Target::Sample(_)
+                | clip_audition::Target::File(_)
+                | clip_audition::Target::Sampler(_),
+            ) => ResidentSourceOrigin::ClipSamplePreview,
             Self::Clip(clip_audition::Target::Variation(_)) => {
                 ResidentSourceOrigin::ClipVariationPreview
             }
@@ -509,6 +511,7 @@ fn commit_preview(
 pub(super) enum Edit {
     Command(Command),
     File(ArrangementFileAudition),
+    Sampler(SamplerFileAudition),
 }
 
 fn prepare_preview(

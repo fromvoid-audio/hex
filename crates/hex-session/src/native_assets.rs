@@ -115,6 +115,105 @@ impl Session {
             .map_err(ResourcePreparationError::from)
             .map_err(SessionError::from)
     }
+    fn check_native_import(
+        &self,
+        decoded: &hex_media::DecodedAudio,
+        cancel: &AtomicBool,
+    ) -> Result<ResidentNativeReservation, SessionError> {
+        let reservation = self.native_reservation.ok_or(SessionError::Invalid(
+            "native source import requires an explicit resident reservation",
+        ))?;
+        if cancel.load(Ordering::Relaxed) || self.shutdown.load(Ordering::Relaxed) {
+            return Err(ResourcePreparationError::Cancelled.into());
+        }
+        let incoming = u64::try_from(decoded.audio().pcm_capacity_frames())
+            .map_err(|_| SessionError::Invalid("resident pcm capacity exceeds frame range"))?;
+        self.native_assets
+            .capacity_frames()
+            .ok()
+            .and_then(|n| n.checked_add(self.resident_frames))
+            .and_then(|n| n.checked_add(incoming))
+            .filter(|n| *n <= self.max_resident_frames)
+            .ok_or(SessionError::Invalid("resident audio frame limit reached"))?;
+        // Obvious PCM-only refusal precedes bank/catalog construction. The full
+        // ledger below measures actual metadata and simultaneous Vec storage.
+        let pcm_floor = pcm_bytes(
+            self.resident_frames
+                .checked_add(incoming)
+                .ok_or(SessionError::Invalid("resident frame count overflow"))?,
+        )?;
+        if pcm_floor > reservation.storage.max_retained_bytes
+            || pcm_floor > reservation.storage.max_construction_peak_bytes
+        {
+            return Err(ResourcePreparationError::Storage(
+                hex_engine::AudioStorageError::ReservationExceeded,
+            )
+            .into());
+        }
+        Ok(reservation)
+    }
+
+    /// Build the same import command as a replacement, but only lend the
+    /// decoded original to the preview. No overview, asset or undo record is installed.
+    pub(crate) fn with_sampler_preview<T>(
+        &self,
+        file: service::SamplerFileAudition,
+        cancel: &AtomicBool,
+        prepare: impl FnOnce(
+            Command,
+            &hex_engine::native_device_resources::StagedNativeAssetView<'_>,
+        ) -> Result<T, SessionError>,
+    ) -> Result<T, SessionError> {
+        if self.audio_mode() != DocumentAudioMode::Resident || !file.path.is_absolute() {
+            return Err(SessionError::Invalid(
+                "sampler preview requires a resident project and an absolute path",
+            ));
+        }
+        let device = self
+            .project()
+            .device(file.device)
+            .filter(|device| !device.bypassed())
+            .ok_or(SessionError::Invalid("sampler target is unavailable"))?;
+        let decoded = hex_media::decode_wav_file_cancellable(
+            &file.path,
+            hex_media::Limits::new(
+                crate::resident_import::IMPORT_FILE_LIMIT,
+                crate::resident_import::IMPORT_FRAME_LIMIT,
+            ),
+            cancel,
+        )?;
+        let reservation = self.check_native_import(&decoded, cancel)?;
+        let sample_rate = decoded.sample_rate();
+        let frames = u64::try_from(decoded.frames())
+            .map_err(|_| SessionError::Invalid("source frame count exceeds project range"))?;
+        let (state, source_slot) = hex_engine::sampler_replacement_template_on_control(
+            device.state(),
+            decoded.audio().frames().len(),
+        )?;
+        let (path, source) =
+            decoded_into_native_source_on_control(decoded, reservation.max_scan_frames, cancel)?;
+        let command = Command::from(
+            hex_project::DeviceCommand::ImportDeviceAssetReplacingInstrument {
+                owner: file.owner,
+                device: file.device,
+                expected_state: device.state().clone(),
+                path,
+                sample_rate,
+                frames,
+                state,
+                source_slot,
+            },
+        );
+        self.native_assets.preview_on_control(
+            (self.project().peek_next_asset_id()?, source),
+            pcm_bytes(self.resident_frames)?,
+            reservation.storage,
+            reservation.max_scan_frames,
+            cancel,
+            |stage| prepare(command, stage),
+        )
+    }
+
     /// Real canonical transaction. Unassigned metadata and original native PCM
     /// are committed together; no clip derivative or resource alias is made.
     pub fn import_device_asset(
@@ -182,36 +281,7 @@ impl Session {
             &hex_engine::native_device_resources::StagedNativeAssetView<'_>,
         ) -> Result<(), SessionError>,
     ) -> Result<(Created, T), SessionError> {
-        let reservation = self.native_reservation.ok_or(SessionError::Invalid(
-            "native source import requires an explicit resident reservation",
-        ))?;
-        if cancel.load(Ordering::Relaxed) || self.shutdown.load(Ordering::Relaxed) {
-            return Err(ResourcePreparationError::Cancelled.into());
-        }
-        let incoming = u64::try_from(decoded.audio().pcm_capacity_frames())
-            .map_err(|_| SessionError::Invalid("resident pcm capacity exceeds frame range"))?;
-        self.native_assets
-            .capacity_frames()
-            .ok()
-            .and_then(|n| n.checked_add(self.resident_frames))
-            .and_then(|n| n.checked_add(incoming))
-            .filter(|n| *n <= self.max_resident_frames)
-            .ok_or(SessionError::Invalid("resident audio frame limit reached"))?;
-        // Obvious PCM-only refusal precedes bank/catalog construction. The full
-        // ledger below measures actual metadata and simultaneous Vec storage.
-        let pcm_floor = pcm_bytes(
-            self.resident_frames
-                .checked_add(incoming)
-                .ok_or(SessionError::Invalid("resident frame count overflow"))?,
-        )?;
-        if pcm_floor > reservation.storage.max_retained_bytes
-            || pcm_floor > reservation.storage.max_construction_peak_bytes
-        {
-            return Err(ResourcePreparationError::Storage(
-                hex_engine::AudioStorageError::ReservationExceeded,
-            )
-            .into());
-        }
+        let reservation = self.check_native_import(&decoded, cancel)?;
         let source_rate = decoded.sample_rate();
         let frames = u64::try_from(decoded.frames())
             .map_err(|_| SessionError::Invalid("source frame count exceeds project range"))?;

@@ -89,9 +89,9 @@ pub use clip_audition::{
     ArrangementMoveAudition, ArrangementMoveDestination, ArrangementMoveMode,
     ArrangementPlayStartAudition, ArrangementSampleAudition, ArrangementStretchAudition,
     ArrangementVariationAudition, ClipMovePreviewDestination, ClipMovePreviewIdentity,
-    ClipVariation, GainEdit, NewTrackMoveDestination, PlayStartEdit, VerifiedArrangementGainSource,
-    VerifiedArrangementGainUpdate, VerifiedArrangementPlayStartSource,
-    VerifiedArrangementPlayStartUpdate, VerifiedClipMoveUpdate,
+    ClipVariation, GainEdit, NewTrackMoveDestination, PlayStartEdit, SamplerFileAudition,
+    VerifiedArrangementGainSource, VerifiedArrangementGainUpdate,
+    VerifiedArrangementPlayStartSource, VerifiedArrangementPlayStartUpdate, VerifiedClipMoveUpdate,
 };
 mod publication_wait;
 mod resident_audio;

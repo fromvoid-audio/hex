@@ -25,7 +25,8 @@ pub use edits::{
     ArrangementMoveAudition, ArrangementMoveDestination, ArrangementMoveMode,
     ArrangementPlayStartAudition, ArrangementSampleAudition, ArrangementStretchAudition,
     ArrangementVariationAudition, ClipMovePreviewDestination, ClipMovePreviewIdentity,
-    ClipVariation, GainEdit, NewTrackMoveDestination, PlayStartEdit, VerifiedClipMoveUpdate,
+    ClipVariation, GainEdit, NewTrackMoveDestination, PlayStartEdit, SamplerFileAudition,
+    VerifiedClipMoveUpdate,
 };
 #[cfg(test)]
 use lane::MOVE_PREVIEW_INTERVAL;

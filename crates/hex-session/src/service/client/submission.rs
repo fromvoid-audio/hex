@@ -116,6 +116,13 @@ impl Service {
         self.clip_audition.set(clip_audition::Target::File(target));
     }
 
+    /// Audition through the sampler's existing MIDI pattern. Shares the
+    /// latest-choice mailbox and release/cancel lifecycle with clip samples.
+    pub fn audition_sampler_file(&self, target: SamplerFileAudition) {
+        self.clip_audition
+            .set(clip_audition::Target::Sampler(target));
+    }
+
     /// Retain the exact sample while its canonical command is in flight.
     pub fn finish_arrangement_sample_audition(&self) {
         self.clip_audition.release(clip_audition::Kind::Sample);
