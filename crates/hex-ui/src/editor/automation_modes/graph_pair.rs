@@ -207,7 +207,7 @@ impl EditorView {
                 self.device_panel.gesture.change_pair(pair)?;
                 self.pump_device_gesture();
             } else {
-                self.finish_graph_pair()?;
+                self.seal_graph_pair()?;
             }
             return Ok(true);
         }
@@ -219,6 +219,29 @@ impl EditorView {
 
     /// Return whether a pass was submitted, including any latched switches.
     pub(super) fn finish_graph_pair(&mut self) -> Result<bool, &'static str> {
+        // Disarming while the pointer is down skips the usual release event.
+        // Sample any preview that moved ahead of its transport observation.
+        if !self.device_panel.gesture.has_pending_terminal()
+            && let Some(snapshot) = self.device_panel.gesture.snapshot()
+            && let Some(take) = self.recording.console_automation.graph_pair.as_ref()
+            && take.key == snapshot.key
+            && let Some(second) = snapshot.secondary_value
+        {
+            let pair = ParameterPairValue {
+                first: snapshot.value,
+                second,
+            };
+            if pair != take.recorded {
+                let submitted = self.record_graph_pair(pair, true)?;
+                if self.recording.console_automation.graph_pair.is_none() {
+                    return Ok(submitted);
+                }
+            }
+        }
+        self.seal_graph_pair()
+    }
+
+    fn seal_graph_pair(&mut self) -> Result<bool, &'static str> {
         let clock = self.current_pass_clock();
         let Some(take) = self.recording.console_automation.graph_pair.as_mut() else {
             return Ok(false);
@@ -314,6 +337,13 @@ fn filter_handle_keeps_moves_during_a_preview_clock_gap(cx: &mut gpui::TestAppCo
 
 #[cfg(all(test, feature = "ui-test-support"))]
 #[gpui::test]
+fn disarm_keeps_the_held_filter_move_after_a_clock_gap(cx: &mut gpui::TestAppContext) {
+    check_filter_take(cx, FilterTake::DisarmGap);
+    check_filter_take(cx, FilterTake::DisarmLatchGap);
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
 fn filter_handle_without_any_clock_cancels_the_preview(cx: &mut gpui::TestAppContext) {
     check_filter_take(cx, FilterTake::NoClock);
 }
@@ -323,6 +353,8 @@ enum FilterTake {
     Touch,
     LatchMute,
     TouchGap,
+    DisarmGap,
+    DisarmLatchGap,
     LatchMuteGap,
     NoClock,
 }
@@ -334,10 +366,17 @@ fn check_filter_take(cx: &mut gpui::TestAppContext, case: FilterTake) {
         DeviceAutomationTarget, NativeDeviceMetadata, ParameterValue::Float,
     };
     use hex_session::device_gesture::ParameterPairValue;
-    let latch_mute = matches!(case, FilterTake::LatchMute | FilterTake::LatchMuteGap);
+    let latch_mute = matches!(
+        case,
+        FilterTake::LatchMute | FilterTake::LatchMuteGap | FilterTake::DisarmLatchGap
+    );
     let clock_gap = matches!(
         case,
-        FilterTake::TouchGap | FilterTake::LatchMuteGap | FilterTake::NoClock
+        FilterTake::TouchGap
+            | FilterTake::DisarmGap
+            | FilterTake::DisarmLatchGap
+            | FilterTake::LatchMuteGap
+            | FilterTake::NoClock
     );
     let no_clock = matches!(case, FilterTake::NoClock);
     let original = hex_devices::filter::DEFINITION.default_state().unwrap();
@@ -398,7 +437,7 @@ fn check_filter_take(cx: &mut gpui::TestAppContext, case: FilterTake) {
         };
         v.begin_device_pair_gesture(device, CUTOFF, RESONANCE, initial)
             .unwrap();
-        if !clock_gap || matches!(case, FilterTake::TouchGap) {
+        if !clock_gap || matches!(case, FilterTake::TouchGap | FilterTake::DisarmGap) {
             v.change_device_pair_gesture(ParameterPairValue {
                 first: Float(312.),
                 second: if clock_gap {
@@ -432,10 +471,11 @@ fn check_filter_take(cx: &mut gpui::TestAppContext, case: FilterTake) {
                 .applied_revision
                 .store(revision, Release);
         }
-        if !no_clock {
+        let disarm = matches!(case, FilterTake::DisarmGap | FilterTake::DisarmLatchGap);
+        if !disarm && !no_clock {
             v.finish_device_pair_gesture(final_pair).unwrap();
         }
-        if latch_mute {
+        if disarm || latch_mute {
             v.toggle_normal_record();
         }
     });
