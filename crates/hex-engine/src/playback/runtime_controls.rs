@@ -263,6 +263,16 @@ impl Playback {
             .session()
             .is_some_and(|runtime| runtime.supports_live_parameter_preview(batch))
     }
+
+    pub fn set_curve_preview(&mut self, patch: crate::CurvePreview) -> Result<(), crate::Invalid> {
+        self.runtime
+            .session_mut()
+            .ok_or(crate::Invalid(
+                "curve preview requires current session playback",
+            ))?
+            .set_curve_preview(patch)
+    }
+
     pub fn set_track_gain_preview(
         &mut self,
         preview: crate::TrackGainPreview,

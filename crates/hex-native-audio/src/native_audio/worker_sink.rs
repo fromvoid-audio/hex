@@ -156,6 +156,19 @@ impl WorkerAudioSink for NativeAudioSink {
         self.plugins.take_parameter_observation()
     }
 
+    fn set_curve_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+        patch: hex_engine::CurvePreview,
+    ) -> bool {
+        self.sink_set_live_parameter_preview(
+            context,
+            key,
+            hex_audio::live_parameter_preview::Value::Curve(patch),
+        )
+    }
+
     fn set_track_gain_preview(
         &mut self,
         context: AudioSourceContext,

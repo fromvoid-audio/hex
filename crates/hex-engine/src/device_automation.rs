@@ -893,6 +893,57 @@ pub(crate) fn owner_reads_automation(
     }
 }
 
+/// Prepare a fixed-size edit relative to the exact audible lane on control.
+/// A different target inventory, point count or touch program still needs
+/// ordinary prepared publication. Unchanged points are not sent to audio.
+pub fn build_curve_preview(
+    project: &hex_project::Project,
+    device: hex_project::DeviceId,
+    target: DeviceAutomationTarget,
+    points: &[hex_project::AutomationPoint],
+) -> Option<hex_lattice::CurvePreview> {
+    let DeviceAutomationTarget::Parameter(parameter) = target else {
+        return None;
+    };
+    let (effect, owner) = effect_device_owners(project).find(|(d, _)| d.id() == device)?;
+    let lane = effect.automation_lane(parameter)?;
+    if effect.bypassed()
+        || !owner_reads_automation(project, owner)
+        || !lane.is_reading()
+        || !lane.touch.is_empty()
+        || points.is_empty()
+        || points.len() != lane.points.len()
+        || points.windows(2).any(|p| p[0].beat > p[1].beat)
+        || points.windows(3).any(|p| p[0].beat == p[2].beat)
+    {
+        return None;
+    }
+    let identity = ProcessorInstanceIdentity::new(owner, device.value()).ok()?;
+    let mut differences = points
+        .iter()
+        .zip(&lane.points)
+        .enumerate()
+        .filter_map(|(i, (a, b))| (a != b).then_some(i));
+    // Returning to the original shape must also undo a previous preview.
+    let first = differences.next().unwrap_or(0);
+    let last = differences.next_back().unwrap_or(first);
+    let changed = &points[first..=last];
+    hex_lattice::CurvePreview::from_points(
+        identity,
+        parameter,
+        points.len(),
+        first,
+        changed
+            .iter()
+            .map(|point| hex_lattice::ParameterAutomationPoint {
+                beat_raw: point.beat.raw(),
+                normalized: point.value.get(),
+                step: point.outgoing == hex_project::AutomationInterpolation::Step,
+                curve_tension_millis: point.outgoing.curve_tension_millis(),
+            }),
+    )
+}
+
 /// Canonical track-local, Return and Main effects, excluding retained sources.
 pub(crate) fn effect_devices(
     project: &hex_project::Project,

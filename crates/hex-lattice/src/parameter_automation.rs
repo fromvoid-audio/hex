@@ -465,8 +465,10 @@ mod block;
 mod edit;
 pub(crate) use edit::EditCursor;
 mod prepared;
+mod preview;
 pub use block::ParameterAutomationBlock;
 pub use prepared::PreparedParameterAutomation;
+pub use preview::CurvePreview;
 
 #[cfg(test)]
 mod tests;

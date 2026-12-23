@@ -1,5 +1,6 @@
 //! The latest held clip, automation or Sampler edit. Bounded shared
-//! selections and curves stay on control/worker threads. Prepared PCM and publication
+//! selections and complete curves stay on control/worker threads. Small, fixed-size
+//! curve edits can update a running effect in place. Prepared PCM and publication
 //! stay with the corresponding playback owner; preview and cancellation never
 //! edit history.
 

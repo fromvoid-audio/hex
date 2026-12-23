@@ -2278,3 +2278,101 @@ fn host_gain_constant_and_cursor_match_host_gain_at_bit_for_bit() {
         Some(expected)
     );
 }
+
+fn render_curve(chain: &mut crate::NativeRuntimeChain, frames: usize) -> Vec<[f32; 2]> {
+    let mut audio = vec![[1.0; 2]; frames];
+    chain.begin_block();
+    chain
+        .process_range_with_clock(0..1, &mut audio, Some(&Clock), None)
+        .unwrap();
+    chain.commit_block();
+    audio
+}
+
+#[test]
+fn previewing_a_point_in_place_matches_a_full_curve_handoff_and_cancel() {
+    use crate::{NativeRuntimeChain, ProcessorChainOwner, ProcessorInstanceIdentity};
+    let chain = |values| {
+        NativeRuntimeChain::new_prepared(vec![gain_fixture::make(
+            1,
+            curve(descriptor(), semantics(), values),
+            false,
+        )])
+        .unwrap()
+    };
+    let mut live = chain([0.0, 0.0]);
+    let mut reference = chain([0.0, 0.0]);
+    assert_eq!(
+        render_curve(&mut live, 64),
+        render_curve(&mut reference, 64)
+    );
+    let identity = ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, 1).unwrap();
+    let patch = |beat_raw, value| {
+        CurvePreview::from_points(
+            identity,
+            descriptor().id,
+            2,
+            1,
+            [ParameterAutomationPoint {
+                beat_raw,
+                normalized: value,
+                step: true,
+                curve_tension_millis: 0,
+            }]
+            .into_iter(),
+        )
+        .unwrap()
+    };
+    let original = live.exchange_curve_preview(patch(20, 1.0)).unwrap();
+    for (value, frames) in [(1.0, 64), (0.4, 32), (0.0, 256)] {
+        if value == 0.4 {
+            live.exchange_curve_preview(patch(20, value)).unwrap();
+        }
+        if value == 0.0 {
+            live.exchange_curve_preview(original).unwrap();
+        }
+        let mut next = chain([0.0, value]);
+        next.transfer_history_from(&mut reference);
+        assert_eq!(
+            render_curve(&mut live, frames),
+            render_curve(&mut next, frames)
+        );
+        reference = next;
+    }
+    let invalid = patch(9, 1.0);
+    assert!(live.exchange_curve_preview(invalid).is_err());
+    assert_eq!(render_curve(&mut live, 32), [[1.0; 2]; 32]);
+}
+
+#[test]
+fn bending_a_segment_preserves_its_endpoints_and_cancel_restores_the_linear_curve() {
+    use crate::{NativeRuntimeChain, ProcessorChainOwner, ProcessorInstanceIdentity};
+    let mut chain = NativeRuntimeChain::new_prepared(vec![gain_fixture::make(
+        1,
+        program(descriptor(), semantics()),
+        false,
+    )])
+    .unwrap();
+    let linear = render_curve(&mut chain, 21);
+    let bend = CurvePreview::from_points(
+        ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, 1).unwrap(),
+        descriptor().id,
+        2,
+        0,
+        [ParameterAutomationPoint {
+            beat_raw: 10,
+            normalized: 0.0,
+            step: false,
+            curve_tension_millis: 500,
+        }]
+        .into_iter(),
+    )
+    .unwrap();
+    let original = chain.exchange_curve_preview(bend).unwrap();
+    let curved = render_curve(&mut chain, 21);
+    assert_eq!(curved[10], linear[10]);
+    assert_eq!(curved[20], linear[20]);
+    assert_ne!(curved[15], linear[15]);
+    chain.exchange_curve_preview(original).unwrap();
+    assert_eq!(render_curve(&mut chain, 21), linear);
+}

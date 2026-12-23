@@ -41,6 +41,7 @@ pub(super) struct InlineTransient {
     pub(super) multi_applications:
         [Option<NativeParameterApplication>; MAX_CONCURRENT_NATIVE_OVERRIDES],
     gain_preview: Option<usize>,
+    curve_restore: Option<hex_lattice::CurvePreview>,
     pub(super) live_preview: Option<hex_lattice::NativeTransientBatch>,
     pub(super) live_preview_processing: Option<crate::native_parameter_input::Processing>,
 }
@@ -56,6 +57,7 @@ impl Default for InlineTransient {
             multi_processing: None,
             multi_applications: [None; MAX_CONCURRENT_NATIVE_OVERRIDES],
             gain_preview: None,
+            curve_restore: None,
             live_preview: None,
             live_preview_processing: None,
         }
@@ -756,6 +758,42 @@ impl crate::SessionPlayback {
         self.supports_source_instrument_preview(batch)
     }
 
+    /// Reuse the running processor and its arrangement clock. Retain the
+    /// original points until cancellation or a source-fenced graph handoff.
+    pub fn set_curve_preview(&mut self, patch: hex_lattice::CurvePreview) -> Result<(), Invalid> {
+        if self.handoff_policy.linear_arrangement_export {
+            return Err(Invalid(
+                "live automation preview is unavailable during export",
+            ));
+        }
+        let continuing = self
+            .native_input
+            .live_native_input
+            .curve_restore
+            .is_some_and(|p| p.same_range(&patch));
+        if !continuing {
+            self.release_live_parameter_preview();
+        }
+        let original = self
+            .effect_chain_for_owner_mut(patch.identity.owner())
+            .ok_or(Invalid("automation preview chain is unavailable"))?
+            .exchange_curve_preview(patch)
+            .map_err(|_| Invalid("automation preview lane is unavailable"))?;
+        if !continuing {
+            self.native_input.live_native_input.curve_restore = Some(original);
+        }
+        Ok(())
+    }
+
+    fn restore_curve_preview(&mut self) {
+        if let Some(original) = self.native_input.live_native_input.curve_restore.take()
+            && let Some(chain) = self.effect_chain_for_owner_mut(original.identity.owner())
+        {
+            // Same runtime and point inventory until the next publication.
+            let _ = chain.exchange_curve_preview(original);
+        }
+    }
+
     pub(crate) fn set_track_gain_preview(
         &mut self,
         preview: crate::TrackGainPreview,
@@ -828,6 +866,7 @@ impl crate::SessionPlayback {
         {
             chain.invalidate_transient_output_gain(previous.identity);
         }
+        self.restore_curve_preview();
         self.release_track_gain_preview();
         self.native_input.live_native_input.live_preview = Some(batch);
         Ok(())
@@ -851,6 +890,7 @@ impl crate::SessionPlayback {
         &mut self,
         end: impl FnOnce(&mut hex_lattice::NativeRuntimeChain, hex_lattice::ProcessorInstanceIdentity),
     ) {
+        self.restore_curve_preview();
         self.release_track_gain_preview();
         if let Some(batch) = self.native_input.live_native_input.live_preview.take()
             && batch
