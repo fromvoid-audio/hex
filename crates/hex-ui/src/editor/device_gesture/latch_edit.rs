@@ -1,4 +1,4 @@
-//! One live device change may follow the exact set of native takes it finishes.
+//! One device edit or recorded switch pass may follow the exact set of native takes it finishes.
 //! The normal request path still owns graph preparation and installation.
 use super::{EditorView, Request, catalog_barrier, insertion_control};
 use hex_session::service::automation_draft::DraftProvenance;
@@ -18,7 +18,7 @@ impl EditorView {
             && self.recording.native_automation.editable_latch().is_some()
     }
 
-    pub(super) fn queue_latch_edit(&mut self, request: Request) -> bool {
+    pub(in crate::editor) fn queue_latch_edit(&mut self, request: Request) -> bool {
         let Some(stamp) = self.recording.native_automation.editable_latch() else {
             return false;
         };
@@ -97,7 +97,14 @@ impl EditorView {
             return true;
         }
         if let Some(revision) = revision {
-            catalog_barrier::adopt_revision(&mut edit.request, revision);
+            if let Request::CommitAutomationPass {
+                revision: original, ..
+            } = &mut edit.request
+            {
+                *original = revision;
+            } else {
+                catalog_barrier::adopt_revision(&mut edit.request, revision);
+            }
         }
         if !self.enqueue(edit.request)
             && let Some(control) = control

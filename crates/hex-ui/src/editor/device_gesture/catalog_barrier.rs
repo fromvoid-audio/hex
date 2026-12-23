@@ -328,6 +328,11 @@ pub(super) fn latch_edit_matches(
 ) -> bool {
     use hex_project::DeviceCommand as Device;
     match request {
+        Request::CommitAutomationPass {
+            project_generation,
+            revision: original,
+            ..
+        } => (*project_generation, *original) == (generation, revision),
         Request::Edit(command) => matches!(
             command.as_device(),
             Some(
