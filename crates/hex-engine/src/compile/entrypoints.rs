@@ -1,7 +1,7 @@
 //! Public and crate-internal compilation entrypoints and audio source
 //! resolvers.
 
-use super::{builtin_native_instrument_registry, builtin_native_registry, compile_project_inner};
+use super::{compile_project_inner, native_instrument_registry, native_registry};
 use crate::{Audio, Invalid, Project, StreamedSourceMetadata};
 use hex_project::{Asset, AssetId};
 use std::{collections::BTreeMap, sync::Arc};
@@ -56,7 +56,7 @@ pub fn project(
     snapshot: &hex_project::Project,
     media: &BTreeMap<AssetId, Audio>,
 ) -> Result<Project, Invalid> {
-    let registry = builtin_native_registry()?;
+    let registry = &native_registry()?;
     project_with_registry(snapshot, media, registry)
 }
 
@@ -101,7 +101,7 @@ pub fn project_with_registry(
     media: &BTreeMap<AssetId, Audio>,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
 ) -> Result<Project, Invalid> {
-    let instruments = builtin_native_instrument_registry()?;
+    let instruments = &native_instrument_registry()?;
     compile_project(
         snapshot,
         |asset, project_rate| resolve_resident(asset, project_rate, media),
@@ -118,7 +118,7 @@ pub fn project_with_instrument_registry(
     media: &BTreeMap<AssetId, Audio>,
     instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
 ) -> Result<Project, Invalid> {
-    let effects = builtin_native_registry()?;
+    let effects = &native_registry()?;
     compile_project(
         snapshot,
         |asset, project_rate| resolve_resident(asset, project_rate, media),
@@ -141,8 +141,8 @@ pub fn project_with_prepared_audio_sources(
     if generation == 0 {
         return Err(Invalid("stream source generation must be positive"));
     }
-    let registry = builtin_native_registry()?;
-    let instruments = builtin_native_instrument_registry()?;
+    let registry = &native_registry()?;
+    let instruments = &native_instrument_registry()?;
     compile_project(
         snapshot,
         |asset, project_rate| resolve_prepared(asset, project_rate, sources, generation),
@@ -165,8 +165,8 @@ pub fn project_with_prepared_pitch_sources(
     if generation == 0 {
         return Err(Invalid("stream source generation must be positive"));
     }
-    let registry = builtin_native_registry()?;
-    let instruments = builtin_native_instrument_registry()?;
+    let registry = &native_registry()?;
+    let instruments = &native_instrument_registry()?;
     compile_project(
         snapshot,
         |asset, rate| SourceBank::MixedWithPitch(sources, pitched, generation).resolve(asset, rate),
@@ -217,7 +217,7 @@ fn project_with_pitch_sources_and_midi_preview_and_contexts(
     shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
     transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
 ) -> Result<(Project, crate::MidiArrangementPreview), Invalid> {
-    let registry = builtin_native_registry()?;
+    let registry = &native_registry()?;
     project_with_pitch_sources_and_effects(
         snapshot,
         SourceBank::MixedWithPitch(sources, pitched, generation),
@@ -225,7 +225,7 @@ fn project_with_pitch_sources_and_midi_preview_and_contexts(
             sine_table,
             shared_contexts,
             transforms,
-            ..CompileOptions::new(registry, builtin_native_instrument_registry()?)
+            ..CompileOptions::new(registry, &native_instrument_registry()?)
         },
     )
 }
@@ -270,8 +270,8 @@ pub fn project_with_midi_preview_and_table(
     media: &BTreeMap<AssetId, Audio>,
     sine_table: Option<Arc<hex_devices::SineTable>>,
 ) -> Result<(Project, crate::MidiArrangementPreview), Invalid> {
-    let registry = builtin_native_registry()?;
-    let instruments = builtin_native_instrument_registry()?;
+    let registry = &native_registry()?;
+    let instruments = &native_instrument_registry()?;
     project_with_midi_preview_and_table_and_instrument_registry(
         snapshot,
         media,

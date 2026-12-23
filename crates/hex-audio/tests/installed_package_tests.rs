@@ -184,6 +184,11 @@ fn installed_utility_and_sine_install_render_zero_alloc_and_preserve_identity_en
     )
     .unwrap();
 
+    // A project may have prepared playback before either package was installed.
+    let mut editor =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
+    let media = std::collections::BTreeMap::new();
+    hex_engine::compile::project(editor.project(), &media).unwrap();
     let before = hex_devices::native_registry().unwrap();
     let utility_id = DeviceTypeId::new("hex.pkg.utility").unwrap();
     hex_devices::publish_effect_on_control(
@@ -237,6 +242,23 @@ fn installed_utility_and_sine_install_render_zero_alloc_and_preserve_identity_en
     let sine_state = inst_reg
         .default_state(DeviceTypeId::new("hex.pkg.sine").unwrap())
         .unwrap();
+
+    for (slot, state) in [
+        (hex_project::TrackDeviceSlot::Instrument, sine_state.clone()),
+        (hex_project::TrackDeviceSlot::Effect, util_state.clone()),
+    ] {
+        editor
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "installed".into(),
+                    before_track: None,
+                    slot,
+                    state,
+                },
+            ))
+            .unwrap();
+        hex_engine::compile::project(editor.project(), &media).unwrap();
+    }
 
     // Verify exact PackageIdentityEnvelope is pinned inside NativeDeviceState payload.
     let (decoded_env, _) =

@@ -35,7 +35,7 @@ pub(super) fn prepare_arrangement_midi(
         }
     }
 
-    let instruments_registry = crate::compile::builtin_native_instrument_registry()?;
+    let instruments_registry = &crate::compile::native_instrument_registry()?;
     let mut replaced_previews: Vec<crate::MidiClipPreview> = Vec::new();
     let mut replaced_track_clip_ids: Vec<hex_project::ClipId> = Vec::new();
 
@@ -307,7 +307,7 @@ pub(super) fn prepare_single_effect_chain(
     target: EffectChainTarget,
     live_inputs: bool,
 ) -> Result<Option<PreparedRevision>, Invalid> {
-    let effects = crate::compile::builtin_native_registry()?;
+    let effects = &crate::compile::native_registry()?;
     crate::device_automation::validate_project_with_registry(project, effects)?;
     let mut arrangement = previous_revision.arrangement().as_ref().clone();
     let device_context = hex_lattice::DevicePreparationContext {
