@@ -374,6 +374,36 @@ impl SessionPlayback {
                         .is_some_and(|keyboard| {
                             keyboard.track() == new_route.id && keyboard.has_muted_source_onset()
                         }));
+            let (candidates, candidate_count, source_frame) = Self::mutable_candidates_at_cut(
+                super::super::super::continuation_plan::prefix::MutableCutQuery {
+                    revision: &self.revision,
+                    midi: crate::session_inventory::EffectiveSessionMidi::new(
+                        self.revision.session(),
+                        self.midi_admission.as_ref(),
+                    ),
+                    track_index: new_index,
+                    track_id: new_route.id,
+                    owner: candidate_owner,
+                    arrangement_cut: arrangement_query_cut,
+                },
+                previous,
+                &candidate_timing,
+                &mut self.spans,
+            )?;
+            // Scene copies can change the track's clip list without changing
+            // any pre-cut onset. Check only the bounded candidate set here.
+            // Conflicting live gates still need dispatch proofs below.
+            let past_onsets_retained = || {
+                candidates[..candidate_count]
+                    .iter()
+                    .flatten()
+                    .filter(|span| span.source_frame < source_frame)
+                    .all(|span| {
+                        previous
+                            .revision
+                            .retains_arrangement_onset(&self.revision, span.signature.key())
+                    })
+            };
             // A quiet block clears the dispatch proof of a finished one-shot.
             // Another note can already be sounding at this cut. Carry its exact
             // kernel and suppress past onsets, without requiring global silence.
@@ -394,7 +424,7 @@ impl SessionPlayback {
                                         .is_some_and(|runtime| runtime.source_has_rendered())
                             })
                 })
-                && same_midi();
+                && (same_midi() || past_onsets_retained());
             suppress_past_onsets[new_index] = fresh_install || unchanged_input;
             let pending_start = source_carried
                 && stable_timing
@@ -412,22 +442,6 @@ impl SessionPlayback {
                     new_route.id,
                     candidate_owner,
                 );
-            let (candidates, candidate_count, source_frame) = Self::mutable_candidates_at_cut(
-                super::super::super::continuation_plan::prefix::MutableCutQuery {
-                    revision: &self.revision,
-                    midi: crate::session_inventory::EffectiveSessionMidi::new(
-                        self.revision.session(),
-                        self.midi_admission.as_ref(),
-                    ),
-                    track_index: new_index,
-                    track_id: new_route.id,
-                    owner: candidate_owner,
-                    arrangement_cut: arrangement_query_cut,
-                },
-                previous,
-                &candidate_timing,
-                &mut self.spans,
-            )?;
             if cut_arrangement_mutable_gates && matches!(candidate_owner, RouteOwner::Arrangement) {
                 // Every pre-cut onset is suppressed below; none is chased.
                 continue;
