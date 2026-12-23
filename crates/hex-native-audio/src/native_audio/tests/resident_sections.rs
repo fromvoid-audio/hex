@@ -810,6 +810,35 @@ fn live_section_edits_retain_sampler(micro_bpm: u32, copy_before_self: bool) {
     });
     assert!(loaded.error.is_none());
     (applied, _) = h.applied(applied);
+    // The loop oracle below measures a gated voice at the de-click floor.
+    // A newly loaded trigger one-shot would instead play past the seam.
+    let instrument = loaded
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap();
+    let gated = hex_engine::patch_sampler_parameter_on_control(
+        hex_engine::SamplerParameter::Mode,
+        instrument.state(),
+        0.0,
+    )
+    .unwrap();
+    let state = hex_engine::patch_sampler_parameter_on_control(
+        hex_engine::SamplerParameter::ReleaseMs,
+        &gated,
+        0.0,
+    )
+    .unwrap();
+    let configured = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument.id(),
+            state,
+        },
+    )));
+    assert!(configured.error.is_none(), "{:?}", configured.error);
+    (applied, _) = h.applied(applied);
     h.run(Request::Edit(Command::from(
         hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(micro_bpm).unwrap(),
