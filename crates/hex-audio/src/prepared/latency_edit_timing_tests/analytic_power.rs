@@ -155,9 +155,7 @@ fn deleting_a_releasing_analytic_instrument_cuts_its_voice_without_cutting_anoth
     }
 }
 
-#[test]
-fn analytic_instrument_power_off_fades_an_already_releasing_note_without_allocations() {
-    const FADE: usize = 240;
+fn analytic_note() -> (Editor, hex_project::DeviceId, impl Fn(&Editor) -> Playback) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
@@ -201,7 +199,7 @@ fn analytic_instrument_power_off_fades_an_already_releasing_note_without_allocat
         }))
         .unwrap();
     let table = Arc::new(hex_devices::SineTable::new());
-    let prepare = |editor: &Editor| {
+    let prepare = move |editor: &Editor| {
         let source = hex_engine::PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::new(),
@@ -211,6 +209,76 @@ fn analytic_instrument_power_off_fades_an_already_releasing_note_without_allocat
         .unwrap();
         Playback::try_from_prepared_with_session(Arc::new(source)).unwrap()
     };
+    (editor, device, prepare)
+}
+
+#[cfg(feature = "allocation-probe")]
+#[test]
+fn rapid_analytic_bypass_reversal_tracks_the_audible_gain_without_allocations() {
+    let (mut editor, device, prepare) = analytic_note();
+    let mut reference = prepare(&editor);
+    reference.apply(PlaybackCommand::Play);
+    let mut expected = [[0.0; 2]; 512];
+    reference.render(&mut expected).unwrap();
+
+    let tempo = editor.project().tempo_map();
+    let start = tempo.frame_to_beat(240).unwrap();
+    let end = tempo.frame_to_beat(264).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+                device,
+                target: hex_lattice_contract::DeviceAutomationTarget::HostBypass,
+                vst3_class: None,
+                spans: vec![hex_project::DeviceAutomationTouchSpan {
+                    start,
+                    end,
+                    steps: vec![hex_project::DeviceAutomationTouchStep {
+                        beat: start,
+                        value: hex_project::AutomationValue::new(1.0).unwrap(),
+                    }],
+                }],
+            },
+        ))
+        .unwrap();
+    for size in [BLOCK, 64] {
+        let (mut control, mut callback) = channel(RATE).unwrap();
+        control.publish(prepare(&editor)).unwrap();
+        control.command(PlaybackCommand::Play).unwrap();
+        let mut actual = [[0.0; 2]; 512];
+        let counts = allocation_counter::measure(|| {
+            for block in actual.chunks_mut(size) {
+                callback.begin_block();
+                callback.render(block).unwrap();
+            }
+        });
+        assert_eq!(
+            (
+                counts.count_total,
+                counts.bytes_total,
+                counts.count_current,
+                counts.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+        assert_ne!(expected[264], [0.0; 2]);
+        for (frame, (out, dry)) in actual.iter().zip(expected).enumerate() {
+            let gain = match frame {
+                240..264 => 1.0 - (frame - 239) as f32 / 240.0,
+                264..504 => 0.9 + 0.1 * (frame - 263) as f32 / 240.0,
+                _ => 1.0,
+            };
+            for (sample, original) in out.iter().zip(dry) {
+                assert!((sample - original * gain).abs() < 1e-6, "frame {frame}");
+            }
+        }
+    }
+}
+
+#[test]
+fn analytic_instrument_power_off_fades_an_already_releasing_note_without_allocations() {
+    const FADE: usize = 240;
+    let (mut editor, device, prepare) = analytic_note();
     let (mut control, mut callback) = channel(RATE).unwrap();
     control.publish(prepare(&editor)).unwrap();
     control.command(PlaybackCommand::Play).unwrap();

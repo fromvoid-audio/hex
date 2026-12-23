@@ -158,10 +158,27 @@ impl PreparedMixerLane {
 /// as Sine) with an analytical 5 ms de-click crossfade at every transition.
 /// Constructed on control; queries are pure O(log N) binary searches with zero
 /// callback allocation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PreparedBypassLane {
-    knots: Vec<(u64, bool)>,
+    knots: Vec<BypassKnot>,
     fade_frames: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BypassKnot {
+    frame: u64,
+    from: f32,
+    target: f32,
+}
+
+impl BypassKnot {
+    fn gain_after(self, frames: u64, fade_frames: u64) -> f32 {
+        if frames >= fade_frames {
+            return self.target;
+        }
+        let fraction = frames as f32 / fade_frames as f32;
+        self.from + (self.target - self.from) * fraction
+    }
 }
 
 impl PreparedBypassLane {
@@ -193,7 +210,8 @@ impl PreparedBypassLane {
         beats.push(hex_project::BeatTime::ZERO);
         beats.sort_unstable();
         beats.dedup();
-        let mut knots: Vec<(u64, bool)> = Vec::new();
+        let fade_frames = u64::from(sample_rate.div_ceil(200).max(1));
+        let mut knots: Vec<BypassKnot> = Vec::new();
         knots
             .try_reserve_exact(beats.len())
             .map_err(|_| Invalid("could not reserve prepared bypass lane"))?;
@@ -202,38 +220,36 @@ impl PreparedBypassLane {
                 .value_at(beat)
                 .map_or(device.bypassed(), |v| v.get() >= 0.5);
             let frame = tempo.beat_to_frame(beat).map_err(|e| Invalid(e.0))?;
-            if let Some(last) = knots.last_mut().filter(|k| k.0 == frame) {
-                last.1 = bypassed;
-            } else if knots.last().is_none_or(|k| k.1 != bypassed) {
-                knots.push((frame, bypassed));
+            // Only the final change within a sample is audible.
+            if knots.last().is_some_and(|last| last.frame == frame) {
+                knots.pop();
             }
+            let target = if bypassed { 0.0 } else { 1.0 };
+            let from = if let Some(last) = knots.last() {
+                if last.target == target {
+                    continue;
+                }
+                // A reversal starts at the gain heard on the preceding sample.
+                last.gain_after(frame - last.frame, fade_frames)
+            } else {
+                target
+            };
+            knots.push(BypassKnot {
+                frame,
+                from,
+                target,
+            });
         }
-        let fade_frames = u64::from(sample_rate.div_ceil(200).max(1));
         Ok(Some(Self { knots, fade_frames }))
     }
 
     #[inline]
     pub(crate) fn gain_at(&self, frame: u64) -> f32 {
-        let Some(&(first_frame, first_bypassed)) = self.knots.first() else {
+        let next = self.knots.partition_point(|knot| knot.frame <= frame);
+        let Some(knot) = self.knots[..next].last() else {
             return 1.0;
         };
-        let next = self.knots.partition_point(|&(f, _)| f <= frame);
-        if next == 0 {
-            let _ = first_frame;
-            return if first_bypassed { 0.0 } else { 1.0 };
-        }
-        let (t, bypassed) = self.knots[next - 1];
-        if next >= 2 {
-            let prev_bypassed = self.knots[next - 2].1;
-            if prev_bypassed != bypassed {
-                let elapsed = frame - t;
-                if elapsed < self.fade_frames {
-                    let frac = (elapsed + 1) as f32 / self.fade_frames as f32;
-                    return if bypassed { 1.0 - frac } else { frac };
-                }
-            }
-        }
-        if bypassed { 0.0 } else { 1.0 }
+        knot.gain_after((frame - knot.frame).saturating_add(1), self.fade_frames)
     }
 }
 
@@ -543,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn prepared_bypass_lane_anchors_beat_zero_for_touch_only_host_bypass() {
+    fn prepared_bypass_lane_anchors_touch_only_bypass_and_reverses_smoothly() {
         let sr = 48_000;
         let tempo =
             hex_project::TempoMap::constant(sr, hex_project::Tempo::new(120_000_000).unwrap())
@@ -590,10 +606,13 @@ mod tests {
                     spans: vec![hex_project::DeviceAutomationTouchSpan {
                         start: beat4,
                         end: beat8,
-                        steps: vec![hex_project::DeviceAutomationTouchStep {
-                            beat: beat4,
-                            value: hex_project::AutomationValue::new(1.0).unwrap(),
-                        }],
+                        steps: [(0, 1.0), (12, 0.0), (24, 1.0)]
+                            .into_iter()
+                            .map(|(offset, value)| hex_project::DeviceAutomationTouchStep {
+                                beat: tempo.frame_to_beat(frame4 + offset).unwrap(),
+                                value: hex_project::AutomationValue::new(value).unwrap(),
+                            })
+                            .collect(),
                     }],
                 },
             ))
@@ -605,6 +624,16 @@ mod tests {
         assert_eq!(lane.gain_at(0), 1.0);
         assert_eq!(lane.gain_at(frame4 - 1), 1.0);
         assert!(lane.gain_at(frame4) < 1.0 && lane.gain_at(frame4) > 0.0);
+        // Seek backwards across two reversals inside a 240-frame fade.
+        for (offset, direction) in [(24, -1.0), (12, 1.0)] {
+            let frame = frame4 + offset;
+            let delta = lane.gain_at(frame) - lane.gain_at(frame - 1);
+            assert!(
+                delta * direction > 0.0 && delta.abs() <= 1.0 / 240.0,
+                "{delta}"
+            );
+        }
+        assert_eq!(lane.gain_at(frame4 + 24 + 239), 0.0);
         assert_eq!(lane.gain_at(frame6), 0.0);
         assert_eq!(lane.gain_at(frame9), 1.0);
     }
