@@ -40,12 +40,6 @@ pub(crate) fn prepare(
         (edit.view_start, edit.view_end)
     };
     if let AudioEventEdit::Duplicate { event, start } = *operation {
-        // Linked frame peers share content but keep independent view origins.
-        if start < 0 && project.clip_alias(clip).is_some() {
-            return Err(Invalid(
-                "audio event duplicate cannot shift a linked source origin",
-            ));
-        }
         let source = events
             .events
             .iter()
@@ -67,11 +61,6 @@ pub(crate) fn prepare(
         destination,
     } = *operation
     {
-        if destination < 0 && project.clip_alias(clip).is_some() {
-            return Err(Invalid(
-                "audio event duplicate cannot shift a linked source origin",
-            ));
-        }
         let length = edit.domain.clock.length();
         if start >= end || end > length {
             return Err(Invalid("invalid audio event duplicate range"));
@@ -127,6 +116,12 @@ pub(crate) fn prepare(
         return Ok(original.clone());
     }
     let lead = if start < 0 { start.unsigned_abs() } else { 0 };
+    // Linked peers share events but keep independent view and loop origins.
+    if lead > 0 && project.clip_alias(clip).is_some() {
+        return Err(Invalid(
+            "audio event placement cannot shift a linked source origin",
+        ));
+    }
     let destination = u64::try_from(i128::from(start) + i128::from(lead))
         .map_err(|_| Invalid("audio event placement overflow"))?;
     let end = destination
