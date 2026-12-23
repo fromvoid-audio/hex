@@ -48,13 +48,14 @@ pub(super) fn clip_waveform_activity(body: Div, active: bool) -> Div {
 }
 
 pub(super) fn preview_waveform_view_cached(
+    project: &hex_project::Project,
     request: WaveformPreview<'_>,
     visible_start: u64,
     visible_end: u64,
     cache: Rc<WaveformViewCache>,
     grid: Option<WaveformGrid>,
 ) -> Option<Div> {
-    preview_waveform_view_cached_inner(request, visible_start, visible_end, cache, grid)
+    preview_waveform_view_cached_inner(project, request, visible_start, visible_end, cache, grid)
         .map(|body| clip_waveform_activity(body, request.preview.active()))
 }
 
@@ -199,6 +200,7 @@ pub(super) fn shares_audio_preview_root(
 }
 
 fn preview_waveform_view_cached_inner(
+    project: &hex_project::Project,
     request: WaveformPreview<'_>,
     visible_start: u64,
     visible_end: u64,
@@ -314,6 +316,28 @@ fn preview_waveform_view_cached_inner(
         }
         if old.content_view.is_some() || edit.content_view.is_some() {
             return None;
+        }
+        // A contiguous split can play directly from the asset without a
+        // prepared copy. Project the retained events and outer fade just
+        // like the accepted lane, including the new crop offset.
+        if prepared.is_none() && old.direct_frame_event_gain(original).is_some() {
+            let waveform = asset?;
+            let projection = super::waveform_frame::Projection::new(
+                project, preview, waveform, None, None, None,
+            )?;
+            return Some(timeline_waveform_view_cached(
+                Arc::clone(waveform),
+                WaveformMapping::Frame {
+                    projection: Arc::new(projection),
+                    clock: super::waveform_frame::Clock::Arrangement,
+                    fallback: None,
+                },
+                visible_start,
+                visible_end,
+                cache,
+                grid,
+                ink,
+            ));
         }
         let (old_origin, old_length, old_offset, _) = old.projected_domain(tempo).ok()?;
         let (origin, length, offset, end) = edit.projected_domain(tempo).ok()?;

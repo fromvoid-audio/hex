@@ -435,6 +435,7 @@ impl EditorView {
                 );
             }
             return crate::editor::waveform::preview_waveform_view_cached(
+                &state.project,
                 crate::editor::waveform::WaveformPreview {
                     original,
                     preview: clip,
