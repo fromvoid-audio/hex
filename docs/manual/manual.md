@@ -1136,6 +1136,8 @@ right-click an arrangement or session audio clip and choose **slice transients t
 hex detects transients in memory (resampling when needed) and adds a sampler track in slice mode with an editable midi pattern at the same time.
 solo the new track to hear it by itself; the original clip stays active. each key triggers a slice through to the next marker, with the base note starting at midi note 36 (`c1`) and shifting lower for long patterns up to 128 slices. one undo removes the new track and its imported asset.
 
+a new sampler starts in **one-shot** with **trigger** enabled, so even a short midi note plays the whole hit. the amplitude envelope starts at 0 ms attack, 100 ms decay and 100% sustain. switch to **gate** on **playback** to use the 50 ms release. replacing a loaded sample keeps your mode and envelope.
+
 drop a sample onto a standalone sampler from the sample browser, **project samples**, finder, or an online arrangement or session audio clip—or click **load** / **load sample…** to choose a file from disk. click **clr** to clear a loaded sample back to an empty sampler in one undo step, and click **▶** / **■** to audition the loaded file. sample replacement works in classic, one-shot, and slice modes.
 
 - **waveform navigation & editing**: scroll vertically (or click **+** / **−** / **1:1**) to zoom the waveform horizontally, and scroll horizontally (or click **<** / **>**) to pan. click to place the edit cursor and use **left** / **right** (**shift** for 1-frame fine nudging, **option** for 100-frame steps) plus the `[←` / `→]` buttons to set start and end at the cursor.

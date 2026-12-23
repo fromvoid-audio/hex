@@ -155,7 +155,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
             max: 60.0,
             unit: Some("s"),
         },
-        default: ParameterValue::Float(0.0),
+        default: ParameterValue::Float(super::envelope::FIRST_LOAD.decay_seconds as f32),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
@@ -177,7 +177,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
             max: 60.0,
             unit: Some("s"),
         },
-        default: ParameterValue::Float(0.0),
+        default: ParameterValue::Float(super::envelope::FIRST_LOAD.release_seconds as f32),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {

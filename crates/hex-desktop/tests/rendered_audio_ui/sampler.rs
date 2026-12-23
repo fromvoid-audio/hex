@@ -491,6 +491,42 @@ fn rendered_sampler_save_open(
     assert_eq!(after_cancel.output_identity, before_output);
     assert_eq!(after_cancel.context.project_generation, 0);
     assert_eq!(after_cancel.context.editor_revision, loaded_revision);
+    // Loop and gated-envelope fixtures explicitly cycle one-shot → slice → classic.
+    if matches!(
+        controls,
+        Some(
+            ControlsFixture::Overview
+                | ControlsFixture::Replacement
+                | ControlsFixture::Envelope
+                | ControlsFixture::Scalar
+        )
+    ) {
+        let click = |visual: &mut VisualTestContext, selector| {
+            let center = visual.debug_bounds(selector).unwrap().center();
+            visual.simulate_click(center, Modifiers::default());
+            pulse(visual);
+        };
+        click(&mut visual, target_selector);
+        click(&mut visual, "sampler-tab-playback");
+        for _ in 0..2 {
+            click(&mut visual, "sampler-mode-toggle");
+            loaded_revision += 1;
+            while !h
+                .backend
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|b| b.status())
+                .and_then(|s| s.rendered_current(&h))
+                .is_some_and(|a| a.context.editor_revision == loaded_revision)
+            {
+                pulse(&mut visual);
+                assert!(Instant::now() < end, "sampler mode change did not apply");
+            }
+            pulse(&mut visual);
+        }
+        click(&mut visual, "sampler-tab-main");
+    }
     let fresh_overview = if matches!(controls, Some(ControlsFixture::Overview)) {
         let fresh = overview::fresh(cx, &mut visual, &h, window, end, track);
         loaded_revision += 8;

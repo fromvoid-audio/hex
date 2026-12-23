@@ -218,7 +218,7 @@ fn sampler_envelope_units_bounds_and_inactive_release_preserve_every_other_field
             gate: GateMode::Trigger,
         },
     ] {
-        let mut authored = SamplerState::for_source_frames(8).unwrap();
+        let mut authored = SamplerState::for_first_load(8).unwrap();
         authored.mode = mode.clone();
         authored.gain = 0.5;
         authored.transpose_semitones = -12.0;

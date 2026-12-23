@@ -111,7 +111,7 @@ impl StagedNativeAssetView<'_> {
 pub fn sampler_import_template_on_control(
     frames: usize,
 ) -> Result<(NativeDeviceState, hex_lattice_contract::DeviceAssetSlot), ResourcePreparationError> {
-    let state = hex_devices::sampler::state::SamplerState::for_source_frames(frames)
+    let state = hex_devices::sampler::state::SamplerState::for_first_load(frames)
         .and_then(|s| s.to_native())
         .map_err(|_| ResourcePreparationError::InvalidScope)?;
     let slot = hex_lattice_contract::DeviceAssetSlot::new(hex_devices::sampler::state::SOURCE_SLOT)

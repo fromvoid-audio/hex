@@ -65,6 +65,7 @@ fn configured_current(
     };
     if mode == 0 {
         for (parameter, value) in [
+            (SamplerParameter::Mode, 0.0),
             (SamplerParameter::Gain, 0.5),
             (SamplerParameter::Transpose, -12.0),
             (SamplerParameter::StartFrame, 1.0),

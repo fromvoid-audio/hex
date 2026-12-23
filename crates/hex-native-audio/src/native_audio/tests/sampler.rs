@@ -1099,6 +1099,13 @@ fn scheduled_sampler_power_cycle(post_utility: bool, gain_db: f32) {
         .unwrap()
         .state()
         .clone();
+    // Exercise a gated voice so note-off actually enters the long release.
+    let state = hex_engine::patch_sampler_parameter_on_control(
+        hex_engine::SamplerParameter::Mode,
+        &state,
+        0.0,
+    )
+    .unwrap();
     let state = hex_engine::patch_sampler_parameter_on_control(
         hex_engine::SamplerParameter::ReleaseMs,
         &state,

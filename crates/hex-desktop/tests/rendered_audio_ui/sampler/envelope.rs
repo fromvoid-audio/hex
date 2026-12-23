@@ -312,7 +312,7 @@ pub(super) fn exercise(
         visual.run_until_parked();
         render(h.backend.lock().unwrap().as_mut().unwrap(), &mut output);
         // Direct keyup tail before toggle cancellation or Stop: the release
-        // (authored two frames once ReleaseMs is set, else zero) is raised to
+        // (50 ms at 16 kHz until edited to two frames) respects
         // the prepared floor, from the held level (gain .5, sustain .5 once
         // set) over the looping source from phase 0.
         let raw = [
@@ -326,7 +326,7 @@ pub(super) fn exercise(
             [0.0625, -0.125],
         ];
         let held = if sustain { 0.25 } else { 0.5 };
-        let authored = if release { 2 } else { 0 };
+        let authored = if release { 2 } else { 800 };
         for (i, sample) in output.iter().enumerate() {
             let level = held * super::floored_release_level(i, authored);
             let expected = [raw[i % 8][0] * level, raw[i % 8][1] * level];

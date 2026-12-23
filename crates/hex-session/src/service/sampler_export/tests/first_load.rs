@@ -253,20 +253,23 @@ fn first_load_worker_commits_one_source_and_binding_and_exports_original_pcm() {
             panic!("asset")
         };
         assert_eq!(loaded.state.project.assets().count(), 1);
+        let state = loaded
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .state();
+        assert_eq!(state.asset_references()[0].asset.value(), asset.value());
+        let sampler = hex_devices::sampler::state::SamplerState::from_native(state).unwrap();
         assert_eq!(
-            loaded
-                .state
-                .project
-                .track(track)
-                .unwrap()
-                .instrument()
-                .unwrap()
-                .state()
-                .asset_references()[0]
-                .asset
-                .value(),
-            asset.value()
+            sampler.mode,
+            hex_devices::sampler::state::AuthoredMode::OneShot {
+                gate: hex_devices::sampler::GateMode::Trigger,
+            }
         );
+        assert_eq!(sampler.envelope.release_seconds, 0.05);
         assert!(loaded.playback.is_none());
         assert!(
             loaded
