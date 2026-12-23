@@ -526,12 +526,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             revision: expected_revision,
             pass,
         } => {
+            if pass.is_empty() {
+                return ControlFlow::Continue(());
+            }
             if expected_generation != ctx.worker.doc.project_generation
                 || expected_revision != ctx.worker.doc.revision
             {
-                return ControlFlow::Continue(());
-            }
-            if pass.is_empty() {
+                ctx.outcome.error = Some(
+                    "automation pass not applied · project changed · record the pass again".into(),
+                );
                 return ControlFlow::Continue(());
             }
             if ctx.worker.io.events.resident_publication_enabled()
