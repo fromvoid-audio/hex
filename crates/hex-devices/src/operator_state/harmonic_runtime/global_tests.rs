@@ -1508,3 +1508,24 @@ fn lfo_release_matches_per_frame_synthesis_through_decimator_tail_and_reentry() 
     }
     assert!(heard_tail);
 }
+
+#[test]
+fn global_retrigger_reclaims_a_release_before_exceeding_identity_capacity() {
+    let mut s = settings();
+    s.global.voices = 1;
+    let mut r = runtime(s);
+    // Keep 63 gates, including silent displaced ones, plus one release.
+    for id in 1..=64 {
+        process(&mut r, &[on(id, if id == 64 { 62 } else { 60 })], 1);
+    }
+    process(&mut r, &[off(64)], 1);
+    process(&mut r, &[on(65, 60)], 1);
+    let mut ids = [0; 64];
+    assert_eq!(r.active_occurrence_ids(&mut ids).unwrap(), 64);
+    assert!(!ids.contains(&64));
+    assert!(ids.contains(&65));
+    assert_eq!(
+        r.preflight_events(&[on(66, 64)], 1, &hex_lattice::EMPTY_DEVICE_RESOURCES),
+        Err(Error::EventCapacityExceeded)
+    );
+}

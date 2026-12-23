@@ -553,6 +553,11 @@ impl PreparedMutableInstrumentRuntime for Factory {
             self.capacity()
         }
     }
+    fn steals_releasing_voices(&self) -> bool {
+        // Global polyphony has a held-note ledger independent of its reusable
+        // sounding slots. Legacy playback needs a free slot for every tail.
+        self.settings.global.active
+    }
     fn max_release_tail_frames(&self) -> u64 {
         let base = if self.settings.companion.requires_runtime() {
             140 * u64::from(self.rate)
