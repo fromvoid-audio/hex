@@ -1169,8 +1169,7 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
     shutdown(&mut baseline_control, &mut baseline_callback);
 }
 
-#[test]
-fn bypass_monitor_preserves_concurrent_parameter_receipts() {
+fn utility_pair() -> (prepared::Control, prepared::Callback, Target, Target) {
     let (editor, device, media) = utility_project();
     let revision = PreparedRevision::prepare_with_armed_automation_tracks(
         editor.project(),
@@ -1187,8 +1186,7 @@ fn bypass_monitor_preserves_concurrent_parameter_receipts() {
         DeviceAutomationTarget::Parameter(parameter::GAIN),
     )
     .unwrap();
-    let (mut control, mut callback, mut gain) =
-        publish_revision(Arc::new(revision), gain_input, |_| {});
+    let (control, callback, mut gain) = publish_revision(Arc::new(revision), gain_input, |_| {});
     let bypass = Target {
         input: hex_engine::native_parameter_input_target(
             editor.project(),
@@ -1199,6 +1197,61 @@ fn bypass_monitor_preserves_concurrent_parameter_receipts() {
         ..gain
     };
     gain.gesture_serial += 1;
+    (control, callback, bypass, gain)
+}
+
+#[test]
+fn overlapping_touch_returns_to_a_responsive_single_parameter() {
+    check_overlap(false);
+    check_overlap(true);
+}
+
+fn check_overlap(cancel: bool) {
+    let (mut control, mut callback, bypass, gain) = utility_pair();
+    let input = &mut control.native_parameter_input;
+    let mut block = [[0.0; 2]; 64];
+    let mut deliver = || {
+        let rendered = render(&mut callback, &mut block);
+        assert!(write(&mut callback, &mut block, &rendered, 2));
+        block[63]
+    };
+    input
+        .begin(bypass, NativeTransientValue::HostBypass(false))
+        .unwrap();
+    assert_eq!(deliver(), [0.25, -0.5]);
+    assert!(matches!(input.try_receipt(), Some(Receipt::Applied {target, ..}) if target == bypass));
+    input.begin(gain, value(0.5)).unwrap();
+    assert_eq!(deliver(), [0.125, -0.25]);
+    assert!(matches!(input.try_receipt(), Some(Receipt::Applied {target, ..}) if target == gain));
+    if cancel {
+        input.cancel_for(bypass).unwrap();
+    } else {
+        input.release_for(bypass).unwrap();
+    }
+    assert_eq!(deliver(), [0.125, -0.25]);
+    let terminal = input.try_receipt();
+    if cancel {
+        assert!(
+            matches!(terminal, Some(Receipt::Aborted {target, reason: AbortReason::Cancelled}) if target == bypass)
+        );
+    } else {
+        assert!(matches!(terminal, Some(Receipt::Finished {target, ..}) if target == bypass));
+    }
+    input.change_for(gain, value(0.25)).unwrap();
+    assert_eq!(deliver(), [0.0625, -0.125]);
+    assert!(
+        matches!(input.try_receipt(), Some(Receipt::Applied {target, sequence: 2, ..}) if target == gain)
+    );
+    input.release_for(gain).unwrap();
+    assert_eq!(deliver(), [0.25, -0.5]);
+    assert!(matches!(input.try_receipt(), Some(Receipt::Finished {target, ..}) if target == gain));
+    assert_eq!(input.active_count(), 0);
+    shutdown(&mut control, &mut callback);
+}
+
+#[test]
+fn bypass_monitor_preserves_concurrent_parameter_receipts() {
+    let (mut control, mut callback, bypass, gain) = utility_pair();
     let input = &mut control.native_parameter_input;
     input.monitor_bypass(bypass, true).unwrap();
     assert!(input.target().is_none());
