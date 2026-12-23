@@ -390,10 +390,10 @@ impl SessionPlayback {
                 &candidate_timing,
                 &mut self.spans,
             )?;
-            // Scene copies can change the track's clip list without changing
-            // any pre-cut onset. Check only the bounded candidate set here.
+            // Check only the bounded candidate set. Scene insertion and Undo
+            // can replace or move a placement behind the playhead.
             // Conflicting live gates still need dispatch proofs below.
-            let past_onsets_retained = || {
+            let can_skip_past_onsets = || {
                 candidates[..candidate_count]
                     .iter()
                     .flatten()
@@ -401,7 +401,7 @@ impl SessionPlayback {
                     .all(|span| {
                         previous
                             .revision
-                            .retains_arrangement_onset(&self.revision, span.signature.key())
+                            .can_suppress_arrangement_onset(&self.revision, span.signature.key())
                     })
             };
             // A quiet block clears the dispatch proof of a finished one-shot.
@@ -424,7 +424,7 @@ impl SessionPlayback {
                                         .is_some_and(|runtime| runtime.source_has_rendered())
                             })
                 })
-                && (same_midi() || past_onsets_retained());
+                && (same_midi() || can_skip_past_onsets());
             suppress_past_onsets[new_index] = fresh_install || unchanged_input;
             let pending_start = source_carried
                 && stable_timing

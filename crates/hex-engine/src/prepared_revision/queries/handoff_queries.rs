@@ -3,16 +3,18 @@
 use super::*;
 
 impl PreparedArrangementMidiSource {
-    /// A right trim can shorten a gate but cannot expose a new onset.
-    fn retains_onsets_from(&self, old: &Self) -> bool {
+    fn same_active_source(&self, old: &Self) -> bool {
         self.active
             && old.active
             && self.id == old.id
             && self.content_view == old.content_view
             && self.source == old.source
-            && self.start == old.start
             && self.playback_offset == old.playback_offset
-            && self.length <= old.length
+    }
+
+    /// A right trim can shorten a gate but cannot expose a new onset.
+    fn retains_onsets_from(&self, old: &Self) -> bool {
+        self.same_active_source(old) && self.start == old.start && self.length <= old.length
     }
 }
 
@@ -270,7 +272,7 @@ impl PreparedRevision {
     /// Only for suppressing pre-cut onsets on a carried, already rendered
     /// source with unchanged timing. This does not prove a live voice or its
     /// note-off deadline. Lookup uses sorted track/clip IDs and COW identity.
-    pub(crate) fn retains_arrangement_onset(
+    pub(crate) fn can_suppress_arrangement_onset(
         &self,
         candidate: &Self,
         key: crate::mutable_instrument::MutableOccurrenceKey,
@@ -278,11 +280,21 @@ impl PreparedRevision {
         self.source_track_revision(key.track)
             .zip(candidate.source_track_revision(key.track))
             .filter(|(old, new)| old.midi_source_track == new.midi_source_track)
-            .and_then(|(old, new)| {
-                old.arrangement_clip(key.clip)
-                    .zip(new.arrangement_clip(key.clip))
+            .is_some_and(|(old, new)| {
+                let Some(clip) = new.arrangement_clip(key.clip) else {
+                    return false;
+                };
+                // A scene insertion creates fresh clip IDs and shifts existing
+                // placements. Neither it nor Undo should replay a past attack.
+                clip.active
+                    && old.arrangement_clip(key.clip).is_none_or(|prior| {
+                        if clip.start == prior.start {
+                            clip.retains_onsets_from(prior)
+                        } else {
+                            clip.same_active_source(prior) && clip.length == prior.length
+                        }
+                    })
             })
-            .is_some_and(|(old, new)| new.retains_onsets_from(old))
     }
 
     pub(crate) fn mutable_arrangement_sources_match(
