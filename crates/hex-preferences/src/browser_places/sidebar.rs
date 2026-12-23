@@ -91,7 +91,15 @@ impl BrowserPlaces {
         if let Some(id) = icon {
             validate_icon_id(id)?;
         }
-        self.sidebar_sections.entry(section).or_default().icon = icon.map(str::to_owned);
+        // Older files store Samples visibility only on the built-in source.
+        let hidden = self.sidebar_section_hidden(section);
+        self.sidebar_sections.insert(
+            section,
+            SidebarSectionPreference {
+                hidden,
+                icon: icon.map(str::to_owned),
+            },
+        );
         Ok(())
     }
 
