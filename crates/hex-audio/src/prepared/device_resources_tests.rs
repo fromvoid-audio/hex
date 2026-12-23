@@ -505,6 +505,32 @@ fn shared_sampler_tuning_preview_cancel_keeps_actual_live_cursor_without_callbac
     control.reclaim();
 }
 
+// Only the 0.25 sampler signal fades over 40 frames at 8 kHz.
+fn assert_sampler_mute_fade(
+    callback: &mut Callback,
+    control: &Control,
+    revision: u64,
+    muted: bool,
+    background: f32,
+) {
+    for offset in [0, 32] {
+        let transition = block(callback);
+        assert_eq!(
+            control.status.applied_revision.load(Acquire) == revision,
+            !muted
+        );
+        for (i, frame) in transition.iter().enumerate() {
+            let progress = (offset + i + 1).min(40) as f32 / 40.0;
+            let gain = if muted { 1.0 - progress } else { progress };
+            let expected = background + 0.25 * gain;
+            assert!(
+                frame.iter().all(|sample| (*sample - expected).abs() < 1e-6),
+                "mute={muted} offset={offset} i={i}: {frame:?} expected {expected}"
+            );
+        }
+    }
+}
+
 #[test]
 fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resource_free_c() {
     let mut editor = Editor::new(Project::new(8000).unwrap(), 16).unwrap();
@@ -604,6 +630,7 @@ fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resou
     );
     // Compatible edits use the ordinary same-output handoff. Repeated publication
     // must close the returned candidate's unused lease rather than accumulating it.
+    let mut was_muted = false;
     let mut current_gain = 1.0_f32;
     for (muted, gain) in [(true, 1.0), (false, 1.0), (false, 0.5), (false, 1.0)] {
         editor
@@ -625,6 +652,10 @@ fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resou
                 7,
             )
             .unwrap();
+        if muted != was_muted {
+            assert_sampler_mute_fade(&mut callback, &control, revision, muted, 0.0);
+            was_muted = muted;
+        }
         let output = block(&mut callback);
         for (index, frame) in output.iter().enumerate() {
             if current_gain != gain {
@@ -953,6 +984,7 @@ fn ordinary_sampler_keyboard_rebind_honors_mute_and_leaves_other_audio_playing()
                 7,
             )
             .unwrap();
+        assert_sampler_mute_fade(&mut callback, &control, revision, muted, 0.125);
         let pcm = block(&mut callback);
         assert!(!keys.is_cancelled());
         assert_eq!(control.status.applied_revision.load(Acquire), revision);
@@ -971,7 +1003,7 @@ fn ordinary_sampler_keyboard_rebind_honors_mute_and_leaves_other_audio_playing()
     oracle_keys.set_key(0, Some((60, 127, 1))).unwrap();
     let mut oracle = graph(editor.project(), true, &oracle_keys);
     oracle.apply(PlaybackCommand::Play);
-    oracle.render(&mut [[0.0; 2]; 96]).unwrap();
+    oracle.render(&mut [[0.0; 2]; 7 * 32]).unwrap();
     oracle_keys.set_key(0, None).unwrap();
     editor
         .execute(Command::from(

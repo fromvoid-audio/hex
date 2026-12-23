@@ -739,17 +739,15 @@ impl SessionPlayback {
         for (index, (old_track, new_track)) in old.tracks().iter().zip(new.tracks()).enumerate() {
             if old_track.mix().muted()
                 || previous.revision.gain_recording_track() == old_track.canonical_track_id()
+                || old_track.source_id != new_track.source_id
+                || previous.revision.source_routing().is_shared(index)
+                || self.revision.source_routing().is_shared(index)
             {
                 continue;
             }
-            let fade = if new_track.mix().muted() {
-                old_track.source_id.is_none() && new_track.source_id.is_none()
-            } else {
-                previous.route_state.routes[index].owner == RouteOwner::Arrangement
+            let fade = new_track.mix().muted()
+                || (previous.route_state.routes[index].owner == RouteOwner::Arrangement
                     && Some(previous.route_state.routes[index].id) != audition_track
-                    && old_track.source_id == new_track.source_id
-                    && !previous.revision.source_routing().is_shared(index)
-                    && !self.revision.source_routing().is_shared(index)
                     && (audio_moved(old_track, new_track, frame)
                         || midi_moved(
                             &previous.revision,
@@ -757,8 +755,7 @@ impl SessionPlayback {
                             old_track,
                             new_track,
                             frame,
-                        ))
-            };
+                        )));
             if fade {
                 mask.set(index);
             }

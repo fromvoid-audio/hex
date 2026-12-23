@@ -124,7 +124,13 @@ fn live_mute_unmute_solo_cancel_and_compensated_fade_smoothly() {
 
     // Verify exact fade length and smoothness across rates and block sizes,
     // including mute, unmute, solo/unsolo, and cancellation rollback.
-    for (rate, block) in [(44_100, 31), (48_000, 1), (48_000, 64), (96_000, 256)] {
+    for (rate, block, instrument) in [
+        (44_100, 31, false),
+        (44_100, 128, true),
+        (48_000, 1, false),
+        (48_000, 64, false),
+        (96_000, 256, false),
+    ] {
         let fade = TrackFader::fade_frames(rate) as usize;
         let len = fade * 8 + 512;
         let sig_a: Frame = [0.4, -0.2];
@@ -160,6 +166,18 @@ fn live_mute_unmute_solo_cancel_and_compensated_fade_smoothly() {
         else {
             panic!("import b");
         };
+        if instrument {
+            // A constant clip on a single instrument receiver isolates the
+            // post-device fader from the instrument's own waveform.
+            editor
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertInstrument {
+                        track: track_b,
+                        state: hex_project::default_instrument_state().unwrap(),
+                    },
+                ))
+                .unwrap();
+        }
         let media = BTreeMap::from([
             (asset_a, Audio::new(rate, vec![sig_a; len]).unwrap()),
             (asset_b, Audio::new(rate, vec![sig_b; len]).unwrap()),
