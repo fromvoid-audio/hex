@@ -73,6 +73,9 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
     let outer_band = band(&mut visual, ids[0], outer).expect("outer band");
     let inner_band = band(&mut visual, ids[0], inner).expect("inner band");
     let h = header(&mut visual, ids[0]);
+    let badge = |track: TrackId| -> &'static str {
+        Box::leak(format!("console-group-label-{}", track.value()).into_boxed_str())
+    };
     for track in [ids[0], inner, outer] {
         let selector = Box::leak(format!("session-track-{}", track.value()).into_boxed_str());
         let expected = editor.read_with(&visual, |view, cx| {
@@ -86,12 +89,23 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
                     .unwrap()
                     .color(),
             )
-            .accent
         });
+        if track == ids[0] {
+            assert!(visual.debug_bounds(badge(track)).is_none());
+        } else {
+            let label = visual
+                .debug_bounds(badge(track))
+                .expect("visible group label");
+            assert!(label.size.width >= px(25.0));
+            assert_eq!(
+                visual.rendered_background(badge(track)),
+                Some(gpui::Background::from(gpui::rgb(expected.accent_text)))
+            );
+        }
         assert_eq!(header(&mut visual, track).size.height, px(27.0));
         assert_eq!(
             visual.rendered_background(selector),
-            Some(gpui::Background::from(gpui::rgb(expected)))
+            Some(gpui::Background::from(gpui::rgb(expected.accent)))
         );
     }
 
@@ -110,14 +124,34 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
     assert!(band(&mut visual, ids[1], outer).is_some());
     assert!(band(&mut visual, ids[1], inner).is_none());
     assert!(band(&mut visual, ids[2], outer).is_none());
+    let label = visual.debug_bounds(badge(outer)).unwrap();
+    visual.simulate_click(label.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track_ids(), [outer])
+    });
+    assert!(band(&mut visual, ids[0], outer).is_some());
     let fold = Box::leak(format!("console-group-fold-{}", outer.value()).into_boxed_str());
-    let point = visual.debug_bounds(fold).unwrap().center();
-    visual.simulate_click(point, Modifiers::default());
+    let arrow = visual.debug_bounds(fold).unwrap().center();
+    visual.simulate_click(arrow, Modifiers::default());
     visual.run_until_parked();
     assert!(band(&mut visual, ids[0], outer).is_none());
-    visual.simulate_click(point, Modifiers::default());
+    assert_eq!(visual.debug_bounds(badge(outer)), Some(label));
+    visual.simulate_click(arrow, Modifiers::default());
     visual.run_until_parked();
     assert!(band(&mut visual, ids[0], outer).is_some());
+
+    // At minimum width, nested groups need room for indentation and the name.
+    let resize = Box::leak(format!("console-column-resize-{}", inner.value()).into_boxed_str());
+    let start = visual.debug_bounds(resize).unwrap().center();
+    let end = point(start.x - px(100.0), start.y);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let compact = visual.debug_bounds(badge(inner)).unwrap();
+    assert!(compact.size.width > px(0.0) && compact.size.width < label.size.width);
+    assert!(compact.right() < header(&mut visual, inner).right());
 }
 
 #[gpui::test]
