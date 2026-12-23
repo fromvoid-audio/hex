@@ -136,6 +136,11 @@ impl PortPacketQueue {
         if bytes.is_empty() {
             return false;
         }
+        // Keep the gap at the end of the admitted stream until the pump
+        // takes the reset. Later bytes must not complete a partial message.
+        if self.overflowed.load(Ordering::Acquire) {
+            return true;
+        }
         let mut offset = 0;
         let mut tail = self.tail.load(Ordering::Relaxed);
         let head = self.head.load(Ordering::Acquire);
@@ -164,8 +169,16 @@ impl PortPacketQueue {
         Some(packet)
     }
 
-    pub(crate) fn take_overflowed(&self) -> bool {
-        self.overflowed.swap(false, Ordering::AcqRel)
+    fn take_overflow_if_drained(&self) -> bool {
+        // Acquire the producer's latch before inspecting its final tail. A
+        // refill during dispatch belongs before the reset, even on a later pass.
+        if !self.overflowed.load(Ordering::Acquire)
+            || self.head.load(Ordering::Relaxed) != self.tail.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        self.overflowed.store(false, Ordering::Release);
+        true
     }
 }
 
@@ -379,7 +392,7 @@ impl MultiPortAggregator {
                     return drained;
                 }
             }
-            if queue.take_overflowed() {
+            if queue.take_overflow_if_drained() {
                 self.handle_port_queue_overflow(port_index);
                 drained += 1;
                 if self.notes.is_cancelled() {
@@ -1244,6 +1257,54 @@ mod tests {
         for ctrl in samples {
             assert_eq!(unpack_controllers(pack_controllers(ctrl)), ctrl);
         }
+    }
+
+    #[test]
+    fn overflow_during_dispatch_releases_refilled_queue_before_resuming() {
+        let held = Arc::new(HeldNoteInput::default());
+        let port = Arc::new(std::sync::OnceLock::<Arc<PortPacketQueue>>::new());
+        let producer = Arc::clone(&port);
+        let (send, events) = std::sync::mpsc::channel();
+        let agg = MultiPortAggregator::new(
+            2,
+            ChannelFilter::Omni,
+            MachTimebase::NANOSECONDS,
+            Arc::clone(&held),
+            Box::new(move |_| {
+                // Refill after the pump took its batch, before it checks overflow.
+                let queue = producer.get().unwrap();
+                queue.enqueue_packet(2, &[0x90, 60, 100]);
+                for _ in 1..PORT_QUEUE_CAPACITY {
+                    queue.enqueue_packet(3, &[0xf8]);
+                }
+                queue.enqueue_packet(4, &[0x80, 60, 0]);
+            }),
+            Box::new(move |event| send.send(event.event).unwrap()),
+        )
+        .unwrap();
+        assert!(port.set(agg.port_queue(0).unwrap()).is_ok());
+        agg.enqueue_packet(0, 1, &[0xb0, 1, 77]);
+        agg.enqueue_packet(1, 1, &[0x91, 67, 100]);
+        agg.drain_queued_ports();
+        agg.drain_queued_ports();
+        assert!(matches!(
+            events.try_iter().last(),
+            Some(NoteEvent::Off {
+                channel: 0,
+                pitch: 60,
+                ..
+            })
+        ));
+        let pitches = || {
+            let HeldNotesRead::Snapshot(notes) = held.read() else {
+                panic!("expected held notes");
+            };
+            notes.after(0).map(|note| note.pitch).collect::<Vec<_>>()
+        };
+        assert_eq!(pitches(), [67]);
+        agg.enqueue_packet(0, 5, &[0x90, 72, 100]);
+        agg.drain_queued_ports();
+        assert!(pitches().contains(&72));
     }
 
     #[test]
