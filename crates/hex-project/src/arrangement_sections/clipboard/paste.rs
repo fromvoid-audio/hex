@@ -558,6 +558,7 @@ pub(in crate::arrangement_sections) fn paste(
         let mut midi = super::splice::transform_midi(
             source.midi_clips(),
             transform,
+            &new_tempo,
             &mut next_id,
             &mut note_count,
             &mut clip_count,

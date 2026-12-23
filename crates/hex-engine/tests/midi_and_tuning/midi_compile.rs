@@ -1782,6 +1782,88 @@ fn maximum_valid_project_compiles_exactly_the_bounded_edge_count() {
 }
 
 #[test]
+fn scene_duplicate_keeps_only_playable_cut_gates_at_their_destination() {
+    // At 142 BPM the tail crossing beat 112 is moved (or copied) to beat 144.
+    // The second case spans one frame at the source but none at the destination.
+    for (start, short_tail) in [(80, 19_478), (112, 160_000)] {
+        let (mut editor, track) = setup_at_rate(44_100);
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+                beat: BeatTime::ZERO,
+                tempo: Tempo::new(142_000_000).unwrap(),
+            }))
+            .unwrap();
+        let clip = add_clip(&mut editor, track, beat(96, 1), beat(17, 1));
+        for (pitch, tail) in [(35, short_tail), (37, 210_000)] {
+            editor
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: beat(15, 1),
+                    duration: BeatTime::from_raw(BeatTime::ONE.raw() + tail),
+                    pitch,
+                    channel: 0,
+                    velocity: 100,
+                }))
+                .unwrap();
+        }
+        let Created::ArrangementSection(id) = editor
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: "scene".into(),
+                    color: hex_project::ElementColor::Cyan,
+                    start: beat(start, 1),
+                    end: beat(start + 32, 1),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("expected scene")
+        };
+        let before = editor.project().clone();
+        editor
+            .execute(Command::from(
+                hex_project::SectionCommand::DuplicateArrangementSection(id),
+            ))
+            .unwrap();
+        let events = midi_events(editor.project()).unwrap();
+        let cut = editor
+            .project()
+            .tempo_map()
+            .beat_to_frame(beat(144, 1))
+            .unwrap();
+        let tail = events
+            .iter()
+            .filter(|e| e.frame >= cut && e.kind == MidiEventKind::NoteOn)
+            .map(|e| (e.frame, e.pitch))
+            .collect::<Vec<_>>();
+        assert_eq!(tail, [(cut, 37)]);
+        assert!(
+            events
+                .iter()
+                .any(|e| e.frame == cut + 1 && e.pitch == 37 && e.kind == MidiEventKind::NoteOff)
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().tracks(), before.tracks());
+        assert!(editor.redo());
+        assert_eq!(midi_events(editor.project()).unwrap(), events);
+
+        // A slower clock makes the original clipped carry playable again.
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+                beat: beat(144, 1),
+                tempo: Tempo::new(10_000_000).unwrap(),
+            }))
+            .unwrap();
+        assert!(
+            midi_events(editor.project())
+                .unwrap()
+                .iter()
+                .any(|e| e.frame == cut && e.pitch == 35 && e.kind == MidiEventKind::NoteOn)
+        );
+    }
+}
+
+#[test]
 fn frame_range_copy_never_creates_zero_frame_midi_remainders() {
     for (rate, bpm, tail, leading_silence, reversed) in [
         (48_000, 120_000_000, false, true, false),
