@@ -212,6 +212,44 @@ fn try_live_parameter_preview(
         .set_live_parameter_preview(context, draft.key, batch)
 }
 
+/// The first creation preview installs the reserved node. While that exact
+/// graph is active, only the three fields allowed by same_binding can move.
+/// Always send all three so a coalesced update also restores earlier values.
+fn live_creation_batch(
+    draft: crate::device_gesture::GestureSnapshot,
+    context: hex_engine::AudioSourceContext,
+    target: &mut PreviewTarget<'_, '_>,
+) -> Option<hex_engine::NativeTransientBatch> {
+    use hex_devices::eq::NodeParameter::{Frequency, Gain, Q};
+
+    let crate::device_gesture::GestureTarget::EqNodeCreation { device } = draft.target else {
+        return None;
+    };
+    let overlay = target.preview.as_ref()?;
+    let readiness = target.sink.resident_publication_readiness();
+    if !matches!(readiness, ResidentPublicationReadiness::Applied { .. })
+        || !preview_owner_unchanged(
+            target.current.as_ref(),
+            Some(overlay),
+            context,
+            draft.key,
+            readiness,
+        )
+    {
+        return None;
+    }
+    let node = draft.creation?.node;
+    let parameter = |field| Some((node.id.parameter(field).ok()?, node.value(field)));
+    hex_engine::build_live_parameter_preview_batch(
+        &overlay.project,
+        Some(&overlay.snapshot.prepared),
+        device,
+        &[parameter(Frequency)?, parameter(Gain)?, parameter(Q)?],
+    )
+    .ok()
+    .flatten()
+}
+
 fn preview_device_draft(
     session: &Session,
     draft: crate::device_gesture::GestureSnapshot,
@@ -222,7 +260,21 @@ fn preview_device_draft(
     if try_live_parameter_preview(session, draft, context, &mut target) {
         return Ok(None);
     }
-    if target.sink.has_live_parameter_preview(draft.key) {
+    if let Some(batch) = live_creation_batch(draft, context, &mut target)
+        && let Some(overlay) = target.preview.as_mut()
+    {
+        // Stage before submission so a refused terminal can display the last
+        // accepted position. The graph and publication identity stay fixed.
+        let project = session.stage_preview(command_for_snapshot(session, draft)?)?;
+        if target
+            .sink
+            .set_live_parameter_preview(context, draft.key, batch)
+        {
+            overlay.project = Arc::clone(&project);
+            return Ok(Some((project, Arc::clone(&overlay.snapshot.prepared))));
+        }
+    }
+    if target.preview.is_none() && target.sink.has_live_parameter_preview(draft.key) {
         target.sink.clear_live_parameter_preview(context, draft.key);
     }
     let identity = Identity::Device(DevicePreviewIdentity {
@@ -290,11 +342,8 @@ pub(super) fn observed_device_operation(
             {
                 return Ok(None);
             }
-            if let Some(key) = key
-                && target.sink.has_live_parameter_preview(key)
-            {
-                target.sink.clear_live_parameter_preview(context, key);
-            }
+            // With a structural preview the replacement retires its keyed
+            // values at the cut. A refused restore must leave them audible.
             restore(session, context, target)
         }
     }

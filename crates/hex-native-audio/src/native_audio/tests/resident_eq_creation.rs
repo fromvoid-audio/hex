@@ -349,12 +349,31 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
                 .nodes,
                 vec![node]
             );
-            let held = level(&h);
+            let mut held = level(&h);
+            let mut draft = draft;
+            let mut terminal_sequence = 2;
             if launched_section {
                 assert_runtime_loop(&h);
             }
             if kind == NodeKind::Bell {
                 assert!(held > dry * 1.5, "owner={owner} held={held} dry={dry}");
+                // Drag the reserved node back to unity without replacing the graph.
+                node.gain_db = 0.0;
+                draft.node = node;
+                let moved = h.run(Request::device_gesture(GestureRequest::ChangeEqCreation {
+                    key,
+                    sequence: 2,
+                    snapshot: draft,
+                }));
+                assert!(moved.gesture_ack.unwrap().accepted);
+                assert_eq!(moved.state.project.snapshot(), before);
+                held = level(&h);
+                assert!(
+                    (held - dry).abs() < dry * 0.05,
+                    "owner={owner} held={held} dry={dry}"
+                );
+                assert_eq!(h.submitted.unwrap().0, preview_audio);
+                terminal_sequence = 3;
             } else {
                 assert!(
                     held < dry * 0.8,
@@ -368,7 +387,7 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
                 h.service
                     .submit(Request::device_gesture(GestureRequest::CommitEqCreation {
                         key,
-                        sequence: 2,
+                        sequence: terminal_sequence,
                         snapshot: changed,
                     }))
                     .unwrap();
@@ -376,6 +395,10 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
                 let ack = refused.gesture_ack.unwrap();
                 assert!(!ack.accepted && ack.preview_retained);
                 assert_eq!(refused.state.project.snapshot(), before);
+                let retained = refused.device_preview.as_ref().unwrap();
+                assert_eq!(retained.identity, metadata.device_preview.unwrap());
+                let state = retained.state.project.device(device).unwrap().state();
+                assert_eq!(EqState::decode(state).unwrap().nodes, vec![node]);
                 assert!(
                     (level(&h) - held).abs() < held * 0.1,
                     "refused final state cannot replace accepted preview"
@@ -393,7 +416,7 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
             }
             let committed = h.run(Request::device_gesture(GestureRequest::CommitEqCreation {
                 key,
-                sequence: 2,
+                sequence: terminal_sequence,
                 snapshot: draft,
             }));
             (applied, _) = h.applied(preview_audio);
