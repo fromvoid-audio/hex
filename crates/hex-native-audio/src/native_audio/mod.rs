@@ -22,6 +22,8 @@ mod event_coalescer;
 mod output_lifecycle;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) mod plugins;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use plugins::plugin_control_record_bytes;
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 #[path = "plugins_unavailable.rs"]
 pub(crate) mod plugins;

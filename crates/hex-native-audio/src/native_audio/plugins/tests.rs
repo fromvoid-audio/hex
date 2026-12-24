@@ -206,22 +206,26 @@ mod powered_off_document_tests {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[test]
     fn active_capacity_control_bytes_fit_reservation() {
-        let policy = crate::audio_policy::AudioPolicy::new().unwrap();
-        let active = policy.plugins.active_capacity;
-        let monitor_bytes = active
-            * (std::mem::size_of::<Binding>()
-                + std::mem::size_of::<hex_engine::PausedMonitorForeignBinding>());
-        let control_bytes = active * std::mem::size_of::<Source>()
-            + monitor_bytes
-            + active * std::mem::size_of::<editor_close::Worker>()
+        use crate::audio_policy::PluginPolicy;
+
+        let policy = crate::audio_policy::AudioPolicy::new().unwrap().plugins;
+        let per_slot = std::mem::size_of::<Source>()
+            + std::mem::size_of::<Binding>()
+            + std::mem::size_of::<hex_engine::PausedMonitorForeignBinding>()
+            + std::mem::size_of::<editor_close::Worker>();
+        // Include the real pending capture. Omitting it hid exhausted
+        // metadata space behind the entire unused state allowance.
+        let fixed = Hosting::CAPTURE_RESPONSE_DATA_BYTES
+            + std::mem::size_of::<Hosting>()
             + std::mem::size_of::<Plugins>()
             + 8192
             + hex_audio::plugin_effects::EffectSourceMetadata::MAX_DATA_BYTES;
-        assert!(
-            control_bytes < crate::audio_policy::PLUGIN_CONTROL_DATA_BYTES,
-            "control_bytes={control_bytes} must stay under PLUGIN_CONTROL_DATA_BYTES={}",
-            crate::audio_policy::PLUGIN_CONTROL_DATA_BYTES
-        );
+        assert!(policy.control_bytes >= fixed + policy.active_capacity * per_slot);
+        let small = PluginPolicy::control_reservation(64).unwrap();
+        let large = PluginPolicy::control_reservation(224).unwrap();
+        assert!(large >= fixed + 224 * per_slot);
+        assert_eq!(large - small, (224 - 64) * per_slot);
+        assert_eq!(PluginPolicy::control_reservation(usize::MAX), None);
     }
 
     #[cfg(all(

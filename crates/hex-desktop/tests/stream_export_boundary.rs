@@ -18,6 +18,9 @@ mod streamed_export;
 #[path = "../../hex-native-audio/src/test_temp.rs"]
 mod test_temp;
 use audio_policy::AudioPolicy;
+// Use the linked host's record layout without compiling its worker test suite here.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+use hex_native_audio::native_audio;
 use hex_session::{
     DocumentAudioMode,
     service::{CanonicalAudioSourceSnapshot, Event, Request, Service, WorkerAudioSink},
