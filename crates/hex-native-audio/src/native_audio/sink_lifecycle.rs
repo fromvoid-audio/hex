@@ -549,9 +549,8 @@ impl NativeAudioSink {
                 // Helper provenance/records remain owned after profile refusal
                 // and output teardown, independently of any configured Root pool.
                 if self.plugins.control_held() {
-                    retained =
-                        retained.saturating_add(crate::audio_policy::PLUGIN_CONTROL_DATA_BYTES);
-                    peak = peak.saturating_add(crate::audio_policy::PLUGIN_CONTROL_DATA_BYTES);
+                    retained = retained.saturating_add(policy.plugins.control_bytes);
+                    peak = peak.saturating_add(policy.plugins.control_bytes);
                 }
                 hold.retained_bytes = hold.retained_bytes.saturating_add(retained);
                 hold.construction_bytes = hold.construction_bytes.saturating_add(peak);

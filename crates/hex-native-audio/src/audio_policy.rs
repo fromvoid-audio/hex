@@ -58,10 +58,14 @@ pub(super) struct PluginPolicy {
     pub pool_capacity: usize,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub source: hex_audio::NativeSourceDataReservation,
+    /// Control records and helper metadata outlive the native worker pool.
+    pub control_bytes: usize,
     pub shared_handles: usize,
     pub retained: usize,
     pub peak: usize,
 }
+// Fixed allowance for helper provenance, catalogue paths and control
+// scratch. Slot records and the pending capture response are separate.
 const PLUGIN_CONTROL_METADATA_BYTES: usize = 512 * 1024;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn plugin_active_capacity() -> usize {
@@ -75,12 +79,14 @@ pub(super) const PLUGIN_SCRATCH_CAPACITY: usize = 4;
 // constructor-derived PoolResources bound (42 handles per cell).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLUGIN_SHARED_HANDLES_PER_CELL: usize = 64;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub(super) const PLUGIN_CONTROL_DATA_BYTES: usize =
-    PLUGIN_CONTROL_METADATA_BYTES + hex_audio::plugin_effects::Hosting::CAPTURE_RESPONSE_DATA_BYTES;
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-pub(super) const PLUGIN_CONTROL_DATA_BYTES: usize = PLUGIN_CONTROL_METADATA_BYTES;
 impl PluginPolicy {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) fn control_reservation(active: usize) -> Option<usize> {
+        crate::native_audio::plugin_control_record_bytes(active)?
+            .checked_add(hex_audio::plugin_effects::Hosting::CAPTURE_RESPONSE_DATA_BYTES)?
+            .checked_add(PLUGIN_CONTROL_METADATA_BYTES)
+    }
+
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn new() -> Result<Self, String> {
         let active_capacity = plugin_active_capacity();
@@ -96,6 +102,8 @@ impl PluginPolicy {
             .pool_data_bytes(pool_capacity)
             .ok_or("native pool quote overflow")?;
         Ok(Self {
+            control_bytes: Self::control_reservation(active_capacity)
+                .ok_or("vst3 control reservation overflow")?,
             active_capacity,
             scratch_capacity,
             pool_capacity,
@@ -110,6 +118,7 @@ impl PluginPolicy {
         // No native source bank exists on this target. Ordinary graph/source
         // reservations retain their existing owners and limits.
         Ok(Self {
+            control_bytes: PLUGIN_CONTROL_METADATA_BYTES,
             shared_handles: 0,
             retained: 0,
             peak: 0,
@@ -393,11 +402,11 @@ impl AudioPolicy {
                     .ok_or("native root rows overflow")?,
                 max_retained_bytes: native_retained
                     .checked_add(plugins.retained)
-                    .and_then(|n| n.checked_add(PLUGIN_CONTROL_DATA_BYTES))
+                    .and_then(|n| n.checked_add(plugins.control_bytes))
                     .ok_or("native pool retained overflow")?,
                 max_construction_peak_bytes: native_peak
                     .checked_add(plugins.peak)
-                    .and_then(|n| n.checked_add(PLUGIN_CONTROL_DATA_BYTES))
+                    .and_then(|n| n.checked_add(plugins.control_bytes))
                     .ok_or("native pool peak overflow")?,
             },
         };

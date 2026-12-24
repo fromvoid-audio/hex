@@ -2769,20 +2769,31 @@ fn installed_vst3_effect_inserts_and_renders_in_desktop_audio_graph() {
 
 #[test]
 #[ignore = "explicit original SDK helper receipt required"]
+fn native_effect_profile_admits_signed_host_and_all_control_records() {
+    let _native = native_fixture();
+    let policy = AudioPolicy::new().unwrap();
+    let mut plugins = crate::native_audio::plugins::Plugins::with_fixture(host(), None);
+    let (mut output, backend) =
+        hex_audio::worker_fixture::open_after_retirement(44_100, false).unwrap();
+    let control = output.publication.control().unwrap();
+    policy.configure(control).unwrap();
+    plugins.configure(control, policy.plugins).unwrap();
+    assert!(plugins.pool_held);
+    drop(backend);
+    output.publication.close();
+}
+
+#[test]
+#[ignore = "explicit original SDK helper receipt required"]
 fn native_effect_metadata_hold_survives_profile_refusal_without_opening_a_device() {
     let (sender, _events) = mpsc::sync_channel(4);
     let mut sink = NativeAudioSink::new(sender);
     sink.plugins = crate::native_audio::plugins::Plugins::with_fixture(host(), None);
     assert!(!sink.plugins.pool_held);
     let held = sink.native_sampler_hold();
-    assert_eq!(
-        held.retained_bytes,
-        crate::audio_policy::PLUGIN_CONTROL_DATA_BYTES
-    );
-    assert_eq!(
-        held.construction_bytes,
-        crate::audio_policy::PLUGIN_CONTROL_DATA_BYTES
-    );
+    let reservation = sink.policy.as_ref().unwrap().plugins.control_bytes;
+    assert_eq!(held.retained_bytes, reservation);
+    assert_eq!(held.construction_bytes, reservation);
     sink.plugins
         .refuse_profile("fixture backend profile unavailable".into());
     sink.plugins.fresh_output();

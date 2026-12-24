@@ -110,6 +110,18 @@ fn provider_identity(state: &NativeDeviceState) -> Result<ProviderIdentity, Stri
     })
 }
 
+/// Source records include the inline automation selection. Account for
+/// every reserved slot, including monitor and editor-close bookkeeping,
+/// even when the document only uses a single plug-in.
+pub fn plugin_control_record_bytes(capacity: usize) -> Option<usize> {
+    capacity.checked_mul(
+        std::mem::size_of::<Source>()
+            + std::mem::size_of::<Binding>()
+            + std::mem::size_of::<hex_engine::PausedMonitorForeignBinding>()
+            + std::mem::size_of::<editor_close::Worker>(),
+    )
+}
+
 struct Source {
     binding: Binding,
     provider: Option<ProviderIdentity>,
@@ -423,6 +435,13 @@ impl Plugins {
         self.host.is_some() || self.sources.capacity() != 0 || self.pending.is_some()
     }
     pub fn refuse_profile(&mut self, reason: String) {
+        if let Some(log) = &self.diagnostics {
+            let _ = log.record_typed(
+                hex_diagnostics::Level::Warn,
+                hex_diagnostics::Category::Audio,
+                &format!("vst3_profile v=1 stage=configuration_refused reason={reason}"),
+            );
+        }
         self.profile_failed = true;
         self.configured = false;
         self.scratch_capacity = 0;
@@ -588,25 +607,7 @@ impl Plugins {
         if self.paused_monitor_sources.capacity() != policy.active_capacity {
             return Err("vst3 monitor source record capacity differs".into());
         }
-        let monitor_bytes = policy
-            .active_capacity
-            .checked_mul(
-                std::mem::size_of::<Binding>()
-                    + std::mem::size_of::<hex_engine::PausedMonitorForeignBinding>(),
-            )
-            .ok_or("vst3 monitor control data overflow")?;
-        let control_bytes = self
-            .sources
-            .capacity()
-            .checked_mul(std::mem::size_of::<Source>())
-            .and_then(|n| n.checked_add(monitor_bytes))
-            .and_then(|n| {
-                n.checked_add(
-                    policy
-                        .active_capacity
-                        .checked_mul(std::mem::size_of::<editor_close::Worker>())?,
-                )
-            })
+        let control_bytes = plugin_control_record_bytes(self.sources.capacity())
             .and_then(|n| n.checked_add(std::mem::size_of::<Self>()))
             .and_then(|n| n.checked_add(self.host.as_ref()?.control_data_bytes()?))
             .and_then(|n| {
@@ -621,7 +622,7 @@ impl Plugins {
                 n.checked_add(hex_audio::plugin_effects::EffectSourceMetadata::MAX_DATA_BYTES)
             })
             .ok_or("vst3 control data overflow")?;
-        if control_bytes > crate::audio_policy::PLUGIN_CONTROL_DATA_BYTES {
+        if control_bytes > policy.control_bytes {
             return Err("vst3 control data reservation exceeded".into());
         }
         control
