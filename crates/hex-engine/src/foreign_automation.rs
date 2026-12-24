@@ -143,6 +143,7 @@ pub struct Program {
     lanes: Vec<Lane>,
     profile: QuantumProfile,
     point_budget: usize,
+    compact_holds: bool,
 }
 
 #[derive(Debug)]
@@ -472,6 +473,7 @@ impl ForeignProcessors for WithPrograms<'_> {
 }
 
 mod program;
+mod sparse;
 pub(crate) use program::prepare_knots;
 use program::{knot_reservation, touch_point_bounds};
 #[cfg(test)]

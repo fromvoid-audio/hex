@@ -1121,3 +1121,5 @@ fn vst3_lane_drag_refuses_structural_discrete_and_over_budget_edits() {
     knots[1].frame = 4;
     assert!(original.prepare_curve(0, &knots).is_none());
 }
+
+mod sparse_lanes;

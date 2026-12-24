@@ -643,6 +643,85 @@ mod retained_tests {
     }
 
     #[test]
+    fn staggered_vst3_lanes_reach_the_worker_across_wrap_without_allocating() {
+        use hex_engine::foreign_automation::{ParameterCapability, Program, QuantumProfile};
+        use hex_project::{
+            AutomationInterpolation, AutomationPoint, AutomationReadSelection, AutomationValue,
+            BeatTime, DeviceAutomation, DeviceAutomationTarget, Project,
+        };
+
+        let project = Project::new(44_100).unwrap();
+        let tempo = project.tempo_map();
+        let capabilities = std::array::from_fn::<_, 16, _>(|i| ParameterCapability {
+            id: i as u32,
+            steps: 0,
+            normalized_base_bits: 0,
+        });
+        let lanes = capabilities.map(|parameter| DeviceAutomation {
+            target: DeviceAutomationTarget::Vst3 {
+                parameter: parameter.id,
+            },
+            vst3_class: Some([1; 16]),
+            read_selection: AutomationReadSelection::Authored,
+            points: [0, 1]
+                .map(|i| AutomationPoint {
+                    beat: BeatTime::from_quarters(2 * u64::from(parameter.id) + i + 1).unwrap(),
+                    value: AutomationValue::new(i as f32).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                })
+                .to_vec(),
+            touch: Vec::new(),
+        });
+        let program = Program::prepare(
+            &lanes,
+            [1; 16],
+            &capabilities,
+            tempo,
+            QuantumProfile::for_arrangement_instrument(128, None),
+        )
+        .unwrap()
+        .unwrap();
+        let binding = ForeignProcessorBinding {
+            root: 1,
+            instance: 2,
+            graph: 3,
+            epoch: 4,
+        };
+        let bytes = program.backing_bytes().unwrap();
+        let program =
+            PreparedForeignAutomation::new(binding, NonZeroU64::MIN, program, bytes).unwrap();
+        let (_control, mut callback, mut worker) = channel(binding, 128).unwrap();
+        let end = tempo
+            .beat_to_frame(BeatTime::from_quarters(34).unwrap())
+            .unwrap();
+        stage_origins(&mut callback, 128, &program, |offset| {
+            Some(if offset < 64 {
+                end - 64 + offset as u64
+            } else {
+                (offset - 64) as u64
+            })
+        });
+        let request = worker.receive_request().unwrap().unwrap();
+        let points = request.block.parameters.as_slice();
+        // Hold the old value through the last sample before wrapping, then
+        // chase all lanes on the new origin. No ramp across the jump.
+        assert_eq!(points.len(), 3 * lanes.len());
+        for (group, (frame, value)) in
+            points
+                .chunks_exact(lanes.len())
+                .zip([(0, 1.0), (63, 1.0), (64, 0.0)])
+        {
+            for (id, point) in group.iter().enumerate() {
+                assert_eq!(
+                    (point.id, point.frame, point.normalized),
+                    (id as u32, frame, value)
+                );
+            }
+        }
+        worker.complete(request.block).unwrap();
+    }
+
+    #[test]
     fn two_sparse_curves_stage_without_callback_allocation_or_drop() {
         use hex_engine::foreign_automation::{ParameterCapability, Program, QuantumProfile};
         use hex_lattice_contract::DeviceAutomationTarget;

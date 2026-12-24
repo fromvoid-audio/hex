@@ -82,6 +82,7 @@ fn program(
         }],
         profile,
         point_budget,
+        compact_holds: false,
     }
 }
 

@@ -232,9 +232,6 @@ impl Program {
             };
             arrangement_budget += arrangement_points;
             physical_budget += physical_points;
-            if arrangement_budget > MAX_POINTS {
-                return Err(AUTOMATION_POINT_LIMIT);
-            }
             prepared.push(Lane {
                 id,
                 knots,
@@ -242,7 +239,12 @@ impl Program {
                 previewable: has_authored_points && !has_touch && parameter.steps == 0,
             });
         }
+        let compact_holds = arrangement_budget > MAX_POINTS;
+        if compact_holds && !sparse::fits(&prepared, profile, None)? {
+            return Err(AUTOMATION_POINT_LIMIT);
+        }
         Ok(Some(Self {
+            compact_holds,
             lanes: prepared,
             profile,
             // A seek can splice another origin into a partially staged quantum.
@@ -334,6 +336,7 @@ impl Program {
 
         let output = &mut output[..self.point_budget];
         let first_origin = origins.iter().position(Option::is_some);
+        let mut opening = true;
         let mut count = 0;
         let mut start = 0;
         while start < origins.len() {
@@ -348,6 +351,7 @@ impl Program {
             {
                 end += 1;
             }
+            let jump = self.compact_holds && sparse::jump_after(origins, start, end, origin);
             for lane in &self.lanes {
                 let knots = Knots {
                     base: &lane.knots,
@@ -357,10 +361,24 @@ impl Program {
                     if first_origin == Some(start) {
                         lane.emit(start, knots.at(0).value, output, &mut count)?;
                     }
+                } else if self.compact_holds
+                    && lane.overlay.is_none()
+                    && let Some(value) = knots.held_value(origin, start, origins.len())
+                {
+                    // A held value persists across SDK timing cuts, just like
+                    // a canonical base. Guard both sides of any origin jump
+                    // so the plug-in cannot interpolate across the wrap.
+                    if opening {
+                        lane.emit(start, value, output, &mut count)?;
+                    }
+                    if jump && (!opening || end > start + 1) {
+                        lane.emit(end - 1, value, output, &mut count)?;
+                    }
                 } else {
                     lane.render_run(knots, start, end, origin, output, &mut count)?;
                 }
             }
+            opening = jump;
             start = end;
         }
         output[..count].sort_unstable_by_key(|point| (point.frame, point.id));
@@ -380,6 +398,11 @@ impl hex_lattice::foreign::ForeignAutomationProgram for Program {
         let (old, physical) = authored_point_bounds(&lane.knots, self.profile);
         let (new, required) = authored_point_bounds(knots, self.profile);
         if new > old || required > physical {
+            return None;
+        }
+        if self.compact_holds
+            && !sparse::fits(&self.lanes, self.profile, Some((parameter, knots))).ok()?
+        {
             return None;
         }
         Some(curve)
@@ -586,6 +609,17 @@ impl Knots<'_> {
 
     fn get(&self, index: usize) -> Option<Knot> {
         (index < self.base.len()).then(|| self.at(index))
+    }
+
+    /// Project this uninterrupted clock across the whole quantum. Every
+    /// SDK slice on it makes the same decision, independent of cut positions.
+    fn held_value(&self, origin: u64, offset: usize, frames: usize) -> Option<f64> {
+        let first = self.at(0);
+        if origin.saturating_add((frames - 1 - offset) as u64) < first.frame {
+            return Some(first.value);
+        }
+        let last = self.at(self.base.len() - 1);
+        (origin.saturating_sub(offset as u64) > last.frame).then_some(last.value)
     }
 
     fn after(&self, frame: u64) -> usize {
