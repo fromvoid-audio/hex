@@ -381,6 +381,7 @@ impl NativeRuntimeChain {
                 scratch_matrix_ramp: matrix_ramp::MatrixRamp::INACTIVE,
                 meter: instance.meter,
                 metering: false,
+                track_work: Default::default(),
                 input_gain: instance
                     .configuration
                     .as_ref()

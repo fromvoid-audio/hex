@@ -19,6 +19,7 @@ use hex_ui_model::cpu_profiler::{
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 use std::time::{Duration, Instant};
 
+mod breakdown;
 mod miss_report;
 mod overlay;
 mod performance_report;
@@ -42,6 +43,7 @@ pub(super) struct State {
     updated: Option<Instant>,
     tracks: ImpactTracker<TrackOwnerKey>,
     devices: ImpactTracker<u64>,
+    breakdowns: std::collections::BTreeMap<u64, breakdown::Breakdown>,
     playing: bool,
 }
 
@@ -57,8 +59,15 @@ impl State {
             updated: None,
             tracks: ImpactTracker::default(),
             devices: ImpactTracker::default(),
+            breakdowns: Default::default(),
             playing: false,
         }
+    }
+
+    fn clear_impact(&mut self) {
+        self.tracks.clear();
+        self.devices.clear();
+        self.breakdowns.clear();
     }
 
     pub(in crate::editor) fn is_open(&self) -> bool {
@@ -107,6 +116,12 @@ fn find_device_metadata(view: &EditorView, device_id: u64) -> Option<DeviceMetad
                 .or_else(|| definition.display_name())
                 .unwrap_or(raw)
                 .to_owned()
+        } else if let Some(name) = hex_devices::native_instrument_registry()
+            .ok()
+            .and_then(|registry| registry.definition(id))
+            .and_then(|definition| definition.display_name())
+        {
+            name.to_owned()
         } else {
             raw.strip_prefix("hex.").unwrap_or(raw).to_owned()
         };
@@ -221,8 +236,7 @@ impl EditorView {
         self.diagnostics.cpu_profiler.open = false;
         self.diagnostics.cpu_profiler.identity = None;
         self.diagnostics.cpu_profiler.updated = None;
-        self.diagnostics.cpu_profiler.tracks.clear();
-        self.diagnostics.cpu_profiler.devices.clear();
+        self.diagnostics.cpu_profiler.clear_impact();
         if let Some(observation) = self
             .audio_pub
             .audible_playback
@@ -276,8 +290,7 @@ impl EditorView {
                 || !self.diagnostics.cpu_profiler.devices.is_empty();
             self.diagnostics.cpu_profiler.playing = false;
             self.diagnostics.cpu_profiler.identity = None;
-            self.diagnostics.cpu_profiler.tracks.clear();
-            self.diagnostics.cpu_profiler.devices.clear();
+            self.diagnostics.cpu_profiler.clear_impact();
             return changed;
         };
         let Some(status) = audio.control.status() else {
@@ -291,8 +304,7 @@ impl EditorView {
                 || !self.diagnostics.cpu_profiler.tracks.is_empty();
             self.diagnostics.cpu_profiler.playing = false;
             self.diagnostics.cpu_profiler.identity = None;
-            self.diagnostics.cpu_profiler.tracks.clear();
-            self.diagnostics.cpu_profiler.devices.clear();
+            self.diagnostics.cpu_profiler.clear_impact();
             return changed;
         }
         let Some(source) = status.recording_source().filter(|source| {
@@ -326,8 +338,7 @@ impl EditorView {
                 || !self.diagnostics.cpu_profiler.devices.is_empty();
             self.diagnostics.cpu_profiler.playing = false;
             self.diagnostics.cpu_profiler.identity = None;
-            self.diagnostics.cpu_profiler.tracks.clear();
-            self.diagnostics.cpu_profiler.devices.clear();
+            self.diagnostics.cpu_profiler.clear_impact();
             return changed;
         }
         let mut changed = !self.diagnostics.cpu_profiler.playing;
@@ -338,8 +349,7 @@ impl EditorView {
             audible.audio_revision,
         );
         if self.diagnostics.cpu_profiler.identity != Some(identity) {
-            self.diagnostics.cpu_profiler.tracks.clear();
-            self.diagnostics.cpu_profiler.devices.clear();
+            self.diagnostics.cpu_profiler.clear_impact();
             self.diagnostics.cpu_profiler.identity = Some(identity);
             self.diagnostics.cpu_profiler.updated = None;
             if !self.diagnostics.track_performance.enabled {
@@ -372,7 +382,8 @@ impl EditorView {
                     OutputCaptureId::Track(id) => TrackOwnerKey::Track(id.value()),
                     OutputCaptureId::Return(id) => TrackOwnerKey::Return(id.value()),
                 };
-                self.diagnostics.cpu_profiler.tracks.observe(
+                let profiler = &mut self.diagnostics.cpu_profiler;
+                let leading = profiler.tracks.observe(
                     key,
                     ImpactSample {
                         epoch: sample.epoch,
@@ -382,6 +393,25 @@ impl EditorView {
                     now,
                     elapsed,
                 );
+                if leading && let OutputCaptureId::Track(id) = owner {
+                    let detail = self
+                        .state
+                        .as_ref()
+                        .and_then(|s| s.project.track(id))
+                        .and_then(|track| {
+                            breakdown::Breakdown::capture(
+                                track,
+                                observation,
+                                sample.epoch,
+                                sample.sequence,
+                            )
+                        });
+                    if let Some(detail) = detail {
+                        profiler.breakdowns.insert(id.value(), detail);
+                    } else {
+                        profiler.breakdowns.remove(&id.value());
+                    }
+                }
             }
         }
         for entry in observation.device_render_work_meters() {

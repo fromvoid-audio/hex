@@ -249,9 +249,12 @@ impl SessionPlayback {
             foreign,
             wave,
         } = host;
-        self.telemetry
-            .render_work
-            .begin(revision, self.telemetry.device_metering);
+        self.telemetry.render_work.begin(
+            revision,
+            self.telemetry.device_metering && self.clocks.playing,
+            &mut self.mutable_instruments,
+            &mut self.device_chains,
+        );
         let result = if self.telemetry.device_metering {
             let mut cells = std::mem::take(&mut self.telemetry.meter_cells);
             let mut meter =
@@ -287,9 +290,13 @@ impl SessionPlayback {
                 inputs,
             )
         };
-        self.telemetry
-            .render_work
-            .publish(&self.revision, output.len(), result.is_ok());
+        self.telemetry.render_work.publish(
+            revision,
+            output.len(),
+            result.is_ok(),
+            &mut self.mutable_instruments,
+            &mut self.device_chains,
+        );
         if result.is_err() {
             foreign.reject_callback();
             output.fill([0.0; 2]);

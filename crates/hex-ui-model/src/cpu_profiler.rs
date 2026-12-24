@@ -98,7 +98,7 @@ impl TrackedEntry {
         }
     }
 
-    fn observe(&mut self, sample: ImpactSample, now: Instant, elapsed_secs: f32) {
+    fn observe(&mut self, sample: ImpactSample, now: Instant, elapsed_secs: f32) -> bool {
         if elapsed_secs > STALE.as_secs_f32() {
             self.progress_verified = false;
         }
@@ -109,10 +109,14 @@ impl TrackedEntry {
             self.received = now;
             if self.progress_verified {
                 let value = sample.hundredths_percent as f32;
-                self.smoothed_hundredths = self.smoothed_hundredths.max(value);
                 self.peak_hundredths = self.peak_hundredths.max(value);
+                if value >= self.smoothed_hundredths {
+                    self.smoothed_hundredths = value;
+                    return true;
+                }
             }
         }
+        false
     }
 }
 
@@ -141,11 +145,23 @@ impl<K: Ord + Copy> Default for ImpactTracker<K> {
 }
 
 impl<K: Ord + Copy> ImpactTracker<K> {
-    pub fn observe(&mut self, key: K, sample: ImpactSample, now: Instant, elapsed_secs: f32) {
-        self.entries
-            .entry(key)
-            .and_modify(|entry| entry.observe(sample, now, elapsed_secs))
-            .or_insert_with(|| TrackedEntry::new(sample, now));
+    /// True when this measurement drives the displayed value. Keep any
+    /// matching breakdown while that value decays over quieter updates.
+    pub fn observe(
+        &mut self,
+        key: K,
+        sample: ImpactSample,
+        now: Instant,
+        elapsed_secs: f32,
+    ) -> bool {
+        use std::collections::btree_map::Entry;
+        match self.entries.entry(key) {
+            Entry::Occupied(mut entry) => entry.get_mut().observe(sample, now, elapsed_secs),
+            Entry::Vacant(entry) => {
+                entry.insert(TrackedEntry::new(sample, now));
+                false
+            }
+        }
     }
 
     pub fn clear(&mut self) {
@@ -354,7 +370,7 @@ mod tests {
             t1,
             0.1,
         );
-        tracker.observe(
+        assert!(tracker.observe(
             b,
             ImpactSample {
                 epoch: 1,
@@ -363,7 +379,7 @@ mod tests {
             },
             t1,
             0.1,
-        );
+        ));
         tracker.observe(
             c,
             ImpactSample {
@@ -383,7 +399,7 @@ mod tests {
 
         // Lower subsequent sample decays current while retaining peak until reset.
         let t2 = t1 + Duration::from_millis(500);
-        tracker.observe(
+        assert!(!tracker.observe(
             b,
             ImpactSample {
                 epoch: 1,
@@ -392,7 +408,7 @@ mod tests {
             },
             t2,
             0.5,
-        );
+        ));
         let after_decay = tracker.ranked(t2, 8);
         let b_row = after_decay.iter().find(|row| row.key == b).unwrap();
         assert!(b_row.current_pct < b_row.peak_pct);

@@ -249,6 +249,33 @@ fn per_device_render_work_is_opt_in_preserves_pcm_and_stays_disjoint_from_track_
         );
     }
 
+    // A track sample includes every inline effect even when the render
+    // spans multiple chunks. The separate device ranking can advance again.
+    observation.set_render_work_enabled(true);
+    // The device-only block already advanced the rotation past this track.
+    for _ in observation.render_work_meters().skip(1) {
+        tested.render(&mut [[0.0; 2]; 32]).unwrap();
+    }
+    tested.render(&mut [[0.0; 2]; 512]).unwrap();
+    let owner = observation
+        .track_output_meter(track)
+        .unwrap()
+        .render_work()
+        .sample()
+        .unwrap();
+    let effect = observation
+        .device_render_work_meters()
+        .find(|entry| entry.device_id == track_fx.value())
+        .unwrap()
+        .meter;
+    let sampled = effect.sample().unwrap();
+    tested.render(&mut [[0.0; 2]; 32]).unwrap();
+    assert_ne!(sampled.sequence, effect.sample().unwrap().sequence);
+    assert!(
+        effect
+            .contribution(owner)
+            .is_some_and(|load| load <= owner.hundredths_percent)
+    );
     // Disabling hides device samples immediately.
     observation.set_device_render_work_enabled(false);
     assert!(
@@ -260,3 +287,46 @@ fn per_device_render_work_is_opt_in_preserves_pcm_and_stays_disjoint_from_track_
 
 #[path = "render_work_tests/profile.rs"]
 mod profile;
+
+#[test]
+fn mutable_instrument_has_its_own_timing_without_changing_track_audio() {
+    let (prepared, track) = mutable_checkpoint_fixture(1 << 26);
+    let id = prepared.arrangement().tracks()[0]
+        .instrument_id
+        .unwrap()
+        .value();
+    let observation = PreparedPlaybackObservation::prepare_on_control(&prepared).unwrap();
+    let instrument = observation
+        .device_render_work_meters()
+        .find(|entry| entry.device_id == id)
+        .expect("mutable instrument missing from profiler")
+        .meter;
+    let owner = observation.track_output_meter(track).unwrap().render_work();
+    assert!(!std::ptr::eq(instrument, owner));
+    observation.set_device_render_work_enabled(true);
+    assert!(owner.requested_epoch().is_none());
+    let mut tested = linear(prepared);
+    let mut oracle = linear(mutable_checkpoint_fixture(1 << 26).0);
+    for step in 0..4 {
+        tested.set_device_metering(step > 0);
+        if step == 2 {
+            observation.set_render_work_enabled(true);
+        }
+        if step == 3 {
+            observation.set_device_render_work_enabled(false);
+        }
+        let mut actual = [[0.0; 2]; 128];
+        let mut expected = actual;
+        tested.render(&mut actual).unwrap();
+        oracle.render(&mut expected).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(instrument.sample().is_some(), matches!(step, 1 | 2));
+        assert_eq!(owner.sample().is_some(), step >= 2);
+        if step == 2 {
+            let total = owner.sample().unwrap();
+            let load = instrument.sample().unwrap().hundredths_percent;
+            assert_eq!(instrument.contribution(total), Some(load));
+            assert!(load <= total.hundredths_percent);
+        }
+    }
+}

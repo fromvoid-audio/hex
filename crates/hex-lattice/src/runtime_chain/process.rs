@@ -4,6 +4,41 @@ use super::*;
 mod entry;
 
 impl NativeRuntimeChain {
+    /// Arm only the rotating owner's effects. Reuse the device timers.
+    pub fn begin_track_work(&mut self) {
+        for entry in &mut self.entries {
+            entry.track_work.begin(entry.meter.render_work());
+        }
+    }
+
+    /// A wave executes outside the enclosing track timer, even on serial
+    /// fallback. Its independent device reading still belongs in the rankings.
+    pub fn exclude_wave_work(&mut self, range: std::ops::Range<usize>) {
+        if let Some(entries) = self.entries.get_mut(range)
+            && entries.first().is_some_and(|entry| entry.metering)
+        {
+            for entry in entries {
+                if entry.track_work.enabled() {
+                    entry.track_work = Default::default();
+                }
+            }
+        }
+    }
+
+    pub fn finish_track_work(
+        &mut self,
+        track: Option<crate::RenderWorkSample>,
+        frames: usize,
+        rate: u32,
+    ) {
+        for entry in &mut self.entries {
+            let work = std::mem::take(&mut entry.track_work);
+            if let Some(track) = track {
+                work.publish_contribution(entry.meter.render_work(), track, frames, rate);
+            }
+        }
+    }
+
     /// Enter a residual-output owner after complete admission preflight. Owned
     /// sustain/freeze providers can release their held input-independent cycle;
     /// history and all storage stay with this chain until control retirement.

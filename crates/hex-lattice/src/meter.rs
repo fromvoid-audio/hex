@@ -2,7 +2,7 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 mod modulation;
 mod render_work;
-pub use render_work::{RenderWorkMeter, RenderWorkSample};
+pub use render_work::{BlockRenderWork, RenderWorkMeter, RenderWorkSample};
 
 /// Provider-reported attenuation, in positive dB, for its two working lanes.
 /// Lane meaning follows the device's active routing. Only committed processing
@@ -76,6 +76,7 @@ pub struct DeviceMeter {
     clipped: AtomicU32,
     post_input_peak: AtomicU32,
     render_work: RenderWorkMeter,
+    instrument_work: RenderWorkMeter,
 }
 impl DeviceMeter {
     // One coherent scalar per slot: 16-bit refresh counter, 8-bit pad (zero for
@@ -186,6 +187,7 @@ impl DeviceMeter {
             clipped: _,
             post_input_peak: _,
             render_work: _,
+            instrument_work: _,
         } = self;
         crate::PreparedStorageDeclaration::ExclusiveOnly {
             bytes: std::mem::size_of::<Self>(),
@@ -196,6 +198,11 @@ impl DeviceMeter {
     /// this lane; signal peaks and device DSP never synthesize timing data.
     pub fn render_work(&self) -> &RenderWorkMeter {
         &self.render_work
+    }
+
+    /// The generator shares this endpoint with its track, but never its timing lane.
+    pub fn instrument_work(&self) -> &RenderWorkMeter {
+        &self.instrument_work
     }
 
     /// Accumulate every block until the UI drains it, retaining short transients.

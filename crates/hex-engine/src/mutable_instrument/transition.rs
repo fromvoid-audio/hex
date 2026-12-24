@@ -35,6 +35,7 @@ impl MutableInstrumentTrackRuntime {
     ) -> Result<(), crate::AudioStorageError> {
         let Self {
             pair,
+            render_work: _,
             sample_rate: _,
             frozen_parameters,
             modulation,
@@ -165,6 +166,7 @@ impl MutableInstrumentTrackRuntime {
         }
         Ok(Self {
             pair,
+            render_work: Default::default(),
             sample_rate,
             frozen_parameters,
             modulation: None,

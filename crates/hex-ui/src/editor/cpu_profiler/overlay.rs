@@ -518,6 +518,17 @@ impl EditorView {
                             ),
                         ),
                     );
+                if let TrackOwnerKey::Track(id) = row_item.key
+                    && let Some(detail) = self.diagnostics.cpu_profiler.breakdowns.get(&id)
+                {
+                    tracks_rows = tracks_rows.child(
+                        div()
+                            .px(px(6.0))
+                            .text_xs()
+                            .text_color(rgb(muted))
+                            .child(theme::text(detail.summary())),
+                    );
+                }
             }
         }
         let tracks_section = div()
@@ -563,7 +574,7 @@ impl EditorView {
                     .text_xs()
                     .text_color(rgb(muted))
                     .py(px(4.0))
-                    .child(theme::text("no active effect devices sampled yet")),
+                    .child(theme::text("no active devices sampled yet")),
             );
         } else {
             let max_device = ranked_devices.iter().fold(5.0_f32, |acc, row| {

@@ -402,6 +402,9 @@ impl MutableInstrumentTrackRuntime {
                 || (0..frames.len())
                     .any(|offset| input.block.host_bypass_at(input.offset + offset).is_some())
         }) || self.bypass_state.is_active();
+        // The instrument includes gain, modulation and bypass processing.
+        // Onset lookup, MIDI processors and routing remain in the track total.
+        let started = self.render_work.start();
         let render_instrument =
             |target: &mut [[f32; 2]]| -> Result<(), MutableInstrumentRuntimeError> {
                 let needs_gains = volume::needs_gains(
@@ -547,6 +550,10 @@ impl MutableInstrumentTrackRuntime {
             }
         } else {
             render_instrument(frames)?;
+        }
+        if let Some(started) = started {
+            self.render_work
+                .record(u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX));
         }
         if let Some(live) = &mut self.live {
             live.scratch_age = live

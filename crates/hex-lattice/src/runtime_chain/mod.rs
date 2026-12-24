@@ -115,6 +115,7 @@ pub(crate) struct RuntimeEntry {
     pub(crate) scratch_matrix_ramp: matrix_ramp::MatrixRamp,
     pub(crate) meter: std::sync::Arc<DeviceMeter>,
     pub(crate) metering: bool,
+    track_work: crate::BlockRenderWork,
     pub(crate) input_gain: f32,
     pub(crate) output_gain: f32,
     pub(crate) owner: ProcessorChainOwner,
