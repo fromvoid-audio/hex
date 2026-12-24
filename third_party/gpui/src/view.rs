@@ -301,15 +301,17 @@ impl Element for AnyView {
                             window.refreshing = refreshing;
                         } else {
                             window.reuse_paint(element_state.paint_range.clone());
-                            window.mark_unchanged_prefix(
-                                &paint_start,
-                                element_state.cache_key.bounds,
-                                UnchangedContentId {
-                                    view: Some(self.entity_id()),
-                                    drawn: element_state.content_generation,
-                                },
-                            );
                         }
+                        // Also after painting, so that later drawing stays
+                        // apart from the content that the next frames reuse.
+                        window.mark_unchanged_prefix(
+                            &paint_start,
+                            element_state.cache_key.bounds,
+                            UnchangedContentId {
+                                view: Some(self.entity_id()),
+                                drawn: element_state.content_generation,
+                            },
+                        );
 
                         let paint_end = window.paint_index();
                         element_state.paint_range = paint_start..paint_end;

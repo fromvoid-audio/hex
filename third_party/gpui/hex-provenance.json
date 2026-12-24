@@ -211,15 +211,15 @@
     "src/platform/test/platform.rs": "805d57535284d790bec80d2e9464a1b6d9acee69b6132f6da2740b9adbf8ab6f",
     "src/platform/windows/events.rs": "57ec8c2a9b6ceda1e25d88ce45334423feec499b995919f3fa92a60e265adf15",
     "src/platform/windows/util.rs": "f81851f840f468e187739162f23840a1f8e81c7e17648fc244a5b2edc9eb62b2",
-    "src/scene.rs": "a21cfa8e96484abb02f15c81e34800d70700a92ae42c63107b44e871eba047e7",
+    "src/scene.rs": "f654d014a634ac33685cbb4600257e061940b61107cbfc5f7adf30d4430536c1",
     "src/taffy.rs": "519afe0f4369cfb0cebd8442898dd11c52b52825d3e7128adcec71d841091e22",
-    "src/view.rs": "42132fedcdb2fedd1dfea5ca9260f0039e413ce38e7d27cf23109d495fe3bbfa",
-    "src/window.rs": "3388360989ceab0e5482ad53e1ea516023fb12cb360039dc9cd802c5fd62aee7",
+    "src/view.rs": "7a82897671779182f637860193c827783830b17e4a0e23a01933090c191f509f",
+    "src/window.rs": "55aaa4edc92ce22357067535a35c90093e1cb56d5ee4527d6e584c9b7ecc26c9",
     "src/app.rs": "a1ff1ed9c58337e2c2c8162c07b6f512852b8eafc4bca7333664536cb232de8f",
     "src/element.rs": "93dbbe830b6cc8fc961e50d2119a3ebf5680024b8e293ea54c3c7e16f1b7c365",
     "src/text_system.rs": "8ab7faae0a1cade0aefc92e824a7ff025c62c9bd7ac29da123de8b8655cf14eb",
     "src/text_system/line.rs": "794653fb72e4d9abf3412b151033c5c65ff1fc3466ed16caccdef3ff76595b19",
-    "src/platform/blade/blade_renderer.rs": "6e244730dcc78a983aae942015654e8dba093fc68bf5a5e757f66609b738fcf2",
+    "src/platform/blade/blade_renderer.rs": "7af75f2e8286fc0bc8f9372e6e2eef7604f269494772584755e5d1ba460d6a49",
     "src/elements/text.rs": "cbd099258c83d0d7c1cca5455fd2b0e21ef9abdda3d7e16846c40cb0b8d03c73"
   },
   "added_files": {
@@ -227,5 +227,5 @@
     "src/platform/accessibility_bridge.rs": "058e85679e070373d4dab346f5fcda22c6ad89de05371f2c6cfb6cf6b3801e99",
     "src/platform/mac/accessibility.rs": "753dd2363b47697daa334bb865a3a0ce2b9e78b9a978fdd5597a581334572f9d"
   },
-  "patch_sha256": "9cfb2eb04503fb6acbdeb0c5ac9d3f0f61ceae9b7007fa2d6716203fc8470475"
+  "patch_sha256": "76cc6f561b38ad275112d7af77074122633aab51dffa94c159acb802384603d4"
 }

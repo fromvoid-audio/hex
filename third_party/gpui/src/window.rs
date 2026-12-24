@@ -2703,7 +2703,8 @@ impl Window {
         );
     }
 
-    /// Tell the renderer that a reused view, painted first, is unchanged content.
+    /// Tell the renderer that a cached view, painted first, is unchanged content
+    /// until it is painted again.
     pub(crate) fn mark_unchanged_prefix(
         &mut self,
         start: &PaintIndex,
@@ -2729,12 +2730,11 @@ impl Window {
         Some((batches(0..end), batches(end..u32::MAX)))
     }
 
-    /// Frame that identifies the whole rendered scene to the renderer, unless it
-    /// retains a view's unchanged content instead.
+    /// Frame in which the content that the renderer retains was painted.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn retained_scene_frame(&self) -> Option<u64> {
-        let id = self.rendered_frame.scene.retainable_content()?.id;
-        id.view.is_none().then_some(id.drawn)
+    pub fn retained_content_frame(&self) -> Option<u64> {
+        let content = self.rendered_frame.scene.retainable_content()?;
+        Some(content.id.drawn)
     }
 
     /// Push a text style onto the stack, and call a function with that style active.

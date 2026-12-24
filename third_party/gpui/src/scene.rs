@@ -8,9 +8,11 @@ use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, EntityId, Hsla,
     Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
 };
+use collections::FxHasher;
 use smallvec::SmallVec;
 use std::{
     fmt::Debug,
+    hash::{Hash, Hasher},
     iter::Peekable,
     ops::{Add, Deref, Range, Sub},
     slice,
@@ -29,6 +31,11 @@ const MAX_PATH_AREA_COMPARISONS: usize = 1 << 16;
 const MAX_PACKED_PATHS: usize = 128;
 // Empty pixels between packed areas.
 const PACKED_AREA_GAP: f32 = 1.0;
+// Side of the squares in which changes are detected. Smaller ones redraw less but
+// cost more to fingerprint.
+const DAMAGE_TILE_SIZE: u32 = 64;
+// Every primitive near damage is drawn once per area.
+const MAX_DAMAGE_AREAS: usize = 8;
 // Frees a retained picture after about two seconds of drawing without it.
 const MAX_UNUSED_PICTURE_FRAMES: u32 = 240;
 // Orders are assigned from one and `BoundsTree` keeps the largest one free.
@@ -462,14 +469,19 @@ impl Scene {
         self.surfaces.sort_by_key(|surface| surface.order);
     }
 
-    /// Slices of `paths` with draw orders in `orders` that can each be rasterized in one pass.
+    /// Paths with draw orders in `orders` that can each be rasterized in one pass.
+    /// Leaves out path batches that do not touch `damage`, if there is any.
     ///
     /// Renderers rasterize paths into an intermediate texture and copy each
     /// batch out of it. Consecutive batches share the texture until the pixels
-    /// one batch copies overlap those of an earlier batch in the same slice.
+    /// one batch copies overlap those of an earlier batch in the same pass.
     #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
-    pub(crate) fn path_passes(&self, orders: &Range<DrawOrder>) -> Vec<Range<usize>> {
-        let mut passes: Vec<Range<usize>> = Vec::new();
+    pub(crate) fn path_passes(
+        &self,
+        orders: &Range<DrawOrder>,
+        damage: Option<&[PixelArea]>,
+    ) -> Vec<PathPass> {
+        let mut passes: Vec<PathPass> = Vec::new();
         let mut occupied: Vec<PixelArea> = Vec::new();
         let mut end = self.paths.partition_point(|path| path.order < orders.start);
         for batch in self.batches_in(orders) {
@@ -478,6 +490,9 @@ impl Scene {
             };
             let start = end;
             end += paths.len();
+            if !batch.touches(damage) {
+                continue;
+            }
             let areas: Vec<_> = path_copy_bounds(paths).map(PixelArea::covering).collect();
             let shares_pass = areas.len().saturating_mul(occupied.len())
                 <= MAX_PATH_AREA_COMPARISONS
@@ -485,15 +500,53 @@ impl Scene {
                     .iter()
                     .all(|area| occupied.iter().all(|other| area.is_disjoint(other)));
             match passes.last_mut() {
-                Some(pass) if shares_pass => pass.end = end,
+                Some(pass) if shares_pass => {
+                    pass.batches += 1;
+                    match pass.paths.last_mut() {
+                        Some(range) if range.end == start => range.end = end,
+                        _ => pass.paths.push(start..end),
+                    }
+                }
                 _ => {
-                    passes.push(start..end);
+                    passes.push(PathPass {
+                        batches: 1,
+                        paths: SmallVec::from_iter([start..end]),
+                    });
                     occupied.clear();
                 }
             }
             occupied.extend(areas);
         }
         passes
+    }
+
+    /// Fingerprints what `content` draws in each tile of a window with the given
+    /// size in pixels. Returns `None` if a primitive has no finite place.
+    #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+    pub(crate) fn tile_fingerprints(
+        &self,
+        content: UnchangedPrefix,
+        width: u32,
+        height: u32,
+    ) -> Option<TileFingerprints> {
+        let mut tiles = TileFingerprints::new(width, height);
+        // An atlas can reuse the place of a dropped image for another one, so
+        // images count as changed whenever they are painted again.
+        let painted = content.id.drawn;
+        for batch in self.batches_in(&(0..content.end)) {
+            match batch {
+                PrimitiveBatch::Shadows(shadows) => tiles.extend(shadows, 0)?,
+                PrimitiveBatch::Quads(quads) => tiles.extend(quads, 1)?,
+                PrimitiveBatch::Paths(paths) => tiles.extend(paths, 2)?,
+                PrimitiveBatch::Underlines(underlines) => tiles.extend(underlines, 3)?,
+                PrimitiveBatch::MonochromeSprites { sprites, .. } => tiles.extend(sprites, 4)?,
+                PrimitiveBatch::PolychromeSprites { sprites, .. } => {
+                    tiles.extend(sprites, painted.wrapping_add(5))?
+                }
+                PrimitiveBatch::Surfaces(_) => return None,
+            }
+        }
+        Some(tiles)
     }
 
     /// Places the areas covered by the path batches in `orders` side by side in
@@ -665,49 +718,449 @@ pub(crate) struct UnchangedPrefix {
     pub(crate) end: DrawOrder,
 }
 
-/// How a renderer draws the unchanged prefix of one frame.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Path batches that can be rasterized together.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+pub(crate) struct PathPass {
+    pub(crate) batches: usize,
+    /// Slices of the scene's paths.
+    pub(crate) paths: SmallVec<[Range<usize>; 1]>,
+}
+
+/// Adds everything that affects a primitive's pixels to a fingerprint, except
+/// its draw order. Orders shift when unrelated content changes, and the sequence
+/// of the fingerprints already covers them.
+trait Fingerprint {
+    /// Whole pixels the primitive may touch.
+    fn painted_area(&self) -> PixelArea;
+    fn write(&self, hasher: &mut FxHasher);
+}
+
+fn write_scaled(hasher: &mut FxHasher, values: impl IntoIterator<Item = ScaledPixels>) {
+    for value in values {
+        hasher.write_u32(value.0.to_bits());
+    }
+}
+
+fn write_bounds(hasher: &mut FxHasher, bounds: &Bounds<ScaledPixels>) {
+    let Bounds { origin, size } = bounds;
+    write_scaled(hasher, [origin.x, origin.y, size.width, size.height]);
+}
+
+fn write_corners(hasher: &mut FxHasher, corners: &Corners<ScaledPixels>) {
+    let Corners {
+        top_left,
+        top_right,
+        bottom_right,
+        bottom_left,
+    } = corners;
+    write_scaled(hasher, [*top_left, *top_right, *bottom_right, *bottom_left]);
+}
+
+fn write_color(hasher: &mut FxHasher, color: &Hsla) {
+    let Hsla { h, s, l, a } = color;
+    for value in [h, s, l, a] {
+        hasher.write_u32(value.to_bits());
+    }
+}
+
+fn write_background(hasher: &mut FxHasher, background: &Background) {
+    hasher.write_u32(background.tag as u32);
+    hasher.write_u32(background.color_space as u32);
+    write_color(hasher, &background.solid);
+    hasher.write_u32(background.gradient_angle_or_pattern_height.to_bits());
+    for stop in &background.colors {
+        write_color(hasher, &stop.color);
+        hasher.write_u32(stop.percentage.to_bits());
+    }
+}
+
+fn write_tile(hasher: &mut FxHasher, tile: &AtlasTile) {
+    let AtlasTile {
+        texture_id,
+        tile_id,
+        padding,
+        bounds: Bounds { origin, size },
+    } = tile;
+    texture_id.hash(hasher);
+    hasher.write_u32(tile_id.0);
+    hasher.write_u32(*padding);
+    for value in [origin.x, origin.y, size.width, size.height] {
+        hasher.write_i32(value.0);
+    }
+}
+
+impl Fingerprint for Shadow {
+    fn painted_area(&self) -> PixelArea {
+        // The shader draws the blur outside the bounds.
+        let blur = self.bounds.dilate(self.blur_radius * 3.0);
+        PixelArea::covering(blur.intersect(&self.content_mask.bounds))
+    }
+
+    fn write(&self, hasher: &mut FxHasher) {
+        let Self {
+            order: _,
+            blur_radius,
+            bounds,
+            corner_radii,
+            content_mask,
+            color,
+        } = self;
+        write_scaled(hasher, [*blur_radius]);
+        write_bounds(hasher, bounds);
+        write_corners(hasher, corner_radii);
+        write_bounds(hasher, &content_mask.bounds);
+        write_color(hasher, color);
+    }
+}
+
+impl Fingerprint for Quad {
+    fn painted_area(&self) -> PixelArea {
+        PixelArea::covering(self.bounds.intersect(&self.content_mask.bounds))
+    }
+
+    fn write(&self, hasher: &mut FxHasher) {
+        let Self {
+            order: _,
+            border_style,
+            bounds,
+            content_mask,
+            background,
+            border_color,
+            corner_radii,
+            border_widths,
+        } = self;
+        border_style.hash(hasher);
+        write_bounds(hasher, bounds);
+        write_bounds(hasher, &content_mask.bounds);
+        write_background(hasher, background);
+        write_color(hasher, border_color);
+        write_corners(hasher, corner_radii);
+        let Edges {
+            top,
+            right,
+            bottom,
+            left,
+        } = border_widths;
+        write_scaled(hasher, [*top, *right, *bottom, *left]);
+    }
+}
+
+impl Fingerprint for Path<ScaledPixels> {
+    fn painted_area(&self) -> PixelArea {
+        PixelArea::covering(self.clipped_bounds())
+    }
+
+    fn write(&self, hasher: &mut FxHasher) {
+        write_bounds(hasher, &self.bounds);
+        write_bounds(hasher, &self.content_mask.bounds);
+        write_background(hasher, &self.color);
+        for vertex in self.vertices.iter() {
+            let position = vertex.xy_position;
+            write_scaled(hasher, [position.x, position.y]);
+            hasher.write_u32(vertex.st_position.x.to_bits());
+            hasher.write_u32(vertex.st_position.y.to_bits());
+        }
+    }
+}
+
+impl Fingerprint for Underline {
+    fn painted_area(&self) -> PixelArea {
+        PixelArea::covering(self.bounds.intersect(&self.content_mask.bounds))
+    }
+
+    fn write(&self, hasher: &mut FxHasher) {
+        let Self {
+            order: _,
+            pad: _,
+            bounds,
+            content_mask,
+            color,
+            thickness,
+            wavy,
+        } = self;
+        write_bounds(hasher, bounds);
+        write_bounds(hasher, &content_mask.bounds);
+        write_color(hasher, color);
+        write_scaled(hasher, [*thickness]);
+        hasher.write_u32(*wavy);
+    }
+}
+
+impl Fingerprint for MonochromeSprite {
+    fn painted_area(&self) -> PixelArea {
+        PixelArea::covering(self.painted_bounds().intersect(&self.content_mask.bounds))
+    }
+
+    fn write(&self, hasher: &mut FxHasher) {
+        let Self {
+            order: _,
+            pad: _,
+            bounds,
+            content_mask,
+            color,
+            tile,
+            transformation,
+        } = self;
+        write_bounds(hasher, bounds);
+        write_bounds(hasher, &content_mask.bounds);
+        write_color(hasher, color);
+        write_tile(hasher, tile);
+        let [x, y] = transformation.rotation_scale;
+        for value in x.into_iter().chain(y).chain(transformation.translation) {
+            hasher.write_u32(value.to_bits());
+        }
+    }
+}
+
+impl Fingerprint for PolychromeSprite {
+    fn painted_area(&self) -> PixelArea {
+        PixelArea::covering(self.bounds.intersect(&self.content_mask.bounds))
+    }
+
+    fn write(&self, hasher: &mut FxHasher) {
+        let Self {
+            order: _,
+            pad: _,
+            grayscale,
+            opacity,
+            bounds,
+            content_mask,
+            corner_radii,
+            tile,
+        } = self;
+        hasher.write_u32(u32::from(*grayscale));
+        hasher.write_u32(opacity.to_bits());
+        write_bounds(hasher, bounds);
+        write_bounds(hasher, &content_mask.bounds);
+        write_corners(hasher, corner_radii);
+        write_tile(hasher, tile);
+    }
+}
+
+/// What a scene draws in each square tile of a window, in drawing sequence.
+/// Tiles with equal fingerprints have equal pixels.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct TileFingerprints {
+    width: u32,
+    height: u32,
+    columns: usize,
+    tiles: Vec<u64>,
+}
+
+#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+impl TileFingerprints {
+    fn new(width: u32, height: u32) -> Self {
+        let columns = width.div_ceil(DAMAGE_TILE_SIZE) as usize;
+        let rows = height.div_ceil(DAMAGE_TILE_SIZE) as usize;
+        Self {
+            width,
+            height,
+            columns,
+            tiles: vec![0; columns * rows],
+        }
+    }
+
+    fn extend(&mut self, primitives: &[impl Fingerprint], kind: u64) -> Option<()> {
+        let tile = |edge: f32| (edge.max(0.0) / DAMAGE_TILE_SIZE as f32) as usize;
+        for primitive in primitives {
+            let area = primitive.painted_area();
+            if !area.is_finite() {
+                return None;
+            }
+            if area.is_empty() {
+                continue;
+            }
+            let mut hasher = FxHasher::default();
+            hasher.write_u64(kind);
+            primitive.write(&mut hasher);
+            let fingerprint = hasher.finish();
+            let columns = tile(area.left)..(tile(area.right - 1.0) + 1).min(self.columns);
+            let rows = tile(area.top)..tile(area.bottom - 1.0) + 1;
+            if area.right <= 0.0 || area.bottom <= 0.0 || columns.is_empty() {
+                continue;
+            }
+            for row in self
+                .tiles
+                .chunks_exact_mut(self.columns)
+                .take(rows.end)
+                .skip(rows.start)
+            {
+                for tile in &mut row[columns.clone()] {
+                    *tile =
+                        (tile.rotate_left(23) ^ fingerprint).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// Separate areas that cover every tile that differs from `picture`, or
+    /// `None` if redrawing them would not be worth it.
+    fn damage_since(&self, picture: &Self) -> Option<Vec<PixelArea>> {
+        if (self.width, self.height) != (picture.width, picture.height) {
+            return None;
+        }
+        // Tile ranges as columns and rows.
+        let mut areas: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+        for (row, (tiles, before)) in self
+            .tiles
+            .chunks_exact(self.columns.max(1))
+            .zip(picture.tiles.chunks_exact(self.columns.max(1)))
+            .enumerate()
+        {
+            let mut column = 0;
+            while column < self.columns {
+                let start = column;
+                while column < self.columns && tiles[column] != before[column] {
+                    column += 1;
+                }
+                if column == start {
+                    column += 1;
+                    continue;
+                }
+                match areas
+                    .iter_mut()
+                    .find(|(columns, rows)| *columns == (start..column) && rows.end == row)
+                {
+                    Some((_, rows)) => rows.end = row + 1,
+                    None => areas.push((start..column, row..row + 1)),
+                }
+            }
+        }
+        if areas.len() > MAX_DAMAGE_AREAS {
+            // Join whole bands of rows, because areas must not overlap.
+            let mut bands: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+            areas.sort_by_key(|(_, rows)| rows.start);
+            for (columns, rows) in areas {
+                match bands.last_mut() {
+                    Some((band_columns, band_rows)) if rows.start < band_rows.end => {
+                        *band_columns = join(band_columns, &columns);
+                        *band_rows = join(band_rows, &rows);
+                    }
+                    _ => bands.push((columns, rows)),
+                }
+            }
+            while bands.len() > MAX_DAMAGE_AREAS {
+                bands = bands
+                    .chunks(2)
+                    .map(|pair| {
+                        let (first, last) = (&pair[0], &pair[pair.len() - 1]);
+                        (join(&first.0, &last.0), join(&first.1, &last.1))
+                    })
+                    .collect();
+            }
+            areas = bands;
+        }
+        let damaged: usize = areas
+            .iter()
+            .map(|(columns, rows)| columns.len() * rows.len())
+            .sum();
+        if damaged * 2 > self.tiles.len() {
+            return None;
+        }
+        let edge =
+            |tile: usize, limit: u32| (tile as f32 * DAMAGE_TILE_SIZE as f32).min(limit as f32);
+        Some(
+            areas
+                .into_iter()
+                .map(|(columns, rows)| PixelArea {
+                    left: edge(columns.start, self.width),
+                    top: edge(rows.start, self.height),
+                    right: edge(columns.end, self.width),
+                    bottom: edge(rows.end, self.height),
+                })
+                .collect(),
+        )
+    }
+}
+
+fn join(a: &Range<usize>, b: &Range<usize>) -> Range<usize> {
+    a.start.min(b.start)..a.end.max(b.end)
+}
+
+/// How a renderer draws the retainable content of one frame.
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
 pub(crate) enum PrefixPicture {
     /// Draw its primitives as usual.
     Draw,
     /// Draw its primitives into the retained picture, then copy that.
     Store,
+    /// Redraw these separate areas of the retained picture, then copy that.
+    Redraw(Vec<PixelArea>),
     /// Copy the retained picture.
     Reuse,
 }
+
+/// Content and, if known, what it draws where.
+type FingerprintedContent = (UnchangedContentId, Option<Arc<TileFingerprints>>);
 
 /// Decides when a renderer's single retained picture is worth its cost.
 #[derive(Default)]
 #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
 pub(crate) struct PrefixPictureCache {
-    previous: Option<UnchangedContentId>,
+    previous: Option<FingerprintedContent>,
     /// Frames in a row that showed `previous`.
     shown_frames: u32,
-    stored: Option<UnchangedContentId>,
+    stored: Option<FingerprintedContent>,
     unused_frames: u32,
 }
 
 #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
 impl PrefixPictureCache {
-    /// Storing costs a window-sized copy, so wait until several frames in a
-    /// row carry the same content. Content that keeps changing is never stored.
-    pub(crate) fn next_frame(&mut self, id: Option<UnchangedContentId>) -> PrefixPicture {
-        if self.previous != id {
-            self.previous = id;
+    /// A small change redraws only its area of the picture. Otherwise storing
+    /// costs a window-sized copy, so wait until the content settles: until it
+    /// changes little, or several frames in a row show it. Content that keeps
+    /// changing in most of the window is never stored.
+    ///
+    /// `fingerprints` is called only for content that differs from both the
+    /// picture and the previous frame.
+    pub(crate) fn next_frame(
+        &mut self,
+        id: Option<UnchangedContentId>,
+        fingerprints: impl FnOnce() -> Option<TileFingerprints>,
+    ) -> PrefixPicture {
+        let same_id = |content: &Option<FingerprintedContent>| {
+            content.as_ref().map(|(content, _)| *content) == id
+        };
+        let mut settled = false;
+        if !same_id(&self.previous) {
             self.shown_frames = 0;
+            let content = id.map(|id| {
+                let tiles = match &self.stored {
+                    Some((stored, tiles)) if *stored == id => tiles.clone(),
+                    _ => fingerprints().map(Arc::new),
+                };
+                (id, tiles)
+            });
+            settled = damage(&content, &self.previous).is_some();
+            self.previous = content;
         }
         let shown_before = self.shown_frames;
         self.shown_frames = self.shown_frames.saturating_add(1);
-        if id.is_some() && id == self.stored {
-            self.unused_frames = 0;
-            return PrefixPicture::Reuse;
-        }
-        if id.is_some_and(|id| shown_before >= id.frames_before_storing()) {
-            self.unused_frames = 0;
-            self.stored = id;
-            return PrefixPicture::Store;
-        }
+        let Some(id) = id else {
+            return self.draw_without_picture();
+        };
+        let picture = if same_id(&self.stored) {
+            PrefixPicture::Reuse
+        } else if let Some(areas) = damage(&self.previous, &self.stored) {
+            if areas.is_empty() {
+                PrefixPicture::Reuse
+            } else {
+                PrefixPicture::Redraw(areas)
+            }
+        } else if settled || shown_before >= id.frames_before_storing() {
+            PrefixPicture::Store
+        } else {
+            return self.draw_without_picture();
+        };
+        self.unused_frames = 0;
+        self.stored.clone_from(&self.previous);
+        picture
+    }
+
+    fn draw_without_picture(&mut self) -> PrefixPicture {
         self.unused_frames = self.unused_frames.saturating_add(1);
         if self.unused_frames >= MAX_UNUSED_PICTURE_FRAMES {
             self.stored = None;
@@ -719,6 +1172,16 @@ impl PrefixPictureCache {
     pub(crate) fn holds_picture(&self) -> bool {
         self.stored.is_some()
     }
+}
+
+/// Areas to redraw to turn `before` into `after`, if they are small and known.
+fn damage(
+    after: &Option<FingerprintedContent>,
+    before: &Option<FingerprintedContent>,
+) -> Option<Vec<PixelArea>> {
+    let (_, after) = after.as_ref()?;
+    let (_, before) = before.as_ref()?;
+    after.as_ref()?.damage_since(before.as_ref()?)
 }
 
 /// Areas a renderer copies from the intermediate texture for one path batch.
@@ -787,12 +1250,12 @@ fn pack_areas(areas: &[PixelArea], width: f32, height: f32) -> Option<Vec<Point<
 }
 
 /// Whole pixels touched by a primitive.
-#[derive(Clone, Copy, Debug)]
-struct PixelArea {
-    left: f32,
-    top: f32,
-    right: f32,
-    bottom: f32,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PixelArea {
+    pub(crate) left: f32,
+    pub(crate) top: f32,
+    pub(crate) right: f32,
+    pub(crate) bottom: f32,
 }
 
 impl PixelArea {
@@ -805,12 +1268,16 @@ impl PixelArea {
         }
     }
 
-    fn width(&self) -> f32 {
+    pub(crate) fn width(&self) -> f32 {
         self.right - self.left
     }
 
-    fn height(&self) -> f32 {
+    pub(crate) fn height(&self) -> f32 {
         self.bottom - self.top
+    }
+
+    fn is_empty(&self) -> bool {
+        self.width() <= 0.0 || self.height() <= 0.0
     }
 
     fn is_finite(&self) -> bool {
@@ -826,7 +1293,7 @@ impl PixelArea {
         }
     }
 
-    fn bounds(&self) -> Bounds<ScaledPixels> {
+    pub(crate) fn bounds(&self) -> Bounds<ScaledPixels> {
         Bounds {
             origin: point(ScaledPixels(self.left), ScaledPixels(self.top)),
             size: Size {
@@ -1153,6 +1620,31 @@ pub(crate) enum PrimitiveBatch<'a> {
         sprites: &'a [PolychromeSprite],
     },
     Surfaces(&'a [PaintSurface]),
+}
+
+#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+impl PrimitiveBatch<'_> {
+    /// Whether the batch draws in any of the areas. No damage means everywhere.
+    pub(crate) fn touches(&self, damage: Option<&[PixelArea]>) -> bool {
+        fn any(primitives: &[impl Fingerprint], damage: &[PixelArea]) -> bool {
+            primitives.iter().any(|primitive| {
+                let area = primitive.painted_area();
+                damage.iter().any(|damage| !area.is_disjoint(damage))
+            })
+        }
+        let Some(damage) = damage else {
+            return true;
+        };
+        match self {
+            Self::Shadows(shadows) => any(shadows, damage),
+            Self::Quads(quads) => any(quads, damage),
+            Self::Paths(paths) => any(paths, damage),
+            Self::Underlines(underlines) => any(underlines, damage),
+            Self::MonochromeSprites { sprites, .. } => any(sprites, damage),
+            Self::PolychromeSprites { sprites, .. } => any(sprites, damage),
+            Self::Surfaces(_) => true,
+        }
+    }
 }
 
 #[derive(Default, Debug, Clone)]
@@ -2404,8 +2896,8 @@ mod replay_verification {
             "unchanged prefix did not separate earlier and later drawing",
         )?;
         require(
-            scene.path_passes(&(0..prefix.end)) == [0..1]
-                && scene.path_passes(&(prefix.end..DrawOrder::MAX)) == [1..2],
+            path_ranges(&scene, &(0..prefix.end), None) == [0..1]
+                && path_ranges(&scene, &(prefix.end..DrawOrder::MAX), None) == [1..2],
             "path passes crossed the unchanged prefix",
         )?;
         require(
@@ -2437,12 +2929,173 @@ mod replay_verification {
         )
     }
 
+    fn verify_tile_damage() -> Result<(), String> {
+        const WIDTH: u32 = 640;
+        const HEIGHT: u32 = 400;
+        // Each entry is a kind, an id that sets the color, and x, y, width and height.
+        type Item = (usize, u32, [f32; 4]);
+        let tiles = |items: &[Item], drawn: u64| {
+            let mask = bounds(0.0, 0.0, WIDTH as f32, HEIGHT as f32, 1.0);
+            let mut scene = Scene::default();
+            for (kind, id, [x, y, width, height]) in items {
+                let area = bounds(*x, *y, *width, *height, 1.0);
+                scene.insert_primitive(primitive(*kind, *id, area, mask));
+            }
+            scene.finish();
+            scene.identify_drawn_frame(drawn);
+            let content = scene.retainable_content()?;
+            scene.tile_fingerprints(content, WIDTH, HEIGHT)
+        };
+        let damage = |after: &[Item], before: &[Item]| {
+            let areas = tiles(after, 2)?.damage_since(&tiles(before, 1)?)?;
+            Some(
+                areas
+                    .iter()
+                    .map(|area| [area.left, area.top, area.right, area.bottom])
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let background = (1, 0, [0.0, 0.0, 640.0, 400.0]);
+        for kind in 0..5 {
+            let before = [background, (kind, 1, [70.0, 70.0, 20.0, 20.0])];
+            require(
+                damage(&before, &before) == Some(vec![]),
+                "unchanged content was damaged",
+            )?;
+            require(
+                damage(&before[..1], &before) == Some(vec![[64.0, 64.0, 128.0, 128.0]]),
+                "removed primitive did not damage exactly its tile",
+            )?;
+            require(
+                damage(&[background, (kind, 9, before[1].2)], &before)
+                    == Some(vec![[64.0, 64.0, 128.0, 128.0]]),
+                "recolored primitive did not damage exactly its tile",
+            )?;
+            require(
+                damage(
+                    &[background, (kind, 1, [330.0, 330.0, 20.0, 20.0])],
+                    &before,
+                ) == Some(vec![
+                    [64.0, 64.0, 128.0, 128.0],
+                    [320.0, 320.0, 384.0, 384.0],
+                ]),
+                "moved primitive did not damage where it was and is",
+            )?;
+        }
+        // The blur of a shadow reaches outside its bounds.
+        require(
+            damage(
+                &[background, (0, 1, [130.0, 70.0, 20.0, 20.0])],
+                &[background],
+            ) == Some(vec![[64.0, 64.0, 192.0, 128.0]]),
+            "shadow blur was not damaged",
+        )?;
+        let image = [background, (5, 1, [70.0, 70.0, 20.0, 20.0])];
+        require(
+            damage(&image, &image) == Some(vec![[64.0, 64.0, 128.0, 128.0]]),
+            "repainted image was treated as unchanged",
+        )?;
+        let (below, above) = (
+            (1, 1, [70.0, 70.0, 20.0, 20.0]),
+            (1, 2, [80.0, 80.0, 20.0, 20.0]),
+        );
+        require(
+            damage(&[background, above, below], &[background, below, above])
+                == Some(vec![[64.0, 64.0, 128.0, 128.0]]),
+            "changed drawing sequence was not damaged",
+        )?;
+        require(
+            damage(&[(1, 3, background.2)], &[background]).is_none(),
+            "a change of the whole window was redrawn in parts",
+        )?;
+        // The last row and column of tiles end at the window's edge.
+        require(
+            damage(
+                &[background, (1, 1, [630.0, 390.0, 50.0, 50.0])],
+                &[background],
+            ) == Some(vec![[576.0, 384.0, 640.0, 400.0]]),
+            "damage left the window",
+        )?;
+        // Scattered changes are joined, but the areas must stay separate.
+        let mut scattered = vec![background];
+        for index in 0..12_u32 {
+            let (column, row) = (index % 4 * 2, index / 4 * 2);
+            let position = [
+                column as f32 * 64.0 + 5.0,
+                row as f32 * 64.0 + 5.0,
+                9.0,
+                9.0,
+            ];
+            scattered.push((1, index + 1, position));
+        }
+        let joined = tiles(&scattered, 2)
+            .zip(tiles(&scattered[..1], 1))
+            .and_then(|(after, before)| after.damage_since(&before));
+        require(
+            joined.is_some_and(|areas| {
+                areas.len() <= MAX_DAMAGE_AREAS
+                    && areas.iter().enumerate().all(|(index, area)| {
+                        areas[..index].iter().all(|other| area.is_disjoint(other))
+                    })
+                    && scattered[1..].iter().all(|(_, _, [x, y, ..])| {
+                        areas.iter().any(|area| {
+                            area.left <= *x && *x < area.right && area.top <= *y && *y < area.bottom
+                        })
+                    })
+            }),
+            "joined damage overlapped or missed a change",
+        )?;
+
+        // The picture follows small changes and waits out large ones.
+        let small = |id| vec![background, (1, id, [70.0, 70.0, 20.0, 20.0])];
+        let large = |id| vec![(1, id, background.2)];
+        let mut cache = PrefixPictureCache::default();
+        let mut run = |drawn: u64, items: &[Item]| {
+            let id = UnchangedContentId { view: None, drawn };
+            cache.next_frame(Some(id), || tiles(items, drawn))
+        };
+        let area = PixelArea {
+            left: 64.0,
+            top: 64.0,
+            right: 128.0,
+            bottom: 128.0,
+        };
+        let redraw = || PrefixPicture::Redraw(vec![area]);
+        let pictures = [
+            run(1, &small(1)),
+            run(2, &small(2)),
+            run(2, &small(2)),
+            run(3, &small(3)),
+            run(4, &small(3)),
+            run(5, &large(50)),
+            run(6, &large(60)),
+            run(7, &small(4)),
+            run(8, &small(3)),
+        ];
+        use PrefixPicture::{Draw, Reuse, Store};
+        let expected = [
+            Draw,
+            Store,
+            Reuse,
+            redraw(),
+            Reuse,
+            Draw,
+            Draw,
+            redraw(),
+            redraw(),
+        ];
+        require(
+            pictures == expected,
+            &format!("picture did not follow the content: {pictures:?}"),
+        )
+    }
+
     fn verify_prefix_picture_cache() -> Result<(), String> {
         use PrefixPicture::{Draw, Reuse, Store};
         let mut cache = PrefixPictureCache::default();
         let mut run = |frames: &[(Option<u64>, PrefixPicture)], message: &str| {
             frames.iter().try_for_each(|(painted, expected)| {
-                let picture = cache.next_frame(painted.map(content_id));
+                let picture = cache.next_frame(painted.map(content_id), || None);
                 require(picture == *expected, message)
             })
         };
@@ -2482,7 +3135,7 @@ mod replay_verification {
                     view: None,
                     drawn: *drawn,
                 };
-                require(cache.next_frame(Some(id)) == *expected, message)
+                require(cache.next_frame(Some(id), || None) == *expected, message)
             })
         };
         show(
@@ -2494,7 +3147,7 @@ mod replay_verification {
             "scene drawn at half the display rate was stored",
         )?;
         for _ in 0..MAX_UNUSED_PICTURE_FRAMES {
-            cache.next_frame(None);
+            cache.next_frame(None, || None);
         }
         require(!cache.holds_picture(), "unused picture was kept")
     }
@@ -2586,6 +3239,50 @@ mod replay_verification {
         )
     }
 
+    /// Slices of paths in the passes, in sequence.
+    fn path_ranges(
+        scene: &Scene,
+        orders: &Range<DrawOrder>,
+        damage: Option<&[PixelArea]>,
+    ) -> Vec<Range<usize>> {
+        let passes = scene.path_passes(orders, damage);
+        passes.into_iter().flat_map(|pass| pass.paths).collect()
+    }
+
+    fn verify_damaged_path_passes() -> Result<(), String> {
+        let mask = bounds(0.0, 0.0, 200.0, 200.0, 1.0);
+        let mut scene = Scene::default();
+        // A quad over each path and under the next one separates the batches.
+        for (id, x) in [10.0, 60.0, 110.0].into_iter().enumerate() {
+            let path = bounds(x, 10.0, 20.0, 20.0, 1.0);
+            let quad = bounds(x, 10.0, 60.0, 20.0, 1.0);
+            scene.insert_primitive(primitive(2, id as u32, path, mask));
+            scene.insert_primitive(primitive(1, id as u32, quad, mask));
+        }
+        scene.finish();
+        let area = |left, right| PixelArea {
+            left,
+            top: 0.0,
+            right,
+            bottom: 64.0,
+        };
+        let passes = |damage: &[PixelArea]| scene.path_passes(&ALL_DRAW_ORDERS, Some(damage));
+        let pass = |batches, paths: &[Range<usize>]| PathPass {
+            batches,
+            paths: paths.iter().cloned().collect(),
+        };
+        require(
+            scene.path_passes(&ALL_DRAW_ORDERS, None) == [pass(3, &[0..3])],
+            "separate path batches did not share a pass",
+        )?;
+        require(
+            passes(&[area(0.0, 64.0), area(128.0, 192.0)]) == [pass(3, &[0..3])]
+                && passes(&[area(0.0, 20.0), area(120.0, 192.0)]) == [pass(2, &[0..1, 2..3])]
+                && passes(&[area(150.0, 192.0)]).is_empty(),
+            "path pass did not match the damaged batches",
+        )
+    }
+
     fn verify_path_passes() -> Result<(), String> {
         const QUAD: usize = 1;
         const PATH: usize = 2;
@@ -2603,7 +3300,7 @@ mod replay_verification {
                 .batches()
                 .filter(|batch| matches!(batch, PrimitiveBatch::Paths(_)))
                 .count();
-            (batches, scene.path_passes(&ALL_DRAW_ORDERS))
+            (batches, path_ranges(&scene, &ALL_DRAW_ORDERS, None))
         };
         let split = |second: [f32; 4]| {
             passes(&[
@@ -2657,10 +3354,12 @@ mod replay_verification {
         verify_disjoint_path_pair()?;
         verify_rounded_replay_envelope()?;
         verify_path_passes()?;
+        verify_damaged_path_passes()?;
         verify_packed_paths()?;
         verify_unchanged_prefix()?;
         verify_retainable_content()?;
         verify_prefix_picture_cache()?;
+        verify_tile_damage()?;
         for scale in [1.0, 2.0] {
             for seed in 1..=12 {
                 let (previous, range) = source(scale, seed);

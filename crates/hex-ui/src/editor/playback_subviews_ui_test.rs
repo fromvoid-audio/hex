@@ -217,13 +217,13 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
             .unwrap_or(1)
     });
 
-    // A fully painted window can be shown again from one retained picture. Each
-    // paint needs its own identity, or an old picture could be shown.
+    // The renderer keeps the editor's pixels. Each paint of the editor needs its
+    // own identity, or an old picture could be shown.
     let painted_frames = [(); 2].map(|()| {
         visual.refresh().unwrap();
         visual.run_until_parked();
-        let frame = visual.update(|window, _| window.retained_scene_frame());
-        frame.expect("painted scene is retainable")
+        let frame = visual.update(|window, _| window.retained_content_frame());
+        frame.expect("painted editor is retainable")
     });
     assert_ne!(painted_frames[0], painted_frames[1]);
 
@@ -237,6 +237,7 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
     let mut saw_track_fill = px(0.0);
     let mut saw_output_fill = px(0.0);
     let mut arrangement_root_redraw = false;
+    let mut retained_frame = None;
 
     for tick in 1_u64..=40 {
         let peak = if tick <= 20 {
@@ -275,10 +276,11 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
             prefix.is_some_and(|(editor, live)| editor > live && live > 0),
             "tick {tick} did not separate the reused editor from live drawing: {prefix:?}"
         );
+        let painted = visual.update(|window, _| window.retained_content_frame());
         assert_eq!(
-            visual.update(|window, _| window.retained_scene_frame()),
-            None,
-            "tick {tick} retained the live drawing with the editor"
+            painted,
+            *retained_frame.get_or_insert(painted),
+            "tick {tick} changed the identity of the reused editor"
         );
 
         if let Some(fill) = visual.debug_bounds(track_fill_selector) {

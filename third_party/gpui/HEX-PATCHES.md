@@ -730,3 +730,20 @@ before, and adding a primitive drops the identity. The fixture behind
 is a test-support query.
 Confined to `src/scene.rs`, `src/view.rs`, `src/window.rs` and
 `src/platform/blade/blade_renderer.rs`.
+
+25 December 2026 partial picture redraws (alignment bucket 2, rendering). A
+repaint of the cached view redrew every primitive, usually for a small change.
+`Scene::tile_fingerprints` hashes what the retainable content draws in each
+64-pixel tile, in drawing sequence. `PrefixPictureCache` compares that with the
+picture and with the previous frame. If at most half of the window differs, Blade
+clears the differing areas of the picture and draws into them, limited by scissor
+rectangles. There are at most eight areas and they never overlap. Otherwise the
+earlier rules for drawing and storing apply. Path batches keep their grouping and
+position, so pixels are unchanged. Images count as changed when painted again,
+because an atlas can reuse the place of a dropped image. A cached view is now
+marked as unchanged content after painting as well as after reuse. The fixture
+behind `verify_cached_scene_replay` covers fingerprints, areas, path passes and
+the picture policy. `Window::retained_content_frame`, a test-support query,
+replaces `Window::retained_scene_frame`.
+Confined to `src/scene.rs`, `src/view.rs`, `src/window.rs` and
+`src/platform/blade/blade_renderer.rs`.
