@@ -95,7 +95,7 @@ fn toolbar_roundtrip_fades_audio_and_midi_without_activation_selection_or_histor
         });
     });
     visual.run_until_parked();
-    for key in ["right", "shift-right", "cmd-shift-m"] {
+    for key in ["right", "shift-right", "cmd-shift-m", "i"] {
         visual.simulate_keystrokes(key);
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
@@ -120,6 +120,44 @@ fn toolbar_roundtrip_fades_audio_and_midi_without_activation_selection_or_histor
             Some(fills[i])
         );
     }
+}
+
+#[gpui::test]
+fn automation_timeline_adds_locator_at_selection_start(cx: &mut TestAppContext) {
+    let (handle, editor, audio, _, _files) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    click(&mut visual, audio, false);
+    toggle_toolbar(&mut visual);
+    let before = editor.update(&mut visual, |view, cx| {
+        let project = &view.state.as_ref().unwrap().project;
+        let track = project.tracks()[0].id();
+        view.interaction.time_selection = Some(crate::editor::time_selection::TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 36_000,
+            end_frame: 12_000,
+        });
+        cx.notify();
+        project.snapshot().tracks
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("i");
+    pump(&editor, &mut visual);
+    let id = editor.read_with(&visual, |view, _| {
+        assert!(view.tracks.automation_view.enabled);
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(project.snapshot().tracks, before);
+        assert_eq!(project.arrangement_locators().len(), 1);
+        let locator = &project.arrangement_locators()[0];
+        assert_eq!(locator.frame(), 12_000);
+        locator.id()
+    });
+    assert!(
+        visual
+            .debug_bounds(selector("locator-play", id.value()))
+            .is_some()
+    );
 }
 
 #[gpui::test]
@@ -158,7 +196,8 @@ fn foreground_mode_blocks_single_clip_nudge_and_trim_with_root_or_header_focus(
         visual.simulate_keystrokes("cmd-r");
         visual.run_until_parked();
         editor.read_with(&visual, |v, _| assert!(v.tracks.name.is_editing()));
-        visual.simulate_keystrokes("a");
+        visual.simulate_keystrokes("a i");
+        pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| assert!(v.tracks.automation_view.enabled));
         visual.simulate_keystrokes("escape");
         editor.read_with(&visual, |v, _| {
