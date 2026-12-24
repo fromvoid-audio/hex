@@ -34,6 +34,33 @@ struct Lane {
 }
 #[derive(Deserialize)]
 struct Lanes(#[serde(deserialize_with = "lanes")] Vec<Lane>);
+// Schemas through 176 kept separate item ceilings. Their envelopes migrate
+// unchanged. Larger inventories require explicit capability and overwrite consent.
+pub(super) const LEGACY_TOUCH_SPANS: usize = 128;
+pub(super) const LEGACY_LANE_POINTS: usize = 1_024;
+pub(super) const LEGACY_TOUCH_STEPS: usize = 16_384;
+pub(super) const LEGACY_TOTAL_POINTS: usize = 65_536;
+pub(crate) fn requires_shared_budget(project: &Project) -> bool {
+    let mut total = 0;
+    for device in project.automation_devices() {
+        if device.automation().len() > 256 {
+            return true;
+        }
+        for lane in device.automation() {
+            let count = lane.point_count();
+            total += count;
+            if total > LEGACY_TOTAL_POINTS
+                || lane.points.len() > LEGACY_LANE_POINTS
+                || lane.touch.len() > LEGACY_TOUCH_SPANS
+                || count - lane.points.len() > LEGACY_TOUCH_STEPS
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(crate) fn bounded<'de, D, T>(d: D, limit: usize) -> Result<Vec<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -65,7 +92,7 @@ where
     d.deserialize_seq(Items(limit, std::marker::PhantomData))
 }
 pub(super) fn points<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Point>, D::Error> {
-    bounded(d, hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE)
+    bounded(d, LEGACY_LANE_POINTS)
 }
 fn lanes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Lane>, D::Error> {
     bounded_lanes(d, |lane: &Lane| lane.points.len())
@@ -95,9 +122,7 @@ where
                 count = count
                     .checked_add(self.0(&row))
                     .ok_or_else(|| serde::de::Error::custom("automation point count overflow"))?;
-                if rows.len() == hex_project::MAX_DEVICE_AUTOMATION_POINTS
-                    || count > hex_project::MAX_DEVICE_AUTOMATION_POINTS
-                {
+                if rows.len() == LEGACY_TOTAL_POINTS || count > LEGACY_TOTAL_POINTS {
                     return Err(serde::de::Error::custom(
                         "project device automation point limit reached",
                     ));
@@ -216,7 +241,7 @@ pub(crate) fn decode_value(mut value: serde_json::Value) -> Result<Project, Stor
         count = count
             .checked_add(row.points.len())
             .ok_or(StorageError::Invalid("automation point count overflow"))?;
-        if count > hex_project::MAX_DEVICE_AUTOMATION_POINTS {
+        if count > LEGACY_TOTAL_POINTS {
             return Err(StorageError::Invalid(
                 "project device automation point limit reached",
             ));

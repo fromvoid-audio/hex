@@ -16,12 +16,39 @@ pub use touch::{
     DeviceAutomationTouchSpan, DeviceAutomationTouchStep, MAX_DEVICE_AUTOMATION_TOUCH_SPANS,
 };
 
-pub const MAX_DEVICE_AUTOMATION_LANES: usize = 256;
-pub const MAX_DEVICE_AUTOMATION_POINTS_PER_LANE: usize = 1_024;
-/// Recorded touches have an independent lane budget. Authored point limits and
-/// the total project budget still apply; this is not a callback event budget.
-pub const MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE: usize = 16_384;
-pub const MAX_DEVICE_AUTOMATION_POINTS: usize = 65_536;
+/// Use the project document resource ceiling for retained automation too.
+/// Each collection can use the available space. The actual row, point, span
+/// and step storage is charged together before publication. No caller should
+/// preallocate the maxima: reserve only what the edit needs.
+pub const MAX_PROJECT_DOCUMENT_BYTES: usize = 512 * 1024 * 1024;
+pub const MAX_DEVICE_AUTOMATION_LANES: usize =
+    MAX_PROJECT_DOCUMENT_BYTES / size_of::<DeviceAutomation>();
+pub const MAX_DEVICE_AUTOMATION_POINTS_PER_LANE: usize =
+    MAX_PROJECT_DOCUMENT_BYTES / size_of::<AutomationPoint>();
+pub const MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE: usize =
+    MAX_PROJECT_DOCUMENT_BYTES / size_of::<DeviceAutomationTouchStep>();
+/// Work ceiling for control-side draft readers. Saved points share the
+/// byte budget above, including the surrounding lanes and touch spans.
+pub const MAX_DEVICE_AUTOMATION_POINTS: usize = MAX_DEVICE_AUTOMATION_POINTS_PER_LANE;
+
+/// Subtract logical payload bytes, independent of temporary Vec capacity.
+fn charge_inventory(remaining: &mut usize, lanes: &[DeviceAutomation]) -> Result<(), Invalid> {
+    let mut charge = |bytes| {
+        *remaining = remaining.checked_sub(bytes).ok_or(Invalid(
+            "device automation exceeds the project memory budget",
+        ))?;
+        Ok::<_, Invalid>(())
+    };
+    charge(size_of_val(lanes))?;
+    for lane in lanes {
+        charge(size_of_val(lane.points.as_slice()))?;
+        charge(size_of_val(lane.touch.as_slice()))?;
+        for span in &lane.touch {
+            charge(size_of_val(span.steps.as_slice()))?;
+        }
+    }
+    Ok(())
+}
 
 /// A finite normalized parameter value, including a canonical positive zero.
 /// Private representation makes Eq sound and prevents NaN entering authored state.
@@ -305,9 +332,12 @@ fn sample_on_scale(
 }
 
 pub fn validate_device_automation(lanes: &[DeviceAutomation]) -> Result<(), Invalid> {
-    if lanes.len() > MAX_DEVICE_AUTOMATION_LANES {
-        return Err(Invalid("device automation lane limit reached"));
-    }
+    let mut remaining = MAX_PROJECT_DOCUMENT_BYTES;
+    validate_inventory(lanes, &mut remaining)
+}
+
+fn validate_inventory(lanes: &[DeviceAutomation], remaining: &mut usize) -> Result<(), Invalid> {
+    charge_inventory(remaining, lanes)?;
     let mut previous = None;
     for lane in lanes {
         lane.target
@@ -331,7 +361,9 @@ pub fn validate_device_automation(lanes: &[DeviceAutomation]) -> Result<(), Inva
 }
 fn validate_points(points: &[AutomationPoint]) -> Result<(), Invalid> {
     if points.is_empty() || points.len() > MAX_DEVICE_AUTOMATION_POINTS_PER_LANE {
-        return Err(Invalid("device automation envelope needs 1..1024 points"));
+        return Err(Invalid(
+            "device automation envelope is empty or exceeds the project memory budget",
+        ));
     }
     if points.windows(2).any(|pair| pair[0].beat > pair[1].beat)
         || points.windows(3).any(|run| run[0].beat == run[2].beat)
@@ -542,9 +574,9 @@ impl Project {
         }) {
             return Err(Invalid("recorded touch requires a native effect target"));
         }
-        let mut total = 0usize;
+        let mut remaining = MAX_PROJECT_DOCUMENT_BYTES;
         for device in self.automation_devices() {
-            validate_device_automation(&device.automation)?;
+            validate_inventory(&device.automation, &mut remaining)?;
             for lane in &device.automation {
                 if !lane.touch.is_empty()
                     && device.state().type_id() == hex_plugin_state::TYPE_ID
@@ -556,17 +588,6 @@ impl Project {
                     return Err(Invalid("recorded touch requires a native effect target"));
                 }
                 validate_automation_class(lane, device.state())?;
-                total = total
-                    .checked_add(lane.points.len())
-                    .and_then(|n| {
-                        lane.touch
-                            .iter()
-                            .try_fold(n, |n, span| n.checked_add(span.steps.len()))
-                    })
-                    .ok_or(Invalid("automation point count overflow"))?;
-                if total > MAX_DEVICE_AUTOMATION_POINTS {
-                    return Err(Invalid("project device automation point limit reached"));
-                }
             }
         }
         Ok(())

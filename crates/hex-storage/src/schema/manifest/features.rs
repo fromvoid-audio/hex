@@ -361,6 +361,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
             refusal: "schemas before 162 cannot carry daw-wide modulation routes",
         },
     ),
+    SchemaFeature::manifest(
+        "device_automation_capacity",
+        crate::DEVICE_AUTOMATION_CAPACITY_SCHEMA_VERSION,
+        "older schema cannot save large automation inventories",
+        crate::schema::device_automation::requires_shared_budget,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 177 cannot carry device_automation_capacity",
+        },
+    ),
     SchemaFeature::legacy(
         "device_automation_touch",
         crate::DEVICE_AUTOMATION_TOUCH_SCHEMA_VERSION,

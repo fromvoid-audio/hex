@@ -20,12 +20,6 @@ impl DeviceAutomationReplacement {
     ) -> Result<Self, Invalid> {
         for rows in [&expected, &replacement] {
             validate_device_automation(rows)?;
-            let points = rows
-                .iter()
-                .try_fold(0usize, |count, row| count.checked_add(row.point_count()));
-            if points.is_none_or(|count| count > MAX_DEVICE_AUTOMATION_POINTS) {
-                return Err(Invalid("device automation point limit reached"));
-            }
         }
         Ok(Self {
             expected,
@@ -290,7 +284,7 @@ mod tests {
         assert_eq!(e.project().snapshot(), before);
     }
     #[test]
-    fn replacement_constructor_rejects_duplicate_targets_and_total_point_overflow() {
+    fn replacement_constructor_rejects_duplicate_targets_but_accepts_large_inventories() {
         let (e, device) = setup();
         let row = e.project().device(device).unwrap().automation()[0].clone();
         assert!(DeviceAutomationReplacement::new(vec![], vec![row.clone(), row]).is_err());
@@ -310,6 +304,6 @@ mod tests {
                 touch: vec![],
             })
             .collect();
-        assert!(DeviceAutomationReplacement::new(vec![], rows).is_err());
+        assert!(DeviceAutomationReplacement::new(vec![], rows).is_ok());
     }
 }

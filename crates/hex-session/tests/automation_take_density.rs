@@ -1,4 +1,4 @@
-//! Real durable draft overflow and custody at the Session/Storage boundary.
+//! Real dense durable draft adoption and custody at the Session/Storage boundary.
 use hex_project::{
     AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, Command, Created,
     DeviceAutomationTarget, Editor, Project,
@@ -34,7 +34,7 @@ impl Drop for Files {
 }
 
 #[test]
-fn over_budget_recorded_density_retains_exact_source_and_draft_without_truncation() {
+fn large_recorded_take_preserves_every_transition_and_retains_the_original_draft() {
     let files = Files::new();
     let path = files.0.join("capture.hex-automation-draft");
     let state = hex_plugin_state::encode(hex_plugin_state::State {
@@ -93,7 +93,7 @@ fn over_budget_recorded_density_retains_exact_source_and_draft_without_truncatio
         transport_epoch: 1,
         gesture_serial: 1,
     };
-    let events: Vec<_> = (0..=hex_project::MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE as u64)
+    let events: Vec<_> = (0..=16_384)
         .map(|frame| AppliedEvent {
             sequence: frame + 1,
             performance_frame: frame,
@@ -133,9 +133,48 @@ fn over_budget_recorded_density_retains_exact_source_and_draft_without_truncatio
     )
     .unwrap();
     let original = fs::read(&path).unwrap();
-    let error =
-        prepare_device_take_adoption_on_control(&session, None, &mut take, stamp).unwrap_err();
-    assert!(error.contains("touch point budget"), "{error}");
+    let command =
+        prepare_device_take_adoption_on_control(&session, None, &mut take, stamp).unwrap();
+    editor.execute(command).unwrap();
+    let lane = editor
+        .project()
+        .device(device)
+        .unwrap()
+        .automation_target(target)
+        .unwrap();
+    let [span] = lane.touch.as_slice() else {
+        panic!("expected one continuous take")
+    };
+    assert_eq!(span.steps.len(), events.len());
+    for (step, event) in span.steps.iter().zip(&events) {
+        assert_eq!(step.value, event.value);
+        assert_eq!(
+            editor
+                .project()
+                .tempo_map()
+                .beat_to_frame(step.beat)
+                .unwrap(),
+            event.content_frame
+        );
+    }
+    assert_eq!(
+        hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap(),
+        *editor.project()
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(
+        prepare_device_take_adoption_on_control(
+            &session,
+            None,
+            &mut take,
+            DraftProvenance {
+                editor_revision: stamp.editor_revision + 1,
+                ..stamp
+            }
+        )
+        .is_err()
+    );
     assert_eq!(session.project(), &before);
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(take.event_count(), events.len() as u64);

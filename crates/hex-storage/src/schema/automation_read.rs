@@ -139,7 +139,7 @@ pub(crate) fn decode_value(mut value: Value) -> Result<Project, StorageError> {
     let mut selections = BTreeMap::new();
     for host in [false, true] {
         for row in rows(&mut value, host)? {
-            if selections.len() == hex_project::MAX_DEVICE_AUTOMATION_POINTS {
+            if selections.len() == crate::schema::device_automation::LEGACY_TOTAL_POINTS {
                 return Err(StorageError::Invalid(
                     "automation selection inventory limit reached",
                 ));

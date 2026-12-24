@@ -692,7 +692,7 @@ fn section_copies_carry_base_and_touch_automation_at_the_final_insertion() {
 }
 
 #[test]
-fn section_copy_refuses_real_point_overflow_without_spending_capacity_on_holds() {
+fn section_copy_keeps_all_dense_points_without_spending_capacity_on_holds() {
     let (mut editor, _, device) = fixture();
     let Created::ArrangementSection(section) = editor
         .execute(Command::from(
@@ -710,7 +710,7 @@ fn section_copy_refuses_real_point_overflow_without_spending_capacity_on_holds()
     let parameter = ParameterId::from_static(1);
     let length = BeatTime::from_quarters(4).unwrap().raw();
     for offset in [0, length * 2] {
-        let points = (0..MAX_DEVICE_AUTOMATION_POINTS_PER_LANE)
+        let points = (0..1_024)
             .map(|tick| AutomationPoint {
                 beat: BeatTime::from_raw(offset + tick as u64),
                 ..point(0, 0.5, AutomationInterpolation::Step)
@@ -725,81 +725,57 @@ fn section_copy_refuses_real_point_overflow_without_spending_capacity_on_holds()
                 },
             ))
             .unwrap();
-        let before = editor.project().snapshot();
-        let result = editor.execute(Command::from(
-            crate::SectionCommand::DuplicateArrangementSection(section),
-        ));
+        let mut before = editor.project().snapshot();
+        editor
+            .execute(Command::from(
+                crate::SectionCommand::DuplicateArrangementSection(section),
+            ))
+            .unwrap();
+        let lane = &editor.project().device(device).unwrap().automation()[0];
         if offset == 0 {
-            assert_eq!(
-                result.unwrap_err().0,
-                "device automation section edit exceeds the lane point limit"
-            );
+            assert!(lane.points.len() >= 2_048);
+            // Undo keeps the new section ID reserved.
+            before.next_id += 1;
+            assert!(editor.undo());
             assert_eq!(editor.project().snapshot(), before);
         } else {
-            result.unwrap();
-            let lane = &editor.project().device(device).unwrap().automation()[0];
-            assert_eq!(lane.points.len(), MAX_DEVICE_AUTOMATION_POINTS_PER_LANE);
+            assert_eq!(lane.points.len(), 1_024);
             assert_eq!(lane.points[0].beat.raw(), offset + length);
         }
     }
 }
 
 #[test]
-fn malformed_snapshot_limits_are_checked_at_the_canonical_boundary() {
-    let (e, _, _) = fixture();
-    let initial = e.project().snapshot();
+fn devices_and_lanes_share_one_checked_automation_budget() {
+    let (editor, _, _) = fixture();
+    let mut snapshot = editor.project().snapshot();
     let one = point(0, 0.5, AutomationInterpolation::Step);
-    let mut snapshot = initial.clone();
-    snapshot.tracks[0].devices[0].automation = (1..=257)
+    let rows: Vec<_> = (1..=257)
         .map(|id| DeviceAutomation {
             touch: Vec::new(),
             vst3_class: None,
-            read_selection: crate::AutomationReadSelection::Authored,
-            target: hex_lattice_contract::DeviceAutomationTarget::Parameter(
-                ParameterId::new(id).unwrap(),
-            ),
-            points: vec![one],
+            read_selection: AutomationReadSelection::Authored,
+            target: DeviceAutomationTarget::Parameter(ParameterId::new(id).unwrap()),
+            points: (0..if id <= 65 { 1_025 } else { 1 })
+                .map(|tick| AutomationPoint {
+                    beat: BeatTime::from_raw(tick),
+                    ..one
+                })
+                .collect(),
         })
         .collect();
-    assert!(Project::from_snapshot(snapshot).is_err());
-    let dense: Vec<_> = (0..1024)
-        .map(|index| AutomationPoint {
-            beat: BeatTime::from_raw(index),
-            ..one
-        })
-        .collect();
-    let mut snapshot = initial.clone();
-    snapshot.tracks[0].devices[0].automation = (1..=65)
-        .map(|id| DeviceAutomation {
-            touch: Vec::new(),
-            vst3_class: None,
-            read_selection: crate::AutomationReadSelection::Authored,
-            target: hex_lattice_contract::DeviceAutomationTarget::Parameter(
-                ParameterId::new(id).unwrap(),
-            ),
-            points: dense.clone(),
-        })
-        .collect();
-    assert!(
-        Project::from_snapshot(snapshot).is_err(),
-        "aggregate point budget applies even to valid individual lanes"
+    let bytes = size_of_val(rows.as_slice()) + (65 * 1_025 + 192) * size_of::<AutomationPoint>();
+    let mut remaining = bytes;
+    validate_inventory(&rows[..65], &mut remaining).unwrap();
+    validate_inventory(&rows[65..], &mut remaining).unwrap();
+    assert_eq!(remaining, 0);
+    let mut short = bytes - 1;
+    assert!(validate_inventory(&rows, &mut short).is_err());
+    snapshot.tracks[0].devices[0].automation = rows;
+    assert_eq!(
+        Project::from_snapshot(snapshot.clone()).unwrap().snapshot(),
+        snapshot
     );
-    let mut too_many = dense;
-    too_many.push(AutomationPoint {
-        beat: BeatTime::from_raw(1024),
-        ..one
-    });
-    let mut snapshot = initial;
-    snapshot.tracks[0].devices[0].automation = vec![DeviceAutomation {
-        touch: Vec::new(),
-        vst3_class: None,
-        read_selection: crate::AutomationReadSelection::Authored,
-        target: hex_lattice_contract::DeviceAutomationTarget::Parameter(
-            ParameterId::new(1).unwrap(),
-        ),
-        points: too_many,
-    }];
-    assert!(Project::from_snapshot(snapshot).is_err());
 }
 #[test]
 fn clearing_an_unassigned_parameter_preserves_redo_and_does_not_assign_a_lane() {
@@ -1188,10 +1164,10 @@ fn invalid_manual_target_sets_and_missing_lane_preserve_state_selection_and_redo
 }
 
 #[test]
-fn base_selection_retains_authored_evaluation_and_still_enforces_point_bounds() {
+fn base_selection_retains_authored_evaluation_and_allows_a_longer_curve() {
     let (mut e, _, device) = fixture();
     let target = DeviceAutomationTarget::Parameter(ParameterId::from_static(1));
-    let retained: Vec<_> = (0..MAX_DEVICE_AUTOMATION_POINTS_PER_LANE)
+    let retained: Vec<_> = (0..1_024)
         .map(|i| AutomationPoint {
             beat: BeatTime::from_raw(i as u64),
             value: AutomationValue::new(0.5).unwrap(),
@@ -1229,22 +1205,30 @@ fn base_selection_retains_authored_evaluation_and_still_enforces_point_bounds() 
         before.device(device).unwrap().reading_automation().count(),
         0
     );
-    let mut oversized = retained;
-    oversized.push(AutomationPoint {
-        beat: BeatTime::from_raw(MAX_DEVICE_AUTOMATION_POINTS_PER_LANE as u64),
-        value: AutomationValue::new(0.5).unwrap(),
+    let mut extended = retained;
+    extended.push(AutomationPoint {
+        beat: BeatTime::from_raw(1_024),
+        value: AutomationValue::new(0.75).unwrap(),
         outgoing: AutomationInterpolation::Step,
     });
-    assert!(
-        e.execute(Command::from(
-            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points: oversized
-            }
-        ))
-        .is_err()
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+            device,
+            target,
+            points: extended.clone(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(
+        e.project()
+            .device(device)
+            .unwrap()
+            .automation_target(target)
+            .unwrap()
+            .points,
+        extended
     );
+    assert!(e.undo());
     assert_eq!(e.project(), &before);
 }
 

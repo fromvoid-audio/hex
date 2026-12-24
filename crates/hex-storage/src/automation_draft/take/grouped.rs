@@ -122,7 +122,8 @@ impl CompletedGroupedDraft {
         &mut self,
         max_events: u64,
     ) -> Result<Vec<ProjectedGroupLane<'_>>, String> {
-        const MAX_GROUP_PROJECTION_RECORDS: u64 = 65_536;
+        const MAX_GROUP_PROJECTION_RECORDS: u64 =
+            (crate::MAX_PROJECT_DOCUMENT_BYTES / size_of::<AppliedEvent>()) as u64;
         if self.event_count() > max_events.min(MAX_GROUP_PROJECTION_RECORDS) {
             return Err(
                 "sealed group exceeds the bounded projection work; retain the draft".into(),

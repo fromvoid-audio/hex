@@ -217,7 +217,7 @@ fn decode_envelope(bytes: &[u8], envelope: Envelope) -> Result<Project, StorageE
         let key = (row.device, target);
         if previous.is_some_and(|previous| previous >= key)
             || row.spans.is_empty()
-            || row.spans.len() > hex_project::MAX_DEVICE_AUTOMATION_TOUCH_SPANS
+            || row.spans.len() > device_automation::LEGACY_TOUCH_SPANS
         {
             return Err(StorageError::Invalid("invalid automation touch lane"));
         }

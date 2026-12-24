@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = AUDIO_SECTION_REPEAT_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = DEVICE_AUTOMATION_CAPACITY_SCHEMA_VERSION;
+/// Schema 177 retains the existing envelope representation, with one shared
+/// resource budget. Smaller inventories keep their previous schema.
+pub const DEVICE_AUTOMATION_CAPACITY_SCHEMA_VERSION: u32 = 177;
 /// Schema 176 admits repeat placements on section programs too large for
 /// ordinary event groups. Existing smaller placements and all prior tables
 /// migrate unchanged, using the same clock, placement and event encoding.
@@ -396,9 +399,9 @@ pub const LEGACY_READER_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 /// Largest project document this build writes or opens. Valid projects stay far
 /// below it: the largest contributors are names (tracks, scenes, clips, devices
 /// at up to 1 KiB each, at most six JSON bytes per escaped byte), asset paths
-/// and 65,536-entry note/point inventories. Asset paths have no separate model
+/// and the variable-length note and automation inventories. Asset paths have no separate model
 /// bound, so this is a declared admission limit rather than a computed maximum.
 /// Encoding refuses a larger document, so hex never saves a project it would
 /// then refuse to open; reading refuses a wrong or sparse multi-gigabyte file
 /// before allocating for it.
-pub const MAX_PROJECT_DOCUMENT_BYTES: usize = 512 * 1024 * 1024;
+pub const MAX_PROJECT_DOCUMENT_BYTES: usize = hex_project::MAX_PROJECT_DOCUMENT_BYTES;

@@ -185,7 +185,7 @@ pub use device_automation::{
     DeviceAutomationTouchSpan, DeviceAutomationTouchStep, MAX_DEVICE_AUTOMATION_LANES,
     MAX_DEVICE_AUTOMATION_POINTS, MAX_DEVICE_AUTOMATION_POINTS_PER_LANE,
     MAX_DEVICE_AUTOMATION_TOUCH_SPANS, MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE,
-    validate_device_automation,
+    MAX_PROJECT_DOCUMENT_BYTES, validate_device_automation,
 };
 pub use track_template::TrackTemplate;
 mod freeze;
