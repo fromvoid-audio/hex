@@ -681,7 +681,11 @@ fn beats_batch_failure_and_cancel_preserve_the_complete_previous_state() {
 #[test]
 fn queued_legacy_off_import_keeps_overwrite_intent_after_an_unrelated_edit() {
     let files = Files::new();
-    let original = files.wav("original.wav", 48_000, &[8192; 16]);
+    // A 1/64 note at 48 kHz and 120 bpm is 1,500 frames. Both cut
+    // remnants must be at least that long. The short import stays whole.
+    const SIDE: usize = 1_500;
+    const FRAMES: usize = 2 * SIDE + 8;
+    let original = files.wav("original.wav", 48_000, &[8192; FRAMES]);
     let replacement = files.wav("replacement.wav", 48_000, &[-4096; 8]);
     for overwrite in [false, true] {
         let (s, _) = service();
@@ -695,13 +699,13 @@ fn queued_legacy_off_import_keeps_overwrite_intent_after_an_unrelated_edit() {
             Request::ImportToTrackWithOverwrite {
                 path: replacement.clone(),
                 track,
-                start: 4,
+                start: SIDE as u64,
             }
         } else {
             Request::ImportToTrack {
                 path: replacement.clone(),
                 track,
-                start: 4,
+                start: SIDE as u64,
             }
         };
         s.submit(Request::Edit(Command::from(
@@ -730,11 +734,15 @@ fn queued_legacy_off_import_keeps_overwrite_intent_after_an_unrelated_edit() {
         }));
         let mut playback = result.playback.take().unwrap();
         playback.apply(hex_engine::playback::PlaybackCommand::Play);
-        let mut pcm = [[0.0; 2]; 16];
+        let mut pcm = vec![[0.0; 2]; FRAMES];
         playback.render(&mut pcm).unwrap();
-        assert!(pcm[..4].iter().all(|frame| *frame == [0.25; 2]));
-        assert!(pcm[4..12].iter().all(|frame| *frame == [-0.125; 2]));
-        assert!(pcm[12..].iter().all(|frame| *frame == [0.25; 2]));
+        assert!(pcm[..SIDE].iter().all(|frame| *frame == [0.25; 2]));
+        assert!(
+            pcm[SIDE..SIDE + 8]
+                .iter()
+                .all(|frame| *frame == [-0.125; 2])
+        );
+        assert!(pcm[SIDE + 8..].iter().all(|frame| *frame == [0.25; 2]));
         s.submit(Request::Undo).unwrap();
         let undone = event(&s);
         assert!(undone.error.is_none(), "{:?}", undone.error);
@@ -862,12 +870,12 @@ fn an_edit_inside_the_pending_finder_destination_is_never_overwritten() {
                     .tempo_map()
                     .frame_to_beat(frame)
                     .unwrap(),
-                length: target.state.project.tempo_map().frame_to_beat(8).unwrap(),
+                length: hex_project::MIN_CLIP_LENGTH,
             })),
         };
         service.submit(request).unwrap();
         let edited = event(&service);
-        assert!(edited.error.is_none());
+        assert!(edited.error.is_none(), "{:?}", edited.error);
         service.submit(read.read()).unwrap();
         let result = event(&service);
         if midi_start == Some(48) {
