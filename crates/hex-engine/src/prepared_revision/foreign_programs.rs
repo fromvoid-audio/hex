@@ -121,6 +121,20 @@ impl PreparedRevision {
             .count()
     }
 
+    pub(crate) fn effect_curve_program(
+        &self,
+        identity: hex_lattice::ProcessorInstanceIdentity,
+    ) -> Option<&hex_lattice::foreign::PreparedForeignAutomation> {
+        nodes(&self.arrangement)
+            .find(|node| {
+                node.owner == identity.owner()
+                    && node.device_id == identity.device_id()
+                    && node.device_type == hex_lattice_contract::VST3_DEVICE_TYPE_ID
+            })?
+            .automation
+            .foreign()
+    }
+
     /// Whether the Arrangement can advance a retained worker's program key.
     pub fn has_arrangement_foreign_programs(&self) -> bool {
         nodes(&self.arrangement).any(|node| node.automation.foreign().is_some())

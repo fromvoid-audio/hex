@@ -138,6 +138,74 @@ impl ForeignAutomationSource<'_> {
     }
 }
 
+/// Frame-domain corner of an authored SDK automation curve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ForeignKnot {
+    pub frame: u64,
+    pub value: f64,
+    pub linear: bool,
+    pub tension_millis: i16,
+}
+
+/// A control-validated replacement range within an immutable SDK program.
+/// The audio thread only borrows it while building the current parameter queue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ForeignCurve {
+    parameter: u32,
+    first: usize,
+    count: usize,
+    knots: [ForeignKnot; 8],
+}
+
+impl ForeignCurve {
+    pub fn between(parameter: u32, old: &[ForeignKnot], new: &[ForeignKnot]) -> Option<Self> {
+        if old.len() != new.len()
+            || new.is_empty()
+            || new.windows(2).any(|p| p[0].frame > p[1].frame)
+            || new.iter().any(|k| {
+                !(0.0..=1.0).contains(&k.value) || !(-1000..=1000).contains(&k.tension_millis)
+            })
+        {
+            return None;
+        }
+        let mut differences = old
+            .iter()
+            .zip(new)
+            .enumerate()
+            .filter_map(|(i, (a, b))| (a != b).then_some(i));
+        let first = differences.next().unwrap_or(0);
+        let last = differences.next_back().unwrap_or(first);
+        let count = last - first + 1;
+        let mut knots = [new[first]; 8];
+        knots.get_mut(..count)?.copy_from_slice(&new[first..=last]);
+        Some(Self {
+            parameter,
+            first,
+            count,
+            knots,
+        })
+    }
+
+    pub fn parameter(&self) -> u32 {
+        self.parameter
+    }
+
+    /// Check the two joins before indexing a borrowed program. The interior
+    /// was validated on control, even if a caller supplies a different lane.
+    pub fn fits(&self, base: &[ForeignKnot]) -> bool {
+        let end = self.first + self.count;
+        end <= base.len()
+            && (self.first == 0 || base[self.first - 1].frame <= self.knots[0].frame)
+            && base
+                .get(end)
+                .is_none_or(|next| self.knots[self.count - 1].frame <= next.frame)
+    }
+
+    pub fn replacements(&self) -> (usize, &[ForeignKnot]) {
+        (self.first, &self.knots[..self.count])
+    }
+}
+
 /// An immutable, control-prepared program that fills bounded storage for a
 /// complete physical foreign processing quantum. This call borrows the program
 /// and must perform no allocation, waiting or I/O.
@@ -146,6 +214,21 @@ pub trait ForeignAutomationProgram: Sync {
     /// owner before a clock splice combines independently compiled programs.
     fn quantum_point_budget(&self) -> Option<usize> {
         None
+    }
+
+    /// Control only. Refuse edits outside the original queue admission.
+    fn prepare_curve(&self, _parameter: u32, _knots: &[ForeignKnot]) -> Option<ForeignCurve> {
+        None
+    }
+
+    fn render_curve(
+        &self,
+        _curve: &ForeignCurve,
+        _origins: &[Option<u64>],
+        _cuts: &[u16],
+        _output: &mut [ForeignParameterPoint],
+    ) -> Result<usize, DeviceContractError> {
+        Err(DeviceContractError::ForeignProcessingFailed)
     }
 
     fn render_quantum(
@@ -165,6 +248,7 @@ pub struct ForeignAutomation<'a> {
     pub revision: std::num::NonZeroU64,
     pub program: &'a dyn ForeignAutomationProgram,
     retained: &'a [Option<RetainedProgram>],
+    preview: Option<&'a ForeignCurve>,
     /// Frame-coordinate identity for an explicitly admitted authored clock splice.
     /// Ordinary edits on the same Arrangement clock keep the same identity.
     pub authored_clock_epoch: Option<NonZeroU64>,
@@ -182,6 +266,7 @@ impl<'a> ForeignAutomation<'a> {
             revision,
             program,
             retained: &[],
+            preview: None,
             authored_clock_epoch: None,
         }
     }
@@ -220,6 +305,11 @@ impl<'a> ForeignAutomation<'a> {
         cuts: &[u16],
         output: &mut [ForeignParameterPoint],
     ) -> Result<usize, DeviceContractError> {
+        if revision == self.revision
+            && let Some(curve) = self.preview
+        {
+            return self.program.render_curve(curve, origins, cuts, output);
+        }
         self.program_at(revision)
             .ok_or(DeviceContractError::ForeignProcessingFailed)?
             .render_quantum(origins, cuts, output)
@@ -248,6 +338,8 @@ pub struct PreparedForeignAutomation {
     clock_epoch: Option<NonZeroU64>,
     clock_splices: bool,
     program: Arc<dyn ForeignAutomationProgram + Send>,
+    // Only the runtime copy changes. The Arc and retained programs stay immutable.
+    preview: Option<ForeignCurve>,
     program_bytes: usize,
     storage_bytes: usize,
     retained: [Option<RetainedProgram>; MAX_RETAINED_FOREIGN_PROGRAMS],
@@ -280,6 +372,7 @@ impl PreparedForeignAutomation {
             clock_epoch: None,
             clock_splices: false,
             program: Arc::new(program),
+            preview: None,
             program_bytes: storage_bytes,
             storage_bytes,
             retained: std::array::from_fn(|_| None),
@@ -600,11 +693,16 @@ impl PreparedForeignAutomation {
                 .filter(|entry| entry.clock_epoch == Some(epoch))
                 .max_by_key(|entry| entry.revision)
                 .ok_or(DeviceContractError::ForeignProcessingFailed)?;
+            view.preview = None;
             view.revision = program.revision;
             view.program = program.program.as_ref();
             view.authored_clock_epoch = Some(epoch);
         }
         Ok(view)
+    }
+
+    pub(crate) fn exchange_preview(&mut self, curve: Option<ForeignCurve>) -> Option<ForeignCurve> {
+        std::mem::replace(&mut self.preview, curve)
     }
 
     pub fn borrow(&self) -> ForeignAutomation<'_> {
@@ -613,6 +711,7 @@ impl PreparedForeignAutomation {
             revision: self.revision,
             program: self.program.as_ref(),
             retained: &self.retained,
+            preview: self.preview.as_ref(),
             authored_clock_epoch: None,
         }
     }

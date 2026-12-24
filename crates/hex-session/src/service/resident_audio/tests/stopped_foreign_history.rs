@@ -22,6 +22,8 @@ struct SinkState {
     report_pending: AtomicBool,
     refuse_confirm: AtomicBool,
     program_revision: AtomicU64,
+    curve_updates: AtomicU64,
+    curve_cleared: AtomicBool,
     next_audio_revision: AtomicU64,
     applied_revision: AtomicU64,
     latest_submission: Mutex<Option<ResidentRuntimeLoop>>,
@@ -37,6 +39,7 @@ struct StoppedForeignHistorySink {
     device_id: u64,
     binding: ForeignProcessorBinding,
     state: Arc<SinkState>,
+    playback: Option<Playback>,
 }
 
 impl WorkerAudioSink for StoppedForeignHistorySink {
@@ -168,11 +171,40 @@ impl WorkerAudioSink for StoppedForeignHistorySink {
             hex_engine::ForeignProgramFrontier::Empty
         }
     }
+    fn set_curve_preview(
+        &mut self,
+        _: hex_engine::AudioSourceContext,
+        _: GestureKey,
+        patch: hex_engine::CurvePreview,
+    ) -> bool {
+        self.playback
+            .as_mut()
+            .unwrap()
+            .set_curve_preview(patch)
+            .unwrap();
+        self.state.curve_updates.fetch_add(1, Ordering::Release);
+        true
+    }
+
+    fn clear_live_parameter_preview(
+        &mut self,
+        _: hex_engine::AudioSourceContext,
+        _: GestureKey,
+    ) -> bool {
+        self.playback
+            .as_mut()
+            .unwrap()
+            .release_live_parameter_preview();
+        self.state.curve_cleared.store(true, Ordering::Release);
+        true
+    }
+
     fn publish_resident_transition(
         &mut self,
         request: crate::service::ResidentPublicationRequest<'_>,
         _admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
     ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        self.playback = Some(request.playback);
         let metadata = request.metadata;
         let audio_revision = self
             .state
@@ -276,13 +308,14 @@ fn next_event(service: &Service) -> Event {
         .unwrap()
 }
 
-#[test]
-fn stopped_group_track_volume_drag_prunes_foreign_program_history_across_preview_commit_and_cancel()
-{
-    let (project, child, group, device) = build_group_track_with_automated_vst3();
-    let dir = crate::test_temp::TempDir::new("hex-stopped-foreign-history");
+fn open_automated_effect(
+    project: &Project,
+    child: TrackId,
+    device: DeviceId,
+    dir: &crate::test_temp::TempDir,
+) -> (Service, Arc<SinkState>, Event) {
     let path = dir.join("saved.hex");
-    hex_storage::save_new(&path, &project).unwrap();
+    hex_storage::save_new(&path, project).unwrap();
 
     let binding = ForeignProcessorBinding {
         root: 1,
@@ -300,6 +333,7 @@ fn stopped_group_track_volume_drag_prunes_foreign_program_history_across_preview
             device_id: device.value(),
             binding,
             state: Arc::clone(&sink_state),
+            playback: None,
         }),
         reservation(),
     )
@@ -317,6 +351,15 @@ fn stopped_group_track_volume_drag_prunes_foreign_program_history_across_preview
         .unwrap();
     let opened = next_event(&service);
     assert!(opened.error.is_none(), "{:?}", opened.error);
+    (service, sink_state, opened)
+}
+
+#[test]
+fn stopped_group_track_volume_drag_prunes_foreign_program_history_across_preview_commit_and_cancel()
+{
+    let (project, child, group, device) = build_group_track_with_automated_vst3();
+    let dir = crate::test_temp::TempDir::new("hex-stopped-foreign-history");
+    let (service, sink_state, opened) = open_automated_effect(&project, child, device, &dir);
     let generation = opened
         .state
         .canonical_audio_source
@@ -522,4 +565,56 @@ fn stopped_group_track_volume_drag_prunes_foreign_program_history_across_preview
         sink_state.finished.load(Ordering::Acquire),
         "every acquired stopped foreign history fence must be released"
     );
+}
+
+#[test]
+fn vst3_lane_drag_prepares_a_reversible_preview_for_the_running_effect() {
+    let (project, track, _, device) = build_group_track_with_automated_vst3();
+    let dir = crate::test_temp::TempDir::new("hex-foreign-lane-drag");
+    let (service, state, opened) = open_automated_effect(&project, track, device, &dir);
+    let context = opened
+        .state
+        .canonical_audio_source
+        .as_ref()
+        .unwrap()
+        .context();
+    let revision = state.next_audio_revision.load(Ordering::Acquire);
+    let program = state.program_revision.load(Ordering::Acquire);
+    let target = DeviceAutomationTarget::Vst3 { parameter: 7 };
+    let mut points = project
+        .device(device)
+        .unwrap()
+        .automation_target(target)
+        .unwrap()
+        .points
+        .clone();
+    let wait = |ready: &dyn Fn() -> bool| {
+        let start = std::time::Instant::now();
+        while !ready() {
+            assert_eq!(
+                state.program_revision.load(Ordering::Acquire),
+                program,
+                "dragging an existing vst3 point must not require a replacement graph"
+            );
+            assert!(start.elapsed() < crate::test_wait::HANG_BOUND);
+            crate::test_wait::pause();
+        }
+    };
+    for (i, value) in [0.75, 0.25, 0.5].into_iter().enumerate() {
+        points[0].value = AutomationValue::new(value).unwrap();
+        service.audition_arrangement_automation(Some(
+            crate::service::ArrangementAutomationAudition {
+                context,
+                device,
+                target,
+                vst3_class: Some([0x42; 16]),
+                points: points.clone().into(),
+            },
+        ));
+        wait(&|| state.curve_updates.load(Ordering::Acquire) > i as u64);
+    }
+    service.audition_arrangement_automation(None);
+    wait(&|| state.curve_cleared.load(Ordering::Acquire));
+    assert_eq!(state.next_audio_revision.load(Ordering::Acquire), revision);
+    assert_eq!(state.program_revision.load(Ordering::Acquire), program);
 }

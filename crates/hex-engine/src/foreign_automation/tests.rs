@@ -1037,3 +1037,87 @@ fn vst3_shared_beat_emits_the_incoming_ramp_then_the_jump() {
     }
     assert_eq!(output.len(), 4);
 }
+
+#[test]
+fn vst3_lane_drag_matches_recompilation_and_leaves_the_authored_program_untouched() {
+    use hex_lattice::foreign::ForeignAutomationProgram;
+    let map = tempo();
+    let prepare = |points| {
+        Program::prepare(
+            &[lane(0, points)],
+            CLASS,
+            &[ParameterCapability {
+                id: 0,
+                steps: 0,
+                normalized_base_bits: 0,
+            }],
+            &map,
+            QuantumProfile::arbitrary(8, 2),
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let points = (0..20)
+        .map(|i| {
+            point(
+                BeatTime::from_quarters(i).unwrap(),
+                0.25,
+                AutomationInterpolation::Linear,
+            )
+        })
+        .collect::<Vec<_>>();
+    let original = prepare(points.clone());
+    let origins = std::array::from_fn::<_, 8, _>(|i| Some(75997 + i as u64));
+    let before = render(&original, &origins, &[]);
+    let mut changed = points;
+    changed[10].value = AutomationValue::new(0.9).unwrap();
+    changed[10].beat = BeatTime::from_ratio(80001, 8000).unwrap();
+    changed[9].outgoing =
+        AutomationInterpolation::Curve(hex_project::CurveTension::from_millis(650).unwrap());
+    let compiled = prepare(changed);
+    let curve = original.prepare_curve(0, &compiled.lanes[0].knots).unwrap();
+    let mut actual = [ForeignParameterPoint::default(); MAX_POINTS];
+    let count = original
+        .render_curve(&curve, &origins, &[], &mut actual)
+        .unwrap();
+    assert_eq!(&actual[..count], render(&compiled, &origins, &[]));
+    assert_ne!(&actual[..count], before);
+    assert_eq!(render(&original, &origins, &[]), before);
+    assert!(
+        original
+            .prepare_curve(8, &compiled.lanes[0].knots)
+            .is_none()
+    );
+}
+
+#[test]
+fn vst3_lane_drag_refuses_structural_discrete_and_over_budget_edits() {
+    use hex_lattice::foreign::ForeignAutomationProgram;
+    let map = tempo();
+    let points = vec![
+        point(BeatTime::ZERO, 0.25, AutomationInterpolation::Linear),
+        point(BeatTime::ONE, 0.75, AutomationInterpolation::Linear),
+    ];
+    let prepare = |steps| {
+        Program::prepare(
+            &[lane(0, points.clone())],
+            CLASS,
+            &[ParameterCapability {
+                id: 0,
+                steps,
+                normalized_base_bits: 0,
+            }],
+            &map,
+            QuantumProfile::arbitrary(8, 1),
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let original = prepare(0);
+    let mut knots = original.lanes[0].knots.clone();
+    assert!(original.prepare_curve(0, &knots[..1]).is_none());
+    assert!(prepare(4).prepare_curve(0, &knots).is_none());
+    // Moving the second corner inside the same quantum needs another slot.
+    knots[1].frame = 4;
+    assert!(original.prepare_curve(0, &knots).is_none());
+}

@@ -76,6 +76,7 @@ fn program(
     Program {
         lanes: vec![Lane {
             id: 0,
+            previewable: false,
             knots,
             overlay,
         }],
