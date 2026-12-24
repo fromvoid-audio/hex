@@ -680,6 +680,7 @@ fn miss_badge_copies_a_frozen_report_without_resetting_or_exposing_names(cx: &mu
     assert!(visual.debug_bounds("miss-report-copy").is_none());
     click_selector(&mut visual, "cpu-profiler-copy");
     let report = cx.read_from_clipboard().unwrap().text().unwrap();
+    assert!(report.contains("device overloads · output total 0"));
     assert!(report.contains("deadline misses since reset 13"));
     assert!(report.contains("starved callbacks 3"));
     assert!(!report.contains("private interface"));
