@@ -621,9 +621,8 @@ impl MutableInstrumentRuntime for SamplerRuntime {
         previous: &dyn MutableInstrumentRuntime,
         proof: &dyn PreparedInstrumentHistoryRetarget,
     ) {
-        // Gain/pan and ADS use the carried envelope age/gate. Gated tuning
-        // uses the carried source cursor and the candidate step from now on.
-        // Authored pitch, effective coordinates, velocity and release stay exact.
+        // Gain/pan and ADS use the carried envelope age/gate. Pitch changes
+        // apply the new step from the carried cursor, including during a fade.
         if self.can_retarget_history_from(previous, proof)
             && let Some(previous) = previous.as_any().downcast_ref::<Self>()
         {

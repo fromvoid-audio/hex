@@ -1297,10 +1297,18 @@ fn retarget_refuses_effective_coordinate_source_velocity_release_and_budget_chan
     push("authored root", changed, source_view, 4, 259, &tuning);
     let mut changed = settings;
     changed.transpose_semitones = 1.0;
-    push("authored transpose", changed, source_view, 4, 259, &tuning);
+    push(
+        "transpose with new source",
+        changed,
+        changed_source,
+        4,
+        259,
+        &tuning,
+    );
     let mut changed = settings;
     changed.detune_cents = 15.0;
-    push("authored detune", changed, source_view, 4, 259, &tuning);
+    changed.reverse = true;
+    push("detune with reverse", changed, source_view, 4, 259, &tuning);
     push("voice capacity", settings, source_view, 3, 259, &tuning);
     push("event capacity", settings, source_view, 4, 258, &tuning);
     for (name, target, target_view) in cases {
@@ -1329,6 +1337,60 @@ fn retarget_refuses_effective_coordinate_source_velocity_release_and_budget_chan
     let mut unchanged = [[0.0; 2]; 4];
     process(&mut source, &[], &mut unchanged, &resources);
     assert_eq!(unchanged, [[5.0; 2], [6.0; 2], [7.0; 2], [8.0; 2]]);
+}
+
+#[test]
+fn sampler_pitch_edit_preserves_cursor_through_transpose_detune_and_undo() {
+    let pcm = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = hex_lattice::TuningTable::default();
+    for gate in [GateMode::Trigger, GateMode::Gate] {
+        let mut settings = Settings::new(Region { start: 0, end: 8 });
+        settings.mode = Mode::OneShot { gate };
+        let original = prepare_retarget_settings(views[0], settings, 4, 259, &tuning);
+        let mut old = pair(&original);
+        process(&mut old, &[on(0, 7, 60)], &mut [[0.0; 2]; 2], &resources);
+        let release = [off(0, 7)];
+        let events = if gate == GateMode::Trigger {
+            &release[..]
+        } else {
+            &[]
+        };
+        process(&mut old, events, &mut [[0.0; 2]; 1], &resources);
+
+        settings.transpose_semitones = -12.0;
+        let slower = prepare_retarget_settings(views[0], settings, 4, 259, &tuning);
+        let mut slow = pair(&slower);
+        assert!(!slow.can_inherit_from(&old));
+        slow.retarget_from(&old, target_proof(&slower).as_ref())
+            .unwrap();
+        let mut output = [[0.0; 2]; 3];
+        process(&mut slow, &[], &mut output, &resources);
+        assert_eq!(output, [[4.0; 2], [4.5; 2], [5.0; 2]]);
+
+        settings.detune_cents = 50.0;
+        let fine = prepare_retarget_settings(views[0], settings, 4, 259, &tuning);
+        let mut tuned = pair(&fine);
+        tuned
+            .retarget_from(&slow, target_proof(&fine).as_ref())
+            .unwrap();
+        let mut frame = [[0.0; 2]; 1];
+        process(&mut tuned, &[], &mut frame, &resources);
+        assert_eq!(frame, [[5.5; 2]]);
+
+        let mut reverted = pair(&original);
+        reverted
+            .retarget_from(&tuned, target_proof(&original).as_ref())
+            .unwrap();
+        let mut output = [[0.0; 2]; 3];
+        process(&mut reverted, &[], &mut output, &resources);
+        let cursor = 4.5 + 0.5 * 2.0_f64.powf(0.5 / 12.0);
+        let expected = [cursor, cursor + 1.0, cursor + 2.0]
+            .map(|position| [source(&original, 60, &pcm, position); 2]);
+        assert_frames_near(&output, &expected);
+        assert!(reverted.committed_is_quiescent());
+    }
 }
 
 #[test]
