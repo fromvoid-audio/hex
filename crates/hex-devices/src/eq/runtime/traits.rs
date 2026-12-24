@@ -224,7 +224,13 @@ impl hex_lattice::OwnedProcessorRuntime for EqRuntime {
         }
         self.mode = old.mode;
         self.mode_fade.copy_from(&old.mode_fade);
-        if Arc::ptr_eq(&self.configuration, &old.configuration) {
+        // Clip edits can prepare identical EQs independently. Carry the
+        // existing refresh flag so a steady block stays steady and a pending
+        // retarget still runs. Live overrides must restore authored values.
+        if Arc::ptr_eq(&self.configuration, &old.configuration)
+            || (old.live_override_mask == 0
+                && self.configuration.same_static_settings(&old.configuration))
+        {
             self.bands.copy_from_slice(&old.bands);
             self.effective_banks = old.effective_banks;
             self.effective_enabled = old.effective_enabled;

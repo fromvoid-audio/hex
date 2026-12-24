@@ -103,7 +103,14 @@ fn equivalent_publication_preserves_the_active_ramp_and_pcm() {
     process(old.as_mut(), 17);
     let mut reference = runtime(48_000, 12.0);
     reference.inherit_from(old.as_ref());
-    process(reference.as_mut(), 23);
+    // A second publication can arrive before the first target refresh.
+    let mut pending = runtime(48_000, 12.0);
+    pending.inherit_from(reference.as_ref());
+    assert_eq!(
+        process(pending.as_mut(), 23),
+        process(reference.as_mut(), 23)
+    );
+    assert_ne!(remaining(pending.as_ref()), 0);
     let mut republished: Vec<_> = [1, 17, 64]
         .into_iter()
         .map(|block| {
@@ -509,4 +516,54 @@ fn multi_band_automated_cadence_fast_path_matches_single_frame_bit_for_bit() {
             }
         }
     }
+}
+
+#[test]
+fn static_eq_handoff_keeps_block_processing() {
+    struct Clock {
+        start: u64,
+        frame_reads: std::cell::Cell<usize>,
+    }
+    impl NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, _: usize) -> Option<u64> {
+            None
+        }
+        fn transport_is_running(&self) -> Option<bool> {
+            Some(true)
+        }
+        fn arrangement_frame_at_offset(&self, offset: usize) -> Option<u64> {
+            self.frame_reads.set(self.frame_reads.get() + 1);
+            Some(self.start + offset as u64)
+        }
+        fn performance_frame_at_offset(&self, offset: usize) -> Option<u64> {
+            Some(self.start + offset as u64)
+        }
+        fn contiguous_running_frames(&self, offset: usize, _: usize) -> Option<(u64, u64)> {
+            let start = self.start + offset as u64;
+            Some((start, start))
+        }
+    }
+
+    let mut clock = Clock {
+        start: 0,
+        frame_reads: Default::default(),
+    };
+    let mut running = runtime(44_100, 6.0);
+    running.process_block_with_clock(&mut [[0.25; 2]; 128], Some(&clock), &EMPTY_DEVICE_RESOURCES);
+    // A clip edit prepares a separate EQ with the same authored settings.
+    let mut edited = runtime(44_100, 6.0);
+    edited.inherit_from(running.as_ref());
+    clock.start = 128;
+    let mut expected = [[0.0; 2]; 128];
+    let mut actual = expected;
+    running.process_block_with_clock(&mut expected, Some(&clock), &EMPTY_DEVICE_RESOURCES);
+    clock.frame_reads.set(0);
+    edited.process_block_with_clock(&mut actual, Some(&clock), &EMPTY_DEVICE_RESOURCES);
+    assert_ne!(expected[0], [0.0; 2]);
+    assert_eq!(actual, expected);
+    assert_eq!(
+        clock.frame_reads.get(),
+        0,
+        "the host proved the entire block contiguous"
+    );
 }
