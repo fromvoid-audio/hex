@@ -27,6 +27,9 @@ pub(in crate::editor) struct ComputerKeyboard {
     pub paired_expression: Option<std::sync::Arc<hex_engine::live_expression::LiveExpressionInput>>,
     pub target: Option<(u64, u64, hex_project::TrackId)>,
     pub request_id: u64,
+    /// Earliest audio revision carrying this keyboard request. Worker completion
+    /// alone does not establish that the output has installed the input.
+    pub published_audio_revision: Option<u64>,
     pub prepared: bool,
     pub suspended: bool,
     pub hardware_retry_blocked: bool,
@@ -46,6 +49,7 @@ impl Default for ComputerKeyboard {
             paired_expression: None,
             target: None,
             request_id: 0,
+            published_audio_revision: None,
             prepared: false,
             suspended: false,
             hardware_retry_blocked: false,
