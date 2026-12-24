@@ -5,6 +5,8 @@
 //! same synchronous `EditorView::receive`; do not use a timer, an arbitrary
 //! revision change or an idle queue as a completion witness. Repaint and hit/
 //! overwrite geometry must use that same preview while it is pending.
+//! Regression tests must complete repaints while acknowledgement is delayed,
+//! then check the handoff. A final-state assertion alone misses release flicker.
 //!
 //! Owners retain their typed payload, exact request matcher and source identity.
 //! Create a receipt before enqueueing; stamp it only AFTER successful Service

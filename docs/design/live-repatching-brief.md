@@ -17,9 +17,10 @@ the output timing rules below.
 
 Track/device creation, selection, power, placement, loading state, cancellation
 and failures belong on the working surface. Keep independent controls usable,
-including an already-running effect's parameters. Pending controls must not
-pretend their audio has installed. Expose device controls when ready. Keep the
-layout compact and calm, using hex's shared controls and lowercase text.
+including an already-running effect's parameters. Show an edit as pending
+until the audio owner confirms installation of that exact graph. Expose device
+controls when ready. Keep the layout compact and calm, using hex's shared
+controls and lowercase text.
 Keyboard navigation must reach these actions and preserve normal text editing;
 cancel and interruption choices must be keyboard operable with clear focus.
 This policy needs no new long-term settings or configurable tail modes.

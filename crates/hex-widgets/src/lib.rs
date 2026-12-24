@@ -17,6 +17,11 @@
 //! project services. Rendering, sizing and interaction belong in shared UI owners;
 //! application owners remain responsible for validating and committing edits.
 //!
+//! Native Lattice panels bind descriptors and commands to shared controls.
+//! Utility exercises the same styling, popup layering and gestures as other
+//! devices. Use reusable density variants and keep styling independent of
+//! device identity. Device owners retain parameter semantics and DSP.
+//!
 //! The intended direction is to expose additional production views through similarly
 //! cohesive UI boundaries, with lightweight data and service hooks for the simulator.
 //! This extraction is incomplete: many editor views and their behavior still live in
