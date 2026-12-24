@@ -9,7 +9,7 @@ use crate::{
     inline_owned::InlinePreparedProcessor,
     scalar_effect::{
         PrepareScalars, ScalarEffectDefinition, float_parameter, parameter_index,
-        resolve_automated_slots, sample_automated_scalars, scalar_semantics,
+        process_automated_scalars, scalar_semantics,
     },
 };
 use hex_lattice::{
@@ -304,24 +304,21 @@ impl DrumBusRuntime {
         values: &dyn NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
-        let (slots, len) =
-            resolve_automated_slots(PreparedDrumBus::PARAMETERS, &self.config.admitted, values)?;
-        let active_slots = &slots[..len];
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            let effective = sample_automated_scalars(
-                PreparedDrumBus::PARAMETERS,
-                self.config.authored,
-                active_slots,
-                values,
-                offset,
-            )?;
-
-            let out = self.process(*frame, effective);
-            if !bypassed {
-                *frame = out;
-            }
-        }
-        Ok(())
+        process_automated_scalars(
+            PreparedDrumBus::PARAMETERS,
+            self.config.admitted,
+            self.config.authored,
+            values,
+            frames,
+            |frames, effective| {
+                for frame in frames {
+                    let out = self.process(*frame, effective);
+                    if !bypassed {
+                        *frame = out;
+                    }
+                }
+            },
+        )
     }
 }
 impl NativeProcessorRuntime for DrumBusRuntime {

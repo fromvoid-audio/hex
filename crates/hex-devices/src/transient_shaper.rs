@@ -8,7 +8,7 @@ use crate::{
     inline_owned::InlinePreparedProcessor,
     scalar_effect::{
         PrepareScalars, ScalarEffectDefinition, float_parameter, parameter_index,
-        resolve_automated_slots, sample_automated_scalars, scalar_semantics,
+        process_automated_scalars, scalar_semantics,
     },
 };
 use hex_dsp::{OnePoleSmoother, one_pole_coefficient};
@@ -190,31 +190,26 @@ impl TransientShaperRuntime {
         values: &dyn NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
-        let (slots, len) = resolve_automated_slots(
+        process_automated_scalars(
             PreparedTransientShaper::PARAMETERS,
-            &self.config.admitted,
+            self.config.admitted,
+            self.config.authored,
             values,
-        )?;
-        let active_slots = &slots[..len];
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            let effective = sample_automated_scalars(
-                PreparedTransientShaper::PARAMETERS,
-                self.config.authored,
-                active_slots,
-                values,
-                offset,
-            )?;
-            self.apply_scalars(effective);
-            let gain = self.gain(*frame);
-            if !bypassed {
-                for sample in frame {
-                    *sample = (f64::from(*sample) * gain)
-                        .clamp(f64::from(f32::MIN), f64::from(f32::MAX))
-                        as f32;
+            frames,
+            |frames, effective| {
+                self.apply_scalars(effective);
+                for frame in frames {
+                    let gain = self.gain(*frame);
+                    if !bypassed {
+                        for sample in frame {
+                            *sample = (f64::from(*sample) * gain)
+                                .clamp(f64::from(f32::MIN), f64::from(f32::MAX))
+                                as f32;
+                        }
+                    }
                 }
-            }
-        }
-        Ok(())
+            },
+        )
     }
 }
 

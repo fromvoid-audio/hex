@@ -29,6 +29,10 @@ impl DrumRackRuntime {
         if self.pads.is_empty() {
             return;
         }
+        let fixed =
+            has_gain_lane && values.is_some_and(|v| v.has_constant_values::<1>(total_frames));
+        let base_rack_gain = if fixed { self.last_gain } else { self.gain };
+        let gain_values = values.filter(|_| has_gain_lane && !fixed);
         let mut chunk_gains_storage = gains
             .first()
             .copied()
@@ -83,8 +87,6 @@ impl DrumRackRuntime {
                 .as_ref()
                 .map(|c| c as &dyn NativeInstrumentClock);
             let out_slice = &mut frames[chunk_start..chunk_end];
-            let base_rack_gain = self.gain;
-            let gain_values = values.filter(|_| has_gain_lane);
 
             for pad_idx in 0..self.pads.len() {
                 let pad_event_len = self.pads[pad_idx].event_len;

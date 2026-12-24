@@ -144,12 +144,16 @@ impl ContainerRuntime {
             .get_mut(self.written..)
             .and_then(|v| v.get_mut(..frames.len()))
             .ok_or(Error::InvalidDescriptor)?;
+        let constant = automation.is_some_and(|a| a.has_constant_values::<1>(frames.len()));
+        let mut wet = self.mix;
         for (index, (slot, &input)) in slots.iter_mut().zip(frames).enumerate() {
-            let wet = match automation.and_then(|a| a.value_at(MIX, index)) {
-                None => self.mix,
-                Some(ParameterValue::Float(v)) if (0.0..=100.0).contains(&v) => v / 100.0,
-                _ => return Err(Error::InvalidParameterValue),
-            };
+            if index == 0 || !constant {
+                wet = match automation.and_then(|a| a.value_at(MIX, index)) {
+                    None => self.mix,
+                    Some(ParameterValue::Float(v)) if (0.0..=100.0).contains(&v) => v / 100.0,
+                    _ => return Err(Error::InvalidParameterValue),
+                };
+            }
             let h = &mut self.scratch;
             let dry = if self.latency == 0 {
                 input
@@ -280,6 +284,64 @@ mod tests {
         CLAP_DEVICE_TYPE_ID, DeviceTypeId, NativeDeviceState, VST3_DEVICE_TYPE_ID,
     };
     use std::sync::Arc;
+
+    #[test]
+    fn steady_automation_container_preserves_mix_smoothing_and_changes() {
+        struct Mix {
+            step: bool,
+            reads: std::cell::Cell<usize>,
+        }
+        impl NativeParameterAutomation for Mix {
+            fn parameter_ids(&self) -> &[ParameterId] {
+                &[MIX]
+            }
+            fn value_at(&self, _: ParameterId, offset: usize) -> Option<ParameterValue> {
+                self.reads.set(self.reads.get() + 1);
+                if self.step && offset >= 32 {
+                    None
+                } else {
+                    Some(ParameterValue::Float(100.0))
+                }
+            }
+            fn constant_block_values(
+                &self,
+                _: usize,
+                out: &mut [Option<ParameterValue>],
+            ) -> Result<bool, Error> {
+                out[0] = Some(ParameterValue::Float(100.0));
+                Ok(!self.step)
+            }
+        }
+        let mut runtime = PreparedContainer::new(0.0, 1)
+            .unwrap()
+            .create_runtime()
+            .unwrap();
+        let runtime = runtime
+            .as_any_mut()
+            .unwrap()
+            .downcast_mut::<ContainerRuntime>()
+            .unwrap();
+        for step in [false, true] {
+            let mix = Mix {
+                step,
+                reads: std::cell::Cell::new(0),
+            };
+            runtime.begin_block();
+            runtime.capture(&[[0.0; 2]; 128], Some(&mix)).unwrap();
+            let mut wet = [[1.0; 2]; 128];
+            runtime.finish(&mut wet).unwrap();
+            runtime.commit_block();
+            if step {
+                assert_eq!(wet[31], [1.0; 2]);
+                assert_eq!(wet[32], [127.0 / 128.0; 2]);
+                assert_eq!(wet[127], [0.25; 2]);
+            } else {
+                assert!(mix.reads.get() <= 1);
+                assert_eq!(wet[0], [1.0 / 128.0; 2]);
+                assert_eq!(wet[127], [1.0; 2]);
+            }
+        }
+    }
 
     #[test]
     fn serial_vst3_and_clap_share_one_dry_tap_across_stage_splits() {

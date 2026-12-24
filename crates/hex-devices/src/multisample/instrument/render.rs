@@ -392,15 +392,18 @@ impl MultisampleInstrumentRuntime {
         resources: &dyn DeviceResources,
     ) {
         let total_frames = frames.len();
-        let has_gain_lane = values.is_some_and(|v| v.parameter_ids().contains(&super::GAIN));
+        let gain_values = values.filter(|v| v.parameter_ids().contains(&super::GAIN));
+        let base_gain = self.prepared.master_gain;
+        let gain_at = |offset| match gain_values.and_then(|v| v.value_at(super::GAIN, offset)) {
+            Some(hex_lattice_contract::ParameterValue::Float(g)) if g.is_finite() => f64::from(g),
+            _ => base_gain,
+        };
+        let mut fixed_gain = None;
         if total_frames > 0 {
-            if let Some(v) = values.filter(|_| has_gain_lane) {
-                self.last_gain = match v.value_at(super::GAIN, total_frames - 1) {
-                    Some(hex_lattice_contract::ParameterValue::Float(g)) if g.is_finite() => g,
-                    _ => self.prepared.master_gain as f32,
-                };
-            } else {
-                self.last_gain = self.prepared.master_gain as f32;
+            let last = gain_at(total_frames - 1);
+            self.last_gain = last as f32;
+            if gain_values.is_some_and(|v| v.has_constant_values::<1>(total_frames)) {
+                fixed_gain = Some(last);
             }
         }
         if events.is_empty() && self.is_quiescent() {
@@ -410,13 +413,11 @@ impl MultisampleInstrumentRuntime {
             return;
         };
         let voice_limit = self.prepared.voice_limit;
-        let master_gain = if has_gain_lane {
+        let master_gain = if gain_values.is_some() {
             1.0
         } else {
             self.prepared.master_gain
         };
-        let base_master_gain = self.prepared.master_gain;
-        let gain_values = values.filter(|_| has_gain_lane);
         let fade_len = self.prepared.steal_fade_frames;
         let mut cursor = 0_usize;
         let mut span_start = 0_usize;
@@ -525,20 +526,13 @@ impl MultisampleInstrumentRuntime {
                     }
                 }
 
-                if let Some(v) = gain_values {
+                if gain_values.is_some() {
                     for (i, (out_slot, &[l, r])) in frames[chunk_start..chunk_start + chunk_len]
                         .iter_mut()
                         .zip(chunk_acc.iter())
                         .enumerate()
                     {
-                        let g = match v.value_at(super::GAIN, chunk_start + i) {
-                            Some(hex_lattice_contract::ParameterValue::Float(g))
-                                if g.is_finite() =>
-                            {
-                                f64::from(g)
-                            }
-                            _ => base_master_gain,
-                        };
+                        let g = fixed_gain.unwrap_or_else(|| gain_at(chunk_start + i));
                         let ls = l * g;
                         let rs = r * g;
                         out_slot[0] += if ls.is_finite() { ls as f32 } else { 0.0 };
