@@ -1,6 +1,8 @@
 //! Atomic status mirror published by the prepared callback for control readers.
 use super::*;
 
+mod output_overloads;
+
 /// Zero-sized 128-byte cache-line barrier for Apple Silicon (`#[repr(C)]`).
 /// Separates read-mostly, control-written, and callback-written atomics onto
 /// disjoint L1/L2 cache lines without changing public field access paths.
@@ -141,6 +143,7 @@ pub struct Status {
     pub(super) route_clock_old_beat_raw: AtomicU64,
     pub(super) route_clock_new_beat_raw: AtomicU64,
     pub(super) _pad_tail: CacheLinePad,
+    overloads: output_overloads::History,
 }
 
 impl Default for Status {
@@ -378,6 +381,7 @@ impl Status {
             callback_max_ns: AtomicU64::new(0),
             deadline_misses: AtomicU64::new(0),
             output_xruns: AtomicU64::new(0),
+            overloads: output_overloads::History::new(),
             peak_left: AtomicU32::new(0),
             peak_right: AtomicU32::new(0),
             latched_peak_left: AtomicU32::new(0),

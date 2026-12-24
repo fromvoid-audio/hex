@@ -35,6 +35,8 @@ impl EditorView {
             .map_or_else(|| "default".into(), |frames| frames.to_string());
         let _ = writeln!(text, "output={output:?} requested_frames={requested}");
         if let Some(status) = self.audio_status() {
+            let total = status.output_xrun_count();
+            write_device_overloads(&mut text, total, status.recent_output_xruns(total));
             let _ = writeln!(
                 text,
                 "trace_dropped={} stream_buffering={} readiness_refused={}",
@@ -108,5 +110,40 @@ impl EditorView {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         self.diagnostics.cpu_profiler.copied_at = Some(now);
         cx.notify();
+    }
+}
+
+fn write_device_overloads(
+    text: &mut String,
+    total: u64,
+    recent: impl Iterator<Item = (u64, Option<Duration>)>,
+) {
+    let _ = writeln!(
+        text,
+        "device overloads · output total {total} (independent of meter reset)"
+    );
+    for (number, age) in recent {
+        let age_ms = age.map_or_else(|| "unknown".into(), |d| d.as_millis().to_string());
+        let _ = writeln!(
+            text,
+            "device_overload={number} notification_age_ms={age_ms}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_distinguishes_recent_overloads_from_unavailable_times() {
+        let mut text = String::new();
+        let recent = [(10, Some(Duration::from_micros(2_501_900))), (9, None)];
+        write_device_overloads(&mut text, 10, recent.into_iter());
+        assert!(text.contains("device overloads · output total 10"));
+        assert!(text.ends_with(concat!(
+            "device_overload=10 notification_age_ms=2501\n",
+            "device_overload=9 notification_age_ms=unknown\n"
+        )));
     }
 }

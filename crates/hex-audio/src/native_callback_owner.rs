@@ -65,10 +65,8 @@ impl ErrorCallbackOwner {
     pub(crate) fn test_drop_probe(&mut self, probe: impl FnMut() + Send + 'static) {
         self.probe = Some(DropProbe(Box::new(probe)));
     }
-    pub(crate) fn report_xrun(&self) {
-        self.status
-            .output_xruns
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    pub(crate) fn report_xrun(&mut self) {
+        self.status.record_output_xrun();
     }
     pub(crate) fn report(&self) {
         self.status
@@ -245,13 +243,34 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     #[test]
     fn backend_xruns_are_counted_without_stopping_the_device() {
-        let owner = ErrorCallbackOwner {
+        let mut owner = ErrorCallbackOwner {
             status: Arc::new(Status::default()),
             probe: None,
         };
-        owner.report_xrun();
-        owner.report_xrun();
-        assert_eq!(owner.status.output_xruns.load(Ordering::Relaxed), 2);
+        let mut notify = || {
+            owner.report_xrun();
+            owner.report_xrun();
+        };
+        #[cfg(not(feature = "allocation-probe"))]
+        notify();
+        #[cfg(feature = "allocation-probe")]
+        {
+            let counts = allocation_counter::measure(&mut notify);
+            assert_eq!(
+                (
+                    counts.count_total,
+                    counts.bytes_total,
+                    counts.count_current,
+                    counts.bytes_current
+                ),
+                (0, 0, 0, 0)
+            );
+        }
+        let total = owner.status.output_xrun_count();
+        assert_eq!(total, 2);
+        let recent: Vec<_> = owner.status.recent_output_xruns(total).collect();
+        assert!(matches!(recent.as_slice(), [(2, Some(_)), (1, Some(_))]));
+        assert_eq!(owner.status.deadline_misses.load(Ordering::Relaxed), 0);
         assert!(!owner.status.device_fault.load(Ordering::Acquire));
         owner.report();
         assert!(owner.status.device_fault.load(Ordering::Acquire));
