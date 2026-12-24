@@ -3,18 +3,28 @@ use crate::mutable_instrument::{MutableOccurrenceKey, MutableOccurrenceSignature
 use hex_project::{Command, Created, Editor, Project};
 use std::mem::{align_of, offset_of, size_of};
 
-// Exact original fields: compiler-measured historical representation, not an
-// assumed 120-byte constant or a second production storage path.
+// Freeze the pre-compaction signature (c048995ad7). The later before_jump
+// bool gives Option a niche and would change this historical measurement.
+#[allow(dead_code)]
+struct OriginalSignature {
+    key: MutableOccurrenceKey,
+    onset_beat: BeatTime,
+    gate_end_beat: BeatTime,
+    pitch: u8,
+    channel: u8,
+    velocity: u8,
+}
+
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
-struct Original {
+struct Original<S> {
     track: hex_project::TrackId,
     clip: hex_project::ClipId,
     note: hex_project::NoteId,
     iteration: u64,
     loop_pass: u64,
     until_frame: u64,
-    signature: Option<MutableOccurrenceSignature>,
+    signature: Option<S>,
 }
 
 fn key() -> MutableOccurrenceKey {
@@ -61,7 +71,8 @@ fn key() -> MutableOccurrenceKey {
 
 #[test]
 fn original_and_compact_layouts_are_compiled_and_analytic_details_are_canonical() {
-    assert_eq!(size_of::<Original>(), 120);
+    let original_size = size_of::<Original<OriginalSignature>>();
+    assert_eq!(original_size, 120);
     assert_eq!(size_of::<MidiOccurrenceSuppression>(), 80);
     assert_eq!(align_of::<MidiOccurrenceSuppression>(), 8);
     assert_eq!(offset_of!(MidiOccurrenceSuppression, until_frame), 40);
@@ -69,7 +80,7 @@ fn original_and_compact_layouts_are_compiled_and_analytic_details_are_canonical(
     assert_eq!(offset_of!(MidiOccurrenceSuppression, pitch), 64);
     assert_eq!(offset_of!(MidiOccurrenceSuppression, padding), 68);
     assert_eq!(
-        2 * 16_384 * (size_of::<Original>() - size_of::<MidiOccurrenceSuppression>()),
+        2 * 16_384 * (original_size - size_of::<MidiOccurrenceSuppression>()),
         1_310_720
     );
     let analytic = MidiOccurrenceSuppression::analytic(key(), u64::MAX);
