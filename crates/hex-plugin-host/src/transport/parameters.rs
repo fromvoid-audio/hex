@@ -3,10 +3,10 @@
 //! device IDs. Metadata/flags and actual SDK admission remain the host's job.
 use super::Fault;
 
-/// Total distinct parameter/offset pairs in one native quantum, in either
-/// direction. Inline storage travels through the existing bounded rings;
-/// channel and endpoint storage quotes account for its actual size.
-pub const MAX_PARAMETER_POINTS: usize = hex_lattice_contract::MAX_FOREIGN_PARAMETER_POINTS;
+/// Plain input, feedback and stopped flush capacity. Authored requests
+/// use the independent request budget, never extra space in replies.
+pub const MAX_PARAMETER_POINTS: usize = 128;
+pub use hex_lattice_contract::MAX_FOREIGN_PARAMETER_POINTS as MAX_AUTHORED_POINTS;
 
 pub use hex_lattice_contract::ForeignParameterPoint as ParameterPoint;
 
@@ -28,13 +28,13 @@ pub(super) fn valid(point: ParameterPoint, frames: usize) -> bool {
 /// Overflow and malformed/out-of-order input refuse before changing this payload.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Parameters {
-    values: [ParameterPoint; MAX_PARAMETER_POINTS],
+    values: [ParameterPoint; MAX_AUTHORED_POINTS],
     len: usize,
 }
 impl Default for Parameters {
     fn default() -> Self {
         Self {
-            values: [ParameterPoint::default(); MAX_PARAMETER_POINTS],
+            values: [ParameterPoint::default(); MAX_AUTHORED_POINTS],
             len: 0,
         }
     }
@@ -44,10 +44,43 @@ impl Parameters {
     pub(super) fn clear(&mut self) {
         self.len = 0;
     }
+    /// The caller has already checked the worker reply, including its length.
+    pub(super) fn copy_validated(&mut self, source: &Self) {
+        self.values[..source.len].copy_from_slice(source.as_slice());
+        self.len = source.len;
+    }
     pub fn as_slice(&self) -> &[ParameterPoint] {
         &self.values[..self.len]
     }
     pub fn push(&mut self, point: ParameterPoint) -> Result<(), Fault> {
+        self.push_with_limit(point, MAX_PARAMETER_POINTS)
+    }
+    /// Only for validated authored PCM input, including mixed manual points.
+    pub fn push_authored(&mut self, point: ParameterPoint) -> Result<(), Fault> {
+        self.push_with_limit(point, MAX_AUTHORED_POINTS)
+    }
+    /// The engine emits unique points sorted by frame and ID. Copy that
+    /// prefix in linear time, retaining last-wins insertion for other producers.
+    pub fn extend_authored(&mut self, points: &[ParameterPoint]) -> Result<(), Fault> {
+        if self.len == 0
+            && points.len() <= self.values.len()
+            && points
+                .windows(2)
+                .all(|pair| (pair[0].frame, pair[0].id) < (pair[1].frame, pair[1].id))
+        {
+            if !points.iter().copied().all(valid_value) {
+                return Err(Fault::InvalidParameters);
+            }
+            self.values[..points.len()].copy_from_slice(points);
+            self.len = points.len();
+            return Ok(());
+        }
+        for &point in points {
+            self.push_authored(point)?;
+        }
+        Ok(())
+    }
+    fn push_with_limit(&mut self, point: ParameterPoint, limit: usize) -> Result<(), Fault> {
         if !valid_value(point)
             || self
                 .as_slice()
@@ -65,8 +98,7 @@ impl Parameters {
             *previous = point;
             return Ok(());
         }
-        let slot = self
-            .values
+        let slot = self.values[..limit]
             .get_mut(self.len)
             .ok_or(Fault::InvalidParameters)?;
         *slot = point;

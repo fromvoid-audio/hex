@@ -188,10 +188,10 @@ mod tests {
             None
         );
         let mut full = Parameters::default();
-        for frame in 0..MAX_PARAMETER_POINTS {
-            full.push(ParameterPoint {
-                frame: u16::try_from(frame).unwrap(),
-                id: 1,
+        for frame in 0..hex_plugin_host::transport::MAX_AUTHORED_POINTS {
+            full.push_authored(ParameterPoint {
+                frame: (frame / 2) as u16,
+                id: 1 + (frame % 2) as u32,
                 normalized: 0.25,
             })
             .unwrap();
@@ -200,11 +200,11 @@ mod tests {
         assert_eq!(merge_parameter_input(&full, host, 64).unwrap(), None);
         assert_eq!(full, before);
         let mut almost_full = Parameters::default();
-        for frame in 0..MAX_PARAMETER_POINTS - 1 {
+        for frame in 0..hex_plugin_host::transport::MAX_AUTHORED_POINTS - 1 {
             almost_full
-                .push(ParameterPoint {
-                    frame: u16::try_from(frame).unwrap(),
-                    id: 1,
+                .push_authored(ParameterPoint {
+                    frame: (frame / 2) as u16,
+                    id: 1 + (frame % 2) as u32,
                     normalized: 0.25,
                 })
                 .unwrap();
@@ -222,7 +222,7 @@ mod tests {
                 .unwrap()
                 .as_slice()
                 .len(),
-            MAX_PARAMETER_POINTS
+            hex_plugin_host::transport::MAX_AUTHORED_POINTS
         );
     }
 }

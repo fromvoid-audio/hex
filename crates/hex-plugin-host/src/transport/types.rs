@@ -721,6 +721,9 @@ impl Block {
         quantum: u16,
         sequence: u64,
     ) -> Result<(), Fault> {
+        if self.parameters.as_slice().len() > MAX_PARAMETER_POINTS {
+            return Err(Fault::InvalidParameters);
+        }
         if self.events.len > MAX_EVENTS {
             return Err(Fault::InvalidEvents);
         }

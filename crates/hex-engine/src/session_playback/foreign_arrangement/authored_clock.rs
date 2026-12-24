@@ -160,7 +160,8 @@ mod tests {
         edit.retain_previous_on_control(&opening).unwrap();
         let mut first = program(3, 60);
         first.retain_previous_on_control(&edit).unwrap();
-        let mut second = program(4, 12);
+        // Two 60-point clock regions fit. One more than the remaining space must not.
+        let mut second = program(4, MAX_FOREIGN_PARAMETER_POINTS - 120 + 1);
         second.retain_previous_on_control(&first).unwrap();
 
         let mut quantum = Quantum::default();
@@ -192,7 +193,7 @@ mod tests {
     #[test]
     fn same_clock_parameter_edit_preserves_the_exact_open_program() {
         let opening = program(1, 64);
-        let mut edit = program(2, 80);
+        let mut edit = program(2, MAX_FOREIGN_PARAMETER_POINTS - 64 + 1);
         // The point budgets cannot share a quantum. The successor program
         // waits for the next quantum while the original program finishes.
         let mut quantum = Quantum::default();

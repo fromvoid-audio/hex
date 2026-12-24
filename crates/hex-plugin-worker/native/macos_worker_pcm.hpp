@@ -120,7 +120,7 @@ struct AudioQuantumProcessor {
         if (!valid) { state.worker_failure.store(ProtocolFailure); return false; }
         auto& params = state.processing_parameters();
         state.instance.refresh_processing_parameters(params);
-        std::array<ParamID, hex_instance::PARAMETER_POINT_COUNT> skipped_stale_zero{};
+        std::array<ParamID, hex_instance::AUTHORED_POINT_COUNT> skipped_stale_zero{};
         size_t skipped_stale_zero_count = 0;
         size_t active_parameters = 0;
         for (size_t n = 0; n < packet.parameter_count; ++n) {
@@ -184,7 +184,7 @@ struct AudioQuantumProcessor {
             if (target.reading && ended_in_scope) valid = false;
             restore_bases[restore_base_count++] = {0, target.parameter, target.base};
         });
-        if (!valid || restore_base_count > hex_instance::PARAMETER_POINT_COUNT - packet.parameter_count) {
+        if (!valid || restore_base_count > hex_instance::AUTHORED_POINT_COUNT - packet.parameter_count) {
             state.worker_failure.store(ProtocolFailure);
             return false;
         }

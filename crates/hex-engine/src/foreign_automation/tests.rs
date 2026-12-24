@@ -157,10 +157,8 @@ fn linear_effect_programs_admit_in_flight_loop_wraps_when_the_budget_allows() {
     assert_eq!(points.len(), 18);
     assert!(points[8].normalized < points[7].normalized);
 
-    assert!(matches!(
-        prepare(7, Some(enabled)),
-        Err(AUTOMATION_POINT_LIMIT)
-    ));
+    let wrapped = prepare(7, Some(enabled)).unwrap().unwrap();
+    assert_eq!(render(&wrapped, &origins, &cuts).len(), 7 * 18);
     let linear = std::array::from_fn::<_, 256, _>(|frame| Some(1472 + frame as u64));
     for region in [None, Some(disabled)] {
         let linear_program = prepare(1, region).unwrap().unwrap();
@@ -357,7 +355,8 @@ fn refuses_dense_or_mismatched_programs_and_checks_admitted_runs() {
             )
         })
         .collect();
-    let capabilities: Vec<_> = (0..=full_lanes as u32)
+    let full_targets = full_lanes + MAX_POINTS % 8;
+    let capabilities: Vec<_> = (0..=full_targets as u32)
         .map(|id| ParameterCapability {
             id,
             steps: 0,
@@ -387,7 +386,7 @@ fn refuses_dense_or_mismatched_programs_and_checks_admitted_runs() {
     let program = Program::prepare(
         &lanes[..full_lanes],
         CLASS,
-        &capabilities[..full_lanes],
+        &capabilities[..full_targets],
         &tempo(),
         profile,
     )
@@ -661,7 +660,7 @@ fn constant_instrument_bases_share_one_point_each_across_discontinuities() {
         .map(|id| ParameterCapability {
             id,
             steps: 0,
-            normalized_base_bits: (f64::from(id) / 64.0).to_bits(),
+            normalized_base_bits: (f64::from(id) / MAX_TARGETS as f64).to_bits(),
         })
         .collect::<Vec<_>>();
     let profile = QuantumProfile::for_arrangement_instrument(256, None);

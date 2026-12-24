@@ -143,7 +143,7 @@ pub struct Program {
     lanes: Vec<Lane>,
     profile: QuantumProfile,
     point_budget: usize,
-    compact_holds: bool,
+    shared_peak: bool,
 }
 
 #[derive(Debug)]

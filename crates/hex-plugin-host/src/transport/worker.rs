@@ -90,7 +90,12 @@ impl Worker {
         let Ok(request) = self.requests.pop() else {
             return Ok(None);
         };
-        if request.parameter_capacity > MAX_PARAMETER_POINTS {
+        let limit = if request.authored_program.is_some() {
+            MAX_AUTHORED_POINTS
+        } else {
+            MAX_PARAMETER_POINTS
+        };
+        if request.parameter_capacity > limit || request.block.parameters.as_slice().len() > limit {
             return self.fail(Fault::InvalidParameters);
         }
         let block = request.block;
@@ -117,7 +122,11 @@ impl Worker {
         Ok(Some(WorkerRequest {
             block,
             sidechain: request.sidechain,
-            parameter_capacity: request.parameter_capacity,
+            // A quantum can span several callbacks. A spare physical slot
+            // cannot enlarge the completed packet (including plain input).
+            parameter_capacity: request
+                .parameter_capacity
+                .min(limit - block.parameters.as_slice().len()),
             dense_parameter,
             authored_program: request.authored_program,
             manual_origin_available: request.manual_origin.is_some(),

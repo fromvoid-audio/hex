@@ -98,8 +98,10 @@ struct WorkerEditStage {
     BatchFit preflight_group(const hex_instance::EditEvent& first, size_t later_points,
         const hex_instance::ParameterPoint* later, const hex_instance::EditorTouch* touch,
         std::optional<ParamID> dense) const {
-        constexpr auto maximum = hex_instance::PARAMETER_POINT_COUNT;
-        std::array<hex_instance::ParameterPoint, maximum> points{};
+        // Controller assignments have their own reserve. New edits must
+        // fit the authored allowance or wait together for the next block.
+        constexpr auto maximum = hex_instance::AUTHORED_POINT_COUNT;
+        std::array<hex_instance::ParameterPoint, hex_instance::INPUT_POINT_COUNT> points{};
         auto count = state.parameter_input.size();
         if (count > points.size()) return BatchFit::Invalid;
         for (size_t n = 0; n < count; ++n)
@@ -188,7 +190,7 @@ struct WorkerEditStage {
                 if (touch && later)
                     for (size_t n = 0; n < later_points; ++n)
                         if (touch->masks(later[n].id) || (takes && later[n].id == event.id)) --projected;
-                if (projected >= hex_instance::PARAMETER_POINT_COUNT && !duplicate) {
+                if (projected >= hex_instance::AUTHORED_POINT_COUNT && !duplicate) {
                     if (remaining_group) return false;
                     break;
                 }

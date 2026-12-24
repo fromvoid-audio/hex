@@ -239,12 +239,12 @@ impl Program {
                 previewable: has_authored_points && !has_touch && parameter.steps == 0,
             });
         }
-        let compact_holds = arrangement_budget > MAX_POINTS;
-        if compact_holds && !sparse::fits(&prepared, profile, None)? {
+        let shared_peak = arrangement_budget > MAX_POINTS;
+        if shared_peak && !sparse::fits(&prepared, profile, None)? {
             return Err(AUTOMATION_POINT_LIMIT);
         }
         Ok(Some(Self {
-            compact_holds,
+            shared_peak,
             lanes: prepared,
             profile,
             // A seek can splice another origin into a partially staged quantum.
@@ -336,6 +336,9 @@ impl Program {
 
         let output = &mut output[..self.point_budget];
         let first_origin = origins.iter().position(Option::is_some);
+        // A held Arrangement value survives SDK slices regardless of how
+        // much room happens to remain in the worker packet.
+        let compact_holds = self.shared_peak || self.profile.max_runs > self.profile.max_traversals;
         let mut opening = true;
         let mut count = 0;
         let mut start = 0;
@@ -351,7 +354,7 @@ impl Program {
             {
                 end += 1;
             }
-            let jump = self.compact_holds && sparse::jump_after(origins, start, end, origin);
+            let jump = compact_holds && sparse::jump_after(origins, start, end, origin);
             for lane in &self.lanes {
                 let knots = Knots {
                     base: &lane.knots,
@@ -361,7 +364,7 @@ impl Program {
                     if first_origin == Some(start) {
                         lane.emit(start, knots.at(0).value, output, &mut count)?;
                     }
-                } else if self.compact_holds
+                } else if compact_holds
                     && lane.overlay.is_none()
                     && let Some(value) = knots.held_value(origin, start, origins.len())
                 {
@@ -400,7 +403,7 @@ impl hex_lattice::foreign::ForeignAutomationProgram for Program {
         if new > old || required > physical {
             return None;
         }
-        if self.compact_holds
+        if self.shared_peak
             && !sparse::fits(&self.lanes, self.profile, Some((parameter, knots))).ok()?
         {
             return None;

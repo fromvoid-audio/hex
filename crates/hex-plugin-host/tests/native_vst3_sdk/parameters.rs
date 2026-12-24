@@ -36,8 +36,9 @@ fn wait_for_latency_restart(instance: &mut Prepared) -> std::num::NonZeroU64 {
 
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
-fn native_sparse_authored_request_delivers_the_full_point_capacity() {
-    use crate::transport::MAX_PARAMETER_POINTS;
+fn native_sparse_authored_request_delivers_every_point_above_the_old_limit() {
+    // Leave one offset empty so the helper cannot convert this to dense input.
+    use crate::transport::MAX_FRAMES;
     let case = Case::new();
     let mut settings = options();
     settings.preparation.quantum = 256;
@@ -54,11 +55,11 @@ fn native_sparse_authored_request_delivers_the_full_point_capacity() {
         .read_authored_parameter_metadata_on_control(class, &[0])
         .unwrap();
     let mut input = request(instance.configuration(), 0);
-    for index in 0..MAX_PARAMETER_POINTS {
+    for index in 0..MAX_FRAMES - 1 {
         input
             .parameters
-            .push(ParameterPoint {
-                frame: (index * 2) as u16,
+            .push_authored(ParameterPoint {
+                frame: index as u16,
                 id: 0,
                 normalized: if index % 2 == 0 { 0.75 } else { 0.125 },
             })

@@ -216,13 +216,14 @@ fn actual_editor_takeover_restores_reading_and_unlaned_values_without_cutting_no
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
 fn sdk_group_performs_wait_together_for_real_physical_capacity() {
-    const QUANTUM: usize = crate::transport::MAX_PARAMETER_POINTS;
+    const QUANTUM: usize = crate::transport::MAX_FRAMES;
     const { assert!(QUANTUM <= crate::transport::MAX_FRAMES) };
     for pattern in ["held", "split", "repeat", "open-prefix"] {
         let case = Case::new();
-        let setup = case.setup_restore(148);
+        let setup = case.setup_restore(149);
         let end = case.root.join("group-end");
         let mut opts = options();
+        opts.preparation.input_channels = 0;
         opts.preparation.quantum = u16::try_from(QUANTUM).unwrap();
         let mut instance = Prepared::prepare(
             &build(),
@@ -239,7 +240,7 @@ fn sdk_group_performs_wait_together_for_real_physical_capacity() {
         )
         .unwrap();
         let metadata = instance
-            .read_authored_parameter_metadata_on_control(class(), &[0, 11])
+            .read_authored_parameter_metadata_on_control(class(), &[0, 11, 23])
             .unwrap();
         instance
             .arm_authored_parameter_metadata_on_control(metadata)
@@ -275,23 +276,33 @@ fn sdk_group_performs_wait_together_for_real_physical_capacity() {
             thread::yield_now();
         }
         // A normal drag masks its own automation, freeing the slots this
-        // case needs to occupy. Record only the other axis so all 127
-        // authored points on parameter 0 remain in the SDK input queue.
+        // case needs to occupy. Record only the other axis so the remaining
+        // authored points on the two other parameters stay in the queue.
         let touch = EditorTouchPlan {
             scope: NonZeroU64::MIN,
             parameter: 11,
             base: 0.25,
             reading: false,
         };
-        let input = [0.125, -0.25];
+        let input = [64.0_f32 / 127.0; 2];
         let mut dense = request(instance.configuration(), 0);
-        dense.pcm[..QUANTUM].fill(input);
-        for frame in 1..u16::try_from(QUANTUM).unwrap() {
+        dense.pcm.fill([0.0; 2]);
+        dense
+            .events
+            .push(MidiEvent {
+                frame: 0,
+                bytes: [0x92, 60, 64],
+                len: 3,
+                note_id: None,
+                is_live: false,
+            })
+            .unwrap();
+        for index in 0..crate::transport::MAX_AUTHORED_POINTS - 1 {
             dense
                 .parameters
-                .push(ParameterPoint {
-                    frame,
-                    id: 0,
+                .push_authored(ParameterPoint {
+                    frame: 1 + (index / 2) as u16,
+                    id: if index % 2 == 0 { 0 } else { 23 },
                     normalized: 0.25,
                 })
                 .unwrap();
@@ -305,7 +316,7 @@ fn sdk_group_performs_wait_together_for_real_physical_capacity() {
         );
         assert_eq!(deferred.block.pcm[..QUANTUM], [input; QUANTUM]);
         let mut free = request(instance.configuration(), 1);
-        free.pcm[..QUANTUM].fill(input);
+        free.pcm.fill([0.0; 2]);
         let actual = instance
             .exchange_armed_authored_with_editor_on_worker(free, None)
             .unwrap();
@@ -314,7 +325,10 @@ fn sdk_group_performs_wait_together_for_real_physical_capacity() {
         };
         assert_eq!((first.id, first.normalized), (0, 0.75));
         assert_eq!((second.id, second.normalized), (11, 0.5));
-        assert_eq!(actual.block.pcm[..QUANTUM], [[0.75, -1.5]; QUANTUM]);
+        assert_eq!(
+            actual.block.pcm[..QUANTUM],
+            [input.map(|sample| sample * 6.0); QUANTUM]
+        );
 
         if pattern == "open-prefix" {
             let deadline = Instant::now() + Duration::from_secs(2);
@@ -355,7 +369,7 @@ fn sdk_group_performs_wait_together_for_real_physical_capacity() {
         }
         if pattern == "repeat" {
             let mut next = request(instance.configuration(), 2);
-            next.pcm[..QUANTUM].fill(input);
+            next.pcm.fill([0.0; 2]);
             let actual = instance
                 .exchange_armed_authored_with_editor_on_worker(next, None)
                 .unwrap();
@@ -562,7 +576,7 @@ fn dense_editor_target_keeps_pcm_and_ordered_group_receipts() {
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
 fn grouped_editor_touch_restores_each_target_on_its_actual_late_end() {
     use crate::protocol::{EditorRestoration, EditorTouchPlanSet, EditorTouchTarget};
-    const QUANTUM: usize = crate::transport::MAX_PARAMETER_POINTS;
+    const QUANTUM: usize = crate::transport::MAX_FRAMES;
     const { assert!(QUANTUM <= crate::transport::MAX_FRAMES) };
 
     for (pattern, instrument) in [
@@ -676,14 +690,14 @@ fn grouped_editor_touch_restores_each_target_on_its_actual_late_end() {
                 "pattern={pattern}"
             );
         };
-        if !instrument {
+        if instrument {
             let mut dense = pcm(&instance, 0, None, 0.25, 0.25);
-            for frame in 1..u16::try_from(QUANTUM).unwrap() {
+            for index in 2..crate::transport::MAX_AUTHORED_POINTS {
                 dense
                     .parameters
-                    .push(ParameterPoint {
-                        frame,
-                        id: 0,
+                    .push_authored(ParameterPoint {
+                        frame: (index / 2) as u16,
+                        id: if index % 2 == 0 { 0 } else { 23 },
                         normalized: 0.25,
                     })
                     .unwrap();

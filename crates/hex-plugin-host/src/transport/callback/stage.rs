@@ -51,7 +51,7 @@ impl Callback {
         {
             return Err(Fault::InvalidEvents);
         }
-        if parameters.len() > MAX_PARAMETER_POINTS - stage.input_parameters
+        if parameters.len() > MAX_PARAMETER_POINTS.saturating_sub(stage.input_parameters)
             || !parameters
                 .iter()
                 .all(|point| parameters::valid(*point, input.len()))
@@ -275,7 +275,11 @@ impl Callback {
                 } else {
                     None
                 };
-                self.state.parameter_capacity = MAX_PARAMETER_POINTS;
+                self.state.parameter_capacity = if program.is_some() {
+                    MAX_AUTHORED_POINTS
+                } else {
+                    MAX_PARAMETER_POINTS
+                };
                 self.authored_origins.open(program, clock_epoch);
                 self.state.input.timing = (timing.at)(index);
                 if self.state.input.timing.is_some_and(|origin| {
@@ -442,7 +446,7 @@ impl Callback {
                         &self.state.input.timing_changes,
                     )?;
                     input_parameters += points.as_slice().len();
-                    if input_parameters > MAX_PARAMETER_POINTS - stage.input_parameters {
+                    if input_parameters > MAX_AUTHORED_POINTS - stage.input_parameters {
                         return Err(Fault::InvalidParameters);
                     }
                     self.state.input.parameters = points;
