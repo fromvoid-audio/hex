@@ -19,6 +19,7 @@ impl super::EditorView {
         self.release_capture_keys();
         self.recording.computer_keyboard.held.fill(None);
         self.recording.computer_keyboard.target = None;
+        self.recording.computer_keyboard.published_audio_revision = None;
         self.recording.computer_keyboard.prepared = false;
     }
 
@@ -158,6 +159,12 @@ impl super::EditorView {
     }
 
     pub(super) fn tick_computer_keyboard(&mut self) -> bool {
+        // Clip preview must not reserve or replace the armed track's input
+        // while recording prepares, captures, or waits for the final receipt.
+        if self.midi_editor.recorder.capture_active_on_audio() {
+            return self
+                .tick_computer_keyboard_with_policy(self.worker_owns_keyboard_publication());
+        }
         if self.controller_wants_live_notes() {
             let changed =
                 self.tick_computer_keyboard_with_policy(self.worker_owns_keyboard_publication());
@@ -355,7 +362,11 @@ impl super::EditorView {
         } else {
             input
         };
-        let input = if self.midi_editor.recorder.preparing() {
+        // Reserve the ordered queue on control so Record can keep a monitored
+        // controller connected. Events enter it only after the take begins.
+        let input = if self.midi_editor.recorder.preparing()
+            || (worker_owned && (want_controller || self.is_track_armed(track)))
+        {
             match input.with_recording_support() {
                 Ok(input) => input,
                 Err(reason) => {

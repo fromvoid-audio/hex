@@ -1869,3 +1869,185 @@ fn cancelled_controller_preparation_does_not_block_the_next_revision(
         view.recording.controller_input.clear_selection();
     });
 }
+
+#[gpui::test]
+fn record_monitored_computer_keys_with_clip_audition(cx: &mut gpui::TestAppContext) {
+    record_monitored_keys(cx, false);
+}
+
+#[gpui::test]
+fn record_monitored_controller_keys_with_clip_audition(cx: &mut gpui::TestAppContext) {
+    record_monitored_keys(cx, true);
+}
+
+fn record_monitored_keys(cx: &mut gpui::TestAppContext, hardware: bool) {
+    let mut fixture = crate::editor::worker_ui_fixture::open_feedback(cx, true, false);
+    let editor = fixture.editor.clone();
+    let track = editor.update(cx, |view, _| {
+        let track = &view.state.as_ref().unwrap().project.tracks()[0];
+        let clip = track.midi_clips()[0].id();
+        let track = track.id();
+        view.selected_track = Some(track);
+        view.selected_clip = Some(clip);
+        view.audio_detail.clip_view_open = true;
+        view.midi_editor.audition.enabled = true;
+        view.recording.computer_keyboard.enabled = !hardware;
+        if hardware {
+            view.recording.controller_input.handle = None;
+            view.recording.controller_input.selected_port = Some(hex_midi::Port {
+                id: 1,
+                name: "test keyboard".into(),
+            });
+        }
+        view.toggle_track_arm(track, view.project_generation, false);
+        view.toggle_midi_overdub();
+        if hardware {
+            view.toggle_play();
+        } else {
+            view.toggle_normal_record();
+        }
+        track
+    });
+    let handle = fixture.handle;
+    let mut tick = |cx: &mut gpui::TestAppContext| {
+        fixture
+            .backend
+            .render_direct(&mut [[0.0; 2]; 128], &mut [0.0; 256])
+            .unwrap();
+        editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{} {:?}", view.status, view.error);
+        });
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let sink = if hardware {
+        // Simulate one acknowledged connection. Keep its original sink for the
+        // entire take so a disconnect/reconnect cannot hide lost note events.
+        let sink = loop {
+            tick(cx);
+            if let Some(sink) = editor.update(cx, |view, _| {
+                assert!(std::time::Instant::now() < deadline, "{}", view.status);
+                let keyboard = &view.recording.computer_keyboard;
+                let controller = &mut view.recording.controller_input;
+                if !keyboard.prepared || !controller.expression_prepared {
+                    return None;
+                }
+                let input = keyboard.input.as_ref().unwrap();
+                let activation = input.begin_live_notes_activation_on_control().unwrap();
+                controller.note_input = Some((Arc::clone(input), activation));
+                controller.connected = true;
+                Some(monitoring::sink(
+                    controller.input.clone(),
+                    controller.held_notes.clone().unwrap(),
+                    Arc::clone(input),
+                    activation,
+                ))
+            }) {
+                break sink;
+            }
+            std::thread::yield_now();
+        };
+        send_controller_note(&sink, 1, 58, true);
+        tick(cx);
+        editor.update(cx, |view, _| {
+            view.toggle_normal_record();
+            assert!(
+                view.controller_capture_ready(),
+                "Record disconnected the monitored keyboard"
+            );
+        });
+        Some(sink)
+    } else {
+        None
+    };
+    loop {
+        tick(cx);
+        if editor.read_with(cx, |view, _| {
+            assert!(std::time::Instant::now() < deadline, "{}", view.status);
+            if view.midi_editor.recorder.preparing() {
+                assert!(
+                    view.recording.computer_keyboard.input.is_some(),
+                    "record never prepared the keyboard"
+                );
+            }
+            view.live_midi_recording_preview_for_track(track).is_some()
+        }) {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    if let Some(sink) = &sink {
+        send_controller_note(sink, 2, 58, false);
+    }
+    tick(cx);
+    let key = gpui::Keystroke::parse("s").unwrap();
+    if let Some(sink) = &sink {
+        send_controller_note(sink, 3, 62, true);
+    } else {
+        gpui::VisualTestContext::from_window(handle, cx).simulate_event(gpui::KeyDownEvent {
+            keystroke: key.clone(),
+            is_held: false,
+        });
+    }
+    for _ in 0..4 {
+        tick(cx);
+    }
+    if let Some(sink) = &sink {
+        send_controller_note(sink, 4, 62, false);
+    } else {
+        gpui::VisualTestContext::from_window(handle, cx)
+            .simulate_event(gpui::KeyUpEvent { keystroke: key });
+    }
+    tick(cx);
+    editor.update(cx, |view, _| {
+        let preview = view.live_midi_recording_preview_for_track(track).unwrap();
+        let notes: Vec<_> = preview.notes().collect();
+        assert_eq!(notes.len(), 1);
+        let (start, end, pitch, held) = notes[0];
+        assert_eq!((end - start, pitch, held), (512, 62, false));
+        view.toggle_normal_record();
+    });
+    loop {
+        tick(cx);
+        if editor.read_with(cx, |view, _| {
+            assert!(std::time::Instant::now() < deadline, "{}", view.status);
+            !view.midi_editor.recorder.blocks_edits()
+        }) {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    editor.read_with(cx, |view, _| {
+        let track = view.state.as_ref().unwrap().project.track(track).unwrap();
+        let notes: Vec<_> = track
+            .midi_clips()
+            .iter()
+            .flat_map(|clip| clip.notes())
+            .map(|note| (note.pitch(), note.velocity()))
+            .collect();
+        assert_eq!(notes.len(), 2);
+        assert!(notes.contains(&(60, 100)));
+        assert!(notes.contains(&(62, 100)));
+    });
+    fixture.finish(cx);
+}
+
+fn send_controller_note(sink: &hex_midi::Sink, timestamp_ns: u64, pitch: u8, pressed: bool) {
+    let event = if pressed {
+        hex_midi::NoteEvent::On {
+            channel: 0,
+            pitch,
+            velocity: 100,
+        }
+    } else {
+        hex_midi::NoteEvent::Off {
+            channel: 0,
+            pitch,
+            velocity: 0,
+        }
+    };
+    (sink.note)(hex_midi::TimestampedNoteEvent {
+        timestamp_ns,
+        event,
+    });
+}

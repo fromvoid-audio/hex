@@ -8,8 +8,16 @@ impl EditorView {
         request_id: Option<u64>,
         audio_revision: u64,
     ) {
+        let keyboard = &mut self.recording.computer_keyboard;
+        if request_id != Some(keyboard.request_id) {
+            return;
+        }
+        if keyboard.target.is_some_and(|(generation, revision, _)| {
+            generation == context.project_generation && revision == context.editor_revision
+        }) {
+            keyboard.published_audio_revision = Some(audio_revision);
+        }
         if self.midi_editor.recorder.preparing()
-            && request_id == Some(self.recording.computer_keyboard.request_id)
             && context.project_generation == self.midi_editor.recorder.generation
             && context.editor_revision == self.midi_editor.recorder.revision
             && self
@@ -21,6 +29,34 @@ impl EditorView {
             self.midi_editor.recorder.prepared_audio_revision = Some(audio_revision);
         }
     }
+
+    fn monitored_midi_revision(&self) -> Option<u64> {
+        let keyboard = &self.recording.computer_keyboard;
+        let recorder = &self.midi_editor.recorder;
+        let input = keyboard.input.as_ref()?;
+        let track = recorder.target_track()?;
+        let revision = keyboard.published_audio_revision?;
+        if !keyboard.prepared
+            || keyboard.target != Some((recorder.generation, recorder.revision, track))
+            || !self
+                .audio
+                .as_ref()?
+                .control
+                .computer_keyboard_input_matches_output(input)
+            || input.ordered_keys.as_ref()?.has_recording_prefix()
+        {
+            return None;
+        }
+        let hardware = self.controller_capture_activation(input).ok()?;
+        input
+            .validate_output_and_hardware_for_capture(
+                input.output_epoch_on_control()?,
+                hardware,
+                None,
+            )
+            .then_some(revision)
+    }
+
     pub(in crate::editor) fn midi_take_not_submitted(&mut self, request: &Request) {
         if let Request::CommitMidiTake { request_id, .. } = request
             && self.midi_editor.recorder.pending_commit == Some(*request_id)
@@ -285,8 +321,11 @@ impl EditorView {
             .and_then(|audio| audio.control.output_identity());
         self.midi_editor.recorder.mode = Mode::Preparing;
         self.midi_editor.audition.clear();
-        self.reprepare_controller_for_recording();
-        self.cancel_computer_keyboard();
+        self.midi_editor.recorder.prepared_audio_revision = self.monitored_midi_revision();
+        if self.midi_editor.recorder.prepared_audio_revision.is_none() {
+            self.reprepare_controller_for_recording();
+            self.cancel_computer_keyboard();
+        }
         self.recording.computer_keyboard.suspended = false;
         self.tick_computer_keyboard();
         self.error = None;
