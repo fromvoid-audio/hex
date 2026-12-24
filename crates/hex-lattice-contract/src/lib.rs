@@ -304,9 +304,8 @@ pub enum ParameterKind {
 }
 
 /// How a parameter's canonical value is presented to generic controls.
-/// A bent automation segment follows that same control travel via [`AutomationScale`].
-/// Straight ramps retain their normalized interpolation. The canonical
-/// parameter domain and unit are always declared by [`ParameterKind`].
+/// Straight ramps and bends follow that same control travel via [`AutomationScale`].
+/// [`ParameterKind`] declares the canonical parameter domain and unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ParameterPresentation {
     /// Display and edit the canonical value directly.

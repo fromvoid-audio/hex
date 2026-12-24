@@ -308,34 +308,16 @@ pub(super) fn reduce(
 const MAX_CURVE_DEPTH: u8 = 10;
 const CURVE_TOLERANCE_PX: f32 = 0.25;
 
-/// Endpoints and curve tension of one continuous automation segment.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct CurvedSegment {
-    pub(super) x0: f32,
-    pub(super) c0: f32,
-    pub(super) x1: f32,
-    pub(super) c1: f32,
-    pub(super) tension: hex_project::CurveTension,
-}
-
 /// Viewport bounds and subdivision parameters for curved plot sampling.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::editor) struct CurvePlotContext {
     pub(in crate::editor) vis_left: f32,
     pub(in crate::editor) vis_right: f32,
     pub(in crate::editor) scale: f32,
-    pub(in crate::editor) split_canonical: Option<f32>,
 }
 
-/// Sample interior vertices strictly between `(x0, c0)` and `(x1, c1)` for a
-/// segment that interpolates linearly in canonical `c` while painting through
-/// a non-linear display projection `y_for(c)`.
-///
-/// When `split_canonical` is `Some(c_split)` (an asymmetric bipolar scale whose
-/// only slope change occurs at `0.0`), only that exact interior knot is emitted.
-/// Otherwise, the visible span `[vis_left, vis_right]` is adaptively subdivided
-/// to keep chord error within `0.25` logical pixels (stopping at one physical
-/// pixel width at `scale` or `MAX_CURVE_DEPTH`).
+/// Track gain previews interpolate amplitude before projection. Device
+/// automation instead interpolates the projected control positions below.
 pub(in crate::editor) fn sample_curved_segment(
     start: (f32, f32),
     end: (f32, f32),
@@ -343,60 +325,40 @@ pub(in crate::editor) fn sample_curved_segment(
     y_for: impl Fn(f32) -> f32,
     emit: impl FnMut(f32, f32),
 ) {
-    sample_curved_segment_with_tension(
-        CurvedSegment {
-            x0: start.0,
-            c0: start.1,
-            x1: end.0,
-            c1: end.1,
-            tension: hex_project::CurveTension::LINEAR,
-        },
-        ctx,
-        y_for,
-        emit,
-    );
+    let [a, b] = [start.1, end.1].map(f64::from);
+    sample_segment(start, end, ctx, |t| y_for((a + (b - a) * t) as f32), emit);
 }
 
-/// Painting and hit testing must sample the same arc. Projecting after a
-/// bend can introduce an inflection, so only straight ramps interpolate
-/// the stored value before projection.
-pub(super) fn projected_segment_y(
-    start: f32,
-    end: f32,
-    interpolation: AutomationInterpolation,
-    y_for: impl Fn(f32) -> f32,
-) -> impl Fn(f64) -> f32 {
-    let bent = interpolation.curve_tension_millis() != 0;
-    let [a, b] = if bent {
-        [y_for(start), y_for(end)]
-    } else {
-        [start, end]
-    }
-    .map(f64::from);
-    move |t| {
-        let value = interpolation.interpolate(a, b, t) as f32;
-        if bent { value } else { y_for(value) }
-    }
-}
-
-pub(super) fn sample_curved_segment_with_tension(
-    segment: CurvedSegment,
+/// Interpolate screen coordinates so the first bend starts on the same
+/// line used by the straight plot and pointer hit testing.
+pub(super) fn sample_bend(
+    start: (f32, f32),
+    end: (f32, f32),
+    tension: hex_project::CurveTension,
     ctx: CurvePlotContext,
-    y_for: impl Fn(f32) -> f32,
+    emit: impl FnMut(f32, f32),
+) {
+    if tension == hex_project::CurveTension::LINEAR {
+        return;
+    }
+    let [a, b] = [start.1, end.1].map(f64::from);
+    let curve = AutomationInterpolation::Curve(tension);
+    sample_segment(start, end, ctx, |t| curve.interpolate(a, b, t) as f32, emit);
+}
+
+/// Subdivide only the visible interval down to the chord tolerance or
+/// one physical pixel, with a fixed recursion bound.
+fn sample_segment(
+    (x0, c0): (f32, f32),
+    (x1, c1): (f32, f32),
+    ctx: CurvePlotContext,
+    y_at: impl Fn(f64) -> f32,
     mut emit: impl FnMut(f32, f32),
 ) {
-    let CurvedSegment {
-        x0,
-        c0,
-        x1,
-        c1,
-        tension,
-    } = segment;
     let CurvePlotContext {
         vis_left,
         vis_right,
         scale,
-        split_canonical,
     } = ctx;
     if !x0.is_finite()
         || !x1.is_finite()
@@ -407,19 +369,6 @@ pub(super) fn sample_curved_segment_with_tension(
         || x1 < vis_left
         || x0 > vis_right
     {
-        return;
-    }
-    let linear_tension = tension == hex_project::CurveTension::LINEAR;
-    if linear_tension && let Some(split) = split_canonical {
-        let lo = c0.min(c1);
-        let hi = c0.max(c1);
-        if split > lo && split < hi {
-            let t = (f64::from(split) - f64::from(c0)) / (f64::from(c1) - f64::from(c0));
-            let x = (f64::from(x0) + (f64::from(x1) - f64::from(x0)) * t) as f32;
-            if x > x0 && x < x1 {
-                emit(x, y_for(split));
-            }
-        }
         return;
     }
     let dx = f64::from(x1) - f64::from(x0);
@@ -436,7 +385,6 @@ pub(super) fn sample_curved_segment_with_tension(
     if t_end <= t_start {
         return;
     }
-    let y_at = projected_segment_y(c0, c1, AutomationInterpolation::Curve(tension), y_for);
     let xa = (f64::from(x0) + dx * t_start) as f32;
     let ya = y_at(t_start);
     let xb = (f64::from(x0) + dx * t_end) as f32;
@@ -509,25 +457,21 @@ pub(super) fn sample_curved_segment_with_tension(
     }
 }
 
-/// One displayed automation point with its canonical value for non-linear
-/// display curves or segment curve tension.
+/// One projected point and the tension of its outgoing segment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct CurvedPlotPoint {
     pub(super) x: f32,
-    pub(super) canonical: f32,
     pub(super) y: f32,
     pub(super) step: bool,
     pub(super) tension: hex_project::CurveTension,
     pub(super) selected: bool,
 }
 
-/// Like [`reduce`], but subdivides continuous segments through `y_for` when
-/// the lane's display scale or segment curve tension differs from linear.
+/// Like [`reduce`], with interior vertices only for authored bends.
 pub(super) fn reduce_curved(
     points: impl IntoIterator<Item = CurvedPlotPoint>,
     discrete: bool,
     ctx: CurvePlotContext,
-    y_for: impl Fn(f32) -> f32,
 ) -> PlotPaths {
     let points = points.into_iter();
     let capacity = points.size_hint().0.min(4096);
@@ -546,16 +490,11 @@ pub(super) fn reduce_curved(
             if prev.step || discrete {
                 reducer.push(point.x, prev.y, None);
             } else {
-                sample_curved_segment_with_tension(
-                    CurvedSegment {
-                        x0: prev.x,
-                        c0: prev.canonical,
-                        x1: point.x,
-                        c1: point.canonical,
-                        tension: prev.tension,
-                    },
+                sample_bend(
+                    (prev.x, prev.y),
+                    (point.x, point.y),
+                    prev.tension,
                     ctx,
-                    &y_for,
                     |x, y| reducer.push(x, y, None),
                 );
             }
@@ -971,21 +910,15 @@ mod tests {
             for millis in [-570, 570] {
                 let tension = hex_project::CurveTension::from_millis(millis).unwrap();
                 let mut vertices = Vec::new();
-                super::sample_curved_segment_with_tension(
-                    super::CurvedSegment {
-                        x0: 0.0,
-                        x1: 700.0,
-                        c0: start,
-                        c1: end,
-                        tension,
-                    },
+                super::sample_bend(
+                    (0.0, y(start)),
+                    (700.0, y(end)),
+                    tension,
                     super::CurvePlotContext {
                         vis_left: 70.0,
                         vis_right: 630.0,
                         scale: 2.0,
-                        split_canonical: None,
                     },
-                    y,
                     |x, y| vertices.push((x, y)),
                 );
                 assert!(vertices.len() > 4);
@@ -1021,7 +954,6 @@ mod tests {
         let points = [
             super::CurvedPlotPoint {
                 x: 0.0,
-                canonical: 0.0,
                 y: y_for(0.0),
                 step: false,
                 tension: hex_project::CurveTension::LINEAR,
@@ -1029,7 +961,6 @@ mod tests {
             },
             super::CurvedPlotPoint {
                 x: 400.0,
-                canonical: unity,
                 y: y_for(unity),
                 step: false,
                 tension: hex_project::CurveTension::LINEAR,
@@ -1037,7 +968,6 @@ mod tests {
             },
             super::CurvedPlotPoint {
                 x: 800.0,
-                canonical: 1.0,
                 y: y_for(1.0),
                 step: false,
                 tension: hex_project::CurveTension::LINEAR,
@@ -1051,45 +981,42 @@ mod tests {
                 vis_left: 0.0,
                 vis_right: 800.0,
                 scale: 2.0,
-                split_canonical: None,
             },
-            y_for,
         );
         assert_eq!(
             paths.markers.len(),
             3,
             "curve subdivision never creates fake markers"
         );
-        assert!(paths.line.len() > 10, "non-linear ramp is subdivided");
-        assert!(paths.line.len() <= 800 * 2 * 4);
-        // Evaluate the reduced polyline at 80 interior probe positions and verify
-        // sub-pixel accuracy against the true canonical-interpolated display Y.
-        for probe in 1..80 {
-            let x = probe as f32 * 10.0;
-            let exact_c = if x <= 400.0 {
-                unity * (x / 400.0)
-            } else {
-                unity + (1.0 - unity) * ((x - 400.0) / 400.0)
-            };
-            let exact_y = y_for(exact_c);
-            let segment = paths
-                .line
-                .windows(2)
-                .find(|w| w[0].0 <= x && x <= w[1].0)
-                .expect("polyline covers x");
-            let t = if segment[1].0 == segment[0].0 {
-                0.0
-            } else {
-                (x - segment[0].0) / (segment[1].0 - segment[0].0)
-            };
-            let painted_y = segment[0].1 + (segment[1].1 - segment[0].1) * t;
-            assert!(
-                (painted_y - exact_y).abs() <= 0.35,
-                "x={x}: painted={painted_y} exact={exact_y}"
-            );
-        }
+        assert_eq!(
+            paths.line,
+            [
+                (0.0, y_for(0.0)),
+                (400.0, y_for(unity)),
+                (800.0, y_for(1.0))
+            ]
+        );
+        // A separate track-volume lane still interpolates amplitude. Its
+        // projected midpoint must follow the gain law, even on a dB scale.
+        let mut midpoint = None;
+        super::sample_curved_segment(
+            (0.0, 0.0),
+            (400.0, unity),
+            super::CurvePlotContext {
+                vis_left: 0.0,
+                vis_right: 400.0,
+                scale: 2.0,
+            },
+            y_for,
+            |x, y| {
+                if x == 200.0 {
+                    midpoint = Some(y);
+                }
+            },
+        );
+        assert_eq!(midpoint, Some(y_for(unity * 0.5)));
 
-        // Asymmetric bipolar (-36..+6 dB) inserts exactly one knot at canonical 0 dB.
+        // An asymmetric bipolar control must not kink at its zero crossing.
         let bipolar = hex_widgets::NumericSpec::new(
             -36.0,
             6.0,
@@ -1104,12 +1031,10 @@ mod tests {
             let display = bipolar.to_normalized(value).unwrap_or(0.0) as f32;
             4.0 + (1.0 - display) * 56.0
         };
-        let zero_canonical = (36.0_f64 / 42.0_f64) as f32;
         let bipolar_paths = super::reduce_curved(
             [
                 super::CurvedPlotPoint {
                     x: 0.0,
-                    canonical: 0.0,
                     y: bipolar_y(0.0),
                     step: false,
                     tension: hex_project::CurveTension::LINEAR,
@@ -1117,7 +1042,6 @@ mod tests {
                 },
                 super::CurvedPlotPoint {
                     x: 420.0,
-                    canonical: 1.0,
                     y: bipolar_y(1.0),
                     step: false,
                     tension: hex_project::CurveTension::LINEAR,
@@ -1129,11 +1053,10 @@ mod tests {
                 vis_left: 0.0,
                 vis_right: 420.0,
                 scale: 1.0,
-                split_canonical: Some(zero_canonical),
             },
-            bipolar_y,
         );
         assert_eq!(bipolar_paths.markers.len(), 2);
+        assert_eq!(bipolar_paths.line.len(), 2);
 
         // Non-zero curve tension on a linear display scale subdivides into a smooth curve.
         let linear_y = |c: f32| 100.0 - c * 100.0;
@@ -1142,7 +1065,6 @@ mod tests {
             [
                 super::CurvedPlotPoint {
                     x: 0.0,
-                    canonical: 0.0,
                     y: linear_y(0.0),
                     step: false,
                     tension,
@@ -1150,7 +1072,6 @@ mod tests {
                 },
                 super::CurvedPlotPoint {
                     x: 200.0,
-                    canonical: 1.0,
                     y: linear_y(1.0),
                     step: false,
                     tension: hex_project::CurveTension::LINEAR,
@@ -1162,9 +1083,7 @@ mod tests {
                 vis_left: 0.0,
                 vis_right: 200.0,
                 scale: 1.0,
-                split_canonical: None,
             },
-            linear_y,
         );
         assert!(
             tension_paths.line.len() > 8,
@@ -1177,9 +1096,6 @@ mod tests {
             .unwrap();
         let expected_mid_y = linear_y(tension.shape(0.5) as f32);
         assert!((mid.1 - expected_mid_y).abs() < 1.0);
-        assert_eq!(bipolar_paths.line.len(), 3);
-        assert!((bipolar_paths.line[1].0 - 360.0).abs() < 1e-3);
-        assert!((bipolar_paths.line[1].1 - 32.0).abs() < 1e-3);
     }
 
     #[test]

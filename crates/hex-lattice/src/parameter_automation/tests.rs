@@ -69,7 +69,7 @@ impl NativeInstrumentClock for Clock {
 }
 
 #[test]
-fn curved_gain_uses_control_travel_in_scalar_and_bulk_reads() {
+fn straight_and_bent_gain_use_control_travel_in_scalar_and_bulk_reads() {
     let descriptor = ParameterDescriptor {
         kind: ParameterKind::Float {
             min: 0.0,
@@ -80,7 +80,14 @@ fn curved_gain_uses_control_travel_in_scalar_and_bulk_reads() {
         ..descriptor()
     };
     let [a, b] = [0.0068173343_f32, 0.09009595];
-    for (start, end, tension) in [(a, b, 570), (b, a, -570)] {
+    for (start, end, tension) in [
+        (a, b, 0),
+        (b, a, 0),
+        (a, b, 1),
+        (b, a, -1),
+        (a, b, 570),
+        (b, a, -570),
+    ] {
         let program = PreparedParameterAutomation::new(
             vec![ParameterAutomationLane {
                 descriptor,
@@ -186,10 +193,14 @@ fn content_origin_linear_increment_discrete_and_absent_laws_are_partition_indepe
             ..semantics()
         },
     );
-    assert_eq!(
-        logarithmic.block(Some(&Clock), 32).value_at(id, 15),
-        Some(ParameterValue::Float(3.0))
-    );
+    // Linear display travel puts the midpoint at 5, even with logarithmic
+    // storage. Allow one f32 ULP for the log/exp round trip.
+    let Some(ParameterValue::Float(midpoint)) =
+        logarithmic.block(Some(&Clock), 32).value_at(id, 15)
+    else {
+        panic!("missing logarithmic value");
+    };
+    assert!(midpoint.to_bits().abs_diff(5.0_f32.to_bits()) <= 1);
     let choice = program(
         ParameterDescriptor {
             kind: ParameterKind::Choice {
@@ -502,7 +513,7 @@ fn host_lanes_are_not_provider_ids_and_use_content_clock_and_exact_physical_stor
     assert!(!program.is_empty());
     assert!(program.parameter_ids().is_empty());
     let block = program.block(Some(&Clock), 32);
-    for (offset, db) in [(0, -60.0), (10, -60.0), (15, -18.0), (20, 24.0), (31, 24.0)] {
+    for (offset, db) in [(0, -60.0), (10, -60.0), (15, 0.0), (20, 24.0), (31, 24.0)] {
         assert_eq!(
             block.host_gain_at(DeviceAutomationTarget::HostInputGain, offset),
             Some(10.0_f32.powf(db / 20.0))
@@ -775,7 +786,7 @@ fn mixed_cached_host_and_provider_rows_keep_bulk_provider_only_and_quote_all_sta
             },
             ParameterAutomationPoint {
                 beat_raw: 0,
-                normalized: HostGain::ZERO.normalized(),
+                normalized: HostGain::from_db(-6.0).unwrap().normalized(),
                 step: true,
                 curve_tension_millis: 0,
             },
@@ -801,11 +812,11 @@ fn mixed_cached_host_and_provider_rows_keep_bulk_provider_only_and_quote_all_sta
     assert_eq!(provider, [Some(ParameterValue::Float(5.0))]);
     assert_eq!(
         block.host_gain_at(DeviceAutomationTarget::HostInputGain, 15),
-        Some(1.0)
+        Some(HostGain::from_db(-6.0).unwrap().linear())
     );
     assert_eq!(
         block.host_gain_at(DeviceAutomationTarget::HostOutputGain, 15),
-        Some(HostGain::from_normalized(0.5).unwrap().linear())
+        Some(HostGain::ZERO.linear())
     );
     assert!(block.values_at(15, &mut [None; 3]).is_err());
     program
@@ -878,7 +889,7 @@ fn transient_provider_union_preserves_curves_bulk_clear_and_physical_backing() {
     );
     assert_eq!(
         cleared.host_gain_at(DeviceAutomationTarget::HostInputGain, 15),
-        Some(HostGain::from_db(-18.0).unwrap().linear()),
+        Some(HostGain::ZERO.linear()),
         "inserting a provider fallback preserves host indices"
     );
     assert_eq!(
@@ -1809,11 +1820,12 @@ fn host_gain_reads_preserve_unrounded_frames_and_existing_linear_precedence() {
     };
     expected(&block, 0, left);
     expected(&block, 1, external_value);
-    expected(
-        &block,
-        4,
-        ((f64::from(left) + f64::from(right)) * 0.5) as f32,
-    );
+    // The negative and positive halves cover 60 and 24 dB respectively.
+    // Prepared positions retain single precision without rounding to millidB.
+    let start = (f64::from(left) * 84.0 / 120.0) as f32;
+    let end = (1.0 - (1.0 - f64::from(right)) * 84.0 / 48.0) as f32;
+    let midpoint = (f64::from(start) + f64::from(end)) * 0.5;
+    expected(&block, 4, (midpoint * 120.0 / 84.0) as f32);
     expected(&block, 5, touch);
     expected(&block, 6, right);
     assert_eq!(block.host_gain_normalized_at(target, 7), None);

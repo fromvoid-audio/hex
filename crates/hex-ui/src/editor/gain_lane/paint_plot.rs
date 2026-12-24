@@ -158,7 +158,6 @@ pub(super) fn plot(
                                                 vis_left: rect[0],
                                                 vis_right: rect[0] + rect[2],
                                                 scale,
-                                                split_canonical: None,
                                             },
                                             y,
                                             |x, y| vertices.push((x, y)),

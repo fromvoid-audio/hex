@@ -16,6 +16,27 @@ use std::{collections::BTreeMap, sync::Arc};
 const RATE: u32 = 8_000;
 const QUARTER: usize = 4_000;
 
+// Reference fader travel from silence to 2x amplitude. The first 5% is
+// linear amplitude, followed by two dB ranges meeting at -18 dB.
+fn straight_gain(frame: usize) -> f32 {
+    if frame >= QUARTER {
+        return 2.0;
+    }
+    let max_db = 20.0 * f64::from(MAX_UTILITY_GAIN).log10();
+    let end_db = 20.0 * 2.0_f64.log10();
+    let end = 0.25 + 0.75 * (end_db + 18.0) / (max_db + 18.0);
+    let position = end * frame as f64 / QUARTER as f64;
+    let amplitude = |db: f64| 10.0_f64.powf(db / 20.0);
+    let gain = if position <= 0.05 {
+        amplitude(-72.0) * position / 0.05
+    } else if position <= 0.25 {
+        amplitude(-72.0 + 54.0 * (position - 0.05) / 0.2)
+    } else {
+        amplitude(-18.0 + (max_db + 18.0) * (position - 0.25) / 0.75)
+    };
+    gain as f32
+}
+
 struct Fixture {
     editor: Editor,
     device: DeviceId,
@@ -212,7 +233,7 @@ fn linear_gain_and_discrete_channel_and_mute_use_arrangement_time_in_both_render
             if frame == 2 * QUARTER {
                 [0.0; 2]
             } else {
-                let gain = (2.0 * frame as f64 / QUARTER as f64).min(2.0) as f32;
+                let gain = straight_gain(frame);
                 let input = if frame < QUARTER {
                     [0.125, -0.25]
                 } else {
@@ -354,7 +375,7 @@ fn transport_loop_uses_arrangement_origin_while_linear_export_keeps_advancing() 
             } else {
                 1_000 + (frame - 3_000) % 2_000
             };
-            let gain = 2.0 * origin as f32 / QUARTER as f32;
+            let gain = straight_gain(origin);
             // At 8 kHz the end envelope spans 21 frames. Its first
             // sample is unity and its final sample is zero; automation
             // still follows the wrapped Arrangement origin.
@@ -369,7 +390,7 @@ fn transport_loop_uses_arrangement_origin_while_linear_export_keeps_advancing() 
     close(&prepared(&f, &[257, 13, 64]), &expected, "transport loop");
     let linear: Vec<_> = (0..f.frames)
         .map(|frame| {
-            let gain = (2.0 * frame as f32 / QUARTER as f32).min(2.0);
+            let gain = straight_gain(frame);
             [0.125 * gain, -0.25 * gain]
         })
         .collect();

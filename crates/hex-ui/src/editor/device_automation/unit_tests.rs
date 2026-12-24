@@ -187,7 +187,10 @@ fn automation_display_scales_match_control_scales_for_db_bipolar_and_log_paramet
         DeviceAutomationTarget::Parameter(gain_param),
     )
     .unwrap();
-    assert!(!utility_gain.is_display_linear());
+    assert_ne!(
+        utility_gain.display_scale(),
+        hex_lattice_contract::AutomationScale::IDENTITY
+    );
     let unity_display = utility_gain.display_position(utility_gain.base);
     assert!(
         (unity_display - 0.5047).abs() < 1.0e-3,
@@ -219,7 +222,10 @@ fn automation_display_scales_match_control_scales_for_db_bipolar_and_log_paramet
         DeviceAutomationTarget::HostOutputGain,
     ] {
         let host = Entry::read(&base_project, 1, Owner::Track(track), device, kind).unwrap();
-        assert!(!host.is_display_linear());
+        assert_ne!(
+            host.display_scale(),
+            hex_lattice_contract::AutomationScale::IDENTITY
+        );
         assert!((host.display_position(host.base) - 0.5).abs() < 1.0e-4);
         assert_eq!(host.display_position(0.0), 0.0);
         assert_eq!(host.display_position(1.0), 1.0);
@@ -248,9 +254,12 @@ fn automation_display_scales_match_control_scales_for_db_bipolar_and_log_paramet
         DeviceAutomationTarget::Parameter(ParameterId::from_static(2)),
     )
     .unwrap();
-    assert!(!sat_output.is_display_linear());
+    assert_ne!(
+        sat_output.display_scale(),
+        hex_lattice_contract::AutomationScale::IDENTITY
+    );
     assert!((sat_output.display_position(sat_output.base) - 0.5).abs() < 1.0e-4);
-    assert!(sat_output.bipolar_zero_canonical().is_some());
+    assert!((sat_output.canonical_from_display(0.5).unwrap() - 36.0 / 42.0).abs() < 1e-6);
 
     // EQ & EQ8 OUTPUT_GAIN (0..=16.0 linear amplitude): 0 dB sits near 57%.
     for type_id in ["hex.eq", "hex.eq8"] {
@@ -273,7 +282,10 @@ fn automation_display_scales_match_control_scales_for_db_bipolar_and_log_paramet
             DeviceAutomationTarget::Parameter(ParameterId::from_static(202)),
         )
         .unwrap();
-        assert!(!eq_out.is_display_linear());
+        assert_ne!(
+            eq_out.display_scale(),
+            hex_lattice_contract::AutomationScale::IDENTITY
+        );
         let eq_unity = eq_out.display_position(eq_out.base);
         assert!(
             (eq_unity - 0.5708).abs() < 1.0e-3,
@@ -301,13 +313,16 @@ fn automation_display_scales_match_control_scales_for_db_bipolar_and_log_paramet
         DeviceAutomationTarget::Parameter(ParameterId::from_static(2)),
     )
     .unwrap();
-    assert!(rate.is_display_linear());
+    assert_eq!(
+        rate.display_scale(),
+        hex_lattice_contract::AutomationScale::IDENTITY
+    );
     let rate_mid = rate.canonical_from_display(0.5).unwrap();
     assert!((rate.display_position(rate_mid) - 0.5).abs() < 1.0e-5);
 }
 
 #[test]
-fn utility_gain_pointer_position_and_curve_insertion_agree_on_curved_ramps() {
+fn utility_gain_pointer_position_and_insertion_agree_on_straight_ramps() {
     let (project, track, device, gain_param) = project();
     let entry = Entry::read(
         &project,
@@ -334,11 +349,10 @@ fn utility_gain_pointer_position_and_curve_insertion_agree_on_curved_ramps() {
         outgoing: AutomationInterpolation::Linear,
     };
     let points = [p0, p1];
-    // At quarter 2 (midpoint in time), true linear-amplitude interpolation gives
-    // amplitude 0.5 (-6 dB), NOT display midpoint 0.25 (-18 dB).
-    let expected_mid_canonical = 0.5 * entry.base;
-    let expected_mid_y =
-        rect[1] + (1.0 - entry.display_position(expected_mid_canonical)) * (rect[3] - 8.0) + 4.0;
+    // Halfway from unity to silence follows the visible fader scale.
+    let midpoint = 0.5 * entry.display_position(entry.base);
+    let expected_mid_canonical = entry.canonical_from_display(midpoint).unwrap();
+    let expected_mid_y = rect[1] + (1.0 - midpoint) * (rect[3] - 8.0) + 4.0;
     let inserted = paint::curve_insertion(
         &project,
         &entry,
@@ -348,15 +362,14 @@ fn utility_gain_pointer_position_and_curve_insertion_agree_on_curved_ramps() {
         rect,
         [200.0, expected_mid_y],
     )
-    .expect("hovering the true curved ramp inserts a point");
+    .expect("clicking the straight ramp inserts a point");
     assert!((inserted.value.get() - expected_mid_canonical).abs() < 1.0e-4);
     let pos = paint::point_position(&project, &entry, viewport, rect, &inserted).unwrap();
     assert!((pos[0] - 200.0).abs() < 0.5);
     assert!((pos[1] - expected_mid_y).abs() < 0.5);
-    // Clicking halfway vertically between p0 and p1 in display space (~-18 dB)
-    // misses the curve because the true linear-amplitude curve is at -6 dB.
-    let straight_chord_y =
-        rect[1] + (1.0 - 0.5 * entry.display_position(entry.base)) * (rect[3] - 8.0) + 4.0;
+    // The old amplitude midpoint is well away from the displayed line.
+    let amplitude_mid_y =
+        rect[1] + (1.0 - entry.display_position(0.5 * entry.base)) * (rect[3] - 8.0) + 4.0;
     assert!(
         paint::curve_insertion(
             &project,
@@ -365,10 +378,10 @@ fn utility_gain_pointer_position_and_curve_insertion_agree_on_curved_ramps() {
             grid,
             viewport,
             rect,
-            [200.0, straight_chord_y]
+            [200.0, amplitude_mid_y]
         )
         .is_none(),
-        "straight chord misses the true curved ramp"
+        "the old amplitude midpoint must miss the straight ramp"
     );
     // Dragging below 0 dB yields an audible attenuated value matching pointer Y.
     let dragged = paint::pointer_value(&project, &entry, grid, viewport, rect, [200.0, 56.0])

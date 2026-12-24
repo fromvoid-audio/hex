@@ -1,5 +1,5 @@
 //! Control travel for device automation. Points stay in provider-normalized
-//! units. Only a bent segment interpolates in the control's coordinate system.
+//! units. Continuous segments interpolate in the control's coordinate system.
 use crate::{
     HostGain, ParameterDescriptor, ParameterKind, ParameterNormalization, ParameterPresentation,
 };
@@ -79,13 +79,6 @@ impl AutomationScale {
             presentation,
             log_span,
         })
-    }
-
-    pub fn bipolar_zero(self) -> Option<f32> {
-        match self.0 {
-            Projection::Bipolar { zero } => Some(zero as f32),
-            _ => None,
-        }
     }
 
     /// Convert a validated normalized point to its vertical control position.
