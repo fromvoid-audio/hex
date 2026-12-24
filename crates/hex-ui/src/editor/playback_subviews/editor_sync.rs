@@ -1,6 +1,19 @@
 //! `EditorView` synchronization and slot-or-inline helpers for isolated playback subviews.
 use super::*;
 
+impl PlaybackSubviews {
+    pub(in crate::editor) fn playhead_positions(
+        &self,
+        cx: &gpui::App,
+    ) -> crate::editor::poll_cadence::PlayheadPositions {
+        [
+            self.arrangement_playhead.read(cx).x(),
+            self.piano_roll_playhead.read(cx).x(),
+            self.audio_detail_playhead.read(cx).x(),
+        ]
+    }
+}
+
 impl EditorView {
     /// True while a nested `ClipContents` / `TrackHeaderCache` gesture is active
     /// so `EditorWindowRoot` renders `EditorView` uncached and GPUI keeps nested

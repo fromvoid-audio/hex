@@ -172,6 +172,37 @@ impl PlaybackOverlaySlots {
     }
 }
 
+impl PlaybackOverlaySlots {
+    /// Window position of the Arrangement playhead, if it is in view.
+    pub(super) fn arrangement_playhead_x(&self, frame: u64) -> Option<f32> {
+        let slot = self.arrangement_playhead()?;
+        let width = slot.body.width - slot.header_width;
+        let fraction = slot.viewport.fraction(frame)?;
+        (width.is_finite() && width > 0.0)
+            .then(|| slot.body.left + width * fraction.clamp(0.0, 1.0))
+    }
+
+    /// Window position of the Piano Roll playhead, if it is in view.
+    pub(super) fn piano_roll_playhead_x(&self, beat: u64) -> Option<f32> {
+        let slot = self.piano_roll_playhead?;
+        let width = f32::from(slot.bounds.size.width);
+        let offset = i128::from(beat) - slot.beat_start;
+        if !width.is_finite() || width <= 0.0 || !(0..i128::from(slot.raw_span)).contains(&offset) {
+            return None;
+        }
+        let fraction = (offset as f64 / slot.raw_span as f64) as f32;
+        Some(f32::from(slot.bounds.origin.x) + fraction * width)
+    }
+
+    /// Window position of the audio clip playhead, if it is in view.
+    pub(super) fn audio_detail_playhead_x(&self, fraction: f32) -> Option<f32> {
+        let slot = self.audio_detail_playhead?;
+        let width = f32::from(slot.bounds.size.width);
+        (fraction.is_finite() && width.is_finite() && width > 0.0)
+            .then(|| f32::from(slot.bounds.origin.x) + width * fraction.clamp(0.0, 1.0))
+    }
+}
+
 mod editor_sync;
 mod live_meters;
 mod playhead_views;

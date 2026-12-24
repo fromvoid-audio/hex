@@ -336,6 +336,64 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
             .live_meters
     });
 
+    // Drive the same playback from a 120 Hz display, with the control poll
+    // running between refreshes.
+    let readout_renders = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, cx| {
+            view.audio_pub
+                .playback_subviews
+                .subview_render_counts(cx)
+                .position_readout
+        })
+    };
+    // The fixture's first full poll settles startup work and redraws the editor.
+    editor.update(&mut visual, |view, cx| {
+        let _ = view.tick(cx);
+    });
+    visual.run_until_parked();
+    let refresh_start = Instant::now();
+    let mut refreshes_that_drew = 0;
+    let mut poll_drew = false;
+    let mut poll_took_peaks = false;
+    for refresh in 0_u32..24 {
+        editor.read_with(&visual, |view, _| {
+            let status = view.audio_status().unwrap();
+            status
+                .position
+                .store(96_000 + u64::from(refresh) * 400, Relaxed);
+            status.record_output_peaks([0.5, 0.5]);
+        });
+        let before = readout_renders(&visual);
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                let now = refresh_start + Duration::from_secs(1) * refresh / 120;
+                view.vsync_visual_tick_at(now, window, cx);
+            });
+        });
+        visual.run_until_parked();
+        let drawn = readout_renders(&visual);
+        refreshes_that_drew += usize::from(drawn > before);
+
+        editor.update(&mut visual, |view, cx| {
+            let status = view.audio_status().unwrap();
+            status
+                .position
+                .store(96_200 + u64::from(refresh) * 400, Relaxed);
+            status.record_output_peaks([0.75, 0.75]);
+            let _ = view.tick(cx);
+            let status = view.audio_status().unwrap();
+            poll_took_peaks |= status.take_latched_output_peaks().0 != [0.75, 0.75];
+        });
+        visual.run_until_parked();
+        poll_drew |= readout_renders(&visual) != drawn;
+    }
+
+    // An edit between live updates draws at once.
+    let editor_renders = editor.read_with(&visual, |view, _| view.render_count);
+    editor.update(&mut visual, |_, cx| cx.notify());
+    visual.run_until_parked();
+    let edit_drew = editor.read_with(&visual, |view, _| view.render_count) > editor_renders;
+
     // Always close audio output before assertions so `_output_serial` never
     // leaves an open output for subsequent tests on assertion failure.
     editor.update(&mut visual, |view, _| {
@@ -345,6 +403,19 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
     });
     drop(_audio_guard);
 
+    assert_eq!(
+        refreshes_that_drew, 12,
+        "a 120 Hz display must update live displays on every second refresh"
+    );
+    assert!(
+        !poll_drew,
+        "the control poll must not draw between paced live updates"
+    );
+    assert!(
+        !poll_took_peaks,
+        "the control poll must leave latched peaks for the next live update"
+    );
+    assert!(edit_drew, "pacing must not delay editor redraws");
     assert!(
         baseline_editor_renders >= 1,
         "editor must have rendered initially"
@@ -2147,10 +2218,12 @@ fn insight_strip_live_frames_and_crosshair_hover_do_not_rerender_editor_view(
     // 4. Vsync visual pump stays zero-cost on EditorView and disarms cleanly
     // after sustained quiet frames so idle windows wake zero vsync callbacks.
     let before_vsync = editor.read_with(&visual, |view, _| view.render_count);
-    for _ in 0..40 {
+    let quiet_start = Instant::now();
+    for refresh in 0_u32..40 {
         visual.update(|window, cx| {
             editor.update(cx, |view, cx| {
-                view.vsync_visual_tick(window, cx);
+                let now = quiet_start + Duration::from_secs(1) * refresh / 60;
+                view.vsync_visual_tick_at(now, window, cx);
             });
         });
     }
