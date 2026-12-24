@@ -5,8 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
-    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, EntityId, Hsla,
+    Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
 };
 use smallvec::SmallVec;
 use std::{
@@ -25,6 +25,10 @@ pub(crate) type DrawOrder = u32;
 const MAX_ORDERED_GROUP_PRIMITIVES: usize = 16;
 // Bounds the per-frame cost of grouping path batches into shared passes.
 const MAX_PATH_AREA_COMPARISONS: usize = 1 << 16;
+// Frees a retained picture after about two seconds of drawing without it.
+const MAX_UNUSED_PICTURE_FRAMES: u32 = 240;
+// Orders are assigned from one and `BoundsTree` keeps the largest one free.
+pub(crate) const ALL_DRAW_ORDERS: Range<DrawOrder> = 0..DrawOrder::MAX;
 
 #[derive(Default)]
 pub(crate) struct Scene {
@@ -36,6 +40,8 @@ pub(crate) struct Scene {
     layer_stack: Vec<DrawOrder>,
     collecting_group: bool,
     group_primitives: Vec<(Primitive, Bounds<ScaledPixels>)>,
+    max_order: DrawOrder,
+    unchanged_prefix: Option<UnchangedPrefix>,
     pub(crate) shadows: Vec<Shadow>,
     pub(crate) quads: Vec<Quad>,
     pub(crate) paths: Vec<Path<ScaledPixels>>,
@@ -54,6 +60,8 @@ impl Scene {
         self.layer_stack.clear();
         self.collecting_group = false;
         self.group_primitives.clear();
+        self.max_order = 0;
+        self.unchanged_prefix = None;
         self.paths.clear();
         self.shadows.clear();
         self.quads.clear();
@@ -204,7 +212,46 @@ impl Scene {
         }
     }
 
+    /// Records that everything painted so far is the content identified by `id`,
+    /// so a renderer may keep its pixels while later scenes carry the same `id`.
+    ///
+    /// Reserving the whole `viewport` orders all later drawing above the prefix.
+    /// That adds constraints only between areas that do not overlap, so pixels
+    /// are unchanged. The first prefix of a scene is kept.
+    pub(crate) fn mark_unchanged_prefix(
+        &mut self,
+        viewport: Bounds<ScaledPixels>,
+        id: UnchangedContentId,
+    ) {
+        self.end_ordered_primitive_group();
+        // Platform surfaces can change without a repaint.
+        if self.unchanged_prefix.is_some()
+            || !self.layer_stack.is_empty()
+            || !self.surfaces.is_empty()
+            || self.len() == 0
+        {
+            return;
+        }
+        let end = self.primitive_bounds.insert(viewport);
+        if end > self.max_order {
+            self.unchanged_prefix = Some(UnchangedPrefix { id, end });
+        }
+    }
+
+    /// Content that is unchanged since an earlier scene, drawn below the rest.
+    pub(crate) fn unchanged_prefix(&self) -> Option<UnchangedPrefix> {
+        self.unchanged_prefix
+    }
+
     fn append_primitive(&mut self, mut primitive: Primitive, order: DrawOrder) {
+        self.max_order = self.max_order.max(order);
+        // Drawing outside the viewport is not ordered above the prefix.
+        if self
+            .unchanged_prefix
+            .is_some_and(|prefix| order <= prefix.end)
+        {
+            self.unchanged_prefix = None;
+        }
         match &mut primitive {
             Primitive::Shadow(shadow) => {
                 shadow.order = order;
@@ -387,17 +434,17 @@ impl Scene {
         self.surfaces.sort_by_key(|surface| surface.order);
     }
 
-    /// Slices of `paths` that can each be rasterized in one pass.
+    /// Slices of `paths` with draw orders in `orders` that can each be rasterized in one pass.
     ///
     /// Renderers rasterize paths into an intermediate texture and copy each
     /// batch out of it. Consecutive batches share the texture until the pixels
     /// one batch copies overlap those of an earlier batch in the same slice.
     #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
-    pub(crate) fn path_passes(&self) -> Vec<Range<usize>> {
+    pub(crate) fn path_passes(&self, orders: &Range<DrawOrder>) -> Vec<Range<usize>> {
         let mut passes: Vec<Range<usize>> = Vec::new();
         let mut occupied: Vec<PixelArea> = Vec::new();
-        let mut end = 0;
-        for batch in self.batches() {
+        let mut end = self.paths.partition_point(|path| path.order < orders.start);
+        for batch in self.batches_in(orders) {
             let PrimitiveBatch::Paths(paths) = batch else {
                 continue;
             };
@@ -421,6 +468,13 @@ impl Scene {
         passes
     }
 
+    // Blade draws ranges of draw orders instead.
+    #[allow(dead_code)]
+    pub(crate) fn batches(&self) -> impl Iterator<Item = PrimitiveBatch<'_>> {
+        self.batches_in(&ALL_DRAW_ORDERS)
+    }
+
+    /// Batches of the primitives whose draw orders are in `orders`.
     #[cfg_attr(
         all(
             any(target_os = "linux", target_os = "freebsd"),
@@ -428,30 +482,118 @@ impl Scene {
         ),
         allow(dead_code)
     )]
-    pub(crate) fn batches(&self) -> impl Iterator<Item = PrimitiveBatch<'_>> {
+    pub(crate) fn batches_in(
+        &self,
+        orders: &Range<DrawOrder>,
+    ) -> impl Iterator<Item = PrimitiveBatch<'_>> {
+        let shadows = primitives_in(&self.shadows, orders, |primitive| primitive.order);
+        let quads = primitives_in(&self.quads, orders, |primitive| primitive.order);
+        let paths = primitives_in(&self.paths, orders, |primitive| primitive.order);
+        let underlines = primitives_in(&self.underlines, orders, |primitive| primitive.order);
+        let monochrome_sprites = primitives_in(&self.monochrome_sprites, orders, |primitive| {
+            primitive.order
+        });
+        let polychrome_sprites = primitives_in(&self.polychrome_sprites, orders, |primitive| {
+            primitive.order
+        });
+        let surfaces = primitives_in(&self.surfaces, orders, |primitive| primitive.order);
         BatchIterator {
-            shadows: &self.shadows,
+            shadows,
             shadows_start: 0,
-            shadows_iter: self.shadows.iter().peekable(),
-            quads: &self.quads,
+            shadows_iter: shadows.iter().peekable(),
+            quads,
             quads_start: 0,
-            quads_iter: self.quads.iter().peekable(),
-            paths: &self.paths,
+            quads_iter: quads.iter().peekable(),
+            paths,
             paths_start: 0,
-            paths_iter: self.paths.iter().peekable(),
-            underlines: &self.underlines,
+            paths_iter: paths.iter().peekable(),
+            underlines,
             underlines_start: 0,
-            underlines_iter: self.underlines.iter().peekable(),
-            monochrome_sprites: &self.monochrome_sprites,
+            underlines_iter: underlines.iter().peekable(),
+            monochrome_sprites,
             monochrome_sprites_start: 0,
-            monochrome_sprites_iter: self.monochrome_sprites.iter().peekable(),
-            polychrome_sprites: &self.polychrome_sprites,
+            monochrome_sprites_iter: monochrome_sprites.iter().peekable(),
+            polychrome_sprites,
             polychrome_sprites_start: 0,
-            polychrome_sprites_iter: self.polychrome_sprites.iter().peekable(),
-            surfaces: &self.surfaces,
+            polychrome_sprites_iter: polychrome_sprites.iter().peekable(),
+            surfaces,
             surfaces_start: 0,
-            surfaces_iter: self.surfaces.iter().peekable(),
+            surfaces_iter: surfaces.iter().peekable(),
         }
+    }
+}
+
+fn primitives_in<'a, T>(
+    primitives: &'a [T],
+    orders: &Range<DrawOrder>,
+    order: impl Fn(&T) -> DrawOrder,
+) -> &'a [T] {
+    let start = primitives.partition_point(|primitive| order(primitive) < orders.start);
+    let end = primitives.partition_point(|primitive| order(primitive) < orders.end);
+    &primitives[start..end]
+}
+
+/// Identifies content that stays the same until its view paints again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct UnchangedContentId {
+    pub(crate) view: EntityId,
+    /// Frame generation in which the view last painted.
+    pub(crate) painted: u64,
+}
+
+/// The primitives with draw orders below `end` are the content named by `id`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct UnchangedPrefix {
+    pub(crate) id: UnchangedContentId,
+    pub(crate) end: DrawOrder,
+}
+
+/// How a renderer draws the unchanged prefix of one frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+pub(crate) enum PrefixPicture {
+    /// Draw its primitives as usual.
+    Draw,
+    /// Draw its primitives into the retained picture, then copy that.
+    Store,
+    /// Copy the retained picture.
+    Reuse,
+}
+
+/// Decides when a renderer's single retained picture is worth its cost.
+#[derive(Default)]
+#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+pub(crate) struct PrefixPictureCache {
+    previous: Option<UnchangedContentId>,
+    stored: Option<UnchangedContentId>,
+    unused_frames: u32,
+}
+
+#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+impl PrefixPictureCache {
+    /// Storing costs a window-sized copy, so wait until two frames in a row
+    /// carry the same content. Content that keeps changing is never stored.
+    pub(crate) fn next_frame(&mut self, id: Option<UnchangedContentId>) -> PrefixPicture {
+        let previous = std::mem::replace(&mut self.previous, id);
+        if id.is_some() && id == self.stored {
+            self.unused_frames = 0;
+            return PrefixPicture::Reuse;
+        }
+        if id.is_some() && id == previous {
+            self.unused_frames = 0;
+            self.stored = id;
+            return PrefixPicture::Store;
+        }
+        self.unused_frames = self.unused_frames.saturating_add(1);
+        if self.unused_frames >= MAX_UNUSED_PICTURE_FRAMES {
+            self.stored = None;
+        }
+        PrefixPicture::Draw
+    }
+
+    /// Whether the picture may still be reused, so its memory must be kept.
+    pub(crate) fn holds_picture(&self) -> bool {
+        self.stored.is_some()
     }
 }
 
@@ -1961,6 +2103,133 @@ mod replay_verification {
         Ok(())
     }
 
+    fn content_id(painted: u64) -> UnchangedContentId {
+        UnchangedContentId {
+            view: EntityId::from(7),
+            painted,
+        }
+    }
+
+    fn verify_unchanged_prefix() -> Result<(), String> {
+        let viewport = bounds(0.0, 0.0, 200.0, 200.0, 1.0);
+        let kinds = |scene: &Scene, orders: &Range<DrawOrder>| {
+            scene
+                .batches_in(orders)
+                .map(|batch| match batch {
+                    PrimitiveBatch::Quads(quads) => ("quads", quads.len()),
+                    PrimitiveBatch::Paths(paths) => ("paths", paths.len()),
+                    _ => ("other", 0),
+                })
+                .collect::<Vec<_>>()
+        };
+        // The later quad and path sit in an empty corner, where they would
+        // otherwise share draw orders with the prefix.
+        let build = |marked: bool| {
+            let mut scene = Scene::default();
+            for id in 0..3 {
+                let area = bounds(10.0, 10.0, 40.0, 40.0, 1.0);
+                scene.insert_primitive(primitive(1, id, area, viewport));
+            }
+            scene.insert_primitive(primitive(2, 3, bounds(10.0, 10.0, 9.0, 9.0, 1.0), viewport));
+            if marked {
+                scene.mark_unchanged_prefix(viewport, content_id(1));
+            }
+            let corner = bounds(150.0, 150.0, 20.0, 20.0, 1.0);
+            scene.insert_primitive(primitive(1, 4, corner, viewport));
+            scene.insert_primitive(primitive(2, 5, corner, viewport));
+            scene
+        };
+        let mut scene = build(true);
+        // A second prefix must not replace the first.
+        scene.mark_unchanged_prefix(viewport, content_id(2));
+        scene.finish();
+        let Some(prefix) = scene.unchanged_prefix() else {
+            return Err("unchanged prefix was refused".to_owned());
+        };
+        require(prefix.id == content_id(1), "unchanged prefix was replaced")?;
+        require(
+            kinds(&scene, &(0..prefix.end)) == [("quads", 3), ("paths", 1)]
+                && kinds(&scene, &(prefix.end..DrawOrder::MAX)) == [("quads", 1), ("paths", 1)],
+            "unchanged prefix did not separate earlier and later drawing",
+        )?;
+        require(
+            scene.path_passes(&(0..prefix.end)) == [0..1]
+                && scene.path_passes(&(prefix.end..DrawOrder::MAX)) == [1..2],
+            "path passes crossed the unchanged prefix",
+        )?;
+        require(
+            build(false).unchanged_prefix().is_none(),
+            "unmarked scene reported an unchanged prefix",
+        )?;
+
+        let mut outside = build(true);
+        let far = bounds(500.0, 500.0, 20.0, 20.0, 1.0);
+        outside.insert_primitive(primitive(1, 6, far, far));
+        require(
+            outside.unchanged_prefix().is_none(),
+            "drawing ordered below the prefix kept it",
+        )?;
+
+        let mut layered = Scene::default();
+        layered.push_layer(viewport);
+        layered.insert_primitive(primitive(1, 0, far, far));
+        layered.mark_unchanged_prefix(viewport, content_id(1));
+        require(
+            layered.unchanged_prefix().is_none(),
+            "open layer accepted an unchanged prefix",
+        )?;
+        scene.clear();
+        scene.mark_unchanged_prefix(viewport, content_id(1));
+        require(
+            scene.unchanged_prefix().is_none(),
+            "empty scene accepted an unchanged prefix",
+        )
+    }
+
+    fn verify_prefix_picture_cache() -> Result<(), String> {
+        use PrefixPicture::{Draw, Reuse, Store};
+        let mut cache = PrefixPictureCache::default();
+        let mut run = |frames: &[(Option<u64>, PrefixPicture)], message: &str| {
+            frames.iter().try_for_each(|(painted, expected)| {
+                let picture = cache.next_frame(painted.map(content_id));
+                require(picture == *expected, message)
+            })
+        };
+        run(
+            &[
+                (None, Draw),
+                (Some(1), Draw),
+                (Some(1), Store),
+                (Some(1), Reuse),
+            ],
+            "settled content was not stored once and reused",
+        )?;
+        run(
+            &[
+                (None, Draw),
+                (Some(2), Draw),
+                (None, Draw),
+                (Some(3), Draw),
+                (Some(4), Draw),
+            ],
+            "changing content was stored or drawn from an old picture",
+        )?;
+        run(
+            &[
+                (Some(4), Store),
+                (Some(4), Reuse),
+                (None, Draw),
+                (Some(4), Reuse),
+            ],
+            "changed content did not replace the picture",
+        )?;
+        require(cache.holds_picture(), "picture in use was released")?;
+        for _ in 0..MAX_UNUSED_PICTURE_FRAMES {
+            cache.next_frame(None);
+        }
+        require(!cache.holds_picture(), "unused picture was kept")
+    }
+
     fn verify_path_passes() -> Result<(), String> {
         const QUAD: usize = 1;
         const PATH: usize = 2;
@@ -1978,7 +2247,7 @@ mod replay_verification {
                 .batches()
                 .filter(|batch| matches!(batch, PrimitiveBatch::Paths(_)))
                 .count();
-            (batches, scene.path_passes())
+            (batches, scene.path_passes(&ALL_DRAW_ORDERS))
         };
         let split = |second: [f32; 4]| {
             passes(&[
@@ -2032,6 +2301,8 @@ mod replay_verification {
         verify_disjoint_path_pair()?;
         verify_rounded_replay_envelope()?;
         verify_path_passes()?;
+        verify_unchanged_prefix()?;
+        verify_prefix_picture_cache()?;
         for scale in [1.0, 2.0] {
             for seed in 1..=12 {
                 let (previous, range) = source(scale, seed);

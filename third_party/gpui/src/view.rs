@@ -1,7 +1,8 @@
 use crate::{
     AnyElement, AnyEntity, AnyWeakEntity, App, Bounds, ContentMask, Context, Element, ElementId,
     Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, PaintIndex,
-    Pixels, PrepaintStateIndex, Render, Style, StyleRefinement, TextStyle, WeakEntity,
+    Pixels, PrepaintStateIndex, Render, Style, StyleRefinement, TextStyle, UnchangedContentId,
+    WeakEntity,
 };
 use crate::{Empty, Window};
 use anyhow::Result;
@@ -15,6 +16,8 @@ struct AnyViewState {
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
     painted_frame: Option<u64>,
+    /// Frame in which the content was last painted rather than reused.
+    content_generation: u64,
     cache_key: ViewCacheKey,
     accessed_entities: FxHashSet<EntityId>,
 }
@@ -258,6 +261,7 @@ impl Element for AnyView {
                             prepaint_range: prepaint_start..prepaint_end,
                             paint_range: PaintIndex::default()..PaintIndex::default(),
                             painted_frame: None,
+                            content_generation: window.next_frame.generation,
                             cache_key: ViewCacheKey {
                                 bounds,
                                 content_mask,
@@ -297,6 +301,14 @@ impl Element for AnyView {
                             window.refreshing = refreshing;
                         } else {
                             window.reuse_paint(element_state.paint_range.clone());
+                            window.mark_unchanged_prefix(
+                                &paint_start,
+                                element_state.cache_key.bounds,
+                                UnchangedContentId {
+                                    view: self.entity_id(),
+                                    painted: element_state.content_generation,
+                                },
+                            );
                         }
 
                         let paint_end = window.paint_index();

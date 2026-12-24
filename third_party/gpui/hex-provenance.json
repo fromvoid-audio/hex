@@ -211,15 +211,15 @@
     "src/platform/test/platform.rs": "805d57535284d790bec80d2e9464a1b6d9acee69b6132f6da2740b9adbf8ab6f",
     "src/platform/windows/events.rs": "57ec8c2a9b6ceda1e25d88ce45334423feec499b995919f3fa92a60e265adf15",
     "src/platform/windows/util.rs": "f81851f840f468e187739162f23840a1f8e81c7e17648fc244a5b2edc9eb62b2",
-    "src/scene.rs": "4781f716e3807aabc932af7a373e8c6c8094358fd435ba0f6e3287f106951aeb",
+    "src/scene.rs": "6a1798f15eaf25952e7e6df36ba787ee9c29372481494993d0f13d97dca80ac6",
     "src/taffy.rs": "519afe0f4369cfb0cebd8442898dd11c52b52825d3e7128adcec71d841091e22",
-    "src/view.rs": "3d5042ddd6329e039bb6e7c30f32774881567320e8bc62762512b7454507352d",
-    "src/window.rs": "2f9b23f3c41a3c8031b38a682b73c35cee368815738a2f4c11886fb39e9990cb",
+    "src/view.rs": "047b7912a6123c2d1488a8cf1a83c556c28ce24c475db676d36da93e1de9279c",
+    "src/window.rs": "72c97946730e62623e7cbc89a4798c12dbcee8a901d8e61358c2dfb38b35e5dc",
     "src/app.rs": "a1ff1ed9c58337e2c2c8162c07b6f512852b8eafc4bca7333664536cb232de8f",
     "src/element.rs": "93dbbe830b6cc8fc961e50d2119a3ebf5680024b8e293ea54c3c7e16f1b7c365",
     "src/text_system.rs": "8ab7faae0a1cade0aefc92e824a7ff025c62c9bd7ac29da123de8b8655cf14eb",
     "src/text_system/line.rs": "794653fb72e4d9abf3412b151033c5c65ff1fc3466ed16caccdef3ff76595b19",
-    "src/platform/blade/blade_renderer.rs": "8dcd36b1588fb9d5ef6ef3ceeec851b3122053fd7cfc69e5e630cdb80226fda5",
+    "src/platform/blade/blade_renderer.rs": "6252716b035103829254187ada09749ecb5fef34cf378adf39c7db84244cc010",
     "src/elements/text.rs": "cbd099258c83d0d7c1cca5455fd2b0e21ef9abdda3d7e16846c40cb0b8d03c73"
   },
   "added_files": {
@@ -227,5 +227,5 @@
     "src/platform/accessibility_bridge.rs": "058e85679e070373d4dab346f5fcda22c6ad89de05371f2c6cfb6cf6b3801e99",
     "src/platform/mac/accessibility.rs": "753dd2363b47697daa334bb865a3a0ce2b9e78b9a978fdd5597a581334572f9d"
   },
-  "patch_sha256": "a4c08d6ddd975e35527d3d4f139604623bfad66d96b33d12ac66f4efe896aaaf"
+  "patch_sha256": "a885d0ff7ba2c20931a8a8d3712c37c6d0fa15d7eb470ab82dfbc323ebdd8384"
 }
