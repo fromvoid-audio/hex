@@ -160,6 +160,7 @@ pub(super) enum LiveInputOutcome {
     SeekSubmitted,
     ComputerKeyboard {
         request_id: u64,
+        expression: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
     },
     TuningAudition(Arc<hex_engine::tuning_audition::TuningAuditionInput>),
     LiveExpression {

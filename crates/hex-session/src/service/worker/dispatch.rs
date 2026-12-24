@@ -523,6 +523,7 @@ pub(super) fn refuse_request(
     if let Request::PrepareComputerKeyboard { request_id, .. } = request {
         outcome.payload = OutcomePayload::LiveInput(LiveInputOutcome::ComputerKeyboard {
             request_id: *request_id,
+            expression: None,
         });
     }
     if let Request::PrepareTuningAudition { input, .. } = request {
@@ -686,7 +687,10 @@ mod tests {
         );
         assert!(matches!(
             out.payload,
-            OutcomePayload::LiveInput(LiveInputOutcome::ComputerKeyboard { request_id: 11 })
+            OutcomePayload::LiveInput(LiveInputOutcome::ComputerKeyboard {
+                request_id: 11,
+                expression: None
+            })
         ));
 
         let mut out = blank_outcome();

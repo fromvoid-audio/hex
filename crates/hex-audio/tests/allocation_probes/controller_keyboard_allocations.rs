@@ -228,16 +228,36 @@ fn live_audition_trigger_expiry_and_hardware_release_are_allocation_free()
 
 #[test]
 fn playing_keyboard_selection_and_retirement_allocate_nothing() -> Result<(), Box<dyn Error>> {
+    switch_keyboard(None)?;
+    let center = switch_keyboard(Some(0))?;
+    let bent = switch_keyboard(Some(8191))?;
+    assert_ne!(center, bent, "Vector must receive the paired pitch bend");
+    Ok(())
+}
+
+fn switch_keyboard(bend: Option<i16>) -> Result<[[f32; 2]; 128], Box<dyn Error>> {
     use hex_engine::playback::PlaybackCommand;
+
     let mut editor = Editor::new(Project::new(44_100)?, 8)?;
     let mut tracks = Vec::new();
-    for name in ["keys", "pad"] {
+    let destination = if bend.is_some() {
+        hex_engine::default_native_device_state_for_class(
+            NativeDeviceClass::Instrument,
+            DeviceTypeId::from_static("hex.instrument.operator"),
+        )?
+    } else {
+        hex_project::default_instrument_state()?
+    };
+    for (name, state) in [
+        ("keys", hex_project::default_instrument_state()?),
+        ("pad", destination),
+    ] {
         let Created::Track(track) = editor.execute(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
                 name: name.into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state()?,
+                state,
             },
         ))?
         else {
@@ -263,13 +283,43 @@ fn playing_keyboard_selection_and_retirement_allocate_nothing() -> Result<(), Bo
     callback.begin_block();
     callback.render(&mut output)?;
     for (i, track) in tracks.into_iter().enumerate() {
-        let keys = Arc::new(ComputerKeyboardInput::default());
         let mut next = make()?;
-        next.prepare_computer_keyboard(editor.project(), track, Arc::clone(&keys))?;
+        let keys = if let Some(bend) = bend.filter(|_| i == 1) {
+            let keys = Arc::new(
+                ComputerKeyboardInput::with_output_activation(Arc::default())?.with_live_notes()?,
+            );
+            let instrument = editor
+                .project()
+                .track(track)
+                .and_then(|track| track.instrument())
+                .ok_or("missing Vector")?;
+            let paired = Arc::new(LiveExpressionInput::new(1, track, instrument.id()));
+            paired.publish(
+                hex_engine::live_expression::Snapshot::new(0, bend, 0).ok_or("invalid bend")?,
+            );
+            next.prepare_computer_keyboard(editor.project(), track, Arc::clone(&keys))?;
+            next.prepare_live_expression(editor.project(), paired)?;
+            let notes = keys.live_notes().ok_or("missing hardware notes")?;
+            notes
+                .publish(
+                    keys.begin_live_notes_activation_on_control()?,
+                    hex_live_input::LiveNoteEvent::NoteOn {
+                        channel: 1,
+                        pitch: 60,
+                        velocity: 100,
+                    },
+                )
+                .map_err(|_| "note refused")?;
+            keys
+        } else {
+            let keys = Arc::new(ComputerKeyboardInput::default());
+            next.prepare_computer_keyboard(editor.project(), track, Arc::clone(&keys))?;
+            if i == 1 {
+                keys.set_key(0, Some((60, 100, 1)))?;
+            }
+            keys
+        };
         next.request_keyboard_selection();
-        if i == 1 {
-            keys.set_key(0, Some((60, 100, 1)))?;
-        }
         control
             .publish_with_policy_and_context_generation(next, PublicationPolicy::InheritRuntime, 1)
             .map_err(|error| error.reason)?;
@@ -279,10 +329,18 @@ fn playing_keyboard_selection_and_retirement_allocate_nothing() -> Result<(), Bo
             result = Some(callback.render(&mut output));
         });
         result.ok_or("missing render")??;
-        assert_eq!((counts.count_total, counts.count_current), (0, 0));
+        assert_eq!(
+            (
+                counts.count_total,
+                counts.bytes_total,
+                counts.count_current,
+                counts.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
         control.reclaim();
         assert!(!keys.is_cancelled());
         assert_eq!(output.iter().flatten().any(|s| *s != 0.0), i == 1);
     }
-    Ok(())
+    Ok(output)
 }

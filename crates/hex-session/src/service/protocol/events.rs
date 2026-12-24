@@ -96,6 +96,8 @@ pub struct Event {
     /// A bounded delivered-device take request completed or needs the caller to retry.
     pub device_automation_take_complete: Option<DeviceAutomationTakeCompletion>,
     pub tuning_audition_complete: Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
+    /// When paired with a keyboard receipt, the same accepted publication
+    /// bound this controller lease. Only that keyboard request may claim it.
     pub live_expression_complete: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
     /// The target instrument is valid and enabled, but its current compiled runtime
     /// accepts live notes only (e.g., an empty Sampler, Sine, or analytic mode).

@@ -171,6 +171,35 @@ impl RuntimeInputs {
             RequiredInput::Audition => "tuning audition input was cancelled",
         }
     }
+    /// Hardware notes and expression can use one keyboard selection. Keep
+    /// independent expression clients and let attachment drop the optional
+    /// lease on instruments that can only receive notes.
+    pub(in crate::service) fn pair_keyboard_expression(
+        &mut self,
+        project: &Project,
+        generation: u64,
+        track: hex_project::TrackId,
+        input: &ComputerKeyboardInput,
+    ) -> Option<Arc<LiveExpressionInput>> {
+        if !input.is_output_bound() || input.live_notes().is_none() {
+            return None;
+        }
+        if let Some(old) = &self.expression {
+            let switching = old.track != track
+                && self
+                    .keyboard
+                    .as_ref()
+                    .is_some_and(|(previous, keys)| *previous == old.track && keys.is_cancelled());
+            if !switching && !old.is_cancelled() {
+                return None;
+            }
+        }
+        let instrument = project.track(track)?.instrument()?;
+        let lease = Arc::new(LiveExpressionInput::new(generation, track, instrument.id()));
+        self.expression = Some(Arc::clone(&lease));
+        Some(lease)
+    }
+
     pub(in crate::service) fn attach(
         &mut self,
         project: &Project,

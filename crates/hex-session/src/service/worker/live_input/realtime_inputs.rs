@@ -430,8 +430,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             track,
             input,
         } => {
-            ctx.outcome.payload =
-                OutcomePayload::LiveInput(LiveInputOutcome::ComputerKeyboard { request_id });
+            ctx.outcome.payload = OutcomePayload::LiveInput(LiveInputOutcome::ComputerKeyboard {
+                request_id,
+                expression: None,
+            });
             if generation != ctx.worker.doc.project_generation
                 || expected_revision != ctx.worker.doc.revision
                 || input.is_cancelled()
@@ -454,6 +456,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             .resident_audio()
                             .ok_or(SessionError::Invalid("native keyboard output unavailable"))?;
                         let mut selected = snapshot.inputs.clone();
+                        let paired = selected.pair_keyboard_expression(
+                            ctx.worker.doc.session.project(),
+                            generation,
+                            track,
+                            &input,
+                        );
                         selected.keyboard = Some((track, Arc::clone(&input)));
                         let metadata = ResidentPublicationMetadata {
                             source_origin: crate::service::ResidentSourceOrigin::Unknown,
@@ -470,7 +478,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             gain_recording_track: snapshot.prepared.gain_recording_track(),
                             requires_preroll: snapshot.prepared.arrangement_seek_requires_preroll(),
                         };
-                        resident_preview::publish_inputs(
+                        let hint = resident_preview::publish_inputs(
                         &ctx.worker.doc.session,
                         resident_preview::PreviewTarget {
                             current: &mut ctx.worker.media.resident_snapshot,
@@ -491,10 +499,27 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ResidentPublicationPolicy::InheritRuntime,
                         selected,
                         Some(resident_audio::RequiredInput::Keyboard),
-                    )
+                    )?;
+                        let expression = paired.filter(|input| {
+                            ctx.worker
+                                .media
+                                .resident_snapshot
+                                .as_ref()
+                                .and_then(|current| current.inputs.expression.as_ref())
+                                .is_some_and(|bound| Arc::ptr_eq(bound, input))
+                        });
+                        Ok::<_, SessionError>((hint, expression))
                     })();
                 match result {
-                    Ok(hint) => {
+                    Ok((hint, expression)) => {
+                        if let Some(expression) = expression {
+                            ctx.worker.media.live_expression = Some(Arc::clone(&expression));
+                            ctx.outcome.payload =
+                                OutcomePayload::LiveInput(LiveInputOutcome::ComputerKeyboard {
+                                    request_id,
+                                    expression: Some(expression),
+                                });
+                        }
                         ctx.worker.media.keyboard_activation = Some((
                             ctx.worker.doc.project_generation,
                             ctx.worker.doc.revision,

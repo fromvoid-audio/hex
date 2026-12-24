@@ -268,6 +268,8 @@ pub enum Request {
         request_id: u64,
     },
     /// Ephemeral same-revision audition graph; no project/history mutation.
+    /// An output-bound hardware note input also requests expression on the
+    /// selected instrument when supported. Both share the keyboard receipt.
     PrepareComputerKeyboard {
         project_generation: u64,
         revision: u64,
