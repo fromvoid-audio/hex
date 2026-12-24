@@ -2,6 +2,11 @@ use super::*;
 
 mod transitions;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static HISTORY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl MutableInstrumentRuntime for Runtime {
     fn parameter_automation(&mut self) -> Option<&mut dyn InstrumentParameterRuntime> {
         Some(self)
@@ -73,6 +78,7 @@ impl MutableInstrumentRuntime for Runtime {
         if !self.can_import_analytic(notes) {
             return;
         }
+        self.voice_scan_end = VOICES;
         for (voice, seed) in self.voices.iter_mut().zip(notes) {
             if let Some(note) = PreparedOperatorNote::from_shared_payload(seed.note.payload()) {
                 *voice = Voice {
@@ -174,6 +180,7 @@ impl MutableInstrumentRuntime for Runtime {
         let Some(spectrum) = builtin_spectrum(&base) else {
             return;
         };
+        self.voice_scan_end = VOICES;
         self.voices.fill(Voice::default());
         self.local_frame = history.performance_frame;
         for (target, voice) in self.voices.iter_mut().zip(history.voices) {
@@ -277,6 +284,7 @@ impl MutableInstrumentRuntime for Runtime {
             && self
                 .voices
                 .iter()
+                .take(self.voice_scan_end)
                 .all(|voice| voice.id == 0 || voice.age.checked_add(frames as u64).is_some())
         {
             return Ok(());
@@ -401,6 +409,7 @@ impl MutableInstrumentRuntime for Runtime {
         self.process_inner(events, frames, clock, gains, None, 0);
     }
     fn reset(&mut self) {
+        self.voice_scan_end = VOICES;
         self.voices.fill(Voice::default());
         self.fading.fill(StealFade::default());
         self.source = self.factory.target;
@@ -420,7 +429,10 @@ impl MutableInstrumentRuntime for Runtime {
         self.spread_stage.reset();
     }
     fn is_quiescent(&self) -> bool {
-        self.voices.iter().all(|v| v.id == 0)
+        self.voices
+            .iter()
+            .take(self.voice_scan_end)
+            .all(|v| v.id == 0)
             && self.fading.iter().all(|f| f.remaining == 0)
             && (!self.factory.settings.global.active || self.ledger.held.iter().all(|h| h.id == 0))
             && self.spread_stage.is_quiescent()
@@ -440,7 +452,12 @@ impl MutableInstrumentRuntime for Runtime {
             // Empty slots are reset wholesale on construction, expiry and
             // compaction. The legacy note-off path can still set the gate of an
             // ID-zero slot, so copy those slots too to preserve its history.
-            for (target, source) in self.voices.iter_mut().zip(&p.voices) {
+            // The scratch twin can still have a voice the primary retired.
+            let limit = self.voice_scan_end.max(p.voice_scan_end);
+            self.voice_scan_end = p.voice_scan_end;
+            for (target, source) in self.voices.iter_mut().zip(&p.voices).take(limit) {
+                #[cfg(test)]
+                HISTORY_VISITS.set(HISTORY_VISITS.get() + 1);
                 if target.id != 0
                     || source.id != 0
                     || target.gate.is_some()
@@ -558,6 +575,7 @@ impl MutableInstrumentRuntime for Runtime {
         if self.can_retarget_history_from(previous, proof)
             && let Some(p) = Legacy::read(previous)
         {
+            self.voice_scan_end = VOICES;
             self.voices.fill(Voice::default());
             self.fading.fill(StealFade::default());
             let retune = p.tuning != self.factory.tuning.as_ref()

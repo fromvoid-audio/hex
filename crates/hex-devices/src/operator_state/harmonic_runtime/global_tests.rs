@@ -84,6 +84,7 @@ fn runtime(settings: OperatorSettings) -> Runtime {
         last_targets: automation::base_target_values(&factory.settings),
         factory,
         voices: [Voice::default(); VOICES],
+        voice_scan_end: VOICES,
         fading: [StealFade::default(); STEAL_FADE_SLOTS],
         elapsed: 1,
         frames: 1,
@@ -197,6 +198,32 @@ fn edited_single_carrier_keeps_bounded_envelope_work_and_matches_full_render() {
     process(&mut modulated, &[on(1, 60)], 128);
     assert_eq!(render::GENERAL_VOICE_FRAMES.get(), 128);
     assert_ne!(modulated.voices[0].previous[1], 0.0);
+}
+
+#[test]
+fn sparse_voice_history_skips_unused_slots_and_clears_stale_twins() {
+    let mut source = runtime(settings());
+    let mut scratch = runtime(settings());
+    process(&mut source, &[on(1, 60)], 128);
+    process(&mut scratch, &[on(2, 60), on(3, 64), on(4, 67)], 128);
+    scratch.copy_history_from(&source);
+    assert_eq!(active(&scratch), [1]);
+    runtime_impl::HISTORY_VISITS.set(0);
+    scratch.copy_history_from(&source);
+    assert_eq!(runtime_impl::HISTORY_VISITS.get(), 1);
+    let events = [off(1), on(5, 65)];
+    assert_eq!(
+        process(&mut source, &events, 128),
+        process(&mut scratch, &events, 128)
+    );
+    process(&mut source, &[], 4608);
+    scratch.copy_history_from(&source);
+    assert_eq!(active(&scratch), [5]);
+    assert!(!scratch.is_quiescent());
+    assert_eq!(
+        process(&mut source, &[], 128),
+        process(&mut scratch, &[], 128)
+    );
 }
 
 #[test]
@@ -1139,6 +1166,8 @@ fn sparse_history_copy_matches_full_copy_after_voice_reuse() {
         process(&mut source, &[off(2)], 8);
         // A released slot can leave a hole before a retained voice.
         source.voices.swap(1, 3);
+        // This synthetic move bypasses the normal event scan.
+        source.voice_scan_end = VOICES;
         let mut actual = runtime(settings);
         let mut twin = runtime(settings);
         let mut full_copy = runtime(settings);
