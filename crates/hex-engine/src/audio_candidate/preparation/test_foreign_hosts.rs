@@ -273,4 +273,31 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
         }
         Self::with_host_definitions(&[&vst3, &clap], prepare)
     }
+
+    /// Test-only workers that output a constant signal and never drain.
+    pub fn test_sounding_foreign_processors() -> impl hex_lattice::foreign::ForeignProcessors {
+        struct Sounding;
+        impl hex_lattice::foreign::ForeignProcessors for Sounding {
+            fn process_segment(
+                &mut self,
+                _: hex_lattice::foreign::ForeignProcessorNode<'_>,
+                _: usize,
+                frames: &mut [[f32; 2]],
+                _: Option<&dyn hex_lattice::NativeInstrumentClock>,
+            ) -> Result<(), hex_lattice_contract::DeviceContractError> {
+                frames.fill([0.25; 2]);
+                Ok(())
+            }
+            fn committed_tail_is_drained(
+                &self,
+                _: hex_lattice::foreign::ForeignProcessorNode<'_>,
+            ) -> bool {
+                false
+            }
+            fn reject_callback(&mut self) {
+                panic!("valid fixture must render");
+            }
+        }
+        Sounding
+    }
 }
