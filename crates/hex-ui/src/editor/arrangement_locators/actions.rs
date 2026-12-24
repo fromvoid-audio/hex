@@ -225,9 +225,13 @@ impl EditorView {
         {
             return;
         }
+        // Automation keeps the clip range in the background. Follow the
+        // visible point cursor just as Arrangement playback does.
         let frame = self
-            .normalized_time_selection()
-            .map(|range| range.start())
+            .project_point_cursor()
+            .filter(|_| self.tracks.automation_view.enabled)
+            .map(|cursor| cursor.frame)
+            .or_else(|| self.normalized_time_selection().map(|range| range.start()))
             .or_else(|| {
                 self.interaction
                     .edit_cursor

@@ -3188,7 +3188,7 @@ fn automation_mode_blank_click_and_range_drag_place_edit_cursor(cx: &mut TestApp
     let to = lane_point(&mut visual, device, target, [0.6, 0.85]);
     lane_drag(&mut visual, from, to, CMD);
 
-    editor.read_with(&visual, |view, _| {
+    let range_start = editor.read_with(&visual, |view, _| {
         let range = view
             .tracks
             .automation_view
@@ -3209,6 +3209,16 @@ fn automation_mode_blank_click_and_range_drag_place_edit_cursor(cx: &mut TestApp
             .expect("range drag should keep edit cursor placed");
         assert_eq!(cursor.frame, expected_frame);
         assert_eq!(view.playback_start_frame(), expected_frame);
+        assert_eq!(view.interaction.time_selection, Some(background_range));
+        expected_frame
+    });
+
+    visual.simulate_keystrokes("i");
+    pump(&mut visual, &editor);
+    editor.read_with(&visual, |view, _| {
+        let locators = view.state.as_ref().unwrap().project.arrangement_locators();
+        assert_eq!(locators.len(), 1);
+        assert_eq!(locators[0].frame(), range_start);
         assert_eq!(view.interaction.time_selection, Some(background_range));
     });
 }
