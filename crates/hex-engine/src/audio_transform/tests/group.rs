@@ -2337,7 +2337,7 @@ fn grouping_across_silent_repeat_gaps_preserves_every_frame() {
     let (mut editor, clip, media) = fixture_at(16_000, 800, 0, 0, false);
     for operation in [
         Resize::RepeatOuterEnd {
-            project_frame: 3200,
+            project_frame: 3600,
         },
         Resize::CycleEnd {
             project_frame: 1000,
@@ -2351,19 +2351,20 @@ fn grouping_across_silent_repeat_gaps_preserves_every_frame() {
             .unwrap();
     }
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
-    let expected = render(&prepare(&editor, &media, &context), 0, 3200, 127);
+    let expected = render(&prepare(&editor, &media, &context), 0, 3600, 127);
     assert!(expected[800..1000].iter().all(|sample| *sample == [0.; 2]));
     assert!(expected[1000..1800].iter().any(|sample| *sample != [0.; 2]));
     let track = editor.project().tracks()[0].id();
     let before = editor.project().tracks().to_vec();
-    for end in [2850, 3400] {
+    // Leave more than the 1/64 minimum after the first range.
+    for end in [2850, 3800] {
         let range = TimeRange::new(vec![track], 900, end).unwrap();
         editor.project().capture_time_range(&range).unwrap();
         editor
             .execute(Command::from(ClipCommand::GroupTimeRange(range)))
             .unwrap();
         assert_eq!(
-            render(&prepare(&editor, &media, &context), 0, 3200, 64),
+            render(&prepare(&editor, &media, &context), 0, 3600, 64),
             expected
         );
         assert!(editor.undo());
