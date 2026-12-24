@@ -610,6 +610,19 @@ impl EditorView {
                 self.connect_prepared_controller();
                 return true;
             }
+            if let Some(input) = self.recording.computer_keyboard.paired_expression.take() {
+                if !input.is_cancelled()
+                    && (input.project_generation, input.track, input.instrument)
+                        == (generation, track, instrument)
+                {
+                    self.recording.controller_input.target = target;
+                    self.recording.controller_input.expression_revision = Some(revision);
+                    self.recording.controller_input.input = Some(input);
+                    self.controller_expression_prepared();
+                    return true;
+                }
+                input.cancel();
+            }
             let input = Arc::new(LiveExpressionInput::new(generation, track, instrument));
             if !self.enqueue(hex_session::service::Request::PrepareLiveExpression {
                 input: Arc::clone(&input),

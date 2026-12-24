@@ -1283,6 +1283,7 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     let keyboard = receive();
     assert!(keyboard.error.is_none(), "{:?}", keyboard.error);
     assert_eq!(keyboard.computer_keyboard_complete, Some(51));
+    assert!(keyboard.live_expression_complete.is_none());
     assert!(keyboard.playback.is_none());
     assert!(
         *observed.keyboard_peak.lock().unwrap() > 0.0,
@@ -1373,7 +1374,16 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     expression.cancel();
     // A new keyboard client must not be refused because unrelated old monitor clients
     // were terminally canceled. Only this request's required input is strict.
-    let next_input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
+    let prior = observed.keyboard_publications.load(Ordering::Acquire);
+    let controller = || {
+        Arc::new(
+            hex_live_input::ComputerKeyboardInput::with_output_activation(Arc::default())
+                .unwrap()
+                .with_live_notes()
+                .unwrap(),
+        )
+    };
+    let next_input = controller();
     service
         .submit(Request::PrepareComputerKeyboard {
             project_generation: 0,
@@ -1386,7 +1396,40 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     let reselected = receive();
     assert!(reselected.error.is_none(), "{:?}", reselected.error);
     assert!(!next_input.is_cancelled());
+    assert_eq!(reselected.computer_keyboard_complete, Some(53));
+    let paired = reselected
+        .live_expression_complete
+        .expect("the hardware keyboard install must also bind expression");
+    assert_eq!(
+        (paired.track, paired.instrument),
+        (sampler_track_id, sampler_device)
+    );
+    assert!(!paired.is_cancelled());
+    assert_eq!(
+        observed.keyboard_publications.load(Ordering::Acquire),
+        prior + 1
+    );
+    // The UI can retire the note input before its expression lease.
+    // Switching to Sine must keep notes usable and drop unsupported expression.
     next_input.cancel();
+    let notes_only = controller();
+    service
+        .submit(Request::PrepareComputerKeyboard {
+            project_generation: 0,
+            revision: loaded.state.revision,
+            request_id: 55,
+            track,
+            input: Arc::clone(&notes_only),
+        })
+        .unwrap();
+    let switched = receive();
+    assert!(switched.error.is_none(), "{:?}", switched.error);
+    assert_eq!(switched.computer_keyboard_complete, Some(55));
+    assert!(switched.live_expression_complete.is_none());
+    assert!(paired.is_cancelled());
+    assert!(!notes_only.is_cancelled());
+    notes_only.cancel();
+
     service.submit(Request::RestoreStoppedPlayback).unwrap();
     let restored = receive();
     assert!(restored.error.is_none(), "{:?}", restored.error);
@@ -1663,6 +1706,7 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
         .unwrap();
     let refused_keyboard = receive();
     assert!(refused_keyboard.error.is_some());
+    assert!(refused_keyboard.live_expression_complete.is_none());
     assert!(
         !retained_input.is_cancelled(),
         "failed reprepare cannot cancel an accepted physical client"

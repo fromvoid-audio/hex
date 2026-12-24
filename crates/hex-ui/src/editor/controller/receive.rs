@@ -265,7 +265,11 @@ impl EditorView {
             self.remember_marked_import(&event);
             self.browser.insertion_flight = None;
         }
-        if let Some(input) = &event.live_expression_complete {
+        // Combined input receipts belong to the keyboard request below.
+        // A standalone expression request already has a controller target.
+        if event.computer_keyboard_complete.is_none()
+            && let Some(input) = &event.live_expression_complete
+        {
             if self
                 .state
                 .as_ref()
@@ -357,6 +361,19 @@ impl EditorView {
                         .state
                         .as_ref()
                         .is_some_and(|state| state.revision == event.state.revision));
+            if let Some(input) = event.live_expression_complete.take() {
+                if current
+                    && !note_audition
+                    && event.error.is_none()
+                    && self.controller_wants_live_notes()
+                    && self.controller_target()
+                        == Some((input.project_generation, input.track, input.instrument))
+                {
+                    self.recording.computer_keyboard.paired_expression = Some(input);
+                } else {
+                    input.cancel();
+                }
+            }
             if current {
                 let was_preparing_midi = self.midi_editor.recorder.preparing();
                 self.recording.computer_keyboard.prepared = event.error.is_none();

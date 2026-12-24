@@ -13,6 +13,9 @@ impl super::EditorView {
         if let Some(input) = self.recording.computer_keyboard.input.take() {
             input.cancel();
         }
+        if let Some(input) = self.recording.computer_keyboard.paired_expression.take() {
+            input.cancel();
+        }
         self.release_capture_keys();
         self.recording.computer_keyboard.held.fill(None);
         self.recording.computer_keyboard.target = None;

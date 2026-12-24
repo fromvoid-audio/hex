@@ -22,6 +22,9 @@ pub(in crate::editor) struct ComputerKeyboard {
     pub(super) tokens: [u64; NOTE_KEYS.len()],
     next_token: u64,
     pub input: Option<std::sync::Arc<hex_live_input::ComputerKeyboardInput>>,
+    /// Offered only by this keyboard receipt. Controller routing takes it
+    /// after the output handoff and the usual gesture and target checks.
+    pub paired_expression: Option<std::sync::Arc<hex_engine::live_expression::LiveExpressionInput>>,
     pub target: Option<(u64, u64, hex_project::TrackId)>,
     pub request_id: u64,
     pub prepared: bool,
@@ -40,6 +43,7 @@ impl Default for ComputerKeyboard {
             tokens: [0; NOTE_KEYS.len()],
             next_token: 0,
             input: None,
+            paired_expression: None,
             target: None,
             request_id: 0,
             prepared: false,

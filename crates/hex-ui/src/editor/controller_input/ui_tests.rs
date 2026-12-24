@@ -1567,7 +1567,16 @@ fn live_expression_waits_for_keyboard_audio_publication_and_device_gestures(
     });
     pump(&editor, &mut visual);
 
-    let target = editor.update(&mut visual, |view, cx| {
+    let service = hex_session::service::Service::new(48_000, 32, 8_000_000).unwrap();
+    let deadline = crate::test_wait::hang_deadline();
+    let mut receipt = loop {
+        if let Ok(event) = service.try_event() {
+            break event;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    };
+    let (target, paired) = editor.update(&mut visual, |view, cx| {
         let port = hex_midi::Port {
             id: 91,
             name: "Synth Controller".into(),
@@ -1586,13 +1595,22 @@ fn live_expression_waits_for_keyboard_audio_publication_and_device_gestures(
         view.recording.controller_input.failed_expression_revision = None;
         view.error = None;
 
-        // 1. Simulate PrepareComputerKeyboard in flight (submitted earlier in the same tick).
-        view.recording.computer_keyboard.input =
-            Some(Arc::new(hex_live_input::ComputerKeyboardInput::default()));
-        view.recording.computer_keyboard.prepared = false;
-        let target = view
-            .controller_target()
-            .expect("fixture should have a selected instrument track");
+        let target = view.controller_target().unwrap();
+        let state = view.state.clone().unwrap();
+        let keys = view
+            .audio
+            .as_ref()
+            .unwrap()
+            .control
+            .new_computer_keyboard_input_on_control()
+            .unwrap()
+            .with_live_notes()
+            .unwrap();
+        let keyboard = &mut view.recording.computer_keyboard;
+        keyboard.input = Some(Arc::new(keys));
+        keyboard.target = Some((target.0, state.revision, target.1));
+        keyboard.request_id = 42;
+        keyboard.prepared = false;
         assert!(view.worker_owns_keyboard_publication());
         assert!(!view.tick_controller_input(cx));
         assert!(
@@ -1607,8 +1625,16 @@ fn live_expression_waits_for_keyboard_audio_publication_and_device_gestures(
         );
         assert!(view.error.is_none());
 
-        // 2. Mark computer keyboard prepared, then put a real audio publication in flight.
-        view.recording.computer_keyboard.prepared = true;
+        // A combined worker receipt must still wait for the output install.
+        let paired = Arc::new(LiveExpressionInput::new(target.0, target.1, target.2));
+        receipt.state = state;
+        receipt.project_replaced = false;
+        receipt.playback = None;
+        receipt.computer_keyboard_complete = Some(42);
+        receipt.live_expression_complete = Some(Arc::clone(&paired));
+        view.receive(receipt);
+        assert!(view.recording.computer_keyboard.prepared);
+        assert!(!paired.is_cancelled());
         let pending_playback = Playback::new(hex_engine::Project::new(48_000, Vec::new()).unwrap());
         output
             .publication
@@ -1628,18 +1654,34 @@ fn live_expression_waits_for_keyboard_audio_publication_and_device_gestures(
                 .failed_expression_revision
                 .is_none()
         );
-        target
+        (target, paired)
     });
 
-    // 3. Render one callback block so publication_in_flight clears; now PrepareLiveExpression submits.
     backend.render(&mut [[0.0; 2]; 64]).unwrap();
 
     editor.update(&mut visual, |view, cx| {
         assert!(!view.audio_publication_pending());
+        let requests = view.worker_requests_pending;
         assert!(view.tick_controller_input(cx));
         assert_eq!(view.recording.controller_input.target, Some(target));
-        assert!(view.recording.controller_input.input.is_some());
+        assert!(view.recording.controller_input.expression_prepared);
+        assert!(Arc::ptr_eq(
+            view.recording.controller_input.input.as_ref().unwrap(),
+            &paired
+        ));
+        assert_eq!(
+            view.worker_requests_pending, requests,
+            "no second graph install"
+        );
         assert!(view.error.is_none());
+        view.retire_computer_keyboard_audio();
+        view.recording.controller_input.cancel();
+        assert!(paired.is_cancelled());
+
+        // With no paired lease the independent expression path still works.
+        assert!(view.tick_controller_input(cx));
+        assert_eq!(view.worker_requests_pending, requests + 1);
+        assert!(view.recording.controller_input.input.is_some());
 
         // Without a reusable note root, keyboard ticks retire the controller
         // until the gesture settles. No expression lease can survive that gap.

@@ -101,8 +101,12 @@ fn apply_outcome_payload(
             event.duplicate_complete = true;
         }
         OutcomePayload::LiveInput(LiveInputOutcome::SeekSubmitted) => {}
-        OutcomePayload::LiveInput(LiveInputOutcome::ComputerKeyboard { request_id }) => {
+        OutcomePayload::LiveInput(LiveInputOutcome::ComputerKeyboard {
+            request_id,
+            expression,
+        }) => {
             event.computer_keyboard_complete = Some(request_id);
+            event.live_expression_complete = expression;
         }
         OutcomePayload::LiveInput(LiveInputOutcome::TuningAudition(input)) => {
             event.tuning_audition_complete = Some(input);
