@@ -10,6 +10,10 @@
 //! processor chains on the audio thread.
 
 mod clock;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod prime;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use prime::prime_playback_on_control;
 mod serial;
 mod slot;
 mod uniform_clock;

@@ -330,7 +330,24 @@ impl AudioWorkerPool {
             return None;
         }
         let period = worker_period(sample_rate, device_rate, hardware_buffer);
-        Self::with_period(worker_count, sample_rate, period).ok()
+        let pool = Self::with_period(worker_count, sample_rate, period).ok()?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let pool = {
+            let mut pool = pool;
+            if hex_engine::wave_executor::prime_playback_on_control(sample_rate, &mut pool).is_err()
+            {
+                // Warmup is optional. Never hand a partially staged pool to the device.
+                drop(pool);
+                return Self::with_period(worker_count, sample_rate, period).ok();
+            }
+            // Keep the worker threads warm, but let the real tracks establish
+            // their own costs and scheduling plan from the first callback.
+            pool.lpt_wave_count = 0;
+            pool.owner_ewma_ns.fill(0);
+            pool.lpt_plan_dirty = true;
+            pool
+        };
+        Some(pool)
     }
 
     /// Configured sample rate used for real-time deadline period estimation.

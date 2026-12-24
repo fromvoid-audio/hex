@@ -123,6 +123,41 @@ fn dense_revision(track_count: usize, with_groups_and_returns: bool) -> Arc<Prep
     )
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn output_pool_primes_play_before_first_callback_without_training_on_silence() {
+    let output = AudioWorkerPool::for_output(48_000, 48_000, Some(128));
+    if thread::available_parallelism().map_or(1, usize::from) == 1 {
+        assert!(output.is_none());
+        return;
+    }
+    let mut pool = output.unwrap();
+    assert!(
+        pool.waves_executed() > 0,
+        "first parallel render left to the audio callback"
+    );
+    assert_eq!(pool.callback_timing(), None);
+    assert_eq!(pool.lpt_wave_count, 0);
+    assert!(pool.owner_ewma_ns.iter().all(|&cost| cost == 0));
+
+    let revision = dense_revision(8, false);
+    let mut serial = Playback::try_from_prepared_with_session(Arc::clone(&revision)).unwrap();
+    let mut live = Playback::try_from_prepared_with_session(revision).unwrap();
+    serial.apply(PlaybackCommand::PlayFrom(256));
+    live.apply(PlaybackCommand::PlayFrom(256));
+    let mut expected = [[0.0; 2]; 128];
+    let mut actual = [[0.0; 2]; 128];
+    serial.render(&mut expected).unwrap();
+    live.render_with_wave_executor(&mut actual, &mut pool)
+        .unwrap();
+    assert!(expected.iter().flatten().any(|&v| v != 0.0));
+    assert_eq!(
+        actual.map(|f| f.map(f32::to_bits)),
+        expected.map(|f| f.map(f32::to_bits))
+    );
+    assert_eq!(live.position(), 384);
+}
+
 #[test]
 fn worker_pool_matches_serial_bit_for_bit_on_flat_and_grouped_graphs() {
     for (tracks, grouped) in [(16, false), (16, true)] {
