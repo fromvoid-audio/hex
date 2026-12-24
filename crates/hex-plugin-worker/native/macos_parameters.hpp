@@ -8,8 +8,13 @@
 #include <thread>
 
 namespace hex_instance {
-// Mirrors MAX_FOREIGN_PARAMETER_POINTS in hex-lattice-contract.
+// Replies and stopped flushes retain the original protocol. Packet checks
+// the input allowance against the complete request including sidechain.
 inline constexpr size_t PARAMETER_POINT_COUNT=128;
+inline constexpr size_t AUTHORED_POINT_COUNT=(16*1024-64-3*256*8-160*12-40-7*48-8-16-32*16)/20;
+// Controller assignments are generated locally from input events. They may
+// accompany a completely full authored packet without displacing its points.
+inline constexpr size_t INPUT_POINT_COUNT=AUTHORED_POINT_COUNT+64;
 inline constexpr size_t DENSE_PARAMETER_SAMPLE_COUNT=256;
 struct ParameterPoint {
     int32 offset=0;
@@ -63,8 +68,8 @@ class ParameterChanges final : public IParameterChanges {
         }
     };
     // One additional ID is reserved exclusively for a dense input lane.
-    std::array<Queue,PARAMETER_POINT_COUNT+1> queues{};
-    std::array<ParameterPoint,PARAMETER_POINT_COUNT> values{};
+    std::array<Queue,INPUT_POINT_COUNT+1> queues{};
+    std::array<ParameterPoint,INPUT_POINT_COUNT> values{};
     std::array<ParamValue,DENSE_PARAMETER_SAMPLE_COUNT> dense_values{};
     std::atomic<uint32> references{1};
     std::atomic<bool> bad{false};
@@ -105,7 +110,8 @@ class ParameterChanges final : public IParameterChanges {
         for(size_t n=0;n<queues_used;++n) if(queues[n].id==id) {
             index=static_cast<int32>(n);return &queues[n];
         }
-        const auto limit=(reserve_dense || dense_count)?queues.size():PARAMETER_POINT_COUNT;
+        const auto limit=writable ? PARAMETER_POINT_COUNT :
+            (reserve_dense || dense_count ? queues.size() : INPUT_POINT_COUNT);
         if(queues_used==limit) { bad.store(true);return nullptr; }
         auto& result=queues[queues_used];result.id=id;
         index=static_cast<int32>(queues_used++);return &result;
@@ -130,7 +136,7 @@ class ParameterChanges final : public IParameterChanges {
             if(previous.offset<offset) ++index;
             else if(previous.offset==offset) { previous.normalized=value;return true; }
         }
-        if(points_used==values.size()) { bad.store(true);index=-1;return false; }
+        if(points_used==(writable ? PARAMETER_POINT_COUNT : values.size())) { bad.store(true);index=-1;return false; }
         // SDK producers may add out of order. Keep each queue sorted, and keep
         // existing equal-offset ID order stable. Duplicate ID/offset is last-wins.
         size_t at=0;
@@ -201,7 +207,7 @@ public:
             points_used==static_cast<size_t>(sample_frames)) {
             // One sorted ID with exactly as many points as frames covers every
             // offset. Convert existing full-lane requests before SDK access.
-            std::array<ParamValue,PARAMETER_POINT_COUNT> normalized;
+            std::array<ParamValue,INPUT_POINT_COUNT> normalized;
             const auto count=points_used;
             for(size_t n=0;n<count;++n) normalized[n]=values[n].normalized;
             points_used=0;
@@ -247,5 +253,6 @@ public:
         return queue(id,index);
     }
 };
-static_assert(sizeof(ParameterChanges)<8192,"parameter queues have fixed bounded native storage");
+static_assert(sizeof(ParameterChanges)<=DENSE_PARAMETER_SAMPLE_COUNT*sizeof(ParamValue)+
+              INPUT_POINT_COUNT*(sizeof(ParameterPoint)+24)+128,"parameter queues have fixed bounded native storage");
 } // namespace hex_instance

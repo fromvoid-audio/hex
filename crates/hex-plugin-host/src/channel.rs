@@ -34,6 +34,7 @@ pub(crate) const PCM_BYTES: usize = if MAX_REQUEST_PCM_BYTES > MAX_REPLY_PCM_BYT
 };
 const _: () = assert!(PCM_BYTES <= protocol::PACKET_LIMIT);
 const _: () = assert!(PCM_BYTES <= hex_shm_ring::SLOT_CAPACITY);
+const _: () = assert!(MAX_REQUEST_PCM_BYTES + 20 > hex_shm_ring::SLOT_CAPACITY);
 
 pub(crate) struct Packet {
     bytes: Vec<u8>,

@@ -164,7 +164,7 @@ impl AuthoredOrigins {
                     if !(start..end).contains(&usize::from(point.frame)) {
                         return Err(Fault::InvalidParameters);
                     }
-                    points.push(point)?;
+                    points.push_authored(point)?;
                 }
                 start = end;
                 if let Some(next) = next {
@@ -220,7 +220,7 @@ mod tests {
             );
             for (frame, normalized) in [(1, 0.8), (2, 0.9), (if self.invalid { 4 } else { 3 }, 0.3)]
             {
-                output.push(ParameterPoint {
+                output.push_authored(ParameterPoint {
                     frame,
                     id: 0,
                     normalized,
@@ -320,7 +320,7 @@ mod tests {
             assert!(request.authored_program.is_some());
             assert_eq!(
                 request.parameter_capacity,
-                super::super::MAX_PARAMETER_POINTS - request.block.parameters.as_slice().len()
+                super::super::MAX_AUTHORED_POINTS - request.block.parameters.as_slice().len()
             );
             let mut packet = Vec::new();
             super::super::wire::write(&mut packet, &request.block).unwrap();
@@ -416,7 +416,7 @@ mod tests {
                         0.0
                     };
                 for id in 0..(MAX_PARAMETER_POINTS / 2) as u32 {
-                    output.push(ParameterPoint {
+                    output.push_authored(ParameterPoint {
                         id,
                         frame: frame as u16,
                         normalized: value,
@@ -563,7 +563,7 @@ mod tests {
             for (offset, origin) in origins.iter().enumerate() {
                 if let Some(origin) = origin {
                     for id in 17..17 + self.points_per_frame {
-                        output.push(ParameterPoint {
+                        output.push_authored(ParameterPoint {
                             frame: offset as u16,
                             id,
                             normalized: (key.get() * 100 + origin) as f64 / 1000.0,
@@ -687,7 +687,7 @@ mod tests {
                 epoch: key,
                 // Each half is independently representable. Their joined
                 // packet would exceed the fixed native parameter queue.
-                points_per_frame: (MAX_PARAMETER_POINTS / 4) as u32,
+                points_per_frame: (super::super::MAX_AUTHORED_POINTS / 8 + 1) as u32,
             };
             let mut pcm = [[0.0; 2]; 4];
             callback.begin_physical_callback(pcm.len()).unwrap();
@@ -804,7 +804,10 @@ mod tests {
                         program: Some(expected_key)
                     })
                 );
-                assert_eq!(request.parameter_capacity, 0);
+                assert_eq!(
+                    request.parameter_capacity,
+                    super::super::MAX_AUTHORED_POINTS - MAX_PARAMETER_POINTS
+                );
                 let key = if part == 3 { 1.0 } else { 3.0 };
                 let first = if part == 3 { 0 } else { 8 };
                 let points = request.block.parameters.as_slice();

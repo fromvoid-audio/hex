@@ -265,7 +265,7 @@ fn first_programme_preserves_the_open_empty_quantum_and_starts_at_the_next_bound
                 );
                 assert_eq!(
                     next.parameter_capacity,
-                    crate::transport::MAX_PARAMETER_POINTS - if linear { 2 } else { 1 }
+                    crate::transport::MAX_AUTHORED_POINTS - if linear { 2 } else { 1 }
                 );
                 if sequence == 2 {
                     assert_eq!(

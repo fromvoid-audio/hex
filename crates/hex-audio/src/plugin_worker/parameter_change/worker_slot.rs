@@ -94,7 +94,7 @@ pub(super) fn merge_parameter_input(
     parameter_capacity: usize,
 ) -> Result<Option<Parameters>, Fault> {
     if parameter_capacity == 0
-        || authored.as_slice().len() == MAX_PARAMETER_POINTS
+        || authored.as_slice().len() == hex_plugin_host::transport::MAX_AUTHORED_POINTS
         || authored
             .as_slice()
             .iter()
@@ -105,7 +105,7 @@ pub(super) fn merge_parameter_input(
     let mut merged = Parameters::default();
     merged.push(point)?;
     for existing in authored.as_slice() {
-        merged.push(*existing)?;
+        merged.push_authored(*existing)?;
     }
     Ok(Some(merged))
 }
@@ -115,7 +115,7 @@ fn without_parameters(
 ) -> Result<Parameters, Fault> {
     let mut filtered = Parameters::default();
     for point in points.as_slice().iter().filter(|point| !held(point.id)) {
-        filtered.push(*point)?;
+        filtered.push_authored(*point)?;
     }
     Ok(filtered)
 }

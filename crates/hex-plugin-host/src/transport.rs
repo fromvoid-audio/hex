@@ -55,7 +55,7 @@ mod parameter_fence;
 pub use parameter_fence::{ParameterInputAdmission, ParameterInputFence, ParameterInputSource};
 mod parameters;
 mod storage;
-pub use parameters::{MAX_PARAMETER_POINTS, ParameterPoint, Parameters};
+pub use parameters::{MAX_AUTHORED_POINTS, MAX_PARAMETER_POINTS, ParameterPoint, Parameters};
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]

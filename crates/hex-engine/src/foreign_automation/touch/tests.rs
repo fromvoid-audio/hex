@@ -82,7 +82,7 @@ fn program(
         }],
         profile,
         point_budget,
-        compact_holds: false,
+        shared_peak: false,
     }
 }
 
@@ -314,7 +314,7 @@ fn long_sparse_touch_replays_late_knots_and_the_exclusive_restore() {
 }
 
 #[test]
-fn malformed_spans_and_excess_density_are_refused_without_changing_the_base() {
+fn malformed_spans_are_refused_and_dense_touch_charges_one_point_per_frame() {
     let map = tempo(false);
     let base = [Knot {
         frame: 0,
@@ -337,7 +337,9 @@ fn malformed_spans_and_excess_density_are_refused_without_changing_the_base() {
     let overlay = Overlay::prepare(&[span(&map, 0, 128, &values)], &base, 0, &map)
         .unwrap()
         .unwrap();
-    assert!(overlay.point_bounds(QuantumProfile::arbitrary(256, 9)).0 > MAX_POINTS);
+    let cost = overlay.point_bounds(QuantumProfile::arbitrary(256, 9)).0;
+    assert_eq!(cost, 256);
+    assert!(cost <= MAX_POINTS && 2 * cost > MAX_POINTS);
     assert_eq!(base[0].value, 0.5);
 }
 

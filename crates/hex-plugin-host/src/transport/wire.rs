@@ -37,7 +37,7 @@ const TIMING_CHANGE_BYTES: usize = 8 + EXTENDED_TIMING_BYTES;
 pub const MAX_PACKET_BYTES: usize = HEADER_BYTES
     + MAX_FRAMES * 8
     + MAX_IDENTIFIED_INPUT_NOTES * 12
-    + MAX_PARAMETER_POINTS * 20
+    + MAX_AUTHORED_POINTS * 20
     + EXTENDED_TIMING_BYTES
     + MAX_TIMING_CHANGES * TIMING_CHANGE_BYTES;
 pub const MAX_DENSE_PACKET_BYTES: usize =
@@ -196,6 +196,9 @@ fn encode_with_parameters_into_slice(
             0
         };
     let event_width = if version >= 3 { 12 } else { 8 };
+    if !authored && points.len() > MAX_PARAMETER_POINTS {
+        return Err(invalid());
+    }
     let param_width = if step_count.is_some() { 20 } else { 16 };
     let timing_bytes = block.timing.map_or(0, |_| timing_width(version));
     let dense_bytes = if dense.is_some() {
@@ -514,6 +517,51 @@ fn read_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_authored_input_cannot_spill_into_plain_input_or_feedback() {
+        let binding = Binding {
+            root: 1,
+            instance: 2,
+            graph: 3,
+            epoch: 4,
+        };
+        let mut block = Block::empty(binding, 8);
+        let point = |id| ParameterPoint {
+            frame: 0,
+            id,
+            normalized: 0.25,
+        };
+        for id in 0..MAX_AUTHORED_POINTS as u32 {
+            block.parameters.push_authored(point(id)).unwrap();
+        }
+        assert_eq!(
+            block
+                .parameters
+                .push_authored(point(MAX_AUTHORED_POINTS as u32)),
+            Err(Fault::InvalidParameters)
+        );
+        let mut bytes = [0; MAX_PACKET_BYTES];
+        let len = encode_with_parameters_into_slice(
+            &mut bytes,
+            &block,
+            Some(&|_| Some(0)),
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(len, HEADER_BYTES + 8 * 8 + MAX_AUTHORED_POINTS * 20);
+        assert_eq!(
+            usize::from(u16::from_le_bytes([bytes[10], bytes[11]])),
+            MAX_AUTHORED_POINTS
+        );
+        assert!(write(&mut io::sink(), &block).is_err());
+        assert_eq!(
+            block.valid_reply(binding, 8, 0),
+            Err(Fault::InvalidParameters)
+        );
+    }
+
     #[test]
     fn timed_wire_preserves_notes_parameters_and_optional_clock_facts() {
         let mut block = Block::empty(

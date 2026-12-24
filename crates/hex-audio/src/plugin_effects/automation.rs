@@ -2,7 +2,7 @@
 use hex_lattice::foreign::ForeignAutomation;
 use hex_lattice_contract::MAX_FOREIGN_AUTOMATION_TARGETS;
 use hex_plugin_host::transport::{
-    AuthoredParameterProgram, Fault, MAX_PARAMETER_POINTS, MAX_TIMING_CHANGES, ParameterPoint,
+    AuthoredParameterProgram, Fault, MAX_AUTHORED_POINTS, MAX_TIMING_CHANGES, ParameterPoint,
     Parameters, TimingChanges,
 };
 
@@ -33,15 +33,12 @@ impl AuthoredParameterProgram for TransportProgram<'_> {
         for (cut, change) in cuts.iter_mut().zip(changes) {
             *cut = change.frame;
         }
-        let mut points = [ParameterPoint::default(); MAX_PARAMETER_POINTS];
+        let mut points = [ParameterPoint::default(); MAX_AUTHORED_POINTS];
         let len = self
             .0
             .render_revision(key, origins, &cuts[..changes.len()], &mut points)
             .map_err(|_| Fault::InvalidParameters)?;
-        for &point in points.get(..len).ok_or(Fault::InvalidParameters)? {
-            output.push(point)?;
-        }
-        Ok(())
+        output.extend_authored(points.get(..len).ok_or(Fault::InvalidParameters)?)
     }
 
     fn render_quantum(
@@ -623,7 +620,7 @@ mod retained_tests {
         let request = worker.receive_request().unwrap().unwrap();
         assert_eq!(
             request.parameter_capacity,
-            MAX_PARAMETER_POINTS - MAX_FOREIGN_AUTOMATION_TARGETS
+            MAX_AUTHORED_POINTS - MAX_FOREIGN_AUTOMATION_TARGETS
         );
         assert_eq!(
             request.block.parameters.as_slice().len(),
@@ -639,7 +636,10 @@ mod retained_tests {
             assert_eq!((point.frame, point.id), (0, expected.id));
             assert_eq!(point.normalized.to_bits(), expected.normalized_base_bits);
         }
-        worker.complete(request.block).unwrap();
+        // The large authored input is never a valid feedback payload.
+        let mut reply = request.block;
+        reply.parameters = Parameters::default();
+        worker.complete(reply).unwrap();
     }
 
     #[test]
@@ -787,7 +787,7 @@ mod retained_tests {
         );
         assert_eq!(
             request.parameter_capacity,
-            MAX_PARAMETER_POINTS - points.len()
+            MAX_AUTHORED_POINTS - points.len()
         );
         worker.complete(request.block).unwrap();
 
@@ -908,7 +908,7 @@ mod retained_tests {
         assert_eq!(points.len(), 113);
         assert_eq!(
             request.parameter_capacity,
-            MAX_PARAMETER_POINTS - points.len()
+            MAX_AUTHORED_POINTS - points.len()
         );
         assert_eq!(points.iter().filter(|point| point.id == 45).count(), 1);
         for point in points {
@@ -923,8 +923,20 @@ mod retained_tests {
         }
         worker.complete(request.block).unwrap();
 
-        // Eight repeated ranges actually need 129 points. The
-        // transport refuses the whole quantum instead of sending a prefix.
+        // Eight repeated ranges need 129 points. Preserve the final
+        // endpoint and keep the independent reply contract bounded.
+        stage_origins(&mut callback, 256, &program, |offset| {
+            Some(4096 + (offset % 32) as u64)
+        });
+        let mut request = worker.receive_request().unwrap().unwrap();
+        let points = request.block.parameters.as_slice();
+        assert_eq!(points.len(), 129);
+        assert_eq!(points.last().unwrap().frame, 255);
+        request.block.parameters = Parameters::default();
+        worker.complete(request.block).unwrap();
+
+        // More origin runs than the prepared clock permits still refuse
+        // the complete transaction, without publishing a prefix.
         let transport = TransportProgram(program.borrow());
         callback.begin_physical_callback(256).unwrap();
         let result = callback.stage_segment_with_authored_parameters(
@@ -938,7 +950,7 @@ mod retained_tests {
             },
             AuthoredSegment {
                 program: &transport,
-                origin: &|offset| Some(4096 + (offset % 32) as u64),
+                origin: &|offset| Some(4096 + (offset % 24) as u64),
             },
         );
         assert!(matches!(result, Err(Fault::InvalidParameters)));
@@ -971,7 +983,7 @@ mod retained_tests {
         for expected in [0.25, 0.75] {
             let request = worker.receive_request().unwrap().unwrap();
             assert!(request.authored_program.is_some());
-            assert_eq!(request.parameter_capacity, MAX_PARAMETER_POINTS - 2);
+            assert_eq!(request.parameter_capacity, MAX_AUTHORED_POINTS - 2);
             assert_eq!(
                 request.block.parameters.as_slice(),
                 &[

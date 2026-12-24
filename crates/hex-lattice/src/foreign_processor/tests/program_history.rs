@@ -445,12 +445,14 @@ fn delayed_effect_programs_resolve_by_exact_clock_and_reserve_the_joined_queue()
     assert_eq!(current.authored_clock_epoch, Some(key(2)));
     assert!(next.borrow_for_effect_clock(Some(key(3))).is_err());
 
-    let mut too_dense = compile(4, 3, 7);
+    // The first two clocks reserve max(52, 38) + 70 points.
+    let third = hex_lattice_contract::MAX_FOREIGN_PARAMETER_POINTS - 122 + 1;
+    let mut too_dense = compile(4, 3, third);
     too_dense.retain_previous_on_control(&next).unwrap();
     assert!(!too_dense.effect_clock_splice_fits());
     // A received program on the later clock proves both earlier versions
     // have cleared this particular effect's delayed input and worker queue.
-    let mut drained = compile(4, 3, 7);
+    let mut drained = compile(4, 3, third);
     drained.retain_received_on_control(&next, key(3)).unwrap();
     assert!(drained.effect_clock_splice_fits());
     assert!(drained.covers_effect_clock_range(key(2), key(3)));

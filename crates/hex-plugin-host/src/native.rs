@@ -519,7 +519,7 @@ impl Prepared {
                 .iter()
                 .any(|point| point.id == plan.parameter && point.frame == 0))
             || (!plan.reading
-                && (has_target || points.len() == crate::transport::MAX_PARAMETER_POINTS))
+                && (has_target || points.len() == crate::transport::MAX_AUTHORED_POINTS))
         {
             return Err(Error::Protocol(
                 "editor touch cannot reserve its exact restoration",
@@ -623,7 +623,7 @@ impl Prepared {
                 reserved += 1;
             }
         }
-        if reserved > crate::transport::MAX_PARAMETER_POINTS {
+        if reserved > crate::transport::MAX_AUTHORED_POINTS {
             return Err(Error::Protocol(
                 "editor group cannot reserve its exact restorations",
             ));

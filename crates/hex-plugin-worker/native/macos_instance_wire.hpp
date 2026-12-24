@@ -19,7 +19,7 @@ struct Packet {
     static constexpr size_t max_discrete_aux_bytes=
         static_cast<size_t>(hex_instance::max_discrete_aux_stereo_buses)*max_frames*8;
     static constexpr size_t max_request_packet_bytes=header_size+max_frames*8+
-        hex_instance::INPUT_NOTE_COUNT*12+hex_instance::PARAMETER_POINT_COUNT*20+
+        hex_instance::INPUT_NOTE_COUNT*12+hex_instance::AUTHORED_POINT_COUNT*20+
         extended_timing_size+timing_change_limit*timing_change_bytes+dense_header_bytes+
         max_frames*8+max_frames*8+editor_group_bytes;
     static constexpr size_t max_reply_packet_bytes=header_size+max_frames*8+
@@ -27,12 +27,14 @@ struct Packet {
         hex_instance::HOST_EDIT_COUNT*(32+editor_restore_bytes)+16+max_discrete_aux_bytes;
     static constexpr size_t packet_buffer_bytes=
         max_request_packet_bytes>max_reply_packet_bytes?max_request_packet_bytes:max_reply_packet_bytes;
+    static_assert(max_request_packet_bytes+20>hex_instance_shm::SLOT_CAPACITY &&
+                  hex_instance::LEGACY_INPUT_NOTE_COUNT+hex_instance::AUTHORED_POINT_COUNT<=hex_instance::INPUT_POINT_COUNT);
     static_assert(packet_buffer_bytes<=hex_instance_shm::SLOT_CAPACITY,
                   "PCM packet buffer must fit in one shared-memory ring slot");
     struct TimingChange { uint16_t offset=0; Steinberg::Vst::ProcessContext context{}; };
     std::array<uint8_t,packet_buffer_bytes> bytes{};
-    std::array<hex_instance::ParameterPoint,hex_instance::PARAMETER_POINT_COUNT> parameters{};
-    std::array<uint32_t,hex_instance::PARAMETER_POINT_COUNT> authored_steps{};
+    std::array<hex_instance::ParameterPoint,hex_instance::AUTHORED_POINT_COUNT> parameters{};
+    std::array<uint32_t,hex_instance::AUTHORED_POINT_COUNT> authored_steps{};
     bool authored_parameters=false,manual_parameter=false,dense_parameter=false,observe_sdk_timing=false,observe_thread_cpu=false,has_sidechain=false,request_discrete_aux=false;
     size_t sidechain_offset=0;
     uint8_t reply_discrete_aux_bus_count=0,reply_discrete_aux_active_mask=0;
@@ -144,7 +146,7 @@ struct Packet {
             (note_count && !pcm) || (version==3 && pcm && !note_count)) return -1;
         const bool has_parameter_field=((pcm || flush) && version==2) || identified_notes || guarded_flush;
         parameter_count=has_parameter_field?static_cast<size_t>(number(p+10,2)):0;
-        if(parameter_count>parameters.size() || (dense_parameter && !has_parameter_field) ||
+        if(parameter_count>(authored_parameters ? parameters.size() : hex_instance::PARAMETER_POINT_COUNT) || (dense_parameter && !has_parameter_field) ||
             (authored_parameters && !parameter_count && !dense_parameter)) return -1;
         timing_change_count=sliced_timing?p[12]:0;
         if(sliced_timing && (!timing_change_count || timing_change_count>timing_changes.size() || p[13]>1)) return -1;

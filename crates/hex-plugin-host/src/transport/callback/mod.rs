@@ -368,14 +368,23 @@ impl Callback {
         if stage.staged_frames != stage.expected_frames {
             return self.fail(Fault::Protocol);
         }
-        let remaining = MAX_PARAMETER_POINTS - stage.input_parameters;
+        let remaining = |authored: bool| {
+            let capacity = if authored {
+                MAX_AUTHORED_POINTS
+            } else {
+                MAX_PARAMETER_POINTS
+            };
+            capacity.saturating_sub(stage.input_parameters)
+        };
         match stage.request {
             StagedRequestSource::None => {}
             StagedRequestSource::InInput(meta) => {
                 let req = InputRequest {
                     block: self.state.input,
                     sidechain: self.state.input_sidechain.take(),
-                    parameter_capacity: meta.parameter_capacity.min(remaining),
+                    parameter_capacity: meta
+                        .parameter_capacity
+                        .min(remaining(meta.authored_program.is_some())),
                     authored_program: meta.authored_program,
                     manual_origin: meta.manual_origin,
                     editor_scope: meta.editor_scope,
@@ -387,8 +396,10 @@ impl Callback {
                 self.revoked.wake_worker();
             }
             StagedRequestSource::Spilled => {
-                self.staged_request.parameter_capacity =
-                    self.staged_request.parameter_capacity.min(remaining);
+                self.staged_request.parameter_capacity = self
+                    .staged_request
+                    .parameter_capacity
+                    .min(remaining(self.staged_request.authored_program.is_some()));
                 self.staged_request.published_at_ns = published_at_ns;
                 if self.requests.push(self.staged_request).is_err() {
                     return self.fail(Fault::Saturated);
@@ -397,7 +408,10 @@ impl Callback {
             }
         }
         if !self.state.position.is_multiple_of(u64::from(self.quantum)) {
-            self.state.parameter_capacity = self.state.parameter_capacity.min(remaining);
+            self.state.parameter_capacity = self
+                .state
+                .parameter_capacity
+                .min(remaining(self.authored_origins.program.is_some()));
         } else {
             self.state.parameter_capacity = MAX_PARAMETER_POINTS;
         }
@@ -590,21 +604,36 @@ pub(super) fn stage_reply(
     // At most MAX_CONCEALED_OUTPUT_GAPS stale replies and the current reply can
     // be consumed in one callback. Validate every sequence before discarding its PCM and facts.
     for _ in 0..=MAX_CONCEALED_OUTPUT_GAPS {
-        match replies.pop() {
-            Ok(mut reply) => {
+        match replies.read_chunk(1) {
+            Ok(chunk) => {
+                // Validate in place. The ring owns the complete reply until
+                // commit, so only copy the active payload into callback state.
+                let reply = chunk.as_slices().0.first().ok_or(Fault::Protocol)?;
                 reply.valid(binding, quantum, state.next_output_reply)?;
                 let sequence = state.next_output_reply;
                 state.next_output_reply = sequence.checked_add(1).ok_or(Fault::Exhausted)?;
                 if sequence == expected {
+                    let source = &reply.block;
+                    let output = &mut state.output.block;
+                    output.reset_for_quantum(binding, quantum, sequence, source.first_frame);
+                    let frames = usize::from(quantum);
+                    output.pcm[..frames].copy_from_slice(&source.pcm[..frames]);
+                    output.events.len = source.events.len;
+                    output.events.values[..source.events.len]
+                        .copy_from_slice(source.events.as_slice());
+                    output.parameters.copy_validated(&source.parameters);
+                    output.timing = source.timing;
+                    state.output.manual = reply.manual;
+                    state.output.editor = reply.editor;
+                    chunk.commit_all();
                     if let Some(stale) = stale_releases.as_ref() {
                         merge_stale_releases(
                             stale,
                             stale_cleanup_channels,
                             stale_sustain_off_channels,
-                            &mut reply.block.events,
+                            &mut output.events,
                         );
                     }
-                    state.output = reply;
                     state.output_event_cursor = 0;
                     state.output_parameter_cursor = 0;
                     state.output_gap = false;
@@ -625,6 +654,7 @@ pub(super) fn stage_reply(
                         }
                     }
                 }
+                chunk.commit_all();
             }
             Err(_)
                 if conceal_output_gap
