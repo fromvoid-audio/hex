@@ -27,6 +27,7 @@ pub struct ParameterAutomationBlock<'a> {
 
 /// Shared curved-segment interpolation used across scalar, cursor, and block paths.
 pub(super) fn interpolate_curve_normalized(
+    mapping: &Mapping,
     left: &PreparedParameterAutomationPoint,
     right: &PreparedParameterAutomationPoint,
     beat: u64,
@@ -36,13 +37,17 @@ pub(super) fn interpolate_curve_normalized(
         return Some(left.point.normalized);
     }
     let elapsed = beat.checked_sub(left.point.beat_raw)?;
-    let shaped = curve_shape(
-        elapsed as f64 / span as f64,
-        left.point.curve_tension_millis,
-    );
+    let fraction = elapsed as f64 / span as f64;
+    let tension = left.point.curve_tension_millis;
+    if tension != 0 && left.point.normalized != right.point.normalized {
+        let start = f64::from(left.position);
+        let end = f64::from(right.position);
+        let position = start + (end - start) * curve_shape(fraction, tension);
+        return Some(mapping.scale().normalized(position) as f32);
+    }
     Some(
         (f64::from(left.point.normalized)
-            + (f64::from(right.point.normalized) - f64::from(left.point.normalized)) * shaped)
+            + (f64::from(right.point.normalized) - f64::from(left.point.normalized)) * fraction)
             as f32,
     )
 }
@@ -126,7 +131,7 @@ impl ParameterAutomationBlock<'_> {
             Some(right)
                 if !left.point.step && !lane.mapping.discrete() && beat != left.point.beat_raw =>
             {
-                let normalized = interpolate_curve_normalized(left, right, beat)?;
+                let normalized = interpolate_curve_normalized(&lane.mapping, left, right, beat)?;
                 Some(BeatSample::Interpolated { lane, normalized })
             }
             _ => Some(BeatSample::Point(left)),

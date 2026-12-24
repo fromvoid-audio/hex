@@ -40,6 +40,26 @@ pub(super) fn fixture() -> (Editor, crate::TrackId, DeviceId) {
     (e, track, device)
 }
 #[test]
+fn curved_host_trim_samples_control_travel_without_changing_linear_ramps() {
+    let mut lane = DeviceAutomation {
+        touch: Vec::new(),
+        vst3_class: None,
+        read_selection: AutomationReadSelection::Authored,
+        target: DeviceAutomationTarget::HostOutputGain,
+        points: vec![
+            point(0, 0.0, AutomationInterpolation::Linear),
+            point(2, 1.0, AutomationInterpolation::Step),
+        ],
+    };
+    assert_eq!(lane.value_at(BeatTime::ONE).unwrap().get(), 0.5);
+    lane.points[0].outgoing =
+        AutomationInterpolation::Curve(CurveTension::from_millis(500).unwrap());
+    // At halfway, the bow reaches 27.5% of the control, 55% of the way from -60 dB to unity.
+    let expected = 0.55 * 60.0 / 84.0;
+    assert!((lane.value_at(BeatTime::ONE).unwrap().get() - expected).abs() < 1e-6);
+}
+
+#[test]
 fn normalized_values_and_envelope_evaluation_have_explicit_boundaries() {
     for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.01, 1.01] {
         assert!(AutomationValue::new(value).is_err());

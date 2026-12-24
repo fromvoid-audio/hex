@@ -101,10 +101,7 @@ impl NativeRuntimeChain {
                 return Err(Error::InvalidParameterValue);
             }
             inverse.points[i] = data[first + i].point;
-            *dst = PreparedParameterAutomationPoint {
-                point,
-                canonical: lane.mapping.value(point.normalized)?,
-            };
+            *dst = lane.mapping.prepare_point(point)?;
         }
         let beat_at = |i: usize| {
             if (first..end).contains(&i) {

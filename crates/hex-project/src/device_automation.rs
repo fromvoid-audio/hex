@@ -6,7 +6,7 @@
 //! are transient UI state, and never override the device's base parameter value.
 use crate::{BeatTime, Created, Device, DeviceId, Invalid, Project};
 pub use hex_lattice_contract::DeviceAutomationTarget;
-use hex_lattice_contract::ParameterId;
+use hex_lattice_contract::{AutomationScale, ParameterId};
 
 pub(crate) mod arrangement;
 mod replacement;
@@ -148,6 +148,21 @@ impl AutomationInterpolation {
         ))
     }
 
+    /// Only authored bends use knob travel. Straight and held segments keep
+    /// their original normalized law, including a zero-tension reset.
+    pub fn interpolate_on_scale(
+        self,
+        start: f64,
+        end: f64,
+        fraction: f64,
+        scale: AutomationScale,
+    ) -> f64 {
+        if self.curve_tension_millis() == 0 || start == end || fraction <= 0.0 || fraction >= 1.0 {
+            return self.interpolate(start, end, fraction);
+        }
+        scale.normalized(self.interpolate(scale.position(start), scale.position(end), fraction))
+    }
+
     pub fn interpolate(self, start: f64, end: f64, fraction: f64) -> f64 {
         match self {
             Self::Step => start,
@@ -202,10 +217,20 @@ impl DeviceAutomation {
     /// point, even when stored with a continuous interpolation marker.
     /// This read-only query never allocates or patches DSP.
     pub fn value_at(&self, beat: BeatTime) -> Option<AutomationValue> {
+        self.value_at_with_scale(beat, AutomationScale::IDENTITY)
+    }
+
+    /// Provider-aware readout. The neutral project has no provider catalogue,
+    /// so callers with parameter metadata supply its control projection here.
+    pub fn value_at_with_scale(
+        &self,
+        beat: BeatTime,
+        scale: AutomationScale,
+    ) -> Option<AutomationValue> {
         if let Some(value) = touch::value_at(&self.touch, beat) {
             return Some(value);
         }
-        Some(base_sample(self.target, &self.points, beat, false)?.0)
+        Some(sample_on_scale(self.target, &self.points, beat, false, scale)?.0)
     }
 }
 
@@ -217,6 +242,29 @@ pub(crate) fn base_sample(
     points: &[AutomationPoint],
     beat: BeatTime,
     incoming: bool,
+) -> Option<(AutomationValue, AutomationInterpolation)> {
+    sample_on_scale(target, points, beat, incoming, AutomationScale::IDENTITY)
+}
+
+pub(crate) fn target_scale(
+    target: DeviceAutomationTarget,
+    provider: AutomationScale,
+) -> AutomationScale {
+    match target {
+        DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => {
+            AutomationScale::HOST_GAIN
+        }
+        DeviceAutomationTarget::Parameter(_) => provider,
+        _ => AutomationScale::IDENTITY,
+    }
+}
+
+fn sample_on_scale(
+    target: DeviceAutomationTarget,
+    points: &[AutomationPoint],
+    beat: BeatTime,
+    incoming: bool,
+    scale: AutomationScale,
 ) -> Option<(AutomationValue, AutomationInterpolation)> {
     let first = points.first()?;
     let next = if incoming {
@@ -246,10 +294,11 @@ pub(crate) fn base_sample(
     }
     let elapsed = beat.raw().checked_sub(left.beat.raw())?;
     let fraction = elapsed as f64 / span as f64;
-    let value = AutomationValue::new(left.outgoing.interpolate(
+    let value = AutomationValue::new(left.outgoing.interpolate_on_scale(
         f64::from(left.value.get()),
         f64::from(right.value.get()),
         fraction,
+        target_scale(target, scale),
     ) as f32)
     .ok()?;
     Some((value, left.outgoing))

@@ -138,13 +138,14 @@ pub(super) fn visible_range<T>(
     first..last.max(first)
 }
 
-/// Sample the same frame-projected held or linear segment used by the plot.
+/// Sample the same frame-projected step, ramp or bend used by the plot.
 pub(super) fn value_at_frame(
     points: &[AutomationPoint],
     at: u64,
     frame: impl Fn(BeatTime) -> Option<u64>,
     discrete: bool,
     base: f32,
+    scale: hex_lattice_contract::AutomationScale,
 ) -> Option<(f32, AutomationInterpolation)> {
     let right = points.partition_point(|point| frame(point.beat).is_some_and(|f| f <= at));
     let Some(left) = right.checked_sub(1).and_then(|index| points.get(index)) else {
@@ -163,9 +164,12 @@ pub(super) fn value_at_frame(
     let start = frame(left.beat)?;
     let end = frame(right.beat)?;
     let fraction = at.saturating_sub(start) as f64 / end.saturating_sub(start).max(1) as f64;
-    let interpolated =
-        left.outgoing
-            .interpolate(f64::from(value), f64::from(right.value.get()), fraction) as f32;
+    let interpolated = left.outgoing.interpolate_on_scale(
+        f64::from(value),
+        f64::from(right.value.get()),
+        fraction,
+        scale,
+    ) as f32;
     Some((interpolated, left.outgoing))
 }
 
@@ -353,6 +357,28 @@ pub(in crate::editor) fn sample_curved_segment(
     );
 }
 
+/// Painting and hit testing must sample the same arc. Projecting after a
+/// bend can introduce an inflection, so only straight ramps interpolate
+/// the stored value before projection.
+pub(super) fn projected_segment_y(
+    start: f32,
+    end: f32,
+    interpolation: AutomationInterpolation,
+    y_for: impl Fn(f32) -> f32,
+) -> impl Fn(f64) -> f32 {
+    let bent = interpolation.curve_tension_millis() != 0;
+    let [a, b] = if bent {
+        [y_for(start), y_for(end)]
+    } else {
+        [start, end]
+    }
+    .map(f64::from);
+    move |t| {
+        let value = interpolation.interpolate(a, b, t) as f32;
+        if bent { value } else { y_for(value) }
+    }
+}
+
 pub(super) fn sample_curved_segment_with_tension(
     segment: CurvedSegment,
     ctx: CurvePlotContext,
@@ -397,7 +423,6 @@ pub(super) fn sample_curved_segment_with_tension(
         return;
     }
     let dx = f64::from(x1) - f64::from(x0);
-    let dc = f64::from(c1) - f64::from(c0);
     let t_start = if x0 < vis_left {
         ((f64::from(vis_left) - f64::from(x0)) / dx).clamp(0.0, 1.0)
     } else {
@@ -411,11 +436,11 @@ pub(super) fn sample_curved_segment_with_tension(
     if t_end <= t_start {
         return;
     }
-    let c_at = |t: f64| (f64::from(c0) + dc * tension.shape(t)) as f32;
+    let y_at = projected_segment_y(c0, c1, AutomationInterpolation::Curve(tension), y_for);
     let xa = (f64::from(x0) + dx * t_start) as f32;
-    let ya = y_for(c_at(t_start));
+    let ya = y_at(t_start);
     let xb = (f64::from(x0) + dx * t_end) as f32;
-    let yb = y_for(c_at(t_end));
+    let yb = y_at(t_end);
     if t_start > 0.0 {
         emit(xa, ya);
     }
@@ -426,18 +451,16 @@ pub(super) fn sample_curved_segment_with_tension(
         x: f32,
         y: f32,
     }
-    struct CurveSubdivider<'a, C, Y, E> {
+    struct CurveSubdivider<'a, Y, E> {
         min_dx: f32,
         x0: f64,
         dx: f64,
-        c_at: &'a C,
-        y_for: &'a Y,
+        y_at: &'a Y,
         emit: &'a mut E,
     }
-    impl<C, Y, E> CurveSubdivider<'_, C, Y, E>
+    impl<Y, E> CurveSubdivider<'_, Y, E>
     where
-        C: Fn(f64) -> f32,
-        Y: Fn(f32) -> f32,
+        Y: Fn(f64) -> f32,
         E: FnMut(f32, f32),
     {
         fn subdivide(&mut self, a: CurveSample, b: CurveSample, depth: u8) {
@@ -446,7 +469,7 @@ pub(super) fn sample_curved_segment_with_tension(
             }
             let tm = 0.5 * (a.t + b.t);
             let xm = (self.x0 + self.dx * tm) as f32;
-            let ym = (self.y_for)((self.c_at)(tm));
+            let ym = (self.y_at)(tm);
             let chord = 0.5 * (a.y + b.y);
             if depth >= 2 && (ym - chord).abs() <= CURVE_TOLERANCE_PX {
                 return;
@@ -465,8 +488,7 @@ pub(super) fn sample_curved_segment_with_tension(
         min_dx,
         x0: f64::from(x0),
         dx,
-        c_at: &c_at,
-        y_for: &y_for,
+        y_at: &y_at,
         emit: &mut emit,
     };
     subdivider.subdivide(
@@ -850,6 +872,132 @@ mod tests {
                 points.len(),
                 paths.markers.len()
             );
+        }
+    }
+
+    #[test]
+    fn automation_positions_match_knobs_across_scale_boundaries() {
+        use hex_lattice_contract::{
+            AutomationScale, ParameterDescriptor, ParameterId, ParameterKind, ParameterLabel,
+            ParameterNormalization, ParameterPresentation as Presentation, ParameterValue,
+        };
+        use hex_widgets::{NumericScale as Scale, NumericSpec};
+        for (min, max, presentation, scale) in [
+            (
+                0.0,
+                56.234_13,
+                Presentation::LinearAmplitudeDecibels,
+                Scale::LinearAmplitudeDecibels,
+            ),
+            (
+                0.0,
+                0.1,
+                Presentation::LinearAmplitudeDecibels,
+                Scale::LinearAmplitudeDecibels,
+            ),
+            (
+                0.01,
+                2.0,
+                Presentation::LinearAmplitudeDecibels,
+                Scale::LinearAmplitudeDecibels,
+            ),
+            (
+                20.0,
+                20_000.0,
+                Presentation::Logarithmic,
+                Scale::Logarithmic,
+            ),
+            (-36.0, 6.0, Presentation::Linear, Scale::Bipolar),
+        ] {
+            let default = if min < 0.0 { 0.0 } else { min };
+            let spec = NumericSpec::new(
+                f64::from(min),
+                f64::from(max),
+                f64::from(default),
+                scale,
+                2,
+                None::<&str>,
+            )
+            .unwrap();
+            let descriptor = ParameterDescriptor {
+                id: ParameterId::from_static(1),
+                label: ParameterLabel::from_static("value"),
+                kind: ParameterKind::Float {
+                    min,
+                    max,
+                    unit: None,
+                },
+                default: ParameterValue::Float(default),
+                presentation,
+            };
+            for normalization in [
+                ParameterNormalization::Linear,
+                ParameterNormalization::PositiveLogarithmic,
+            ] {
+                if min <= 0.0 && normalization == ParameterNormalization::PositiveLogarithmic {
+                    continue;
+                }
+                let projection = AutomationScale::for_parameter(descriptor, normalization);
+                for step in 0..=100 {
+                    let position = f64::from(step) / 100.0;
+                    let value = spec.from_normalized(position).unwrap();
+                    let expected = if normalization == ParameterNormalization::PositiveLogarithmic {
+                        (value / spec.min()).ln() / (spec.max() / spec.min()).ln()
+                    } else {
+                        (value - spec.min()) / (spec.max() - spec.min())
+                    };
+                    assert!((projection.normalized(position) - expected).abs() < 1e-10);
+                    assert!((projection.position(expected) - position).abs() < 1e-10);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn curved_gain_keeps_one_bend_across_the_visible_decibel_ramp() {
+        let spec = hex_widgets::NumericSpec::new(
+            0.0,
+            f64::from(56.234_13_f32),
+            1.0,
+            hex_widgets::NumericScale::LinearAmplitudeDecibels,
+            2,
+            None::<&str>,
+        )
+        .unwrap();
+        let y =
+            |v: f32| 500.0 * (1.0 - spec.to_normalized(f64::from(v) * spec.max()).unwrap() as f32);
+        let [a, b] = [0.0068173343, 0.09009595];
+        for (start, end) in [(a, b), (b, a)] {
+            for millis in [-570, 570] {
+                let tension = hex_project::CurveTension::from_millis(millis).unwrap();
+                let mut vertices = Vec::new();
+                super::sample_curved_segment_with_tension(
+                    super::CurvedSegment {
+                        x0: 0.0,
+                        x1: 700.0,
+                        c0: start,
+                        c1: end,
+                        tension,
+                    },
+                    super::CurvePlotContext {
+                        vis_left: 70.0,
+                        vis_right: 630.0,
+                        scale: 2.0,
+                        split_canonical: None,
+                    },
+                    y,
+                    |x, y| vertices.push((x, y)),
+                );
+                assert!(vertices.len() > 4);
+                for (x, actual) in vertices {
+                    let t = tension.shape(f64::from(x) / 700.0) as f32;
+                    let expected = y(start) + (y(end) - y(start)) * t;
+                    assert!(
+                        (actual - expected).abs() < 0.001,
+                        "at {x}: {actual} vs {expected}"
+                    );
+                }
+            }
         }
     }
 

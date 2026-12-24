@@ -3301,12 +3301,14 @@ fn option_drag_bends_rising_and_falling_curves_and_option_double_click_straighte
             let mid_beat = BeatTime::from_raw((left.beat.raw() + right.beat.raw()) / 2);
             let mid_frame = state.project.tempo_map().beat_to_frame(mid_beat).unwrap();
             let x = rect[0] + viewport.fraction(mid_frame).unwrap() * rect[2];
-            let mid_val = left.outgoing.interpolate(
-                f64::from(left.value.get()),
-                f64::from(right.value.get()),
-                0.5,
-            ) as f32;
-            let y = rect[1] + (1.0 - entry.display_position(mid_val)) * (rect[3] - 8.0) + 4.0;
+            let mid = if let AutomationInterpolation::Curve(tension) = left.outgoing {
+                let from = entry.display_position(left.value.get());
+                let to = entry.display_position(right.value.get());
+                from + (to - from) * tension.shape(0.5) as f32
+            } else {
+                entry.display_position((left.value.get() + right.value.get()) * 0.5)
+            };
+            let y = rect[1] + (1.0 - mid) * (rect[3] - 8.0) + 4.0;
             point(px(x), px(y))
         })
     };

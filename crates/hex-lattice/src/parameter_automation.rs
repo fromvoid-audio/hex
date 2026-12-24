@@ -4,9 +4,9 @@
 //! Missing content-origin clocks use base values (None), never performance beats.
 use crate::{NativeInstrumentClock, foreign::PreparedForeignAutomation};
 use hex_lattice_contract::{
-    DeviceAutomationTarget, DeviceContractError as Error, HostGain, ParameterAccess,
-    ParameterAutomation, ParameterDescriptor, ParameterId, ParameterKind, ParameterSemantics,
-    ParameterStepping, ParameterValue,
+    AutomationScale, DeviceAutomationTarget, DeviceContractError as Error, HostGain,
+    ParameterAccess, ParameterAutomation, ParameterDescriptor, ParameterId, ParameterKind,
+    ParameterSemantics, ParameterStepping, ParameterValue,
 };
 
 pub const MAX_AUTOMATION_LANES: usize = 256;
@@ -301,6 +301,8 @@ enum PreparedLaneSource {
 pub struct PreparedParameterAutomationPoint {
     point: ParameterAutomationPoint,
     canonical: CanonicalValue,
+    // Either neighbour can be bent in a live preview. Cache both ends up front.
+    position: f32,
 }
 /// Private cache units stay explicit. Host amplitude can never leave the
 /// provider query seam as a forged ParameterValue or ParameterId. Its value is
@@ -344,6 +346,7 @@ pub(crate) enum Mapping {
         max: f64,
         ratio: Option<f64>,
         increment: Option<f64>,
+        scale: AutomationScale,
     },
     Bool,
     Choice {
@@ -361,6 +364,7 @@ impl Mapping {
                 ParameterKind::Float { min, max, .. },
                 normalization @ (N::Linear | N::PositiveLogarithmic),
             ) => Ok(Self::Float {
+                scale: AutomationScale::for_parameter(descriptor, normalization),
                 min: f64::from(min),
                 max: f64::from(max),
                 ratio: if normalization == N::PositiveLogarithmic {
@@ -387,6 +391,25 @@ impl Mapping {
             _ => Err(Error::InvalidDescriptor),
         }
     }
+    fn scale(&self) -> AutomationScale {
+        match self {
+            Self::HostGain => AutomationScale::HOST_GAIN,
+            Self::Float { scale, .. } => *scale,
+            _ => AutomationScale::IDENTITY,
+        }
+    }
+
+    fn prepare_point(
+        self,
+        point: ParameterAutomationPoint,
+    ) -> Result<PreparedParameterAutomationPoint, Error> {
+        Ok(PreparedParameterAutomationPoint {
+            point,
+            canonical: self.value(point.normalized)?,
+            position: self.scale().position(f64::from(point.normalized)) as f32,
+        })
+    }
+
     fn discrete(self) -> bool {
         matches!(self, Self::Bool | Self::Choice { .. } | Self::HostBypass)
     }
@@ -423,6 +446,7 @@ impl Mapping {
                 max,
                 ratio,
                 increment,
+                ..
             } => {
                 let value = if normalized == 0.0 {
                     min
@@ -469,10 +493,7 @@ fn compile_points(
         .all(|point| point.normalized == first.normalized)
         .then_some(canonical);
     for &point in points {
-        compiled.push(PreparedParameterAutomationPoint {
-            point,
-            canonical: mapping.value(point.normalized)?,
-        });
+        compiled.push(mapping.prepare_point(point)?);
     }
     Ok(constant)
 }

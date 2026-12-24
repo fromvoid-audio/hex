@@ -1,5 +1,5 @@
 use super::{
-    CanonicalValue, DeviceAutomationTarget, HostGain, NormalizedAutomationValue,
+    CanonicalValue, DeviceAutomationTarget, HostGain, Mapping, NormalizedAutomationValue,
     ParameterAutomationBlock, PreparedLaneSource, PreparedParameterAutomationPoint,
     advance_point_cursor, interpolate_curve_normalized,
 };
@@ -85,7 +85,9 @@ impl HostGainCursor<'_> {
         let left = &points[next - 1];
         match points.get(next) {
             Some(right) if !left.point.step && beat != left.point.beat_raw => {
-                if let Some(normalized) = interpolate_curve_normalized(left, right, beat) {
+                if let Some(normalized) =
+                    interpolate_curve_normalized(&Mapping::HostGain, left, right, beat)
+                {
                     self.linear_for_normalized(normalized).unwrap_or(self.base)
                 } else {
                     self.base

@@ -69,6 +69,62 @@ impl NativeInstrumentClock for Clock {
 }
 
 #[test]
+fn curved_gain_uses_control_travel_in_scalar_and_bulk_reads() {
+    let descriptor = ParameterDescriptor {
+        kind: ParameterKind::Float {
+            min: 0.0,
+            max: 56.234_13,
+            unit: None,
+        },
+        presentation: ParameterPresentation::LinearAmplitudeDecibels,
+        ..descriptor()
+    };
+    let [a, b] = [0.0068173343_f32, 0.09009595];
+    for (start, end, tension) in [(a, b, 570), (b, a, -570)] {
+        let program = PreparedParameterAutomation::new(
+            vec![ParameterAutomationLane {
+                descriptor,
+                semantics: semantics(),
+                points: 0..2,
+            }],
+            vec![
+                ParameterAutomationPoint {
+                    beat_raw: 0,
+                    normalized: start,
+                    step: false,
+                    curve_tension_millis: tension,
+                },
+                ParameterAutomationPoint {
+                    beat_raw: 16,
+                    normalized: end,
+                    step: true,
+                    curve_tension_millis: 0,
+                },
+            ],
+        )
+        .unwrap();
+        let block = program.block(Some(&Clock), 17);
+        let id = descriptor.id;
+        let mut normalized = [None; 17];
+        let mut values = [None; 17];
+        assert!(block.fill_normalized_slice(id, &mut normalized));
+        block.fill_values(id, &mut values).unwrap();
+        for i in 0..=16 {
+            // Both gains are above -18 dB, where equal control distances are equal dB intervals.
+            let t = curve_shape(i as f64 / 16.0, tension);
+            let expected = f64::from(start) * (f64::from(end) / f64::from(start)).powf(t);
+            let actual = block.normalized_value_at(id, i).unwrap();
+            assert!(
+                (f64::from(actual) - expected).abs() < 1e-7,
+                "frame {i}: {actual} vs {expected}"
+            );
+            assert_eq!(normalized[i], Some(actual));
+            assert_eq!(values[i], block.value_at(id, i));
+        }
+    }
+}
+
+#[test]
 fn tail_split_control_preflight_accepts_only_unautomated_output_gain() {
     let empty = PreparedParameterAutomation::default();
     assert!(empty.supports_tail_split_controls());

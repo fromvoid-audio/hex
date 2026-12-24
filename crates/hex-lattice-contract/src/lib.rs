@@ -9,7 +9,9 @@
 //! # Does not own
 //! Does not construct processors, resolve assets, schedule notes or perform storage migrations.
 //! Opaque payloads and asset references require provider and host validation before processing.
+mod automation_scale;
 mod automation_target;
+pub use automation_scale::AutomationScale;
 mod descriptor_validation;
 pub use descriptor_validation::validate_parameter_descriptors;
 mod device_assets;
@@ -302,8 +304,9 @@ pub enum ParameterKind {
 }
 
 /// How a parameter's canonical value is presented to generic controls.
-/// This changes UI input/display only; descriptors, edits and persisted values
-/// remain in the domain and unit declared by [`ParameterKind`].
+/// A bent automation segment follows that same control travel via [`AutomationScale`].
+/// Straight ramps retain their normalized interpolation. The canonical
+/// parameter domain and unit are always declared by [`ParameterKind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ParameterPresentation {
     /// Display and edit the canonical value directly.

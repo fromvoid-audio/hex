@@ -922,6 +922,19 @@ fn time_edits_preserve_partial_automation_curves() {
             },
         ))
         .unwrap();
+    let trim = hex_lattice_contract::DeviceAutomationTarget::HostOutputGain;
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device: fx,
+                target: trim,
+                points: vec![
+                    dev_pt(beat(0), 0.0, curve),
+                    dev_pt(beat(3), 1.0, AutomationInterpolation::Step),
+                ],
+            },
+        ))
+        .unwrap();
     let sample = |project: &Project, at| {
         let owner = project.track(track).unwrap();
         [
@@ -930,6 +943,14 @@ fn time_edits_preserve_partial_automation_curves() {
                 .device(fx)
                 .unwrap()
                 .automation_target(bypass)
+                .unwrap()
+                .value_at(at)
+                .unwrap()
+                .get(),
+            project
+                .device(fx)
+                .unwrap()
+                .automation_target(trim)
                 .unwrap()
                 .value_at(at)
                 .unwrap()
