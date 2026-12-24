@@ -5,7 +5,7 @@ use crate::device_automation::{
     AutomationInterpolation, AutomationPoint, AutomationReadSelection, AutomationValue,
     DeviceAutomation, DeviceAutomationTarget, DeviceAutomationTouchSpan,
     MAX_DEVICE_AUTOMATION_LANES, MAX_DEVICE_AUTOMATION_POINTS_PER_LANE,
-    MAX_DEVICE_AUTOMATION_TOUCH_SPANS, base_sample,
+    MAX_DEVICE_AUTOMATION_TOUCH_SPANS, base_sample, target_scale,
 };
 use crate::{BeatTime, Device, DeviceId, Invalid};
 use std::collections::BTreeMap;
@@ -103,10 +103,11 @@ fn slice_captured_device_points(
         incoming
     } else {
         let fraction = (limit.raw() - left.raw()) as f64 / (right.raw() - left.raw()) as f64;
-        AutomationValue::new(outgoing.interpolate(
+        AutomationValue::new(outgoing.interpolate_on_scale(
             f64::from(value.get()),
             f64::from(incoming.get()),
             fraction,
+            target_scale(target, hex_lattice_contract::AutomationScale::IDENTITY),
         ) as f32)?
     };
     *outgoing = outgoing.for_section(&[left, right], left, Some(limit), |beat| *beat);

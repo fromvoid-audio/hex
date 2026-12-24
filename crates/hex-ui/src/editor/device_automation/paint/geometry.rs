@@ -191,15 +191,16 @@ fn closest_point_on_segment(
     let y_of = |canonical: f32| {
         rect[1] + (1.0 - entry.display_position(canonical)) * (rect[3] - 8.0) + 4.0
     };
-    let lc = f64::from(left.value.get());
-    let rc = f64::from(right.value.get());
+    let y_at = super::super::plot_geometry::projected_segment_y(
+        left.value.get(),
+        right.value.get(),
+        left.outgoing,
+        y_of,
+    );
     let t_lo = ((pos[0] - max_dist - lx) / dx).clamp(0.0, 1.0);
     let t_hi = ((pos[0] + max_dist - lx) / dx).clamp(0.0, 1.0);
     const SAMPLES: usize = 16;
-    let mut prev = [
-        lx + dx * t_lo,
-        y_of(left.outgoing.interpolate(lc, rc, f64::from(t_lo)) as f32),
-    ];
+    let mut prev = [lx + dx * t_lo, y_at(f64::from(t_lo))];
     let mut best_d2 = f32::INFINITY;
     let mut best_pt = prev;
     let mut check_chord = |a: [f32; 2], b: [f32; 2]| {
@@ -225,10 +226,7 @@ fn closest_point_on_segment(
         for step in 1..=SAMPLES {
             let frac = step as f32 / SAMPLES as f32;
             let t = t_lo + (t_hi - t_lo) * frac;
-            let curr = [
-                lx + dx * t,
-                y_of(left.outgoing.interpolate(lc, rc, f64::from(t)) as f32),
-            ];
+            let curr = [lx + dx * t, y_at(f64::from(t))];
             check_chord(prev, curr);
             prev = curr;
         }
@@ -313,6 +311,7 @@ pub(in super::super) fn curve_insertion(
         to_frame,
         entry.is_discrete(),
         entry.base,
+        entry.display_scale(),
     )?;
     let y = rect[1] + (1.0 - entry.display_position(at_pointer)) * (rect[3] - 8.0) + 4.0;
     let mut hit_curve = (y - pos[1]).abs() <= INSERT_RADIUS;
@@ -367,6 +366,7 @@ pub(in super::super) fn curve_insertion(
         to_frame,
         entry.is_discrete(),
         entry.base,
+        entry.display_scale(),
     )?;
     let outgoing = if entry.is_discrete() {
         AutomationInterpolation::Step
@@ -474,6 +474,56 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn curved_utility_gain_hit_and_insertion_follow_the_audible_decibel_arc() {
+        let (project, track, device, parameter) = super::super::super::tests::project();
+        let entry = Entry::read(
+            &project,
+            1,
+            Owner::Track(track),
+            device,
+            DeviceAutomationTarget::Parameter(parameter),
+        )
+        .unwrap();
+        let tension = hex_project::CurveTension::from_millis(570).unwrap();
+        let [a, b] = [0.0068173343_f32, 0.09009595];
+        let points = [
+            AutomationPoint {
+                beat: BeatTime::ZERO,
+                value: AutomationValue::new(a).unwrap(),
+                outgoing: AutomationInterpolation::Curve(tension),
+            },
+            AutomationPoint {
+                beat: BeatTime::from_quarters(4).unwrap(),
+                value: AutomationValue::new(b).unwrap(),
+                outgoing: AutomationInterpolation::Step,
+            },
+        ];
+        let viewport = Viewport {
+            start: 0,
+            length: project.tempo_map().beat_to_frame(points[1].beat).unwrap(),
+        };
+        let rect = [0.0, 0.0, 700.0, 508.0];
+        let expected = f64::from(a) * (f64::from(b) / f64::from(a)).powf(tension.shape(0.5));
+        let pos = [
+            350.0,
+            4.0 + 500.0 * (1.0 - entry.display_position(expected as f32)),
+        ];
+        assert!(curve_segment_hit(&project, &entry, &points, viewport, rect, pos).is_some());
+        let inserted = curve_insertion(
+            &project,
+            &entry,
+            &points,
+            crate::editor::musical_time::SnapGrid::default(),
+            viewport,
+            rect,
+            pos,
+        )
+        .unwrap();
+        assert_eq!(inserted.beat, BeatTime::from_quarters(2).unwrap());
+        assert!((f64::from(inserted.value.get()) - expected).abs() < 1e-7);
     }
 
     #[test]

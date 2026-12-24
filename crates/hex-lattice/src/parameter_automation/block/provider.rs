@@ -204,7 +204,7 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             let left = &points[next - 1];
             *slot = match points.get(next) {
                 Some(right) if !left.point.step && !discrete && beat != left.point.beat_raw => {
-                    interpolate_curve_normalized(left, right, beat)
+                    interpolate_curve_normalized(&lane.mapping, left, right, beat)
                 }
                 _ => Some(left.point.normalized),
             };
@@ -323,9 +323,11 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
                                     if beat == left.point.beat_raw {
                                         *slot = left_val;
                                     } else {
-                                        *slot = interpolate_curve_normalized(left, right, beat)
-                                            .and_then(|norm| mapping.value(norm).ok())
-                                            .and_then(CanonicalValue::provider);
+                                        *slot = interpolate_curve_normalized(
+                                            &mapping, left, right, beat,
+                                        )
+                                        .and_then(|norm| mapping.value(norm).ok())
+                                        .and_then(CanonicalValue::provider);
                                     }
                                 }
                                 return Ok(());
@@ -376,7 +378,7 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             let left = &points[next - 1];
             *slot = match points.get(next) {
                 Some(right) if !left.point.step && !discrete && beat != left.point.beat_raw => {
-                    interpolate_curve_normalized(left, right, beat)
+                    interpolate_curve_normalized(&lane.mapping, left, right, beat)
                         .and_then(|norm| lane.mapping.value(norm).ok())
                         .and_then(CanonicalValue::provider)
                 }

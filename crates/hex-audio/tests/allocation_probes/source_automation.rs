@@ -76,21 +76,31 @@ fn source_effect_fixture() -> (Editor, hex_project::DeviceId) {
 }
 
 #[test]
-fn reopened_source_effect_automation_crosses_a_step_without_callback_allocation() {
+fn reopened_source_effect_automation_crosses_a_step_and_bend_without_callback_allocation() {
     let (mut editor, device) = source_effect_fixture();
     editor
         .execute(Command::from(
             hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                 device,
                 target: DeviceAutomationTarget::Parameter(parameter::GAIN),
-                points: [(0, 0.0), (128, 1.0 / MAX_UTILITY_GAIN)]
-                    .into_iter()
-                    .map(|(frame, value)| AutomationPoint {
-                        beat: BeatTime::from_ratio(frame, 24_000).unwrap(),
-                        value: AutomationValue::new(value).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    })
-                    .collect(),
+                points: [
+                    (0, 0.0),
+                    (128, 1.0 / MAX_UTILITY_GAIN),
+                    (256, 0.25 / MAX_UTILITY_GAIN),
+                ]
+                .into_iter()
+                .map(|(frame, value)| AutomationPoint {
+                    beat: BeatTime::from_ratio(frame, 24_000).unwrap(),
+                    value: AutomationValue::new(value).unwrap(),
+                    outgoing: if frame == 128 {
+                        AutomationInterpolation::Curve(
+                            hex_project::CurveTension::from_millis(570).unwrap(),
+                        )
+                    } else {
+                        AutomationInterpolation::Step
+                    },
+                })
+                .collect(),
             },
         ))
         .unwrap();

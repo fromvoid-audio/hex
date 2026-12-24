@@ -148,9 +148,6 @@ pub(super) fn sample(
         return;
     }
     for lane in device.reading_automation() {
-        let Some(value) = lane.value_at(frame.beat) else {
-            continue;
-        };
         match lane.target {
             DeviceAutomationTarget::Parameter(parameter) => {
                 if let Some(p) = metadata.and_then(|view| {
@@ -158,6 +155,13 @@ pub(super) fn sample(
                         .iter()
                         .find(|p| p.descriptor.id == parameter)
                 }) && let Some(semantics) = p.semantics
+                    && let Some(value) = lane.value_at_with_scale(
+                        frame.beat,
+                        hex_lattice_contract::AutomationScale::for_parameter(
+                            p.descriptor,
+                            semantics.normalization,
+                        ),
+                    )
                     && let Ok(value) = semantics
                         .normalization
                         .denormalize(p.descriptor, value.get())
@@ -172,7 +176,9 @@ pub(super) fn sample(
                 }
             }
             DeviceAutomationTarget::Vst3 { parameter } => {
-                if let Some(class) = lane.vst3_class {
+                if let Some(class) = lane.vst3_class
+                    && let Some(value) = lane.value_at(frame.beat)
+                {
                     values.foreign.insert((id, parameter), (class, value.get()));
                 }
             }

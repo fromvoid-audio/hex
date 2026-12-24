@@ -145,6 +145,39 @@ fn close(actual: &[[f32; 2]], expected: &[[f32; 2]], context: &str) {
 }
 
 #[test]
+fn curved_utility_gain_renders_the_decibel_arc_offline_and_in_live_blocks() {
+    let mut f = fixture(QUARTER + 1);
+    let tension = hex_project::CurveTension::from_millis(570).unwrap();
+    lane(
+        &mut f,
+        p::GAIN,
+        vec![
+            point(
+                BeatTime::ZERO,
+                0.25 / MAX_UTILITY_GAIN,
+                Curve::Curve(tension),
+            ),
+            point(BeatTime::ONE, 4.0 / MAX_UTILITY_GAIN, Curve::Step),
+        ],
+    );
+    // Both endpoints are on the uniform dB part of the fader. The audible
+    // gain should follow a geometric interpolation over the bent distance.
+    let expected: Vec<_> = (0..f.frames)
+        .map(|frame| {
+            let t = tension.shape(frame as f64 / QUARTER as f64);
+            let gain = 0.25 * 16.0_f64.powf(t) as f32;
+            [0.125 * gain, -0.25 * gain]
+        })
+        .collect();
+    close(&offline(&f, 0, f.frames), &expected, "offline bend");
+    close(
+        &prepared(&f, &[17, 128, 1, 257]),
+        &expected,
+        "partitioned bend",
+    );
+}
+
+#[test]
 fn linear_gain_and_discrete_channel_and_mute_use_arrangement_time_in_both_renderers() {
     let mut f = fixture(2 * QUARTER + 1);
     let authored = f.editor.project().device(f.device).unwrap().state().clone();

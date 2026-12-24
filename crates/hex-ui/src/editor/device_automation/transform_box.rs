@@ -6,6 +6,7 @@
 //! handle and boundary invariant is covered by fast unit tests without GPUI.
 
 use super::{Entry, RangeSelection};
+use hex_lattice_contract::AutomationScale;
 use hex_project::{
     AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
     MAX_DEVICE_AUTOMATION_POINTS_PER_LANE,
@@ -178,6 +179,7 @@ pub(super) struct Snapshot {
     end: BeatTime,
     initial_points: Vec<AutomationPoint>,
     base: f32,
+    scale: AutomationScale,
     prefix: Vec<AutomationPoint>,
     suffix: Vec<AutomationPoint>,
     left_outside: Option<AutomationPoint>,
@@ -193,7 +195,7 @@ impl Snapshot {
         end: BeatTime,
         points: &[AutomationPoint],
         base: f32,
-        to_display: impl Fn(f32) -> f32,
+        scale: AutomationScale,
     ) -> Option<Self> {
         let span = end.raw().checked_sub(start.raw())?;
         if span == 0 {
@@ -220,7 +222,7 @@ impl Snapshot {
                 (outer, false, *only)
             }
             [] => {
-                let (val, interp) = sample_points_at_beat(points, start, true, base)?;
+                let (val, interp) = sample_points_at_beat(points, start, true, base, scale)?;
                 let outer = (start > BeatTime::ZERO).then_some(AutomationPoint {
                     beat: start,
                     value: val,
@@ -247,7 +249,7 @@ impl Snapshot {
             [first, second, ..] => (*first, Some(*second), true),
             [only] => (*only, Some(*only), false),
             [] => {
-                let (val, interp) = sample_points_at_beat(points, end, false, base)?;
+                let (val, interp) = sample_points_at_beat(points, end, false, base, scale)?;
                 let outer_outgoing = if interp == AutomationInterpolation::Step {
                     AutomationInterpolation::Step
                 } else {
@@ -276,7 +278,7 @@ impl Snapshot {
             list.push(InteriorPoint {
                 beat: point.beat,
                 t_norm,
-                display: f64::from(to_display(point.value.get()).clamp(0.0, 1.0)),
+                display: scale.position(f64::from(point.value.get())),
                 original_value: point.value,
                 outgoing: point.outgoing,
             });
@@ -294,6 +296,7 @@ impl Snapshot {
             end,
             initial_points: points.to_vec(),
             base,
+            scale,
             prefix,
             suffix,
             left_outside,
@@ -423,8 +426,13 @@ impl Snapshot {
             // Stretched left: overwrite [new_start, orig_start) and preserve
             // incoming value right at `new_start` when there is prior timeline.
             if new_start > BeatTime::ZERO
-                && let Some((val, _)) =
-                    sample_points_at_beat(&self.initial_points, new_start, true, self.base)
+                && let Some((val, _)) = sample_points_at_beat(
+                    &self.initial_points,
+                    new_start,
+                    true,
+                    self.base,
+                    self.scale,
+                )
                 && transformed.first().is_some_and(|first| first.value != val)
             {
                 out.push(AutomationPoint {
@@ -460,7 +468,7 @@ impl Snapshot {
             // Stretched right: overwrite (orig_end, new_end] and restore the
             // original lane value right at `new_end`.
             let (val, interp) =
-                sample_points_at_beat(&self.initial_points, new_end, false, self.base)?;
+                sample_points_at_beat(&self.initial_points, new_end, false, self.base, self.scale)?;
             let outgoing = if interp == AutomationInterpolation::Step {
                 AutomationInterpolation::Step
             } else {
@@ -560,9 +568,13 @@ impl TransformDraft {
             viewport,
             rect,
         } = start;
-        let snapshot = Snapshot::capture(range.start, range.end, points, entry.base, |v| {
-            entry.display_position(v)
-        })?;
+        let snapshot = Snapshot::capture(
+            range.start,
+            range.end,
+            points,
+            entry.base,
+            entry.display_scale(),
+        )?;
         Some(Self {
             target,
             revision,
@@ -686,6 +698,7 @@ fn sample_points_at_beat(
     beat: BeatTime,
     incoming: bool,
     base: f32,
+    scale: AutomationScale,
 ) -> Option<(AutomationValue, AutomationInterpolation)> {
     if points.is_empty() {
         return Some((
@@ -717,10 +730,11 @@ fn sample_points_at_beat(
     }
     let elapsed = beat.raw().checked_sub(left.beat.raw())?;
     let fraction = elapsed as f64 / span as f64;
-    let value = left.outgoing.interpolate(
+    let value = left.outgoing.interpolate_on_scale(
         f64::from(left.value.get()),
         f64::from(right.value.get()),
         fraction,
+        scale,
     ) as f32;
     Some((
         AutomationValue::new(value.clamp(0.0, 1.0)).ok()?,
@@ -810,15 +824,28 @@ mod tests {
     }
 
     #[test]
+    fn selection_boundaries_sample_the_bent_control_position() {
+        let scale = AutomationScale::HOST_GAIN;
+        let tension = hex_project::CurveTension::from_millis(570).unwrap();
+        let mut points = [pt(0, 0.0), pt(4, 1.0)];
+        points[0].outgoing = AutomationInterpolation::Curve(tension);
+        let snap = Snapshot::capture(q(1), q(3), &points, 0.5, scale).unwrap();
+        assert_eq!(snap.interior.len(), 2);
+        for (point, fraction) in snap.interior.iter().zip([0.25, 0.75]) {
+            assert!((point.display - tension.shape(fraction)).abs() < 1e-6);
+        }
+    }
+
+    #[test]
     fn top_and_bottom_center_scale_entire_section_preserving_outside() {
         let points = vec![pt(0, 0.8), pt(2, 0.8), pt(4, 0.4), pt(6, 0.8), pt(8, 0.8)];
-        let snap = Snapshot::capture(q(2), q(6), &points, 0.5, |v| v).unwrap();
+        let snap = Snapshot::capture(q(2), q(6), &points, 0.5, AutomationScale::IDENTITY).unwrap();
 
         // Top-Center pulled halfway down -> scales entire [2..6] by 0.5, keeping outside at 0.8.
         let scaled_down = snap.apply_vertical(0.5, 0.5, 0.0, 0.0, Some).unwrap();
         valid_envelope(&scaled_down);
         let at = |b: u64, incoming: bool| {
-            sample_points_at_beat(&scaled_down, q(b), incoming, 0.5)
+            sample_points_at_beat(&scaled_down, q(b), incoming, 0.5, AutomationScale::IDENTITY)
                 .unwrap()
                 .0
                 .get()
@@ -835,7 +862,7 @@ mod tests {
         let lifted = snap.apply_vertical(1.0, 1.0, 0.5, 0.5, Some).unwrap();
         valid_envelope(&lifted);
         let at_lifted = |b: u64, incoming: bool| {
-            sample_points_at_beat(&lifted, q(b), incoming, 0.5)
+            sample_points_at_beat(&lifted, q(b), incoming, 0.5, AutomationScale::IDENTITY)
                 .unwrap()
                 .0
                 .get()
@@ -850,13 +877,13 @@ mod tests {
     fn corner_handles_create_smooth_ramps_leaving_opposite_edge_untouched() {
         // Flat line at 0.8 across [0..8], time selection [2..6] with no interior points.
         let points = vec![pt(0, 0.8), pt(8, 0.8)];
-        let snap = Snapshot::capture(q(2), q(6), &points, 0.5, |v| v).unwrap();
+        let snap = Snapshot::capture(q(2), q(6), &points, 0.5, AutomationScale::IDENTITY).unwrap();
 
         // Pull Top-Left corner down to 0.0 -> ramps from 0.0 at beat 2 up to 0.8 at beat 6.
         let ramp_up = snap.apply_vertical(0.0, 1.0, 0.0, 0.0, Some).unwrap();
         valid_envelope(&ramp_up);
         let at = |b: u64, incoming: bool| {
-            sample_points_at_beat(&ramp_up, q(b), incoming, 0.5)
+            sample_points_at_beat(&ramp_up, q(b), incoming, 0.5, AutomationScale::IDENTITY)
                 .unwrap()
                 .0
                 .get()
@@ -871,7 +898,7 @@ mod tests {
         let ramp_down = snap.apply_vertical(1.0, 0.25, 0.0, 0.0, Some).unwrap();
         valid_envelope(&ramp_down);
         let at_down = |b: u64, incoming: bool| {
-            sample_points_at_beat(&ramp_down, q(b), incoming, 0.5)
+            sample_points_at_beat(&ramp_down, q(b), incoming, 0.5, AutomationScale::IDENTITY)
                 .unwrap()
                 .0
                 .get()
@@ -893,7 +920,7 @@ mod tests {
             pt(6, 0.2),
             pt(8, 0.1),
         ];
-        let snap = Snapshot::capture(q(2), q(6), &points, 0.5, |v| v).unwrap();
+        let snap = Snapshot::capture(q(2), q(6), &points, 0.5, AutomationScale::IDENTITY).unwrap();
 
         // Compress [2..6] to [2..4].
         let compressed = snap.apply_horizontal(q(2), q(4)).unwrap();
