@@ -2,6 +2,32 @@
 
 use super::*;
 
+/// Keep the current voice only while its attack still belongs to the edited
+/// loop. The indexed one-frame query was validated during chase planning.
+/// Missing gates release immediately. Reconciliation never extends a gate.
+fn loop_gate_deadline(
+    track: &crate::Track,
+    signature: crate::mutable_instrument::MutableOccurrenceSignature,
+    cut: u64,
+    performance: u64,
+) -> u64 {
+    let key = signature.key();
+    let (onset, _, pitch, channel, _) = signature.details();
+    let mut remaining = 0;
+    let result = track.for_each_mutable_midi_span(cut, cut.saturating_add(1), |span| {
+        if span.start < cut
+            && (span.clip, span.note, span.iteration) == (key.clip, key.note, key.iteration)
+            && (span.onset_beat, span.pitch, span.channel) == (onset, pitch, channel)
+        {
+            remaining = span.gate_end.saturating_sub(cut);
+        }
+    });
+    if result.is_err() {
+        return performance;
+    }
+    performance.saturating_add(remaining)
+}
+
 impl SessionPlayback {
     // Compare the two lanes at the next fader sample, not the entire curves.
     // A delayed fader will read the current history after one more stamp is pushed.
@@ -733,6 +759,27 @@ impl SessionPlayback {
                             }))
                 {
                     return Some(previous.clocks.performance_frame);
+                }
+                if !timing_changed
+                    && old_loop == new_loop
+                    && !midi_layout_changed
+                    && key.loop_pass == arrangement_cut_pass
+                    && previous
+                        .revision
+                        .arrangement_loop_scope_changed(revision, key)
+                    && arrangement_key()
+                    && let Some(index) = self
+                        .route_state
+                        .routes
+                        .iter()
+                        .position(|route| route.id == key.track)
+                {
+                    return Some(loop_gate_deadline(
+                        &revision.arrangement().tracks()[index],
+                        signature,
+                        arrangement_cut,
+                        previous.clocks.performance_frame,
+                    ));
                 }
                 if !has_gate_cutoffs {
                     return None;

@@ -12,6 +12,16 @@ impl PreparedArrangementMidiSource {
             && self.playback_offset == old.playback_offset
     }
 
+    fn changed_loop_scope_from(&self, old: &Self) -> bool {
+        self.loop_scope != old.loop_scope
+            && self.active
+            && old.active
+            && self.start == old.start
+            && self.length == old.length
+            && self.content_view == old.content_view
+            && self.playback_offset == old.playback_offset
+    }
+
     /// A right trim can shorten a gate but cannot expose a new onset.
     fn retains_onsets_from(&self, old: &Self) -> bool {
         self.same_active_source(old) && self.start == old.start && self.length <= old.length
@@ -269,6 +279,24 @@ impl PreparedRevision {
             .flatten()
     }
 
+    /// A loop edit can change the onset represented by an iteration number.
+    /// Require the same active placement and source route. This authorizes
+    /// skipping past attacks only, never carrying an unverified gate.
+    pub(crate) fn arrangement_loop_scope_changed(
+        &self,
+        candidate: &Self,
+        key: crate::mutable_instrument::MutableOccurrenceKey,
+    ) -> bool {
+        self.source_track_revision(key.track)
+            .zip(candidate.source_track_revision(key.track))
+            .filter(|(old, new)| old.midi_source_track == new.midi_source_track)
+            .and_then(|(old, new)| {
+                old.arrangement_clip(key.clip)
+                    .zip(new.arrangement_clip(key.clip))
+            })
+            .is_some_and(|(old, new)| new.changed_loop_scope_from(old))
+    }
+
     /// Only for suppressing pre-cut onsets on a carried, already rendered
     /// source with unchanged timing. This does not prove a live voice or its
     /// note-off deadline. Lookup uses sorted track/clip IDs and COW identity.
@@ -288,7 +316,9 @@ impl PreparedRevision {
                 // placements. Neither it nor Undo should replay a past attack.
                 clip.active
                     && match old.arrangement_clip(key.clip) {
-                        Some(prior) if clip.start == prior.start => clip.retains_onsets_from(prior),
+                        Some(prior) if clip.start == prior.start => {
+                            clip.retains_onsets_from(prior) || clip.changed_loop_scope_from(prior)
+                        }
                         Some(prior) => {
                             clip.same_active_source(prior) && clip.length == prior.length
                         }

@@ -2262,3 +2262,81 @@ pub(super) fn mutable_revision_handoff_keeps_old_gate_and_suffix_until_tail_quie
     );
     candidate.apply(SessionPlaybackCommand::Seek(0)).unwrap();
 }
+
+#[test]
+fn live_clip_loop_scope_skips_past_attacks_and_releases_displaced_gates() {
+    let id = hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
+    let definition = finite_feedback_definition(8);
+    let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
+    let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
+    // Scope lengths are in 1/128-quarter units. Cover a past repeat,
+    // a repeat exactly at the cut, a displaced held repeat, and a retimed
+    // iteration whose old and new gates both overlap the cut.
+    for (old_ticks, new_ticks, cut_ticks, offset, repeat_ticks, held) in [
+        (32, 8, 8, 8, 16, false),
+        (32, 8, 8, 0, 8, false),
+        (8, 16, 8, 8, 16, true),
+        (8, 9, 9, 8, 18, true),
+    ] {
+        let duration = if held { 1 << 27 } else { 1 << 22 };
+        let source = with_test_instrument(&project(1.0, 0, duration), id, 0);
+        let clip = source.tracks()[0].midi_clips()[0].id();
+        let mut editor = Editor::new(source, 8).unwrap();
+        let scope = |end| {
+            Command::from(hex_project::MidiCommand::ResizeMidiClipView {
+                clip,
+                operation: hex_project::MidiViewResizeOperation::ScopeRange {
+                    start: BeatTime::ZERO,
+                    end,
+                    looping: true,
+                },
+            })
+        };
+        let beat = |ticks| BeatTime::from_ratio(ticks, 128).unwrap();
+        let frames = |ticks| {
+            editor
+                .project()
+                .tempo_map()
+                .beat_to_frame(beat(ticks))
+                .unwrap() as usize
+        };
+        let cut = frames(cut_ticks) + offset;
+        let repeat = frames(repeat_ticks);
+        editor.execute(scope(beat(old_ticks))).unwrap();
+        let mut old = ordinary_mutable_playback(editor.project(), &registry);
+        old.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut before = vec![[0.0; 2]; cut];
+        old.render(&mut before).unwrap();
+        assert_ne!(before[0], [0.0; 2]);
+        assert_eq!(before[cut - 1] != [0.0; 2], held);
+
+        editor.execute(scope(beat(new_ticks))).unwrap();
+        let mut next = ordinary_mutable_playback(editor.project(), &registry);
+        let (_, preview) = next
+            .preview_stream_handoff_with_report(&mut old, 128, None, &mut |_| Ok(()))
+            .unwrap();
+        assert!(
+            !preview.running_audio_restart(),
+            "{old_ticks} -> {new_ticks}"
+        );
+        let report = next.try_inherit_state_live_from(&mut old).unwrap();
+        assert!(!report.running_audio_restart());
+        let mut after = vec![[0.0; 2]; repeat - cut + 1];
+        next.render(&mut after).unwrap();
+        // The fixture has eight frames of release plus eight of feedback.
+        let tail = if held {
+            assert_ne!(after[0], [0.0; 2], "release was cut off");
+            assert!(after[8][0] < after[7][0], "gate stayed open");
+            16
+        } else {
+            0
+        };
+        assert!(
+            after[tail..repeat - cut]
+                .iter()
+                .all(|frame| *frame == [0.0; 2]),
+            "{old_ticks} -> {new_ticks}"
+        );
+        assert_eq!(after[repeat - cut], before[0]);
+    }
+}
