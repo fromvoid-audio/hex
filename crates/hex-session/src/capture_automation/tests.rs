@@ -8,8 +8,7 @@ use hex_lattice_contract::ParameterValue;
 use hex_lattice_contract::{DeviceTypeId, ParameterId};
 use hex_project::{
     AutomationInterpolation, AutomationPoint, AutomationValue, GainInterpolation, GainPoint,
-    MAX_DEVICE_AUTOMATION_POINTS_PER_LANE, MAX_GAIN_POINTS_PER_TRACK,
-    MAX_MIXER_AUTOMATION_POINTS_PER_LANE,
+    MAX_GAIN_POINTS_PER_TRACK, MAX_MIXER_AUTOMATION_POINTS_PER_LANE,
 };
 use hex_project::{Created, Editor};
 
@@ -103,7 +102,7 @@ fn held_automation_retains_ramp_steps_and_never_aliases_switches() {
     let held = build_device_touch_span(map, &[(beat(1), 0.0), (beat(5), 0.0)]).unwrap();
     assert_eq!(held.steps.len(), 1);
     assert_eq!(held.end, beat(6));
-    let dense: Vec<_> = (0..=MAX_DEVICE_AUTOMATION_POINTS_PER_LANE)
+    let dense: Vec<_> = (0..=1_024_usize)
         .map(|i| (beat(i as u64 * 256), (i % 2) as f32))
         .collect();
     assert_eq!(

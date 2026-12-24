@@ -4484,3 +4484,60 @@ fn timed_console_scene_round_trip_keeps_crossings_gaps_and_track_content() {
     );
     assert_eq!(e.project(), &old);
 }
+
+#[test]
+fn scaled_automation_preserves_dense_lanes_and_requires_the_new_reader() {
+    let mut editor = Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
+    let Created::Device(device) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("device")
+    };
+    let before = editor.project().clone();
+    let points = (0..1_025)
+        .map(|i| AutomationPoint {
+            beat: BeatTime::from_raw(i),
+            value: AutomationValue::new((i % 2) as f32).unwrap(),
+            outgoing: AutomationInterpolation::Step,
+        })
+        .collect();
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: hex_lattice_contract::ParameterId::from_static(1),
+                points,
+            },
+        ))
+        .unwrap();
+    let expected = editor.project().clone();
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &expected);
+    let dir = crate::test_temp::TempDir::new("scaled-automation");
+    let old = dir.join("old.hex");
+    crate::save_new(&old, &before).unwrap();
+    let (migrated, token) = crate::load_with_token(&old).unwrap();
+    assert_eq!(migrated, before);
+    assert!(!token.requires_schema_upgrade_for(&before));
+    assert!(token.requires_schema_upgrade_for(&expected));
+    let path = dir.join("large.hex");
+    crate::save_new(&path, &expected).unwrap();
+    assert_eq!(crate::load(&path).unwrap(), expected);
+    let bytes = std::fs::read(path).unwrap();
+    let mut json: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["version"], 177);
+    json["version"] = 176.into();
+    json["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "device_automation_capacity");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}

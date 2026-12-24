@@ -16,7 +16,9 @@ use std::{ops::Range, sync::Arc};
 
 // Bound one-shot control preparation separately from output density.
 // Larger files retain their original reader/recovery custody.
-const MAX_ADOPTION_EVENTS: u64 = 65_536;
+const MAX_ADOPTION_EVENTS: u64 = (hex_storage::MAX_PROJECT_DOCUMENT_BYTES
+    / size_of::<hex_storage::automation_draft::AppliedEvent>())
+    as u64;
 
 /// Prepare one exact canonical splice from a validated, sealed device take.
 /// The edit is committed later through the ordinary prepare-before-commit

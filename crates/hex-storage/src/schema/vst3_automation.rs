@@ -142,7 +142,7 @@ pub(super) fn decode_value(
         }
         previous = Some(key);
         point_count += row.points.len();
-        if point_count > hex_project::MAX_DEVICE_AUTOMATION_POINTS {
+        if point_count > crate::schema::device_automation::LEGACY_TOTAL_POINTS {
             return Err(StorageError::Invalid(
                 "project device automation point limit reached",
             ));

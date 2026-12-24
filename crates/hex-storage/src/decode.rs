@@ -73,7 +73,15 @@ pub(crate) fn decode_base(bytes: &[u8]) -> Result<Project, StorageError> {
 }
 
 fn decode_impl(bytes: &[u8], inside_envelope: bool) -> Result<DecodedDocument, StorageError> {
-    decode_impl_within(bytes, inside_envelope, MAX_PROJECT_DOCUMENT_BYTES)
+    let decoded = decode_impl_within(bytes, inside_envelope, MAX_PROJECT_DOCUMENT_BYTES)?;
+    if decoded.version < CAPABILITY_MANIFEST_SCHEMA_VERSION
+        && schema::device_automation::requires_shared_budget(&decoded.project)
+    {
+        return Err(StorageError::Invalid(
+            "automation inventory exceeds historical schema limits",
+        ));
+    }
+    Ok(decoded)
 }
 
 pub(crate) fn decode_impl_within(

@@ -44,8 +44,8 @@ fn rows<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Lane>, D::Error> {
                 count = count.checked_add(row.points.len()).ok_or_else(|| {
                     serde::de::Error::custom("host automation point count overflow")
                 })?;
-                if rows.len() == hex_project::MAX_DEVICE_AUTOMATION_POINTS
-                    || count > hex_project::MAX_DEVICE_AUTOMATION_POINTS
+                if rows.len() == crate::schema::device_automation::LEGACY_TOTAL_POINTS
+                    || count > crate::schema::device_automation::LEGACY_TOTAL_POINTS
                 {
                     return Err(serde::de::Error::custom(
                         "project host automation point limit reached",

@@ -333,7 +333,9 @@ fn clear_device_points(
 
     points.extend_from_slice(&source[suffix_start..]);
     if points.len() > MAX_DEVICE_AUTOMATION_POINTS_PER_LANE {
-        return Err(Invalid("device automation envelope needs 1..1024 points"));
+        return Err(Invalid(
+            "device automation envelope is empty or exceeds the project memory budget",
+        ));
     }
     Ok(points)
 }
@@ -509,7 +511,9 @@ fn overwrite_device_points(
     }
 
     if points.len() > MAX_DEVICE_AUTOMATION_POINTS_PER_LANE {
-        return Err(Invalid("device automation envelope needs 1..1024 points"));
+        return Err(Invalid(
+            "device automation envelope is empty or exceeds the project memory budget",
+        ));
     }
     Ok(points)
 }
@@ -728,7 +732,9 @@ pub(super) fn insert_gap_device_automation(
                 );
             }
             if points.len() > MAX_DEVICE_AUTOMATION_POINTS_PER_LANE {
-                return Err(Invalid("device automation envelope needs 1..1024 points"));
+                return Err(Invalid(
+                    "device automation envelope is empty or exceeds the project memory budget",
+                ));
             }
             lane.points = points;
         }

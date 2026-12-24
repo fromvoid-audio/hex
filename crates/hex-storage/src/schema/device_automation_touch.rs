@@ -30,11 +30,14 @@ use crate::{
     SOURCE_EFFECT_TOUCH_WITH_RAMP_SCHEMA_VERSION, SOURCE_EFFECT_TOUCH_WITH_STEPS_SCHEMA_VERSION,
     STEPS_MODULATOR_SCHEMA_VERSION, StorageError, VST3_AUTOMATION_TOUCH_SCHEMA_VERSION,
 };
+use device_automation::{
+    LEGACY_LANE_POINTS as MAX_DEVICE_AUTOMATION_POINTS_PER_LANE,
+    LEGACY_TOUCH_STEPS as MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE,
+};
 use hex_lattice_contract::ParameterId;
 use hex_project::{
     AutomationValue, BeatTime, DeviceAutomation, DeviceAutomationTarget, DeviceAutomationTouchSpan,
-    DeviceAutomationTouchStep, MAX_DEVICE_AUTOMATION_POINTS_PER_LANE,
-    MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE,
+    DeviceAutomationTouchStep,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

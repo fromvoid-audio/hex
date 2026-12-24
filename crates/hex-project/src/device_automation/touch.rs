@@ -5,7 +5,8 @@
 use super::{AutomationValue, MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE};
 use crate::{BeatTime, Invalid};
 
-pub const MAX_DEVICE_AUTOMATION_TOUCH_SPANS: usize = 128;
+pub const MAX_DEVICE_AUTOMATION_TOUCH_SPANS: usize =
+    super::MAX_PROJECT_DOCUMENT_BYTES / size_of::<DeviceAutomationTouchSpan>();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceAutomationTouchStep {

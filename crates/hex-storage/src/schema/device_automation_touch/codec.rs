@@ -214,7 +214,9 @@ pub(crate) fn encode(project: &Project) -> Result<Value, StorageError> {
 pub(crate) fn mislabeled_bound_serial_leaf(value: &Value) -> Result<u32, StorageError> {
     let rows = value
         .as_array()
-        .filter(|rows| !rows.is_empty() && rows.len() <= hex_project::MAX_DEVICE_AUTOMATION_POINTS)
+        .filter(|rows| {
+            !rows.is_empty() && rows.len() <= crate::schema::device_automation::LEGACY_TOTAL_POINTS
+        })
         .ok_or(StorageError::Invalid(
             "invalid legacy device touch inventory",
         ))?;
@@ -244,7 +246,7 @@ pub(crate) fn decode(bytes: &[u8], version: u32) -> Result<Project, StorageError
                 "device automation touch inventory is missing",
             ))?,
     )?;
-    if rows.is_empty() || rows.len() > hex_project::MAX_DEVICE_AUTOMATION_POINTS {
+    if rows.is_empty() || rows.len() > crate::schema::device_automation::LEGACY_TOTAL_POINTS {
         return Err(StorageError::Invalid(
             "device automation touch inventory is outside its bound",
         ));
@@ -258,7 +260,7 @@ pub(crate) fn decode(bytes: &[u8], version: u32) -> Result<Project, StorageError
         let key = (row.device, target);
         if previous.is_some_and(|previous| previous >= key)
             || row.spans.is_empty()
-            || row.spans.len() > hex_project::MAX_DEVICE_AUTOMATION_TOUCH_SPANS
+            || row.spans.len() > device_automation::LEGACY_TOUCH_SPANS
         {
             return Err(StorageError::Invalid(
                 "device automation touch inventory is invalid",

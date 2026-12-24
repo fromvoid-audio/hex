@@ -732,7 +732,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
                 spans: vec![hex_project::DeviceAutomationTouchSpan {
                     start: BeatTime::ZERO,
                     end: BeatTime::ONE,
-                    steps: (0..=hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE)
+                    steps: (0..=crate::schema::device_automation::LEGACY_LANE_POINTS)
                         .map(|index| hex_project::DeviceAutomationTouchStep {
                             beat: BeatTime::from_raw(index as u64),
                             value: hex_project::AutomationValue::new((index % 8) as f32 / 8.0)
