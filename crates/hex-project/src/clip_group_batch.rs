@@ -334,14 +334,17 @@ pub(super) fn apply_with_cuts(
                 }
                 overwrote = true;
                 let mut first = true;
+                // A rendered group only contains the requested interval.
+                // Dropping either exterior piece would erase unrendered audio.
+                let rendered = matches!(mode, Mode::ReplaceRenderedRange);
                 for (start, end) in pieces {
-                    if !tempo.keep_frame_fragment(start, end, original.duration())? {
+                    if !rendered && !tempo.keep_frame_fragment(start, end, original.duration())? {
                         continue;
                     }
                     count.clip(0)?;
                     let id = if first { original.id() } else { ClipId(0) };
                     first = false;
-                    let fragment = if matches!(mode, Mode::ReplaceRenderedRange) {
+                    let fragment = if rendered {
                         crate::edit::retained_audio_fragment(original, start, end, id, tempo)?
                     } else {
                         crate::edit::split_audio_fragment(original, start, end, id, tempo)?

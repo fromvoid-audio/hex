@@ -462,3 +462,37 @@ fn selected_clip_duplicate_early_native_refusal_is_a_terminal_without_legacy_fla
     assert!(retried.error.is_none(), "{:?}", retried.error);
     assert_eq!(retried.state.project.tracks()[0].midi_clips().len(), 2);
 }
+
+#[test]
+fn time_group_keeps_a_short_head_and_splits_an_exact_minimum_tail() {
+    let directory = TestDir::new();
+    let wav = directory.0.join("phrase.wav");
+    fs::write(&wav, wav_mono(&[16_384; 6_000])).unwrap();
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next_event(&service);
+    service.submit(Request::Import(wav)).unwrap();
+    let imported = next_event(&service);
+    let track = imported.state.project.tracks()[0].id();
+    // At 120 bpm, 1/64 lasts 1,500 frames. Only the right cut can
+    // leave a separate clip on the track.
+    service
+        .submit(Request::GroupTimeRange {
+            project_generation: 0,
+            revision: imported.state.revision,
+            range: hex_project::TimeRange::new(vec![track], 1_499, 4_500).unwrap(),
+            mode: hex_project::TimeRangeGrouping::Existing,
+        })
+        .unwrap();
+    let grouped = next_event(&service);
+    assert!(grouped.error.is_none(), "{:?}", grouped.error);
+    let Some(Created::Clip(id)) = grouped.created else {
+        panic!("missing group")
+    };
+    let clips = grouped.state.project.track(track).unwrap().clips();
+    assert_eq!(clips.len(), 2);
+    let group = grouped.state.project.clip(id).unwrap();
+    let tail = clips.iter().find(|c| c.id() != id).unwrap();
+    assert_eq!((group.start(), group.duration()), (1_499, 3_001));
+    assert_eq!((tail.start(), tail.duration()), (4_500, 1_500));
+    assert_eq!(group.audio_edit().unwrap().loop_bounds(), (1_499, 4_500));
+}

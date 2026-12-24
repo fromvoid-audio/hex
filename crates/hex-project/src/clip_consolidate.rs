@@ -543,14 +543,16 @@ fn audio(
         .collect();
     clips.sort_by_key(|c| (c.start(), c.id()));
     let first = clips.first().ok_or(Invalid("no audio clips selected"))?;
-    let start = range.map_or(first.start(), crate::TimeRange::start);
+    // Short exterior pieces stay in the source domain. Only the visible
+    // window follows the time selection, so either edge can be restored.
+    let start = range.map_or(first.start(), |r| r.start().min(first.start()));
     let end = clips.iter().try_fold(start, |end, clip| {
         clip.start()
             .checked_add(clip.duration())
             .map(|n| end.max(n))
             .ok_or(Invalid("grouped audio end overflow"))
     })?;
-    let end = range.map_or(end, crate::TimeRange::end);
+    let end = range.map_or(end, |r| r.end().max(end));
     let duration = end
         .checked_sub(start)
         .ok_or(Invalid("grouped audio bounds reversed"))?;
@@ -720,6 +722,17 @@ fn audio(
         sources,
     }));
     merged.edit = Some(Arc::new(edit));
+    if let Some(range) = range
+        && (start != range.start() || end != range.end())
+    {
+        merged = crate::preview_clip_fragment_with_tempo(
+            &merged,
+            range.start(),
+            range.end(),
+            range.start(),
+            &tempo,
+        )?;
+    }
     merged.id = ClipId(project.allocate_id()?);
     let result = merged.id;
     let row = project.track_mut(track)?;
@@ -941,11 +954,19 @@ pub(crate) fn time_range(
     let repeat_end = (mode == TimeRangeGrouping::Repeat)
         .then(|| continuation_end(project, range))
         .transpose()?;
-    let left = project.tempo_map().frame_to_beat(range.start())?;
-    let right = project.tempo_map().frame_to_beat(range.end())?;
+    let tempo = project.tempo_map();
+    let left = tempo.frame_to_beat(range.start())?;
+    let right = tempo.frame_to_beat(range.end())?;
     let mut candidate = project.clone();
     let mut result = None;
     let duplicate = matches!(mode, TimeRangeGrouping::LoopDuplicate { .. });
+    // Only ordinary grouping can retain a short exterior piece under the
+    // group's edges. Explicit loop operations need their original cuts.
+    let ordinary_group = matches!(
+        mode,
+        TimeRangeGrouping::Existing | TimeRangeGrouping::CreateIfEmpty
+    );
+    let keep_short_edges = ordinary_group && range.end() >= tempo.minimum_clip_end_frame(left)?;
     let mut loops = Vec::new();
     for track in range.tracks() {
         if matches!(mode, TimeRangeGrouping::LoopDuplicate { extend: true }) {
@@ -997,13 +1018,23 @@ pub(crate) fn time_range(
                     // A duration rounded before placement can land one frame
                     // beyond a rounded grid line. Keep that outside frame with
                     // the clip, without changing MIDI or explicit loop bounds.
-                    if !duplicate && repeat_end.is_none() {
+                    if ordinary_group {
                         if frame == range.start() && frame - clip.start() == 1 {
                             audio_start = clip.start();
                             continue;
                         }
                         if frame == range.end() && end - frame == 1 {
                             audio_end = end;
+                            continue;
+                        }
+                    }
+                    if keep_short_edges {
+                        let (a, b) = if frame == range.start() {
+                            (clip.start(), frame)
+                        } else {
+                            (frame, end)
+                        };
+                        if !tempo.keep_frame_fragment(a, b, clip.duration())? {
                             continue;
                         }
                     }
@@ -1075,8 +1106,7 @@ pub(crate) fn time_range(
             _ if lead_in => return Err(Invalid("another clip overlaps the loop")),
             // An exact single-clip selection already has the requested bounds.
             // Preserve its source representation, including directed/processed groups.
-            [id] if !duplicate
-                && repeat_end.is_none()
+            [id] if ordinary_group
                 && (row.clips().iter().any(|clip| {
                     clip.id() == *id
                         && clip.start() == range.start()

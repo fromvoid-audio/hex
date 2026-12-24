@@ -1544,14 +1544,98 @@ fn time_group_keeps_whole_hits_when_a_bar_line_rounds_one_frame_inside() {
     assert_eq!(again.project(), &grouped);
     assert!(!again.can_undo());
 
-    // A real two-frame remainder is still subject to the edit minimum.
-    let cut = Command::from(ClipCommand::GroupTimeRange(
-        TimeRange::new(vec![t], start, end - 1).unwrap(),
-    ));
+    // A two-frame overhang is recoverable in the group. An explicit
+    // split would leave a standalone two-frame clip and is still refused.
+    let range = TimeRange::new(vec![t], start, end - 1).unwrap();
+    let command = Command::from(ClipCommand::GroupTimeRange(range));
+    before.validate_clip_edit_length(&command).unwrap();
+    let mut editor = Editor::new(before.clone(), 1).unwrap();
+    editor.execute(command).unwrap();
+    let [group] = editor.project().track(t).unwrap().clips() else {
+        panic!("one group")
+    };
+    assert_eq!(group.duration(), length - 2);
+    assert_eq!(
+        group.audio_events(),
+        grouped.track(t).unwrap().clips()[0].audio_events()
+    );
+    let cut = Command::from(ClipCommand::SplitClip {
+        clip: before.track(t).unwrap().clips().last().unwrap().id(),
+        frame: end - 1,
+    });
     assert_eq!(
         before.validate_clip_edit_length(&cut),
         Err(hex_project::Invalid("clip would be shorter than 1/64"))
     );
+}
+
+#[test]
+fn time_group_keeps_audio_when_an_exterior_piece_would_be_too_short() {
+    use hex_project::{ClipCommand, Tempo, TimeRange, TrackCommand};
+    let mut e = Editor::new(Project::new(44_100).unwrap(), 4).unwrap();
+    e.execute(Command::from(TrackCommand::SetTempoPoint {
+        beat: BeatTime::ZERO,
+        tempo: Tempo::new(143_000_000).unwrap(),
+    }))
+    .unwrap();
+    let t = track(&mut e);
+    let frame = |beat| e.project().tempo_map().beat_to_frame(b(beat)).unwrap();
+    let (start, end) = (frame(32), frame(48));
+    let Created::Asset(asset) = e
+        .execute(Command::from(ClipCommand::AddAsset {
+            path: "phrase.wav".into(),
+            sample_rate: 44_100,
+            frames: 330_750,
+        }))
+        .unwrap()
+    else {
+        panic!("asset")
+    };
+    // Moving the second piece to the next grid line leaves a 609-frame
+    // gap and puts the same amount of audio beyond the end of bar 12.
+    for (offset, source_offset, duration) in [(0, 0, 4_017), (4_626, 4_017, 292_039)] {
+        e.execute(Command::from(ClipCommand::PlaceClip {
+            track: t,
+            asset,
+            start: start + offset,
+            duration,
+            source_offset,
+            source_length: duration,
+            looping: false,
+        }))
+        .unwrap();
+    }
+    let before = e.project().clone();
+    let range = TimeRange::new(vec![t], start, end).unwrap();
+    let command = Command::from(ClipCommand::GroupTimeRangeOrCreate(range));
+    before.validate_clip_edit_length(&command).unwrap();
+    e.execute(command).unwrap();
+    let [group] = e.project().track(t).unwrap().clips() else {
+        panic!("expected one group")
+    };
+    assert_eq!((group.start(), group.duration()), (start, end - start));
+    let id = group.id();
+    let events = group.audio_events();
+    assert_eq!(events.events.len(), 2);
+    assert_eq!(events.events[0].end, 4_017);
+    assert_eq!(events.events[1].start, 4_626);
+    assert_eq!(events.events[1].end, end - start + 609);
+    let after = e.project().snapshot();
+    assert_eq!(Project::from_snapshot(after.clone()).unwrap(), *e.project());
+    assert!(e.undo());
+    assert_eq!(e.project().track(t), before.track(t));
+    assert!(e.redo());
+    assert_eq!(e.project().snapshot(), after);
+
+    e.execute(Command::from(ClipCommand::TrimClipEdge {
+        clip: id,
+        edge: hex_project::TrimEdge::Right,
+        frame: end + 609,
+    }))
+    .unwrap();
+    let restored = e.project().clip(id).unwrap();
+    assert_eq!(restored.duration(), end - start + 609);
+    assert_eq!(restored.audio_events(), events);
 }
 
 #[test]
