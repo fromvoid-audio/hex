@@ -465,9 +465,9 @@ impl SessionPlayback {
                                         .is_some_and(|runtime| runtime.source_has_rendered())
                             })
                 });
-            let unchanged_input = rendered_input && (same_midi() || can_skip_past_onsets());
+            let suppressible_input = rendered_input && (same_midi() || can_skip_past_onsets());
             let retained_gates = rendered_input
-                && !unchanged_input
+                && !suppressible_input
                 && old_index.is_some_and(|old| {
                     same_past_gates(
                         &previous.revision.arrangement().tracks()[old],
@@ -475,7 +475,7 @@ impl SessionPlayback {
                         &candidates[..candidate_count],
                     )
                 });
-            suppress_past_onsets[new_index] = fresh_install || unchanged_input || retained_gates;
+            suppress_past_onsets[new_index] = fresh_install || suppressible_input || retained_gates;
             let pending_start = source_carried
                 && stable_timing
                 && shared_sources::pending_unchanged_source_start(
@@ -484,7 +484,7 @@ impl SessionPlayback {
                     new_route.id,
                     candidate_owner,
                 );
-            let completed_source = !unchanged_input
+            let completed_source = !suppressible_input
                 && !retained_gates
                 && source_carried
                 && shared_sources::completed_unchanged_source(
@@ -587,7 +587,20 @@ impl SessionPlayback {
                         frame: previous.clocks.performance_frame,
                     });
                 }
-                if same_key && exact.is_none() && !carried && shortening.is_none() && !restoration {
+                // A resized loop can reuse the same iteration key for a
+                // different attack. Reconcile held gates at transfer and
+                // leave an attack exactly at the cut for normal dispatch.
+                if same_key
+                    && exact.is_none()
+                    && !carried
+                    && shortening.is_none()
+                    && !restoration
+                    && !(rendered_input
+                        && previous.revision.arrangement_loop_scope_changed(
+                            &self.revision,
+                            candidate.signature.key(),
+                        ))
+                {
                     return Err(SessionPlaybackError::MutableInstrumentChase);
                 }
             }

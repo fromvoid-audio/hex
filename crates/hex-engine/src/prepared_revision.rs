@@ -81,6 +81,7 @@ struct PreparedArrangementMidiSource {
     start: hex_project::BeatTime,
     length: hex_project::BeatTime,
     end_frame: u64,
+    loop_scope: Option<(hex_project::BeatTime, hex_project::BeatTime)>,
     source: MidiSourceIdentity,
 }
 
@@ -146,6 +147,7 @@ impl PreparedArrangementMidiSource {
             start,
             length,
             end_frame: _,
+            loop_scope,
             source,
         } = self;
         *content_view == other.content_view
@@ -154,6 +156,7 @@ impl PreparedArrangementMidiSource {
             && *id == other.id
             && *start == other.start
             && *length == other.length
+            && *loop_scope == other.loop_scope
             && *source == other.source
     }
 }

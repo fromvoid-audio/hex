@@ -1206,10 +1206,42 @@ fn unchanged_mutable_arrangement_handoff_and_chase_restart_are_callback_allocati
     );
     assert!(retirement.bytes_current < 0);
 
+    // A loop edge inside the held gate shortens it without a restart.
+    let held = output;
+    editor.execute(Command::from(
+        hex_project::MidiCommand::ResizeMidiClipView {
+            clip,
+            operation: hex_project::MidiViewResizeOperation::ScopeRange {
+                start: BeatTime::ZERO,
+                end: BeatTime::ONE,
+                looping: true,
+            },
+        },
+    ))?;
+    let mut previous = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
+        editor.project(),
+        &media,
+        Arc::clone(&table),
+        Some(renamed_revision.session()),
+        &registry,
+    )?);
+    let looped = Playback::try_from_prepared_with_session(Arc::clone(&previous))?;
+    let revision = control
+        .publish(looped)
+        .map_err(|_| "loop scope publication failed")?;
+    measured_block(&mut callback, &mut output);
+    assert_eq!(
+        control
+            .status
+            .applied_revision
+            .load(std::sync::atomic::Ordering::Acquire),
+        revision
+    );
+    assert_eq!(output, held, "loop edit interrupted the held note");
+    assert!(control.reclaim() > 0);
+
     // Velocity edits retain the held voice. A subsequent pitch edit still
     // needs the live chase restart (Pulse #3770). Measure both publications.
-    let held = output;
-    let mut previous = renamed_revision;
     for pitch in [60, 61] {
         editor.execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,

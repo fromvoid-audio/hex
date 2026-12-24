@@ -567,6 +567,7 @@ pub(in crate::prepared_revision) fn prepare_mutable_track_revisions(
                     .tempo_map()
                     .beat_to_frame(hex_project::BeatTime::from_raw(end))
                     .map_err(|error| Invalid(error.0))?,
+                loop_scope: clip.looping().then(|| (clip.loop_start(), clip.loop_end())),
                 source: clip.source_identity(),
             });
         }
