@@ -22,7 +22,7 @@ fn instrument_loop_edits_share_a_worker_only_with_a_bounded_wrap_distance() {
 }
 
 #[test]
-fn effect_loop_activation_reuses_only_compatible_marker_budgets() {
+fn effect_loop_edits_reuse_a_worker_with_one_wrap_per_quantum() {
     let region =
         |start, end, enabled| Some(hex_project::LoopRegion::new(start, end, enabled).unwrap());
     let later = region(1024, 2048, false);
@@ -32,10 +32,16 @@ fn effect_loop_activation_reuses_only_compatible_marker_budgets() {
     let overlapping = region(0, 1025, true);
     let later_short = region(1024, 1152, false);
     let different_enabled = region(1024, 2048, true);
+    let far_later = region(8192, 9216, true);
 
     for (before, after) in [
         (None, earlier),
         (later, earlier),
+        (later, far_later),
+        (different_enabled, earlier),
+        (different_enabled, far_later),
+        (different_enabled, region(1024, 1536, true)),
+        (different_enabled, region(1500, 2500, true)),
         (later, different_enabled),
         (different_enabled, later),
         (same_short, short),
@@ -47,9 +53,10 @@ fn effect_loop_activation_reuses_only_compatible_marker_budgets() {
         (None, short),
         (later, short),
         (later, overlapping),
-        (different_enabled, earlier),
+        (different_enabled, overlapping),
         (later_short, earlier),
         (earlier, None),
+        (different_enabled, region(8192, 9216, false)),
     ] {
         assert!(!QuantumProfile::keeps_effect_epoch(
             Some(256),
@@ -58,6 +65,56 @@ fn effect_loop_activation_reuses_only_compatible_marker_budgets() {
         ));
     }
     assert!(!QuantumProfile::keeps_effect_epoch(None, later, earlier));
+}
+
+/// Play every small loop pair with the edit at every position, and count the
+/// jumps that one physical quantum can contain.
+#[test]
+fn retained_effect_loop_edits_never_put_two_wraps_in_one_quantum() {
+    const FRAMES: usize = 4;
+    const END: u64 = 12;
+    let regions = (0..END)
+        .flat_map(|start| (start + 1..=END).map(move |end| (start, end)))
+        .flat_map(|(start, end)| {
+            [true, false]
+                .map(|enabled| Some(hex_project::LoopRegion::new(start, end, enabled).unwrap()))
+        })
+        .chain([None])
+        .collect::<Vec<_>>();
+    let next = |frame: u64, region: Option<hex_project::LoopRegion>| match region {
+        Some(region) if region.enabled() && frame + 1 == region.end() => region.start(),
+        _ => frame + 1,
+    };
+    // Only a region that fits a whole quantum has a one-wrap budget itself.
+    let one_wrap = |region: Option<hex_project::LoopRegion>| {
+        region.is_none_or(|region| region.end() - region.start() >= FRAMES as u64)
+    };
+    let mut retained = 0;
+    for &before in regions.iter().filter(|region| one_wrap(**region)) {
+        for &after in &regions {
+            if !QuantumProfile::keeps_effect_epoch(Some(FRAMES as u16), before, after) {
+                continue;
+            }
+            retained += 1;
+            for cursor in 0..END {
+                for edit in 0..FRAMES {
+                    let mut origins = [cursor; 2 * FRAMES];
+                    for index in 1..origins.len() {
+                        let region = if index <= edit { before } else { after };
+                        origins[index] = next(origins[index - 1], region);
+                    }
+                    for quantum in origins.windows(FRAMES) {
+                        let wraps = quantum
+                            .windows(2)
+                            .filter(|pair| pair[0] + 1 != pair[1])
+                            .count();
+                        assert!(wraps <= 1, "{before:?} -> {after:?}: {origins:?}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(retained > 0);
 }
 
 fn point(beat: BeatTime, value: f32, outgoing: AutomationInterpolation) -> AutomationPoint {

@@ -79,12 +79,18 @@ impl QuantumProfile {
     }
 
     /// The unchanged marker's wrap budget covers toggles in both directions.
-    /// A new full-quantum range can also start from an unmarked linear graph or
-    /// replace a disabled marker with an earlier, nonoverlapping range.
-    /// Successive admitted replacements move the range left, so a wrap into
-    /// any older range starts at or beyond the new end. No second traversal
-    /// can arrive from that origin. Short and overlapping replacements still
-    /// need a new epoch because delayed origins may contain an earlier wrap.
+    /// An enabled range can also replace any other marker when both fill a
+    /// quantum and one quantum cannot contain a wrap of each. Delayed audio
+    /// can hold a wrap to the old start. From there the new end must be at
+    /// least a quantum ahead, or already passed so that it never wraps.
+    ///
+    /// This compares two adjacent markers. Older markers matter only when
+    /// several loop edits land within one quantum. The queue then still
+    /// checks its actual points against the fixed limit.
+    ///
+    /// Keeping the worker matters beyond its own state: a fresh one detaches
+    /// the whole old chain as a tail, which is refused while another hosted
+    /// effect in that chain keeps its worker.
     pub fn keeps_effect_epoch(
         frames: Option<u16>,
         before: Option<hex_project::LoopRegion>,
@@ -107,9 +113,11 @@ impl QuantumProfile {
         after.enabled()
             && after.end() - after.start() >= frames
             && before.is_none_or(|before| {
-                !before.enabled()
-                    && before.end() - before.start() >= frames
-                    && after.end() <= before.start()
+                before.end() - before.start() >= frames
+                    && after
+                        .end()
+                        .checked_sub(before.start())
+                        .is_none_or(|distance| distance == 0 || distance >= frames)
             })
     }
 

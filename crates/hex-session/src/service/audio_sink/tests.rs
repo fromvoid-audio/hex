@@ -559,29 +559,29 @@ fn saved_effect_state(class: [u8; 16]) -> NativeDeviceState {
     .unwrap()
 }
 
+fn effect_edit(project: &Project) -> ResidentEffectPreparation<'_> {
+    ResidentEffectPreparation {
+        import_cancellation: None,
+        project,
+        context: hex_engine::AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 1,
+        },
+        restoring_plugin_state: false,
+        preparing_edit: true,
+        power_on: None,
+        running_power_off: None,
+        hosted_move: None,
+        reload_plugin_device: None,
+    }
+}
+
 #[test]
 fn toggling_a_compatible_loop_keeps_the_authored_effect_worker() {
     use hex_project::{
         AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, Command, Created,
         DeviceAutomationTarget, Editor,
     };
-
-    fn prepare(project: &Project) -> ResidentEffectPreparation<'_> {
-        ResidentEffectPreparation {
-            import_cancellation: None,
-            project,
-            context: hex_engine::AudioSourceContext {
-                project_generation: 1,
-                editor_revision: 1,
-            },
-            restoring_plugin_state: false,
-            preparing_edit: true,
-            power_on: None,
-            running_power_off: None,
-            hosted_move: None,
-            reload_plugin_device: None,
-        }
-    }
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(device) = editor
@@ -622,7 +622,7 @@ fn toggling_a_compatible_loop_keeps_the_authored_effect_worker() {
         .execute(Command::from(hex_project::TrackCommand::ToggleLoopRegion))
         .unwrap();
     let keeps_worker = |old: &Project, new: &Project| {
-        prepare(new).same_authored_plugin_program(&prepare(old), device.value(), Some(256))
+        effect_edit(new).same_authored_plugin_program(&effect_edit(old), device.value(), Some(256))
     };
     let disabled = editor.project().clone();
     assert!(keeps_worker(&before, &disabled));
@@ -637,11 +637,31 @@ fn toggling_a_compatible_loop_keeps_the_authored_effect_worker() {
         .unwrap();
     assert!(keeps_worker(&disabled, editor.project()));
 
+    // A later loop, and then moving that enabled loop, also keep the worker.
+    // A fresh one cannot coexist with the old chain while another hosted
+    // effect on the same track keeps its worker.
+    let mut moved = Editor::new(disabled.clone(), 16).unwrap();
+    let mut previous = disabled.clone();
+    for (start, end) in [(8192, 12_288), (9000, 13_000), (20_000, 24_000)] {
+        moved
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start,
+                end,
+                enabled: true,
+            }))
+            .unwrap();
+        assert!(
+            keeps_worker(&previous, moved.project()),
+            "loop moved to {start}..{end}"
+        );
+        previous = moved.project().clone();
+    }
+
     editor.execute(automation(0.75)).unwrap();
     assert!(!keeps_worker(&disabled, editor.project()));
     assert!(
-        prepare(editor.project()).preserves_authored_plugin_timing(
-            &prepare(&disabled),
+        effect_edit(editor.project()).preserves_authored_plugin_timing(
+            &effect_edit(&disabled),
             device.value(),
             Some(256)
         ),
@@ -657,8 +677,8 @@ fn toggling_a_compatible_loop_keeps_the_authored_effect_worker() {
         .unwrap();
     assert!(!keeps_worker(&disabled, editor.project()));
     assert!(
-        !prepare(editor.project()).preserves_authored_plugin_timing(
-            &prepare(&disabled),
+        !effect_edit(editor.project()).preserves_authored_plugin_timing(
+            &effect_edit(&disabled),
             device.value(),
             Some(256)
         ),
@@ -672,13 +692,175 @@ fn toggling_a_compatible_loop_keeps_the_authored_effect_worker() {
         }))
         .unwrap();
     assert!(
-        !prepare(editor.project()).preserves_authored_plugin_timing(
-            &prepare(&disabled),
+        !effect_edit(editor.project()).preserves_authored_plugin_timing(
+            &effect_edit(&disabled),
             device.value(),
             Some(256)
         ),
         "tempo map change does not preserve authored timing"
     );
+}
+
+/// The host's worker decision and the engine's live handoff must agree for a
+/// track where an automated plug-in is followed by another hosted effect.
+#[test]
+fn moving_the_loop_while_playing_keeps_audio_updating_beside_another_plugin() {
+    use hex_engine::{
+        AudioCandidateEffects, ForeignProgramFrontier, PreparedRevision, SessionPlayback,
+        SessionPlaybackCommand, SessionPlaybackError,
+    };
+    use hex_lattice_contract::{ForeignProcessorBinding, VST3_DEVICE_TYPE_ID};
+    use hex_project::{
+        AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
+        DeviceAutomationTarget, Editor,
+    };
+    use std::num::NonZeroU64;
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "track".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track fixture");
+    };
+    let [automated, neighbour] = [0; 2].map(|_| {
+        let Created::Device(device) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: saved_effect_state([0x42; 16]),
+            }))
+            .unwrap()
+        else {
+            panic!("plugin fixture");
+        };
+        device
+    });
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device: automated,
+                target: DeviceAutomationTarget::Vst3 { parameter: 7 },
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
+        .unwrap();
+    let loop_region = |start, end| {
+        Command::from(hex_project::TrackCommand::SetLoopRegion {
+            start,
+            end,
+            enabled: true,
+        })
+    };
+    editor.execute(loop_region(1024, 2048)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleLoopRegion))
+        .unwrap();
+
+    let owner = hex_engine::ProcessorChainOwner::Track(track.value());
+    let compile = |project: &Project, automated_epoch: u64, revision: u64| -> PreparedRevision {
+        let device = |instance, epoch| {
+            (
+                owner,
+                instance,
+                false,
+                VST3_DEVICE_TYPE_ID,
+                ForeignProcessorBinding {
+                    root: 1,
+                    instance,
+                    graph: 1,
+                    epoch,
+                },
+            )
+        };
+        AudioCandidateEffects::with_test_foreign_devices(
+            &[
+                device(automated.value(), automated_epoch),
+                device(neighbour.value(), 1),
+            ],
+            NonZeroU64::new(revision).unwrap(),
+            7,
+            |effects| {
+                effects.prepare_semantic_revision(
+                    project,
+                    &Default::default(),
+                    Arc::new(hex_devices::SineTable::new()),
+                    None,
+                    &Default::default(),
+                )
+            },
+        )
+        .unwrap()
+    };
+    // Both workers keep sounding, so an old chain always has a live tail.
+    let render = |playback: &mut SessionPlayback| {
+        let mut sounding = AudioCandidateEffects::test_sounding_foreign_processors();
+        let mut block = [[0.0; 2]; 64];
+        for _ in 0..4 {
+            playback
+                .render_with_foreign_processors(&mut block, None, None, None, &mut sounding)
+                .unwrap();
+        }
+        assert!(block.iter().all(|frame| frame[0] != 0.0));
+    };
+
+    let mut previous_project = editor.project().clone();
+    let mut previous = Arc::new(compile(&previous_project, 1, 1));
+    let mut playing = SessionPlayback::new(Arc::clone(&previous)).unwrap();
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    render(&mut playing);
+
+    // What a fresh worker for the automated plug-in alone runs into.
+    editor.execute(loop_region(8192, 12_288)).unwrap();
+    let renewed = compile(editor.project(), 2, 2)
+        .with_foreign_program_history_from(&previous, |_| ForeignProgramFrontier::Unknown)
+        .unwrap();
+    assert_eq!(
+        SessionPlayback::new(Arc::new(renewed))
+            .unwrap()
+            .try_inherit_state_live_from(&mut playing)
+            .unwrap_err(),
+        SessionPlaybackError::ForeignTailSourceBusy
+    );
+
+    // Set the loop, move it while enabled, then solo the track.
+    let edits = [
+        None,
+        Some(loop_region(9000, 13_000)),
+        Some(Command::from(hex_project::TrackCommand::ToggleSolo {
+            track,
+            exclusive: true,
+        })),
+    ];
+    for (index, edit) in edits.into_iter().enumerate() {
+        if let Some(edit) = edit {
+            editor.execute(edit).unwrap();
+        }
+        let project = editor.project().clone();
+        let keeps_worker = effect_edit(&project).same_authored_plugin_program(
+            &effect_edit(&previous_project),
+            automated.value(),
+            Some(16),
+        );
+        let candidate = Arc::new(
+            compile(&project, if keeps_worker { 1 } else { 2 }, index as u64 + 2)
+                .with_foreign_program_history_from(&previous, |_| ForeignProgramFrontier::Unknown)
+                .unwrap(),
+        );
+        let mut next = SessionPlayback::new(Arc::clone(&candidate)).unwrap();
+        next.try_inherit_state_live_from(&mut playing)
+            .unwrap_or_else(|error| panic!("edit {index} was refused: {error:?}"));
+        playing = next;
+        render(&mut playing);
+        previous = candidate;
+        previous_project = project;
+    }
 }
 
 #[test]
