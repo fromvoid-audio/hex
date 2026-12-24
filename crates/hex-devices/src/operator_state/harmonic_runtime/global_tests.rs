@@ -1597,3 +1597,104 @@ fn global_retrigger_reclaims_a_release_before_exceeding_identity_capacity() {
         Err(Error::EventCapacityExceeded)
     );
 }
+
+#[test]
+fn idle_live_controls_match_scalar_envelopes_without_per_sample_queries() {
+    #[derive(Clone, Copy)]
+    enum Sustain {
+        Base,
+        Fixed,
+        Moving,
+    }
+    use Sustain::*;
+    struct Controls<'a> {
+        ids: &'a [ParameterId],
+        reads: std::cell::Cell<usize>,
+        prove_constant: bool,
+        sustain: Sustain,
+    }
+    const SUSTAIN: ParameterId = parameter::envelope(1, parameter::EnvelopeField::Sustain);
+    impl NativeParameterAutomation for Controls<'_> {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            self.ids
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            self.reads.set(self.reads.get() + 1);
+            match self.sustain {
+                Fixed if id == SUSTAIN => Some(ParameterValue::Float(0.25)),
+                Moving if id == SUSTAIN => Some(ParameterValue::Float(offset as f32 / 256.0)),
+                _ => None,
+            }
+        }
+        fn constant_block_values(
+            &self,
+            _: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            assert_eq!(output.len(), self.ids.len());
+            output.fill(None);
+            if matches!(self.sustain, Fixed) {
+                output[self.ids.binary_search(&SUSTAIN).unwrap()] =
+                    Some(ParameterValue::Float(0.25));
+            }
+            Ok(self.prove_constant && !matches!(self.sustain, Moving))
+        }
+    }
+
+    let ids = automation::WITH_ENVELOPES.map(|descriptor| descriptor.id);
+    let mut fast = runtime(settings());
+    let mut scalar = runtime(settings());
+    for id in ids {
+        fast.factory.configure_modulation_target(id);
+        scalar.factory.configure_modulation_target(id);
+    }
+    for (events, sustain) in [
+        (vec![on(1, 60)], Base),
+        (vec![], Moving),
+        (vec![], Fixed),
+        (vec![], Base),
+        (
+            vec![NativeInstrumentEvent::NoteOff {
+                frame_offset: 37,
+                occurrence_id: 1,
+            }],
+            Base,
+        ),
+    ] {
+        let render = |runtime: &mut Runtime, prove_constant| {
+            let controls = Controls {
+                ids: &ids,
+                reads: std::cell::Cell::new(0),
+                prove_constant,
+                sustain,
+            };
+            let mut out = [[0.0; 2]; 128];
+            InstrumentParameterRuntime::process(
+                runtime,
+                &events,
+                &mut out,
+                None,
+                &[],
+                &controls,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            );
+            (out, controls.reads.get())
+        };
+        let (expected, _) = render(&mut scalar, false);
+        let (actual, reads) = render(&mut fast, true);
+        assert_eq!(actual, expected);
+        assert_eq!(fast.last_targets, scalar.last_targets);
+        if matches!(sustain, Base) {
+            assert_eq!(reads, 0, "proven idle controls must not be sampled");
+        } else {
+            assert_eq!(
+                fast.last_targets[automation::target_index(SUSTAIN).unwrap()],
+                if matches!(sustain, Fixed) {
+                    0.25
+                } else {
+                    127.0 / 256.0
+                }
+            );
+        }
+    }
+}

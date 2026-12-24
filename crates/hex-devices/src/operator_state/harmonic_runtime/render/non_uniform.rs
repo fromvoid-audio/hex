@@ -341,7 +341,14 @@ impl Runtime {
         voice_state: &mut SubBlockVoiceState,
     ) {
         let mut frames = [EnvelopeFrame::default(); SUB_BLOCK];
-        let envelopes = &mut frames[..sub_out.len()];
+        // Events split sub-blocks. With no overrides, restore the base once
+        // on the first frame for every new or held voice, even after an edit.
+        let count = if inputs.values.is_none() {
+            1
+        } else {
+            sub_out.len()
+        };
+        let envelopes = &mut frames[..count];
         for (local, frame) in envelopes.iter_mut().enumerate() {
             *frame = EnvelopeFrame::read(
                 self.factory.envelope_groups,
