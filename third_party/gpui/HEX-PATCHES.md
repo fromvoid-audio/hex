@@ -692,3 +692,16 @@ so grouping and copying cannot disagree. Draw order, batches and shaders are
 unchanged. The fixture behind `verify_cached_scene_replay` covers separate,
 touching, overlapping, fractional and mixed-order paths.
 Confined to `src/scene.rs` and `src/platform/blade/blade_renderer.rs`.
+
+24 December 2026 retained unchanged picture (alignment bucket 2, rendering).
+When a frame reuses a cached view that is painted first and mostly covers the
+window, `Scene::mark_unchanged_prefix` orders all later drawing above it. Blade
+then draws that prefix into one window-sized texture on the second consecutive
+frame with the same content. Later frames copy it and draw only what follows.
+`PrefixPictureCache` owns that decision: content that keeps changing is never
+stored, and the texture is freed on resize or after 240 frames without use.
+Content is identified by its view and the frame that last painted it. The fixture
+behind `verify_cached_scene_replay` covers the split and the cache, and
+`Window::unchanged_prefix_batches` is a test-support query.
+Confined to `src/scene.rs`, `src/view.rs`, `src/window.rs` and
+`src/platform/blade/blade_renderer.rs`.

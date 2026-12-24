@@ -3,15 +3,16 @@
 
 use super::{BladeAtlas, BladeContext};
 use crate::{
-    Background, Bounds, DevicePixels, GpuSpecs, MonochromeSprite, Path, Point, PolychromeSprite,
-    PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline, path_copy_bounds,
+    ALL_DRAW_ORDERS, Background, Bounds, DevicePixels, DrawOrder, GpuSpecs, MonochromeSprite, Path,
+    Point, PolychromeSprite, PrefixPicture, PrefixPictureCache, PrimitiveBatch, Quad, ScaledPixels,
+    Scene, Shadow, Size, Underline, path_copy_bounds,
 };
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
 use bytemuck::{Pod, Zeroable};
 #[cfg(target_os = "macos")]
 use media::core_video::CVMetalTextureCache;
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 const MAX_FRAME_TIME_MS: u32 = 10000;
 
@@ -127,6 +128,7 @@ struct BladePipelines {
     shadows: gpu::RenderPipeline,
     path_rasterization: gpu::RenderPipeline,
     paths: gpu::RenderPipeline,
+    picture: gpu::RenderPipeline,
     underlines: gpu::RenderPipeline,
     mono_sprites: gpu::RenderPipeline,
     poly_sprites: gpu::RenderPipeline,
@@ -244,6 +246,25 @@ impl BladePipelines {
                 }],
                 multisample_state: gpu::MultisampleState::default(),
             }),
+            picture: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+                name: "retained picture",
+                data_layouts: &[&ShaderPathsData::layout()],
+                vertex: shader.at("vs_path"),
+                vertex_fetches: &[],
+                primitive: gpu::PrimitiveState {
+                    topology: gpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                fragment: Some(shader.at("fs_path")),
+                color_targets: &[gpu::ColorTargetState {
+                    format: surface_info.format,
+                    // Replace the target, alpha included.
+                    blend: None,
+                    write_mask: gpu::ColorWrites::default(),
+                }],
+                multisample_state: gpu::MultisampleState::default(),
+            }),
             underlines: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                 name: "underlines",
                 data_layouts: &[&ShaderUnderlinesData::layout()],
@@ -308,6 +329,7 @@ impl BladePipelines {
         gpu.destroy_render_pipeline(&mut self.shadows);
         gpu.destroy_render_pipeline(&mut self.path_rasterization);
         gpu.destroy_render_pipeline(&mut self.paths);
+        gpu.destroy_render_pipeline(&mut self.picture);
         gpu.destroy_render_pipeline(&mut self.underlines);
         gpu.destroy_render_pipeline(&mut self.mono_sprites);
         gpu.destroy_render_pipeline(&mut self.poly_sprites);
@@ -340,6 +362,8 @@ pub struct BladeRenderer {
     path_intermediate_texture_view: gpu::TextureView,
     path_intermediate_msaa_texture: Option<gpu::Texture>,
     path_intermediate_msaa_texture_view: Option<gpu::TextureView>,
+    picture_cache: PrefixPictureCache,
+    picture: Option<(gpu::Texture, gpu::TextureView)>,
     rendering_parameters: RenderingParameters,
 }
 
@@ -385,13 +409,13 @@ impl BladeRenderer {
             ..Default::default()
         });
 
-        let (path_intermediate_texture, path_intermediate_texture_view) =
-            create_path_intermediate_texture(
-                &context.gpu,
-                surface.info().format,
-                config.size.width,
-                config.size.height,
-            );
+        let (path_intermediate_texture, path_intermediate_texture_view) = create_window_texture(
+            &context.gpu,
+            "path intermediate",
+            surface.info().format,
+            config.size.width,
+            config.size.height,
+        );
         let (path_intermediate_msaa_texture, path_intermediate_msaa_texture_view) =
             create_msaa_texture_if_needed(
                 &context.gpu,
@@ -426,6 +450,8 @@ impl BladeRenderer {
             path_intermediate_texture_view,
             path_intermediate_msaa_texture,
             path_intermediate_msaa_texture_view,
+            picture_cache: PrefixPictureCache::default(),
+            picture: None,
             rendering_parameters,
         })
     }
@@ -476,6 +502,7 @@ impl BladeRenderer {
 
         if always_resize || gpu_size != self.surface_config.size {
             self.wait_for_gpu();
+            self.discard_picture();
             self.surface_config.size = gpu_size;
             self.gpu
                 .reconfigure_surface(&mut self.surface, self.surface_config);
@@ -488,13 +515,13 @@ impl BladeRenderer {
             if let Some(msaa_view) = self.path_intermediate_msaa_texture_view {
                 self.gpu.destroy_texture_view(msaa_view);
             }
-            let (path_intermediate_texture, path_intermediate_texture_view) =
-                create_path_intermediate_texture(
-                    &self.gpu,
-                    self.surface.info().format,
-                    gpu_size.width,
-                    gpu_size.height,
-                );
+            let (path_intermediate_texture, path_intermediate_texture_view) = create_window_texture(
+                &self.gpu,
+                "path intermediate",
+                self.surface.info().format,
+                gpu_size.width,
+                gpu_size.height,
+            );
             self.path_intermediate_texture = path_intermediate_texture;
             self.path_intermediate_texture_view = path_intermediate_texture_view;
             let (path_intermediate_msaa_texture, path_intermediate_msaa_texture_view) =
@@ -514,6 +541,7 @@ impl BladeRenderer {
     pub fn update_transparency(&mut self, transparent: bool) {
         if transparent != self.surface_config.transparent {
             self.wait_for_gpu();
+            self.discard_picture();
             self.surface_config.transparent = transparent;
             self.gpu
                 .reconfigure_surface(&mut self.surface, self.surface_config);
@@ -625,6 +653,7 @@ impl BladeRenderer {
 
     pub fn destroy(&mut self) {
         self.wait_for_gpu();
+        self.discard_picture();
         self.atlas.destroy();
         self.gpu.destroy_sampler(self.atlas_sampler);
         self.instance_belt.destroy(&self.gpu);
@@ -788,7 +817,60 @@ impl BladeRenderer {
         Ok((width, height, rgba))
     }
 
+    /// The GPU must have finished every frame that used the picture.
+    fn discard_picture(&mut self) {
+        self.picture_cache = PrefixPictureCache::default();
+        self.destroy_picture_texture();
+    }
+
+    fn destroy_picture_texture(&mut self) {
+        if let Some((texture, view)) = self.picture.take() {
+            self.gpu.destroy_texture_view(view);
+            self.gpu.destroy_texture(texture);
+        }
+    }
+
+    /// Draws `scene`, keeping the pixels of its unchanged prefix between frames
+    /// so that later frames copy them and draw only what follows.
     fn encode_scene(&mut self, scene: &Scene, target_view: gpu::TextureView) {
+        let prefix = scene.unchanged_prefix();
+        let picture = self
+            .picture_cache
+            .next_frame(prefix.map(|prefix| prefix.id));
+        if !self.picture_cache.holds_picture() {
+            // `draw` and `render_to_rgba` wait for each frame they submit.
+            self.destroy_picture_texture();
+        }
+        let Some(prefix) = prefix.filter(|_| picture != PrefixPicture::Draw) else {
+            self.encode_batches(scene, ALL_DRAW_ORDERS, target_view, None);
+            return;
+        };
+        let (texture, picture_view) = *self.picture.get_or_insert_with(|| {
+            create_window_texture(
+                &self.gpu,
+                "retained picture",
+                self.surface.info().format,
+                self.surface_config.size.width,
+                self.surface_config.size.height,
+            )
+        });
+        if picture == PrefixPicture::Store {
+            self.command_encoder.init_texture(texture);
+            self.encode_batches(scene, 0..prefix.end, picture_view, None);
+        }
+        let later = prefix.end..ALL_DRAW_ORDERS.end;
+        self.encode_batches(scene, later, target_view, Some(picture_view));
+    }
+
+    /// Clears `target_view`, copies `background` to it, and draws the primitives
+    /// of `scene` whose draw orders are in `orders`.
+    fn encode_batches(
+        &mut self,
+        scene: &Scene,
+        orders: Range<DrawOrder>,
+        target_view: gpu::TextureView,
+        background: Option<gpu::TextureView>,
+    ) {
         let globals = GlobalParams {
             viewport_size: [
                 self.surface_config.size.width as f32,
@@ -803,16 +885,16 @@ impl BladeRenderer {
 
         // Every path pass covers the whole window and interrupts the main pass,
         // so share them between batches and run the first before it opens.
-        let mut path_passes = scene.path_passes().into_iter();
+        let mut path_passes = scene.path_passes(&orders).into_iter();
+        let mut rasterized_paths = 0;
         if let Some(range) = path_passes.next() {
+            rasterized_paths = range.len();
             self.draw_paths_to_intermediate(
                 &scene.paths[range],
                 globals.viewport_size[0],
                 globals.viewport_size[1],
             );
         }
-        let mut path_passes = path_passes.peekable();
-        let mut paths_drawn = 0;
 
         let mut pass = self.command_encoder.render(
             "main",
@@ -826,8 +908,31 @@ impl BladeRenderer {
             },
         );
 
+        if let Some(background) = background {
+            let bounds = Bounds {
+                origin: Point::default(),
+                size: Size {
+                    width: ScaledPixels(globals.viewport_size[0]),
+                    height: ScaledPixels(globals.viewport_size[1]),
+                },
+            };
+            let sprite = [PathSprite { bounds }];
+            let instance_buf = unsafe { self.instance_belt.alloc_typed(&sprite, &self.gpu) };
+            let mut encoder = pass.with(&self.pipelines.picture);
+            encoder.bind(
+                0,
+                &ShaderPathsData {
+                    globals,
+                    t_sprite: background,
+                    s_sprite: self.atlas_sampler,
+                    b_path_sprites: instance_buf,
+                },
+            );
+            encoder.draw(0, 4, 0, 1);
+        }
+
         profiling::scope!("render pass");
-        for batch in scene.batches() {
+        for batch in scene.batches_in(&orders) {
             match batch {
                 PrimitiveBatch::Quads(quads) => {
                     let instance_buf = unsafe { self.instance_belt.alloc_typed(quads, &self.gpu) };
@@ -855,7 +960,10 @@ impl BladeRenderer {
                     encoder.draw(0, 4, 0, shadows.len() as u32);
                 }
                 PrimitiveBatch::Paths(paths) => {
-                    if let Some(range) = path_passes.next_if(|range| range.start == paths_drawn) {
+                    if rasterized_paths == 0
+                        && let Some(range) = path_passes.next()
+                    {
+                        rasterized_paths = range.len();
                         drop(pass);
                         self.draw_paths_to_intermediate(
                             &scene.paths[range],
@@ -874,7 +982,7 @@ impl BladeRenderer {
                             },
                         );
                     }
-                    paths_drawn += paths.len();
+                    rasterized_paths -= paths.len();
                     let mut encoder = pass.with(&self.pipelines.paths);
                     let sprites: Vec<_> = path_copy_bounds(paths)
                         .map(|bounds| PathSprite { bounds })
@@ -1042,14 +1150,15 @@ impl BladeRenderer {
     }
 }
 
-fn create_path_intermediate_texture(
+fn create_window_texture(
     gpu: &gpu::Context,
+    name: &'static str,
     format: gpu::TextureFormat,
     width: u32,
     height: u32,
 ) -> (gpu::Texture, gpu::TextureView) {
     let texture = gpu.create_texture(gpu::TextureDesc {
-        name: "path intermediate",
+        name,
         format,
         size: gpu::Extent {
             width,
@@ -1066,7 +1175,7 @@ fn create_path_intermediate_texture(
     let texture_view = gpu.create_texture_view(
         texture,
         gpu::TextureViewDesc {
-            name: "path intermediate view",
+            name,
             format,
             dimension: gpu::ViewDimension::D2,
             subresources: &Default::default(),

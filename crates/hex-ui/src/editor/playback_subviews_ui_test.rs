@@ -260,6 +260,11 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
         });
         arrangement_root_redraw |= root_redraw;
         visual.run_until_parked();
+        let prefix = visual.update(|window, _| window.unchanged_prefix_batches());
+        assert!(
+            prefix.is_some_and(|(editor, live)| editor > live && live > 0),
+            "tick {tick} did not separate the reused editor from live drawing: {prefix:?}"
+        );
 
         if let Some(fill) = visual.debug_bounds(track_fill_selector) {
             saw_track_fill = saw_track_fill.max(fill.size.height);

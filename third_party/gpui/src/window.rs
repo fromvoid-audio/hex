@@ -2701,6 +2701,32 @@ impl Window {
         );
     }
 
+    /// Tell the renderer that a reused view, painted first, is unchanged content.
+    pub(crate) fn mark_unchanged_prefix(
+        &mut self,
+        start: &PaintIndex,
+        bounds: Bounds<Pixels>,
+        id: crate::UnchangedContentId,
+    ) {
+        let viewport = self.viewport_size;
+        // Copying a window-sized picture does not pay off for a small view.
+        let mostly_covers_window =
+            bounds.size.width * 2.0 > viewport.width && bounds.size.height * 2.0 > viewport.height;
+        if start.scene_index == 0 && mostly_covers_window {
+            let viewport = Bounds::new(Point::default(), viewport).scale(self.scale_factor());
+            self.next_frame.scene.mark_unchanged_prefix(viewport, id);
+        }
+    }
+
+    /// Primitive batches in the rendered scene's unchanged prefix and after it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unchanged_prefix_batches(&self) -> Option<(usize, usize)> {
+        let scene = &self.rendered_frame.scene;
+        let end = scene.unchanged_prefix()?.end;
+        let batches = |orders| scene.batches_in(&orders).count();
+        Some((batches(0..end), batches(end..u32::MAX)))
+    }
+
     /// Push a text style onto the stack, and call a function with that style active.
     /// Use [`Window::text_style`] to get the current, combined text style. This method
     /// should only be called as part of element drawing.
