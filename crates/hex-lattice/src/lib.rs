@@ -56,10 +56,11 @@ pub mod foreign {
         MAX_FOREIGN_MODULATION_TARGETS, PreparedForeignModulation,
     };
     pub use crate::foreign_processor::{
-        ForeignAutomation, ForeignAutomationProgram, ForeignAutomationSource, ForeignNote,
-        ForeignNoteKind, ForeignOutputEvents, ForeignParameterCapability, ForeignProcessorNode,
-        ForeignProcessors, MAX_FOREIGN_OUTPUT_NOTES, MAX_RETAINED_FOREIGN_PROGRAMS,
-        PreparedForeignAutomation, PreparedForeignProcessor, RefuseForeign,
+        ForeignAutomation, ForeignAutomationProgram, ForeignAutomationSource, ForeignCurve,
+        ForeignKnot, ForeignNote, ForeignNoteKind, ForeignOutputEvents, ForeignParameterCapability,
+        ForeignProcessorNode, ForeignProcessors, MAX_FOREIGN_OUTPUT_NOTES,
+        MAX_RETAINED_FOREIGN_PROGRAMS, PreparedForeignAutomation, PreparedForeignProcessor,
+        RefuseForeign,
     };
 }
 pub use parameter_automation::{

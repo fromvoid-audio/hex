@@ -443,7 +443,6 @@ impl Lane {
             // After adding a point, the first prepared preview owns the new
             // lane shape. Subsequent motion is relative to that audible graph.
             if let Target::Automation(lane) = &target
-                && lane.vst3_class.is_none()
                 && audition
                     .as_ref()
                     .is_none_or(|active| active.same_gesture(&target))
@@ -451,9 +450,14 @@ impl Lane {
                     session,
                     lane.device,
                     lane.target,
-                    None,
+                    lane.vst3_class,
                 )
                 && let Some(patch) = hex_engine::build_curve_preview(
+                    preview
+                        .as_ref()
+                        .map(|p| &p.snapshot)
+                        .or(current.as_ref())
+                        .map(|s| s.prepared.as_ref()),
                     preview
                         .as_ref()
                         .map_or_else(|| session.project(), |p| p.project.as_ref()),

@@ -235,7 +235,12 @@ impl Program {
             if arrangement_budget > MAX_POINTS {
                 return Err(AUTOMATION_POINT_LIMIT);
             }
-            prepared.push(Lane { id, knots, overlay });
+            prepared.push(Lane {
+                id,
+                knots,
+                overlay,
+                previewable: has_authored_points && !has_touch && parameter.steps == 0,
+            });
         }
         Ok(Some(Self {
             lanes: prepared,
@@ -284,6 +289,16 @@ impl Program {
         origins: &[Option<u64>],
         slice_cuts: &[u16],
         output: &mut [ForeignParameterPoint],
+    ) -> Result<usize, Invalid> {
+        self.render(origins, slice_cuts, output, None)
+    }
+
+    fn render(
+        &self,
+        origins: &[Option<u64>],
+        slice_cuts: &[u16],
+        output: &mut [ForeignParameterPoint],
+        preview: Option<&ForeignCurve>,
     ) -> Result<usize, Invalid> {
         if origins.len() != usize::from(self.profile.frames)
             || output.len() < self.point_budget
@@ -334,14 +349,16 @@ impl Program {
                 end += 1;
             }
             for lane in &self.lanes {
-                if let [knot] = lane.knots.as_slice()
-                    && lane.overlay.is_none()
-                {
+                let knots = Knots {
+                    base: &lane.knots,
+                    edit: preview.filter(|p| p.parameter() == lane.id),
+                };
+                if lane.knots.len() == 1 && lane.overlay.is_none() {
                     if first_origin == Some(start) {
-                        lane.emit(start, knot.value, output, &mut count)?;
+                        lane.emit(start, knots.at(0).value, output, &mut count)?;
                     }
                 } else {
-                    lane.render_run(start, end, origin, output, &mut count)?;
+                    lane.render_run(knots, start, end, origin, output, &mut count)?;
                 }
             }
             start = end;
@@ -352,6 +369,40 @@ impl Program {
 }
 
 impl hex_lattice::foreign::ForeignAutomationProgram for Program {
+    fn prepare_curve(&self, parameter: u32, knots: &[Knot]) -> Option<ForeignCurve> {
+        let lane = self
+            .lanes
+            .iter()
+            .find(|lane| lane.id == parameter && lane.previewable)?;
+        let curve = ForeignCurve::between(parameter, &lane.knots, knots)?;
+        // Both normal traversals and arbitrary physical cuts must still fit
+        // the immutable program's original reservation.
+        let (old, physical) = authored_point_bounds(&lane.knots, self.profile);
+        let (new, required) = authored_point_bounds(knots, self.profile);
+        if new > old || required > physical {
+            return None;
+        }
+        Some(curve)
+    }
+
+    fn render_curve(
+        &self,
+        curve: &ForeignCurve,
+        origins: &[Option<u64>],
+        cuts: &[u16],
+        output: &mut [ForeignParameterPoint],
+    ) -> Result<usize, DeviceContractError> {
+        if !self
+            .lanes
+            .iter()
+            .any(|lane| lane.id == curve.parameter() && lane.previewable && curve.fits(&lane.knots))
+        {
+            return Err(DeviceContractError::ForeignProcessingFailed);
+        }
+        self.render(origins, cuts, output, Some(curve))
+            .map_err(|_| DeviceContractError::ForeignProcessingFailed)
+    }
+
     fn quantum_point_budget(&self) -> Option<usize> {
         Some(self.point_budget())
     }
@@ -385,7 +436,7 @@ pub(super) fn knot_reservation(points: &[AutomationPoint], tempo: &TempoMap) -> 
     })
 }
 
-pub(super) fn prepare_knots(
+pub(crate) fn prepare_knots(
     points: &[AutomationPoint],
     steps: u32,
     tempo: &TempoMap,
@@ -468,7 +519,11 @@ fn authored_point_bounds(knots: &[Knot], profile: QuantumProfile) -> (usize, usi
     // Two endpoints per run (also needed across adjacent origin jumps).
     // An interior corner costs one point, plus one for the old value just
     // before a step. A sliding window bounds those costs for any run.
-    let cost = |index: usize| 1 + usize::from(step_before(knots, index).is_some());
+    let view = Knots {
+        base: knots,
+        edit: None,
+    };
+    let cost = |index: usize| 1 + usize::from(view.step_before(index).is_some());
     let mut first = 0;
     let mut window = 0;
     let mut most_interior = 0;
@@ -481,11 +536,6 @@ fn authored_point_bounds(knots: &[Knot], profile: QuantumProfile) -> (usize, usi
         most_interior = most_interior.max(window);
     }
     profile.point_bounds(most_interior)
-}
-
-fn step_before(knots: &[Knot], index: usize) -> Option<f64> {
-    let previous = knots.get(index.checked_sub(1)?)?;
-    (!previous.linear && previous.value != knots[index].value).then_some(previous.value)
 }
 
 pub(super) fn touch_point_bounds(
@@ -513,9 +563,72 @@ pub(super) fn touch_point_bounds(
     profile.point_bounds(2 * most_knots)
 }
 
+/// Random access to the prepared lane with a small, reversible replacement.
+/// A long envelope still needs just one binary search at each origin run.
+#[derive(Clone, Copy)]
+struct Knots<'a> {
+    base: &'a [Knot],
+    edit: Option<&'a ForeignCurve>,
+}
+impl Knots<'_> {
+    fn at(&self, index: usize) -> Knot {
+        if let Some(edit) = self.edit {
+            let (first, points) = edit.replacements();
+            if let Some(knot) = index
+                .checked_sub(first)
+                .and_then(|offset| points.get(offset))
+            {
+                return *knot;
+            }
+        }
+        self.base[index]
+    }
+
+    fn get(&self, index: usize) -> Option<Knot> {
+        (index < self.base.len()).then(|| self.at(index))
+    }
+
+    fn after(&self, frame: u64) -> usize {
+        let Some(edit) = self.edit else {
+            return self.base.partition_point(|k| k.frame <= frame);
+        };
+        let (first, points) = edit.replacements();
+        let end = first + points.len();
+        if frame < points[0].frame {
+            self.base[..first].partition_point(|k| k.frame <= frame)
+        } else if frame >= points[points.len() - 1].frame {
+            end + self.base[end..].partition_point(|k| k.frame <= frame)
+        } else {
+            first + points.partition_point(|k| k.frame <= frame)
+        }
+    }
+
+    fn step_before(&self, index: usize) -> Option<f64> {
+        let previous = self.get(index.checked_sub(1)?)?;
+        (!previous.linear && previous.value != self.at(index).value).then_some(previous.value)
+    }
+
+    fn value(&self, frame: u64, next: usize) -> f64 {
+        if next == 0 {
+            return self.at(0).value;
+        }
+        let left = self.at(next - 1);
+        if !left.linear {
+            return left.value;
+        }
+        let Some(right) = self.get(next) else {
+            return left.value;
+        };
+        let fraction = (frame - left.frame) as f64 / (right.frame - left.frame) as f64;
+        let shaped = hex_lattice::curve_shape(fraction, left.tension_millis);
+        (left.value + (right.value - left.value) * shaped).clamp(0.0, 1.0)
+    }
+}
+
 impl Lane {
     fn render_run(
         &self,
+        knots: Knots,
         start: usize,
         end: usize,
         origin: u64,
@@ -528,21 +641,20 @@ impl Lane {
         let last = origin
             .checked_add((end - start - 1) as u64)
             .ok_or(Invalid("foreign automation origin exceeds frame range"))?;
-        let mut next = self.knots.partition_point(|knot| knot.frame <= origin);
-        self.emit(start, self.value(origin, next), output, count)?;
+        let mut next = knots.after(origin);
+        self.emit(start, knots.value(origin, next), output, count)?;
         let mut emitted = start;
-        while let Some(knot) = self.knots.get(next).filter(|knot| knot.frame <= last) {
+        while let Some(knot) = knots.get(next).filter(|knot| knot.frame <= last) {
             let offset = start + (knot.frame - origin) as usize;
-            let paired = self
-                .knots
+            let paired = knots
                 .get(next + 1)
                 .filter(|outgoing| outgoing.frame == knot.frame);
             let previous = if paired.is_some() {
                 // VST3 queues cannot hold two values at one offset. Preserve the
                 // incoming ramp to the sample immediately before the jump.
-                Some(self.value(knot.frame - 1, next))
+                Some(knots.value(knot.frame - 1, next))
             } else {
-                step_before(&self.knots, next)
+                knots.step_before(next)
             };
             if let Some(previous) = previous
                 && offset - 1 > emitted
@@ -555,25 +667,17 @@ impl Lane {
             next += 1;
         }
         if emitted < end - 1 {
-            self.emit(end - 1, self.value(last, next), output, count)?;
+            self.emit(end - 1, knots.value(last, next), output, count)?;
         }
         Ok(())
     }
 
     pub(super) fn value(&self, frame: u64, next: usize) -> f64 {
-        if next == 0 {
-            return self.knots[0].value;
+        Knots {
+            base: &self.knots,
+            edit: None,
         }
-        let left = self.knots[next - 1];
-        if !left.linear {
-            return left.value;
-        }
-        let Some(right) = self.knots.get(next) else {
-            return left.value;
-        };
-        let fraction = (frame - left.frame) as f64 / (right.frame - left.frame) as f64;
-        let shaped = hex_lattice::curve_shape(fraction, left.tension_millis);
-        (left.value + (right.value - left.value) * shaped).clamp(0.0, 1.0)
+        .value(frame, next)
     }
 
     pub(super) fn emit(

@@ -3,6 +3,7 @@
 //! before admission. This owner neither loads a plug-in nor publishes a graph.
 pub(crate) mod storage;
 use crate::Invalid;
+use hex_lattice::foreign::{ForeignCurve, ForeignKnot as Knot};
 use hex_lattice::{
     NativeInstrumentClock, foreign::ForeignModulationSamples, foreign::ForeignNote,
     foreign::ForeignProcessorNode, foreign::ForeignProcessors,
@@ -148,15 +149,8 @@ pub struct Program {
 struct Lane {
     id: u32,
     knots: Vec<Knot>,
+    previewable: bool,
     overlay: Option<touch::Overlay>,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Knot {
-    frame: u64,
-    value: f64,
-    linear: bool,
-    tension_millis: i16,
 }
 
 /// An engine-owned program paired to the graph's original worker epoch.
@@ -478,8 +472,7 @@ impl ForeignProcessors for WithPrograms<'_> {
 }
 
 mod program;
-#[cfg(test)]
-use program::prepare_knots;
+pub(crate) use program::prepare_knots;
 use program::{knot_reservation, touch_point_bounds};
 #[cfg(test)]
 mod tests;

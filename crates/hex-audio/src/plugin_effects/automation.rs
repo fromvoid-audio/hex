@@ -690,7 +690,7 @@ mod retained_tests {
             epoch: 4,
         };
         let bytes = program.backing_bytes().unwrap();
-        let program =
+        let mut program =
             PreparedForeignAutomation::new(binding, NonZeroU64::MIN, program, bytes).unwrap();
         let (_control, mut callback, mut worker) = channel(binding, 256).unwrap();
         let corner = tempo.beat_to_frame(BeatTime::ONE).unwrap();
@@ -711,6 +711,59 @@ mod retained_tests {
             MAX_PARAMETER_POINTS - points.len()
         );
         worker.complete(request.block).unwrap();
+
+        // Use the same callback endpoint and program key for the held bend
+        // and its inverse. Each stage checks total and net allocations.
+        use hex_lattice::{
+            CurvePreview, ProcessorChainOwner, ProcessorInstanceIdentity, foreign::ForeignKnot,
+        };
+        let identity =
+            ProcessorInstanceIdentity::new(ProcessorChainOwner::Track(1), binding.instance)
+                .unwrap();
+        let preview = CurvePreview::for_foreign(
+            identity,
+            &program,
+            94,
+            &[
+                ForeignKnot {
+                    frame: 0,
+                    value: 0.0,
+                    linear: true,
+                    tension_millis: 450,
+                },
+                ForeignKnot {
+                    frame: corner,
+                    value: 0.75,
+                    linear: false,
+                    tension_millis: 0,
+                },
+            ],
+        )
+        .unwrap();
+        let mut patch = preview;
+        for expected in [0.75, 1.0] {
+            let measured = allocation_counter::measure(|| {
+                patch = program.exchange_curve_preview(patch).unwrap();
+            });
+            assert_eq!(
+                (
+                    measured.count_total,
+                    measured.bytes_total,
+                    measured.count_current,
+                    measured.bytes_current
+                ),
+                (0, 0, 0, 0)
+            );
+            stage(&mut callback, 256, corner - 64, &program);
+            let request = worker.receive_request().unwrap().unwrap();
+            let points = request.block.parameters.as_slice();
+            assert_eq!(
+                (points[2].id, points[2].frame, points[2].normalized),
+                (94, 64, expected)
+            );
+            assert_eq!((points[3].id, points[3].normalized), (148, 0.0));
+            worker.complete(request.block).unwrap();
+        }
     }
 
     #[test]

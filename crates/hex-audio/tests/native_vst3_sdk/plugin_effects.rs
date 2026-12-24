@@ -2187,11 +2187,11 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
         "plugin_effects::tests::ordinary_resident_compiler_drives_signed_vst3_automation";
     const CHILD: &str = "HEX_ORDINARY_AUTHORED_EFFECT_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        for case in ["base", "touch"] {
+        for case in ["base", "touch", "preview"] {
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", NAME, "--ignored", "--nocapture"])
                 .env(CHILD, "1")
-                .env("HEX_ORDINARY_AUTHORED_TOUCH_CASE", case)
+                .env("HEX_ORDINARY_AUTHORED_CASE", case)
                 .env("HEX_ORIGINAL_INSTANCE_VARIANT", "91")
                 .output()
                 .unwrap();
@@ -2237,7 +2237,9 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
             .to_vec(),
         }))
         .unwrap();
-    let touch = std::env::var("HEX_ORDINARY_AUTHORED_TOUCH_CASE").as_deref() == Ok("touch");
+    let case = std::env::var("HEX_ORDINARY_AUTHORED_CASE").unwrap();
+    let touch = case == "touch";
+    let preview = case == "preview";
     if touch {
         let target = hex_project::DeviceAutomationTarget::Vst3 { parameter: 7 };
         let class = fixture
@@ -2293,6 +2295,22 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
             .prepare_registered_revision(&project, &fixture.media, hex_engine::PreparedDeviceResourcesInputs { sine_table: Arc::new(hex_devices::SineTable::new()), previous_session: None, transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(), resources: &resources, max_scan_frames: 0, cancel: &cancel }, None)
             .unwrap(),
     );
+    let patch = preview.then(|| {
+        let target = hex_project::DeviceAutomationTarget::Vst3 { parameter: 7 };
+        let mut points = project
+            .device(fixture.device)
+            .unwrap()
+            .automation_target(target)
+            .unwrap()
+            .points
+            .clone();
+        points[0].value = AutomationValue::new(0.5).unwrap();
+        points[1].value = AutomationValue::new(0.5).unwrap();
+        // Keep the first segment flat while held. The later step must be
+        // restored before it reaches this same signed worker.
+        hex_engine::build_curve_preview(Some(&revision), &project, fixture.device, target, &points)
+            .unwrap()
+    });
     let mut runtime =
         hex_engine::SessionPlayback::new_with_device_resources(revision, &resources).unwrap();
     let (mut workers, mut endpoints) =
@@ -2304,6 +2322,13 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
     let mut rendered = 0;
     for frames in output.chunks_mut(5) {
         let measured = allocation_counter::measure(|| {
+            if let Some(patch) = patch {
+                match rendered {
+                    0 => runtime.set_curve_preview(patch).unwrap(),
+                    20 => runtime.release_live_parameter_preview(),
+                    _ => {}
+                }
+            }
             endpoints.begin_host_callback(frames.len()).unwrap();
             runtime
                 .render_with_foreign_processors(frames, None, None, None, &mut endpoints)
@@ -2333,6 +2358,10 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
     expected[45] =
         fixture.samples[29].map(|sample| sample * (if touch { 0.5 } else { 2.5 } * 0.875));
     expected[47] = fixture.samples[31].map(|sample| sample * (3.0 * 0.875));
+    if preview {
+        expected[16] = fixture.samples[0];
+        expected[24] = fixture.samples[8].map(|sample| sample * (2.0 * 0.625));
+    }
     assert_eq!(output, expected);
     let retired = workers[0].quiesce_on_control().unwrap();
     assert_eq!(retired.completed_blocks(), 8);

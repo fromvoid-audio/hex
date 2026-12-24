@@ -897,16 +897,14 @@ pub(crate) fn owner_reads_automation(
 /// A different target inventory, point count or touch program still needs
 /// ordinary prepared publication. Unchanged points are not sent to audio.
 pub fn build_curve_preview(
+    prepared: Option<&crate::PreparedRevision>,
     project: &hex_project::Project,
     device: hex_project::DeviceId,
     target: DeviceAutomationTarget,
     points: &[hex_project::AutomationPoint],
 ) -> Option<hex_lattice::CurvePreview> {
-    let DeviceAutomationTarget::Parameter(parameter) = target else {
-        return None;
-    };
     let (effect, owner) = effect_device_owners(project).find(|(d, _)| d.id() == device)?;
-    let lane = effect.automation_lane(parameter)?;
+    let lane = effect.automation_target(target)?;
     if effect.bypassed()
         || !owner_reads_automation(project, owner)
         || !lane.is_reading()
@@ -919,6 +917,16 @@ pub fn build_curve_preview(
         return None;
     }
     let identity = ProcessorInstanceIdentity::new(owner, device.value()).ok()?;
+    let parameter = match target {
+        DeviceAutomationTarget::Parameter(parameter) => parameter,
+        DeviceAutomationTarget::Vst3 { parameter } => {
+            let program = prepared?.effect_curve_program(identity)?;
+            let knots =
+                crate::foreign_automation::prepare_knots(points, 0, project.tempo_map()).ok()?;
+            return hex_lattice::CurvePreview::for_foreign(identity, program, parameter, &knots);
+        }
+        _ => return None,
+    };
     let mut differences = points
         .iter()
         .zip(&lane.points)
