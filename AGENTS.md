@@ -2,7 +2,7 @@
 
 ## Feature lock
 
-`FEATURE_LOCK = ON`
+`FEATURE_LOCK = OFF`
 
 Check this switch before choosing work, starting a task and merging. Treat a
 missing, duplicate or invalid setting as locked. Change it by PR only at the
