@@ -33,6 +33,18 @@ struct Configuration {
     parameters: Vec<automation::Grant>,
 }
 impl Configuration {
+    // At equal sample rates the ordered nodes fully determine the static
+    // filter targets. Never scan automation points on the audio thread.
+    fn same_static_settings(&self, other: &Self) -> bool {
+        self.lanes.is_empty()
+            && other.lanes.is_empty()
+            && self.parameters.is_empty()
+            && other.parameters.is_empty()
+            && self.mode == other.mode
+            && self.gain == other.gain
+            && self.nodes == other.nodes
+    }
+
     fn heap_bytes(&self) -> usize {
         self.nodes.capacity() * std::mem::size_of::<Node>()
             + self.authored_stages.capacity() * std::mem::size_of::<BandStages>()
