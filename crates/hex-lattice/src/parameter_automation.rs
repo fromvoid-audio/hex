@@ -208,6 +208,22 @@ pub trait NativeParameterAutomation {
         Ok(())
     }
 }
+
+impl dyn NativeParameterAutomation + '_ {
+    /// Whether a device with at most `N` controls can reuse canonical targets
+    /// for the whole block. This says nothing about unclamped modulation,
+    /// smoothing or events. Fall back to scalar reads if proof is unavailable.
+    pub fn has_constant_values<const N: usize>(&self, frames: usize) -> bool {
+        if frames <= 1 {
+            return false;
+        }
+        let mut scratch = [None; N];
+        scratch
+            .get_mut(..self.parameter_ids().len())
+            .is_some_and(|out| matches!(self.constant_block_values(frames, out), Ok(true)))
+    }
+}
+
 /// Symmetric, inflection-free C-curve shaping matching `hex_project::CurveTension::shape`.
 ///
 /// Automation supports pure monotonic C-curves only (no S-curves). Uses basic

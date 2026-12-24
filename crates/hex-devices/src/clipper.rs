@@ -8,7 +8,7 @@ use crate::{
     inline_owned::InlinePreparedProcessor,
     scalar_effect::{
         PrepareScalars, ScalarEffectDefinition, float_parameter, parameter_index,
-        resolve_automated_slots, sample_automated_scalars, scalar_semantics,
+        process_automated_scalars, scalar_semantics,
     },
 };
 use hex_dsp::{Halfband2x, Halfband2xKernel, OnePoleSmoother, one_pole_coefficient};
@@ -169,24 +169,22 @@ impl ClipperRuntime {
         values: &dyn NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
-        let (slots, len) =
-            resolve_automated_slots(PreparedClipper::PARAMETERS, &self.config.admitted, values)?;
-        let active_slots = &slots[..len];
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            let effective = sample_automated_scalars(
-                PreparedClipper::PARAMETERS,
-                self.config.authored,
-                active_slots,
-                values,
-                offset,
-            )?;
-            self.apply_scalars(effective);
-            let processed = self.tick(*frame);
-            if !bypassed {
-                *frame = processed;
-            }
-        }
-        Ok(())
+        process_automated_scalars(
+            PreparedClipper::PARAMETERS,
+            self.config.admitted,
+            self.config.authored,
+            values,
+            frames,
+            |frames, effective| {
+                self.apply_scalars(effective);
+                for frame in frames {
+                    let processed = self.tick(*frame);
+                    if !bypassed {
+                        *frame = processed;
+                    }
+                }
+            },
+        )
     }
 }
 

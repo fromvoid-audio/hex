@@ -194,9 +194,12 @@ impl Runtime {
             self.render(events, frames, gains);
             return;
         }
+        let constant = values.has_constant_values::<FIELD_COUNT>(total_frames);
         let mut cursor = 0_usize;
         for (offset, slot) in frames.iter_mut().enumerate() {
-            self.apply_automated_frame(values, offset);
+            if offset == 0 || !constant {
+                self.apply_automated_frame(values, offset);
+            }
             while let Some(&event) = events.get(cursor)
                 && event.frame_offset() <= offset
             {

@@ -5,7 +5,7 @@ use crate::inline_owned::{owned_factory, prepared_owned_runtime};
 use hex_lattice::{
     DevicePreparationContext, NativeDeviceDefinition, NativeParameterAutomation,
     PreparedNativeProcessor, PreparedOwnedProcessorRuntime, PreparedProcessorFactory,
-    PreparedRuntimeDevice, ProcessorInstanceIdentity, StereoMatrix,
+    PreparedRuntimeDevice, ProcessorInstanceIdentity, StereoFrame, StereoMatrix,
 };
 use hex_lattice_contract::{
     DeviceContractError as Error, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -74,7 +74,7 @@ pub(crate) fn parameter_index<const N: usize>(
 /// Resolve and validate `values.parameter_ids()` against `descriptors` and
 /// `admitted`. Rejects unsorted, duplicate, unknown, or unadmitted IDs without
 /// allocating.
-pub(crate) fn resolve_automated_slots<const N: usize>(
+fn resolve_automated_slots<const N: usize>(
     descriptors: &[ParameterDescriptor; N],
     admitted: &[bool; N],
     values: &dyn NativeParameterAutomation,
@@ -96,7 +96,7 @@ pub(crate) fn resolve_automated_slots<const N: usize>(
 
 /// Sample and validate one frame's effective scalar parameters starting from `base`.
 #[inline]
-pub(crate) fn sample_automated_scalars<const N: usize>(
+fn sample_automated_scalars<const N: usize>(
     descriptors: &[ParameterDescriptor; N],
     base: [f32; N],
     slots: &[usize],
@@ -115,6 +115,29 @@ pub(crate) fn sample_automated_scalars<const N: usize>(
         }
     }
     Ok(effective)
+}
+
+/// Process one span per proven fixed block, or one frame at a time when
+/// controls may move. Bypassed processors still advance their DSP history.
+pub(crate) fn process_automated_scalars<const N: usize>(
+    descriptors: &[ParameterDescriptor; N],
+    admitted: [bool; N],
+    base: [f32; N],
+    values: &dyn NativeParameterAutomation,
+    frames: &mut [StereoFrame],
+    mut process: impl FnMut(&mut [StereoFrame], [f32; N]),
+) -> Result<(), Error> {
+    let (slots, len) = resolve_automated_slots(descriptors, &admitted, values)?;
+    let sample =
+        |offset| sample_automated_scalars(descriptors, base, &slots[..len], values, offset);
+    if values.has_constant_values::<N>(frames.len()) {
+        process(frames, sample(0)?);
+    } else {
+        for (offset, frame) in frames.iter_mut().enumerate() {
+            process(std::slice::from_mut(frame), sample(offset)?);
+        }
+    }
+    Ok(())
 }
 
 /// A registered native effect with a fixed-width state payload.

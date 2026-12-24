@@ -218,11 +218,17 @@ impl WavetableInstrumentRuntime {
     ) {
         let total_frames = frames.len();
         let base_targets = Self::base_targets(&self.prepared);
+        let mut active_values = values.filter(|v| !v.parameter_ids().is_empty());
+        let mut block_prepared = self.prepared;
         if total_frames > 0 {
-            if let Some(v) = values.filter(|v| !v.parameter_ids().is_empty()) {
-                let (targets, _) =
+            if let Some(v) = active_values {
+                let (targets, effective) =
                     Self::sample_targets_at(&self.prepared, base_targets, v, total_frames - 1);
                 self.last_targets = targets;
+                if v.has_constant_values::<TARGET_COUNT>(total_frames) {
+                    block_prepared = effective;
+                    active_values = None;
+                }
             } else {
                 self.last_targets = base_targets;
             }
@@ -241,19 +247,11 @@ impl WavetableInstrumentRuntime {
         let mut span_start = 0_usize;
         let mut acc = [[0.0_f64; 2]; RENDER_CHUNK_FRAMES];
         let mut beats = [None; RENDER_CHUNK_FRAMES];
-        let active_values = values.filter(|v| !v.parameter_ids().is_empty());
 
         while span_start < total_frames {
-            let (event_prepared_storage, event_prepared) = if let Some(v) = active_values {
-                let (_, eff) = Self::sample_targets_at(&self.prepared, base_targets, v, span_start);
-                (Some(eff), None)
-            } else {
-                (None, Some(&self.prepared))
-            };
-            let ev_prep = event_prepared_storage
-                .as_ref()
-                .or(event_prepared)
-                .unwrap_or(&self.prepared);
+            let event_prepared = active_values
+                .map(|v| Self::sample_targets_at(&self.prepared, base_targets, v, span_start).1);
+            let ev_prep = event_prepared.as_ref().unwrap_or(&block_prepared);
             while let Some(&event) = events.get(cursor)
                 && event.frame_offset() <= span_start
             {
@@ -332,7 +330,7 @@ impl WavetableInstrumentRuntime {
                 } else {
                     (
                         (span_end - chunk_start).min(RENDER_CHUNK_FRAMES),
-                        self.prepared,
+                        block_prepared,
                     )
                 };
                 let (table_a, table_b, morph) =

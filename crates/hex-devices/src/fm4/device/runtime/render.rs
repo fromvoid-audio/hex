@@ -217,10 +217,8 @@ impl Runtime {
     }
     pub(super) fn set_controls(&mut self, levels: [f64; 4], carriers: [f64; 4]) {
         self.levels = levels;
-        let mut routing = self.effective.routing;
-        routing.set_carriers(carriers);
-        self.effective = self.config.full;
-        self.effective.routing = routing;
+        // Carrier smoothing can still be running under a fixed phase override.
+        self.effective.routing.set_carriers(carriers);
         self.refresh_pruned_levels();
     }
     pub(super) fn active_slots(&self, slots: &mut [usize; VOICES]) -> usize {
@@ -384,32 +382,43 @@ impl Runtime {
         let modulated = CARRIERS.map(|descriptor| {
             values.is_some_and(|values| values.has_sample_rate_modulation(descriptor.id))
         });
+        let constant =
+            values.is_some_and(|v| v.has_constant_values::<EDITABLE_PARAMETER_COUNT>(frames.len()));
+        let mut carrier_targets = self.config.base.routing.carriers;
+        let mut levels = self.config.full.levels;
         for (offset, frame) in frames.iter_mut().enumerate() {
+            let refresh = offset == 0 || !constant;
             if !steady_base {
+                if refresh {
+                    if let Some(values) = values {
+                        carrier_targets = std::array::from_fn(|index| {
+                            match values.value_at(CARRIERS[index].id, offset) {
+                                Some(ParameterValue::Float(value)) => f64::from(value),
+                                _ => self.config.base.routing.carriers[index],
+                            }
+                        });
+                    }
+                    if let Some(values) = level_values {
+                        levels = std::array::from_fn(|index| {
+                            match values.value_at(LEVELS[index].id, offset) {
+                                Some(ParameterValue::Float(value)) => f64::from(value),
+                                _ => self.config.full.levels[index],
+                            }
+                        });
+                    }
+                }
                 let carriers = std::array::from_fn(|index| {
-                    let target = match values
-                        .and_then(|values| values.value_at(CARRIERS[index].id, offset))
-                    {
-                        Some(ParameterValue::Float(value)) => f64::from(value),
-                        _ => self.config.base.routing.carriers[index],
-                    };
                     self.controls[index].sample(
-                        target,
+                        carrier_targets[index],
                         self.config.smoothing,
                         self.cold || modulated[index],
                     )
-                });
-                let levels = level_values.map_or(self.config.full.levels, |values| {
-                    std::array::from_fn(|index| match values.value_at(LEVELS[index].id, offset) {
-                        Some(ParameterValue::Float(value)) => f64::from(value),
-                        _ => self.config.full.levels[index],
-                    })
                 });
                 if levels != self.levels || carriers != self.effective.routing.carriers {
                     self.set_controls(levels, carriers);
                 }
             }
-            if let Some(values) = phase_values {
+            if refresh && let Some(values) = phase_values {
                 self.phase_targets = self.config.authored_phases;
                 self.effective.phases = self.config.full.phases;
                 for (index, descriptor) in PHASES.into_iter().enumerate() {
@@ -421,7 +430,7 @@ impl Runtime {
                     }
                 }
             }
-            if let Some(values) = ratio_values {
+            if refresh && let Some(values) = ratio_values {
                 let mut next_ratios = self.config.authored_ratios;
                 for (index, descriptor) in RATIOS.into_iter().enumerate() {
                     if let Some(ParameterValue::Float(r)) = values.value_at(descriptor.id, offset) {
@@ -438,7 +447,7 @@ impl Runtime {
                     );
                 }
             }
-            if let Some(values) = envelope_values {
+            if refresh && let Some(values) = envelope_values {
                 let mut next_env = self.config.authored_envelope;
                 for (index, descriptor) in ENVELOPES.into_iter().enumerate() {
                     if let Some(ParameterValue::Float(v)) = values.value_at(descriptor.id, offset) {
@@ -457,7 +466,7 @@ impl Runtime {
                     };
                 }
             }
-            if let Some(values) = edge_values {
+            if refresh && let Some(values) = edge_values {
                 let mut changed = false;
                 for &(id, source, target) in &edge_lanes[..edge_lane_count] {
                     let weight = match values.value_at(id, offset) {

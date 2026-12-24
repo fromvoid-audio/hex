@@ -230,6 +230,7 @@ impl MutableInstrumentRuntime for Runtime {
             );
             self.ratios = self.config.authored_ratios;
             self.phase_targets = self.config.authored_phases;
+            self.effective.phases = self.config.full.phases;
             self.envelope_targets = self.config.authored_envelope;
             self.effective_envelope = self.config.envelope;
             self.edge_values_selected = false;
@@ -310,7 +311,12 @@ impl InstrumentParameterRuntime for Runtime {
             }
         }
         if edge_count > 0 {
-            for offset in 0..frames {
+            let checks = if values.has_constant_values::<EDITABLE_PARAMETER_COUNT>(frames) {
+                1
+            } else {
+                frames
+            };
+            for offset in 0..checks {
                 let mut routing = self.config.full.routing;
                 for &(id, source, target) in &edge_ids[..edge_count] {
                     if let Some(ParameterValue::Float(weight)) = values.value_at(id, offset) {
