@@ -1049,6 +1049,74 @@ fn mutable_arrangement_source_change_does_not_take_the_exact_continuity_path() {
     );
 }
 
+#[test]
+fn live_velocity_edits_preserve_the_sounding_note_until_the_next_attack() {
+    let id = hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
+    let definition = finite_feedback_definition(8);
+    let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
+    let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
+    let duration = 1 << 22;
+    let source = with_test_instrument(&project(1.0, 0, duration), id, 0);
+    let clip = source.tracks()[0].midi_clips()[0].id();
+    let note = source.midi_clip(clip).unwrap().notes()[0].id();
+    let mut editor = Editor::new(source, 8).unwrap();
+    let loop_end = BeatTime::from_ratio(1, 16).unwrap();
+    editor
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
+            clip,
+            source_length: BeatTime::ONE,
+            source_start: BeatTime::ZERO,
+            loop_start: BeatTime::ZERO,
+            loop_end,
+            looping: true,
+            length: BeatTime::ONE,
+        }))
+        .unwrap();
+    let period = editor
+        .project()
+        .tempo_map()
+        .beat_to_frame(loop_end)
+        .unwrap() as usize;
+    let mut playback = ordinary_mutable_playback(editor.project(), &registry);
+    let mut reference = ordinary_mutable_playback(editor.project(), &registry);
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    reference.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut expected = vec![[0.0; 2]; period];
+    reference.render(&mut expected).unwrap();
+    let mut actual = vec![[0.0; 2]; period];
+    playback.render(&mut actual[..8]).unwrap();
+    for (offset, velocity) in [(8, 75), (16, 50)] {
+        editor
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
+                clip,
+                notes: vec![hex_project::MidiNoteUpdate {
+                    note,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::from_raw(duration),
+                    pitch: 60,
+                    channel: 0,
+                    velocity,
+                }],
+            }))
+            .unwrap();
+        let mut next = ordinary_mutable_playback(editor.project(), &registry);
+        let (_, preview) = next
+            .preview_stream_handoff_with_report(&mut playback, 64, None, &mut |_| Ok(()))
+            .unwrap();
+        assert!(!preview.running_audio_restart());
+        let report = next.try_inherit_state_live_from(&mut playback).unwrap();
+        assert!(!report.running_audio_restart());
+        next.render(&mut actual[offset..offset + 8]).unwrap();
+        playback = next;
+    }
+    playback.render(&mut actual[24..]).unwrap();
+    assert_eq!(actual, expected);
+    assert_ne!(expected[0], [0.0; 2]);
+    assert_eq!(actual[period - 1], [0.0; 2]);
+    playback.render(&mut actual[..1]).unwrap();
+    assert_eq!(actual[0], expected[0].map(|sample| sample * 0.5));
+}
+
 /// Field report (Pulse #3770): editing a note that is sounding under the
 /// cursor refused publication with `MutableInstrumentChase`, so audio stayed on
 /// the old revision. The strict planner still refuses; the live publication

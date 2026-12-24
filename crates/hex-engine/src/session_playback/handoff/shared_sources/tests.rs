@@ -3183,6 +3183,48 @@ fn add_intro_section(f: &mut Fixture, end: BeatTime) -> hex_project::SectionId {
 }
 
 #[test]
+fn live_velocity_edits_keep_completed_sampler_hits_silent_during_another_hit() {
+    on_control(|| {
+        let mut f = one_shot_fixture(36);
+        let mut previous = playback(&f);
+        let mut oracle = playback(&f);
+        for runtime in [&mut previous, &mut oracle] {
+            runtime.apply(SessionPlaybackCommand::Play).unwrap();
+            runtime.render(&mut [[0.0; 2]; 8]).unwrap();
+            runtime.render(&mut [[0.0; 2]; 10]).unwrap();
+        }
+        let clip = &f.editor.project().track(f.receiver).unwrap().midi_clips()[0];
+        let notes = clip
+            .notes()
+            .iter()
+            .map(|note| hex_project::MidiNoteUpdate {
+                note: note.id(),
+                start: note.start(),
+                duration: note.duration(),
+                pitch: note.pitch(),
+                channel: note.channel(),
+                velocity: 64,
+            })
+            .collect();
+        f.editor
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
+                clip: clip.id(),
+                notes,
+            }))
+            .unwrap();
+        let mut next = playback(&f);
+        let report = next.try_inherit_state_live_from(&mut previous).unwrap();
+        assert!(!report.running_audio_restart());
+        let mut actual = [[0.0; 2]; 32];
+        let mut expected = actual;
+        next.render(&mut actual).unwrap();
+        oracle.render(&mut expected).unwrap();
+        assert!(expected.iter().flatten().any(|sample| *sample != 0.0));
+        assert_eq!(actual, expected);
+    });
+}
+
+#[test]
 fn scene_copy_preserves_one_shot_playback_after_an_earlier_hit_has_finished() {
     on_control(|| {
         // The first hit finishes in four frames. Copy both before and
