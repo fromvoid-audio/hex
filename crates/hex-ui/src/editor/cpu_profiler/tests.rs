@@ -150,6 +150,80 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
         panic!("expected Created::Device");
     };
 
+    use hex_lattice_contract::NativeDeviceMetadata;
+    doc.execute(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track: track_one,
+            state: hex_devices::operator_state::OPERATOR_METADATA
+                .default_state()
+                .unwrap(),
+        },
+    ))
+    .unwrap();
+    let instrument = doc
+        .project()
+        .track(track_one)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id()
+        .value();
+    // Exercise a sounding instrument. An idle track can skip the generator entirely.
+    let Created::Clip(clip) = doc
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: track_one,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }))
+        .unwrap()
+    else {
+        panic!("expected MIDI clip")
+    };
+    doc.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+        clip,
+        start: BeatTime::ZERO,
+        duration: BeatTime::ONE,
+        pitch: 35,
+        channel: 0,
+        velocity: 100,
+    }))
+    .unwrap();
+    let revision = Arc::new(
+        hex_engine::PreparedRevision::prepare(
+            doc.project(),
+            &Default::default(),
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let observation =
+        hex_engine::PreparedPlaybackObservation::prepare_on_control(&revision).unwrap();
+    observation.set_render_work_enabled(true);
+    observation.set_device_render_work_enabled(true);
+    let mut playback =
+        hex_engine::playback::Playback::try_from_prepared_with_session(revision).unwrap();
+    playback.set_device_metering(true);
+    playback.apply(hex_engine::playback::PlaybackCommand::Play);
+    playback.render(&mut [[0.0; 2]; 128]).unwrap();
+    let sample = observation
+        .track_output_meter(track_one)
+        .unwrap()
+        .render_work()
+        .sample()
+        .unwrap();
+    let track = doc.project().track(track_one).unwrap();
+    assert!(
+        breakdown::Breakdown::capture(
+            track,
+            &observation,
+            sample.epoch,
+            sample.sequence.wrapping_add(1)
+        )
+        .is_none()
+    );
+    let detail = breakdown::Breakdown::capture(track, &observation, sample.epoch, sample.sequence)
+        .expect("active Vector and its track share a render sample");
     let (handle, editor) =
         super::super::clip_drag_ui_test::editor_window(cx, doc.project().clone(), Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -186,6 +260,10 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
             vec![(device.value(), "plugin timed out".into())],
         );
         view.diagnostics.cpu_profiler.playing = true;
+        view.diagnostics
+            .cpu_profiler
+            .breakdowns
+            .insert(track_one.value(), detail);
         // ImpactTracker verifies progress across two consecutive samples.
         for seq in [1_u16, 2_u16] {
             view.diagnostics.cpu_profiler.tracks.observe(
@@ -227,6 +305,10 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
     assert!(visual.debug_bounds("cpu-profiler-track-row-1").is_some());
     assert!(visual.debug_bounds("cpu-profiler-device-row-0").is_some());
     editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            find_device_metadata(view, instrument).unwrap().name,
+            "vector"
+        );
         let row = find_device_metadata(view, device.value()).expect("ranked device");
         // The registered title differs from the raw hex.utility identifier.
         assert_eq!(row.name, "mix");
@@ -239,6 +321,9 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
     assert!(report.contains("tracks=2"));
     assert!(report.contains(&format!("track={} current_pct=35.00", track_two.value())));
     assert!(report.contains(&format!("device={} current_pct=18.00", device.value())));
+    assert!(report.contains(&format!("instrument={instrument} instrument_pct=")));
+    assert!(report.contains(&format!("effect={} inline_pct=", device.value())));
+    assert!(!report.contains("synth"));
     assert!(!report.contains("drums"));
     assert!(!report.contains("plugin timed out"));
     assert!(editor.read_with(&visual, |v, _| v.diagnostics.cpu_meter.warning()));

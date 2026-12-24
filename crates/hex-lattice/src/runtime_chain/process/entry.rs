@@ -118,6 +118,7 @@ impl NativeRuntimeChain {
             && result.is_ok()
         {
             let elapsed_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            entry.track_work.record(elapsed_ns);
             entry
                 .meter
                 .render_work()

@@ -72,6 +72,8 @@ impl WaveTaskSlot {
     pub fn load_in_place(&mut self, frames: usize, spec: WaveSlotSpec<'_>) {
         self.owner_index = spec.owner_index;
         self.chain = spec.chain;
+        self.chain
+            .exclude_wave_work(spec.stage_start..spec.stage_end);
         self.frames = frames;
         self.frame_offset = spec.frame_offset;
         self.stage_start = spec.stage_start;

@@ -72,7 +72,7 @@ impl EditorView {
         } else {
             text.push_str("live impact while profiler open (% of buffer budget)\n");
         }
-        for row in tracks {
+        for row in &tracks {
             let (kind, id) = match row.key {
                 TrackOwnerKey::Track(id) => ("track", id),
                 TrackOwnerKey::Return(id) => ("return", id),
@@ -92,6 +92,18 @@ impl EditorView {
                 row.peak_pct,
                 self.device_panel.degraded_plugins.contains(row.key)
             );
+        }
+        let mut wrote_header = false;
+        for row in tracks {
+            if let TrackOwnerKey::Track(id) = row.key
+                && let Some(detail) = profiler.breakdowns.get(&id)
+            {
+                if !wrote_header {
+                    text.push_str("same-buffer track detail (% of budget before smoothing, inline work only, vst3 host cost excludes worker dsp)\n");
+                    wrote_header = true;
+                }
+                detail.write_report(id, &mut text);
+            }
         }
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         self.diagnostics.cpu_profiler.copied_at = Some(now);

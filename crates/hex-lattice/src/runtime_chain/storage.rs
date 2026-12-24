@@ -43,6 +43,7 @@ impl<'a> NativeRuntimeEntryStorage<'a> {
             scratch_matrix_ramp: _,
             meter: _,
             metering: _,
+            track_work: _,
             input_gain: _,
             output_gain: _,
             owner: _,

@@ -173,6 +173,7 @@ fn check_compensated_audio_batch(
     assert_eq!(revision.arrangement().main_latency_frames(), latency as u32);
     let observation = PreparedPlaybackObservation::prepare_on_control(&revision)?;
     observation.set_render_work_enabled(true);
+    observation.set_device_render_work_enabled(true);
     let (mut control, mut callback) = prepared::channel(RATE)?;
     control
         .publish(Playback::try_from_prepared_with_session(revision)?)

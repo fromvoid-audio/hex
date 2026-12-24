@@ -36,13 +36,20 @@ pub struct DeviceRenderWorkMeter<'a> {
 }
 
 #[derive(Debug)]
+enum TimingLane {
+    Effect,
+    MutableInstrument,
+    Unmeasured,
+}
+
+#[derive(Debug)]
 struct Meter {
     id: u64,
     kind: hex_lattice_contract::DeviceTypeId,
     meter: Arc<hex_lattice::DeviceMeter>,
     processing: PreparedDeviceProcessing,
     latency: Option<crate::ProcessorGraphLatency>,
-    shares_track_meter: bool,
+    timing: TimingLane,
 }
 #[derive(Debug)]
 struct TrackGates {
@@ -141,30 +148,31 @@ impl PreparedPlaybackObservation {
             }))
     }
 
-    /// Control-only opt-in for per-device effect render-work sampling across
-    /// Tracks, Returns, and Main. Excludes track instruments that share
-    /// `track.output_meter` so Track/Return and Device epochs stay disjoint.
+    /// Enable independently ranked effects and mutable instruments without
+    /// switching the track meter on or off.
     pub fn set_device_render_work_enabled(&self, enabled: bool) {
-        for entry in &self.meters {
-            if !entry.shares_track_meter {
-                entry.meter.render_work().set_enabled(enabled);
-            }
+        for entry in self.device_render_work_meters() {
+            entry.meter.set_enabled(enabled);
         }
     }
 
     /// Stable canonical identities for sampled per-device audio-thread work.
     /// A missing sample is unknown/disabled, not zero.
     pub fn device_render_work_meters(&self) -> impl Iterator<Item = DeviceRenderWorkMeter<'_>> {
-        self.meters
-            .iter()
-            .filter(|entry| !entry.shares_track_meter)
-            .map(|entry| DeviceRenderWorkMeter {
+        self.meters.iter().filter_map(|entry| {
+            let meter = match entry.timing {
+                TimingLane::MutableInstrument => entry.meter.instrument_work(),
+                TimingLane::Unmeasured => return None,
+                TimingLane::Effect => entry.meter.render_work(),
+            };
+            Some(DeviceRenderWorkMeter {
                 device_id: entry.id,
                 kind: entry.kind,
                 processing: entry.processing,
                 latency_frames: entry.latency.map(|latency| latency.stage_frames),
-                meter: entry.meter.render_work(),
+                meter,
             })
+        })
     }
 
     /// Finite requested construction storage before allocation, including the outer Arc header
@@ -267,8 +275,19 @@ impl PreparedPlaybackObservation {
                 kind,
                 meter: Arc::clone(meter),
                 processing,
-                latency: graph.and_then(|graph| graph.processor_latency(id, generator_track)),
-                shares_track_meter: generator_track.is_some(),
+                latency: graph.and_then(|graph| {
+                    graph.processor_latency(
+                        id,
+                        generator_track.and_then(crate::Track::canonical_track_id),
+                    )
+                }),
+                timing: match generator_track {
+                    None => TimingLane::Effect,
+                    Some(track) if track.instrument.as_ref().is_some_and(|i| i.mutable) => {
+                        TimingLane::MutableInstrument
+                    }
+                    Some(_) => TimingLane::Unmeasured,
+                },
             });
         }
         meters.sort_unstable_by_key(|meter| meter.id);
@@ -659,7 +678,7 @@ fn meter_sources(
         hex_lattice_contract::DeviceTypeId,
         &Arc<hex_lattice::DeviceMeter>,
         PreparedDeviceProcessing,
-        Option<TrackId>,
+        Option<&crate::Track>,
     ),
 > + Clone {
     revision
@@ -684,7 +703,7 @@ fn meter_sources(
                         } else {
                             PreparedDeviceProcessing::Native
                         },
-                        track.canonical_track_id(),
+                        Some(track),
                     )
                 })
                 .into_iter()

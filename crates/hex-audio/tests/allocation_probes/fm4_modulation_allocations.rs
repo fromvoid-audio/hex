@@ -607,6 +607,10 @@ fn vector_adsr_follows_ordered_note_events_without_callback_allocations() {
             prepare,
         )
         .unwrap();
+    let observation =
+        hex_engine::PreparedPlaybackObservation::prepare_on_control(&revision).unwrap();
+    observation.set_render_work_enabled(true);
+    observation.set_device_render_work_enabled(true);
     let (mut control, mut callback) = prepared::channel(RATE).unwrap();
     assert!(
         control
@@ -633,6 +637,17 @@ fn vector_adsr_follows_ordered_note_events_without_callback_allocations() {
             (0, 0, 0, 0),
         );
     }
+    let owner = observation
+        .track_output_meter(track)
+        .unwrap()
+        .render_work()
+        .sample()
+        .unwrap();
+    let vector = observation
+        .device_render_work_meters()
+        .find(|entry| entry.device_id == device.value())
+        .unwrap();
+    assert!(vector.meter.contribution(owner).is_some());
     assert!(
         original[24..38]
             .iter()

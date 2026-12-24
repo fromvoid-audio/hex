@@ -373,8 +373,12 @@ fn filtered_observer_dispatches_unobserved_flat_tracks_and_returns_in_parallel()
         )
         .unwrap(),
     );
+    let observation = crate::PreparedPlaybackObservation::prepare_on_control(&revision).unwrap();
+    observation.set_render_work_enabled(true);
+    observation.set_device_render_work_enabled(true);
     let mut parallel = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut serial = SessionPlayback::new(revision).unwrap();
+    parallel.set_device_metering(true);
     parallel.apply(SessionPlaybackCommand::Play).unwrap();
     serial.apply(SessionPlaybackCommand::Play).unwrap();
 
@@ -413,6 +417,23 @@ fn filtered_observer_dispatches_unobserved_flat_tracks_and_returns_in_parallel()
     }
 
     assert_eq!(exec.waves_started, 1);
+    // Track zero's effect ran outside the measured preparation and reclaim scopes.
+    let sample = observation
+        .track_output_meter(tracks[0])
+        .unwrap()
+        .render_work()
+        .sample()
+        .unwrap();
+    let effect_id = f.editor.project().track(tracks[0]).unwrap().devices()[0]
+        .id()
+        .value();
+    let effect = observation
+        .device_render_work_meters()
+        .find(|entry| entry.device_id == effect_id)
+        .unwrap()
+        .meter;
+    assert!(effect.sample().is_some());
+    assert_eq!(effect.contribution(sample), None);
     assert_eq!(exec.tasks_pushed, 4);
     assert_eq!(exec.tasks_reclaimed, 4);
     assert_eq!(exec.waves_finished, 1);
