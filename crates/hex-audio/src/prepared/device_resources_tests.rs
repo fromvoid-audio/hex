@@ -112,6 +112,83 @@ fn block(callback: &mut Callback) -> [Frame; 32] {
 }
 
 #[test]
+fn sampler_pitch_edit_keeps_released_trigger_playing_without_callback_allocation() {
+    let mut editor = Editor::new(Project::new(8000).unwrap(), 16).unwrap();
+    let mut sources = ResidentDeviceAssets::default();
+    let asset = source(&mut editor, &mut sources, 0.25);
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let state =
+        hex_engine::native_device_resources::current_sampler_fixture::one_shot_state(1024, asset)
+            .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
+        .unwrap();
+    let device = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let Created::Clip(clip) = editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 250),
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        }))
+        .unwrap();
+    let (mut control, mut callback) = channel(8000).unwrap();
+    control
+        .configure_device_resource_publication_on_control(limits())
+        .unwrap();
+    control.publish(compile(&editor, &sources)).unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    // The gate ends at frame 16. A restart cannot recover this one-shot by chasing a held key.
+    assert_eq!(block(&mut callback), [[0.25; 2]; 32]);
+    control.reclaim();
+    for semitones in [-12.0, 0.0] {
+        let state = hex_engine::patch_sampler_parameter_on_control(
+            hex_engine::SamplerParameter::Transpose,
+            editor.project().device(device).unwrap().state(),
+            semitones,
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
+            .unwrap();
+        let revision = control.publish(compile(&editor, &sources)).unwrap();
+        let audio = block(&mut callback);
+        assert_eq!(control.status.applied_revision.load(Acquire), revision);
+        assert_eq!(audio, [[0.25; 2]; 32]);
+        control.reclaim();
+    }
+}
+
+#[test]
 fn shared_sampler_scalar_retarget_keeps_live_and_authored_history_without_callback_allocation() {
     let mut editor = Editor::new(Project::new(8000).unwrap(), 16).unwrap();
     let mut sources = ResidentDeviceAssets::default();

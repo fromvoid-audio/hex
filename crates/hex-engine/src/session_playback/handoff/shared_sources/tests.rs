@@ -3183,6 +3183,49 @@ fn add_intro_section(f: &mut Fixture, end: BeatTime) -> hex_project::SectionId {
 }
 
 #[test]
+fn sampler_pitch_edit_continues_the_current_hit_without_chasing_finished_hits() {
+    on_control(|| {
+        let mut f = one_shot_fixture(36);
+        let mut previous = playback(&f);
+        previous.apply(SessionPlaybackCommand::Play).unwrap();
+        previous.render(&mut [[0.0; 2]; 8]).unwrap();
+        previous.render(&mut [[0.0; 2]; 10]).unwrap();
+        let device = f
+            .editor
+            .project()
+            .track(f.receiver)
+            .unwrap()
+            .instrument()
+            .unwrap();
+        let state = crate::patch_sampler_parameter_on_control(
+            crate::SamplerParameter::Transpose,
+            device.state(),
+            -12.0,
+        )
+        .unwrap();
+        f.editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state,
+                },
+            ))
+            .unwrap();
+        let mut next = playback(&f);
+        let report = next.try_inherit_state_live_from(&mut previous).unwrap();
+        assert!(!report.running_audio_restart());
+        let mut actual = [[0.0; 2]; 32];
+        next.render(&mut actual).unwrap();
+        // The hit at frame 16 advanced two quarter-steps. At the new eighth-step
+        // rate it reaches source frames 1, 2, 3 and the end after 4, 12, 20 and 28 frames.
+        for (frame, sample) in [4, 12, 20].into_iter().zip(&PCM[1..]) {
+            assert_eq!(actual[frame], sample.map(|value| value * 0.25));
+        }
+        assert_eq!(actual[28..], [[0.0; 2]; 4]);
+    });
+}
+
+#[test]
 fn live_velocity_edits_keep_completed_sampler_hits_silent_during_another_hit() {
     on_control(|| {
         let mut f = one_shot_fixture(36);

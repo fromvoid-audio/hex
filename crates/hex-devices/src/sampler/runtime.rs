@@ -100,8 +100,8 @@ pub(super) struct NoteVoiceCoefficients {
 /// Not registry admission: the actual owner graph must still qualify separately.
 /// Exact-copy equality covers the complete effective law, independently of
 /// preparation identity. A retarget proof instead binds one exact prepared
-/// candidate (and its clones) while permitting gain/pan, ADS and gated global
-/// tuning changes. Authored pitch settings and output rate remain exact.
+/// candidate (and its clones) while permitting gain/pan, ADS, transpose,
+/// detune and gated global tuning changes. Root key and output rate stay exact.
 #[derive(Clone)]
 pub struct PreparedSamplerRuntime {
     configuration: SamplerConfigurationId,
@@ -275,10 +275,17 @@ impl PreparedSamplerRuntime {
             max_events,
             v4,
         } = self;
+        // The host checks project tuning continuity separately. A local pitch
+        // edit changes future steps, not the source cursor. For triggers it
+        // also changes the natural duration used to bound note-off tails.
+        let pitch_edit = authored_pitch.transpose_semitones
+            != previous.authored_pitch.transpose_semitones
+            || authored_pitch.detune_cents != previous.authored_pitch.detune_cents;
         *source == previous.source
-            && *authored_pitch == previous.authored_pitch
+            && authored_pitch.root_note == previous.authored_pitch.root_note
+            && authored_pitch.output_rate == previous.authored_pitch.output_rate
             && *voices == previous.voices
-            && *tail == previous.tail
+            && (*tail == previous.tail || (pitch_edit && shared.gate == GateMode::Trigger))
             && *velocity_amount == previous.velocity_amount
             && *is_slice_mode == previous.is_slice_mode
             && *expected_frames == previous.expected_frames
@@ -296,7 +303,9 @@ impl PreparedSamplerRuntime {
                     (None, None) => true,
                     (Some(target), Some(source)) => {
                         target.region == source.region
-                            && (target.step == source.step || shared.gate == GateMode::Gate)
+                            && (target.step == source.step
+                                || pitch_edit
+                                || shared.gate == GateMode::Gate)
                     }
                     _ => false,
                 })
