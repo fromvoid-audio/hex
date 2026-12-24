@@ -975,6 +975,7 @@ pub struct Window {
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
     pub(crate) last_input_timestamp: Rc<Cell<Instant>>,
+    pointer_moves: u64,
     pub(crate) refreshing: bool,
     pub(crate) activation_observers: SubscriberSet<(), AnyObserver>,
     pub(crate) focus: Option<FocusId>,
@@ -1392,6 +1393,7 @@ impl Window {
             hovered,
             needs_present,
             last_input_timestamp,
+            pointer_moves: 0,
             refreshing: false,
             activation_observers: SubscriberSet::new(),
             focus: None,
@@ -1420,6 +1422,40 @@ impl Window {
 pub(crate) struct DispatchEventResult {
     pub propagate: bool,
     pub default_prevented: bool,
+}
+
+/// Running totals of what drawing a window has cost. A platform that does not
+/// count leaves its totals at zero.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DrawStats {
+    /// Scenes built. Frames beyond these showed an earlier scene again.
+    pub scenes: u64,
+    /// Pointer movements received.
+    pub pointer_moves: u64,
+    /// Frames drawn by the GPU.
+    pub frames: u64,
+    /// Frames whose retainable content was painted anew.
+    pub repaints: u64,
+    /// Frames without a cached view below the rest.
+    pub uncached: u64,
+    /// Frames that drew everything without the retained picture.
+    pub picture_draws: u64,
+    /// Frames that drew the retained picture anew.
+    pub picture_stores: u64,
+    /// Frames that redrew parts of the retained picture.
+    pub picture_redraws: u64,
+    /// Frames that only copied the retained picture.
+    pub picture_reuses: u64,
+    /// Pixels redrawn in parts of the retained picture.
+    pub redrawn_pixels: u64,
+    /// Pixels of the window in the latest frame.
+    pub window_pixels: u64,
+    /// Boxes, glyphs, shapes and other primitives submitted.
+    pub primitives: u64,
+    /// Passes that antialiased shapes in a window-sized texture.
+    pub path_passes: u64,
+    /// Passes that antialiased shapes in a smaller texture.
+    pub packed_path_passes: u64,
 }
 
 /// Indicates which region of the window is visible. Content falling outside of this mask will not be
@@ -2289,6 +2325,15 @@ impl Window {
         let result = self.platform_window.capture_rgba(&self.rendered_frame.scene);
         arena.clear();
         result
+    }
+
+    /// What drawing this window has cost since it opened.
+    pub fn draw_stats(&self) -> DrawStats {
+        DrawStats {
+            scenes: self.rendered_frame.generation,
+            pointer_moves: self.pointer_moves,
+            ..self.platform_window.draw_stats()
+        }
     }
 
     fn draw_roots(&mut self, cx: &mut App) {
@@ -4311,6 +4356,9 @@ impl Window {
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         self.last_input_timestamp.set(Instant::now());
+        if matches!(event, PlatformInput::MouseMove(_)) {
+            self.pointer_moves = self.pointer_moves.wrapping_add(1);
+        }
         // Handlers may set this to false by calling `stop_propagation`.
         cx.propagate_event = true;
         // Handlers may set this to true by calling `prevent_default`.

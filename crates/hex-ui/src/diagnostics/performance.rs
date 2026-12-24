@@ -1,7 +1,9 @@
 //! Bounded UI-side history. Only numeric timing fields enter clipboard reports.
 //! Poll gaps can include idle time or sleep and are not frame render durations.
 use super::{App, SessionDiagnostics};
+use gpui::DrawStats;
 use hex_audio::audio_diagnostics::{AudioDiagnosticEvent, AudioDiagnosticKind};
+use hex_diagnostics::{Category, Level};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -11,6 +13,71 @@ pub(super) struct History {
     last_poll: Option<Instant>,
     gaps: VecDeque<(Instant, Duration)>,
     late: VecDeque<AudioDiagnosticEvent>,
+}
+
+/// Shortest time that one redraw summary covers.
+const REDRAW_SUMMARY_PERIOD: Duration = Duration::from_secs(5);
+
+/// Summarizes how the editor window was redrawn, while it is being redrawn.
+#[derive(Default)]
+pub(super) struct RedrawSummary {
+    /// Start of the period and the window's totals at that time.
+    since: Option<(Instant, DrawStats)>,
+}
+
+impl RedrawSummary {
+    /// Returns a summary once a period in which frames were drawn has ended.
+    /// Time before the first frame of a period does not count.
+    fn observe(&mut self, stats: DrawStats, now: Instant) -> Option<String> {
+        let (start, before) = *self.since.get_or_insert((now, stats));
+        if stats.frames == before.frames {
+            self.since = Some((now, stats));
+            return None;
+        }
+        let period = now.saturating_duration_since(start);
+        if period < REDRAW_SUMMARY_PERIOD {
+            return None;
+        }
+        self.since = Some((now, stats));
+        let count = |total: fn(&DrawStats) -> u64| total(&stats).saturating_sub(total(&before));
+        let frames = count(|stats| stats.frames);
+        let redraws = count(|stats| stats.picture_redraws);
+        let redrawn = count(|stats| stats.redrawn_pixels) as f64
+            / redraws.max(1) as f64
+            / stats.window_pixels.max(1) as f64;
+        Some(format!(
+            "draw_diag v=1 stage=redraw_summary period_ms={} frames={frames} scenes={} pointer_moves={} repaints={} uncached={} picture_draws={} picture_stores={} picture_redraws={redraws} picture_reuses={} redrawn_percent={:.1} primitives_per_frame={} path_passes={} packed_path_passes={} window_pixels={}",
+            period.as_millis(),
+            count(|stats| stats.scenes),
+            count(|stats| stats.pointer_moves),
+            count(|stats| stats.repaints),
+            count(|stats| stats.uncached),
+            count(|stats| stats.picture_draws),
+            count(|stats| stats.picture_stores),
+            count(|stats| stats.picture_reuses),
+            redrawn * 100.0,
+            count(|stats| stats.primitives) / frames.max(1),
+            count(|stats| stats.path_passes),
+            count(|stats| stats.packed_path_passes),
+            stats.window_pixels,
+        ))
+    }
+}
+
+/// Part of the opt-in action diagnostics. Called on every editor poll.
+pub(crate) fn record_redraws(cx: &mut App, stats: DrawStats, now: Instant) {
+    if cx
+        .try_global::<SessionDiagnostics>()
+        .is_none_or(|session| session.action_observer.is_none())
+    {
+        return;
+    }
+    let session = cx.global_mut::<SessionDiagnostics>();
+    if let Some(summary) = session.redraws.observe(stats, now)
+        && let Ok(handle) = &session.handle
+    {
+        let _ = handle.record_typed(Level::Debug, Category::Ui, &summary);
+    }
 }
 
 impl History {
@@ -114,6 +181,50 @@ pub(crate) fn performance_summary(cx: &App, output: Option<u64>, now: Instant) -
 mod tests {
     use super::*;
     use hex_audio::audio_diagnostics::CallbackPhases;
+
+    #[test]
+    fn redraw_summary_covers_only_periods_with_frames() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let idle = DrawStats {
+            scenes: 90,
+            frames: 100,
+            window_pixels: 1_000,
+            ..DrawStats::default()
+        };
+        let busy = DrawStats {
+            scenes: 290,
+            pointer_moves: 60,
+            frames: 400,
+            repaints: 50,
+            uncached: 3,
+            picture_draws: 10,
+            picture_stores: 5,
+            picture_redraws: 40,
+            picture_reuses: 245,
+            redrawn_pixels: 10_000,
+            primitives: 600_000,
+            path_passes: 70,
+            packed_path_passes: 80,
+            ..idle
+        };
+        let mut summary = RedrawSummary::default();
+        for seconds in [0, 5, 60] {
+            assert_eq!(summary.observe(idle, at(seconds)), None);
+        }
+        assert_eq!(summary.observe(busy, at(64)), None);
+        assert_eq!(
+            summary.observe(busy, at(65)).as_deref(),
+            Some(
+                "draw_diag v=1 stage=redraw_summary period_ms=5000 frames=300 scenes=200 \
+                 pointer_moves=60 repaints=50 uncached=3 picture_draws=10 picture_stores=5 \
+                 picture_redraws=40 picture_reuses=245 redrawn_percent=25.0 \
+                 primitives_per_frame=2000 path_passes=70 packed_path_passes=80 window_pixels=1000"
+            )
+        );
+        assert_eq!(summary.observe(busy, at(70)), None);
+        assert_eq!(summary.observe(busy, at(80)), None);
+    }
 
     #[test]
     fn report_keeps_only_recent_late_callbacks_on_the_selected_output() {

@@ -255,6 +255,7 @@ impl EditorView {
         // Clear any pending wake latch before draining service events so an event
         // enqueued during or after this tick still wakes the next WakeOrTimer wait.
         self.diagnostics.poll_cadence.signal.take();
+        crate::diagnostics::record_redraws(cx, window.draw_stats(), Instant::now());
         let overrange_changed = self
             .timeline_caches
             .waveform_geometry_cache

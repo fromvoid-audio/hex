@@ -5,8 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, EntityId, Hsla,
-    Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, DrawStats, Edges,
+    EntityId, Hsla, Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
 };
 use collections::FxHasher;
 use smallvec::SmallVec;
@@ -1174,6 +1174,31 @@ impl PrefixPictureCache {
     }
 }
 
+#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+impl DrawStats {
+    /// Counts one frame. `previous` is the content of the frame before it.
+    pub(crate) fn count_frame(
+        &mut self,
+        picture: &PrefixPicture,
+        content: Option<UnchangedContentId>,
+        previous: Option<UnchangedContentId>,
+    ) {
+        self.frames += 1;
+        self.repaints += u64::from(content != previous);
+        self.uncached += u64::from(content.is_none_or(|content| content.view.is_none()));
+        match picture {
+            PrefixPicture::Draw => self.picture_draws += 1,
+            PrefixPicture::Store => self.picture_stores += 1,
+            PrefixPicture::Redraw(areas) => {
+                self.picture_redraws += 1;
+                let pixels: f32 = areas.iter().map(|area| area.width() * area.height()).sum();
+                self.redrawn_pixels += pixels as u64;
+            }
+            PrefixPicture::Reuse => self.picture_reuses += 1,
+        }
+    }
+}
+
 /// Areas to redraw to turn `before` into `after`, if they are small and known.
 fn damage(
     after: &Option<FingerprintedContent>,
@@ -1624,6 +1649,18 @@ pub(crate) enum PrimitiveBatch<'a> {
 
 #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
 impl PrimitiveBatch<'_> {
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Shadows(shadows) => shadows.len(),
+            Self::Quads(quads) => quads.len(),
+            Self::Paths(paths) => paths.len(),
+            Self::Underlines(underlines) => underlines.len(),
+            Self::MonochromeSprites { sprites, .. } => sprites.len(),
+            Self::PolychromeSprites { sprites, .. } => sprites.len(),
+            Self::Surfaces(surfaces) => surfaces.len(),
+        }
+    }
+
     /// Whether the batch draws in any of the areas. No damage means everywhere.
     pub(crate) fn touches(&self, damage: Option<&[PixelArea]>) -> bool {
         fn any(primitives: &[impl Fingerprint], damage: &[PixelArea]) -> bool {
@@ -3090,6 +3127,41 @@ mod replay_verification {
         )
     }
 
+    fn verify_draw_stats() -> Result<(), String> {
+        let area = |left, right| PixelArea {
+            left,
+            top: 0.0,
+            right,
+            bottom: 64.0,
+        };
+        let whole = |drawn| UnchangedContentId { view: None, drawn };
+        let redraw = PrefixPicture::Redraw(vec![area(0.0, 64.0), area(128.0, 256.0)]);
+        let mut stats = DrawStats::default();
+        let mut previous = None;
+        for (picture, content) in [
+            (PrefixPicture::Draw, None),
+            (PrefixPicture::Draw, Some(whole(1))),
+            (PrefixPicture::Store, Some(content_id(2))),
+            (PrefixPicture::Reuse, Some(content_id(2))),
+            (redraw, Some(content_id(3))),
+        ] {
+            stats.count_frame(&picture, content, previous);
+            previous = content;
+        }
+        let expected = DrawStats {
+            frames: 5,
+            repaints: 3,
+            uncached: 2,
+            picture_draws: 2,
+            picture_stores: 1,
+            picture_redraws: 1,
+            picture_reuses: 1,
+            redrawn_pixels: 192 * 64,
+            ..DrawStats::default()
+        };
+        require(stats == expected, &format!("miscounted frames: {stats:?}"))
+    }
+
     fn verify_prefix_picture_cache() -> Result<(), String> {
         use PrefixPicture::{Draw, Reuse, Store};
         let mut cache = PrefixPictureCache::default();
@@ -3360,6 +3432,7 @@ mod replay_verification {
         verify_retainable_content()?;
         verify_prefix_picture_cache()?;
         verify_tile_damage()?;
+        verify_draw_stats()?;
         for scale in [1.0, 2.0] {
             for seed in 1..=12 {
                 let (previous, range) = source(scale, seed);

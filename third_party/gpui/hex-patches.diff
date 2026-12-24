@@ -2537,7 +2537,7 @@ index 0000000..cc321d8
 +    }
 +}
 diff --git a/src/platform/blade/blade_renderer.rs b/src/platform/blade/blade_renderer.rs
-index d00fbdc..894ff39 100644
+index d00fbdc..0e5df4b 100644
 --- a/src/platform/blade/blade_renderer.rs
 +++ b/src/platform/blade/blade_renderer.rs
 @@ -3,17 +3,22 @@
@@ -2546,10 +2546,10 @@ index d00fbdc..894ff39 100644
  use crate::{
 -    Background, Bounds, DevicePixels, GpuSpecs, MonochromeSprite, Path, Point, PolychromeSprite,
 -    PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline,
-+    ALL_DRAW_ORDERS, Background, Bounds, DevicePixels, DrawOrder, GpuSpecs, MonochromeSprite,
-+    PackedPaths, Path, PathPass, PixelArea, Point, PolychromeSprite, PrefixPicture,
-+    PrefixPictureCache, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline,
-+    path_copy_bounds,
++    ALL_DRAW_ORDERS, Background, Bounds, DevicePixels, DrawOrder, DrawStats, GpuSpecs,
++    MonochromeSprite, PackedPaths, Path, PathPass, PixelArea, Point, PolychromeSprite,
++    PrefixPicture, PrefixPictureCache, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
++    UnchangedContentId, Underline, path_copy_bounds,
  };
  use blade_graphics as gpu;
  use blade_util::{BufferBelt, BufferBeltDescriptor};
@@ -2608,7 +2608,7 @@ index d00fbdc..894ff39 100644
          gpu.destroy_render_pipeline(&mut self.underlines);
          gpu.destroy_render_pipeline(&mut self.mono_sprites);
          gpu.destroy_render_pipeline(&mut self.poly_sprites);
-@@ -336,10 +362,11 @@ pub struct BladeRenderer {
+@@ -336,10 +362,14 @@ pub struct BladeRenderer {
      atlas_sampler: gpu::Sampler,
      #[cfg(target_os = "macos")]
      core_video_texture_cache: CVMetalTextureCache,
@@ -2620,11 +2620,14 @@ index d00fbdc..894ff39 100644
 +    /// Smaller targets for packed paths, created when first used.
 +    packed_path_targets: [Option<PathTarget>; PACKED_TARGET_HEIGHT_DIVISORS.len()],
 +    picture_cache: PrefixPictureCache,
++    stats: DrawStats,
++    /// Retainable content of the latest frame.
++    latest_content: Option<UnchangedContentId>,
 +    picture: Option<RetainedPicture>,
      rendering_parameters: RenderingParameters,
  }
  
-@@ -385,22 +412,12 @@ impl BladeRenderer {
+@@ -385,22 +415,12 @@ impl BladeRenderer {
              ..Default::default()
          });
  
@@ -2653,7 +2656,7 @@ index d00fbdc..894ff39 100644
  
          #[cfg(target_os = "macos")]
          let core_video_texture_cache = unsafe {
-@@ -422,10 +439,10 @@ impl BladeRenderer {
+@@ -422,10 +442,12 @@ impl BladeRenderer {
              atlas_sampler,
              #[cfg(target_os = "macos")]
              core_video_texture_cache,
@@ -2664,11 +2667,13 @@ index d00fbdc..894ff39 100644
 +            path_target,
 +            packed_path_targets: Default::default(),
 +            picture_cache: PrefixPictureCache::default(),
++            stats: DrawStats::default(),
++            latest_content: None,
 +            picture: None,
              rendering_parameters,
          })
      }
-@@ -476,44 +493,24 @@ impl BladeRenderer {
+@@ -476,44 +498,24 @@ impl BladeRenderer {
  
          if always_resize || gpu_size != self.surface_config.size {
              self.wait_for_gpu();
@@ -2722,7 +2727,7 @@ index d00fbdc..894ff39 100644
              self.surface_config.transparent = transparent;
              self.gpu
                  .reconfigure_surface(&mut self.surface, self.surface_config);
-@@ -551,8 +548,10 @@ impl BladeRenderer {
+@@ -551,8 +553,10 @@ impl BladeRenderer {
      }
  
      #[cfg(target_os = "macos")]
@@ -2735,7 +2740,7 @@ index d00fbdc..894ff39 100644
      }
  
      #[cfg(target_os = "macos")]
-@@ -561,27 +560,25 @@ impl BladeRenderer {
+@@ -561,27 +565,25 @@ impl BladeRenderer {
      }
  
      #[profiling::function]
@@ -2771,7 +2776,7 @@ index d00fbdc..894ff39 100644
                  init_op: gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack),
                  finish_op: gpu::FinishOp::Store,
              }
-@@ -589,24 +586,26 @@ impl BladeRenderer {
+@@ -589,24 +591,26 @@ impl BladeRenderer {
          if let mut pass = self.command_encoder.render(
              "rasterize paths",
              gpu::RenderTargetSet {
@@ -2803,7 +2808,7 @@ index d00fbdc..894ff39 100644
                  }));
              }
              let vertex_buf = unsafe { self.instance_belt.alloc_typed(&vertices, &self.gpu) };
-@@ -623,20 +622,20 @@ impl BladeRenderer {
+@@ -623,23 +627,27 @@ impl BladeRenderer {
  
      pub fn destroy(&mut self) {
          self.wait_for_gpu();
@@ -2832,7 +2837,14 @@ index d00fbdc..894ff39 100644
          }
      }
  
-@@ -649,7 +648,283 @@ impl BladeRenderer {
++    pub(crate) fn draw_stats(&self) -> DrawStats {
++        self.stats
++    }
++
+     pub fn draw(&mut self, scene: &Scene) {
+         self.command_encoder.start();
+         self.atlas.before_frame(&mut self.command_encoder);
+@@ -649,7 +657,288 @@ impl BladeRenderer {
              self.surface.acquire_frame()
          };
          self.command_encoder.init_texture(frame.texture());
@@ -2844,7 +2856,7 @@ index d00fbdc..894ff39 100644
 +        profiling::scope!("finish");
 +        self.instance_belt.flush(&sync_point);
 +        self.atlas.after_frame(&sync_point);
-+
+ 
 +        self.wait_for_gpu();
 +        self.last_sync_point = Some(sync_point);
 +    }
@@ -2988,7 +3000,7 @@ index d00fbdc..894ff39 100644
 +            self.gpu.destroy_texture(texture);
 +        }
 +    }
- 
++
 +    /// Draws `scene`, keeping the pixels of its retainable content between frames
 +    /// so that later frames copy them and draw only what follows.
 +    fn encode_scene(&mut self, scene: &Scene, target_view: gpu::TextureView) {
@@ -2999,6 +3011,10 @@ index d00fbdc..894ff39 100644
 +            .next_frame(content.map(|content| content.id), || {
 +                scene.tile_fingerprints(content?, size.width, size.height)
 +            });
++        let id = content.map(|content| content.id);
++        self.stats.count_frame(&update, id, self.latest_content);
++        self.stats.window_pixels = u64::from(size.width) * u64::from(size.height);
++        self.latest_content = id;
 +        if !self.picture_cache.holds_picture() {
 +            // `draw` and `render_to_rgba` wait for each frame they submit.
 +            self.destroy_picture_texture();
@@ -3094,6 +3110,7 @@ index d00fbdc..894ff39 100644
 +                .paths
 +                .partition_point(|path| path.order < orders.start);
 +            let paths = scene.paths[start..].iter();
++            self.stats.packed_path_passes += 1;
 +            self.rasterize_paths(target, paths.zip(packed.path_offsets.iter().copied()));
 +            return Some((packed, target));
 +        }
@@ -3116,7 +3133,7 @@ index d00fbdc..894ff39 100644
          let globals = GlobalParams {
              viewport_size: [
                  self.surface_config.size.width as f32,
-@@ -662,20 +937,79 @@ impl BladeRenderer {
+@@ -662,20 +951,81 @@ impl BladeRenderer {
              pad: 0,
          };
  
@@ -3132,6 +3149,7 @@ index d00fbdc..894ff39 100644
 +        let mut rasterized_batches = 0;
 +        if let Some(path_pass) = path_passes.next() {
 +            rasterized_batches = path_pass.batches;
++            self.stats.path_passes += 1;
 +            self.rasterize_paths(self.path_target, unmoved(scene, &path_pass));
 +        }
 +        let mut path_batch = 0;
@@ -3196,10 +3214,11 @@ index d00fbdc..894ff39 100644
 +            if !batch.touches(damage) {
 +                continue;
 +            }
++            self.stats.primitives += batch.len() as u64;
              match batch {
                  PrimitiveBatch::Quads(quads) => {
                      let instance_buf = unsafe { self.instance_belt.alloc_typed(quads, &self.gpu) };
-@@ -687,7 +1021,7 @@ impl BladeRenderer {
+@@ -687,7 +1037,7 @@ impl BladeRenderer {
                              b_quads: instance_buf,
                          },
                      );
@@ -3208,7 +3227,7 @@ index d00fbdc..894ff39 100644
                  }
                  PrimitiveBatch::Shadows(shadows) => {
                      let instance_buf =
-@@ -700,63 +1034,94 @@ impl BladeRenderer {
+@@ -700,63 +1050,95 @@ impl BladeRenderer {
                              b_shadows: instance_buf,
                          },
                      );
@@ -3290,6 +3309,7 @@ index d00fbdc..894ff39 100644
 +                    {
 +                        rasterized_batches = path_pass.batches;
 +                        drop(pass);
++                        self.stats.path_passes += 1;
 +                        self.rasterize_paths(self.path_target, unmoved(scene, &path_pass));
 +                        pass = self.command_encoder.render(
 +                            "main",
@@ -3346,7 +3366,7 @@ index d00fbdc..894ff39 100644
                  }
                  PrimitiveBatch::Underlines(underlines) => {
                      let instance_buf =
-@@ -769,7 +1134,7 @@ impl BladeRenderer {
+@@ -769,7 +1151,7 @@ impl BladeRenderer {
                              b_underlines: instance_buf,
                          },
                      );
@@ -3355,7 +3375,7 @@ index d00fbdc..894ff39 100644
                  }
                  PrimitiveBatch::MonochromeSprites {
                      texture_id,
-@@ -792,7 +1157,7 @@ impl BladeRenderer {
+@@ -792,7 +1174,7 @@ impl BladeRenderer {
                              b_mono_sprites: instance_buf,
                          },
                      );
@@ -3364,7 +3384,7 @@ index d00fbdc..894ff39 100644
                  }
                  PrimitiveBatch::PolychromeSprites {
                      texture_id,
-@@ -811,7 +1176,7 @@ impl BladeRenderer {
+@@ -811,7 +1193,7 @@ impl BladeRenderer {
                              b_poly_sprites: instance_buf,
                          },
                      );
@@ -3373,7 +3393,7 @@ index d00fbdc..894ff39 100644
                  }
                  PrimitiveBatch::Surfaces(surfaces) => {
                      let mut _encoder = pass.with(&self.pipelines.surfaces);
-@@ -905,27 +1270,113 @@ impl BladeRenderer {
+@@ -905,27 +1287,113 @@ impl BladeRenderer {
              }
          }
          drop(pass);
@@ -3496,7 +3516,7 @@ index d00fbdc..894ff39 100644
          format,
          size: gpu::Extent {
              width,
-@@ -942,7 +1393,7 @@ fn create_path_intermediate_texture(
+@@ -942,7 +1410,7 @@ fn create_path_intermediate_texture(
      let texture_view = gpu.create_texture_view(
          texture,
          gpu::TextureViewDesc {
@@ -5805,7 +5825,7 @@ index ee393fbce..2cff5508c 100644
      let path: *mut c_char = msg_send![url, fileSystemRepresentation];
      anyhow::ensure!(!path.is_null(), "url is not a file path: {}", unsafe {
 diff --git a/src/platform/mac/window.rs b/src/platform/mac/window.rs
-index 95efffa3e..18ffdc4e1 100644
+index 95efffa..7556ea1 100644
 --- a/src/platform/mac/window.rs
 +++ b/src/platform/mac/window.rs
 @@ -1,3 +1,5 @@
@@ -5814,9 +5834,15 @@ index 95efffa3e..18ffdc4e1 100644
  use super::{BoolExt, MacDisplay, NSRange, NSStringExt, ns_string, renderer};
  use crate::{
      AnyWindowHandle, Bounds, Capslock, DisplayLink, ExternalPaths, FileDropEvent,
-@@ -66,0 +69,2 @@
-+#[allow(non_upper_case_globals)]
+@@ -65,6 +67,8 @@ const NSWindowStyleMaskNonactivatingPanel: NSWindowStyleMask =
+ #[allow(non_upper_case_globals)]
+ const NSNormalWindowLevel: NSInteger = 0;
+ #[allow(non_upper_case_globals)]
 +const NSModalPanelWindowLevel: NSInteger = 8;
++#[allow(non_upper_case_globals)]
+ const NSPopUpWindowLevel: NSInteger = 101;
+ #[allow(non_upper_case_globals)]
+ const NSTrackingMouseEnteredAndExited: NSUInteger = 0x01;
 @@ -105,11 +109,21 @@ unsafe extern "C" {
  #[ctor]
  unsafe fn build_classes() {
@@ -6015,11 +6041,10 @@ index 95efffa3e..18ffdc4e1 100644
                  }
              });
              let block = block.copy();
-@@ -1308,0 +1419,17 @@
-+            }
-+        }
-+    }
-+
+@@ -1310,6 +1420,23 @@ impl PlatformWindow for MacWindow {
+         }
+     }
+ 
 +    fn set_modal_panel_level(&mut self, raised: bool) {
 +        let window = self.0.lock().native_window;
 +        let (from, to) = if raised {
@@ -6033,10 +6058,22 @@ index 95efffa3e..18ffdc4e1 100644
 +            let current: NSInteger = msg_send![window, level];
 +            if current == from {
 +                window.setLevel_(to);
-@@ -1474,6 +1601,19 @@ impl PlatformWindow for MacWindow {
++            }
++        }
++    }
++
+     fn set_edited(&mut self, edited: bool) {
+         unsafe {
+             let window = self.0.lock().native_window;
+@@ -1474,6 +1601,24 @@ impl PlatformWindow for MacWindow {
          this.renderer.draw(scene);
      }
  
++    #[cfg(feature = "macos-blade")]
++    fn draw_stats(&self) -> crate::DrawStats {
++        self.0.lock().renderer.draw_stats()
++    }
++
 +    fn capture_rgba(&self, scene: &crate::Scene) -> Result<(u32, u32, Vec<u8>), String> {
 +        #[cfg(feature = "macos-blade")]
 +        {
@@ -6053,7 +6090,10 @@ index 95efffa3e..18ffdc4e1 100644
      fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
          self.0.lock().renderer.sprite_atlas().clone()
      }
-@@ -1501,3 +1641,19 @@ impl PlatformWindow for MacWindow {
+@@ -1498,6 +1643,22 @@ impl PlatformWindow for MacWindow {
+             .detach()
+     }
+ 
 +    fn start_window_move(&self) {
 +        let window = self.0.lock().native_window;
 +        // SAFETY: GPUI owns this NSWindow on the main thread. Only hand off
@@ -6073,7 +6113,7 @@ index 95efffa3e..18ffdc4e1 100644
      fn titlebar_double_click(&self) {
          let this = self.0.lock();
          let window = this.native_window;
-@@ -1608,6 +1764,7 @@ extern "C" fn yes(_: &Object, _: Sel) -> BOOL {
+@@ -1608,6 +1769,7 @@ extern "C" fn yes(_: &Object, _: Sel) -> BOOL {
  
  extern "C" fn dealloc_window(this: &Object, _: Sel) {
      unsafe {
@@ -6081,7 +6121,7 @@ index 95efffa3e..18ffdc4e1 100644
          drop_window_state(this);
          let _: () = msg_send![super(this, class!(NSWindow)), dealloc];
      }
-@@ -1615,6 +1772,7 @@ extern "C" fn dealloc_window(this: &Object, _: Sel) {
+@@ -1615,6 +1777,7 @@ extern "C" fn dealloc_window(this: &Object, _: Sel) {
  
  extern "C" fn dealloc_view(this: &Object, _: Sel) {
      unsafe {
@@ -6089,7 +6129,7 @@ index 95efffa3e..18ffdc4e1 100644
          drop_window_state(this);
          let _: () = msg_send![super(this, class!(NSView)), dealloc];
      }
-@@ -2056,6 +2214,7 @@ extern "C" fn window_should_close(this: &Object, _: Sel, _: id) -> BOOL {
+@@ -2056,6 +2219,7 @@ extern "C" fn window_should_close(this: &Object, _: Sel, _: id) -> BOOL {
  }
  
  extern "C" fn close_window(this: &Object, _: Sel) {
@@ -6097,7 +6137,7 @@ index 95efffa3e..18ffdc4e1 100644
      unsafe {
          let close_callback = {
              let window_state = get_window_state(this);
-@@ -2292,13 +2451,14 @@ extern "C" fn attributed_substring_for_proposed_range(
+@@ -2292,13 +2456,14 @@ extern "C" fn attributed_substring_for_proposed_range(
          let selected_text = input_handler.text_for_range(range.clone(), &mut adjusted)?;
          if let Some(adjusted) = adjusted
              && adjusted != range
@@ -6113,7 +6153,7 @@ index 95efffa3e..18ffdc4e1 100644
          }
      })
      .flatten()
-@@ -2401,11 +2561,14 @@ extern "C" fn dragging_exited(this: &Object, _: Sel, _: id) {
+@@ -2401,11 +2566,14 @@ extern "C" fn dragging_exited(this: &Object, _: Sel, _: id) {
  extern "C" fn perform_drag_operation(this: &Object, _: Sel, dragging_info: id) -> BOOL {
      let window_state = unsafe { get_window_state(this) };
      let position = drag_event_position(&window_state, dragging_info);
@@ -6131,7 +6171,7 @@ index 95efffa3e..18ffdc4e1 100644
  }
  
  fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths> {
-@@ -2427,6 +2590,7 @@ fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths
+@@ -2427,6 +2595,7 @@ fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths
  
  extern "C" fn conclude_drag_operation(this: &Object, _: Sel, _: id) {
      let window_state = unsafe { get_window_state(this) };
@@ -6139,7 +6179,7 @@ index 95efffa3e..18ffdc4e1 100644
      send_new_event(
          &window_state,
          PlatformInput::FileDrop(FileDropEvent::Exited),
-@@ -2451,6 +2615,8 @@ async fn synthetic_drag(
+@@ -2451,6 +2620,8 @@ async fn synthetic_drag(
              } else {
                  break;
              }
@@ -6411,13 +6451,19 @@ index af71dfe..c741c0d 100644
          CursorStyle::ResizeUp
          | CursorStyle::ResizeDown
 diff --git a/src/platform.rs b/src/platform.rs
-index 047a005..2f2a29bdb 100644
+index 047a005..8445326 100644
 --- a/src/platform.rs
 +++ b/src/platform.rs
-@@ -0,0 +1,2 @@
+@@ -1,3 +1,5 @@
 +#[cfg(any(target_os = "macos", test))]
 +mod accessibility_bridge;
-@@ -221,0 +224,7 @@ pub(crate) trait Platform: 'static {
+ mod app_menu;
+ mod keyboard;
+ mod keystroke;
+@@ -219,6 +221,13 @@ pub(crate) trait Platform: 'static {
+         &self,
+         options: PathPromptOptions,
+     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>>;
 +    fn prompt_for_paths_with_directory(
 +        &self,
 +        options: PathPromptOptions,
@@ -6425,7 +6471,13 @@ index 047a005..2f2a29bdb 100644
 +    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
 +        self.prompt_for_paths(options)
 +    }
-@@ -231,0 +241,8 @@ pub(crate) trait Platform: 'static {
+     fn prompt_for_new_path(
+         &self,
+         directory: &Path,
+@@ -229,6 +238,14 @@ pub(crate) trait Platform: 'static {
+     fn open_with_system(&self, path: &Path);
+ 
+     fn on_quit(&self, callback: Box<dyn FnMut()>);
 +    /// Hex patch: consulted when the OS asks whether the app may terminate.
 +    /// The callback returns true when it defers the answer to
 +    /// [`Platform::reply_to_quit`]; false terminates immediately. Platforms
@@ -6434,7 +6486,13 @@ index 047a005..2f2a29bdb 100644
 +    /// Hex patch: answer a request deferred by the `on_should_quit` callback.
 +    /// Ignored when no request is pending.
 +    fn reply_to_quit(&self, _terminate: bool) {}
-@@ -491,0 +509,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn on_reopen(&self, callback: Box<dyn FnMut()>);
+ 
+     fn set_menus(&self, menus: Vec<Menu>, keymap: &Keymap);
+@@ -489,6 +506,14 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn is_fullscreen(&self) -> bool;
+     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>);
+     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>);
 +    fn publish_accessibility(&self, _nodes: Vec<crate::AccessibilityNode>, _refused: bool) {}
 +    /// Revoke before accepted close callbacks or UI-owned resources are released.
 +    fn revoke_accessibility(&self) {}
@@ -6443,13 +6501,35 @@ index 047a005..2f2a29bdb 100644
 +        _callback: Box<dyn FnMut(crate::AccessibilityRequest) -> bool>,
 +    ) {
 +    }
-@@ -500,0 +526,3 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
+     fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>);
+     fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>);
+@@ -498,7 +523,13 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn on_close(&self, callback: Box<dyn FnOnce()>);
+     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>);
+     fn draw(&self, scene: &Scene);
 +    fn capture_rgba(&self, _scene: &Scene) -> Result<(u32, u32, Vec<u8>), String> {
 +        Err("offscreen GPU frame capture is unsupported on this platform".into())
 +    }
-@@ -514,0 +543,1 @@
+     fn completed_frame(&self) {}
++    fn draw_stats(&self) -> crate::DrawStats {
++        crate::DrawStats::default()
++    }
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
+ 
+     // macOS specific methods
+@@ -512,6 +543,7 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+         false
+     }
+     fn set_edited(&mut self, _edited: bool) {}
 +    fn set_modal_panel_level(&mut self, _raised: bool) {}
-@@ -666 +695,7 @@ impl PlatformTextSystem for NoopTextSystem {
+     fn show_character_palette(&self) {}
+     fn titlebar_double_click(&self) {}
+     fn on_move_tab_to_new_window(&self, _callback: Box<dyn FnMut()>) {}
+@@ -663,7 +695,13 @@ impl PlatformTextSystem for NoopTextSystem {
+         Ok((raster_bounds.size, Vec::new()))
+     }
+ 
 -    fn layout_line(&self, text: &str, font_size: Pixels, _runs: &[FontRun]) -> LineLayout {
 +    fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
 +        let mut utf8_offset = 0;
@@ -6458,32 +6538,62 @@ index 047a005..2f2a29bdb 100644
 +            let _ = &text[utf8_offset..end];
 +            utf8_offset = end;
 +        }
-@@ -1228,0 +1264 @@ impl Default for WindowOptions {
+         let mut position = px(0.);
+         let metrics = self.font_metrics(FontId(0));
+         let em_width = font_size
+@@ -1226,6 +1264,7 @@ impl Default for WindowOptions {
+                 title: Default::default(),
+                 appears_transparent: Default::default(),
+                 traffic_light_position: Default::default(),
 +                hide_native_window_controls: Default::default(),
-@@ -1257,0 +1294,4 @@ pub struct TitlebarOptions {
+             }),
+             focus: true,
+             show: true,
+@@ -1255,6 +1294,10 @@ pub struct TitlebarOptions {
+ 
+     /// The position of the macOS traffic light buttons
+     pub traffic_light_position: Option<Point<Pixels>>,
 +
 +    /// Hide the standard macOS close, minimize, and zoom buttons.
 +    /// This does not change the native titlebar or window movement/resizing flags.
 +    pub hide_native_window_controls: bool,
-@@ -1411,0 +1452,4 @@ pub enum CursorStyle {
+ }
+ 
+ /// The kind of window to create
+@@ -1409,6 +1452,10 @@ pub enum CursorStyle {
+     /// The default cursor
+     Arrow,
+ 
 +    /// A persistent invisible cursor for a window-scoped pointer adjustment.
 +    /// macOS uses a transparent image, without changing NSCursor hide counts.
 +    Hidden,
 +
-@@ -1439,0 +1484,6 @@ pub enum CursorStyle {
+     /// A text input cursor
+     /// corresponds to the CSS cursor value `text`
+     IBeam,
+@@ -1437,10 +1484,20 @@ pub enum CursorStyle {
+     /// corresponds to the CSS cursor value `e-resize`
+     ResizeRight,
+ 
 +    /// A bracket cursor for trimming an item from its left edge.
 +    ResizeLeftBracket,
 +
 +    /// A bracket cursor for trimming an item from its right edge.
 +    ResizeRightBracket,
 +
-@@ -1443,0 +1494,4 @@ pub enum CursorStyle {
+     /// A resize cursor to the left and right
+     /// corresponds to the CSS cursor value `ew-resize`
+     ResizeLeftRight,
+ 
 +    /// Repeat/loop editing cursor. macOS caches original circular-arrow artwork;
 +    /// other platforms retain a horizontal resize fallback.
 +    Loop,
 +
+     /// A resize up cursor
+     /// corresponds to the CSS cursor value `n-resize`
+     ResizeUp,
 diff --git a/src/scene.rs b/src/scene.rs
-index 758d06e..fe6eaa4 100644
+index 758d06e..574fc9d 100644
 --- a/src/scene.rs
 +++ b/src/scene.rs
 @@ -5,14 +5,18 @@ use schemars::JsonSchema;
@@ -6492,8 +6602,8 @@ index 758d06e..fe6eaa4 100644
  use crate::{
 -    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
 -    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
-+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, EntityId, Hsla,
-+    Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
++    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, DrawStats, Edges,
++    EntityId, Hsla, Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
  };
 +use collections::FxHasher;
 +use smallvec::SmallVec;
@@ -6915,41 +7025,10 @@ index 758d06e..fe6eaa4 100644
          self.shadows.sort_by_key(|shadow| shadow.order);
          self.quads.sort_by_key(|quad| quad.order);
          self.paths.sort_by_key(|path| path.order);
-@@ -136,40 +469,863 @@ impl Scene {
+@@ -136,6 +469,171 @@ impl Scene {
          self.surfaces.sort_by_key(|surface| surface.order);
      }
  
--    #[cfg_attr(
--        all(
--            any(target_os = "linux", target_os = "freebsd"),
--            not(any(feature = "x11", feature = "wayland"))
--        ),
--        allow(dead_code)
--    )]
--    pub(crate) fn batches(&self) -> impl Iterator<Item = PrimitiveBatch<'_>> {
--        BatchIterator {
--            shadows: &self.shadows,
--            shadows_start: 0,
--            shadows_iter: self.shadows.iter().peekable(),
--            quads: &self.quads,
--            quads_start: 0,
--            quads_iter: self.quads.iter().peekable(),
--            paths: &self.paths,
--            paths_start: 0,
--            paths_iter: self.paths.iter().peekable(),
--            underlines: &self.underlines,
--            underlines_start: 0,
--            underlines_iter: self.underlines.iter().peekable(),
--            monochrome_sprites: &self.monochrome_sprites,
--            monochrome_sprites_start: 0,
--            monochrome_sprites_iter: self.monochrome_sprites.iter().peekable(),
--            polychrome_sprites: &self.polychrome_sprites,
--            polychrome_sprites_start: 0,
--            polychrome_sprites_iter: self.polychrome_sprites.iter().peekable(),
--            surfaces: &self.surfaces,
--            surfaces_start: 0,
--            surfaces_iter: self.surfaces.iter().peekable(),
--        }
 +    /// Paths with draw orders in `orders` that can each be rasterized in one pass.
 +    /// Leaves out path batches that do not touch `damage`, if there is any.
 +    ///
@@ -7115,13 +7194,14 @@ index 758d06e..fe6eaa4 100644
 +    }
 +
 +    /// Batches of the primitives whose draw orders are in `orders`.
-+    #[cfg_attr(
-+        all(
-+            any(target_os = "linux", target_os = "freebsd"),
-+            not(any(feature = "x11", feature = "wayland"))
-+        ),
-+        allow(dead_code)
-+    )]
+     #[cfg_attr(
+         all(
+             any(target_os = "linux", target_os = "freebsd"),
+@@ -143,31 +641,714 @@ impl Scene {
+         ),
+         allow(dead_code)
+     )]
+-    pub(crate) fn batches(&self) -> impl Iterator<Item = PrimitiveBatch<'_>> {
 +    pub(crate) fn batches_in(
 +        &self,
 +        orders: &Range<DrawOrder>,
@@ -7137,27 +7217,41 @@ index 758d06e..fe6eaa4 100644
 +            primitive.order
 +        });
 +        let surfaces = primitives_in(&self.surfaces, orders, |primitive| primitive.order);
-+        BatchIterator {
+         BatchIterator {
+-            shadows: &self.shadows,
 +            shadows,
-+            shadows_start: 0,
+             shadows_start: 0,
+-            shadows_iter: self.shadows.iter().peekable(),
+-            quads: &self.quads,
 +            shadows_iter: shadows.iter().peekable(),
 +            quads,
-+            quads_start: 0,
+             quads_start: 0,
+-            quads_iter: self.quads.iter().peekable(),
+-            paths: &self.paths,
 +            quads_iter: quads.iter().peekable(),
 +            paths,
-+            paths_start: 0,
+             paths_start: 0,
+-            paths_iter: self.paths.iter().peekable(),
+-            underlines: &self.underlines,
 +            paths_iter: paths.iter().peekable(),
 +            underlines,
-+            underlines_start: 0,
+             underlines_start: 0,
+-            underlines_iter: self.underlines.iter().peekable(),
+-            monochrome_sprites: &self.monochrome_sprites,
 +            underlines_iter: underlines.iter().peekable(),
 +            monochrome_sprites,
-+            monochrome_sprites_start: 0,
+             monochrome_sprites_start: 0,
+-            monochrome_sprites_iter: self.monochrome_sprites.iter().peekable(),
+-            polychrome_sprites: &self.polychrome_sprites,
 +            monochrome_sprites_iter: monochrome_sprites.iter().peekable(),
 +            polychrome_sprites,
-+            polychrome_sprites_start: 0,
+             polychrome_sprites_start: 0,
+-            polychrome_sprites_iter: self.polychrome_sprites.iter().peekable(),
+-            surfaces: &self.surfaces,
 +            polychrome_sprites_iter: polychrome_sprites.iter().peekable(),
 +            surfaces,
-+            surfaces_start: 0,
+             surfaces_start: 0,
+-            surfaces_iter: self.surfaces.iter().peekable(),
 +            surfaces_iter: surfaces.iter().peekable(),
 +        }
 +    }
@@ -7655,6 +7749,31 @@ index 758d06e..fe6eaa4 100644
 +    }
 +}
 +
++#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
++impl DrawStats {
++    /// Counts one frame. `previous` is the content of the frame before it.
++    pub(crate) fn count_frame(
++        &mut self,
++        picture: &PrefixPicture,
++        content: Option<UnchangedContentId>,
++        previous: Option<UnchangedContentId>,
++    ) {
++        self.frames += 1;
++        self.repaints += u64::from(content != previous);
++        self.uncached += u64::from(content.is_none_or(|content| content.view.is_none()));
++        match picture {
++            PrefixPicture::Draw => self.picture_draws += 1,
++            PrefixPicture::Store => self.picture_stores += 1,
++            PrefixPicture::Redraw(areas) => {
++                self.picture_redraws += 1;
++                let pixels: f32 = areas.iter().map(|area| area.width() * area.height()).sum();
++                self.redrawn_pixels += pixels as u64;
++            }
++            PrefixPicture::Reuse => self.picture_reuses += 1,
++        }
++    }
++}
++
 +/// Areas to redraw to turn `before` into `after`, if they are small and known.
 +fn damage(
 +    after: &Option<FingerprintedContent>,
@@ -7781,8 +7900,8 @@ index 758d06e..fe6eaa4 100644
 +                width: ScaledPixels(self.width()),
 +                height: ScaledPixels(self.height()),
 +            },
-+        }
-+    }
+         }
+     }
 +
 +    /// Non-finite edges compare false, so such areas never share a pass.
 +    fn is_disjoint(&self, other: &Self) -> bool {
@@ -7790,9 +7909,9 @@ index 758d06e..fe6eaa4 100644
 +            || other.right <= self.left
 +            || self.bottom <= other.top
 +            || other.bottom <= self.top
-     }
- }
- 
++    }
++}
++
 +fn finite_scene_bounds(bounds: &Bounds<ScaledPixels>) -> bool {
 +    let values = [
 +        bounds.origin.x.0,
@@ -7805,12 +7924,10 @@ index 758d06e..fe6eaa4 100644
 +    values.into_iter().all(f32::is_finite)
 +        && bounds.size.width.0 >= 0.0
 +        && bounds.size.height.0 >= 0.0
-+}
-+
+ }
+ 
  #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Default)]
- #[cfg_attr(
-     all(
-@@ -207,6 +1363,17 @@ pub(crate) enum Primitive {
+@@ -207,6 +1388,17 @@ pub(crate) enum Primitive {
  }
  
  impl Primitive {
@@ -7828,7 +7945,7 @@ index 758d06e..fe6eaa4 100644
      pub fn bounds(&self) -> &Bounds<ScaledPixels> {
          match self {
              Primitive::Shadow(shadow) => &shadow.bounds,
-@@ -219,6 +1386,13 @@ impl Primitive {
+@@ -219,6 +1411,13 @@ impl Primitive {
          }
      }
  
@@ -7842,12 +7959,24 @@ index 758d06e..fe6eaa4 100644
      pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
          match self {
              Primitive::Shadow(shadow) => &shadow.content_mask,
-@@ -448,6 +1622,31 @@ pub(crate) enum PrimitiveBatch<'a> {
+@@ -448,6 +1647,43 @@ pub(crate) enum PrimitiveBatch<'a> {
      Surfaces(&'a [PaintSurface]),
  }
  
 +#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
 +impl PrimitiveBatch<'_> {
++    pub(crate) fn len(&self) -> usize {
++        match self {
++            Self::Shadows(shadows) => shadows.len(),
++            Self::Quads(quads) => quads.len(),
++            Self::Paths(paths) => paths.len(),
++            Self::Underlines(underlines) => underlines.len(),
++            Self::MonochromeSprites { sprites, .. } => sprites.len(),
++            Self::PolychromeSprites { sprites, .. } => sprites.len(),
++            Self::Surfaces(surfaces) => surfaces.len(),
++        }
++    }
++
 +    /// Whether the batch draws in any of the areas. No damage means everywhere.
 +    pub(crate) fn touches(&self, damage: Option<&[PixelArea]>) -> bool {
 +        fn any(primitives: &[impl Fingerprint], damage: &[PixelArea]) -> bool {
@@ -7874,7 +8003,7 @@ index 758d06e..fe6eaa4 100644
  #[derive(Default, Debug, Clone)]
  #[repr(C)]
  pub(crate) struct Quad {
-@@ -628,6 +1827,34 @@ pub(crate) struct MonochromeSprite {
+@@ -628,6 +1864,34 @@ pub(crate) struct MonochromeSprite {
      pub transformation: TransformationMatrix,
  }
  
@@ -7909,7 +8038,7 @@ index 758d06e..fe6eaa4 100644
  impl From<MonochromeSprite> for Primitive {
      fn from(sprite: MonochromeSprite) -> Self {
          Primitive::MonochromeSprite(sprite)
-@@ -671,6 +1898,36 @@ impl From<PaintSurface> for Primitive {
+@@ -671,6 +1935,36 @@ impl From<PaintSurface> for Primitive {
  #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
  pub(crate) struct PathId(pub(crate) usize);
  
@@ -7946,7 +8075,7 @@ index 758d06e..fe6eaa4 100644
  /// A line made up of a series of vertices and control points.
  #[derive(Clone, Debug)]
  pub struct Path<P: Clone + Debug + Default + PartialEq> {
-@@ -678,7 +1935,8 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
+@@ -678,7 +1972,8 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
      pub(crate) order: DrawOrder,
      pub(crate) bounds: Bounds<P>,
      pub(crate) content_mask: ContentMask<P>,
@@ -7956,7 +8085,7 @@ index 758d06e..fe6eaa4 100644
      pub(crate) color: Background,
      start: Point<P>,
      current: Point<P>,
-@@ -691,7 +1949,7 @@ impl Path<Pixels> {
+@@ -691,7 +1986,7 @@ impl Path<Pixels> {
          Self {
              id: PathId(0),
              order: DrawOrder::default(),
@@ -7965,7 +8094,7 @@ index 758d06e..fe6eaa4 100644
              start,
              current: start,
              bounds: Bounds {
-@@ -711,11 +1969,8 @@ impl Path<Pixels> {
+@@ -711,11 +2006,8 @@ impl Path<Pixels> {
              order: self.order,
              bounds: self.bounds.scale(factor),
              content_mask: self.content_mask.scale(factor),
@@ -7979,7 +8108,7 @@ index 758d06e..fe6eaa4 100644
              start: self.start.map(|start| start.scale(factor)),
              current: self.current.scale(factor),
              contour_count: self.contour_count,
-@@ -780,17 +2035,18 @@ impl Path<Pixels> {
+@@ -780,17 +2072,18 @@ impl Path<Pixels> {
                  size: Default::default(),
              });
  
@@ -8001,7 +8130,7 @@ index 758d06e..fe6eaa4 100644
              xy_position: xy.2,
              st_position: st.2,
              content_mask: Default::default(),
-@@ -831,3 +2087,1551 @@ impl PathVertex<Pixels> {
+@@ -831,3 +2124,1587 @@ impl PathVertex<Pixels> {
          }
      }
  }
@@ -9008,6 +9137,41 @@ index 758d06e..fe6eaa4 100644
 +        )
 +    }
 +
++    fn verify_draw_stats() -> Result<(), String> {
++        let area = |left, right| PixelArea {
++            left,
++            top: 0.0,
++            right,
++            bottom: 64.0,
++        };
++        let whole = |drawn| UnchangedContentId { view: None, drawn };
++        let redraw = PrefixPicture::Redraw(vec![area(0.0, 64.0), area(128.0, 256.0)]);
++        let mut stats = DrawStats::default();
++        let mut previous = None;
++        for (picture, content) in [
++            (PrefixPicture::Draw, None),
++            (PrefixPicture::Draw, Some(whole(1))),
++            (PrefixPicture::Store, Some(content_id(2))),
++            (PrefixPicture::Reuse, Some(content_id(2))),
++            (redraw, Some(content_id(3))),
++        ] {
++            stats.count_frame(&picture, content, previous);
++            previous = content;
++        }
++        let expected = DrawStats {
++            frames: 5,
++            repaints: 3,
++            uncached: 2,
++            picture_draws: 2,
++            picture_stores: 1,
++            picture_redraws: 1,
++            picture_reuses: 1,
++            redrawn_pixels: 192 * 64,
++            ..DrawStats::default()
++        };
++        require(stats == expected, &format!("miscounted frames: {stats:?}"))
++    }
++
 +    fn verify_prefix_picture_cache() -> Result<(), String> {
 +        use PrefixPicture::{Draw, Reuse, Store};
 +        let mut cache = PrefixPictureCache::default();
@@ -9278,6 +9442,7 @@ index 758d06e..fe6eaa4 100644
 +        verify_retainable_content()?;
 +        verify_prefix_picture_cache()?;
 +        verify_tile_damage()?;
++        verify_draw_stats()?;
 +        for scale in [1.0, 2.0] {
 +            for seed in 1..=12 {
 +                let (previous, range) = source(scale, seed);
@@ -9749,7 +9914,7 @@ index 2179717..989cb1c 100644
      }
  }
 diff --git a/src/window.rs b/src/window.rs
-index 6d74a0e..66a6598 100644
+index 6d74a0e..49b7a4c 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -53,6 +53,9 @@ use util::post_inc;
@@ -10006,7 +10171,7 @@ index 6d74a0e..66a6598 100644
      modifiers: Modifiers,
      capslock: Capslock,
      scale_factor: f32,
-@@ -860,6 +970,8 @@ pub struct Window {
+@@ -860,9 +970,12 @@ pub struct Window {
      appearance: WindowAppearance,
      pub(crate) appearance_observers: SubscriberSet<(), AnyObserver>,
      active: Rc<Cell<bool>>,
@@ -10015,7 +10180,11 @@ index 6d74a0e..66a6598 100644
      hovered: Rc<Cell<bool>>,
      pub(crate) needs_present: Rc<Cell<bool>>,
      pub(crate) last_input_timestamp: Rc<Cell<Instant>>,
-@@ -872,6 +984,7 @@ pub struct Window {
++    pointer_moves: u64,
+     pub(crate) refreshing: bool,
+     pub(crate) activation_observers: SubscriberSet<(), AnyObserver>,
+     pub(crate) focus: Option<FocusId>,
+@@ -872,6 +985,7 @@ pub struct Window {
      pub(crate) pending_input_observers: SubscriberSet<(), AnyObserver>,
      prompt: Option<RenderablePromptHandle>,
      pub(crate) client_inset: Option<Pixels>,
@@ -10023,7 +10192,7 @@ index 6d74a0e..66a6598 100644
      #[cfg(any(feature = "inspector", debug_assertions))]
      inspector: Option<Entity<Inspector>>,
  }
-@@ -1034,12 +1147,11 @@ impl Window {
+@@ -1034,12 +1148,11 @@ impl Window {
                          .log_err();
                  }
  
@@ -10041,7 +10210,7 @@ index 6d74a0e..66a6598 100644
  
                  if invalidator.is_dirty() || request_frame_options.force_render {
                      measure("frame duration", || {
-@@ -1052,9 +1164,13 @@ impl Window {
+@@ -1052,9 +1165,13 @@ impl Window {
                              })
                              .log_err();
                      })
@@ -10057,7 +10226,7 @@ index 6d74a0e..66a6598 100644
                          .log_err();
                  }
  
-@@ -1095,6 +1211,13 @@ impl Window {
+@@ -1095,6 +1212,13 @@ impl Window {
                  handle
                      .update(&mut cx, |_, window, cx| {
                          window.active.set(active);
@@ -10071,7 +10240,7 @@ index 6d74a0e..66a6598 100644
                          window.modifiers = window.platform_window.modifiers();
                          window.capslock = window.platform_window.capslock();
                          window
-@@ -1121,11 +1244,27 @@ impl Window {
+@@ -1121,11 +1245,27 @@ impl Window {
                      .log_err();
              }
          }));
@@ -10100,7 +10269,7 @@ index 6d74a0e..66a6598 100644
                      .log_err()
                      .unwrap_or(DispatchEventResult::default())
              })
-@@ -1208,6 +1347,7 @@ impl Window {
+@@ -1208,6 +1348,7 @@ impl Window {
              handle,
              invalidator,
              removed: false,
@@ -10108,7 +10277,7 @@ index 6d74a0e..66a6598 100644
              platform_window,
              display_id,
              sprite_atlas,
-@@ -1236,6 +1376,10 @@ impl Window {
+@@ -1236,6 +1377,10 @@ impl Window {
              default_prevented: true,
              mouse_position,
              mouse_hit_test: HitTest::default(),
@@ -10119,7 +10288,7 @@ index 6d74a0e..66a6598 100644
              modifiers,
              capslock,
              scale_factor,
-@@ -1243,6 +1387,8 @@ impl Window {
+@@ -1243,9 +1388,12 @@ impl Window {
              appearance,
              appearance_observers: SubscriberSet::new(),
              active,
@@ -10128,7 +10297,11 @@ index 6d74a0e..66a6598 100644
              hovered,
              needs_present,
              last_input_timestamp,
-@@ -1256,6 +1402,7 @@ impl Window {
++            pointer_moves: 0,
+             refreshing: false,
+             activation_observers: SubscriberSet::new(),
+             focus: None,
+@@ -1256,6 +1404,7 @@ impl Window {
              prompt: None,
              client_inset: None,
              image_cache_stack: Vec::new(),
@@ -10136,7 +10309,48 @@ index 6d74a0e..66a6598 100644
              #[cfg(any(feature = "inspector", debug_assertions))]
              inspector: None,
          })
-@@ -1371,8 +1518,17 @@ impl Window {
+@@ -1275,6 +1424,40 @@ pub(crate) struct DispatchEventResult {
+     pub default_prevented: bool,
+ }
+ 
++/// Running totals of what drawing a window has cost. A platform that does not
++/// count leaves its totals at zero.
++#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
++pub struct DrawStats {
++    /// Scenes built. Frames beyond these showed an earlier scene again.
++    pub scenes: u64,
++    /// Pointer movements received.
++    pub pointer_moves: u64,
++    /// Frames drawn by the GPU.
++    pub frames: u64,
++    /// Frames whose retainable content was painted anew.
++    pub repaints: u64,
++    /// Frames without a cached view below the rest.
++    pub uncached: u64,
++    /// Frames that drew everything without the retained picture.
++    pub picture_draws: u64,
++    /// Frames that drew the retained picture anew.
++    pub picture_stores: u64,
++    /// Frames that redrew parts of the retained picture.
++    pub picture_redraws: u64,
++    /// Frames that only copied the retained picture.
++    pub picture_reuses: u64,
++    /// Pixels redrawn in parts of the retained picture.
++    pub redrawn_pixels: u64,
++    /// Pixels of the window in the latest frame.
++    pub window_pixels: u64,
++    /// Boxes, glyphs, shapes and other primitives submitted.
++    pub primitives: u64,
++    /// Passes that antialiased shapes in a window-sized texture.
++    pub path_passes: u64,
++    /// Passes that antialiased shapes in a smaller texture.
++    pub packed_path_passes: u64,
++}
++
+ /// Indicates which region of the window is visible. Content falling outside of this mask will not be
+ /// rendered. Currently, only rectangular content masks are supported, but we give the mask its own type
+ /// to leave room to support more complex shapes in the future.
+@@ -1371,8 +1554,17 @@ impl Window {
          }
      }
  
@@ -10154,7 +10368,7 @@ index 6d74a0e..66a6598 100644
          self.removed = true;
      }
  
-@@ -1791,6 +1947,27 @@ impl Window {
+@@ -1791,6 +1983,27 @@ impl Window {
              .set_background_appearance(background_appearance);
      }
  
@@ -10182,7 +10396,7 @@ index 6d74a0e..66a6598 100644
      /// Mark the window as dirty at the platform level.
      pub fn set_window_edited(&mut self, edited: bool) {
          self.platform_window.set_edited(edited);
-@@ -1908,6 +2085,61 @@ impl Window {
+@@ -1908,6 +2121,61 @@ impl Window {
          self.platform_window.completed_frame();
      }
  
@@ -10244,7 +10458,7 @@ index 6d74a0e..66a6598 100644
      /// Produces a new frame and assigns it to `rendered_frame`. To actually show
      /// the contents of the new [`Scene`], use [`Self::present`].
      #[profiling::function]
-@@ -1922,6 +2154,7 @@ impl Window {
+@@ -1922,6 +2190,7 @@ impl Window {
          if let Some(input_handler) = self.platform_window.take_input_handler() {
              self.rendered_frame.input_handlers.push(Some(input_handler));
          }
@@ -10252,7 +10466,7 @@ index 6d74a0e..66a6598 100644
          self.draw_roots(cx);
          self.dirty_views.clear();
          self.next_frame.window_active = self.active.get();
-@@ -1935,12 +2168,18 @@ impl Window {
+@@ -1935,12 +2204,18 @@ impl Window {
          self.layout_engine.as_mut().unwrap().clear();
          self.text_system().finish_frame();
          self.next_frame.finish(&mut self.rendered_frame);
@@ -10271,7 +10485,7 @@ index 6d74a0e..66a6598 100644
          let current_focus_path = self.rendered_frame.focus_path();
          let current_window_active = self.rendered_frame.window_active;
  
-@@ -1975,6 +2214,31 @@ impl Window {
+@@ -1975,6 +2250,31 @@ impl Window {
          self.reset_cursor_style(cx);
          self.refreshing = false;
          self.invalidator.set_phase(DrawPhase::None);
@@ -10303,7 +10517,7 @@ index 6d74a0e..66a6598 100644
          self.needs_present.set(true);
  
          ArenaClearNeeded
-@@ -2003,6 +2267,14 @@ impl Window {
+@@ -2003,6 +2303,14 @@ impl Window {
          self.invalidator.replace_views(views);
      }
  
@@ -10318,7 +10532,7 @@ index 6d74a0e..66a6598 100644
      #[profiling::function]
      fn present(&self) {
          self.platform_window.draw(&self.rendered_frame.scene);
-@@ -2010,6 +2282,15 @@ impl Window {
+@@ -2010,6 +2318,24 @@ impl Window {
          profiling::finish_frame!();
      }
  
@@ -10331,10 +10545,19 @@ index 6d74a0e..66a6598 100644
 +        result
 +    }
 +
++    /// What drawing this window has cost since it opened.
++    pub fn draw_stats(&self) -> DrawStats {
++        DrawStats {
++            scenes: self.rendered_frame.generation,
++            pointer_moves: self.pointer_moves,
++            ..self.platform_window.draw_stats()
++        }
++    }
++
      fn draw_roots(&mut self, cx: &mut App) {
          self.invalidator.set_phase(DrawPhase::Prepaint);
          self.tooltip_bounds.take();
-@@ -2074,11 +2355,11 @@ impl Window {
+@@ -2074,11 +2400,11 @@ impl Window {
          self.paint_deferred_draws(&sorted_deferred_draws, cx);
  
          if let Some(mut prompt_element) = prompt_element {
@@ -10348,7 +10571,7 @@ index 6d74a0e..66a6598 100644
          }
  
          #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -2086,6 +2367,11 @@ impl Window {
+@@ -2086,6 +2412,11 @@ impl Window {
      }
  
      fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
@@ -10360,7 +10583,7 @@ index 6d74a0e..66a6598 100644
          // Use indexing instead of iteration to avoid borrowing self for the duration of the loop.
          for tooltip_request_index in (0..self.next_frame.tooltip_requests.len()).rev() {
              let Some(Some(tooltip_request)) = self
-@@ -2204,6 +2490,8 @@ impl Window {
+@@ -2204,6 +2535,8 @@ impl Window {
                  .set_active_node(deferred_draw.parent_node);
  
              let paint_start = self.paint_index();
@@ -10369,7 +10592,7 @@ index 6d74a0e..66a6598 100644
              if let Some(element) = deferred_draw.element.as_mut() {
                  self.with_rendered_view(deferred_draw.current_view, |window| {
                      element.paint(window, cx);
-@@ -2213,6 +2501,23 @@ impl Window {
+@@ -2213,6 +2546,23 @@ impl Window {
              }
              let paint_end = self.paint_index();
              deferred_draw.paint_range = paint_start..paint_end;
@@ -10393,7 +10616,7 @@ index 6d74a0e..66a6598 100644
          }
          self.next_frame.deferred_draws = deferred_draws;
          self.element_id_stack.clear();
-@@ -2220,6 +2525,7 @@ impl Window {
+@@ -2220,6 +2570,7 @@ impl Window {
  
      pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
          PrepaintStateIndex {
@@ -10401,7 +10624,7 @@ index 6d74a0e..66a6598 100644
              hitboxes_index: self.next_frame.hitboxes.len(),
              tooltips_index: self.next_frame.tooltip_requests.len(),
              deferred_draws_index: self.next_frame.deferred_draws.len(),
-@@ -2230,6 +2536,14 @@ impl Window {
+@@ -2230,6 +2581,14 @@ impl Window {
      }
  
      pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
@@ -10416,7 +10639,7 @@ index 6d74a0e..66a6598 100644
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
-@@ -2260,20 +2574,30 @@ impl Window {
+@@ -2260,20 +2619,30 @@ impl Window {
              self.next_frame.focus = self.focus;
          }
  
@@ -10457,7 +10680,7 @@ index 6d74a0e..66a6598 100644
                  }),
          );
      }
-@@ -2282,15 +2606,66 @@ impl Window {
+@@ -2282,15 +2651,66 @@ impl Window {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
              mouse_listeners_index: self.next_frame.mouse_listeners.len(),
@@ -10524,7 +10747,7 @@ index 6d74a0e..66a6598 100644
          self.next_frame.cursor_styles.extend(
              self.rendered_frame.cursor_styles
                  [range.start.cursor_styles_index..range.end.cursor_styles_index]
-@@ -2328,6 +2703,40 @@ impl Window {
+@@ -2328,6 +2748,40 @@ impl Window {
          );
      }
  
@@ -10565,7 +10788,7 @@ index 6d74a0e..66a6598 100644
      /// Push a text style onto the stack, and call a function with that style active.
      /// Use [`Window::text_style`] to get the current, combined text style. This method
      /// should only be called as part of element drawing.
-@@ -2458,6 +2867,9 @@ impl Window {
+@@ -2458,6 +2912,9 @@ impl Window {
          let index = self.prepaint_index();
          let result = f(self);
          if result.is_err() {
@@ -10575,7 +10798,7 @@ index 6d74a0e..66a6598 100644
              self.next_frame.hitboxes.truncate(index.hitboxes_index);
              self.next_frame
                  .tooltip_requests
-@@ -2547,6 +2959,13 @@ impl Window {
+@@ -2547,6 +3004,13 @@ impl Window {
          self.element_opacity
      }
  
@@ -10589,7 +10812,7 @@ index 6d74a0e..66a6598 100644
      /// Obtain the current content mask. This method should only be called during element drawing.
      pub fn content_mask(&self) -> ContentMask<Pixels> {
          self.invalidator.debug_assert_paint_or_prepaint();
-@@ -2764,6 +3183,7 @@ impl Window {
+@@ -2764,6 +3228,7 @@ impl Window {
          self.next_frame.deferred_draws.push(DeferredDraw {
              current_view: self.current_view(),
              parent_node,
@@ -10597,7 +10820,7 @@ index 6d74a0e..66a6598 100644
              element_id_stack: self.element_id_stack.clone(),
              text_style_stack: self.text_style_stack.clone(),
              priority,
-@@ -2800,6 +3220,26 @@ impl Window {
+@@ -2800,6 +3265,26 @@ impl Window {
          result
      }
  
@@ -10624,7 +10847,7 @@ index 6d74a0e..66a6598 100644
      /// Paint one or more drop shadows into the scene for the next frame at the current z-index.
      ///
      /// This method should only be called as part of the paint phase of element drawing.
-@@ -2952,6 +3392,31 @@ impl Window {
+@@ -2952,6 +3437,31 @@ impl Window {
          glyph_id: GlyphId,
          font_size: Pixels,
          color: Hsla,
@@ -10656,7 +10879,7 @@ index 6d74a0e..66a6598 100644
      ) -> Result<()> {
          self.invalidator.debug_assert_paint();
  
-@@ -2986,6 +3451,15 @@ impl Window {
+@@ -2986,6 +3496,15 @@ impl Window {
                  size: tile.bounds.size.map(Into::into),
              };
              let content_mask = self.content_mask().scale(scale_factor);
@@ -10672,7 +10895,7 @@ index 6d74a0e..66a6598 100644
              self.next_frame.scene.insert_primitive(MonochromeSprite {
                  order: 0,
                  pad: 0,
-@@ -2993,7 +3467,7 @@ impl Window {
+@@ -2993,7 +3512,7 @@ impl Window {
                  content_mask,
                  color: color.opacity(element_opacity),
                  tile,
@@ -10681,7 +10904,7 @@ index 6d74a0e..66a6598 100644
              });
          }
          Ok(())
-@@ -3413,6 +3887,67 @@ impl Window {
+@@ -3413,6 +3932,67 @@ impl Window {
          }
      }
  
@@ -10749,7 +10972,7 @@ index 6d74a0e..66a6598 100644
      /// Register a mouse event listener on the window for the next frame. The type of event
      /// is determined by the first parameter of the given listener. When the next frame is rendered
      /// the listener will be cleared.
-@@ -3524,14 +4059,28 @@ impl Window {
+@@ -3524,14 +4104,28 @@ impl Window {
          subscription
      }
  
@@ -10785,7 +11008,7 @@ index 6d74a0e..66a6598 100644
          }
      }
  
-@@ -3576,6 +4125,188 @@ impl Window {
+@@ -3576,15 +4170,257 @@ impl Window {
              .unwrap_or_else(|| action.name().to_string())
      }
  
@@ -10974,7 +11197,12 @@ index 6d74a0e..66a6598 100644
      /// Dispatch a mouse or keyboard event on the window.
      #[profiling::function]
      pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-@@ -3585,6 +4316,63 @@ impl Window {
+         self.last_input_timestamp.set(Instant::now());
++        if matches!(event, PlatformInput::MouseMove(_)) {
++            self.pointer_moves = self.pointer_moves.wrapping_add(1);
++        }
+         // Handlers may set this to false by calling `stop_propagation`.
+         cx.propagate_event = true;
          // Handlers may set this to true by calling `prevent_default`.
          self.default_prevented = false;
  
@@ -11038,7 +11266,7 @@ index 6d74a0e..66a6598 100644
          let event = match event {
              // Track the mouse position with our own state, since accessing the platform
              // API for the mouse position can only occur on the main thread.
-@@ -3633,7 +4421,7 @@ impl Window {
+@@ -3633,7 +4469,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -11047,7 +11275,7 @@ index 6d74a0e..66a6598 100644
                      })
                  }
                  FileDropEvent::Pending { position } => {
-@@ -3641,7 +4429,7 @@ impl Window {
+@@ -3641,7 +4477,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -11056,7 +11284,7 @@ index 6d74a0e..66a6598 100644
                      })
                  }
                  FileDropEvent::Submit { position } => {
-@@ -3650,37 +4438,100 @@ impl Window {
+@@ -3650,37 +4486,100 @@ impl Window {
                      PlatformInput::MouseUp(MouseUpEvent {
                          button: MouseButton::Left,
                          position,
@@ -11160,7 +11388,7 @@ index 6d74a0e..66a6598 100644
          #[cfg(any(feature = "inspector", debug_assertions))]
          if self.is_inspector_picking(cx) {
              self.handle_inspector_mouse_event(event, cx);
-@@ -3688,25 +4539,59 @@ impl Window {
+@@ -3688,25 +4587,59 @@ impl Window {
              return;
          }
  
@@ -11230,7 +11458,7 @@ index 6d74a0e..66a6598 100644
                  }
              }
          }
-@@ -4448,6 +5333,12 @@ impl Window {
+@@ -4448,6 +5381,12 @@ impl Window {
          false
      }
  
@@ -11243,7 +11471,7 @@ index 6d74a0e..66a6598 100644
      /// Executes the provided function with mutable access to an inspector state.
      #[cfg(any(feature = "inspector", debug_assertions))]
      pub fn with_inspector_state<T: 'static, R>(
-@@ -5101,3 +5992,45 @@ pub fn outline(
+@@ -5101,3 +6040,45 @@ pub fn outline(
          border_style,
      }
  }

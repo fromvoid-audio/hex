@@ -3,10 +3,10 @@
 
 use super::{BladeAtlas, BladeContext};
 use crate::{
-    ALL_DRAW_ORDERS, Background, Bounds, DevicePixels, DrawOrder, GpuSpecs, MonochromeSprite,
-    PackedPaths, Path, PathPass, PixelArea, Point, PolychromeSprite, PrefixPicture,
-    PrefixPictureCache, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline,
-    path_copy_bounds,
+    ALL_DRAW_ORDERS, Background, Bounds, DevicePixels, DrawOrder, DrawStats, GpuSpecs,
+    MonochromeSprite, PackedPaths, Path, PathPass, PixelArea, Point, PolychromeSprite,
+    PrefixPicture, PrefixPictureCache, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
+    UnchangedContentId, Underline, path_copy_bounds,
 };
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
@@ -366,6 +366,9 @@ pub struct BladeRenderer {
     /// Smaller targets for packed paths, created when first used.
     packed_path_targets: [Option<PathTarget>; PACKED_TARGET_HEIGHT_DIVISORS.len()],
     picture_cache: PrefixPictureCache,
+    stats: DrawStats,
+    /// Retainable content of the latest frame.
+    latest_content: Option<UnchangedContentId>,
     picture: Option<RetainedPicture>,
     rendering_parameters: RenderingParameters,
 }
@@ -442,6 +445,8 @@ impl BladeRenderer {
             path_target,
             packed_path_targets: Default::default(),
             picture_cache: PrefixPictureCache::default(),
+            stats: DrawStats::default(),
+            latest_content: None,
             picture: None,
             rendering_parameters,
         })
@@ -639,6 +644,10 @@ impl BladeRenderer {
         }
     }
 
+    pub(crate) fn draw_stats(&self) -> DrawStats {
+        self.stats
+    }
+
     pub fn draw(&mut self, scene: &Scene) {
         self.command_encoder.start();
         self.atlas.before_frame(&mut self.command_encoder);
@@ -811,6 +820,10 @@ impl BladeRenderer {
             .next_frame(content.map(|content| content.id), || {
                 scene.tile_fingerprints(content?, size.width, size.height)
             });
+        let id = content.map(|content| content.id);
+        self.stats.count_frame(&update, id, self.latest_content);
+        self.stats.window_pixels = u64::from(size.width) * u64::from(size.height);
+        self.latest_content = id;
         if !self.picture_cache.holds_picture() {
             // `draw` and `render_to_rgba` wait for each frame they submit.
             self.destroy_picture_texture();
@@ -906,6 +919,7 @@ impl BladeRenderer {
                 .paths
                 .partition_point(|path| path.order < orders.start);
             let paths = scene.paths[start..].iter();
+            self.stats.packed_path_passes += 1;
             self.rasterize_paths(target, paths.zip(packed.path_offsets.iter().copied()));
             return Some((packed, target));
         }
@@ -949,6 +963,7 @@ impl BladeRenderer {
         let mut rasterized_batches = 0;
         if let Some(path_pass) = path_passes.next() {
             rasterized_batches = path_pass.batches;
+            self.stats.path_passes += 1;
             self.rasterize_paths(self.path_target, unmoved(scene, &path_pass));
         }
         let mut path_batch = 0;
@@ -1010,6 +1025,7 @@ impl BladeRenderer {
             if !batch.touches(damage) {
                 continue;
             }
+            self.stats.primitives += batch.len() as u64;
             match batch {
                 PrimitiveBatch::Quads(quads) => {
                     let instance_buf = unsafe { self.instance_belt.alloc_typed(quads, &self.gpu) };
@@ -1092,6 +1108,7 @@ impl BladeRenderer {
                     {
                         rasterized_batches = path_pass.batches;
                         drop(pass);
+                        self.stats.path_passes += 1;
                         self.rasterize_paths(self.path_target, unmoved(scene, &path_pass));
                         pass = self.command_encoder.render(
                             "main",
