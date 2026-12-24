@@ -2537,7 +2537,7 @@ index 0000000..cc321d8
 +    }
 +}
 diff --git a/src/platform/blade/blade_renderer.rs b/src/platform/blade/blade_renderer.rs
-index d00fbdc..80450d0 100644
+index d00fbdc..eab11ea 100644
 --- a/src/platform/blade/blade_renderer.rs
 +++ b/src/platform/blade/blade_renderer.rs
 @@ -3,17 +3,21 @@
@@ -2985,10 +2985,10 @@ index d00fbdc..80450d0 100644
 +        }
 +    }
 +
-+    /// Draws `scene`, keeping the pixels of its unchanged prefix between frames
++    /// Draws `scene`, keeping the pixels of its retainable content between frames
 +    /// so that later frames copy them and draw only what follows.
 +    fn encode_scene(&mut self, scene: &Scene, target_view: gpu::TextureView) {
-+        let prefix = scene.unchanged_prefix();
++        let prefix = scene.retainable_content();
 +        let picture = self
 +            .picture_cache
 +            .next_frame(prefix.map(|prefix| prefix.id));
@@ -6321,7 +6321,7 @@ index 047a005..2f2a29bdb 100644
 +    Loop,
 +
 diff --git a/src/scene.rs b/src/scene.rs
-index 758d06e..2f35eb4 100644
+index 758d06e..e535c66 100644
 --- a/src/scene.rs
 +++ b/src/scene.rs
 @@ -5,14 +5,16 @@ use schemars::JsonSchema;
@@ -6344,7 +6344,7 @@ index 758d06e..2f35eb4 100644
  };
  
  #[allow(non_camel_case_types, unused)]
-@@ -20,11 +22,30 @@ pub(crate) type PathVertex_ScaledPixels = PathVertex<ScaledPixels>;
+@@ -20,11 +22,31 @@ pub(crate) type PathVertex_ScaledPixels = PathVertex<ScaledPixels>;
  
  pub(crate) type DrawOrder = u32;
  
@@ -6373,10 +6373,11 @@ index 758d06e..2f35eb4 100644
 +    group_primitives: Vec<(Primitive, Bounds<ScaledPixels>)>,
 +    max_order: DrawOrder,
 +    unchanged_prefix: Option<UnchangedPrefix>,
++    drawn_frame: Option<u64>,
      pub(crate) shadows: Vec<Shadow>,
      pub(crate) quads: Vec<Quad>,
      pub(crate) paths: Vec<Path<ScaledPixels>>,
-@@ -37,8 +58,14 @@ pub(crate) struct Scene {
+@@ -37,8 +59,15 @@ pub(crate) struct Scene {
  impl Scene {
      pub fn clear(&mut self) {
          self.paint_operations.clear();
@@ -6388,10 +6389,11 @@ index 758d06e..2f35eb4 100644
 +        self.group_primitives.clear();
 +        self.max_order = 0;
 +        self.unchanged_prefix = None;
++        self.drawn_frame = None;
          self.paths.clear();
          self.shadows.clear();
          self.quads.clear();
-@@ -49,36 +76,186 @@ impl Scene {
+@@ -49,36 +78,208 @@ impl Scene {
      }
  
      pub fn len(&self) -> usize {
@@ -6567,12 +6569,34 @@ index 758d06e..2f35eb4 100644
 +    }
 +
 +    /// Content that is unchanged since an earlier scene, drawn below the rest.
++    #[cfg(any(test, feature = "test-support"))]
 +    pub(crate) fn unchanged_prefix(&self) -> Option<UnchangedPrefix> {
 +        self.unchanged_prefix
 +    }
 +
++    /// Identifies the finished scene, so a renderer may keep its pixels while
++    /// it is shown again. Each drawn scene of a window needs its own `frame`.
++    pub(crate) fn identify_drawn_frame(&mut self, frame: u64) {
++        self.drawn_frame = Some(frame);
++    }
++
++    /// The bottommost content a renderer may keep: a prefix that later scenes
++    /// share, or else the whole scene for when it is shown again.
++    #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
++    pub(crate) fn retainable_content(&self) -> Option<UnchangedPrefix> {
++        self.unchanged_prefix.or_else(|| {
++            // Platform surfaces can change without a repaint.
++            let drawn = self.drawn_frame.filter(|_| self.surfaces.is_empty())?;
++            Some(UnchangedPrefix {
++                id: UnchangedContentId { view: None, drawn },
++                end: self.max_order.checked_add(1)?,
++            })
++        })
++    }
++
 +    fn append_primitive(&mut self, mut primitive: Primitive, order: DrawOrder) {
 +        self.max_order = self.max_order.max(order);
++        self.drawn_frame = None;
 +        // Drawing outside the viewport is not ordered above the prefix.
 +        if self
 +            .unchanged_prefix
@@ -6583,7 +6607,7 @@ index 758d06e..2f35eb4 100644
          match &mut primitive {
              Primitive::Shadow(shadow) => {
                  shadow.order = order;
-@@ -115,6 +292,130 @@ impl Scene {
+@@ -115,6 +316,130 @@ impl Scene {
      }
  
      pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
@@ -6714,7 +6738,7 @@ index 758d06e..2f35eb4 100644
          for operation in &prev_scene.paint_operations[range] {
              match operation {
                  PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
-@@ -125,6 +426,7 @@ impl Scene {
+@@ -125,6 +450,7 @@ impl Scene {
      }
  
      pub fn finish(&mut self) {
@@ -6722,7 +6746,7 @@ index 758d06e..2f35eb4 100644
          self.shadows.sort_by_key(|shadow| shadow.order);
          self.quads.sort_by_key(|quad| quad.order);
          self.paths.sort_by_key(|path| path.order);
-@@ -136,6 +438,125 @@ impl Scene {
+@@ -136,6 +462,125 @@ impl Scene {
          self.surfaces.sort_by_key(|surface| surface.order);
      }
  
@@ -6848,7 +6872,7 @@ index 758d06e..2f35eb4 100644
      #[cfg_attr(
          all(
              any(target_os = "linux", target_os = "freebsd"),
-@@ -143,31 +564,257 @@ impl Scene {
+@@ -143,31 +588,275 @@ impl Scene {
          ),
          allow(dead_code)
      )]
@@ -6918,12 +6942,23 @@ index 758d06e..2f35eb4 100644
 +    &primitives[start..end]
 +}
 +
-+/// Identifies content that stays the same until its view paints again.
++/// Identifies content that stays the same until it is painted again.
 +#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 +pub(crate) struct UnchangedContentId {
-+    pub(crate) view: EntityId,
-+    /// Frame generation in which the view last painted.
-+    pub(crate) painted: u64,
++    /// The view that painted the content, or none for a whole scene.
++    pub(crate) view: Option<EntityId>,
++    /// Frame generation in which the content was painted.
++    pub(crate) drawn: u64,
++}
++
++#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
++impl UnchangedContentId {
++    /// Frames that must show the content before a renderer stores it. Storing
++    /// adds a window-sized copy. A scene drawn at half the display rate is
++    /// shown twice in a row without settling, so a whole scene waits longer.
++    fn frames_before_storing(self) -> u32 {
++        if self.view.is_some() { 1 } else { 2 }
++    }
 +}
 +
 +/// The primitives with draw orders below `end` are the content named by `id`.
@@ -6950,21 +6985,28 @@ index 758d06e..2f35eb4 100644
 +#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
 +pub(crate) struct PrefixPictureCache {
 +    previous: Option<UnchangedContentId>,
++    /// Frames in a row that showed `previous`.
++    shown_frames: u32,
 +    stored: Option<UnchangedContentId>,
 +    unused_frames: u32,
 +}
 +
 +#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
 +impl PrefixPictureCache {
-+    /// Storing costs a window-sized copy, so wait until two frames in a row
-+    /// carry the same content. Content that keeps changing is never stored.
++    /// Storing costs a window-sized copy, so wait until several frames in a
++    /// row carry the same content. Content that keeps changing is never stored.
 +    pub(crate) fn next_frame(&mut self, id: Option<UnchangedContentId>) -> PrefixPicture {
-+        let previous = std::mem::replace(&mut self.previous, id);
++        if self.previous != id {
++            self.previous = id;
++            self.shown_frames = 0;
++        }
++        let shown_before = self.shown_frames;
++        self.shown_frames = self.shown_frames.saturating_add(1);
 +        if id.is_some() && id == self.stored {
 +            self.unused_frames = 0;
 +            return PrefixPicture::Reuse;
 +        }
-+        if id.is_some() && id == previous {
++        if id.is_some_and(|id| shown_before >= id.frames_before_storing()) {
 +            self.unused_frames = 0;
 +            self.stored = id;
 +            return PrefixPicture::Store;
@@ -7121,7 +7163,7 @@ index 758d06e..2f35eb4 100644
  }
  
  #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Default)]
-@@ -207,6 +854,17 @@ pub(crate) enum Primitive {
+@@ -207,6 +896,17 @@ pub(crate) enum Primitive {
  }
  
  impl Primitive {
@@ -7139,7 +7181,7 @@ index 758d06e..2f35eb4 100644
      pub fn bounds(&self) -> &Bounds<ScaledPixels> {
          match self {
              Primitive::Shadow(shadow) => &shadow.bounds,
-@@ -219,6 +877,13 @@ impl Primitive {
+@@ -219,6 +919,13 @@ impl Primitive {
          }
      }
  
@@ -7153,7 +7195,7 @@ index 758d06e..2f35eb4 100644
      pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
          match self {
              Primitive::Shadow(shadow) => &shadow.content_mask,
-@@ -628,6 +1293,34 @@ pub(crate) struct MonochromeSprite {
+@@ -628,6 +1335,34 @@ pub(crate) struct MonochromeSprite {
      pub transformation: TransformationMatrix,
  }
  
@@ -7188,7 +7230,7 @@ index 758d06e..2f35eb4 100644
  impl From<MonochromeSprite> for Primitive {
      fn from(sprite: MonochromeSprite) -> Self {
          Primitive::MonochromeSprite(sprite)
-@@ -671,6 +1364,36 @@ impl From<PaintSurface> for Primitive {
+@@ -671,6 +1406,36 @@ impl From<PaintSurface> for Primitive {
  #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
  pub(crate) struct PathId(pub(crate) usize);
  
@@ -7225,7 +7267,7 @@ index 758d06e..2f35eb4 100644
  /// A line made up of a series of vertices and control points.
  #[derive(Clone, Debug)]
  pub struct Path<P: Clone + Debug + Default + PartialEq> {
-@@ -678,7 +1401,8 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
+@@ -678,7 +1443,8 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
      pub(crate) order: DrawOrder,
      pub(crate) bounds: Bounds<P>,
      pub(crate) content_mask: ContentMask<P>,
@@ -7235,7 +7277,7 @@ index 758d06e..2f35eb4 100644
      pub(crate) color: Background,
      start: Point<P>,
      current: Point<P>,
-@@ -691,7 +1415,7 @@ impl Path<Pixels> {
+@@ -691,7 +1457,7 @@ impl Path<Pixels> {
          Self {
              id: PathId(0),
              order: DrawOrder::default(),
@@ -7244,7 +7286,7 @@ index 758d06e..2f35eb4 100644
              start,
              current: start,
              bounds: Bounds {
-@@ -711,11 +1435,8 @@ impl Path<Pixels> {
+@@ -711,11 +1477,8 @@ impl Path<Pixels> {
              order: self.order,
              bounds: self.bounds.scale(factor),
              content_mask: self.content_mask.scale(factor),
@@ -7258,7 +7300,7 @@ index 758d06e..2f35eb4 100644
              start: self.start.map(|start| start.scale(factor)),
              current: self.current.scale(factor),
              contour_count: self.contour_count,
-@@ -780,17 +1501,18 @@ impl Path<Pixels> {
+@@ -780,17 +1543,18 @@ impl Path<Pixels> {
                  size: Default::default(),
              });
  
@@ -7280,7 +7322,7 @@ index 758d06e..2f35eb4 100644
              xy_position: xy.2,
              st_position: st.2,
              content_mask: Default::default(),
-@@ -831,3 +1553,1273 @@ impl PathVertex<Pixels> {
+@@ -831,3 +1595,1344 @@ impl PathVertex<Pixels> {
          }
      }
  }
@@ -7991,11 +8033,63 @@ index 758d06e..2f35eb4 100644
 +        Ok(())
 +    }
 +
-+    fn content_id(painted: u64) -> UnchangedContentId {
++    fn content_id(drawn: u64) -> UnchangedContentId {
 +        UnchangedContentId {
-+            view: EntityId::from(7),
-+            painted,
++            view: Some(EntityId::from(7)),
++            drawn,
 +        }
++    }
++
++    fn verify_retainable_content() -> Result<(), String> {
++        let viewport = bounds(0.0, 0.0, 200.0, 200.0, 1.0);
++        let mut scene = Scene::default();
++        for id in 0..3 {
++            let area = bounds(10.0, 10.0, 40.0, 40.0, 1.0);
++            scene.insert_primitive(primitive(1, id, area, viewport));
++            scene.insert_primitive(primitive(2, id, area, viewport));
++        }
++        scene.finish();
++        require(
++            scene.retainable_content().is_none(),
++            "unidentified scene was retainable",
++        )?;
++        scene.identify_drawn_frame(5);
++        let Some(whole) = scene.retainable_content() else {
++            return Err("identified scene was not retainable".to_owned());
++        };
++        require(
++            whole.id
++                == UnchangedContentId {
++                    view: None,
++                    drawn: 5,
++                }
++                && scene.batches_in(&(0..whole.end)).count()
++                    == scene.batches_in(&ALL_DRAW_ORDERS).count()
++                && scene
++                    .batches_in(&(whole.end..ALL_DRAW_ORDERS.end))
++                    .next()
++                    .is_none(),
++            "retained scene left out primitives",
++        )?;
++        // A prefix that later scenes share is worth more than one scene.
++        scene.mark_unchanged_prefix(viewport, content_id(4));
++        require(
++            scene
++                .retainable_content()
++                .is_some_and(|content| content.id == content_id(4)),
++            "whole scene replaced a shared prefix",
++        )?;
++        scene.clear();
++        require(
++            scene.retainable_content().is_none(),
++            "cleared scene kept its identity",
++        )?;
++        scene.identify_drawn_frame(6);
++        scene.insert_primitive(primitive(1, 0, viewport, viewport));
++        require(
++            scene.retainable_content().is_none(),
++            "changed scene kept its identity",
++        )
 +    }
 +
 +    fn verify_unchanged_prefix() -> Result<(), String> {
@@ -8112,6 +8206,24 @@ index 758d06e..2f35eb4 100644
 +            "changed content did not replace the picture",
 +        )?;
 +        require(cache.holds_picture(), "picture in use was released")?;
++
++        let mut show = |frames: &[(u64, PrefixPicture)], message: &str| {
++            frames.iter().try_for_each(|(drawn, expected)| {
++                let id = UnchangedContentId {
++                    view: None,
++                    drawn: *drawn,
++                };
++                require(cache.next_frame(Some(id)) == *expected, message)
++            })
++        };
++        show(
++            &[(4, Draw), (4, Draw), (4, Store), (4, Reuse), (4, Reuse)],
++            "scene shown again was not stored once and reused",
++        )?;
++        show(
++            &[(5, Draw), (5, Draw), (6, Draw), (6, Draw), (7, Draw)],
++            "scene drawn at half the display rate was stored",
++        )?;
 +        for _ in 0..MAX_UNUSED_PICTURE_FRAMES {
 +            cache.next_frame(None);
 +        }
@@ -8278,6 +8390,7 @@ index 758d06e..2f35eb4 100644
 +        verify_path_passes()?;
 +        verify_packed_paths()?;
 +        verify_unchanged_prefix()?;
++        verify_retainable_content()?;
 +        verify_prefix_picture_cache()?;
 +        for scale in [1.0, 2.0] {
 +            for seed in 1..=12 {
@@ -8612,7 +8725,7 @@ index 85a3133..5b9520b 100644
              while run_start < line_end {
                  let Some(run) = runs.peek_mut() else {
 diff --git a/src/view.rs b/src/view.rs
-index 2179717..3792844 100644
+index 2179717..9cf30da 100644
 --- a/src/view.rs
 +++ b/src/view.rs
 @@ -1,7 +1,8 @@
@@ -8728,8 +8841,8 @@ index 2179717..3792844 100644
 +                                &paint_start,
 +                                element_state.cache_key.bounds,
 +                                UnchangedContentId {
-+                                    view: self.entity_id(),
-+                                    painted: element_state.content_generation,
++                                    view: Some(self.entity_id()),
++                                    drawn: element_state.content_generation,
 +                                },
 +                            );
                          }
@@ -8749,7 +8862,7 @@ index 2179717..3792844 100644
      }
  }
 diff --git a/src/window.rs b/src/window.rs
-index 6d74a0e..f79fe0b 100644
+index 6d74a0e..0870e32 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -53,6 +53,9 @@ use util::post_inc;
@@ -9252,7 +9365,15 @@ index 6d74a0e..f79fe0b 100644
          self.draw_roots(cx);
          self.dirty_views.clear();
          self.next_frame.window_active = self.active.get();
-@@ -1941,6 +2174,10 @@ impl Window {
+@@ -1935,12 +2168,18 @@ impl Window {
+         self.layout_engine.as_mut().unwrap().clear();
+         self.text_system().finish_frame();
+         self.next_frame.finish(&mut self.rendered_frame);
++        let generation = self.next_frame.generation;
++        self.next_frame.scene.identify_drawn_frame(generation);
+ 
+         self.invalidator.set_phase(DrawPhase::Focus);
+         let previous_focus_path = self.rendered_frame.focus_path();
          let previous_window_active = self.rendered_frame.window_active;
          mem::swap(&mut self.rendered_frame, &mut self.next_frame);
          self.next_frame.clear();
@@ -9263,7 +9384,7 @@ index 6d74a0e..f79fe0b 100644
          let current_focus_path = self.rendered_frame.focus_path();
          let current_window_active = self.rendered_frame.window_active;
  
-@@ -1975,6 +2212,31 @@ impl Window {
+@@ -1975,6 +2214,31 @@ impl Window {
          self.reset_cursor_style(cx);
          self.refreshing = false;
          self.invalidator.set_phase(DrawPhase::None);
@@ -9295,7 +9416,7 @@ index 6d74a0e..f79fe0b 100644
          self.needs_present.set(true);
  
          ArenaClearNeeded
-@@ -2003,6 +2265,14 @@ impl Window {
+@@ -2003,6 +2267,14 @@ impl Window {
          self.invalidator.replace_views(views);
      }
  
@@ -9310,7 +9431,7 @@ index 6d74a0e..f79fe0b 100644
      #[profiling::function]
      fn present(&self) {
          self.platform_window.draw(&self.rendered_frame.scene);
-@@ -2010,6 +2280,15 @@ impl Window {
+@@ -2010,6 +2282,15 @@ impl Window {
          profiling::finish_frame!();
      }
  
@@ -9326,7 +9447,7 @@ index 6d74a0e..f79fe0b 100644
      fn draw_roots(&mut self, cx: &mut App) {
          self.invalidator.set_phase(DrawPhase::Prepaint);
          self.tooltip_bounds.take();
-@@ -2074,11 +2353,11 @@ impl Window {
+@@ -2074,11 +2355,11 @@ impl Window {
          self.paint_deferred_draws(&sorted_deferred_draws, cx);
  
          if let Some(mut prompt_element) = prompt_element {
@@ -9340,7 +9461,7 @@ index 6d74a0e..f79fe0b 100644
          }
  
          #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -2086,6 +2365,11 @@ impl Window {
+@@ -2086,6 +2367,11 @@ impl Window {
      }
  
      fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
@@ -9352,7 +9473,7 @@ index 6d74a0e..f79fe0b 100644
          // Use indexing instead of iteration to avoid borrowing self for the duration of the loop.
          for tooltip_request_index in (0..self.next_frame.tooltip_requests.len()).rev() {
              let Some(Some(tooltip_request)) = self
-@@ -2204,6 +2488,8 @@ impl Window {
+@@ -2204,6 +2490,8 @@ impl Window {
                  .set_active_node(deferred_draw.parent_node);
  
              let paint_start = self.paint_index();
@@ -9361,7 +9482,7 @@ index 6d74a0e..f79fe0b 100644
              if let Some(element) = deferred_draw.element.as_mut() {
                  self.with_rendered_view(deferred_draw.current_view, |window| {
                      element.paint(window, cx);
-@@ -2213,6 +2499,23 @@ impl Window {
+@@ -2213,6 +2501,23 @@ impl Window {
              }
              let paint_end = self.paint_index();
              deferred_draw.paint_range = paint_start..paint_end;
@@ -9385,7 +9506,7 @@ index 6d74a0e..f79fe0b 100644
          }
          self.next_frame.deferred_draws = deferred_draws;
          self.element_id_stack.clear();
-@@ -2220,6 +2523,7 @@ impl Window {
+@@ -2220,6 +2525,7 @@ impl Window {
  
      pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
          PrepaintStateIndex {
@@ -9393,7 +9514,7 @@ index 6d74a0e..f79fe0b 100644
              hitboxes_index: self.next_frame.hitboxes.len(),
              tooltips_index: self.next_frame.tooltip_requests.len(),
              deferred_draws_index: self.next_frame.deferred_draws.len(),
-@@ -2230,6 +2534,14 @@ impl Window {
+@@ -2230,6 +2536,14 @@ impl Window {
      }
  
      pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
@@ -9408,7 +9529,7 @@ index 6d74a0e..f79fe0b 100644
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
-@@ -2260,20 +2572,30 @@ impl Window {
+@@ -2260,20 +2574,30 @@ impl Window {
              self.next_frame.focus = self.focus;
          }
  
@@ -9449,7 +9570,7 @@ index 6d74a0e..f79fe0b 100644
                  }),
          );
      }
-@@ -2282,15 +2604,66 @@ impl Window {
+@@ -2282,15 +2606,66 @@ impl Window {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
              mouse_listeners_index: self.next_frame.mouse_listeners.len(),
@@ -9516,7 +9637,7 @@ index 6d74a0e..f79fe0b 100644
          self.next_frame.cursor_styles.extend(
              self.rendered_frame.cursor_styles
                  [range.start.cursor_styles_index..range.end.cursor_styles_index]
-@@ -2328,6 +2701,32 @@ impl Window {
+@@ -2328,6 +2703,40 @@ impl Window {
          );
      }
  
@@ -9546,10 +9667,18 @@ index 6d74a0e..f79fe0b 100644
 +        Some((batches(0..end), batches(end..u32::MAX)))
 +    }
 +
++    /// Frame that identifies the whole rendered scene to the renderer, unless it
++    /// retains a view's unchanged content instead.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn retained_scene_frame(&self) -> Option<u64> {
++        let id = self.rendered_frame.scene.retainable_content()?.id;
++        id.view.is_none().then_some(id.drawn)
++    }
++
      /// Push a text style onto the stack, and call a function with that style active.
      /// Use [`Window::text_style`] to get the current, combined text style. This method
      /// should only be called as part of element drawing.
-@@ -2458,6 +2857,9 @@ impl Window {
+@@ -2458,6 +2867,9 @@ impl Window {
          let index = self.prepaint_index();
          let result = f(self);
          if result.is_err() {
@@ -9559,7 +9688,7 @@ index 6d74a0e..f79fe0b 100644
              self.next_frame.hitboxes.truncate(index.hitboxes_index);
              self.next_frame
                  .tooltip_requests
-@@ -2547,6 +2949,13 @@ impl Window {
+@@ -2547,6 +2959,13 @@ impl Window {
          self.element_opacity
      }
  
@@ -9573,7 +9702,7 @@ index 6d74a0e..f79fe0b 100644
      /// Obtain the current content mask. This method should only be called during element drawing.
      pub fn content_mask(&self) -> ContentMask<Pixels> {
          self.invalidator.debug_assert_paint_or_prepaint();
-@@ -2764,6 +3173,7 @@ impl Window {
+@@ -2764,6 +3183,7 @@ impl Window {
          self.next_frame.deferred_draws.push(DeferredDraw {
              current_view: self.current_view(),
              parent_node,
@@ -9581,7 +9710,7 @@ index 6d74a0e..f79fe0b 100644
              element_id_stack: self.element_id_stack.clone(),
              text_style_stack: self.text_style_stack.clone(),
              priority,
-@@ -2800,6 +3210,26 @@ impl Window {
+@@ -2800,6 +3220,26 @@ impl Window {
          result
      }
  
@@ -9608,7 +9737,7 @@ index 6d74a0e..f79fe0b 100644
      /// Paint one or more drop shadows into the scene for the next frame at the current z-index.
      ///
      /// This method should only be called as part of the paint phase of element drawing.
-@@ -2952,6 +3382,31 @@ impl Window {
+@@ -2952,6 +3392,31 @@ impl Window {
          glyph_id: GlyphId,
          font_size: Pixels,
          color: Hsla,
@@ -9640,7 +9769,7 @@ index 6d74a0e..f79fe0b 100644
      ) -> Result<()> {
          self.invalidator.debug_assert_paint();
  
-@@ -2986,6 +3441,15 @@ impl Window {
+@@ -2986,6 +3451,15 @@ impl Window {
                  size: tile.bounds.size.map(Into::into),
              };
              let content_mask = self.content_mask().scale(scale_factor);
@@ -9656,7 +9785,7 @@ index 6d74a0e..f79fe0b 100644
              self.next_frame.scene.insert_primitive(MonochromeSprite {
                  order: 0,
                  pad: 0,
-@@ -2993,7 +3457,7 @@ impl Window {
+@@ -2993,7 +3467,7 @@ impl Window {
                  content_mask,
                  color: color.opacity(element_opacity),
                  tile,
@@ -9665,7 +9794,7 @@ index 6d74a0e..f79fe0b 100644
              });
          }
          Ok(())
-@@ -3413,6 +3877,67 @@ impl Window {
+@@ -3413,6 +3887,67 @@ impl Window {
          }
      }
  
@@ -9733,7 +9862,7 @@ index 6d74a0e..f79fe0b 100644
      /// Register a mouse event listener on the window for the next frame. The type of event
      /// is determined by the first parameter of the given listener. When the next frame is rendered
      /// the listener will be cleared.
-@@ -3524,14 +4049,28 @@ impl Window {
+@@ -3524,14 +4059,28 @@ impl Window {
          subscription
      }
  
@@ -9769,7 +9898,7 @@ index 6d74a0e..f79fe0b 100644
          }
      }
  
-@@ -3576,6 +4115,188 @@ impl Window {
+@@ -3576,6 +4125,188 @@ impl Window {
              .unwrap_or_else(|| action.name().to_string())
      }
  
@@ -9958,7 +10087,7 @@ index 6d74a0e..f79fe0b 100644
      /// Dispatch a mouse or keyboard event on the window.
      #[profiling::function]
      pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-@@ -3585,6 +4306,63 @@ impl Window {
+@@ -3585,6 +4316,63 @@ impl Window {
          // Handlers may set this to true by calling `prevent_default`.
          self.default_prevented = false;
  
@@ -10022,7 +10151,7 @@ index 6d74a0e..f79fe0b 100644
          let event = match event {
              // Track the mouse position with our own state, since accessing the platform
              // API for the mouse position can only occur on the main thread.
-@@ -3633,7 +4411,7 @@ impl Window {
+@@ -3633,7 +4421,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -10031,7 +10160,7 @@ index 6d74a0e..f79fe0b 100644
                      })
                  }
                  FileDropEvent::Pending { position } => {
-@@ -3641,7 +4419,7 @@ impl Window {
+@@ -3641,7 +4429,7 @@ impl Window {
                      PlatformInput::MouseMove(MouseMoveEvent {
                          position,
                          pressed_button: Some(MouseButton::Left),
@@ -10040,7 +10169,7 @@ index 6d74a0e..f79fe0b 100644
                      })
                  }
                  FileDropEvent::Submit { position } => {
-@@ -3650,37 +4428,100 @@ impl Window {
+@@ -3650,37 +4438,100 @@ impl Window {
                      PlatformInput::MouseUp(MouseUpEvent {
                          button: MouseButton::Left,
                          position,
@@ -10144,7 +10273,7 @@ index 6d74a0e..f79fe0b 100644
          #[cfg(any(feature = "inspector", debug_assertions))]
          if self.is_inspector_picking(cx) {
              self.handle_inspector_mouse_event(event, cx);
-@@ -3688,25 +4529,59 @@ impl Window {
+@@ -3688,25 +4539,59 @@ impl Window {
              return;
          }
  
@@ -10214,7 +10343,7 @@ index 6d74a0e..f79fe0b 100644
                  }
              }
          }
-@@ -4448,6 +5323,12 @@ impl Window {
+@@ -4448,6 +5333,12 @@ impl Window {
          false
      }
  
@@ -10227,7 +10356,7 @@ index 6d74a0e..f79fe0b 100644
      /// Executes the provided function with mutable access to an inspector state.
      #[cfg(any(feature = "inspector", debug_assertions))]
      pub fn with_inspector_state<T: 'static, R>(
-@@ -5101,3 +5982,45 @@ pub fn outline(
+@@ -5101,3 +5992,45 @@ pub fn outline(
          border_style,
      }
  }

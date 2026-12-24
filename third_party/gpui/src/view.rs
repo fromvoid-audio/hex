@@ -305,8 +305,8 @@ impl Element for AnyView {
                                 &paint_start,
                                 element_state.cache_key.bounds,
                                 UnchangedContentId {
-                                    view: self.entity_id(),
-                                    painted: element_state.content_generation,
+                                    view: Some(self.entity_id()),
+                                    drawn: element_state.content_generation,
                                 },
                             );
                         }
