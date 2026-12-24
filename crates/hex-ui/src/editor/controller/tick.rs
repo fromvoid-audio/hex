@@ -118,22 +118,29 @@ impl EditorView {
         visible_change |= self.tick_clip_gesture_autoscroll(now, cx);
         visible_change |= self.tick_track_reorder(now);
         visible_change |= self.poll_committed_copy();
+        let follows_refresh = self.live_displays_follow_refresh(now);
         let cursor_tick = self.tick_edit_cursor_detailed(now, &*cx);
         visible_change |= cursor_tick.structural_changed;
         if cursor_tick.pulse_changed {
-            if self.uses_sibling_playback_overlay() {
+            if follows_refresh {
+                self.diagnostics.poll_cadence.edit_cursor_pulse_pending = true;
+            } else if self.uses_sibling_playback_overlay() {
                 self.sync_edit_cursor_subview(cx, true);
             } else {
                 visible_change = true;
             }
         }
         let project_edit_pending = self.edit_pending();
-        visible_change |= self.tick_project_spectrum(cx);
+        if !follows_refresh {
+            visible_change |= self.tick_project_spectrum(cx);
+        }
         visible_change |= self.tick_sample_recorder();
         visible_change |= self.tick_reference_player(cx);
         visible_change |= self.retire_stale_spectrum_target();
         visible_change |= self.retire_stale_processor_audition_target();
-        visible_change |= self.poll_spectra_for_tick(cx);
+        if !follows_refresh {
+            visible_change |= self.poll_spectra_for_tick(cx);
+        }
         if (self.audio_pub.prepared_seek.is_some() || self.audio_pub.latched_seek_intent.is_some())
             && self.audio.as_ref().is_some_and(|audio| {
                 !crate::editor::arrangement_seek::audio_ready_for_seek(&audio.control)
@@ -234,17 +241,10 @@ impl EditorView {
         );
         visible_change |= outcomes_changed;
         visible_change |= self.reconcile_audio_faults_and_routes_for_tick(&action_errors);
-        let frame = self.audio.as_ref().and_then(|audio| {
-            audio.control.status().map(|status| {
-                let mut frame = crate::editor::refresh::capture_audio_frame(status);
-                frame.source = audio.control.output_identity().unwrap_or_default();
-                frame
-            })
-        });
-        if frame.as_ref().is_some_and(|frame| frame.playing)
-            && self.desired_playing(true)
-            && self.has_live_vst3_for_restore()
-        {
+        let playing = self
+            .audio_status()
+            .map(|status| status.playing.load(std::sync::atomic::Ordering::Relaxed));
+        if playing == Some(true) && self.desired_playing(true) && self.has_live_vst3_for_restore() {
             self.audio_pub.vst3_dsp_dirty = true;
             self.audio_pub.vst3_pause_reset_attempted = false;
         }
@@ -258,19 +258,34 @@ impl EditorView {
         visible_change |= self.follow_output_route();
         visible_change |= self.finish_audio_recovery_tick();
         let now = Instant::now();
-        let track_meters_changed = self.tick_track_meters(now);
-        visible_change |= crate::editor::device_panel::tick_hovered_meter_isolated(self, cx);
+        let mut track_meters_changed = false;
+        if !follows_refresh {
+            track_meters_changed = self.tick_track_meters(now);
+            visible_change |= crate::editor::device_panel::tick_hovered_meter_isolated(self, cx);
+        }
         visible_change |= self.tick_track_performance(now);
         visible_change |= self.tick_cpu_profiler(now);
         visible_change |= self.tick_latency_rebuild();
         visible_change |= self.tick_paused_republish();
         visible_change |= self.tick_waiting_effect();
-        visible_change |= self.tick_paused_vst3_buffer_reset(frame.as_ref());
+        visible_change |= self.tick_paused_vst3_buffer_reset(playing);
         visible_change |= self.tick_sampler_edit_resume();
         visible_change |= self.tick_desired_metronome();
         visible_change |= self.tick_record_pause(now);
         visible_change |= self.tick_deferred_play();
         visible_change |= self.tick_deferred_toggle_play_and_metadata_seek();
+        // Reading a frame takes its latched peaks, so leave them for the next
+        // refresh unless the editor redraws now.
+        if follows_refresh && !visible_change {
+            return false;
+        }
+        let frame = self.audio.as_ref().and_then(|audio| {
+            audio.control.status().map(|status| {
+                let mut frame = crate::editor::refresh::capture_audio_frame(status);
+                frame.source = audio.control.output_identity().unwrap_or_default();
+                frame
+            })
+        });
         self.observe_audio_frame_for_tick(frame, visible_change, track_meters_changed, now, cx)
     }
 

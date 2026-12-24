@@ -34,7 +34,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Poll, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Poll interval while anything is active.
 pub(super) const ACTIVE_INTERVAL: Duration = Duration::from_millis(16);
@@ -42,6 +42,15 @@ pub(super) const ACTIVE_INTERVAL: Duration = Duration::from_millis(16);
 pub(super) const IDLE_INTERVAL: Duration = Duration::from_millis(100);
 /// Quiet active ticks (about half a second) before backing off.
 pub(super) const QUIET_TICKS_BEFORE_IDLE: u32 = 30;
+/// Shortest time between live display updates. Three quarters of a 60 Hz frame:
+/// a 60 Hz screen updates on every refresh and a 120 Hz screen on every second
+/// one, with room for refresh callbacks that arrive early or late.
+const LIVE_UPDATE_INTERVAL: Duration = Duration::from_micros(12_500);
+/// A playhead that would move this many pixels updates without that wait.
+const FAST_PLAYHEAD_STEP: f32 = 2.0;
+/// Without a refresh callback for this long, for example while the window is
+/// hidden, the control poll updates the live displays itself.
+const REFRESH_CALLBACK_TIMEOUT: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 pub(super) struct PollCadence {
@@ -56,6 +65,44 @@ pub(super) struct PollCadence {
     /// with the native display refresh rate (60 / 120 Hz ProMotion).
     vsync_pump_armed: bool,
     vsync_quiet_frames: u32,
+    last_refresh: Option<Instant>,
+    live_updates: LiveUpdatePacer,
+    /// The poll advanced the edit cursor's pulse for the next live update.
+    pub(super) edit_cursor_pulse_pending: bool,
+}
+
+/// Window positions of the Arrangement, Piano Roll and audio clip playheads.
+pub(super) type PlayheadPositions = [Option<f32>; 3];
+
+/// Decides which display refreshes update the live playback displays.
+#[derive(Default)]
+struct LiveUpdatePacer {
+    last: Option<(Instant, PlayheadPositions)>,
+    /// Speed of the fastest visible playhead, in pixels per second.
+    playhead_speed: f32,
+}
+
+impl LiveUpdatePacer {
+    fn due(&self, now: Instant) -> bool {
+        let Some((last, _)) = self.last else {
+            return true;
+        };
+        let elapsed = now.saturating_duration_since(last);
+        elapsed >= LIVE_UPDATE_INTERVAL
+            || self.playhead_speed * elapsed.as_secs_f32() >= FAST_PLAYHEAD_STEP
+    }
+
+    fn updated(&mut self, now: Instant, playheads: PlayheadPositions) {
+        if let Some((last, previous)) = self.last.replace((now, playheads)) {
+            let elapsed = now.saturating_duration_since(last).as_secs_f32();
+            let step = previous
+                .into_iter()
+                .zip(playheads)
+                .filter_map(|(from, to)| Some((to? - from?).abs()))
+                .fold(0.0, f32::max);
+            self.playhead_speed = if elapsed > 0.0 { step / elapsed } else { 0.0 };
+        }
+    }
 }
 
 /// One-bit wake latch shared by the editor and its poll loop.
@@ -250,6 +297,18 @@ impl EditorView {
         })
     }
 
+    /// Whether display refreshes currently update the live playback displays, so
+    /// the control poll must leave them alone. Updates from both would draw
+    /// extra frames between the paced ones.
+    pub(super) fn live_displays_follow_refresh(&self, now: Instant) -> bool {
+        let cadence = &self.diagnostics.poll_cadence;
+        cadence.vsync_pump_armed
+            && self.uses_sibling_playback_overlay()
+            && cadence
+                .last_refresh
+                .is_some_and(|last| now.saturating_duration_since(last) < REFRESH_CALLBACK_TIMEOUT)
+    }
+
     /// Schedule one `CVDisplayLink`-synchronized visual tick before the next
     /// frame draw. Self-disarms when stopped and quiet so idle CPU stays zero.
     fn arm_vsync_visual_pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -270,17 +329,36 @@ impl EditorView {
     /// Lightweight display-vsync visual update for isolated playback surfaces
     /// (multiband waveform, project spectrum, stereo meter, EQ spectra, playhead,
     /// and live level meters). Runs immediately before GPUI draws each vsync frame
-    /// so high-refresh displays (e.g. 120 Hz ProMotion) present at locked native
-    /// cadence without 16 ms timer aliasing or root `EditorView` re-renders.
+    /// so updates stay aligned with the display, without 16 ms timer aliasing or
+    /// root `EditorView` re-renders. Every update redraws and composites the
+    /// window, so displays faster than 60 Hz skip refreshes unless a playhead
+    /// moves fast enough for the difference to show.
     pub(super) fn vsync_visual_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.diagnostics.poll_cadence.vsync_pump_armed = false;
+        self.vsync_visual_tick_at(Instant::now(), window, cx);
+    }
+
+    pub(super) fn vsync_visual_tick_at(
+        &mut self,
+        now: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cadence = &mut self.diagnostics.poll_cadence;
+        cadence.vsync_pump_armed = false;
+        cadence.last_refresh = Some(now);
+        if !cadence.live_updates.due(now) {
+            self.arm_vsync_visual_pump(window, cx);
+            return;
+        }
+        if std::mem::take(&mut cadence.edit_cursor_pulse_pending) {
+            self.sync_edit_cursor_subview(cx, true);
+        }
         let mut root_changed = false;
         root_changed |= self.tick_project_spectrum(cx);
         root_changed |= self.poll_spectra_for_tick(cx);
 
         let mut frame_active = false;
         if self.uses_sibling_playback_overlay() && self.audio.is_some() {
-            let now = std::time::Instant::now();
             let track_meters_changed = self.tick_track_meters(now);
             root_changed |= crate::editor::device_panel::tick_hovered_meter_isolated(self, cx);
             let frame = self.audio.as_ref().and_then(|audio| {
@@ -295,6 +373,11 @@ impl EditorView {
             root_changed |=
                 self.observe_audio_frame_for_tick(frame, false, track_meters_changed, now, cx);
         }
+        let playheads = self.audio_pub.playback_subviews.playhead_positions(cx);
+        self.diagnostics
+            .poll_cadence
+            .live_updates
+            .updated(now, playheads);
         if root_changed {
             cx.notify();
         }
@@ -416,3 +499,45 @@ mod tests {
 #[cfg(all(test, feature = "ui-test-support"))]
 #[path = "poll_cadence_ui_tests.rs"]
 mod ui_tests;
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod live_update_tests {
+    use super::*;
+
+    /// Live updates in one second of refreshes, with a playhead at a steady speed.
+    fn updates_per_second(refresh_rate: u32, playhead_speed: f32) -> usize {
+        let start = Instant::now();
+        let mut pacer = LiveUpdatePacer::default();
+        (0..refresh_rate)
+            .filter(|refresh| {
+                // Refresh callbacks arrive up to a millisecond early or late.
+                let jitter = Duration::from_micros(u64::from(refresh * 617 % 2_000));
+                let now = start + Duration::from_secs(1) * *refresh / refresh_rate + jitter;
+                let due = pacer.due(now);
+                if due {
+                    let x = now.duration_since(start).as_secs_f32() * playhead_speed;
+                    pacer.updated(now, [Some(x), None, None]);
+                }
+                due
+            })
+            .count()
+    }
+
+    #[test]
+    fn fast_displays_skip_refreshes_only_while_the_playhead_is_slow() {
+        assert_eq!(updates_per_second(60, 20.0), 60);
+        assert_eq!(updates_per_second(120, 20.0), 60);
+        assert_eq!(updates_per_second(100, 20.0), 50);
+        // Zoomed in, 60 updates per second would move the playhead 10 pixels at a time.
+        assert!(updates_per_second(120, 600.0) >= 118);
+    }
+
+    #[test]
+    fn a_playhead_that_leaves_or_enters_the_view_has_no_speed() {
+        let start = Instant::now();
+        let mut pacer = LiveUpdatePacer::default();
+        pacer.updated(start, [Some(900.0), None, None]);
+        pacer.updated(start + LIVE_UPDATE_INTERVAL, [None, Some(10.0), None]);
+        assert!(!pacer.due(start + LIVE_UPDATE_INTERVAL + Duration::from_millis(8)));
+    }
+}

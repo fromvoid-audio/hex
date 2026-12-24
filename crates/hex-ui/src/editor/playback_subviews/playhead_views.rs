@@ -26,6 +26,11 @@ impl ArrangementPlayheadView {
         self.position = position;
         true
     }
+
+    pub(super) fn x(&self) -> Option<f32> {
+        let slots = self.slots.try_borrow().ok()?;
+        slots.arrangement_playhead_x(self.position?)
+    }
 }
 
 impl Render for ArrangementPlayheadView {
@@ -47,32 +52,19 @@ impl Render for ArrangementPlayheadView {
                         let Some(frame) = position else {
                             return;
                         };
-                        let Some(slot) = slots
-                            .try_borrow()
-                            .ok()
-                            .and_then(|slots| slots.arrangement_playhead())
-                        else {
+                        let Some((x, slot)) = slots.try_borrow().ok().and_then(|slots| {
+                            slots
+                                .arrangement_playhead_x(frame)
+                                .zip(slots.arrangement_playhead())
+                        }) else {
                             return;
                         };
-                        let width = slot.body.width - slot.header_width;
                         let height = slot.main_top - slot.body.top;
-                        if !width.is_finite()
-                            || !height.is_finite()
-                            || width <= 0.0
-                            || height <= 0.0
-                        {
+                        if !height.is_finite() || height <= 0.0 {
                             return;
                         }
-                        let Some(fraction) = slot.viewport.fraction(frame) else {
-                            return;
-                        };
-                        let bounds = Bounds::new(
-                            point(
-                                px(slot.body.left + width * fraction.clamp(0.0, 1.0)),
-                                px(slot.body.top),
-                            ),
-                            size(px(1.0), px(height)),
-                        );
+                        let bounds =
+                            Bounds::new(point(px(x), px(slot.body.top)), size(px(1.0), px(height)));
                         window.paint_quad(gpui::fill(bounds, gpui::white()));
                     },
                 )
@@ -113,6 +105,11 @@ impl PianoRollPlayheadView {
         self.color = color;
         true
     }
+
+    pub(super) fn x(&self) -> Option<f32> {
+        let slots = self.slots.try_borrow().ok()?;
+        slots.piano_roll_playhead_x(self.playhead_beat?)
+    }
 }
 
 impl Render for PianoRollPlayheadView {
@@ -132,35 +129,19 @@ impl Render for PianoRollPlayheadView {
                 canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
-                        let Some(playhead) = playhead_beat.map(i128::from) else {
+                        let Some((x, slot)) = slots.try_borrow().ok().and_then(|slots| {
+                            slots
+                                .piano_roll_playhead_x(playhead_beat?)
+                                .zip(slots.piano_roll_playhead)
+                        }) else {
                             return;
                         };
-                        let Some(slot) = slots
-                            .try_borrow()
-                            .ok()
-                            .and_then(|slots| slots.piano_roll_playhead)
-                        else {
-                            return;
-                        };
-                        let width = f32::from(slot.bounds.size.width);
                         let height = f32::from(slot.bounds.size.height);
-                        if !width.is_finite()
-                            || !height.is_finite()
-                            || width <= 0.0
-                            || height <= 0.0
-                            || slot.raw_span == 0
-                        {
+                        if !height.is_finite() || height <= 0.0 {
                             return;
                         }
-                        if playhead < slot.beat_start
-                            || playhead >= slot.beat_start.saturating_add(i128::from(slot.raw_span))
-                        {
-                            return;
-                        }
-                        let x = ((playhead - slot.beat_start) as f64 / slot.raw_span as f64) as f32
-                            * width;
                         let line = Bounds::new(
-                            point(slot.bounds.origin.x + px(x), slot.bounds.origin.y),
+                            point(px(x), slot.bounds.origin.y),
                             size(px(1.0), px(height)),
                         );
                         window.with_content_mask(
@@ -203,6 +184,11 @@ impl AudioDetailPlayheadView {
         }
         self.fraction = fraction;
         true
+    }
+
+    pub(super) fn x(&self) -> Option<f32> {
+        let slots = self.slots.try_borrow().ok()?;
+        slots.audio_detail_playhead_x(self.fraction?)
     }
 }
 

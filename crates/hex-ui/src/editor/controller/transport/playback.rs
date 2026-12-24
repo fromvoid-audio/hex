@@ -272,12 +272,12 @@ impl EditorView {
     /// immediately instead of blocking behind `RestoreStoppedPlayback`.
     pub(in crate::editor) fn tick_paused_vst3_buffer_reset(
         &mut self,
-        frame: Option<&crate::editor::refresh::AudioFrame>,
+        playing: Option<bool>,
     ) -> bool {
-        let Some(frame) = frame else {
+        let Some(playing) = playing else {
             return false;
         };
-        if frame.playing
+        if playing
             || self.audio_pub.vst3_pause_reset_attempted
             || self.desired_playing(false)
             || !self.audio_pub.pending_audio_commands.is_empty()

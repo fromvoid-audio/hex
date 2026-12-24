@@ -1146,7 +1146,7 @@ fn vst3_space_pause_keeps_the_live_graph_on_restart(cx: &mut TestAppContext) {
             pulse_started: std::time::Instant::now(),
         });
         let frame = super::super::refresh::capture_audio_frame(view.audio_status().unwrap());
-        assert!(!view.tick_paused_vst3_buffer_reset(Some(&frame)));
+        assert!(!view.tick_paused_vst3_buffer_reset(Some(frame.playing)));
         view.toggle_play();
         assert!(view.audio_pub.stopped_playback_restore.is_none());
         assert!(view.audio_pub.deferred_play.is_none());
@@ -1279,7 +1279,7 @@ fn unrouted_vst3_source_keeps_pause_and_restart_on_the_normal_transport(cx: &mut
         assert_eq!(frame.playing, playing);
         if !playing {
             let reset = editor.update(cx, |view, _| {
-                view.tick_paused_vst3_buffer_reset(Some(&frame))
+                view.tick_paused_vst3_buffer_reset(Some(frame.playing))
             });
             assert!(!reset, "no endpoint exists to reset");
         }
@@ -1319,7 +1319,7 @@ fn vst3_pause_proactively_flushes_buffers_so_next_spacebar_play_starts_immediate
         assert!(frame.as_ref().is_some_and(|frame| !frame.playing));
         // Once Pause settles, the background tick proactively flushes dirty VST3
         // buffers without blocking or queuing a deferred play.
-        assert!(view.tick_paused_vst3_buffer_reset(frame.as_ref()));
+        assert!(view.tick_paused_vst3_buffer_reset(frame.map(|frame| frame.playing)));
         assert_eq!(
             view.audio_pub.stopped_playback_restore,
             Some(StoppedPlaybackRestore::Preparing)
@@ -1380,7 +1380,7 @@ fn vst3_pause_proactive_reset_attempts_once_and_does_not_spin_on_failure(cx: &mu
             .as_ref()
             .and_then(|audio| audio.control.status())
             .map(super::super::refresh::capture_audio_frame);
-        assert!(view.tick_paused_vst3_buffer_reset(frame.as_ref()));
+        assert!(view.tick_paused_vst3_buffer_reset(frame.map(|frame| frame.playing)));
         assert_eq!(
             view.audio_pub.stopped_playback_restore,
             Some(StoppedPlaybackRestore::Preparing)
@@ -1388,7 +1388,7 @@ fn vst3_pause_proactive_reset_attempts_once_and_does_not_spin_on_failure(cx: &mu
         // Simulate restore failure: restore clears while vst3_dsp_dirty stays true.
         view.audio_pub.stopped_playback_restore = None;
         assert!(view.audio_pub.vst3_dsp_dirty);
-        assert!(!view.tick_paused_vst3_buffer_reset(frame.as_ref()));
+        assert!(!view.tick_paused_vst3_buffer_reset(frame.map(|frame| frame.playing)));
         assert!(view.audio_pub.stopped_playback_restore.is_none());
     });
     fixture.finish(cx);
