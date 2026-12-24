@@ -37,19 +37,27 @@ pub(super) fn interpolate_curve_normalized(
         return Some(left.point.normalized);
     }
     let elapsed = beat.checked_sub(left.point.beat_raw)?;
-    let fraction = elapsed as f64 / span as f64;
-    let tension = left.point.curve_tension_millis;
-    if tension != 0 && left.point.normalized != right.point.normalized {
-        let start = f64::from(left.position);
-        let end = f64::from(right.position);
-        let position = start + (end - start) * curve_shape(fraction, tension);
-        return Some(mapping.scale().normalized(position) as f32);
+    if elapsed == 0 || left.point.normalized == right.point.normalized {
+        return Some(left.point.normalized);
     }
-    Some(
-        (f64::from(left.point.normalized)
-            + (f64::from(right.point.normalized) - f64::from(left.point.normalized)) * fraction)
-            as f32,
-    )
+    if elapsed >= span {
+        return Some(right.point.normalized);
+    }
+    let fraction = elapsed as f64 / span as f64;
+    let start = f64::from(left.position);
+    let end = f64::from(right.position);
+    let tension = left.point.curve_tension_millis;
+    let t = if tension == 0 {
+        fraction
+    } else {
+        curve_shape(fraction, tension)
+    };
+    let position = start + (end - start) * t;
+    let scale = mapping.scale();
+    if scale == AutomationScale::IDENTITY {
+        return Some(position as f32);
+    }
+    Some(scale.normalized(position) as f32)
 }
 
 /// Advance a monotonic curve-point cursor forward, falling back to binary search

@@ -475,14 +475,6 @@ impl Entry {
         Some(self.display_scale().normalized(f64::from(display)) as f32)
     }
 
-    pub(super) fn is_display_linear(&self) -> bool {
-        self.display_scale() == AutomationScale::IDENTITY
-    }
-
-    pub(super) fn bipolar_zero_canonical(&self) -> Option<f32> {
-        self.display_scale().bipolar_zero()
-    }
-
     pub(super) fn quantize(&self, value: f32) -> Option<f32> {
         match self.metadata {
             EntryMetadata::HostGain => HostGain::from_normalized(value)

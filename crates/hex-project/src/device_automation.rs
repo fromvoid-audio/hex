@@ -175,8 +175,8 @@ impl AutomationInterpolation {
         ))
     }
 
-    /// Only authored bends use knob travel. Straight and held segments keep
-    /// their original normalized law, including a zero-tension reset.
+    /// A straight ramp and its first bend share the same control travel.
+    /// Keep exact stored values for holds, constant segments and endpoints.
     pub fn interpolate_on_scale(
         self,
         start: f64,
@@ -184,7 +184,7 @@ impl AutomationInterpolation {
         fraction: f64,
         scale: AutomationScale,
     ) -> f64 {
-        if self.curve_tension_millis() == 0 || start == end || fraction <= 0.0 || fraction >= 1.0 {
+        if self == Self::Step || start == end || fraction <= 0.0 || fraction >= 1.0 {
             return self.interpolate(start, end, fraction);
         }
         scale.normalized(self.interpolate(scale.position(start), scale.position(end), fraction))

@@ -40,7 +40,7 @@ pub(super) fn fixture() -> (Editor, crate::TrackId, DeviceId) {
     (e, track, device)
 }
 #[test]
-fn curved_host_trim_samples_control_travel_without_changing_linear_ramps() {
+fn straight_and_curved_host_trim_share_control_travel() {
     let mut lane = DeviceAutomation {
         touch: Vec::new(),
         vst3_class: None,
@@ -51,7 +51,14 @@ fn curved_host_trim_samples_control_travel_without_changing_linear_ramps() {
             point(2, 1.0, AutomationInterpolation::Step),
         ],
     };
-    assert_eq!(lane.value_at(BeatTime::ONE).unwrap().get(), 0.5);
+    // Unity is halfway up this asymmetric trim.
+    for shape in [
+        AutomationInterpolation::Linear,
+        AutomationInterpolation::Curve(CurveTension::LINEAR),
+    ] {
+        lane.points[0].outgoing = shape;
+        assert!((lane.value_at(BeatTime::ONE).unwrap().get() - 60.0 / 84.0).abs() < 1e-6);
+    }
     lane.points[0].outgoing =
         AutomationInterpolation::Curve(CurveTension::from_millis(500).unwrap());
     // At halfway, the bow reaches 27.5% of the control, 55% of the way from -60 dB to unity.

@@ -200,7 +200,7 @@ fn host_only_memoryless_utility_linear_clock_clear_history_and_bypass() {
     lane(
         &mut f,
         Target::HostInputGain,
-        vec![point(BeatTime::ZERO, -6.0), point(BeatTime::ONE, 6.0)],
+        vec![point(BeatTime::ZERO, -10.0), point(BeatTime::ONE, 4.0)],
     );
     lane(
         &mut f,
@@ -211,7 +211,13 @@ fn host_only_memoryless_utility_linear_clock_clear_history_and_bypass() {
         .iter()
         .enumerate()
         .map(|(i, frame)| {
-            let db = ((-6.0 + 12.0 * (i as f32 / 4000.0).min(1.0)) * 1000.0).round() / 1000.0;
+            // Equal travel either side of unity on a -60..+24 dB trim.
+            // These endpoints give whole millidB steps on both halves.
+            let db = if i < 2000 {
+                -10.0 + i as f32 * 0.005
+            } else {
+                (i.min(4000) - 2000) as f32 * 0.002
+            };
             let gain = 10.0_f32.powf(db / 20.0) * 10.0_f32.powf(3.0 / 20.0);
             [frame[0] * gain, frame[1] * gain]
         })

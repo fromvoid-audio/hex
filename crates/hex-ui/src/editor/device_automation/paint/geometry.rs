@@ -191,12 +191,8 @@ fn closest_point_on_segment(
     let y_of = |canonical: f32| {
         rect[1] + (1.0 - entry.display_position(canonical)) * (rect[3] - 8.0) + 4.0
     };
-    let y_at = super::super::plot_geometry::projected_segment_y(
-        left.value.get(),
-        right.value.get(),
-        left.outgoing,
-        y_of,
-    );
+    let [a, b] = [left.value.get(), right.value.get()].map(|v| f64::from(y_of(v)));
+    let y_at = |t| left.outgoing.interpolate(a, b, t) as f32;
     let t_lo = ((pos[0] - max_dist - lx) / dx).clamp(0.0, 1.0);
     let t_hi = ((pos[0] + max_dist - lx) / dx).clamp(0.0, 1.0);
     const SAMPLES: usize = 16;
@@ -487,43 +483,50 @@ mod tests {
             DeviceAutomationTarget::Parameter(parameter),
         )
         .unwrap();
-        let tension = hex_project::CurveTension::from_millis(570).unwrap();
-        let [a, b] = [0.0068173343_f32, 0.09009595];
-        let points = [
-            AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(a).unwrap(),
-                outgoing: AutomationInterpolation::Curve(tension),
-            },
-            AutomationPoint {
-                beat: BeatTime::from_quarters(4).unwrap(),
-                value: AutomationValue::new(b).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            },
-        ];
-        let viewport = Viewport {
-            start: 0,
-            length: project.tempo_map().beat_to_frame(points[1].beat).unwrap(),
-        };
-        let rect = [0.0, 0.0, 700.0, 508.0];
-        let expected = f64::from(a) * (f64::from(b) / f64::from(a)).powf(tension.shape(0.5));
-        let pos = [
-            350.0,
-            4.0 + 500.0 * (1.0 - entry.display_position(expected as f32)),
-        ];
-        assert!(curve_segment_hit(&project, &entry, &points, viewport, rect, pos).is_some());
-        let inserted = curve_insertion(
-            &project,
-            &entry,
-            &points,
-            crate::editor::musical_time::SnapGrid::default(),
-            viewport,
-            rect,
-            pos,
-        )
-        .unwrap();
-        assert_eq!(inserted.beat, BeatTime::from_quarters(2).unwrap());
-        assert!((f64::from(inserted.value.get()) - expected).abs() < 1e-7);
+        for millis in [0, -1, 1, 570] {
+            let tension = hex_project::CurveTension::from_millis(millis).unwrap();
+            let [a, b] = [0.0068173343_f32, 0.09009595];
+            let points = [
+                AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(a).unwrap(),
+                    outgoing: if millis == 0 {
+                        AutomationInterpolation::Linear
+                    } else {
+                        AutomationInterpolation::Curve(tension)
+                    },
+                },
+                AutomationPoint {
+                    beat: BeatTime::from_quarters(4).unwrap(),
+                    value: AutomationValue::new(b).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ];
+            let viewport = Viewport {
+                start: 0,
+                length: project.tempo_map().beat_to_frame(points[1].beat).unwrap(),
+            };
+            let rect = [0.0, 0.0, 700.0, 508.0];
+            let expected = f64::from(a) * (f64::from(b) / f64::from(a)).powf(tension.shape(0.5));
+            let pos = [
+                350.0,
+                4.0 + 500.0 * (1.0 - entry.display_position(expected as f32)),
+            ];
+            assert!(curve_segment_hit(&project, &entry, &points, viewport, rect, pos).is_some());
+            let inserted = curve_insertion(
+                &project,
+                &entry,
+                &points,
+                crate::editor::musical_time::SnapGrid::default(),
+                viewport,
+                rect,
+                pos,
+            )
+            .unwrap();
+            assert_eq!(inserted.beat, BeatTime::from_quarters(2).unwrap());
+            assert!((f64::from(inserted.value.get()) - expected).abs() < 1e-7);
+            assert_eq!(inserted.outgoing, points[0].outgoing);
+        }
     }
 
     #[test]
@@ -540,7 +543,7 @@ mod tests {
             outgoing: AutomationInterpolation::Linear,
         };
         let rect = [0.0, 0.0, 200.0, 64.0];
-        let mid_y = rect[1] + (1.0 - entry.display_position(0.5)) * (rect[3] - 8.0) + 4.0;
+        let mid_y = rect[1] + 0.5 * rect[3];
         let segment = SegmentSpan {
             left: &left,
             right: &right,

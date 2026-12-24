@@ -3028,7 +3028,7 @@ fn same_grid_line_keeps_both_points_and_either_can_move_again(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn utility_gain_lane_centers_zero_db_allows_attenuation_drag_and_curved_insertion(
+fn utility_gain_lane_centers_zero_db_and_inserts_on_the_straight_dragged_ramp(
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, owner, _, device) = window(cx, "hex.utility", Slot::Track);
@@ -3067,8 +3067,7 @@ fn utility_gain_lane_centers_zero_db_allows_attenuation_drag_and_curved_insertio
         "authored point sits at dragged display position: {hit_display}"
     );
 
-    // 3. Add a second point at 0 dB at x = 0.8 and verify clicking the true
-    // linear-amplitude midpoint curve inserts a point matching the audible curve.
+    // Add a second point and click halfway along the visible chord.
     let second_from = lane_value_point(
         &mut visual,
         &editor,
@@ -3082,22 +3081,24 @@ fn utility_gain_lane_centers_zero_db_allows_attenuation_drag_and_curved_insertio
     pump(&mut visual, &editor);
     let ramp = lane_points(&visual, &editor, device, target);
     assert_eq!(ramp.len(), 2);
-    let mid_canonical = 0.5 * (ramp[0].value.get() + ramp[1].value.get());
-    let mid_on_curve = lane_value_point(&mut visual, &editor, device, target, 0.5, mid_canonical);
+    assert_eq!(ramp[0].outgoing, AutomationInterpolation::Linear);
+    let display = |value| lane_display_position(&visual, &editor, device, target, value);
+    let midpoint = 0.5 * (display(ramp[0].value.get()) + display(ramp[1].value.get()));
+    let mid_on_curve = lane_display_point(&mut visual, device, target, 0.5, midpoint);
     visual.simulate_click(mid_on_curve, CMD);
     pump(&mut visual, &editor);
     let with_mid = lane_points(&visual, &editor, device, target);
     assert_eq!(
         with_mid.len(),
         3,
-        "clicking the true curved ramp inserts a point"
+        "clicking the straight line inserts a point"
     );
+    let inserted = lane_display_position(&visual, &editor, device, target, with_mid[1].value.get());
     assert!(
-        (with_mid[1].value.get() - mid_canonical).abs() < 1.0e-3,
-        "inserted midpoint {} matches audible curve {}",
-        with_mid[1].value.get(),
-        mid_canonical
+        (inserted - midpoint).abs() < 0.01,
+        "{inserted} vs {midpoint}"
     );
+    assert_eq!(with_mid[1].outgoing, AutomationInterpolation::Linear);
 }
 
 #[gpui::test]
@@ -3301,12 +3302,14 @@ fn option_drag_bends_rising_and_falling_curves_and_option_double_click_straighte
             let mid_beat = BeatTime::from_raw((left.beat.raw() + right.beat.raw()) / 2);
             let mid_frame = state.project.tempo_map().beat_to_frame(mid_beat).unwrap();
             let x = rect[0] + viewport.fraction(mid_frame).unwrap() * rect[2];
-            let mid = if let AutomationInterpolation::Curve(tension) = left.outgoing {
-                let from = entry.display_position(left.value.get());
-                let to = entry.display_position(right.value.get());
-                from + (to - from) * tension.shape(0.5) as f32
-            } else {
-                entry.display_position((left.value.get() + right.value.get()) * 0.5)
+            let from = entry.display_position(left.value.get());
+            let to = entry.display_position(right.value.get());
+            let mid = match left.outgoing {
+                AutomationInterpolation::Curve(tension) => {
+                    from + (to - from) * tension.shape(0.5) as f32
+                }
+                AutomationInterpolation::Linear => (from + to) * 0.5,
+                AutomationInterpolation::Step => from,
             };
             let y = rect[1] + (1.0 - mid) * (rect[3] - 8.0) + 4.0;
             point(px(x), px(y))
