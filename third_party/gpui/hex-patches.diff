@@ -2537,9 +2537,18 @@ index 0000000..cc321d8
 +    }
 +}
 diff --git a/src/platform/blade/blade_renderer.rs b/src/platform/blade/blade_renderer.rs
-index d00fbdc..7d197db 100644
+index d00fbdc..a7a72bb 100644
 --- a/src/platform/blade/blade_renderer.rs
 +++ b/src/platform/blade/blade_renderer.rs
+@@ -4,7 +4,7 @@
+ use super::{BladeAtlas, BladeContext};
+ use crate::{
+     Background, Bounds, DevicePixels, GpuSpecs, MonochromeSprite, Path, Point, PolychromeSprite,
+-    PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline,
++    PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline, path_copy_bounds,
+ };
+ use blade_graphics as gpu;
+ use blade_util::{BufferBelt, BufferBeltDescriptor};
 @@ -551,8 +551,10 @@ impl BladeRenderer {
      }
  
@@ -2698,7 +2707,24 @@ index d00fbdc..7d197db 100644
          let globals = GlobalParams {
              viewport_size: [
                  self.surface_config.size.width as f32,
-@@ -666,7 +805,7 @@ impl BladeRenderer {
+@@ -662,11 +801,24 @@ impl BladeRenderer {
+             pad: 0,
+         };
+ 
++        // Every path pass covers the whole window and interrupts the main pass,
++        // so share them between batches and run the first before it opens.
++        let mut path_passes = scene.path_passes().into_iter();
++        if let Some(range) = path_passes.next() {
++            self.draw_paths_to_intermediate(
++                &scene.paths[range],
++                globals.viewport_size[0],
++                globals.viewport_size[1],
++            );
++        }
++        let mut path_passes = path_passes.peekable();
++        let mut paths_drawn = 0;
++
+         let mut pass = self.command_encoder.render(
              "main",
              gpu::RenderTargetSet {
                  colors: &[gpu::RenderTarget {
@@ -2707,16 +2733,79 @@ index d00fbdc..7d197db 100644
                      init_op: gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack),
                      finish_op: gpu::FinishOp::Store,
                  }],
-@@ -716,7 +855,7 @@ impl BladeRenderer {
-                         "main",
-                         gpu::RenderTargetSet {
-                             colors: &[gpu::RenderTarget {
+@@ -703,48 +855,30 @@ impl BladeRenderer {
+                     encoder.draw(0, 4, 0, shadows.len() as u32);
+                 }
+                 PrimitiveBatch::Paths(paths) => {
+-                    let Some(first_path) = paths.first() else {
+-                        continue;
+-                    };
+-                    drop(pass);
+-                    self.draw_paths_to_intermediate(
+-                        paths,
+-                        self.surface_config.size.width as f32,
+-                        self.surface_config.size.height as f32,
+-                    );
+-                    pass = self.command_encoder.render(
+-                        "main",
+-                        gpu::RenderTargetSet {
+-                            colors: &[gpu::RenderTarget {
 -                                view: frame.texture_view(),
-+                                view: target_view,
-                                 init_op: gpu::InitOp::Load,
-                                 finish_op: gpu::FinishOp::Store,
-                             }],
-@@ -905,16 +1044,6 @@ impl BladeRenderer {
+-                                init_op: gpu::InitOp::Load,
+-                                finish_op: gpu::FinishOp::Store,
+-                            }],
+-                            depth_stencil: None,
+-                        },
+-                    );
++                    if let Some(range) = path_passes.next_if(|range| range.start == paths_drawn) {
++                        drop(pass);
++                        self.draw_paths_to_intermediate(
++                            &scene.paths[range],
++                            globals.viewport_size[0],
++                            globals.viewport_size[1],
++                        );
++                        pass = self.command_encoder.render(
++                            "main",
++                            gpu::RenderTargetSet {
++                                colors: &[gpu::RenderTarget {
++                                    view: target_view,
++                                    init_op: gpu::InitOp::Load,
++                                    finish_op: gpu::FinishOp::Store,
++                                }],
++                                depth_stencil: None,
++                            },
++                        );
++                    }
++                    paths_drawn += paths.len();
+                     let mut encoder = pass.with(&self.pipelines.paths);
+-                    // When copying paths from the intermediate texture to the drawable,
+-                    // each pixel must only be copied once, in case of transparent paths.
+-                    //
+-                    // If all paths have the same draw order, then their bounds are all
+-                    // disjoint, so we can copy each path's bounds individually. If this
+-                    // batch combines different draw orders, we perform a single copy
+-                    // for a minimal spanning rect.
+-                    let sprites = if paths.last().unwrap().order == first_path.order {
+-                        paths
+-                            .iter()
+-                            .map(|path| PathSprite {
+-                                bounds: path.clipped_bounds(),
+-                            })
+-                            .collect()
+-                    } else {
+-                        let mut bounds = first_path.clipped_bounds();
+-                        for path in paths.iter().skip(1) {
+-                            bounds = bounds.union(&path.clipped_bounds());
+-                        }
+-                        vec![PathSprite { bounds }]
+-                    };
++                    let sprites: Vec<_> = path_copy_bounds(paths)
++                        .map(|bounds| PathSprite { bounds })
++                        .collect();
+                     let instance_buf =
+                         unsafe { self.instance_belt.alloc_typed(&sprites, &self.gpu) };
+                     encoder.bind(
+@@ -905,16 +1039,6 @@ impl BladeRenderer {
              }
          }
          drop(pass);
@@ -5711,7 +5800,7 @@ index 047a005..2f2a29bdb 100644
 +    Loop,
 +
 diff --git a/src/scene.rs b/src/scene.rs
-index 758d06e..8ab8b76 100644
+index 758d06e..d81b6c7 100644
 --- a/src/scene.rs
 +++ b/src/scene.rs
 @@ -8,11 +8,13 @@ use crate::{
@@ -5729,11 +5818,13 @@ index 758d06e..8ab8b76 100644
  };
  
  #[allow(non_camel_case_types, unused)]
-@@ -20,11 +22,18 @@ pub(crate) type PathVertex_ScaledPixels = PathVertex<ScaledPixels>;
+@@ -20,11 +22,20 @@ pub(crate) type PathVertex_ScaledPixels = PathVertex<ScaledPixels>;
  
  pub(crate) type DrawOrder = u32;
  
 +const MAX_ORDERED_GROUP_PRIMITIVES: usize = 16;
++// Bounds the per-frame cost of grouping path batches into shared passes.
++const MAX_PATH_AREA_COMPARISONS: usize = 1 << 16;
 +
  #[derive(Default)]
  pub(crate) struct Scene {
@@ -5749,7 +5840,7 @@ index 758d06e..8ab8b76 100644
      pub(crate) shadows: Vec<Shadow>,
      pub(crate) quads: Vec<Quad>,
      pub(crate) paths: Vec<Path<ScaledPixels>>,
-@@ -37,8 +46,12 @@ pub(crate) struct Scene {
+@@ -37,8 +48,12 @@ pub(crate) struct Scene {
  impl Scene {
      pub fn clear(&mut self) {
          self.paint_operations.clear();
@@ -5762,7 +5853,7 @@ index 758d06e..8ab8b76 100644
          self.paths.clear();
          self.shadows.clear();
          self.quads.clear();
-@@ -49,36 +62,147 @@ impl Scene {
+@@ -49,36 +64,147 @@ impl Scene {
      }
  
      pub fn len(&self) -> usize {
@@ -5915,7 +6006,7 @@ index 758d06e..8ab8b76 100644
          match &mut primitive {
              Primitive::Shadow(shadow) => {
                  shadow.order = order;
-@@ -115,6 +239,130 @@ impl Scene {
+@@ -115,6 +241,130 @@ impl Scene {
      }
  
      pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
@@ -6046,7 +6137,7 @@ index 758d06e..8ab8b76 100644
          for operation in &prev_scene.paint_operations[range] {
              match operation {
                  PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
-@@ -125,6 +373,7 @@ impl Scene {
+@@ -125,6 +375,7 @@ impl Scene {
      }
  
      pub fn finish(&mut self) {
@@ -6054,10 +6145,100 @@ index 758d06e..8ab8b76 100644
          self.shadows.sort_by_key(|shadow| shadow.order);
          self.quads.sort_by_key(|quad| quad.order);
          self.paths.sort_by_key(|path| path.order);
-@@ -170,6 +419,20 @@ impl Scene {
+@@ -136,6 +387,40 @@ impl Scene {
+         self.surfaces.sort_by_key(|surface| surface.order);
+     }
+ 
++    /// Slices of `paths` that can each be rasterized in one pass.
++    ///
++    /// Renderers rasterize paths into an intermediate texture and copy each
++    /// batch out of it. Consecutive batches share the texture until the pixels
++    /// one batch copies overlap those of an earlier batch in the same slice.
++    #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
++    pub(crate) fn path_passes(&self) -> Vec<Range<usize>> {
++        let mut passes: Vec<Range<usize>> = Vec::new();
++        let mut occupied: Vec<PixelArea> = Vec::new();
++        let mut end = 0;
++        for batch in self.batches() {
++            let PrimitiveBatch::Paths(paths) = batch else {
++                continue;
++            };
++            let start = end;
++            end += paths.len();
++            let areas: Vec<_> = path_copy_bounds(paths).map(PixelArea::covering).collect();
++            let shares_pass = areas.len().saturating_mul(occupied.len())
++                <= MAX_PATH_AREA_COMPARISONS
++                && areas
++                    .iter()
++                    .all(|area| occupied.iter().all(|other| area.is_disjoint(other)));
++            match passes.last_mut() {
++                Some(pass) if shares_pass => pass.end = end,
++                _ => {
++                    passes.push(start..end);
++                    occupied.clear();
++                }
++            }
++            occupied.extend(areas);
++        }
++        passes
++    }
++
+     #[cfg_attr(
+         all(
+             any(target_os = "linux", target_os = "freebsd"),
+@@ -170,6 +455,69 @@ impl Scene {
      }
  }
  
++/// Areas a renderer copies from the intermediate texture for one path batch.
++///
++/// Each pixel must be copied once, in case of transparent paths. Paths with the
++/// same draw order are disjoint, so each is copied individually. A batch that
++/// combines draw orders needs one copy of the area spanning all its paths.
++#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
++pub(crate) fn path_copy_bounds(
++    paths: &[Path<ScaledPixels>],
++) -> impl Iterator<Item = Bounds<ScaledPixels>> + '_ {
++    let same_order = paths.first().map(|path| path.order) == paths.last().map(|path| path.order);
++    let spanning = (!same_order)
++        .then(|| {
++            paths
++                .iter()
++                .map(Path::clipped_bounds)
++                .reduce(|spanning, bounds| spanning.union(&bounds))
++        })
++        .flatten();
++    let individual = if same_order { paths } else { &[] };
++    individual.iter().map(Path::clipped_bounds).chain(spanning)
++}
++
++/// Whole pixels touched by a primitive.
++struct PixelArea {
++    left: f32,
++    top: f32,
++    right: f32,
++    bottom: f32,
++}
++
++impl PixelArea {
++    fn covering(bounds: Bounds<ScaledPixels>) -> Self {
++        Self {
++            left: bounds.left().0.floor(),
++            top: bounds.top().0.floor(),
++            right: bounds.right().0.ceil(),
++            bottom: bounds.bottom().0.ceil(),
++        }
++    }
++
++    /// Non-finite edges compare false, so such areas never share a pass.
++    fn is_disjoint(&self, other: &Self) -> bool {
++        self.right <= other.left
++            || other.right <= self.left
++            || self.bottom <= other.top
++            || other.bottom <= self.top
++    }
++}
++
 +fn finite_scene_bounds(bounds: &Bounds<ScaledPixels>) -> bool {
 +    let values = [
 +        bounds.origin.x.0,
@@ -6075,7 +6256,7 @@ index 758d06e..8ab8b76 100644
  #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Default)]
  #[cfg_attr(
      all(
-@@ -207,6 +470,17 @@ pub(crate) enum Primitive {
+@@ -207,6 +555,17 @@ pub(crate) enum Primitive {
  }
  
  impl Primitive {
@@ -6093,7 +6274,7 @@ index 758d06e..8ab8b76 100644
      pub fn bounds(&self) -> &Bounds<ScaledPixels> {
          match self {
              Primitive::Shadow(shadow) => &shadow.bounds,
-@@ -219,6 +493,13 @@ impl Primitive {
+@@ -219,6 +578,13 @@ impl Primitive {
          }
      }
  
@@ -6107,7 +6288,7 @@ index 758d06e..8ab8b76 100644
      pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
          match self {
              Primitive::Shadow(shadow) => &shadow.content_mask,
-@@ -628,6 +909,34 @@ pub(crate) struct MonochromeSprite {
+@@ -628,6 +994,34 @@ pub(crate) struct MonochromeSprite {
      pub transformation: TransformationMatrix,
  }
  
@@ -6142,7 +6323,7 @@ index 758d06e..8ab8b76 100644
  impl From<MonochromeSprite> for Primitive {
      fn from(sprite: MonochromeSprite) -> Self {
          Primitive::MonochromeSprite(sprite)
-@@ -671,6 +980,36 @@ impl From<PaintSurface> for Primitive {
+@@ -671,6 +1065,36 @@ impl From<PaintSurface> for Primitive {
  #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
  pub(crate) struct PathId(pub(crate) usize);
  
@@ -6179,7 +6360,7 @@ index 758d06e..8ab8b76 100644
  /// A line made up of a series of vertices and control points.
  #[derive(Clone, Debug)]
  pub struct Path<P: Clone + Debug + Default + PartialEq> {
-@@ -678,7 +1017,8 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
+@@ -678,7 +1102,8 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
      pub(crate) order: DrawOrder,
      pub(crate) bounds: Bounds<P>,
      pub(crate) content_mask: ContentMask<P>,
@@ -6189,7 +6370,7 @@ index 758d06e..8ab8b76 100644
      pub(crate) color: Background,
      start: Point<P>,
      current: Point<P>,
-@@ -691,7 +1031,7 @@ impl Path<Pixels> {
+@@ -691,7 +1116,7 @@ impl Path<Pixels> {
          Self {
              id: PathId(0),
              order: DrawOrder::default(),
@@ -6198,7 +6379,7 @@ index 758d06e..8ab8b76 100644
              start,
              current: start,
              bounds: Bounds {
-@@ -711,11 +1051,8 @@ impl Path<Pixels> {
+@@ -711,11 +1136,8 @@ impl Path<Pixels> {
              order: self.order,
              bounds: self.bounds.scale(factor),
              content_mask: self.content_mask.scale(factor),
@@ -6212,7 +6393,7 @@ index 758d06e..8ab8b76 100644
              start: self.start.map(|start| start.scale(factor)),
              current: self.current.scale(factor),
              contour_count: self.contour_count,
-@@ -780,17 +1117,18 @@ impl Path<Pixels> {
+@@ -780,17 +1202,18 @@ impl Path<Pixels> {
                  size: Default::default(),
              });
  
@@ -6234,7 +6415,7 @@ index 758d06e..8ab8b76 100644
              xy_position: xy.2,
              st_position: st.2,
              content_mask: Default::default(),
-@@ -831,3 +1169,991 @@ impl PathVertex<Pixels> {
+@@ -831,3 +1254,1056 @@ impl PathVertex<Pixels> {
          }
      }
  }
@@ -6945,12 +7126,77 @@ index 758d06e..8ab8b76 100644
 +        Ok(())
 +    }
 +
++    fn verify_path_passes() -> Result<(), String> {
++        const QUAD: usize = 1;
++        const PATH: usize = 2;
++        // Each entry is a kind and its x, y, width and height. A quad over a
++        // path, or under one, splits the paths into separate batches.
++        let passes = |items: &[(usize, [f32; 4])]| {
++            let mask = bounds(0.0, 0.0, 200.0, 200.0, 1.0);
++            let mut scene = Scene::default();
++            for (id, (kind, [x, y, width, height])) in items.iter().enumerate() {
++                let area = bounds(*x, *y, *width, *height, 1.0);
++                scene.insert_primitive(primitive(*kind, id as u32, area, mask));
++            }
++            scene.finish();
++            let batches = scene
++                .batches()
++                .filter(|batch| matches!(batch, PrimitiveBatch::Paths(_)))
++                .count();
++            (batches, scene.path_passes())
++        };
++        let split = |second: [f32; 4]| {
++            passes(&[
++                (PATH, [10.0, 10.0, 20.0, 20.0]),
++                (QUAD, [10.0, 10.0, 20.0, 20.0]),
++                (QUAD, [60.0, 60.0, 20.0, 20.0]),
++                (QUAD, [60.0, 60.0, 20.0, 20.0]),
++                (PATH, second),
++            ])
++        };
++        require(passes(&[]) == (0, vec![]), "pass without paths")?;
++        require(
++            split([60.0, 60.0, 20.0, 20.0]) == (2, vec![0..2]),
++            "separate paths did not share a pass",
++        )?;
++        require(
++            split([30.0, 10.0, 40.0, 60.0]) == (2, vec![0..2]),
++            "paths meeting at a pixel edge did not share a pass",
++        )?;
++        require(
++            split([29.0, 10.0, 40.0, 60.0]) == (2, vec![0..1, 1..2]),
++            "overlapping paths shared a pass",
++        )?;
++        require(
++            passes(&[
++                (PATH, [10.0, 10.0, 20.4, 20.0]),
++                (QUAD, [10.0, 10.0, 20.0, 20.0]),
++                (QUAD, [60.0, 60.0, 20.0, 20.0]),
++                (QUAD, [60.0, 60.0, 20.0, 20.0]),
++                (PATH, [30.6, 10.0, 40.0, 60.0]),
++            ]) == (2, vec![0..1, 1..2]),
++            "paths sharing a fractional pixel shared a pass",
++        )?;
++        // The first batch combines draw orders, so it copies the area spanning
++        // both its paths, which the last path overlaps without touching either.
++        require(
++            passes(&[
++                (PATH, [10.0, 10.0, 20.0, 20.0]),
++                (PATH, [25.0, 25.0, 20.0, 20.0]),
++                (QUAD, [35.0, 20.0, 10.0, 10.0]),
++                (PATH, [36.0, 10.0, 9.0, 14.0]),
++            ]) == (2, vec![0..2, 2..3]),
++            "a path inside another batch's copied area shared its pass",
++        )
++    }
++
 +    pub(super) fn verify() -> Result<(), String> {
 +        verify_transformed_sprite_coverage()?;
 +        verify_fresh_ordered_group()?;
 +        verify_path_clone_value_semantics()?;
 +        verify_disjoint_path_pair()?;
 +        verify_rounded_replay_envelope()?;
++        verify_path_passes()?;
 +        for scale in [1.0, 2.0] {
 +            for seed in 1..=12 {
 +                let (previous, range) = source(scale, seed);

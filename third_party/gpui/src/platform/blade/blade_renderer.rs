@@ -4,7 +4,7 @@
 use super::{BladeAtlas, BladeContext};
 use crate::{
     Background, Bounds, DevicePixels, GpuSpecs, MonochromeSprite, Path, Point, PolychromeSprite,
-    PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline,
+    PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline, path_copy_bounds,
 };
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
@@ -801,6 +801,19 @@ impl BladeRenderer {
             pad: 0,
         };
 
+        // Every path pass covers the whole window and interrupts the main pass,
+        // so share them between batches and run the first before it opens.
+        let mut path_passes = scene.path_passes().into_iter();
+        if let Some(range) = path_passes.next() {
+            self.draw_paths_to_intermediate(
+                &scene.paths[range],
+                globals.viewport_size[0],
+                globals.viewport_size[1],
+            );
+        }
+        let mut path_passes = path_passes.peekable();
+        let mut paths_drawn = 0;
+
         let mut pass = self.command_encoder.render(
             "main",
             gpu::RenderTargetSet {
@@ -842,48 +855,30 @@ impl BladeRenderer {
                     encoder.draw(0, 4, 0, shadows.len() as u32);
                 }
                 PrimitiveBatch::Paths(paths) => {
-                    let Some(first_path) = paths.first() else {
-                        continue;
-                    };
-                    drop(pass);
-                    self.draw_paths_to_intermediate(
-                        paths,
-                        self.surface_config.size.width as f32,
-                        self.surface_config.size.height as f32,
-                    );
-                    pass = self.command_encoder.render(
-                        "main",
-                        gpu::RenderTargetSet {
-                            colors: &[gpu::RenderTarget {
-                                view: target_view,
-                                init_op: gpu::InitOp::Load,
-                                finish_op: gpu::FinishOp::Store,
-                            }],
-                            depth_stencil: None,
-                        },
-                    );
+                    if let Some(range) = path_passes.next_if(|range| range.start == paths_drawn) {
+                        drop(pass);
+                        self.draw_paths_to_intermediate(
+                            &scene.paths[range],
+                            globals.viewport_size[0],
+                            globals.viewport_size[1],
+                        );
+                        pass = self.command_encoder.render(
+                            "main",
+                            gpu::RenderTargetSet {
+                                colors: &[gpu::RenderTarget {
+                                    view: target_view,
+                                    init_op: gpu::InitOp::Load,
+                                    finish_op: gpu::FinishOp::Store,
+                                }],
+                                depth_stencil: None,
+                            },
+                        );
+                    }
+                    paths_drawn += paths.len();
                     let mut encoder = pass.with(&self.pipelines.paths);
-                    // When copying paths from the intermediate texture to the drawable,
-                    // each pixel must only be copied once, in case of transparent paths.
-                    //
-                    // If all paths have the same draw order, then their bounds are all
-                    // disjoint, so we can copy each path's bounds individually. If this
-                    // batch combines different draw orders, we perform a single copy
-                    // for a minimal spanning rect.
-                    let sprites = if paths.last().unwrap().order == first_path.order {
-                        paths
-                            .iter()
-                            .map(|path| PathSprite {
-                                bounds: path.clipped_bounds(),
-                            })
-                            .collect()
-                    } else {
-                        let mut bounds = first_path.clipped_bounds();
-                        for path in paths.iter().skip(1) {
-                            bounds = bounds.union(&path.clipped_bounds());
-                        }
-                        vec![PathSprite { bounds }]
-                    };
+                    let sprites: Vec<_> = path_copy_bounds(paths)
+                        .map(|bounds| PathSprite { bounds })
+                        .collect();
                     let instance_buf =
                         unsafe { self.instance_belt.alloc_typed(&sprites, &self.gpu) };
                     encoder.bind(

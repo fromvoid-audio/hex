@@ -682,3 +682,13 @@ floating panels from another process. GPUI withdraws the request on deactivation
 and reapplies it on activation if the modal remains visible. The macOS backend
 only switches between normal and modal panel levels. Other backends keep their
 existing ordering. The test-support getter reports the effective request.
+
+24 December 2026 shared path passes (alignment bucket 2, rendering). The Blade
+renderer interrupted the main pass and ran a full-window multisampled clear and
+resolve for every path batch. `Scene::path_passes` groups consecutive batches
+whose copied pixels do not overlap, and the first group is rasterized before the
+main pass opens. `path_copy_bounds` is the only definition of the copied areas,
+so grouping and copying cannot disagree. Draw order, batches and shaders are
+unchanged. The fixture behind `verify_cached_scene_replay` covers separate,
+touching, overlapping, fractional and mixed-order paths.
+Confined to `src/scene.rs` and `src/platform/blade/blade_renderer.rs`.

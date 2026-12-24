@@ -23,6 +23,8 @@ pub(crate) type PathVertex_ScaledPixels = PathVertex<ScaledPixels>;
 pub(crate) type DrawOrder = u32;
 
 const MAX_ORDERED_GROUP_PRIMITIVES: usize = 16;
+// Bounds the per-frame cost of grouping path batches into shared passes.
+const MAX_PATH_AREA_COMPARISONS: usize = 1 << 16;
 
 #[derive(Default)]
 pub(crate) struct Scene {
@@ -385,6 +387,40 @@ impl Scene {
         self.surfaces.sort_by_key(|surface| surface.order);
     }
 
+    /// Slices of `paths` that can each be rasterized in one pass.
+    ///
+    /// Renderers rasterize paths into an intermediate texture and copy each
+    /// batch out of it. Consecutive batches share the texture until the pixels
+    /// one batch copies overlap those of an earlier batch in the same slice.
+    #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+    pub(crate) fn path_passes(&self) -> Vec<Range<usize>> {
+        let mut passes: Vec<Range<usize>> = Vec::new();
+        let mut occupied: Vec<PixelArea> = Vec::new();
+        let mut end = 0;
+        for batch in self.batches() {
+            let PrimitiveBatch::Paths(paths) = batch else {
+                continue;
+            };
+            let start = end;
+            end += paths.len();
+            let areas: Vec<_> = path_copy_bounds(paths).map(PixelArea::covering).collect();
+            let shares_pass = areas.len().saturating_mul(occupied.len())
+                <= MAX_PATH_AREA_COMPARISONS
+                && areas
+                    .iter()
+                    .all(|area| occupied.iter().all(|other| area.is_disjoint(other)));
+            match passes.last_mut() {
+                Some(pass) if shares_pass => pass.end = end,
+                _ => {
+                    passes.push(start..end);
+                    occupied.clear();
+                }
+            }
+            occupied.extend(areas);
+        }
+        passes
+    }
+
     #[cfg_attr(
         all(
             any(target_os = "linux", target_os = "freebsd"),
@@ -416,6 +452,55 @@ impl Scene {
             surfaces_start: 0,
             surfaces_iter: self.surfaces.iter().peekable(),
         }
+    }
+}
+
+/// Areas a renderer copies from the intermediate texture for one path batch.
+///
+/// Each pixel must be copied once, in case of transparent paths. Paths with the
+/// same draw order are disjoint, so each is copied individually. A batch that
+/// combines draw orders needs one copy of the area spanning all its paths.
+#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+pub(crate) fn path_copy_bounds(
+    paths: &[Path<ScaledPixels>],
+) -> impl Iterator<Item = Bounds<ScaledPixels>> + '_ {
+    let same_order = paths.first().map(|path| path.order) == paths.last().map(|path| path.order);
+    let spanning = (!same_order)
+        .then(|| {
+            paths
+                .iter()
+                .map(Path::clipped_bounds)
+                .reduce(|spanning, bounds| spanning.union(&bounds))
+        })
+        .flatten();
+    let individual = if same_order { paths } else { &[] };
+    individual.iter().map(Path::clipped_bounds).chain(spanning)
+}
+
+/// Whole pixels touched by a primitive.
+struct PixelArea {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+impl PixelArea {
+    fn covering(bounds: Bounds<ScaledPixels>) -> Self {
+        Self {
+            left: bounds.left().0.floor(),
+            top: bounds.top().0.floor(),
+            right: bounds.right().0.ceil(),
+            bottom: bounds.bottom().0.ceil(),
+        }
+    }
+
+    /// Non-finite edges compare false, so such areas never share a pass.
+    fn is_disjoint(&self, other: &Self) -> bool {
+        self.right <= other.left
+            || other.right <= self.left
+            || self.bottom <= other.top
+            || other.bottom <= self.top
     }
 }
 
@@ -1876,12 +1961,77 @@ mod replay_verification {
         Ok(())
     }
 
+    fn verify_path_passes() -> Result<(), String> {
+        const QUAD: usize = 1;
+        const PATH: usize = 2;
+        // Each entry is a kind and its x, y, width and height. A quad over a
+        // path, or under one, splits the paths into separate batches.
+        let passes = |items: &[(usize, [f32; 4])]| {
+            let mask = bounds(0.0, 0.0, 200.0, 200.0, 1.0);
+            let mut scene = Scene::default();
+            for (id, (kind, [x, y, width, height])) in items.iter().enumerate() {
+                let area = bounds(*x, *y, *width, *height, 1.0);
+                scene.insert_primitive(primitive(*kind, id as u32, area, mask));
+            }
+            scene.finish();
+            let batches = scene
+                .batches()
+                .filter(|batch| matches!(batch, PrimitiveBatch::Paths(_)))
+                .count();
+            (batches, scene.path_passes())
+        };
+        let split = |second: [f32; 4]| {
+            passes(&[
+                (PATH, [10.0, 10.0, 20.0, 20.0]),
+                (QUAD, [10.0, 10.0, 20.0, 20.0]),
+                (QUAD, [60.0, 60.0, 20.0, 20.0]),
+                (QUAD, [60.0, 60.0, 20.0, 20.0]),
+                (PATH, second),
+            ])
+        };
+        require(passes(&[]) == (0, vec![]), "pass without paths")?;
+        require(
+            split([60.0, 60.0, 20.0, 20.0]) == (2, vec![0..2]),
+            "separate paths did not share a pass",
+        )?;
+        require(
+            split([30.0, 10.0, 40.0, 60.0]) == (2, vec![0..2]),
+            "paths meeting at a pixel edge did not share a pass",
+        )?;
+        require(
+            split([29.0, 10.0, 40.0, 60.0]) == (2, vec![0..1, 1..2]),
+            "overlapping paths shared a pass",
+        )?;
+        require(
+            passes(&[
+                (PATH, [10.0, 10.0, 20.4, 20.0]),
+                (QUAD, [10.0, 10.0, 20.0, 20.0]),
+                (QUAD, [60.0, 60.0, 20.0, 20.0]),
+                (QUAD, [60.0, 60.0, 20.0, 20.0]),
+                (PATH, [30.6, 10.0, 40.0, 60.0]),
+            ]) == (2, vec![0..1, 1..2]),
+            "paths sharing a fractional pixel shared a pass",
+        )?;
+        // The first batch combines draw orders, so it copies the area spanning
+        // both its paths, which the last path overlaps without touching either.
+        require(
+            passes(&[
+                (PATH, [10.0, 10.0, 20.0, 20.0]),
+                (PATH, [25.0, 25.0, 20.0, 20.0]),
+                (QUAD, [35.0, 20.0, 10.0, 10.0]),
+                (PATH, [36.0, 10.0, 9.0, 14.0]),
+            ]) == (2, vec![0..2, 2..3]),
+            "a path inside another batch's copied area shared its pass",
+        )
+    }
+
     pub(super) fn verify() -> Result<(), String> {
         verify_transformed_sprite_coverage()?;
         verify_fresh_ordered_group()?;
         verify_path_clone_value_semantics()?;
         verify_disjoint_path_pair()?;
         verify_rounded_replay_envelope()?;
+        verify_path_passes()?;
         for scale in [1.0, 2.0] {
             for seed in 1..=12 {
                 let (previous, range) = source(scale, seed);
