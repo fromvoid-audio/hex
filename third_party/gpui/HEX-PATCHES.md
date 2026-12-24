@@ -142,10 +142,11 @@ insertion. The Scene oracle compares exact order, operation payloads, cache
 replay and later mixed-kind overlaps.
 
 Mac display requests still service dirty frames and explicit presentation.
-The optional recent-input replay of an unchanged scene skips drawable
-acquisition during a GPUI pointer drag. Release or cancellation restores the
-usual warm presentation cadence. The TestPlatform verifies that decision
-after dispatching real pan and clip drag inputs.
+The optional recent-input replay of an unchanged scene is skipped on macOS
+(25 December 2026; until then only during a GPUI pointer drag), because each
+replay adds about a refresh interval of GPU time. A display request from AppKit
+through `displayLayer:` requires presentation. The TestPlatform verifies the
+replay decision after dispatching real pan and clip drag inputs.
 
 11 October compiler compatibility: explicitly type the grid repeat helper's
 zero minimum and one-fraction literals as f32. Pinned Taffy 0.9.0's `length`

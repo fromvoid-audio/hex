@@ -2305,7 +2305,11 @@ extern "C" fn display_layer(this: &Object, _: Sel, _: id) {
         lock.renderer.set_presents_with_transaction(true);
         lock.stop_display_link();
         drop(lock);
-        callback(Default::default());
+        // AppKit wants new layer contents even if the scene has not changed.
+        callback(RequestFrameOptions {
+            require_presentation: true,
+            ..Default::default()
+        });
 
         let mut lock = window_state.lock();
         lock.request_frame_callback = Some(callback);
