@@ -79,6 +79,15 @@ impl WaveExecutor for CountingWaveExecutor {
     }
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn output_warmup_completes_the_first_play_and_live_handoff_waves() {
+    let mut executor = CountingWaveExecutor::new(2);
+    crate::wave_executor::prime_playback_on_control(44_100, &mut executor).unwrap();
+    assert_eq!(executor.waves_finished, 2);
+    assert_eq!(executor.tasks_pushed, executor.tasks_reclaimed);
+}
+
 struct FailingTrackCapture {
     fail_track: TrackId,
     failed: bool,
