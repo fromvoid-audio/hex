@@ -17,6 +17,8 @@ mod aliases;
 mod content_resampler;
 #[path = "tests/content_reverse.rs"]
 mod content_reverse;
+#[path = "tests/dry_peaks.rs"]
+mod dry_peaks;
 #[path = "tests/musical_sharing.rs"]
 mod musical_sharing;
 #[path = "tests/streamed_granular.rs"]
