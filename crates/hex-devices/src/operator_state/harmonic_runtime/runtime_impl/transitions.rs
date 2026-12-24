@@ -185,11 +185,27 @@ impl InstrumentParameterRuntime for Runtime {
             return;
         }
         let mut present_mask: automation::TargetMask = 0;
-        for &id in values.parameter_ids() {
+        let ids = values.parameter_ids();
+        for &id in ids {
             if let Some(index) = automation::target_index(id) {
                 present_mask |= 1_u128 << index;
             }
         }
-        self.process_inner(events, frames, clock, gains, Some(values), present_mask);
+        // Resident graphs reserve live controls even without authored lanes.
+        // Preserve the mask (including filter and pitch processing), but skip
+        // scalar lookups only when every sample selects the prepared base.
+        let mut constants = [None; automation::TARGET_COUNT];
+        let idle = constants.get_mut(..ids.len()).is_some_and(|block| {
+            matches!(values.constant_block_values(frames.len(), block), Ok(true))
+                && block.iter().all(Option::is_none)
+        });
+        self.process_inner(
+            events,
+            frames,
+            clock,
+            gains,
+            (!idle).then_some(values),
+            present_mask,
+        );
     }
 }
