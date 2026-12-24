@@ -4,8 +4,9 @@
 use super::{BladeAtlas, BladeContext};
 use crate::{
     ALL_DRAW_ORDERS, Background, Bounds, DevicePixels, DrawOrder, GpuSpecs, MonochromeSprite,
-    PackedPaths, Path, Point, PolychromeSprite, PrefixPicture, PrefixPictureCache, PrimitiveBatch,
-    Quad, ScaledPixels, Scene, Shadow, Size, Underline, path_copy_bounds,
+    PackedPaths, Path, PathPass, PixelArea, Point, PolychromeSprite, PrefixPicture,
+    PrefixPictureCache, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline,
+    path_copy_bounds,
 };
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
@@ -365,7 +366,7 @@ pub struct BladeRenderer {
     /// Smaller targets for packed paths, created when first used.
     packed_path_targets: [Option<PathTarget>; PACKED_TARGET_HEIGHT_DIVISORS.len()],
     picture_cache: PrefixPictureCache,
-    picture: Option<(gpu::Texture, gpu::TextureView)>,
+    picture: Option<RetainedPicture>,
     rendering_parameters: RenderingParameters,
 }
 
@@ -791,7 +792,10 @@ impl BladeRenderer {
     }
 
     fn destroy_picture_texture(&mut self) {
-        if let Some((texture, view)) = self.picture.take() {
+        let Some(picture) = self.picture.take() else {
+            return;
+        };
+        for (texture, view) in [picture.pixels, picture.transparent] {
             self.gpu.destroy_texture_view(view);
             self.gpu.destroy_texture(texture);
         }
@@ -800,33 +804,72 @@ impl BladeRenderer {
     /// Draws `scene`, keeping the pixels of its retainable content between frames
     /// so that later frames copy them and draw only what follows.
     fn encode_scene(&mut self, scene: &Scene, target_view: gpu::TextureView) {
-        let prefix = scene.retainable_content();
-        let picture = self
+        let content = scene.retainable_content();
+        let size = self.surface_config.size;
+        let update = self
             .picture_cache
-            .next_frame(prefix.map(|prefix| prefix.id));
+            .next_frame(content.map(|content| content.id), || {
+                scene.tile_fingerprints(content?, size.width, size.height)
+            });
         if !self.picture_cache.holds_picture() {
             // `draw` and `render_to_rgba` wait for each frame they submit.
             self.destroy_picture_texture();
         }
-        let Some(prefix) = prefix.filter(|_| picture != PrefixPicture::Draw) else {
-            self.encode_batches(scene, ALL_DRAW_ORDERS, target_view, None);
+        let Some(content) = content.filter(|_| update != PrefixPicture::Draw) else {
+            self.encode_batches(scene, ALL_DRAW_ORDERS, target_view, Backdrop::Transparent);
             return;
         };
-        let (texture, picture_view) = *self.picture.get_or_insert_with(|| {
-            create_window_texture(
-                &self.gpu,
-                "retained picture",
-                self.surface.info().format,
-                self.surface_config.size.width,
-                self.surface_config.size.height,
-            )
-        });
-        if picture == PrefixPicture::Store {
-            self.command_encoder.init_texture(texture);
-            self.encode_batches(scene, 0..prefix.end, picture_view, None);
+        let picture = self.retained_picture();
+        let orders = 0..content.end;
+        match &update {
+            PrefixPicture::Draw | PrefixPicture::Reuse => {}
+            PrefixPicture::Store => {
+                self.command_encoder.init_texture(picture.pixels.0);
+                self.encode_batches(scene, orders, picture.pixels.1, Backdrop::Transparent);
+            }
+            PrefixPicture::Redraw(damage) => {
+                let background = Backdrop::Kept {
+                    damage,
+                    transparent: picture.transparent.1,
+                };
+                self.encode_batches(scene, orders, picture.pixels.1, background);
+            }
         }
-        let later = prefix.end..ALL_DRAW_ORDERS.end;
-        self.encode_batches(scene, later, target_view, Some(picture_view));
+        let later = content.end..ALL_DRAW_ORDERS.end;
+        let background = Backdrop::Picture(picture.pixels.1);
+        self.encode_batches(scene, later, target_view, background);
+    }
+
+    fn retained_picture(&mut self) -> RetainedPicture {
+        if let Some(picture) = self.picture {
+            return picture;
+        }
+        let format = self.surface.info().format;
+        let size = self.surface_config.size;
+        let pixels = create_window_texture(
+            &self.gpu,
+            "retained picture",
+            format,
+            size.width,
+            size.height,
+        );
+        let transparent = create_window_texture(&self.gpu, "transparent pixel", format, 1, 1);
+        self.command_encoder.init_texture(transparent.0);
+        drop(self.command_encoder.render(
+            "transparent pixel",
+            gpu::RenderTargetSet {
+                colors: &[gpu::RenderTarget {
+                    view: transparent.1,
+                    init_op: gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack),
+                    finish_op: gpu::FinishOp::Store,
+                }],
+                depth_stencil: None,
+            },
+        ));
+        *self.picture.insert(RetainedPicture {
+            pixels,
+            transparent,
+        })
     }
 
     /// Rasterizes all paths in `orders` in the smallest target that holds them.
@@ -869,15 +912,19 @@ impl BladeRenderer {
         None
     }
 
-    /// Clears `target_view`, copies `background` to it, and draws the primitives
-    /// of `scene` whose draw orders are in `orders`.
+    /// Prepares `target_view` as `background` says, and draws the primitives of
+    /// `scene` whose draw orders are in `orders`.
     fn encode_batches(
         &mut self,
         scene: &Scene,
         orders: Range<DrawOrder>,
         target_view: gpu::TextureView,
-        background: Option<gpu::TextureView>,
+        background: Backdrop,
     ) {
+        let damage = match background {
+            Backdrop::Kept { damage, .. } => Some(damage),
+            Backdrop::Transparent | Backdrop::Picture(_) => None,
+        };
         let globals = GlobalParams {
             viewport_size: [
                 self.surface_config.size.width as f32,
@@ -896,13 +943,13 @@ impl BladeRenderer {
         // the first before the main pass opens.
         let mut path_passes = match packed {
             Some(_) => Vec::new(),
-            None => scene.path_passes(&orders),
+            None => scene.path_passes(&orders, damage),
         }
         .into_iter();
-        let mut rasterized_paths = 0;
-        if let Some(range) = path_passes.next() {
-            rasterized_paths = range.len();
-            self.rasterize_paths(self.path_target, unmoved(&scene.paths[range]));
+        let mut rasterized_batches = 0;
+        if let Some(path_pass) = path_passes.next() {
+            rasterized_batches = path_pass.batches;
+            self.rasterize_paths(self.path_target, unmoved(scene, &path_pass));
         }
         let mut path_batch = 0;
 
@@ -911,38 +958,58 @@ impl BladeRenderer {
             gpu::RenderTargetSet {
                 colors: &[gpu::RenderTarget {
                     view: target_view,
-                    init_op: gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack),
+                    init_op: match damage {
+                        Some(_) => gpu::InitOp::Load,
+                        None => gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack),
+                    },
                     finish_op: gpu::FinishOp::Store,
                 }],
                 depth_stencil: None,
             },
         );
 
-        if let Some(background) = background {
-            let bounds = Bounds {
-                origin: Point::default(),
-                size: Size {
-                    width: ScaledPixels(globals.viewport_size[0]),
-                    height: ScaledPixels(globals.viewport_size[1]),
-                },
-            };
-            let sprite = [PathSprite { bounds }];
-            let instance_buf = unsafe { self.instance_belt.alloc_typed(&sprite, &self.gpu) };
+        let replacement = match background {
+            Backdrop::Transparent => None,
+            Backdrop::Picture(picture) => {
+                let bounds = Bounds {
+                    origin: Point::default(),
+                    size: Size {
+                        width: ScaledPixels(globals.viewport_size[0]),
+                        height: ScaledPixels(globals.viewport_size[1]),
+                    },
+                };
+                Some((picture, vec![PathSprite { bounds }]))
+            }
+            Backdrop::Kept {
+                damage,
+                transparent,
+            } => {
+                let sprites = damage.iter().map(|area| PathSprite {
+                    bounds: area.bounds(),
+                });
+                Some((transparent, sprites.collect()))
+            }
+        };
+        if let Some((texture, sprites)) = replacement {
+            let instance_buf = unsafe { self.instance_belt.alloc_typed(&sprites, &self.gpu) };
             let mut encoder = pass.with(&self.pipelines.picture);
             encoder.bind(
                 0,
                 &ShaderPathsData {
                     globals,
-                    t_sprite: background,
+                    t_sprite: texture,
                     s_sprite: self.atlas_sampler,
                     b_path_sprites: instance_buf,
                 },
             );
-            encoder.draw(0, 4, 0, 1);
+            encoder.draw(0, 4, 0, sprites.len() as u32);
         }
 
         profiling::scope!("render pass");
         for batch in scene.batches_in(&orders) {
+            if !batch.touches(damage) {
+                continue;
+            }
             match batch {
                 PrimitiveBatch::Quads(quads) => {
                     let instance_buf = unsafe { self.instance_belt.alloc_typed(quads, &self.gpu) };
@@ -954,7 +1021,7 @@ impl BladeRenderer {
                             b_quads: instance_buf,
                         },
                     );
-                    encoder.draw(0, 4, 0, quads.len() as u32);
+                    draw_instances(&mut encoder, quads.len(), damage);
                 }
                 PrimitiveBatch::Shadows(shadows) => {
                     let instance_buf =
@@ -967,7 +1034,7 @@ impl BladeRenderer {
                             b_shadows: instance_buf,
                         },
                     );
-                    encoder.draw(0, 4, 0, shadows.len() as u32);
+                    draw_instances(&mut encoder, shadows.len(), damage);
                 }
                 PrimitiveBatch::Paths(paths) => {
                     if let Some((packed, target)) = &packed {
@@ -1020,12 +1087,12 @@ impl BladeRenderer {
                         path_batch += 1;
                         continue;
                     }
-                    if rasterized_paths == 0
-                        && let Some(range) = path_passes.next()
+                    if rasterized_batches == 0
+                        && let Some(path_pass) = path_passes.next()
                     {
-                        rasterized_paths = range.len();
+                        rasterized_batches = path_pass.batches;
                         drop(pass);
-                        self.rasterize_paths(self.path_target, unmoved(&scene.paths[range]));
+                        self.rasterize_paths(self.path_target, unmoved(scene, &path_pass));
                         pass = self.command_encoder.render(
                             "main",
                             gpu::RenderTargetSet {
@@ -1038,7 +1105,7 @@ impl BladeRenderer {
                             },
                         );
                     }
-                    rasterized_paths -= paths.len();
+                    rasterized_batches -= 1;
                     let mut encoder = pass.with(&self.pipelines.paths);
                     let sprites: Vec<_> = path_copy_bounds(paths)
                         .map(|bounds| PathSprite { bounds })
@@ -1054,7 +1121,7 @@ impl BladeRenderer {
                             b_path_sprites: instance_buf,
                         },
                     );
-                    encoder.draw(0, 4, 0, sprites.len() as u32);
+                    draw_instances(&mut encoder, sprites.len(), damage);
                 }
                 PrimitiveBatch::Underlines(underlines) => {
                     let instance_buf =
@@ -1067,7 +1134,7 @@ impl BladeRenderer {
                             b_underlines: instance_buf,
                         },
                     );
-                    encoder.draw(0, 4, 0, underlines.len() as u32);
+                    draw_instances(&mut encoder, underlines.len(), damage);
                 }
                 PrimitiveBatch::MonochromeSprites {
                     texture_id,
@@ -1090,7 +1157,7 @@ impl BladeRenderer {
                             b_mono_sprites: instance_buf,
                         },
                     );
-                    encoder.draw(0, 4, 0, sprites.len() as u32);
+                    draw_instances(&mut encoder, sprites.len(), damage);
                 }
                 PrimitiveBatch::PolychromeSprites {
                     texture_id,
@@ -1109,7 +1176,7 @@ impl BladeRenderer {
                             b_poly_sprites: instance_buf,
                         },
                     );
-                    encoder.draw(0, 4, 0, sprites.len() as u32);
+                    draw_instances(&mut encoder, sprites.len(), damage);
                 }
                 PrimitiveBatch::Surfaces(surfaces) => {
                     let mut _encoder = pass.with(&self.pipelines.surfaces);
@@ -1247,10 +1314,58 @@ impl PathTarget {
     }
 }
 
-fn unmoved(
-    paths: &[Path<ScaledPixels>],
-) -> impl Iterator<Item = (&Path<ScaledPixels>, Point<ScaledPixels>)> {
-    paths.iter().map(|path| (path, Point::default()))
+fn unmoved<'a>(
+    scene: &'a Scene,
+    pass: &'a PathPass,
+) -> impl Iterator<Item = (&'a Path<ScaledPixels>, Point<ScaledPixels>)> {
+    let paths = pass
+        .paths
+        .iter()
+        .flat_map(|range| &scene.paths[range.clone()]);
+    paths.map(|path| (path, Point::default()))
+}
+
+/// Pixels of a scene's retainable content, kept between frames.
+#[derive(Clone, Copy)]
+struct RetainedPicture {
+    pixels: (gpu::Texture, gpu::TextureView),
+    /// One pixel, copied over damaged areas before they are redrawn.
+    transparent: (gpu::Texture, gpu::TextureView),
+}
+
+/// What a target shows before primitives are drawn.
+#[derive(Clone, Copy)]
+enum Backdrop<'a> {
+    Transparent,
+    /// A copy of a window-sized texture.
+    Picture(gpu::TextureView),
+    /// Its earlier pixels, except in the damaged areas, which are made
+    /// transparent. Drawing is limited to those areas. They must not overlap.
+    Kept {
+        damage: &'a [PixelArea],
+        transparent: gpu::TextureView,
+    },
+}
+
+/// Draws rectangles, limited to the damaged areas if there are any.
+fn draw_instances(
+    encoder: &mut gpu::RenderPipelineContext<'_>,
+    count: usize,
+    damage: Option<&[PixelArea]>,
+) {
+    let Some(damage) = damage else {
+        encoder.draw(0, 4, 0, count as u32);
+        return;
+    };
+    for area in damage {
+        encoder.set_scissor_rect(&gpu::ScissorRect {
+            x: area.left as i32,
+            y: area.top as i32,
+            w: area.width() as u32,
+            h: area.height() as u32,
+        });
+        encoder.draw(0, 4, 0, count as u32);
+    }
 }
 
 fn create_window_texture(
