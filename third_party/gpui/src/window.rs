@@ -1150,7 +1150,8 @@ impl Window {
 
                 let presentation_required =
                     request_frame_options.require_presentation || needs_present.get();
-                // Keep the display warm for one second after ordinary input.
+                // Keep the display warm for one second after input, except on
+                // macOS. See `should_present_drawn_scene`.
                 let keepalive = active.get()
                     && last_input_timestamp.get().elapsed() < Duration::from_secs(1);
 
@@ -2304,11 +2305,10 @@ impl Window {
     }
 
     pub(crate) fn should_present_drawn_scene(&self, required: bool, keepalive: bool) -> bool {
-        // Snapping and held previews can leave a scene unchanged across many
-        // display requests. On macOS, skip optional drawable acquisition while
-        // the gesture is held. A new paint or required presentation still runs.
-        required
-            || (keepalive && (!cfg!(target_os = "macos") || !self.is_pointer_dragging()))
+        // Much input leaves the scene unchanged. On macOS each repeated
+        // presentation adds a refresh interval of GPU time, so skip it. A new
+        // paint or required presentation still runs.
+        required || (keepalive && !cfg!(target_os = "macos"))
     }
 
     #[profiling::function]
