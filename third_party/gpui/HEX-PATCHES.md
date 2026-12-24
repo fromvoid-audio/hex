@@ -705,3 +705,15 @@ behind `verify_cached_scene_replay` covers the split and the cache, and
 `Window::unchanged_prefix_batches` is a test-support query.
 Confined to `src/scene.rs`, `src/view.rs`, `src/window.rs` and
 `src/platform/blade/blade_renderer.rs`.
+
+24 December 2026 packed path passes (alignment bucket 2, rendering). Paths drawn
+over a retained picture were antialiased in passes that clear and resolve the
+whole window. `Scene::pack_paths` places the areas they cover side by side, and
+Blade rasterizes them in one pass over a texture an eighth or a third of the
+window's height. Paths of one batch that touch stay together, and offsets are
+whole pixels. Shapes that do not fit, and content without a retained picture, use
+the shared full-window passes. Each texture is created on first use and freed on
+resize. Shaders are unchanged: a viewport moves each copy back into place. Moving
+a path can round one antialiasing sample or colour step differently. The fixture
+behind `verify_cached_scene_replay` covers placement, joining and refusal.
+Confined to `src/scene.rs` and `src/platform/blade/blade_renderer.rs`.

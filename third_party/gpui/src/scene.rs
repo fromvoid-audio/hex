@@ -25,6 +25,10 @@ pub(crate) type DrawOrder = u32;
 const MAX_ORDERED_GROUP_PRIMITIVES: usize = 16;
 // Bounds the per-frame cost of grouping path batches into shared passes.
 const MAX_PATH_AREA_COMPARISONS: usize = 1 << 16;
+// Bounds the per-frame cost of packing. Live displays draw far fewer paths.
+const MAX_PACKED_PATHS: usize = 128;
+// Empty pixels between packed areas.
+const PACKED_AREA_GAP: f32 = 1.0;
 // Frees a retained picture after about two seconds of drawing without it.
 const MAX_UNUSED_PICTURE_FRAMES: u32 = 240;
 // Orders are assigned from one and `BoundsTree` keeps the largest one free.
@@ -468,6 +472,84 @@ impl Scene {
         passes
     }
 
+    /// Places the areas covered by the path batches in `orders` side by side in
+    /// a texture of the given size, so that one small pass rasterizes them all.
+    /// Returns `None` if there are no paths, too many, or they do not fit.
+    #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+    pub(crate) fn pack_paths(
+        &self,
+        orders: &Range<DrawOrder>,
+        width: u32,
+        height: u32,
+    ) -> Option<PackedPaths> {
+        let paths = primitives_in(&self.paths, orders, |path| path.order);
+        if paths.is_empty() || paths.len() > MAX_PACKED_PATHS {
+            return None;
+        }
+        // Paths of one batch that touch the same pixels must stay together,
+        // because each is copied with everything the batch drew in its bounds.
+        let mut areas: Vec<PixelArea> = Vec::new();
+        let mut area_of_path = Vec::with_capacity(paths.len());
+        let mut batch_ranges = Vec::new();
+        for batch in self.batches_in(orders) {
+            let PrimitiveBatch::Paths(batch) = batch else {
+                continue;
+            };
+            let first_area = areas.len();
+            for path in batch {
+                let mut area = PixelArea::covering(path.clipped_bounds());
+                if !area.is_finite() {
+                    return None;
+                }
+                // Growing an area can make it touch one it was apart from.
+                while let Some(index) =
+                    (first_area..areas.len()).find(|index| !areas[*index].is_disjoint(&area))
+                {
+                    area = area.union(&areas.swap_remove(index));
+                }
+                areas.push(area);
+            }
+            for path in batch {
+                let area = PixelArea::covering(path.clipped_bounds());
+                area_of_path.push(
+                    (first_area..areas.len()).find(|index| !areas[*index].is_disjoint(&area))?,
+                );
+            }
+            batch_ranges.push((batch, first_area..areas.len()));
+        }
+
+        let offsets = pack_areas(&areas, width as f32, height as f32)?;
+        let mut copies = Vec::with_capacity(batch_ranges.len());
+        let mut path_index = 0;
+        for (batch, batch_areas) in batch_ranges {
+            let batch_paths = &area_of_path[path_index..path_index + batch.len()];
+            path_index += batch.len();
+            let same_order = batch.first()?.order == batch.last()?.order;
+            copies.push(
+                batch_areas
+                    .map(|area| PackedCopy {
+                        offset: offsets[area],
+                        // As in `path_copy_bounds`, copy each pixel once.
+                        bounds: if same_order {
+                            batch
+                                .iter()
+                                .zip(batch_paths)
+                                .filter(|(_, path_area)| **path_area == area)
+                                .map(|(path, _)| path.clipped_bounds())
+                                .collect()
+                        } else {
+                            vec![areas[area].bounds()]
+                        },
+                    })
+                    .collect(),
+            );
+        }
+        Some(PackedPaths {
+            path_offsets: area_of_path.iter().map(|area| offsets[*area]).collect(),
+            copies,
+        })
+    }
+
     // Blade draws ranges of draw orders instead.
     #[allow(dead_code)]
     pub(crate) fn batches(&self) -> impl Iterator<Item = PrimitiveBatch<'_>> {
@@ -619,7 +701,51 @@ pub(crate) fn path_copy_bounds(
     individual.iter().map(Path::clipped_bounds).chain(spanning)
 }
 
+/// Where to rasterize path batches in a texture smaller than the window.
+#[derive(Debug)]
+#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+pub(crate) struct PackedPaths {
+    /// Whole-pixel distance from window to texture, for each path in order.
+    pub(crate) path_offsets: Vec<Point<ScaledPixels>>,
+    /// The copies that draw each path batch, in batch order.
+    pub(crate) copies: Vec<Vec<PackedCopy>>,
+}
+
+/// Areas of the window to copy from the texture at one offset.
+#[derive(Debug)]
+#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+pub(crate) struct PackedCopy {
+    pub(crate) offset: Point<ScaledPixels>,
+    pub(crate) bounds: Vec<Bounds<ScaledPixels>>,
+}
+
+/// Places areas on shelves, tallest first, and returns each area's offset.
+fn pack_areas(areas: &[PixelArea], width: f32, height: f32) -> Option<Vec<Point<ScaledPixels>>> {
+    let mut tallest_first: Vec<_> = (0..areas.len()).collect();
+    tallest_first.sort_by(|a, b| areas[*b].height().total_cmp(&areas[*a].height()));
+    let mut offsets = vec![Point::default(); areas.len()];
+    let (mut x, mut shelf_top, mut shelf_bottom) = (0.0, 0.0, 0.0);
+    for index in tallest_first {
+        let area = &areas[index];
+        if x > 0.0 && x + area.width() > width {
+            x = 0.0;
+            shelf_top = shelf_bottom + PACKED_AREA_GAP;
+        }
+        if x + area.width() > width || shelf_top + area.height() > height {
+            return None;
+        }
+        offsets[index] = point(
+            ScaledPixels(x - area.left),
+            ScaledPixels(shelf_top - area.top),
+        );
+        shelf_bottom = f32::max(shelf_bottom, shelf_top + area.height());
+        x += area.width() + PACKED_AREA_GAP;
+    }
+    Some(offsets)
+}
+
 /// Whole pixels touched by a primitive.
+#[derive(Clone, Copy, Debug)]
 struct PixelArea {
     left: f32,
     top: f32,
@@ -634,6 +760,37 @@ impl PixelArea {
             top: bounds.top().0.floor(),
             right: bounds.right().0.ceil(),
             bottom: bounds.bottom().0.ceil(),
+        }
+    }
+
+    fn width(&self) -> f32 {
+        self.right - self.left
+    }
+
+    fn height(&self) -> f32 {
+        self.bottom - self.top
+    }
+
+    fn is_finite(&self) -> bool {
+        self.width().is_finite() && self.height().is_finite()
+    }
+
+    fn union(&self, other: &Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+
+    fn bounds(&self) -> Bounds<ScaledPixels> {
+        Bounds {
+            origin: point(ScaledPixels(self.left), ScaledPixels(self.top)),
+            size: Size {
+                width: ScaledPixels(self.width()),
+                height: ScaledPixels(self.height()),
+            },
         }
     }
 
@@ -2230,6 +2387,93 @@ mod replay_verification {
         require(!cache.holds_picture(), "unused picture was kept")
     }
 
+    fn verify_packed_paths() -> Result<(), String> {
+        const WIDTH: u32 = 100;
+        let window = bounds(0.0, 0.0, 1000.0, 1000.0, 1.0);
+        let build = |items: &[(usize, [f32; 4])]| {
+            let mut scene = Scene::default();
+            for (id, (kind, [x, y, width, height])) in items.iter().enumerate() {
+                let area = bounds(*x, *y, *width, *height, 1.0);
+                scene.insert_primitive(primitive(*kind, id as u32, area, window));
+            }
+            scene.finish();
+            scene
+        };
+        // Two batches over the same pixels, separated by a quad, and a distant
+        // path that shares the first batch.
+        let scene = build(&[
+            (2, [500.0, 400.0, 60.0, 20.0]),
+            (2, [10.0, 900.0, 30.5, 10.0]),
+            (1, [500.0, 400.0, 60.0, 20.0]),
+            (2, [500.0, 400.0, 60.0, 20.0]),
+        ]);
+        let Some(packed) = scene.pack_paths(&ALL_DRAW_ORDERS, WIDTH, 41) else {
+            return Err("areas that fit were not packed".to_owned());
+        };
+        require(
+            packed.copies.iter().map(Vec::len).eq([2, 1])
+                && packed.path_offsets.len() == scene.paths.len(),
+            "distant paths were not packed separately",
+        )?;
+        let placed: Vec<_> = packed
+            .copies
+            .iter()
+            .flatten()
+            .flat_map(|copy| {
+                copy.bounds.iter().map(|bounds| {
+                    PixelArea::covering(Bounds {
+                        origin: bounds.origin + copy.offset,
+                        size: bounds.size,
+                    })
+                })
+            })
+            .collect();
+        for (index, area) in placed.iter().enumerate() {
+            require(
+                area.left >= 0.0 && area.top >= 0.0 && area.right <= 100.0 && area.bottom <= 41.0,
+                "packed area left the texture",
+            )?;
+            require(
+                placed[..index].iter().all(|other| area.is_disjoint(other)),
+                "packed areas overlap",
+            )?;
+        }
+        require(
+            packed
+                .path_offsets
+                .iter()
+                .all(|offset| offset.x == offset.x.round() && offset.y == offset.y.round()),
+            "packing moved paths by part of a pixel",
+        )?;
+        require(
+            scene.pack_paths(&ALL_DRAW_ORDERS, WIDTH, 40).is_none()
+                && scene.pack_paths(&ALL_DRAW_ORDERS, 59, 1000).is_none()
+                && build(&[]).pack_paths(&ALL_DRAW_ORDERS, WIDTH, 41).is_none(),
+            "shapes that do not fit were packed",
+        )?;
+
+        // The last path joins two that were apart, so all three move together
+        // and the combined draw orders are copied once.
+        let scene = build(&[
+            (2, [100.0, 100.0, 10.0, 10.0]),
+            (2, [120.0, 100.0, 10.0, 10.0]),
+            (2, [105.0, 105.0, 20.0, 10.0]),
+        ]);
+        let joined = scene.pack_paths(&ALL_DRAW_ORDERS, WIDTH, 41);
+        require(
+            joined.is_some_and(|packed| {
+                packed.copies.len() == 1
+                    && packed.copies[0].len() == 1
+                    && packed.copies[0][0].bounds == [bounds(100.0, 100.0, 30.0, 15.0, 1.0)]
+                    && packed
+                        .path_offsets
+                        .windows(2)
+                        .all(|pair| pair[0] == pair[1])
+            }),
+            "touching paths were separated",
+        )
+    }
+
     fn verify_path_passes() -> Result<(), String> {
         const QUAD: usize = 1;
         const PATH: usize = 2;
@@ -2301,6 +2545,7 @@ mod replay_verification {
         verify_disjoint_path_pair()?;
         verify_rounded_replay_envelope()?;
         verify_path_passes()?;
+        verify_packed_paths()?;
         verify_unchanged_prefix()?;
         verify_prefix_picture_cache()?;
         for scale in [1.0, 2.0] {
