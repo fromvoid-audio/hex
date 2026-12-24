@@ -217,6 +217,16 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
             .unwrap_or(1)
     });
 
+    // A fully painted window can be shown again from one retained picture. Each
+    // paint needs its own identity, or an old picture could be shown.
+    let painted_frames = [(); 2].map(|()| {
+        visual.refresh().unwrap();
+        visual.run_until_parked();
+        let frame = visual.update(|window, _| window.retained_scene_frame());
+        frame.expect("painted scene is retainable")
+    });
+    assert_ne!(painted_frames[0], painted_frames[1]);
+
     let baseline_editor_renders = editor.read_with(&visual, |view, _| view.render_count);
     let baseline_subviews = editor.read_with(&visual, |view, cx| {
         view.audio_pub.playback_subviews.subview_render_counts(cx)
@@ -264,6 +274,11 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
         assert!(
             prefix.is_some_and(|(editor, live)| editor > live && live > 0),
             "tick {tick} did not separate the reused editor from live drawing: {prefix:?}"
+        );
+        assert_eq!(
+            visual.update(|window, _| window.retained_scene_frame()),
+            None,
+            "tick {tick} retained the live drawing with the editor"
         );
 
         if let Some(fill) = visual.debug_bounds(track_fill_selector) {

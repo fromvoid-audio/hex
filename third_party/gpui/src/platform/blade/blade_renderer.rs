@@ -797,10 +797,10 @@ impl BladeRenderer {
         }
     }
 
-    /// Draws `scene`, keeping the pixels of its unchanged prefix between frames
+    /// Draws `scene`, keeping the pixels of its retainable content between frames
     /// so that later frames copy them and draw only what follows.
     fn encode_scene(&mut self, scene: &Scene, target_view: gpu::TextureView) {
-        let prefix = scene.unchanged_prefix();
+        let prefix = scene.retainable_content();
         let picture = self
             .picture_cache
             .next_frame(prefix.map(|prefix| prefix.id));

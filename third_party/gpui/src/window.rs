@@ -2168,6 +2168,8 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
+        let generation = self.next_frame.generation;
+        self.next_frame.scene.identify_drawn_frame(generation);
 
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
@@ -2725,6 +2727,14 @@ impl Window {
         let end = scene.unchanged_prefix()?.end;
         let batches = |orders| scene.batches_in(&orders).count();
         Some((batches(0..end), batches(end..u32::MAX)))
+    }
+
+    /// Frame that identifies the whole rendered scene to the renderer, unless it
+    /// retains a view's unchanged content instead.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn retained_scene_frame(&self) -> Option<u64> {
+        let id = self.rendered_frame.scene.retainable_content()?.id;
+        id.view.is_none().then_some(id.drawn)
     }
 
     /// Push a text style onto the stack, and call a function with that style active.

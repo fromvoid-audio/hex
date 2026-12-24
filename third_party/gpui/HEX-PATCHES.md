@@ -717,3 +717,16 @@ resize. Shaders are unchanged: a viewport moves each copy back into place. Movin
 a path can round one antialiasing sample or colour step differently. The fixture
 behind `verify_cached_scene_replay` covers placement, joining and refusal.
 Confined to `src/scene.rs` and `src/platform/blade/blade_renderer.rs`.
+
+24 December 2026 retained whole scene (alignment bucket 2, rendering). For one
+second after input a window shows its finished scene again at the display rate,
+and each time redrew every primitive. `Window::draw` now identifies each finished
+scene by its frame. When a scene has no unchanged prefix, Blade draws it into the
+retained picture the third time in a row that it is shown, then only copies it. A
+scene drawn at half the display rate is shown twice, so it is never stored. The
+presents themselves are unchanged. Scenes with platform surfaces are redrawn as
+before, and adding a primitive drops the identity. The fixture behind
+`verify_cached_scene_replay` covers both rules, and `Window::retained_scene_frame`
+is a test-support query.
+Confined to `src/scene.rs`, `src/view.rs`, `src/window.rs` and
+`src/platform/blade/blade_renderer.rs`.

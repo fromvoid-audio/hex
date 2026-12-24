@@ -46,6 +46,7 @@ pub(crate) struct Scene {
     group_primitives: Vec<(Primitive, Bounds<ScaledPixels>)>,
     max_order: DrawOrder,
     unchanged_prefix: Option<UnchangedPrefix>,
+    drawn_frame: Option<u64>,
     pub(crate) shadows: Vec<Shadow>,
     pub(crate) quads: Vec<Quad>,
     pub(crate) paths: Vec<Path<ScaledPixels>>,
@@ -66,6 +67,7 @@ impl Scene {
         self.group_primitives.clear();
         self.max_order = 0;
         self.unchanged_prefix = None;
+        self.drawn_frame = None;
         self.paths.clear();
         self.shadows.clear();
         self.quads.clear();
@@ -243,12 +245,34 @@ impl Scene {
     }
 
     /// Content that is unchanged since an earlier scene, drawn below the rest.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn unchanged_prefix(&self) -> Option<UnchangedPrefix> {
         self.unchanged_prefix
     }
 
+    /// Identifies the finished scene, so a renderer may keep its pixels while
+    /// it is shown again. Each drawn scene of a window needs its own `frame`.
+    pub(crate) fn identify_drawn_frame(&mut self, frame: u64) {
+        self.drawn_frame = Some(frame);
+    }
+
+    /// The bottommost content a renderer may keep: a prefix that later scenes
+    /// share, or else the whole scene for when it is shown again.
+    #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+    pub(crate) fn retainable_content(&self) -> Option<UnchangedPrefix> {
+        self.unchanged_prefix.or_else(|| {
+            // Platform surfaces can change without a repaint.
+            let drawn = self.drawn_frame.filter(|_| self.surfaces.is_empty())?;
+            Some(UnchangedPrefix {
+                id: UnchangedContentId { view: None, drawn },
+                end: self.max_order.checked_add(1)?,
+            })
+        })
+    }
+
     fn append_primitive(&mut self, mut primitive: Primitive, order: DrawOrder) {
         self.max_order = self.max_order.max(order);
+        self.drawn_frame = None;
         // Drawing outside the viewport is not ordered above the prefix.
         if self
             .unchanged_prefix
@@ -615,12 +639,23 @@ fn primitives_in<'a, T>(
     &primitives[start..end]
 }
 
-/// Identifies content that stays the same until its view paints again.
+/// Identifies content that stays the same until it is painted again.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct UnchangedContentId {
-    pub(crate) view: EntityId,
-    /// Frame generation in which the view last painted.
-    pub(crate) painted: u64,
+    /// The view that painted the content, or none for a whole scene.
+    pub(crate) view: Option<EntityId>,
+    /// Frame generation in which the content was painted.
+    pub(crate) drawn: u64,
+}
+
+#[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+impl UnchangedContentId {
+    /// Frames that must show the content before a renderer stores it. Storing
+    /// adds a window-sized copy. A scene drawn at half the display rate is
+    /// shown twice in a row without settling, so a whole scene waits longer.
+    fn frames_before_storing(self) -> u32 {
+        if self.view.is_some() { 1 } else { 2 }
+    }
 }
 
 /// The primitives with draw orders below `end` are the content named by `id`.
@@ -647,21 +682,28 @@ pub(crate) enum PrefixPicture {
 #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
 pub(crate) struct PrefixPictureCache {
     previous: Option<UnchangedContentId>,
+    /// Frames in a row that showed `previous`.
+    shown_frames: u32,
     stored: Option<UnchangedContentId>,
     unused_frames: u32,
 }
 
 #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
 impl PrefixPictureCache {
-    /// Storing costs a window-sized copy, so wait until two frames in a row
-    /// carry the same content. Content that keeps changing is never stored.
+    /// Storing costs a window-sized copy, so wait until several frames in a
+    /// row carry the same content. Content that keeps changing is never stored.
     pub(crate) fn next_frame(&mut self, id: Option<UnchangedContentId>) -> PrefixPicture {
-        let previous = std::mem::replace(&mut self.previous, id);
+        if self.previous != id {
+            self.previous = id;
+            self.shown_frames = 0;
+        }
+        let shown_before = self.shown_frames;
+        self.shown_frames = self.shown_frames.saturating_add(1);
         if id.is_some() && id == self.stored {
             self.unused_frames = 0;
             return PrefixPicture::Reuse;
         }
-        if id.is_some() && id == previous {
+        if id.is_some_and(|id| shown_before >= id.frames_before_storing()) {
             self.unused_frames = 0;
             self.stored = id;
             return PrefixPicture::Store;
@@ -2260,11 +2302,63 @@ mod replay_verification {
         Ok(())
     }
 
-    fn content_id(painted: u64) -> UnchangedContentId {
+    fn content_id(drawn: u64) -> UnchangedContentId {
         UnchangedContentId {
-            view: EntityId::from(7),
-            painted,
+            view: Some(EntityId::from(7)),
+            drawn,
         }
+    }
+
+    fn verify_retainable_content() -> Result<(), String> {
+        let viewport = bounds(0.0, 0.0, 200.0, 200.0, 1.0);
+        let mut scene = Scene::default();
+        for id in 0..3 {
+            let area = bounds(10.0, 10.0, 40.0, 40.0, 1.0);
+            scene.insert_primitive(primitive(1, id, area, viewport));
+            scene.insert_primitive(primitive(2, id, area, viewport));
+        }
+        scene.finish();
+        require(
+            scene.retainable_content().is_none(),
+            "unidentified scene was retainable",
+        )?;
+        scene.identify_drawn_frame(5);
+        let Some(whole) = scene.retainable_content() else {
+            return Err("identified scene was not retainable".to_owned());
+        };
+        require(
+            whole.id
+                == UnchangedContentId {
+                    view: None,
+                    drawn: 5,
+                }
+                && scene.batches_in(&(0..whole.end)).count()
+                    == scene.batches_in(&ALL_DRAW_ORDERS).count()
+                && scene
+                    .batches_in(&(whole.end..ALL_DRAW_ORDERS.end))
+                    .next()
+                    .is_none(),
+            "retained scene left out primitives",
+        )?;
+        // A prefix that later scenes share is worth more than one scene.
+        scene.mark_unchanged_prefix(viewport, content_id(4));
+        require(
+            scene
+                .retainable_content()
+                .is_some_and(|content| content.id == content_id(4)),
+            "whole scene replaced a shared prefix",
+        )?;
+        scene.clear();
+        require(
+            scene.retainable_content().is_none(),
+            "cleared scene kept its identity",
+        )?;
+        scene.identify_drawn_frame(6);
+        scene.insert_primitive(primitive(1, 0, viewport, viewport));
+        require(
+            scene.retainable_content().is_none(),
+            "changed scene kept its identity",
+        )
     }
 
     fn verify_unchanged_prefix() -> Result<(), String> {
@@ -2381,6 +2475,24 @@ mod replay_verification {
             "changed content did not replace the picture",
         )?;
         require(cache.holds_picture(), "picture in use was released")?;
+
+        let mut show = |frames: &[(u64, PrefixPicture)], message: &str| {
+            frames.iter().try_for_each(|(drawn, expected)| {
+                let id = UnchangedContentId {
+                    view: None,
+                    drawn: *drawn,
+                };
+                require(cache.next_frame(Some(id)) == *expected, message)
+            })
+        };
+        show(
+            &[(4, Draw), (4, Draw), (4, Store), (4, Reuse), (4, Reuse)],
+            "scene shown again was not stored once and reused",
+        )?;
+        show(
+            &[(5, Draw), (5, Draw), (6, Draw), (6, Draw), (7, Draw)],
+            "scene drawn at half the display rate was stored",
+        )?;
         for _ in 0..MAX_UNUSED_PICTURE_FRAMES {
             cache.next_frame(None);
         }
@@ -2547,6 +2659,7 @@ mod replay_verification {
         verify_path_passes()?;
         verify_packed_paths()?;
         verify_unchanged_prefix()?;
+        verify_retainable_content()?;
         verify_prefix_picture_cache()?;
         for scale in [1.0, 2.0] {
             for seed in 1..=12 {
