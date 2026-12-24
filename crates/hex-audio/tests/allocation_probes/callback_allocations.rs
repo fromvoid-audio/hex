@@ -1206,40 +1206,48 @@ fn unchanged_mutable_arrangement_handoff_and_chase_restart_are_callback_allocati
     );
     assert!(retirement.bytes_current < 0);
 
-    // A source edit changes the exact descriptor while the old occurrence is
-    // still held. The callback cannot prove the chase, so it restarts audio at
-    // the cursor (Pulse #3770) instead of rejecting, still without allocation.
-    editor.execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
-        note,
-        start: BeatTime::ZERO,
-        duration: BeatTime::from_quarters(4)?,
-        pitch: 61,
-        channel: 0,
-        velocity: 100,
-    }))?;
-    let changed_revision = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
-        editor.project(),
-        &media,
-        Arc::clone(&table),
-        Some(renamed_revision.session()),
-        &registry,
-    )?);
-    let changed_playback = Playback::try_from_prepared_with_session(Arc::clone(&changed_revision))?;
-    control
-        .publish(changed_playback)
-        .map_err(|_| "changed-source candidate publication failed")?;
-    measured_block(&mut callback, &mut output);
-    measured_block(&mut callback, &mut output);
-    assert!(output.iter().flatten().any(|sample| *sample > 0.0));
-    assert!(control.status.rejected_revision().is_none());
-    let restarted = measure(|| reclaimed = control.reclaim());
-    assert!(
-        reclaimed > 0,
-        "the replaced graph returns for control retirement"
-    );
-    assert_eq!(restarted.count_total, 0);
-    assert!(restarted.count_current < 0);
-    assert!(restarted.bytes_current < 0);
+    // Velocity edits retain the held voice. A subsequent pitch edit still
+    // needs the live chase restart (Pulse #3770). Measure both publications.
+    let held = output;
+    let mut previous = renamed_revision;
+    for pitch in [60, 61] {
+        editor.execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
+            note,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_quarters(4)?,
+            pitch,
+            channel: 0,
+            velocity: 64,
+        }))?;
+        let changed_revision = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
+            editor.project(),
+            &media,
+            Arc::clone(&table),
+            Some(previous.session()),
+            &registry,
+        )?);
+        let changed_playback =
+            Playback::try_from_prepared_with_session(Arc::clone(&changed_revision))?;
+        control
+            .publish(changed_playback)
+            .map_err(|_| "changed-source candidate publication failed")?;
+        measured_block(&mut callback, &mut output);
+        if pitch == 60 {
+            assert_eq!(output, held, "velocity edit interrupted the held note");
+        }
+        measured_block(&mut callback, &mut output);
+        assert!(output.iter().flatten().any(|sample| *sample > 0.0));
+        assert!(control.status.rejected_revision().is_none());
+        let retirement = measure(|| reclaimed = control.reclaim());
+        assert!(
+            reclaimed > 0,
+            "the replaced graph returns for control retirement"
+        );
+        assert_eq!(retirement.count_total, 0);
+        assert!(retirement.count_current < 0);
+        assert!(retirement.bytes_current < 0);
+        previous = changed_revision;
+    }
 
     control.request_shutdown();
     measured_shutdown(&mut callback, &mut output);

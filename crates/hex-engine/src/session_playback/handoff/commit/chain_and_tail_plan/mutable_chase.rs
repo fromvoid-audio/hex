@@ -1,6 +1,47 @@
 //! Mutable-to-analytic class transitions, occurrence-proof validation, fresh-install classification, and keyboard continuity.
 use super::super::super::*;
 use super::timing_and_continuity::TimingAndContinuityPlan;
+use crate::session_playback::handoff::continuation_plan::prefix::MutableCandidateSpan;
+
+/// Velocity is consumed at NoteOn. On the same rendered receiver, keep sounding
+/// voices and leave completed one-shots silent when the same gates span the cut.
+/// Both queries use the same track and loop pass. Compare their indexed overlap
+/// in order, falling back to normal chase checks on any gate mismatch.
+fn same_past_gates(
+    old: &crate::Track,
+    cut: ArrangementQueryCut,
+    candidates: &[Option<MutableCandidateSpan>],
+) -> bool {
+    let Some(end) = cut.frame.checked_add(1) else {
+        return false;
+    };
+    let mut pending = candidates
+        .iter()
+        .flatten()
+        .filter(|span| span.source_frame < cut.frame);
+    let mut matches = true;
+    let result = old.for_each_mutable_midi_span(cut.frame, end, |span| {
+        if !matches
+            || span.start >= cut.frame
+            || cut
+                .wrapped_loop_start
+                .is_some_and(|start| span.gate_end <= start)
+        {
+            return;
+        }
+        matches = pending.next().is_some_and(|candidate| {
+            let key = candidate.signature.key();
+            let (onset, gate, pitch, channel, _) = candidate.signature.details();
+            (key.clip, key.note, key.iteration) == (span.clip, span.note, span.iteration)
+                && candidate.source_frame == span.start
+                && onset == span.onset_beat
+                && gate == span.gate_end_beat
+                && pitch == span.pitch
+                && channel == span.channel
+        });
+    });
+    result.is_ok() && matches && pending.next().is_none()
+}
 
 pub(in super::super) struct MutableChasePlan {
     pub(in super::super) suppress_past_onsets: [bool; MAX_TRACKS],
@@ -407,7 +448,7 @@ impl SessionPlayback {
             // A quiet block clears the dispatch proof of a finished one-shot.
             // Another note can already be sounding at this cut. Carry its exact
             // kernel and suppress past onsets, without requiring global silence.
-            let unchanged_input = source_carried
+            let rendered_input = source_carried
                 && stable_route
                 && matches!(candidate_owner, RouteOwner::Arrangement)
                 && self.revision.arrangement().tracks()[new_index].source_input_enabled()
@@ -423,9 +464,18 @@ impl SessionPlayback {
                                         .as_ref()
                                         .is_some_and(|runtime| runtime.source_has_rendered())
                             })
-                })
-                && (same_midi() || can_skip_past_onsets());
-            suppress_past_onsets[new_index] = fresh_install || unchanged_input;
+                });
+            let unchanged_input = rendered_input && (same_midi() || can_skip_past_onsets());
+            let retained_gates = rendered_input
+                && !unchanged_input
+                && old_index.is_some_and(|old| {
+                    same_past_gates(
+                        &previous.revision.arrangement().tracks()[old],
+                        arrangement_query_cut,
+                        &candidates[..candidate_count],
+                    )
+                });
+            suppress_past_onsets[new_index] = fresh_install || unchanged_input || retained_gates;
             let pending_start = source_carried
                 && stable_timing
                 && shared_sources::pending_unchanged_source_start(
@@ -435,6 +485,7 @@ impl SessionPlayback {
                     candidate_owner,
                 );
             let completed_source = !unchanged_input
+                && !retained_gates
                 && source_carried
                 && shared_sources::completed_unchanged_source(
                     previous,
@@ -447,6 +498,9 @@ impl SessionPlayback {
                 continue;
             }
             for candidate in candidates[..candidate_count].iter().flatten().copied() {
+                if retained_gates && candidate.source_frame < source_frame {
+                    continue;
+                }
                 let exact = mutable_proof_deadline(previous, new_route.id, candidate.signature);
                 let carried = previous.route_state.suppressions.iter().any(|entry| {
                     entry.mutable_signature() == Some(candidate.signature)

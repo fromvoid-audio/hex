@@ -287,13 +287,21 @@ impl PreparedRevision {
                 // A scene insertion creates fresh clip IDs and shifts existing
                 // placements. Neither it nor Undo should replay a past attack.
                 clip.active
-                    && old.arrangement_clip(key.clip).is_none_or(|prior| {
-                        if clip.start == prior.start {
-                            clip.retains_onsets_from(prior)
-                        } else {
+                    && match old.arrangement_clip(key.clip) {
+                        Some(prior) if clip.start == prior.start => clip.retains_onsets_from(prior),
+                        Some(prior) => {
                             clip.same_active_source(prior) && clip.length == prior.length
                         }
-                    })
+                        // Missing on this track can also mean a move from
+                        // another owner. Only a globally new ID is fresh.
+                        None => {
+                            self.device_resource_scope.is_some()
+                                && self
+                                    .authored_midi_sources
+                                    .binary_search_by_key(&key.clip, |source| source.id)
+                                    .is_err()
+                        }
+                    }
             })
     }
 
