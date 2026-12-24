@@ -46,7 +46,11 @@ fn actual_four_terminal_factory_cleans_graph_without_client_poll_but_keeps_lease
             return;
         };
         let records = Arc::new(Mutex::new(Vec::new()));
-        let reservation = limits(&mut current);
+        // The graph ledger excludes the fixed worker, spectrum and queue backing.
+        let mut reservation = limits(&mut current);
+        let backing = reservation.worker_control_storage_quote().unwrap();
+        reservation.max_retained_data_bytes += backing;
+        reservation.max_construction_peak_data_bytes += backing;
         let lease = crate::lifecycle::Lease::acquire().unwrap();
         let initial = crate::spectrum_worker::SpectrumStamp {
             target: crate::spectrum_worker::SpectrumTargetId(0),
@@ -101,6 +105,7 @@ fn actual_four_terminal_factory_cleans_graph_without_client_poll_but_keeps_lease
         control
             .configure_audio_candidate_publication(reservation)
             .unwrap();
+        assert!(control.audio_candidate_control_backing_bytes().unwrap() <= backing);
         client.activate();
         // Once exposed, even an unused Resident client cannot be converted.
         assert!(
