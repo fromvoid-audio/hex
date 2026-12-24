@@ -747,3 +747,14 @@ the picture policy. `Window::retained_content_frame`, a test-support query,
 replaces `Window::retained_scene_frame`.
 Confined to `src/scene.rs`, `src/view.rs`, `src/window.rs` and
 `src/platform/blade/blade_renderer.rs`.
+
+25 December 2026 redraw counts (alignment bucket 2, rendering). Nothing told an
+application how often a window is redrawn or how much of it. `Window::draw_stats`
+returns running totals of scenes, pointer movements and frames: how each frame
+updated the retained picture, the pixels redrawn in it, the primitives submitted
+and the path passes. Hex writes them to its session log. Counting does not
+allocate or change what is drawn. Platforms without the Blade renderer report
+zero for the frame totals. The fixture behind `verify_cached_scene_replay` covers
+the frame counts.
+Confined to `src/scene.rs`, `src/window.rs`, `src/platform.rs`,
+`src/platform/mac/window.rs` and `src/platform/blade/blade_renderer.rs`.

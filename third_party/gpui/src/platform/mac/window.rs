@@ -1601,6 +1601,11 @@ impl PlatformWindow for MacWindow {
         this.renderer.draw(scene);
     }
 
+    #[cfg(feature = "macos-blade")]
+    fn draw_stats(&self) -> crate::DrawStats {
+        self.0.lock().renderer.draw_stats()
+    }
+
     fn capture_rgba(&self, scene: &crate::Scene) -> Result<(u32, u32, Vec<u8>), String> {
         #[cfg(feature = "macos-blade")]
         {

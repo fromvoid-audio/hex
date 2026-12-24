@@ -4,7 +4,8 @@
 //! editor keys including consumed shortcuts, root pointer down/up, and changes
 //! observed at the existing 16 ms poll in track/clip/scene selection, mode,
 //! viewport and browser query length. Loop refusals record bounded gate names
-//! and section pointer captures record release/cancellation outcomes. Semantic
+//! and section pointer captures record release/cancellation outcomes. A summary
+//! of window redraws is written every few seconds while the window draws. Semantic
 //! widget edits use exhaustive session request/command projections; transport
 //! attempts retain actual tickets.
 //! This is a causal aid, not lossless input replay: intermediate view states,
@@ -24,7 +25,7 @@ pub(crate) use audio::{
 use hex_audio::audio_diagnostics::{AudioDiagnosticsFlags, MAX_DRAIN_PER_POLL};
 use hex_diagnostics::{Category, DiagnosticsHandle, Level};
 use hex_session::service::diagnostics::DiagnosticObserver;
-pub(crate) use performance::performance_summary;
+pub(crate) use performance::{performance_summary, record_redraws};
 use std::sync::{
     Arc,
     atomic::{
@@ -49,6 +50,7 @@ struct AudioSnapshot {
 
 struct SessionDiagnostics {
     performance: performance::History,
+    redraws: performance::RedrawSummary,
     audio_flags: AudioDiagnosticsFlags,
     action_observer: Option<Arc<DiagnosticObserver>>,
     audio_snapshot: Option<AudioSnapshot>,
@@ -69,6 +71,7 @@ impl Global for SessionDiagnostics {}
 pub fn install_session_log(cx: &mut App, handle: Result<DiagnosticsHandle, String>) {
     cx.set_global(SessionDiagnostics {
         performance: performance::History::default(),
+        redraws: performance::RedrawSummary::default(),
         audio_flags: AudioDiagnosticsFlags::OFF,
         action_observer: None,
         audio_snapshot: None,
@@ -612,6 +615,32 @@ mod tests {
         assert!(contents.contains("stage=loop_refused gates=section_held,edit_pending"));
         assert!(contents.contains("section_view_blocked=true worker_pending=2 queued_pending=3 section_pending=true stopped_edit_pending=false"));
         assert!(contents.contains("stage=section_capture outcome=cancel"));
+    }
+
+    #[gpui::test]
+    fn redraw_summaries_need_action_diagnostics_and_drawn_frames(cx: &mut gpui::TestAppContext) {
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-ui-redraw-diagnostic-test");
+        let mut log = hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).unwrap();
+        let start = std::time::Instant::now();
+        let at = |seconds| start + std::time::Duration::from_secs(seconds);
+        let frames = |frames| gpui::DrawStats {
+            frames,
+            ..gpui::DrawStats::default()
+        };
+        cx.update(|cx| {
+            install_session_log(cx, Ok(log.handle()));
+            record_redraws(cx, frames(0), at(0));
+            record_redraws(cx, frames(7), at(10));
+            install_action_diagnostics(cx, true);
+            record_redraws(cx, frames(7), at(20));
+            record_redraws(cx, frames(7), at(30));
+            record_redraws(cx, frames(16), at(36));
+            record_redraws(cx, frames(16), at(50));
+        });
+        log.shutdown().unwrap();
+        let contents = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(contents.matches("stage=redraw_summary").count(), 1);
+        assert!(contents.contains("stage=redraw_summary period_ms=6000 frames=9 "));
     }
 
     #[gpui::test]

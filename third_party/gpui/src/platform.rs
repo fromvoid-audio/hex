@@ -527,6 +527,9 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         Err("offscreen GPU frame capture is unsupported on this platform".into())
     }
     fn completed_frame(&self) {}
+    fn draw_stats(&self) -> crate::DrawStats {
+        crate::DrawStats::default()
+    }
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
 
     // macOS specific methods
