@@ -136,7 +136,11 @@ impl AudioTransformPreparation {
         if self.cancelled() {
             return PeakSummary::default();
         }
-        if let Some(summary) = self.dry_peaks.borrow().get(clip, phase, length.min(limit)) {
+        if let Some(summary) = self
+            .dry_peaks
+            .borrow_mut()
+            .get(clip, phase, length.min(limit))
+        {
             *remaining_frames -= duration;
             return summary;
         }
