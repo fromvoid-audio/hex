@@ -10,6 +10,11 @@
 //! supported song content atomically through retained source/history contracts.
 //! Clip-local MIDI volume has independent immutable identity
 //! from note/source data, with bounded current-format and history fidelity.
+//! Each ordinary track shares one TrackId and mixer across audio and MIDI.
+//! Clip kind selects editing and playback. Moves and imports use the same
+//! combined identity and admission limits regardless of existing clip kinds.
+//! Arrangement occupancy uses project frames for audio and beats for MIDI.
+//! Each track/scene pair holds at most one audio, MIDI or Stop cell.
 //! Ordinary Arrangement placement on a hybrid TrackId replaces occupied
 //! half-open intervals; retained fragments preserve their processing/source domains.
 //! A selection-fitted crossfade may admit at most two overlapping audio voices

@@ -929,6 +929,21 @@ Record executable copy setup, process wall time and harness time. Report the
 compilation and one-time signature preparation separately. The fresh copy tests
 a new executable identity on the current filesystem cache.
 
+### Large-project performance
+
+Compare release builds on the same hardware with matching workload, sample
+rate, block size, warm-up and timing method. Exercise 100-track projects,
+dense clip edits and large device chains before making scalability claims.
+Measure sustained deadlines and UI response during preparation. Keep decoding,
+plug-in loading and graph compilation off the interaction and Play paths.
+Evaluate SIMD, layout or parallel work against portable fallbacks. Preserve
+serial dependencies and include synchronization costs in callback timing.
+
+For prepared playback, check for unnecessary startup waits, silent bypasses
+and lost initial transients. Verify cumulative device delay and event alignment
+at reconverging paths against the [compensation contract](../crates/hex-engine/src/compensation.rs).
+Report first audible output and physical monitoring latency separately.
+
 ### Dense playback baseline
 
 The opt-in macOS arm64 profile uses the resident Session and prepared callback
@@ -1164,6 +1179,17 @@ cargo test -p hex-audio --features allocation-probe --locked
 cargo test -p hex-stream --features allocation-probe --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
+
+### Allocation probes
+
+Use the `hex-audio` and `hex-stream` commands above for their affected paths.
+Keep the pinned counter dev-only and run the sensitivity calibration. Require
+zero total allocations and zero signed net changes in both counts and bytes.
+Measure only prepared rendering, command consumption and graph retirement on
+the callback thread. For borrowed stream endpoints, measure requests, page
+handoff, pumping, pinning and cache turnover on the caller thread. Keep setup,
+admission, worker activity, oracle checks, shutdown and reclamation outside
+measured scopes. Inspect synchronization and ownership separately.
 
 The headless callback probes share the `allocation_probes` integration target.
 Use the former target name as a module filter to run one fixture family, for

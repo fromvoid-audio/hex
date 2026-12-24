@@ -59,13 +59,13 @@ sh scripts/bundle-macos.sh \
   --checklist artifacts/USER-TEST.md
 ```
 
-Use the open Pulse review-checklist items of the issues in the candidate as the
+Use the open Pulse acceptance items of the issues in the candidate as the
 source of applicable pending interaction and listening checks. Prepare the
 candidate's finite checklist snapshot from those items, with exact build
 provenance and explicit scope, write it to the ignored `artifacts/USER-TEST.md`
 and supply it to `--checklist`. The snapshot is a read-only copy for the build;
-the user ticks each item in Pulse and marks the issue done after all its items
-are complete. See `AGENTS.md` for the full contract.
+only the user checks items and completes review in Pulse. See
+[Pulse and user acceptance](../AGENTS.md#pulse-and-user-acceptance).
 
 Use `sh scripts/bundle-macos.sh --help` for supported options. Only an explicitly
 requested development delivery may use `--dev-profile` with its resolved scoped
