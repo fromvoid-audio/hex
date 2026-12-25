@@ -745,9 +745,9 @@ fn resample_work_budget_covers_full_extent_v2_resampling() {
     let worst_case_v2 = MAX_OUTPUT_FRAMES as u64 * V2_MAX_TAPS as u64
         + MAX_MAP_SEGMENTS as u64 * (V2_MAX_TAPS * (super::PHASES + 1)) as u64;
     assert!(
-        super::MAX_RENDER_WORK_UNITS >= worst_case_v2,
+        render_work_limit(MAX_OUTPUT_FRAMES as u64, 1) >= worst_case_v2,
         "V2 resample work ceiling {} must cover worst-case full-extent render {}",
-        super::MAX_RENDER_WORK_UNITS,
+        render_work_limit(MAX_OUTPUT_FRAMES as u64, 1),
         worst_case_v2
     );
 }

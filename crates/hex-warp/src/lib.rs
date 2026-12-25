@@ -42,6 +42,22 @@ pub const MAX_SCRATCH_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_MAP_SEGMENTS: usize = 8_192;
 pub const MAX_POINTS: usize = 1_024;
 pub const MAX_WORK_UNITS: u64 = 1_000_000_000;
+/// Work units a whole-buffer render may spend per frame it reads or writes.
+/// Dense attacks in Beats mode at 192 kHz are the measured worst case, at about
+/// 3,600 units per frame; ordinary music at 44.1 kHz stays below 1,000.
+const RENDER_WORK_UNITS_PER_FRAME: u64 = 8_192;
+
+/// Work ceiling for one whole-buffer render or transient analysis.
+///
+/// Every mode's work grows linearly with the audio it covers, so the ceiling
+/// does too: it stops runaway analysis, while the frame limits alone decide how
+/// long a clip may be. The fixed part covers filter banks and short clips.
+fn render_work_limit(output_frames: u64, region_frames: u64) -> u64 {
+    output_frames
+        .saturating_add(region_frames)
+        .saturating_mul(RENDER_WORK_UNITS_PER_FRAME)
+        .saturating_add(MAX_WORK_UNITS)
+}
 pub const ALGORITHM_VERSION: u32 = 11;
 /// Minimum supported sample rate (Hz) for warp analysis and rendering.
 pub const MIN_WARP_SAMPLE_RATE: u32 = 8_000;
