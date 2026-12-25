@@ -294,7 +294,8 @@ fn length_steps(cx: &mut TestAppContext, mode: Option<AudioViewMode>, phase: u64
 #[gpui::test]
 fn placed_length_minimum_refuses_without_worker_or_history(cx: &mut TestAppContext) {
     for mode in [AudioViewMode::Once, AudioViewMode::Repeat] {
-        let (handle, editor, _clip, _files) = fixture(cx, Some(mode), 6_000, 1);
+        // 1/128 at 120 bpm, the shortest clip Hex allows.
+        let (handle, editor, _clip, _files) = fixture(cx, Some(mode), 6_000, 750);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().clone());

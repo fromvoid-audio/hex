@@ -627,7 +627,10 @@ fn continuous_take_interpolates_and_accepts_an_ordinary_curve_edit() {
         .automation_target(target)
         .unwrap();
     let beat = |frame| project.tempo_map().frame_to_beat(frame).unwrap();
-    assert!((lane.value_at(beat(150)).unwrap().get() - 0.5).abs() < 0.0001);
+    // The ramp is straight on the gain control, not in the stored value.
+    let scale = hex_lattice_contract::AutomationScale::HOST_GAIN;
+    let halfway = scale.normalized((scale.position(0.25) + scale.position(0.75)) / 2.0);
+    assert!((f64::from(lane.value_at(beat(150)).unwrap().get()) - halfway).abs() < 0.0001);
     let mut points = lane.points.clone();
     points
         .iter_mut()

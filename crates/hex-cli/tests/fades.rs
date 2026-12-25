@@ -65,25 +65,29 @@ impl Fixture {
 }
 
 fn assert_stereo_pcm(wav: &[u8], expected: &[i16]) {
+    // PCM16 export applies ±1 LSB TPDF dither; digital silence stays exact.
+    assert_stereo_pcm_within(wav, expected, 1);
+}
+
+fn assert_stereo_pcm_within(wav: &[u8], expected: &[i16], tolerance: i32) {
     assert_eq!(&wav[..4], b"RIFF");
     assert_eq!(&wav[36..40], b"data");
     assert_eq!(wav.len(), 44 + expected.len() * 4);
-    // PCM16 export applies ±1 LSB TPDF dither; digital silence stays exact.
     for (frame, value) in wav[44..].chunks_exact(4).zip(expected) {
         for actual in [
             i16::from_le_bytes([frame[0], frame[1]]),
             i16::from_le_bytes([frame[2], frame[3]]),
         ] {
             assert!(
-                (i32::from(actual) - i32::from(*value)).abs() <= 1,
-                "{actual} not within one lsb of {value}"
+                (i32::from(actual) - i32::from(*value)).abs() <= tolerance,
+                "{actual} not within {tolerance} lsb of {value}"
             );
         }
     }
 }
 
 #[test]
-fn saved_exports_follow_corner_anchored_fades_through_recursive_splits_and_history() {
+fn saved_exports_keep_fades_through_recursive_splits_and_history() {
     for shaped in [false, true] {
         let fixture = Fixture::new(13);
         let (mut editor, clip) = fixture.editor(13);
@@ -143,13 +147,21 @@ fn saved_exports_follow_corner_anchored_fades_through_recursive_splits_and_histo
         else {
             panic!("split creates tail");
         };
-        // The one-frame left fragment has no fade-in interval. The last
-        // three frames carry the entire fade-out, with the original curve.
-        let mut expected_split = [8192; 13];
-        expected_split[11] = if shaped { 6142 } else { 4096 };
-        expected_split[12] = 0;
+        // Every cut lands in a ramp, and each part keeps its share of it. Stored
+        // shapes have a resolution of a thousandth: straight ramps stay within
+        // that, refitted curves within 2% of full level.
+        let tolerance = if shaped { 164 } else { 9 };
+        // A split also removes the silent endpoints older projects can hold,
+        // so those ramps start at the clip's corners.
+        let expected_split: &[i16] = if shaped {
+            &[
+                0, 820, 2050, 4099, 8192, 8192, 8192, 8192, 8192, 7372, 6142, 4093, 0,
+            ]
+        } else {
+            expected
+        };
         let three_frame_tail = fixture.render(editor.project(), "three-frame-tail");
-        assert_stereo_pcm(&three_frame_tail, &expected_split);
+        assert_stereo_pcm_within(&three_frame_tail, expected_split, tolerance);
 
         editor
             .execute(Command::from(hex_project::ClipCommand::SplitClip {
@@ -157,11 +169,8 @@ fn saved_exports_follow_corner_anchored_fades_through_recursive_splits_and_histo
                 frame: 11,
             }))
             .unwrap();
-        // A fresh cut is neutral. The remaining two-frame fade-out runs
-        // from full amplitude to zero for either curve.
-        expected_split[11] = 8192;
         let two_frame_tail = fixture.render(editor.project(), "split");
-        assert_stereo_pcm(&two_frame_tail, &expected_split);
+        assert_stereo_pcm_within(&two_frame_tail, expected_split, tolerance);
         assert!(editor.try_undo().unwrap());
         assert_eq!(fixture.render(editor.project(), "undo"), three_frame_tail);
         assert!(editor.try_redo().unwrap());

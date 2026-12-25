@@ -64,6 +64,12 @@ and [local CI guide](docs/local-ci.md). Use `./dev` for focused feedback.
   final diff and resolve known correctness issues even if checks pass. Merge
   dependencies first. Recheck affected inputs after base changes, conflict
   resolution or repairs. Stop your watcher before switching or merging.
+- **Never merge while any detected test failure is red.** This includes failures
+  in unrelated tests and failures that already exist on `main`. There is no
+  accepted list of known failures: fix the cause first, in this PR or in one
+  merged before it. Never skip, ignore or loosen a test to get there. To keep
+  this fast, run only the tests of affected boundaries and their consumers;
+  the rule covers every failure you find, not a duty to run every suite.
 - **Automatically merge** once all required checks are green on the final
   candidate and the lock permits the change. No further approval or native
   acceptance is required for merge. Stale, interrupted or incomplete checks

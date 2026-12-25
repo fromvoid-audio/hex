@@ -193,7 +193,7 @@ fn worker_import_to_existing_hybrid_track_keeps_audio_and_midi_through_save_open
         .submit(Request::ImportToTrackWithOverwrite {
             path: source,
             track,
-            start: 17,
+            start: 6_000,
         })
         .expect("import on selected track");
     let imported = next_event(&service);
@@ -208,7 +208,7 @@ fn worker_import_to_existing_hybrid_track_keeps_audio_and_midi_through_save_open
         imported.state.revision,
         imported.state.project.tracks()
     );
-    assert_eq!(lane.clips()[0].start(), 17);
+    assert_eq!(lane.clips()[0].start(), 6_000);
     assert_eq!(lane.midi_clips().len(), 2, "import cuts the MIDI victim");
     assert!(lane.midi_clips().iter().all(|clip| clip.notes().len() == 1));
     assert_ne!(lane.midi_clips()[0].id(), lane.midi_clips()[1].id());
@@ -228,17 +228,22 @@ fn worker_import_to_existing_hybrid_track_keeps_audio_and_midi_through_save_open
     assert!(reopened.error.is_none(), "{:?}", reopened.error);
     let lane = reopened.state.project.track(track).expect("reopened track");
     assert_eq!(lane.clips().len(), 1);
-    assert_eq!(lane.clips()[0].start(), 17);
+    assert_eq!(lane.clips()[0].start(), 6_000);
     assert_eq!(lane.midi_clips().len(), 2);
     assert!(lane.midi_clips().iter().all(|clip| clip.notes().len() == 1));
     assert_eq!(reopened.state.project, expected_project);
     let mut playback = reopened.playback.expect("reopened playback");
     playback.apply(PlaybackCommand::Play);
-    let mut frames: [Frame; 256] = [[0.0; 2]; 256];
-    playback
-        .render(&mut frames)
-        .expect("render reopened project");
-    assert!(frames.iter().flatten().any(|sample| sample.abs() > 1.0e-6));
+    let mut frames = vec![[0.0; 2]; 6_256];
+    for block in frames.chunks_mut(256) {
+        playback.render(block).expect("render reopened project");
+    }
+    assert!(
+        frames[6_000..]
+            .iter()
+            .flatten()
+            .any(|sample| sample.abs() > 1.0e-6)
+    );
 }
 
 #[test]
@@ -652,7 +657,7 @@ fn restore_returns_current_paused_graph_without_mutating_project_state() {
 
 #[test]
 fn split_edit_event_returns_the_exact_right_clip_id() {
-    let service = Service::new(48_000, 16, 32).expect("service");
+    let service = Service::new(48_000, 16, 8_000).expect("service");
     let _ = next_event(&service);
     let path = std::env::temp_dir().join(format!(
         "hex-session-split-{}-{}.wav",
@@ -662,7 +667,7 @@ fn split_edit_event_returns_the_exact_right_clip_id() {
             .expect("clock")
             .as_nanos()
     ));
-    fs::write(&path, wav_mono_pcm16(&[1000, 2000, 3000, 4000])).expect("write fixture");
+    fs::write(&path, wav_mono_pcm16(&[1000; 4_000])).expect("write fixture");
     service
         .submit(Request::Import(path.clone()))
         .expect("submit import");
@@ -673,12 +678,12 @@ fn split_edit_event_returns_the_exact_right_clip_id() {
         .submit(Request::Edit(Command::from(
             hex_project::ClipCommand::SplitClip {
                 clip: original,
-                frame: 2,
+                frame: 2_000,
             },
         )))
         .expect("submit split");
     let split = next_event(&service);
-    assert!(split.error.is_none());
+    assert_eq!(split.error, None);
     assert!(split.request_complete);
     let right = match split.created {
         Some(Created::Clip(id)) => id,
@@ -688,7 +693,7 @@ fn split_edit_event_returns_the_exact_right_clip_id() {
     assert_eq!(clips.len(), 2);
     assert_eq!(clips[0].id(), original);
     assert_eq!(clips[1].id(), right);
-    assert_eq!(clips[1].start(), 2);
+    assert_eq!(clips[1].start(), 2_000);
 }
 
 #[test]

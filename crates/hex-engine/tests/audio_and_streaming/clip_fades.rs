@@ -111,37 +111,33 @@ fn fixture_with(
     (compiled, fade)
 }
 
-/// The source keeps its original phase across every cut. Only the first
-/// part has an incoming fade and only the last has an outgoing fade.
+/// The source keeps its original phase across every cut, and each part keeps
+/// its share of the original fades. Stored fade shapes have a resolution of a
+/// thousandth, so refitted curves may differ from the uncut gain by up to 2%.
 fn expected_cut_pcm(cuts: &[u64], looping: bool, original: ClipFade) -> Vec<Frame> {
     let mut expected = Vec::new();
     let mut start = 0;
     let end = SOURCE.len() as u64;
+    // A split removes the silent endpoints older projects can hold.
+    let original = original.reanchor_to_corners(end).unwrap();
+    let mut rest = original;
     for stop in cuts.iter().copied().chain([end]) {
-        let length = stop - start;
-        let fade = ClipFade::new(
-            length,
-            0,
-            if start == 0 {
-                original.fade_in().min(length)
-            } else {
-                0
-            },
-            if stop == end {
-                original.fade_out().min(length)
-            } else {
-                0
-            },
-        )
-        .unwrap()
-        .with_shape(0, 0, original.in_curve(), original.out_curve())
-        .unwrap()
-        .with_curve_positions(original.in_position(), original.out_position())
-        .unwrap()
-        .with_curve_laws(original.curve_laws());
+        let fade = if stop == end {
+            rest
+        } else {
+            let (left, right) = rest.split_at_corners(end - start, stop - start).unwrap();
+            rest = right;
+            left
+        };
         for position in start..stop {
+            let gain = fade.gain_at(position - start);
+            let uncut = original.gain_at(position);
+            assert!(
+                (gain - uncut).abs() <= 0.02,
+                "cuts {cuts:?} change frame {position} from {uncut} to {gain}"
+            );
             let index = if looping { position % 3 } else { position };
-            expected.push([SOURCE[index as usize] * fade.gain_at(position - start); 2]);
+            expected.push([SOURCE[index as usize] * gain; 2]);
         }
         start = stop;
     }

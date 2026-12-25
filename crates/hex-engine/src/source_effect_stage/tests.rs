@@ -2065,7 +2065,8 @@ fn bound_source_automation_reads_step_linear_and_loop_on_the_shared_signal() {
         if frame < 64 {
             0.25
         } else if frame < 160 {
-            0.5 + (frame - 64) as f32 / 192.0
+            // Ramps are straight in decibels, as the lane draws them.
+            0.5 * ((frame - 64) as f32 / 96.0).exp2()
         } else {
             1.0
         }
