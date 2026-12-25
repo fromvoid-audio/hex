@@ -21,7 +21,6 @@ pub(in crate::editor) enum ActiveOverlayKind {
     IssueReport,
     MissingMedia,
     DevicePicker,
-    SourceNaming,
     DeviceInsertConfirmation,
     FocalBrushPicker,
     MarkTypeEditor,
@@ -75,8 +74,6 @@ impl EditorView {
             Some(ActiveOverlayKind::MissingMedia)
         } else if device_panel::picker_is_open(self) {
             Some(ActiveOverlayKind::DevicePicker)
-        } else if device_panel::source_naming(self) {
-            Some(ActiveOverlayKind::SourceNaming)
         } else if self.device_panel.insert_confirmation.is_some() {
             Some(ActiveOverlayKind::DeviceInsertConfirmation)
         } else if self.interaction.focal_delete.is_picker_open() {
@@ -154,9 +151,6 @@ impl EditorView {
         }
         if device_panel::picker_is_open(self) {
             device_panel::close_picker(self, window, cx);
-        }
-        if device_panel::source_naming(self) {
-            device_panel::cancel_source_name(self, window, cx);
         }
         if self.interaction.context_menu.is_some() {
             self.dismiss_context_menu(window, cx);

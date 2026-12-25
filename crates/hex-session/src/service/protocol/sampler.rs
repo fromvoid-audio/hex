@@ -189,8 +189,6 @@ pub(in crate::service) fn new_sampler_load_destination(
 pub enum SamplerParameterOwner {
     /// The instrument of an existing track.
     Track(hex_project::TrackId),
-    /// An unassigned retained source; binding it invalidates this target.
-    Source(hex_project::SourceId),
 }
 /// One completed sampler parameter gesture, bound to its captured canonical target.
 #[derive(Clone, Debug)]

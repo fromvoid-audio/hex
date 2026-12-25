@@ -36,9 +36,7 @@ fn terminal(
     let mut event = crate::editor::arrangement_main_track_ui_test::completed_event(old);
     let mut state = copy_fixture_state(old);
     if success {
-        let hex_session::service::SamplerParameterOwner::Track(track) = request.owner else {
-            panic!("expected track owner")
-        };
+        let hex_session::service::SamplerParameterOwner::Track(track) = request.owner;
         let device = state.project.track(track).unwrap().instrument().unwrap();
         let next = hex_engine::patch_sampler_parameter_on_control(
             request.parameter,

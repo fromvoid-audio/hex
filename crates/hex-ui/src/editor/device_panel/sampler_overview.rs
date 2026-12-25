@@ -49,11 +49,6 @@ impl SourceTarget {
             {
                 state.project.track(track)?.instrument()?
             }
-            hex_session::service::SamplerParameterOwner::Source(source)
-                if super::source_owner_current(view, source) =>
-            {
-                state.project.native_source(source)?.instrument()
-            }
             _ => return None,
         };
         if instrument.id() != device

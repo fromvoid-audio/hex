@@ -125,13 +125,6 @@ pub(in crate::editor) fn close(
     cx.notify();
 }
 fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEntries {
-    if matches!(owner, DevicePanelOwner::Source(_)) {
-        return PickerEntries {
-            recent_count: 0,
-            rows: Vec::new(),
-            errors: Vec::new(),
-        };
-    }
     let mut rows = Vec::new();
     let mut errors = Vec::new();
     let nested_parent = device_add::nested_parent(view, owner);
@@ -220,7 +213,6 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
                             DevicePanelOwner::Track(_) => "native",
                             DevicePanelOwner::Main => "main",
                             DevicePanelOwner::Return(_) => "return",
-                            DevicePanelOwner::Source(_) => continue,
                         }
                     };
                     rows.push(Entry {
@@ -254,13 +246,6 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
             DevicePanelOwner::Track(_) => "track",
             DevicePanelOwner::Main => "main",
             DevicePanelOwner::Return(_) => "return",
-            DevicePanelOwner::Source(_) => {
-                return PickerEntries {
-                    recent_count: 0,
-                    rows,
-                    errors,
-                };
-            }
         };
         for row in view.vst3_catalog_rows() {
             let Some(selection) = row.selection else {
@@ -441,7 +426,6 @@ fn activate(
                 (DevicePanelOwner::Return(id), hex_project::DeviceChainSection::Out) => {
                     PluginEffectDestination::ReturnOut(id)
                 }
-                (DevicePanelOwner::Source(_), _) => return,
             };
             if finalize_controls(view, cx) {
                 view.device_panel.message = None;
@@ -528,7 +512,7 @@ fn activate(
                         DevicePanelOwner::Main => EffectBusOwner::Main,
                         DevicePanelOwner::Return(id) => EffectBusOwner::Return(id),
                         // The outer match arm excludes Track.
-                        DevicePanelOwner::Track(_) | DevicePanelOwner::Source(_) => return,
+                        DevicePanelOwner::Track(_) => return,
                     };
                     bus.insert_request_in_section(
                         view.project_generation,
@@ -538,7 +522,6 @@ fn activate(
                         type_id,
                     )
                 }
-                DevicePanelOwner::Source(_) => return,
             },
         ),
     };

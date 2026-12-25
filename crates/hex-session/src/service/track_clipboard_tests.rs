@@ -507,3 +507,79 @@ fn saved_group_drop_refusal_releases_both_banks_and_restores_the_epoch() {
     assert_eq!(session.semantic_source_epoch, epoch);
     assert_eq!(session.resident_frames, 0);
 }
+
+#[test]
+fn saved_tracks_that_shared_an_instrument_are_offered_as_a_group_holding_it() {
+    use hex_project::{Created, DeviceCommand, MidiCommand};
+    use std::fs;
+
+    let dir = TestDir::new();
+    let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let mut ids = Vec::new();
+    for name in ["keys", "player"] {
+        let Created::Track(id) = editor
+            .execute(Command::from(MidiCommand::AddMidiTrack {
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        ids.push(id);
+    }
+    editor
+        .execute(Command::from(DeviceCommand::InsertInstrument {
+            track: ids[0],
+            state: hex_project::default_instrument_state().unwrap(),
+        }))
+        .unwrap();
+    let source = editor.project().track(ids[0]).unwrap().source_id();
+    editor
+        .execute(Command::from(DeviceCommand::BindTrackSource {
+            track: ids[1],
+            source,
+        }))
+        .unwrap();
+    let song = dir.0.join("shared.hex");
+    let saved = hex_storage::encode(editor.project()).unwrap();
+    fs::write(&song, &saved).unwrap();
+
+    let tracks = saved_project_tracks(song.clone()).unwrap();
+    assert_eq!(
+        fs::read(&song).unwrap(),
+        saved,
+        "the saved project is only read"
+    );
+    let group = tracks.into_iter().next().unwrap();
+    assert_eq!((group.name(), group.depth()), ("keys", 0));
+
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    let before = next_event(&service);
+    let imported = run(
+        &service,
+        request(
+            &before,
+            TrackClipboardAction::Import {
+                source: group,
+                before: None,
+            },
+        ),
+    );
+    let project = &imported.state.project;
+    let group = project
+        .tracks()
+        .iter()
+        .find(|track| track.is_group())
+        .expect("imported group");
+    assert!(project.own_instrument(group.id()).is_some());
+    let player = project
+        .tracks()
+        .iter()
+        .find(|track| track.name() == "player")
+        .expect("imported player");
+    assert_eq!(player.parent_group(), Some(group.id()));
+    assert_eq!(
+        project.group_instrument_owner(player.id()),
+        Some(group.id())
+    );
+}

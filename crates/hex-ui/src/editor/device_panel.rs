@@ -72,23 +72,12 @@ mod device_add;
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(in crate::editor) use device_add::reveal_and_click_after as reveal_and_click_add_after;
 mod device_picker;
-mod source_manager;
-mod source_picker;
 pub(in crate::editor) use device_picker::close as close_picker;
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(in crate::editor) use device_picker::open as open_picker;
 pub(super) use device_picker::{
     bind_keys as bind_picker_keys, is_open as picker_is_open, overlay as picker_overlay,
 };
-pub(super) use source_manager::Action as SourceManagerAction;
-pub(super) use source_manager::bind_keys as bind_source_manager_keys;
-pub(in crate::editor) use source_manager::cancel_name as cancel_source_name;
-pub(super) use source_manager::focus_from_workspace as focus_source_manager_from_workspace;
-pub(super) use source_manager::{name_overlay as source_name_overlay, naming as source_naming};
-pub(super) use source_picker::Choice as SourcePickerChoice;
-pub(super) use source_picker::bind_keys as bind_source_picker_keys;
-pub(super) use source_picker::focus_from_workspace as focus_source_picker_from_workspace;
-pub(super) use source_picker::navigate_to_track;
 pub(in crate::editor) use state::finalize_or_cancel_controls;
 mod device_meter;
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -165,7 +154,9 @@ mod peak_panel;
 mod reverb_panel;
 pub(super) use keyboard::{bind_keys as bind_keyboard_keys, key_up as selection_key_up};
 mod numeric_display;
-pub(super) use navigation::{bottom_bar, capture_pointer_down as capture_navigation_pointer_down};
+pub(super) use navigation::{
+    bottom_bar, capture_pointer_down as capture_navigation_pointer_down, navigate_to_track,
+};
 mod modulators;
 pub(in crate::editor) use modulators::BrowserRemap;
 pub(in crate::editor) use modulators::curve_editor::overlay as curve_overlay;
@@ -193,7 +184,6 @@ pub(super) use sampler_overview::{
 mod saturator_panel;
 mod send_controls;
 mod snapshot;
-mod source_summary;
 pub(super) mod spectrum_display;
 mod utility_panel;
 pub(super) use send_controls::finalize_send_controls_for_track;
@@ -203,10 +193,7 @@ pub(super) use send_controls::{
 };
 
 mod header_style;
-use header_style::{
-    pointer_within_visible_device_drop_bounds, retained_source_path_badge,
-    retained_source_path_label, source_summary_tooltip,
-};
+use header_style::pointer_within_visible_device_drop_bounds;
 mod actions;
 #[cfg(test)]
 pub(in crate::editor) use actions::VST3_EDITOR_GLYPH;
@@ -225,7 +212,7 @@ pub(super) use state::{
     DevicePanelOwner, DevicePanelState, PROPOSED_SLOT_WIDTH, ParameterKey, UTILITY_FRAME_WIDTH,
     balance_spec, clear_eq8_audition_gesture_flags, control_style, device_layout_style,
     displayed_owner, enqueue_return_edit, finalize_controls, retire_removed_eq8_graphs,
-    retire_removed_send_controls, source_owner_current, source_sampler_edit_active,
+    retire_removed_send_controls,
 };
 
 mod return_view;

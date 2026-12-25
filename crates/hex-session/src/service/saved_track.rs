@@ -36,6 +36,7 @@ impl std::fmt::Debug for SavedTrack {
 pub fn saved_project_tracks(path: PathBuf) -> Result<Vec<SavedTrack>, String> {
     let path = absolute_document_path(&path)?;
     let (project, token) = hex_storage::load_with_token(&path).map_err(project_save::display)?;
+    let (project, _) = project.with_shared_sources_on_groups();
     let hierarchy = project.track_hierarchy().map_err(project_save::display)?;
     let source = Arc::new(Source {
         path,

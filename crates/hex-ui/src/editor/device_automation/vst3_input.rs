@@ -131,7 +131,16 @@ impl EditorView {
             let owner = match location.owner {
                 hex_project::DeviceOwner::Track(id) => Owner::Track(id),
                 hex_project::DeviceOwner::Return(id) => Owner::Return(id),
-                hex_project::DeviceOwner::Source(id) => Owner::Source(id),
+                hex_project::DeviceOwner::Source(id) => {
+                    let Some(receiver) = state
+                        .project
+                        .native_source(id)
+                        .and_then(hex_project::NativeSource::receiver)
+                    else {
+                        return false;
+                    };
+                    Owner::Track(receiver)
+                }
                 hex_project::DeviceOwner::Main => Owner::Main,
             };
             let Some(entry) = Entry::vst3(

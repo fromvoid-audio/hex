@@ -132,7 +132,6 @@ pub(super) fn rail(view: &mut EditorView, chain: Stateful<Div>) -> Stateful<Div>
 
 pub(in crate::editor) fn bottom_bar(
     view: &mut EditorView,
-    window: &Window,
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
     let open = view.audio_detail.clip_view_open && view.device_panel.active;
@@ -210,7 +209,6 @@ pub(in crate::editor) fn bottom_bar(
                     }));
                 }
             }
-            Some(DevicePanelOwner::Source(_)) => {}
             None => {}
         }
     }
@@ -337,47 +335,16 @@ pub(in crate::editor) fn bottom_bar(
     let trim = open
         .then(|| super::render_automation_trim(view, cx))
         .flatten();
-    let mut source_controls: Vec<gpui::AnyElement> = Vec::new();
-    if open && let Some(state) = view.state.clone() {
-        match owner {
-            Some(DevicePanelOwner::Track(track_id)) => {
-                if let Some(track) = state.project.track(track_id) {
-                    let group_chip = group_instrument::chip(&state.project, track, cx);
-                    let group_instrument = group_chip.is_some();
-                    if let Some(chip) = group_chip {
-                        source_controls.push(chip.into_any_element());
-                    } else if let Some(summary) = view
-                        .device_panel
-                        .source_summary
-                        .get(&state.project, track_id)
-                    {
-                        let summary = source_summary_card(active_theme, summary);
-                        let card =
-                            source_picker::button(view, Some(window), cx, track_id, Some(summary));
-                        source_controls.push(card.into_any_element());
-                    } else if !track.is_group() && track.source_id().is_none() {
-                        let card = source_picker::button(view, Some(window), cx, track_id, None);
-                        source_controls.push(card.into_any_element());
-                    }
-                    if track.is_group() || !view.tracks.selection.only_or_empty(track_id) {
-                        source_controls.push(
-                            source_manager::button(view, Some(window), cx).into_any_element(),
-                        );
-                    }
-                    if !group_instrument && let Some(label) = retained_source_path_label(track) {
-                        source_controls.push(
-                            retained_source_path_badge(active_theme, label).into_any_element(),
-                        );
-                    }
-                }
+    let group_chip = open
+        .then_some(owner)
+        .flatten()
+        .and_then(|owner| match owner {
+            DevicePanelOwner::Track(id) => {
+                let state = view.state.as_ref()?;
+                group_instrument::chip(&state.project, state.project.track(id)?, cx)
             }
-            Some(DevicePanelOwner::Main | DevicePanelOwner::Return(_)) | None => {
-                source_controls
-                    .push(source_manager::button(view, Some(window), cx).into_any_element());
-            }
-            Some(DevicePanelOwner::Source(_)) => {}
-        }
-    }
+            DevicePanelOwner::Main | DevicePanelOwner::Return(_) => None,
+        });
     let controls = view.clip_detail_controls(cx);
     let out_toggle = out_section::status_bar_toggle(view, owner, cx);
     div()
@@ -390,7 +357,7 @@ pub(in crate::editor) fn bottom_bar(
         .min_w(px(160.0))
         .children(trim)
         .child(overview)
-        .children(source_controls)
+        .children(group_chip)
         .child(controls)
         .child(out_toggle)
 }
@@ -561,4 +528,51 @@ fn focus_frame(offset: f32, visible: f32, total: f32, width: f32) -> (f32, f32) 
         (-offset / total * width).clamp(0.0, (width - focus_width).max(0.0)),
         focus_width,
     )
+}
+
+pub(in crate::editor) fn navigate_to_track(
+    view: &mut EditorView,
+    track: TrackId,
+    window: &mut Window,
+    cx: &mut Context<EditorView>,
+) {
+    view.select_track(track, window);
+    view.focus.focus(window);
+    if view.mode == super::super::EditorMode::Arrangement {
+        let row = view.state.as_ref().and_then(|state| {
+            state
+                .project
+                .tracks()
+                .iter()
+                .position(|item| item.id() == track)
+                .and_then(|index| view.arrangement_row_index(index))
+        });
+        if let Some(row) = row {
+            view.tracks
+                .scroll
+                .scroll_to_item(view.arrangement_list_row(row), gpui::ScrollStrategy::Top);
+        } else {
+            view.status = "track selected · hidden by the current view".into();
+        }
+    } else {
+        let visible = view.state.as_ref().is_some_and(|state| {
+            view.timeline_nav
+                .arrangement_focus
+                .projection
+                .console_indices
+                .iter()
+                .any(|index| {
+                    state
+                        .project
+                        .tracks()
+                        .get(*index)
+                        .is_some_and(|item| item.id() == track)
+                })
+        });
+        view.reveal_session_position(Some(track), None);
+        if !visible {
+            view.status = "track selected · hidden by the current view".into();
+        }
+    }
+    cx.notify();
 }

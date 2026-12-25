@@ -52,15 +52,14 @@ pub(crate) fn fixture_view(
                     .state
                     .as_ref()
                     .and_then(|state| device_panel::selected_owner(view, state))
-                    .and_then(|owner| match owner {
+                    .map(|owner| match owner {
                         device_panel::DevicePanelOwner::Track(id) => {
-                            Some(PluginEffectDestination::Track(id))
+                            PluginEffectDestination::Track(id)
                         }
                         device_panel::DevicePanelOwner::Return(id) => {
-                            Some(PluginEffectDestination::Return(id))
+                            PluginEffectDestination::Return(id)
                         }
-                        device_panel::DevicePanelOwner::Main => Some(PluginEffectDestination::Main),
-                        device_panel::DevicePanelOwner::Source(_) => None,
+                        device_panel::DevicePanelOwner::Main => PluginEffectDestination::Main,
                     }),
                 status: view.status.clone(),
                 applied: view

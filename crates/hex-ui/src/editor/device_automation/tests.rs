@@ -3,39 +3,6 @@ use hex_lattice_contract::ParameterId;
 use hex_project::{Command, Created, Editor};
 
 #[test]
-fn unassigned_source_panel_does_not_create_track_automation_lanes() {
-    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
-    let Created::NativeSource(source) = editor
-        .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
-                name: "unassigned".into(),
-                devices: vec![hex_project::default_instrument_state().unwrap()],
-                instrument_index: 0,
-            },
-        ))
-        .unwrap()
-    else {
-        panic!("source")
-    };
-    let project = editor.project();
-    let device = project.native_source(source).unwrap().instrument();
-    let owner = Owner::Source(source);
-    assert!(!owner_exists(project, owner));
-    assert!(devices(project, owner).is_empty());
-    let target = Target {
-        generation: 0,
-        owner,
-        device: device.id(),
-        kind: DeviceAutomationTarget::HostInputGain,
-        class: NativeDeviceClass::Instrument,
-        provider: Some(device.state().type_id()),
-        vst3_class: None,
-        inside: None,
-    };
-    assert!(target.identity_current(project, 0).is_none());
-}
-
-#[test]
 fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(receiver) = editor
@@ -82,11 +49,6 @@ fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
         panic!("source")
     };
 
-    // Unassigned source still exposes no Arrangement lane owner or devices.
-    assert!(!owner_exists(editor.project(), Owner::Source(source)));
-    assert!(lane_owner(editor.project(), Owner::Source(source)).is_none());
-    assert!(devices(editor.project(), Owner::Source(source)).is_empty());
-
     editor
         .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: receiver,
@@ -107,12 +69,8 @@ fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
     let utility_id = def.post_instrument_effects()[0].id();
     let shaper_id = def.post_instrument_effects()[1].id();
 
-    assert!(owner_exists(project, Owner::Source(source)));
-    assert_eq!(
-        lane_owner(project, Owner::Source(source)),
-        Some(Owner::Track(receiver))
-    );
-    for owner in [Owner::Track(receiver), Owner::Source(source)] {
+    let owner = Owner::Track(receiver);
+    {
         let found = devices(project, owner);
         assert!(
             found
@@ -165,7 +123,7 @@ fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
         (shaper_id, DeviceAutomationTarget::HostInputGain),
         (shaper_id, DeviceAutomationTarget::HostOutputGain),
     ];
-    for owner in [Owner::Track(receiver), Owner::Source(source)] {
+    {
         for (device, kind) in targets {
             let entry = Entry::read(project, 0, owner, device, kind)
                 .unwrap_or_else(|| panic!("missing Entry for {owner:?} {device:?} {kind:?}"));
@@ -223,17 +181,6 @@ fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
             .iter()
             .all(|entry| entry.target.owner == Owner::Track(receiver)),
         "shared source lanes must resolve once on the receiver track"
-    );
-
-    // Owner::Source(source) reveal resolves directly onto Owner::Track(receiver).
-    let mut source_lanes = Lanes::default();
-    source_lanes.reveal(editor.project(), 0, Some(Owner::Source(source)), true);
-    assert_eq!(source_lanes.extra.len(), authored.len());
-    assert!(
-        source_lanes
-            .extra
-            .iter()
-            .all(|entry| entry.target.owner == Owner::Track(receiver))
     );
 }
 

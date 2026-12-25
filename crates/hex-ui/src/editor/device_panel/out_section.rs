@@ -362,7 +362,7 @@ fn out_device_count(view: &EditorView, owner: Option<DevicePanelOwner>) -> usize
             .project
             .main_section_devices(DeviceChainSection::Out)
             .len(),
-        Some(DevicePanelOwner::Source(_)) | None => 0,
+        None => 0,
     }
 }
 
@@ -380,7 +380,7 @@ pub(super) fn status_bar_toggle(
         Some(DevicePanelOwner::Track(id)) => Some(OutOwner::Track(id)),
         Some(DevicePanelOwner::Return(id)) => Some(OutOwner::Bus(EffectBusOwner::Return(id))),
         Some(DevicePanelOwner::Main) => Some(OutOwner::Bus(EffectBusOwner::Main)),
-        Some(DevicePanelOwner::Source(_)) | None => None,
+        None => None,
     };
     let label = if out_count > 0 {
         format!("out · {out_count}")

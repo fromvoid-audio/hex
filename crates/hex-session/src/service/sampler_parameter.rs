@@ -10,16 +10,6 @@ fn owned_sampler_device(
 ) -> Option<&hex_project::Device> {
     let device = match owner {
         SamplerParameterOwner::Track(track) => project.track(track)?.instrument()?,
-        SamplerParameterOwner::Source(source) => {
-            if project
-                .tracks()
-                .iter()
-                .any(|track| track.source_id() == Some(source))
-            {
-                return None;
-            }
-            project.native_source(source)?.instrument()
-        }
     };
     (device.id() == device_id && (allow_bypassed || !device.bypassed())).then_some(device)
 }

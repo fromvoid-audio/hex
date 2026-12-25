@@ -143,24 +143,19 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let reverse = event.keystroke.modifiers
-            == Modifiers {
-                shift: true,
-                ..Modifiers::default()
-            };
         if event.keystroke.key != "tab" || event.is_held {
             return false;
         }
         let carrying = self.interaction.active_clip_drag.is_some()
             || self.session_grid.active_clip_drag.is_some()
             || self.browser.active_audio_drag.is_some();
-        let switching_drag = carrying && !reverse && cx.has_active_drag();
-        if (event.keystroke.modifiers != Modifiers::default() && !reverse)
+        let switching_drag = carrying && cx.has_active_drag();
+        if event.keystroke.modifiers != Modifiers::default()
             || (carrying && (!switching_drag || self.any_drag_bounce_active()))
             || !(switching_drag
                 || self.focus.is_focused(window)
                 || self.track_header_focused(window)
-                || (!reverse && self.idle_numeric_focus(window, cx)))
+                || self.idle_numeric_focus(window, cx))
             || self.tracks.name.is_editing()
             || self.interaction.clip_name_edit.is_some()
             || self.has_blocking_overlay()
@@ -192,17 +187,12 @@ impl EditorView {
             || self.midi_editor.active_trim_drag.is_some()
             || self.interaction.active_fade_drag.is_some()
             || self.interaction.time_selection_gesture.is_some()
-            || (self.interaction.time_range_move_gesture.is_some()
-                && (reverse || self.any_drag_bounce_active()))
+            || (self.interaction.time_range_move_gesture.is_some() && self.any_drag_bounce_active())
             || self.interaction.loop_rail_gesture.is_some()
             || self.locked_play_start_drag_active()
             || self.scrub_active()
         {
             return false;
-        }
-        if reverse {
-            return super::device_panel::focus_source_picker_from_workspace(self, window)
-                || super::device_panel::focus_source_manager_from_workspace(self, window);
         }
         self.switch_workspace();
         // The focused header or numeric control may unmount when switching views.

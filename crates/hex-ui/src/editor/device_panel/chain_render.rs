@@ -11,7 +11,7 @@ use super::*;
 pub(super) use effect::effect_body;
 pub(in crate::editor) use effect::{render_automation_trim, render_effect, render_midi_processor};
 pub(in crate::editor) use instrument::render_instrument;
-pub(in crate::editor) use source::{finish_source_housing, render_source, source_summary_card};
+pub(in crate::editor) use source::finish_source_housing;
 pub(in crate::editor) use track::{render_track, track_chain};
 pub(in crate::editor) use vst3::{
     audible_vst3_processor, trace_vst3_track_panel, vst3_status_body,
@@ -49,32 +49,6 @@ fn reconcile_owner_inner(
     };
     if view.selected_track.is_some() || view.session_grid.focused_return.is_some() {
         view.device_panel.main_selected = None;
-    }
-    if let Some((generation, source, anchor)) = view.device_panel.source_manager.source_view
-        && (generation != view.project_generation
-            || anchor != effect_bus::selected_track_owner(view, &state)
-            || !state
-                .project
-                .native_source(source)
-                .is_some_and(|definition| {
-                    matches!(
-                        hex_devices::device_previews::instrument_panel_type(
-                            definition.instrument().state().type_id()
-                        )
-                        .as_str(),
-                        Ok("hex.instrument.fm4"
-                            | "hex.instrument.operator"
-                            | "hex.instrument.sampler"
-                            | "hex.rack.drum")
-                    )
-                })
-            || state
-                .project
-                .tracks()
-                .iter()
-                .any(|track| track.source_id() == Some(source)))
-    {
-        view.device_panel.source_manager.source_view = None;
     }
     let desired_owner = selected_owner(view, &state);
     if desired_owner != view.device_panel.owner {
@@ -208,9 +182,6 @@ pub(in crate::editor) fn render_owner(
         }
         DevicePanelOwner::Track(track) => {
             render_track(view, hovered_meter, window, cx, state, track)
-        }
-        DevicePanelOwner::Source(source) => {
-            render_source(view, window.as_deref(), cx, state, source)
         }
         DevicePanelOwner::Return(return_track) => return_view::render(
             view,

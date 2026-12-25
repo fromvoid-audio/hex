@@ -165,7 +165,6 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Request::MoveTrackDevices { .. }
         | Request::ReorderDevices { .. }
         | Request::ReorderDevicesInSection { .. }
-        | Request::AppendSourceUtility { .. }
         | Request::InsertBrowserInstrumentTrack { .. }
         | Request::ContinueDeviceInsert
         | Request::InsertEffectBusDevice { .. }

@@ -53,7 +53,6 @@ impl Gap {
                     cx,
                 );
             }
-            DevicePanelOwner::Source(_) => {}
         }
     }
 
@@ -97,7 +96,6 @@ impl EditorView {
         let order = chain_ids(&state.project, gap.owner);
         if !owner_exists(state, gap.owner)
             || gap.before.is_some_and(|id| !order.contains(&id))
-            || source_sampler_edit_active(self)
             || !finalize_controls(self, cx)
         {
             return;
@@ -110,7 +108,6 @@ impl EditorView {
                     return;
                 }
             }
-            DevicePanelOwner::Source(_) => return,
         }
         self.audio_detail.clip_view_open = true;
         self.reconcile_device_panel_owner(cx);
@@ -130,7 +127,7 @@ impl EditorView {
             let section = self
                 .state
                 .as_ref()
-                .and_then(|state| state.project.device_section(project_owner(gap.owner)?, id))
+                .and_then(|state| state.project.device_section(project_owner(gap.owner), id))
                 .unwrap_or(gap.section);
             let chain = match section {
                 Section::Main => &mut self.device_panel.chain_window,
@@ -180,7 +177,6 @@ impl EditorView {
                 };
                 (bus.out_devices(), &[][..])
             }
-            DevicePanelOwner::Source(_) => return div().flex_1(),
         };
         let first_out = out.first().map(hex_project::Device::id);
         let mut devices = devices

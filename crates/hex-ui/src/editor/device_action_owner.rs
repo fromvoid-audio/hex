@@ -13,23 +13,10 @@ fn locate_device_in_panel(
     id: DeviceId,
 ) -> Option<(&hex_project::Device, NativeDeviceClass)> {
     use device_panel::DevicePanelOwner;
-    if let DevicePanelOwner::Source(source) = panel {
-        if project
-            .tracks()
-            .iter()
-            .any(|track| track.source_id() == Some(source))
-        {
-            return None;
-        }
-        let definition = project.native_source(source)?;
-        let device = definition.instrument();
-        return (device.id() == id).then_some((device, NativeDeviceClass::Instrument));
-    }
     let chain = match panel {
         DevicePanelOwner::Main => DeviceChainOwner::Main,
         DevicePanelOwner::Track(track) => DeviceChainOwner::Track(track),
         DevicePanelOwner::Return(bus) => DeviceChainOwner::Return(bus),
-        DevicePanelOwner::Source(_) => return None,
     };
     let location = project.device_in_chain(chain, id)?;
     let class = match location.class {

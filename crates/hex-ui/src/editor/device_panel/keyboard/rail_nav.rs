@@ -239,7 +239,6 @@ pub(super) fn owned_device(
             .devices()
             .iter()
             .find(|item| item.id() == device),
-        DevicePanelOwner::Source(_) => None,
     }
 }
 
@@ -318,7 +317,7 @@ pub(super) fn remove_selected_device(
         if view.device_panel.selected_others.is_empty() {
             return removal(&state.project, owner, device);
         }
-        let project_owner = project_owner(owner)?;
+        let project_owner = project_owner(owner);
         let selected: Vec<_> = chain_ids(&state.project, owner)
             .into_iter()
             .filter(|id| view.device_panel.is_selected(*id))
@@ -605,7 +604,6 @@ impl EditorView {
                 context.contains("hex_text_input") || context.contains("hex_text_editing")
             })
             || self.device_panel.has_pending_text_edit(cx)
-            || super::super::source_naming(self)
         {
             return false;
         }

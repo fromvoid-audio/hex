@@ -454,8 +454,9 @@ pub(super) fn destination(view: &EditorView, owner: DevicePanelOwner) -> Option<
             if target_owner != owner || generation != view.project_generation {
                 return None;
             }
-            let section = project_owner(owner)
-                .and_then(|project_owner| state.project.device_section(project_owner, after))
+            let section = state
+                .project
+                .device_section(project_owner(owner), after)
                 .unwrap_or(hex_project::DeviceChainSection::Main);
             let order = section_chain_ids(&state.project, owner, section);
             if let Some(index) = order.iter().position(|id| *id == after) {

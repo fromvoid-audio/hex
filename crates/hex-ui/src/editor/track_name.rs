@@ -380,10 +380,6 @@ impl EditorView {
         if self.selected_track_ids().is_empty() {
             return false;
         }
-        if super::device_panel::source_sampler_edit_active(self) {
-            self.error = Some("finish the sampler edit before changing the source view".into());
-            return true;
-        }
         self.reconcile_arrangement_focus();
         let Some(state) = self.state.as_ref() else {
             return false;

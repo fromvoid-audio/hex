@@ -1,14 +1,13 @@
-//! View selection guarded by canonical track or retained-source instrument identity.
+//! View selection guarded by canonical track instrument identity.
 use super::super::{DevicePanelOwner, EditorView};
 use super::{OperatorPage, OperatorPanelState};
 use gpui::{App, Bounds, Context, FocusHandle, Pixels, Window};
-use hex_project::{DeviceId, SourceId, TrackId};
+use hex_project::{DeviceId, TrackId};
 
 #[derive(Clone, Copy, Debug)]
 enum InstrumentOwner {
     Pad(super::super::drum_panel::voice::Address),
     Track(TrackId),
-    Source(SourceId),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -28,25 +27,6 @@ impl Owner {
             return Some(Self {
                 generation: view.project_generation,
                 owner: InstrumentOwner::Pad(address),
-                device,
-            });
-        }
-        if let Some(DevicePanelOwner::Source(source)) = view.device_panel.owner {
-            let definition = state.project.native_source(source)?;
-            let instrument = definition.instrument();
-            if instrument.id() != device
-                || !hex_devices::device_previews::is_operator(instrument.state().type_id())
-                || state
-                    .project
-                    .tracks()
-                    .iter()
-                    .any(|track| track.source_id() == Some(source))
-            {
-                return None;
-            }
-            return Some(Self {
-                generation: view.project_generation,
-                owner: InstrumentOwner::Source(source),
                 device,
             });
         }
@@ -74,17 +54,6 @@ impl Owner {
                     }
                     InstrumentOwner::Pad(_) => None,
                     InstrumentOwner::Track(track) => state.project.track(track)?.instrument(),
-                    InstrumentOwner::Source(source) => {
-                        if state
-                            .project
-                            .tracks()
-                            .iter()
-                            .any(|track| track.source_id() == Some(source))
-                        {
-                            return None;
-                        }
-                        Some(state.project.native_source(source)?.instrument())
-                    }
                 })
                 .is_some_and(|instrument| {
                     instrument.id() == self.device
@@ -100,23 +69,6 @@ impl Owner {
                     view.selected_track == Some(track)
                         && view.session_grid.focused_return.is_none()
                         && view.device_panel.owner == Some(DevicePanelOwner::Track(track))
-                }
-                InstrumentOwner::Source(source) => {
-                    view.audio_detail.clip_view_open
-                        && view.device_panel.active
-                        && view.device_panel.owner == Some(DevicePanelOwner::Source(source))
-                        && view.state.as_ref().is_some_and(|state| {
-                            view.device_panel.source_manager.source_view.is_some_and(
-                                |(generation, selected, anchor)| {
-                                    generation == self.generation
-                                        && selected == source
-                                        && anchor
-                                            == super::super::effect_bus::selected_track_owner(
-                                                view, state,
-                                            )
-                                },
-                            )
-                        })
                 }
             }
     }
@@ -135,7 +87,6 @@ impl Owner {
                 super::super::drum_panel::voice::model(view, self.device)?.state()
             }
             InstrumentOwner::Track(track) => project.track(track)?.instrument()?.state(),
-            InstrumentOwner::Source(source) => project.native_source(source)?.instrument().state(),
         })
     }
 }

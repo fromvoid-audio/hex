@@ -7,10 +7,9 @@ pub(in crate::editor) use lifecycle::{
     cancel_all_controls, clear_eq8_audition_gesture_flags, clear_owner_state,
     clear_removed_processor_audition_target, displayed_owner, enqueue_return_edit,
     finalize_controls, finalize_or_cancel_controls, owner_exists, retire_removed_eq8_graphs,
-    retire_removed_send_controls, retire_transfer_previews, source_owner_current,
+    retire_removed_send_controls, retire_transfer_previews,
 };
 pub(in crate::editor) const DEVICE_PANEL_BORDER_WIDTH: f32 = 1.0;
-pub(in crate::editor) const DEVICE_PANEL_HEADER_HEIGHT: f32 = 22.0;
 pub(in crate::editor) const DEVICE_CHAIN_PADDING: f32 = 3.0;
 pub(in crate::editor) const DEVICE_PANEL_HEIGHT: f32 = crate::device_composition::FRAME_HEIGHT
     + DEVICE_PANEL_BORDER_WIDTH
@@ -58,9 +57,6 @@ pub(in crate::editor) struct DevicePanelState {
     pub(in crate::editor) main_selected: Option<u64>,
     pub(super) chain_window: chain_window::ChainWindow,
     pub(in crate::editor) out_section: out_section::State,
-    pub(super) source_summary: source_summary::SourceSummaryCache,
-    pub(super) source_picker: source_picker::State,
-    pub(super) source_manager: source_manager::State,
     pub(super) parameter_rows: HashMap<DeviceId, parameter_rows::RowWindow>,
     pub(in crate::editor) package_snapshots:
         HashMap<DeviceId, hex_lattice_contract::package_ui::PackagePresentationSnapshot>,
@@ -276,7 +272,6 @@ pub(in crate::editor) enum DevicePanelOwner {
     Main,
     Track(TrackId),
     Return(hex_project::ReturnId),
-    Source(hex_project::SourceId),
 }
 
 impl DevicePanelState {
@@ -555,14 +550,6 @@ impl DevicePanelState {
         self.add_slides.reset();
     }
 
-    pub(in crate::editor) fn clear_source_name(&mut self) {
-        self.source_manager.clear_name();
-    }
-
-    pub(in crate::editor) fn reconcile_source_name(&mut self, generation: u64, state: &ViewState) {
-        self.source_manager.reconcile_name(generation, state);
-    }
-
     pub(in crate::editor) fn reconcile_add_menu(&mut self, generation: u64, state: &ViewState) {
         if self.add_menu_open
             && (self.owner.is_some_and(|owner| !owner_exists(state, owner))
@@ -683,13 +670,6 @@ pub(in crate::editor) fn balance_spec(spec: NumericSpec) -> NumericSpec {
 
 pub(in crate::editor) fn device_layout_style(theme: impl theme::ThemeSource) -> ControlStyle {
     theme::device_style(theme, theme::DeviceStyleRole::Layout)
-}
-
-/// A source-owned Sampler edit retains its visible owner until its terminal.
-pub(in crate::editor) fn source_sampler_edit_active(view: &EditorView) -> bool {
-    matches!(view.device_panel.owner, Some(DevicePanelOwner::Source(_)))
-        && (view.sampler_parameter_pending()
-            || view.device_panel.sampler_parameter.numeric_draft_active())
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]

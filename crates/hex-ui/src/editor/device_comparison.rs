@@ -161,7 +161,6 @@ fn is_text_input_focused(view: &EditorView, window: &Window, cx: &gpui::App) -> 
         .iter()
         .any(|context| context.contains("hex_text_input") || context.contains("hex_text_editing"))
         || view.device_panel.has_pending_text_edit(cx)
-        || device_panel::source_naming(view)
 }
 
 fn comparison_target_device(

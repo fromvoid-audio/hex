@@ -23,8 +23,6 @@ impl EditorView {
                 self.recover_audio();
                 cx.notify();
             }
-            EditorContextAction::SourcePicker(choice) => choice.perform(self, window, cx),
-            EditorContextAction::SourceManager(action) => action.perform(self, window, cx),
             EditorContextAction::HistoryPlayback(action) => {
                 self.history_playback_menu_action(action, cx)
             }
@@ -620,8 +618,6 @@ impl EditorView {
     ) -> Option<Div> {
         if self.interaction.context_menu.as_ref().is_some_and(|menu| {
             menu.items.iter().any(|item| match &item.action {
-                EditorContextAction::SourcePicker(choice) => !choice.current(self),
-                EditorContextAction::SourceManager(action) => !action.current(self),
                 EditorContextAction::HistoryPlayback(action) => {
                     !self.history_playback_menu_current(action)
                 }
@@ -872,8 +868,6 @@ impl EditorView {
                         item.action,
                         EditorContextAction::NoteChase(_)
                             | EditorContextAction::Automation(_)
-                            | EditorContextAction::SourcePicker(_)
-                            | EditorContextAction::SourceManager(_)
                             | EditorContextAction::MoveTracksToGroup(_)
                     )
                 })
@@ -914,8 +908,6 @@ pub(in super::super) fn context_item_label(
     item: &MenuItem<EditorContextAction>,
 ) -> gpui::SharedString {
     match &item.action {
-        EditorContextAction::SourcePicker(choice) => choice.label.clone(),
-        EditorContextAction::SourceManager(action) => action.label.clone(),
         EditorContextAction::Tags(action) => action.label(),
         EditorContextAction::MoveTracksToGroup(MoveTracksToGroupAction::Move { label, .. }) => {
             label.clone()

@@ -73,8 +73,6 @@ pub(super) enum EditorContextAction {
         revision: u64,
     },
     RestartAudioEngine,
-    SourcePicker(device_panel::SourcePickerChoice),
-    SourceManager(device_panel::SourceManagerAction),
     HistoryPlayback(super::history_playback::MenuAction),
     NoteChase(super::history_playback::NoteChaseAction),
     Tags(super::track_tags::Action),

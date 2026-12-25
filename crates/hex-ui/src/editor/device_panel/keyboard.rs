@@ -155,9 +155,7 @@ fn clipboard(
     if selected_owner(view, state) != Some(owner) {
         return;
     }
-    let Some(project_owner) = project_owner(owner) else {
-        return;
-    };
+    let project_owner = project_owner(owner);
     let order = chain_ids(&state.project, owner);
     let selected: Vec<_> = order
         .iter()
@@ -350,9 +348,7 @@ fn duplicate(
         cx.notify();
         return;
     };
-    let Some(destination) = project_owner(stamp.owner) else {
-        return;
-    };
+    let destination = project_owner(stamp.owner);
     let last = order.iter().rposition(|id| selected.ids().contains(id));
     let section = last
         .and_then(|index| state.project.device_section(destination, order[index]))
@@ -593,13 +589,10 @@ impl EditorView {
             let Some(entry) = self.device_panel.deleted_selections.remove(index) else {
                 return;
             };
-            let primary_section = project_owner(owner)
-                .and_then(|project_owner| {
-                    event
-                        .state
-                        .project
-                        .device_section(project_owner, entry.primary)
-                })
+            let primary_section = event
+                .state
+                .project
+                .device_section(project_owner(owner), entry.primary)
                 .unwrap_or(hex_project::DeviceChainSection::Main);
             if primary_section == hex_project::DeviceChainSection::Out
                 && !self.device_panel.out_section.open

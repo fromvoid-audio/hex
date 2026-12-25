@@ -237,9 +237,9 @@ pub use protocol::{
     NativeDeviceDropSource, Request, SamplerClearEdit, SamplerHistoryEdit, SamplerLoadCompletion,
     SamplerLoadSlot, SamplerLoadTarget, SamplerLoopRegionEdit, SamplerMidiEdit,
     SamplerParameterEdit, SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceAction,
-    SamplerSliceEditRequest, SaveCorrelation, ServiceError, SourceUtilityMove, SubmitError,
-    TrackCatalogPlacement, TrackClipboardAction, TrackSwitchState, TrackSwitchViewObservation,
-    TuningPreview, TuningPreviewIdentity, ViewState,
+    SamplerSliceEditRequest, SaveCorrelation, ServiceError, SubmitError, TrackCatalogPlacement,
+    TrackClipboardAction, TrackSwitchState, TrackSwitchViewObservation, TuningPreview,
+    TuningPreviewIdentity, ViewState,
 };
 use protocol::{
     ControlledExport, EVENT_CAPACITY, EXPORT_EVENT_CAPACITY, REQUEST_CAPACITY,
@@ -278,8 +278,6 @@ mod device_clipboard_tests;
 mod midi_recording_tests;
 #[cfg(test)]
 mod service_tests;
-#[cfg(test)]
-mod source_assignment_tests;
 #[cfg(test)]
 mod split_carry_tests;
 #[cfg(test)]

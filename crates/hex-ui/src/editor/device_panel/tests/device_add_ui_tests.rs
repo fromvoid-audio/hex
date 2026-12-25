@@ -34,7 +34,6 @@ fn utility_request(view: &EditorView, owner: DevicePanelOwner) -> Request {
             None,
             type_id,
         ),
-        DevicePanelOwner::Source(_) => panic!("source view does not insert effects"),
     }
 }
 fn focus_owner(
@@ -65,7 +64,6 @@ fn catalog_entry(owner: DevicePanelOwner) -> String {
         DevicePanelOwner::Track(_) => "add-native-effect-hex.utility".into(),
         DevicePanelOwner::Main => "add-main-effect-hex.utility".into(),
         DevicePanelOwner::Return(_) => "add-return-effect-hex.utility".into(),
-        DevicePanelOwner::Source(_) => panic!("source view has no catalog"),
     }
 }
 
@@ -407,7 +405,6 @@ fn first_drop_card_selector(owner: DevicePanelOwner, device: DeviceId) -> String
         DevicePanelOwner::Track(_) => format!("device-drop-card-{}", device.value()),
         DevicePanelOwner::Main => format!("main-device-drop-card-{}", device.value()),
         DevicePanelOwner::Return(_) => format!("return-device-drop-card-{}", device.value()),
-        DevicePanelOwner::Source(_) => panic!("source view has no device chain"),
     }
 }
 

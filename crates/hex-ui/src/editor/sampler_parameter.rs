@@ -131,13 +131,7 @@ impl PendingTarget {
                                 .track(track)
                                 .and_then(|track| track.instrument())
                                 .is_some_and(|entry| entry.id() == *device),
-                            hex_project::InstrumentAssetOwner::Source(source) => {
-                                device_panel::source_owner_current(view, source)
-                                    && state
-                                        .project
-                                        .native_source(source)
-                                        .is_some_and(|source| source.instrument().id() == *device)
-                            }
+                            hex_project::InstrumentAssetOwner::Source(_) => false,
                         }
                     })
             }
@@ -196,9 +190,6 @@ impl Target {
             hex_session::service::SamplerParameterOwner::Track(track) => {
                 project.track(track)?.instrument()
             }
-            hex_session::service::SamplerParameterOwner::Source(source) => {
-                Some(project.native_source(source)?.instrument())
-            }
         }
         .filter(|device| device.id() == self.device)
     }
@@ -216,9 +207,6 @@ impl Target {
             hex_session::service::SamplerParameterOwner::Track(track) => {
                 view.selected_track == Some(track)
                     && view.device_panel.owner == Some(device_panel::DevicePanelOwner::Track(track))
-            }
-            hex_session::service::SamplerParameterOwner::Source(source) => {
-                device_panel::source_owner_current(view, source)
             }
         };
         owner_current

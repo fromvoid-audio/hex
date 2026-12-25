@@ -72,15 +72,6 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::InsertTimeRange { .. }
         | Request::ReplaceClipSampleFile { .. }
         | Request::InsertProjectSample { .. }
-        | Request::BindUnassignedNativeSource { .. }
-        | Request::AppendSourceUtility { .. }
-        | Request::RemoveSourceUtility { .. }
-        | Request::MoveSourceUtility { .. }
-        | Request::RebindNativeSource { .. }
-        | Request::ChooseNativeSourceReceiver { .. }
-        | Request::RenameRetainedSource { .. }
-        | Request::DeleteRetainedSource { .. }
-        | Request::CreateRetainedNativeSource { .. }
         | Request::PaintMidiClip(_)
         | Request::ReplaceDeviceModulation { .. }
         | Request::MoveTrackDevices { .. }
@@ -299,51 +290,6 @@ pub(super) fn request_is_current_for_recovery(
             ..
         }
         | Request::InsertProjectSample {
-            project_generation,
-            revision,
-            ..
-        }
-        | Request::BindUnassignedNativeSource {
-            project_generation,
-            revision,
-            ..
-        }
-        | Request::AppendSourceUtility {
-            project_generation,
-            revision,
-            ..
-        }
-        | Request::RemoveSourceUtility {
-            project_generation,
-            revision,
-            ..
-        }
-        | Request::MoveSourceUtility {
-            project_generation,
-            revision,
-            ..
-        }
-        | Request::RebindNativeSource {
-            project_generation,
-            revision,
-            ..
-        }
-        | Request::ChooseNativeSourceReceiver {
-            project_generation,
-            revision,
-            ..
-        }
-        | Request::RenameRetainedSource {
-            project_generation,
-            revision,
-            ..
-        }
-        | Request::DeleteRetainedSource {
-            project_generation,
-            revision,
-            ..
-        }
-        | Request::CreateRetainedNativeSource {
             project_generation,
             revision,
             ..
