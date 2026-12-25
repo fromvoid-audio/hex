@@ -148,7 +148,7 @@ impl Load {
                 let mut data = [seed | 1; 1 << 12];
                 for _ in 0..64 {
                     for index in 1..data.len() {
-                        data[index] = data[index - 1].wrapping_mul(0x9E37_79B9) ^ data[index];
+                        data[index] ^= data[index - 1].wrapping_mul(0x9E37_79B9);
                     }
                 }
                 std::hint::black_box(&data);
