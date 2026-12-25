@@ -74,6 +74,24 @@ impl EditorView {
         self.toggle_play_with_clip_cursor(None);
     }
 
+    /// Start at `frame`, or continue from there when already playing. Replaces a
+    /// start that is still waiting, where the toggle would cancel it.
+    pub(super) fn play_from(&mut self, frame: u64) {
+        let playing = self
+            .audio_status()
+            .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire));
+        if self.desired_playing(playing) {
+            self.request_seek(frame);
+            return;
+        }
+        self.settings.playback.pending = None;
+        self.audio_pub.deferred_toggle_play = None;
+        if self.audio_pub.stopped_playback_restore.is_some() {
+            self.audio_pub.deferred_play = None;
+        }
+        self.toggle_play_with_clip_cursor(Some(frame));
+    }
+
     pub(super) fn toggle_play_with_clip_cursor(&mut self, clip_cursor: Option<u64>) {
         self.interaction.escape_stop_armed = false;
         if self.persistence.opening_project || self.persistence.close_prompt_open {

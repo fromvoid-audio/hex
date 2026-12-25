@@ -172,7 +172,8 @@ tracks run from top to bottom and time runs from left to right.
 
 - `space` starts from the edit cursor or the start of the time selection. press it again to pause.
 - `escape` stops. press it twice to cut off effect tails and return to the beginning.
-- `u` locks the play start, so playback always begins there. press it again in the same place to unlock.
+- `shift+space` locks the play start at the edit cursor and plays from it, also while playing. playback then always begins there. move the cursor and press it again to move the lock.
+- `u` unlocks the play start.
 - `w` sets the loop to the current selection and turns looping on. `command+l` turns the loop on and off. `[` and `]` set its start and end.
 
 right-click the play button for **note chase**, which plays long notes that began before the start position, and **play with history**, which prepares effects from the music before the cursor.
@@ -1308,8 +1309,8 @@ single letters play notes instead while the computer midi keyboard is on.
 | loop on or off | `command+l` |
 | loop the selection | `w` |
 | set the start / end of the loop | `[` / `]` |
-| lock or unlock the play start | `u` |
-| unlock the play start from anywhere | `command+u` |
+| lock the play start at the cursor and play | `shift+space` |
+| unlock the play start | `u` or `command+u` |
 | computer midi keyboard | `m` |
 | capture midi / automation | `command+option+c` / `command+option+a` |
 | listen to the rolling recorder / keep it | `command+shift+i` / `command+shift+k` |

@@ -461,7 +461,8 @@ impl EditorView {
             // focus. Restore it and deliver the first Space press here;
             // subsequent keys, including repeats, take the normal raw-key path.
             if event.keystroke.key == "space"
-                && event.keystroke.modifiers == gpui::Modifiers::default()
+                && (event.keystroke.modifiers == gpui::Modifiers::default()
+                    || event.keystroke.modifiers == gpui::Modifiers::shift())
                 && let Some(entity) = keyboard_entity.upgrade()
                 && !entity.read(cx).contains_focused_surface(window, cx)
                 && !entity.read(cx).has_blocking_overlay()
@@ -479,6 +480,10 @@ impl EditorView {
                 entity.update(cx, |view, cx| {
                     let cursor = view.focused_clip_editor_play_start(window);
                     view.focus.focus(window);
+                    if event.keystroke.modifiers.shift {
+                        view.lock_play_start_and_play(cursor, cx);
+                        return;
+                    }
                     let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
                     view.toggle_play_with_clip_cursor(cursor);
                     cx.notify();
