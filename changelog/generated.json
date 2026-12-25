@@ -1188,22 +1188,22 @@
       }
     },
     {
-      "generated_at": "2026-12-25T14:24:01.100948+00:00",
+      "generated_at": "2026-12-25T15:14:13.004275+00:00",
       "generator": "manual release sync",
       "input": {
         "base": "9b29edb5040f2f241ee39e58c031a2f80c8933fb",
         "format": 1,
         "manual_path": "docs/manual/manual.md",
-        "section_sha256": "6c06e474539e4bce33628b8c95e52f41af9d69314a232435ee9c6a8c9e75cba1",
-        "source": "2cfa3632f49f5ca2b5bd69c91737a49f0aee3189",
+        "section_sha256": "37133bcf9d54f195ed001e84906bab5d6a066c9dcf7a92374e67cdcdbd4bf65d",
+        "source": "98d8571edd8fb0bb1923668327204e7f371b3617",
         "version": "0.1.12"
       },
-      "input_sha256": "2ef76db8542ef2cb69a69d2b7c410e989dbb098bb3dc4fb670ee5a18b9486d6d",
+      "input_sha256": "c050004346a71104adc13fe83f1b8586a05653cd096a0366dd6b3627c62adc27",
       "result": {
         "entries": [
           {
             "category": "features",
-            "text": "hold e and click to cut arrangement clips under the pointer. a line shows the cut position. release e to return to editing."
+            "text": "hold e and click to cut arrangement clips under the pointer. release e to finish."
           },
           {
             "category": "features",
@@ -1211,15 +1211,15 @@
           },
           {
             "category": "features",
-            "text": "click replace on sampler and step through browser samples to hear them played by your pattern. enter keeps one and escape restores the original."
+            "text": "click replace on sampler and use up and down in the browser to hear samples with your pattern. return keeps the choice and escape restores the original."
           },
           {
             "category": "features",
-            "text": "select a modulator to highlight everything it moves. device controls, curves, envelopes and mixer controls now show live modulation."
+            "text": "select a modulator to highlight its targets. device controls, curves, envelopes and mixer controls show live modulation."
           },
           {
             "category": "features",
-            "text": "record from the computer keyboard and connected midi keyboards, including keyboards plugged in while hex is open."
+            "text": "record from the computer keyboard or a midi keyboard connected while hex is open."
           },
           {
             "category": "features",
@@ -1227,11 +1227,11 @@
           },
           {
             "category": "features",
-            "text": "hear sampler changes while dragging controls, including pitch changes, without restarting playback."
+            "text": "hear sampler changes, including pitch adjustments, while dragging controls during playback."
           },
           {
             "category": "features",
-            "text": "keep sampler notes playing through scene duplication and undo without retriggering completed hits."
+            "text": "duplicate scenes and undo edits without interrupting sampler notes or retriggering finished hits."
           },
           {
             "category": "features",
@@ -1239,15 +1239,15 @@
           },
           {
             "category": "features",
-            "text": "reduce vector processing on patches with a single audible operator or unused voices."
+            "text": "vector uses less processing when voices are idle or only one operator is audible."
           },
           {
             "category": "features",
-            "text": "build longer native effect chains with lower memory use."
+            "text": "build longer native effect chains with less memory."
           },
           {
             "category": "features",
-            "text": "duplicate tracks with several vst3 plug-ins more quickly."
+            "text": "duplicate tracks containing several vst3 plug-ins more quickly."
           },
           {
             "category": "improvements",
@@ -1259,11 +1259,11 @@
           },
           {
             "category": "improvements",
-            "text": "distinguish bars, beats and subdivisions in the grid and rulers. the adaptive grid can snap to each bar when zoomed out in 3/4, 6/8 and 7/8."
+            "text": "see bars, beats and subdivisions more clearly. the adaptive grid follows bar boundaries when zoomed out in 3/4, 6/8 and 7/8."
           },
           {
             "category": "improvements",
-            "text": "split close to a clip edge without losing the edit. hex removes pieces shorter than a 1/128 note and keeps the original if no piece would be long enough."
+            "text": "split close to a clip edge. hex removes pieces shorter than a 1/128 note and keeps the original if every piece would be too short."
           },
           {
             "category": "improvements",
@@ -1271,7 +1271,7 @@
           },
           {
             "category": "improvements",
-            "text": "see the waveform while resizing an audio clip and a preview of the contents while moving a time selection."
+            "text": "see the waveform while resizing an audio clip and preview the contents while moving a time selection."
           },
           {
             "category": "improvements",
@@ -1283,11 +1283,15 @@
           },
           {
             "category": "improvements",
-            "text": "retain short audio edges and the last hit when grouping a time selection."
+            "text": "keep short audio edges and the last hit when grouping a time selection."
           },
           {
             "category": "improvements",
-            "text": "keep the longer tail when pitching down unwarped audio and see waveforms for file-backed audio."
+            "text": "keep the longer tail when pitching down unwarped audio."
+          },
+          {
+            "category": "improvements",
+            "text": "see waveforms for audio streamed from disk."
           },
           {
             "category": "improvements",
@@ -1295,7 +1299,7 @@
           },
           {
             "category": "improvements",
-            "text": "keep clipped midi notes playable when duplicating arrangement scenes."
+            "text": "keep trimmed midi notes playable when duplicating arrangement scenes."
           },
           {
             "category": "improvements",
@@ -1303,11 +1307,11 @@
           },
           {
             "category": "improvements",
-            "text": "add locators with i while automation view is open."
+            "text": "press i to add a locator in automation view."
           },
           {
             "category": "improvements",
-            "text": "record successive midi takes without losing the monitored input between passes."
+            "text": "record successive midi takes without losing monitored input between passes."
           },
           {
             "category": "improvements",
@@ -1331,11 +1335,11 @@
           },
           {
             "category": "improvements",
-            "text": "reduce crackle while dragging native effect automation."
+            "text": "hear less crackle while dragging native effect automation."
           },
           {
             "category": "improvements",
-            "text": "keep automated plug-ins running when moving an enabled or disabled loop range during playback."
+            "text": "keep automated plug-ins running while moving a loop range, whether looping is on or off."
           },
           {
             "category": "improvements",
@@ -1367,15 +1371,15 @@
           },
           {
             "category": "fixes",
-            "text": "reduce audio startup interruptions on macos, including the first play buffer with latency compensation."
+            "text": "reduce interruptions when audio starts on macos, including the first playback buffer with latency compensation."
           },
           {
             "category": "fixes",
-            "text": "see device overload counts, their timing and more detail about late audio callbacks in copied performance reports."
+            "text": "see audio device overload counts, their timing and details about late audio callbacks in copied performance reports."
           },
           {
             "category": "fixes",
-            "text": "restore ctrl shortcuts and alt gestures on windows."
+            "text": "use ctrl shortcuts and alt gestures again on windows."
           },
           {
             "category": "fixes",

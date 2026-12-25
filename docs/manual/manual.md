@@ -193,9 +193,9 @@ right-click the play button for **note chase**, which plays notes that began bef
 
 ### splitting clips
 
-tap `e` to split at the cursor. hold `e` to see a cut line and click each clip where you want to split it. hold `command` to ignore the grid. release `e` to finish.
+tap `e` to split at the cursor. hold `e` and click to cut clips along the line under the pointer. hold `command` to ignore the grid. release `e` to finish.
 
-the minimum length for a new arrangement clip or cut piece is a 1/128 note. a split removes shorter pieces in the same edit. if every piece would be too short, the clip stays whole. complete imports, recordings and copies keep their original length.
+new arrangement clips and cut pieces must be at least a 1/128 note long. hex removes shorter pieces when splitting. if every piece would be too short, the original stays whole. imports, recordings and copies keep their original length.
 
 ## time selections
 
@@ -353,15 +353,19 @@ hex keeps pitch, timbre and pressure for each note, and sends them to plug-ins t
 
 ## the computer keyboard
 
-press `m` to play notes from the computer keyboard. the keys `a w s e d f t g y h u j k o l p ;` play consecutive semitones. `z` and `x` lower and raise the octave. `c` and `v` lower and raise velocity.
+press `m` to play notes from the computer keyboard. the keys `a w s e d f t g y h u j k o l p ;` play consecutive semitones. `z` and `x` change the octave. `c` and `v` lower and raise velocity.
 
 press `m` again to return to single-letter editing shortcuts.
 
+### step entry
+
+turn on **step** in the piano roll and press `m` to enable the computer keyboard. hold a note or chord and press `right` to enter it and advance one grid step. press `right` without holding notes to enter a rest. `left` moves the cursor back one step.
+
 ## groove and variations
 
-- right-click a clip and choose **copy groove**, then choose **apply groove** on a midi clip to give it the same timing and velocity.
+- right-click a clip and choose **copy groove**, then choose **apply groove** on a midi clip to match its timing and velocity.
 - **apply rhythm gate** turns the copied rhythm into volume automation.
-- **clip variations…** proposes changes to notes or audio while the song plays. **roll** makes a new one and `enter` keeps it.
+- **clip variations…** lets you try changes to notes or audio. press `r` for another variation, `space` to play or pause, `return` to keep it or `escape` to cancel.
 
 # recording
 
@@ -524,9 +528,9 @@ select a track to see its devices along the bottom. sound runs from left to righ
 
 ## adjusting controls
 
-drag a dial up or down. hold `shift` for fine steps. double-click to reset it, or click the number to type a value.
+drag a dial up or down. hold `shift` for fine steps. double-click to reset it, or click the number to type a value. press `return` to accept or `escape` to cancel.
 
-when a control is modulated, its display follows the live value while your setting stays visible. select a modulator to highlight its targets, including controls on other devices and the mixer.
+select a modulator to highlight its targets. modulated controls show both the live value and your original setting.
 
 ## comparing two settings
 
@@ -571,7 +575,7 @@ a four-operator fm synthesizer. each operator is an oscillator that can be heard
 
 ![the sampler device.](devices/hex.instrument.sampler.png){.device}
 
-plays a sample from the keyboard. drop a sound on it or click **load**. a new sampler starts in **one-shot** with **trigger**, immediate attack and full sustain, so a short note plays the whole sound.
+plays a sample from the keyboard. drop a sound on it or click **load**. new samplers start in **one-shot** with **trigger**, immediate attack and full sustain.
 
 - **main** sets gain, pitch, trim and the volume envelope. drag the waveform handles to set the start, end, loop and crossfade.
 - **playback** offers **classic** for held and looped notes, **one-shot** for individual hits and **slice** for playing parts of a loop on separate keys.
@@ -581,8 +585,7 @@ plays a sample from the keyboard. drop a sound on it or click **load**. a new sa
 - **filter** offers low pass, high pass, band pass and notch, with its own envelope.
 - **mod** contains the pitch envelope and lfo.
 - **grain** plays overlapping grains around **position**.
-
-click **replace** while a pattern plays, then use `up` and `down` in the browser to hear each sample played by that pattern. `enter` keeps the sample and `escape` restores the original.
+- **replace** lets you [try other samples](#samples) while your pattern plays.
 
 right-click an audio clip and choose **slice transients to sampler** to turn a loop into slices and a midi clip.
 
@@ -1456,14 +1459,18 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | split a scene on main | `e` |
 | create or merge scenes from a main selection | `g` |
 | rename a scene | `command+r` |
+| copy / cut / paste arrangement scenes | `command+c` / `command+x` / `command+v` |
 | duplicate selected arrangement scenes | `command+d` |
 | loop a scene | hold `w` and click its play button |
 | copy a scene | `option`-drag its header |
 | move only the scene marker | `command+option`-drag its header |
 | remove a marker and keep the music | `command+option+backspace` or `command+option+delete` |
+| move between console cells | arrow keys |
 | launch the selected console clip or scene | `return` |
 | move a console scene earlier / later | `command+option+up` / `command+option+down` |
 | previous / next console return header | `left` / `right` |
+| mute the focused return | `\` |
+| rename the focused return | `command+r` |
 | change views while dragging a clip or console scene | `tab` |
 | start dragging an arrangement scene to the console | `shift+option`-drag, then press `tab` |
 
@@ -1487,7 +1494,9 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | bend / straighten a device automation segment | `option`-drag / `option`-double-click |
 | remove selected points | `backspace` or `delete` |
 | copy / cut / paste | `command+c` / `command+x` / `command+v` |
+| insert copied automation | `command+shift+v` |
 | duplicate | `d` |
+| add a locator | `i` |
 
 ## devices
 
@@ -1505,44 +1514,66 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | adjust a dial in fine steps | `shift`-drag |
 | previous / next item in the device picker | `up` / `down` |
 | insert the chosen device / close the picker | `return` / `escape` |
+| open the focused source picker or source manager | `return` |
 | start or finish mapping a focused modulator | `return` |
 | leave modulation mapping | `escape` |
 | raise / lower a focused macro | `up` or `right` / `down` or `left` |
 | toggle a focused button modulator | an arrow key |
 | remove a focused modulator | `backspace` or `delete` |
+| activate the focused vector section, power switch, options or routing | `return` |
 | open vector routing settings | `option+return` on routing |
 | previous / next vector routing | `up` or `left` / `down` or `right` |
 | close vector routing | `escape` |
 | switch selected eq bands off or on | `/` |
+| remove a selected eq band | `x` or `backspace` |
 | change an eq cut slope | `shift`-scroll |
 
 ## midi editor
 
 | action | shortcut |
 | --- | --- |
-| draw notes | `b` |
+| toggle draw mode | `b` |
 | select all notes | `command+a` |
+| move selected notes or the cursor earlier / later | `left` / `right` |
+| shorten / lengthen selected notes | `shift+left` / `shift+right` |
+| move up / down a semitone | `up` / `down` |
 | move up / down an octave | `shift+up` / `shift+down` |
 | quantize | `q` |
-| duplicate | `d` |
+| duplicate notes or a time selection | `d` |
+| copy notes while dragging | `option`-drag |
 | mute or unmute notes | `c` or `/` |
-| delete | `backspace` or `delete` |
+| delete | `x`, `backspace` or `delete` |
+| enter held notes or a rest in step entry | `right` |
+| move back one step in step entry | `left` |
 
 ## audio event editor
 
 | action | shortcut |
 | --- | --- |
+| select the whole event range | `command+a` |
 | split into events | `e` |
+| move the selected event earlier / later | `left` / `right` |
+| shorten / lengthen the selected event | `shift+left` / `shift+right` |
+| copy / cut / paste | `command+c` / `command+x` / `command+v` |
+| insert copied events | `command+shift+v` |
 | duplicate a selected event | `d` |
+| duplicate the selected range | `command+d` |
+| delete | `x`, `backspace` or `delete` |
 | mute an event or selected time | `/` |
 | add fades to the selected event | `option+f` |
 | fit fades to the selected time | `command+option+f` |
+| toggle snapping | `command+4` |
+| zoom in / out | `command+=` or `command++` / `command+-` |
+| fit the whole clip | `command+0` |
+| scroll left / right | `option+left` / `option+right` |
+| cancel a drag or clear the time selection | `escape` |
 
 ## browser
 
 | action | shortcut |
 | --- | --- |
 | search | `command+f` |
+| clear the search | `escape` |
 | previous / next item | `up` / `down` |
 | listen / close a folder | `right` / `left` |
 | activate a search result or insert a sample during playback | `return` |
@@ -1552,55 +1583,83 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | raise / lower the rating | `+` / `-` |
 | keep / cancel a sample replacement | `return` / `escape` |
 
+## clip variations
+
+| action | shortcut |
+| --- | --- |
+| roll another variation | `r` |
+| play or pause | `space` |
+| keep / cancel the variation | `return` / `escape` |
+
+## text, values and menus
+
+| action | shortcut |
+| --- | --- |
+| move the cursor | `left` / `right` |
+| extend the selection | `shift+left` / `shift+right` |
+| go to the start / end | `home` / `end` |
+| go to the start / end of a text field | `command+left` / `command+right` |
+| select all | `command+a` |
+| copy / cut / paste | `command+c` / `command+x` / `command+v` |
+| delete backward / forward | `backspace` / `delete` |
+| raise / lower a value | `up` / `down` |
+| adjust a value in fine steps | `shift+up` / `shift+down` |
+| adjust in fine steps where supported | `command+up` / `command+down` |
+| accept / cancel a value | `return` / `escape` |
+| open a selector or accept a choice | `return` |
+| previous / next choice | `up` / `down` |
+| close a selector without changing it | `escape` |
+
 # what's new in hex
 
 ## what's new in 0.1.12
 
 ### highlights
 
-- hold `e` and click to cut arrangement clips under the pointer. a line shows the cut position. release `e` to return to editing.
+- hold `e` and click to cut arrangement clips under the pointer. release `e` to finish.
 - press `shift+space` to lock the play start and play from it, even during playback. press `u` to unlock it.
-- click **replace** on sampler and step through browser samples to hear them played by your pattern. `enter` keeps one and `escape` restores the original.
-- select a modulator to highlight everything it moves. device controls, curves, envelopes and mixer controls now show live modulation.
-- record from the computer keyboard and connected midi keyboards, including keyboards plugged in while hex is open.
+- click **replace** on sampler and use `up` and `down` in the browser to hear samples with your pattern. `return` keeps the choice and `escape` restores the original.
+- select a modulator to highlight its targets. device controls, curves, envelopes and mixer controls show live modulation.
+- record from the computer keyboard or a midi keyboard connected while hex is open.
 
 ### instruments and effects
 
 - new samplers start in **one-shot** with **trigger**, immediate attack and full sustain. short notes play the full sample.
-- hear sampler changes while dragging controls, including pitch changes, without restarting playback.
-- keep sampler notes playing through scene duplication and undo without retriggering completed hits.
+- hear sampler changes, including pitch adjustments, while dragging controls during playback.
+- duplicate scenes and undo edits without interrupting sampler notes or retriggering finished hits.
 - keep console midi loops playing through long vector releases.
-- reduce vector processing on patches with a single audible operator or unused voices.
-- build longer native effect chains with lower memory use.
-- duplicate tracks with several vst3 plug-ins more quickly.
+- vector uses less processing when voices are idle or only one operator is audible.
+- build longer native effect chains with less memory.
+- duplicate tracks containing several vst3 plug-ins more quickly.
 
 ### arrangement and editing
 
 - drag below scene headers on **main** to select scene time alone. press `g` to create a scene in a gap or merge selected scenes.
 - drag either beat ruler to select time across every track, including hidden tracks.
-- distinguish bars, beats and subdivisions in the grid and rulers. the adaptive grid can snap to each bar when zoomed out in 3/4, 6/8 and 7/8.
-- split close to a clip edge without losing the edit. hex removes pieces shorter than a 1/128 note and keeps the original if no piece would be long enough.
+- see bars, beats and subdivisions more clearly. the adaptive grid follows bar boundaries when zoomed out in 3/4, 6/8 and 7/8.
+- split close to a clip edge. hex removes pieces shorter than a 1/128 note and keeps the original if every piece would be too short.
 - keep the remaining shape of a fade when a split or overlap cuts through it.
-- see the waveform while resizing an audio clip and a preview of the contents while moving a time selection.
+- see the waveform while resizing an audio clip and preview the contents while moving a time selection.
 - drag clips from the full visible header at any track height.
 - tap `v` to place a sample at the audible playhead before input quantization. repeated pastes also work with streamed project samples.
-- retain short audio edges and the last hit when grouping a time selection.
-- keep the longer tail when pitching down unwarped audio and see waveforms for file-backed audio.
-- edit pitch on beats clips with many transients.
-- keep clipped midi notes playable when duplicating arrangement scenes.
+- keep short audio edges and the last hit when grouping a time selection.
+- keep the longer tail when pitching down unwarped audio.
+- see waveforms for audio streamed from disk.
+- edit pitch on **beats** clips with many transients.
+- keep trimmed midi notes playable when duplicating arrangement scenes.
 - edit midi velocities and clip loops without interrupting arrangement playback.
-- add locators with `i` while automation view is open.
+- press `i` to add a locator in automation view.
 
 ### recording, automation and mixing
 
-- record successive midi takes without losing the monitored input between passes.
+- record successive midi takes without losing monitored input between passes.
 - adjust device controls while recording midi.
 - save the **touch** or **latch** automation recording mode with each project.
 - draw straight device automation ramps and bend them into smooth curves that match playback.
 - use more device automation lanes and staggered vst3 curves in large projects.
 - preview vst3 automation drags without repeatedly restarting playback.
-- reduce crackle while dragging native effect automation.
-- keep automated plug-ins running when moving an enabled or disabled loop range during playback.
+- hear less crackle while dragging native effect automation.
+- keep automated plug-ins running while moving a loop range, whether looping is on or off.
 - distinguish groups from individual tracks more easily in the console.
 - use track clipboard shortcuts and `tab` from console track headers.
 
@@ -1611,7 +1670,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 - recover pending edits after a plug-in tail blocks an audio update.
 - restore paused sampler notes after a latency change in the console.
 - keep clip edits responsive in arrangements with tempo-following loops.
-- reduce audio startup interruptions on macos, including the first play buffer with latency compensation.
-- see device overload counts, their timing and more detail about late audio callbacks in copied performance reports.
-- restore ctrl shortcuts and alt gestures on windows.
+- reduce interruptions when audio starts on macos, including the first playback buffer with latency compensation.
+- see audio device overload counts, their timing and details about late audio callbacks in copied performance reports.
+- use ctrl shortcuts and alt gestures again on windows.
 - read the revised manual online with each release.
