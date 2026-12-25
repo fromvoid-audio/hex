@@ -543,7 +543,7 @@ impl Project {
                     .tempo_map()
                     .minimum_clip_end_frame(self.tempo_map().frame_to_beat(range.start)?)?
         {
-            return Err(Invalid("selected clip fragment is shorter than 1/64"));
+            return Err(Invalid("selected clip fragment is shorter than 1/128"));
         }
         if result.audio.len().saturating_add(result.midi.len()) > MAX_CLIPS {
             return Err(Invalid("time selection exceeds clip limit"));

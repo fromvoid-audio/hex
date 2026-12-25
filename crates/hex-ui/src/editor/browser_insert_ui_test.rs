@@ -859,7 +859,7 @@ fn browser_insert_captures_selected_track_frame_native_path_and_atomic_overwrite
     cx: &mut TestAppContext,
 ) {
     let (handle, editor, _directory, path) = fixture(cx);
-    // Leave a prefix longer than the 1/64-note overwrite minimum.
+    // Leave a prefix longer than the 1/128-note overwrite minimum.
     std::fs::write(&path, mono_pcm_wav(4_800)).unwrap();
     let visual = &mut VisualTestContext::from_window(handle, cx);
     let track = select_sample(&editor, visual);

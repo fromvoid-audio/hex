@@ -148,47 +148,31 @@ mod tests {
     }
 
     #[test]
-    fn direct_split_refuses_a_short_tail_before_publication() {
+    fn direct_split_removes_a_short_tail_in_one_edit() {
         let (service, state, track) = fixture();
         let before = run(&service, Request::PaintMidiClip(intent(&state, track)));
-        // The painted clip ends at frame 48,000. A sixty-fourth spans 1,500 frames.
-        let split = |frame| {
-            Request::Edit(Command::from(
-                hex_project::ClipCommand::SplitTracksAtFrame {
-                    tracks: vec![track],
-                    frame,
-                },
-            ))
-        };
-        service.submit(split(46_501)).unwrap();
-        let refused = next_event(&service);
-        assert!(
-            refused
-                .error
-                .as_deref()
-                .is_some_and(|reason| reason.contains("1/64")),
-            "{:?}",
-            refused.error
-        );
-        assert!(refused.playback.is_none());
-        assert_eq!(refused.state.revision, before.state.revision);
-        assert_eq!(refused.state.project, before.state.project);
-        let accepted = run(&service, split(46_500));
-        assert_eq!(
-            accepted
-                .state
-                .project
-                .track(track)
-                .unwrap()
-                .midi_clips()
-                .len(),
-            2
-        );
-        let restored = run(&service, Request::Undo);
-        assert_eq!(
-            restored.state.project.tracks(),
-            before.state.project.tracks()
-        );
+        // The painted clip ends at frame 48,000. 1/128 spans 750 frames.
+        for (frame, count) in [(47_251, 1), (47_250, 2)] {
+            let split = run(
+                &service,
+                Request::Edit(Command::from(
+                    hex_project::ClipCommand::SplitTracksAtFrame {
+                        tracks: vec![track],
+                        frame,
+                    },
+                )),
+            );
+            let clips = split.state.project.track(track).unwrap().midi_clips();
+            assert_eq!(clips.len(), count);
+            let end = clips[0].start().raw() + clips[0].length().raw();
+            let tempo = split.state.project.tempo_map();
+            assert_eq!(tempo.beat_to_frame(BeatTime::from_raw(end)).unwrap(), frame);
+            let restored = run(&service, Request::Undo);
+            assert_eq!(
+                restored.state.project.tracks(),
+                before.state.project.tracks()
+            );
+        }
     }
 
     #[test]

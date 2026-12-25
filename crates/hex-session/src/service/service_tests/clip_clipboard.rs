@@ -473,13 +473,13 @@ fn time_group_keeps_a_short_head_and_splits_an_exact_minimum_tail() {
     service.submit(Request::Import(wav)).unwrap();
     let imported = next_event(&service);
     let track = imported.state.project.tracks()[0].id();
-    // At 120 bpm, 1/64 lasts 1,500 frames. Only the right cut can
+    // At 120 bpm, 1/128 lasts 750 frames. Only the right cut can
     // leave a separate clip on the track.
     service
         .submit(Request::GroupTimeRange {
             project_generation: 0,
             revision: imported.state.revision,
-            range: hex_project::TimeRange::new(vec![track], 1_499, 4_500).unwrap(),
+            range: hex_project::TimeRange::new(vec![track], 749, 5_250).unwrap(),
             mode: hex_project::TimeRangeGrouping::Existing,
         })
         .unwrap();
@@ -492,7 +492,7 @@ fn time_group_keeps_a_short_head_and_splits_an_exact_minimum_tail() {
     assert_eq!(clips.len(), 2);
     let group = grouped.state.project.clip(id).unwrap();
     let tail = clips.iter().find(|c| c.id() != id).unwrap();
-    assert_eq!((group.start(), group.duration()), (1_499, 3_001));
-    assert_eq!((tail.start(), tail.duration()), (4_500, 1_500));
-    assert_eq!(group.audio_edit().unwrap().loop_bounds(), (1_499, 4_500));
+    assert_eq!((group.start(), group.duration()), (749, 4_501));
+    assert_eq!((tail.start(), tail.duration()), (5_250, 750));
+    assert_eq!(group.audio_edit().unwrap().loop_bounds(), (749, 5_250));
 }

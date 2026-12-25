@@ -496,26 +496,6 @@ pub(crate) fn record_loop_refusal(
     }
 }
 
-/// Record the first rejected piece in timeline frames, without project names.
-pub(crate) fn record_short_split(
-    cx: &App,
-    clip: hex_project::ClipId,
-    cuts: [u64; 2],
-    start_frame: u64,
-    end_frame: u64,
-    minimum_end_frame: u64,
-) {
-    if let Some(config) = cx.try_global::<SessionDiagnostics>()
-        && let Some(observer) = &config.action_observer
-        && let Ok(handle) = &config.handle
-    {
-        let _ = handle.record_typed(Level::Debug, Category::Ui, &format!(
-            "action_diag v=1 stage=split_refused reason=short_piece clip={} cuts={cuts:?} start_frame={start_frame} end_frame={end_frame} minimum_end_frame={minimum_end_frame} ui_action_id={:?}",
-            clip.value(), observer.current_ui_action()
-        ));
-    }
-}
-
 /// Capture terminal events omit pointer coordinates and source data.
 pub(crate) fn record_section_capture(cx: &App, outcome: &'static str) {
     if let Some(Ok(handle)) = cx

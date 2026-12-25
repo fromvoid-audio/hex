@@ -292,6 +292,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::SplitWithAutoFade { milliseconds, .. } => {
             describe!("split_with_auto_fade"; ["milliseconds" => milliseconds]; omitted="target")
         }
+        ClipCommand::SplitWithoutShortPieces(_) => {
+            describe!("split_without_short_pieces"; []; omitted="split")
+        }
         ClipCommand::FadeUnfadedClips {
             clips,
             milliseconds,

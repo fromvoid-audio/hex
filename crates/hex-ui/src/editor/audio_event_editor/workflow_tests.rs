@@ -3157,7 +3157,7 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
     use crate::editor::waveform_geometry::painted_clip_waveform_outline;
 
     let (_files, mut visual, editor, first) = open_fade_fixture(cx);
-    let segment = 2_000; // Both the cropped clips and their gap must allow a 1/64 cut.
+    let segment = 2_000; // Both the cropped clips and their gap must allow a 1/128 cut.
     let (track, asset, start, length) = editor.read_with(&visual, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
         let c = p.clip(first).unwrap();

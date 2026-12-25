@@ -669,9 +669,9 @@ fn admission_rejects_empty_oversized_and_busy_payloads_without_io() {
 
 #[test]
 fn real_lane_batch_and_duplicate_payload_preserve_existing_placement_contract() {
-    // At 48 kHz and 120 BPM the minimum retained 1/64 note is 1,500 frames.
+    // At 48 kHz and 120 BPM the minimum retained 1/128 note is 750 frames.
     // The incoming clips themselves are never pruned as overwrite remnants.
-    for (prefix, suffix, retain) in [(2, 16, false), (1_500, 1_500, true)] {
+    for (prefix, suffix, retain) in [(2, 16, false), (750, 750, true)] {
         let files = Files::new();
         let original = files.wav("original.wav", 48_000, prefix + 12 + suffix, 1);
         let incoming = files.wav("incoming.wav", 24_000, 3, 2);

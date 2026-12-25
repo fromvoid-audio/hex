@@ -473,7 +473,9 @@ after deleting a track from its header, focus moves to the next visible track.
 
 **move clips during playback.** the clips you are dragging fall silent until you drop them or cancel the gesture. press `escape` to cancel.
 
-**check very short edits.** arrangement resizes and splits have a minimum length of `1/64` of a whole note. overwriting material discards shorter remnants in the same edit. undo restores the original material.
+**check very short edits.** arrangement clips have a minimum length of `1/128` of a whole note when you draw, resize or cut them. splitting or overwriting discards shorter remnants in the same edit. undo restores the original material.
+
+**cut quickly with the mouse.** hold `e` and click clips in the arrangement. each click cuts the clip under the pointer. tapping `e` still splits at the edit cursor.
 
 **split a repeating midi phrase.** press `e` at the desired division. both sides retain their repeating structure and can be edited independently. try changing the notes in the second half while keeping the first half intact.
 
@@ -1715,7 +1717,7 @@ every tagged hex release records its user-visible additions, improvements, and f
 - draw or move midi notes beyond clip boundaries. split a midi loop into two independently editable repeating clips. moving notes across the playhead keeps audio running.
 - consolidate matching audio and midi repeats into compact looping clips. long waveforms and note overviews remain visible across tempo changes.
 - resize grouped audio from several source files. when editable grouping cannot represent a selection, `g` can consolidate it into audio while leaving track effects and routing live.
-- arrangement resizes and splits observe a minimum length of `1/64` of a whole note. overwriting material removes shorter remnants in the same edit.
+- arrangement clips observe a minimum length of `1/128` of a whole note. splitting or overwriting removes shorter remnants in the same edit.
 - clips fall silent while you drag them and return on drop or cancellation. live trims and loop resizing have smoother transitions.
 - launch locators inside scenes from the main lane. queued play triangles pulse, and the scene filter appears below the arrangement ruler.
 - assign a reusable colored tag from a track header. choose custom clip colors or restore track color inheritance. appearance settings can balance the numbered palette colors.

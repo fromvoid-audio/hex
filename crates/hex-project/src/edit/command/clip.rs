@@ -368,6 +368,9 @@ pub enum ClipCommand {
         target: SplitTarget,
         milliseconds: u16,
     },
+    /// Run a split, then remove the pieces below the minimum clip length. See
+    /// `Project::resolve_clip_edit_length`.
+    SplitWithoutShortPieces(Box<crate::Command>),
     /// Add paired corner fades to selected audio clips with neutral fades.
     FadeUnfadedClips {
         clips: Vec<ClipId>,

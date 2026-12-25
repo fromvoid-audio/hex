@@ -585,7 +585,7 @@ fn audio_saved_start_release_modifier_and_outside_clamp_use_final_pointer(cx: &m
                 .unwrap()
                 .unwrap();
             let expected = if outside {
-                96_000 - 1_500 // one sixty-fourth at 120 bpm, 48 kHz
+                96_000 - 750 // 1/128 at 120 bpm, 48 kHz
             } else if fine {
                 28_800
             } else {
@@ -843,7 +843,7 @@ fn frozen_start_outside_release_keeps_the_minimum_playable_duration(cx: &mut Tes
         let frame = root
             .root_frame_at(position, state.project.tempo_map())
             .unwrap();
-        assert_eq!(source.duration(), 2_000, "one sixty-fourth at 90 bpm");
+        assert_eq!(source.duration(), 1_000, "1/128 at 90 bpm");
         assert_eq!(end - frame, source.duration());
         assert!(
             AudioViewProjection::new(source, state.project.tempo_map())
@@ -1021,7 +1021,7 @@ fn live_musical_outside_start_release_keeps_a_readable_source_quantum(cx: &mut T
             "unlooped play start ends cleanly at clip_end without silent tail"
         );
         assert!(source.duration() < span.1);
-        assert_eq!(source.duration(), 1_500, "minimum at the placement tempo");
+        assert_eq!(source.duration(), 750, "minimum at the placement tempo");
         state.project.snapshot()
     });
     assert!(visual.debug_bounds("audio-play-start-handle").is_some());

@@ -588,6 +588,9 @@ impl BounceLock {
                 .iter()
                 .any(|id| self.locks_clip(*id))
                 .then_some(BOUNCE_LOCKED_CLIP_ERROR),
+            ClipCommand::SplitWithoutShortPieces(split) => {
+                self.conflict_for_command(project, split)
+            }
             ClipCommand::RemoveClipSilence { clips, .. } => clips
                 .iter()
                 .any(|plan| self.locks_clip(plan.clip))

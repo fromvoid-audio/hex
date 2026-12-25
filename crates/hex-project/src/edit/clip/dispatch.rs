@@ -329,6 +329,9 @@ impl Project {
                     crate::split_tracks::apply_range(self, &range, Some(milliseconds))
                 }
             },
+            ClipCommand::SplitWithoutShortPieces(split) => {
+                crate::clip_split_length::apply(self, *split)
+            }
             ClipCommand::FadeUnfadedClips {
                 clips,
                 milliseconds,

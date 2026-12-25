@@ -483,7 +483,7 @@ fn resident_compensated_windows_match_independent_loop_pcm() {
     f.media
         .insert(asset, Audio::new(48_000, source.clone()).unwrap());
     // Explicitly author both short neighbors. Overwriting the middle of
-    // one clip would discard sub-1/64 remnants before playback sees them.
+    // one clip would discard sub-1/128 remnants before playback sees them.
     let clip = f.editor.project().track(f.tracks[0]).unwrap().clips()[0].id();
     for frame in [19, 3] {
         f.editor

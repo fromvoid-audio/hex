@@ -13,7 +13,6 @@ mod locked_play_start;
 mod markers;
 mod placement;
 mod split;
-pub(super) use split::{SHORT_SPLIT, split_too_short};
 
 pub(super) use hover::{TimelineCursorHover, TimelineHoverSurface};
 pub(super) use locked_play_start::LockedPlayStartDrag;

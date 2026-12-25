@@ -69,7 +69,7 @@ pub(crate) fn resize_looping_audio_clip(
         .tempo_map()
         .keep_frame_fragment(clip.start, target_end, clip.duration)?
     {
-        return Err(Invalid("loop fill would create a clip shorter than 1/64"));
+        return Err(Invalid("loop fill would create a clip shorter than 1/128"));
     }
     let asset_frames = project
         .asset(clip.asset())
@@ -115,7 +115,7 @@ pub(crate) fn resize_looping_midi_clip(
         return Ok(clip.clone());
     }
     if !crate::clip_length::keep_beat_fragment(clip.start.raw(), target_end.raw(), clip.length()) {
-        return Err(Invalid("loop fill would create a clip shorter than 1/64"));
+        return Err(Invalid("loop fill would create a clip shorter than 1/128"));
     }
     let next =
         clip.preview_loop_resize(MidiViewResizeOperation::RepeatOuterEnd { beat: target_end })?;

@@ -4,12 +4,12 @@
 
 use crate::{BeatTime, ClipCommand, Command, Invalid, MidiCommand, Project, TempoMap};
 
-/// A sixty-fourth note in quarter-note beats.
-pub const MIN_CLIP_LENGTH: BeatTime = BeatTime::from_raw(BeatTime::ONE.raw() / 16);
+/// A 1/128 note in quarter-note beats.
+pub const MIN_CLIP_LENGTH: BeatTime = BeatTime::from_raw(BeatTime::ONE.raw() / 32);
 
 impl TempoMap {
     /// Compare frame-addressed edits at the cursor resolution. A legal
-    /// sixty-fourth can round down by part of a frame at this tempo.
+    /// minimum length can round down by part of a frame at this tempo.
     pub fn minimum_clip_end_frame(&self, start: BeatTime) -> Result<u64, Invalid> {
         let end = start
             .raw()
@@ -36,7 +36,7 @@ pub(crate) fn keep_beat_fragment(start: u64, end: u64, whole_length: BeatTime) -
     start < end && (end - start == whole_length.raw() || end - start >= MIN_CLIP_LENGTH.raw())
 }
 
-const TOO_SHORT: Invalid = Invalid("clip would be shorter than 1/64");
+pub(crate) const TOO_SHORT: Invalid = Invalid("clip would be shorter than 1/128");
 
 pub(crate) fn require_drawn_length(length: BeatTime) -> Result<(), Invalid> {
     if length < MIN_CLIP_LENGTH {
@@ -154,21 +154,10 @@ impl Project {
                 }
             }
             for clip in track.midi_clips() {
-                if clip.length() < MIN_CLIP_LENGTH
-                    && lengths.get(&clip.id()) != Some(&clip.length().raw())
+                if lengths.get(&clip.id()) != Some(&clip.length().raw())
+                    && !tempo.keep_midi_piece(clip.start(), clip.length())?
                 {
-                    let end = BeatTime::from_raw(
-                        clip.start()
-                            .raw()
-                            .checked_add(clip.length().raw())
-                            .ok_or(Invalid("clip end overflow"))?,
-                    );
-                    let frame = tempo.beat_to_frame(end)?;
-                    if frame < tempo.minimum_clip_end_frame(clip.start())?
-                        || tempo.frame_to_beat(frame)? != end
-                    {
-                        return Err(TOO_SHORT);
-                    }
+                    return Err(TOO_SHORT);
                 }
             }
         }
@@ -177,6 +166,24 @@ impl Project {
 }
 
 impl TempoMap {
+    /// A MIDI cut on a whole frame may fall short by part of a frame.
+    pub(crate) fn keep_midi_piece(
+        &self,
+        start: BeatTime,
+        length: BeatTime,
+    ) -> Result<bool, Invalid> {
+        if length >= MIN_CLIP_LENGTH {
+            return Ok(true);
+        }
+        let end = start
+            .raw()
+            .checked_add(length.raw())
+            .map(BeatTime::from_raw)
+            .ok_or(Invalid("clip end overflow"))?;
+        let frame = self.beat_to_frame(end)?;
+        Ok(frame >= self.minimum_clip_end_frame(start)? && self.frame_to_beat(frame)? == end)
+    }
+
     fn require_clip_frames(&self, start: u64, duration: u64) -> Result<(), Invalid> {
         let end = start
             .checked_add(duration)

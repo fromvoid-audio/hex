@@ -28,17 +28,14 @@ impl WorkerLoop {
             Some(Err(reason)) => return (request, Some(reason)),
             None => request,
         };
-        let error = if let Request::Edit(command) = &request {
-            self.core
-                .doc
-                .session
-                .project()
-                .validate_clip_edit_length(command)
-                .err()
-                .map(|error| error.to_string())
-        } else {
-            None
+        let Request::Edit(command) = &request else {
+            return (request, None);
         };
-        (request, error)
+        let project = self.core.doc.session.project();
+        match project.resolve_clip_edit_length(command) {
+            Ok(None) => (request, None),
+            Ok(Some(command)) => (Request::Edit(command), None),
+            Err(error) => (request, Some(error.to_string())),
+        }
     }
 }

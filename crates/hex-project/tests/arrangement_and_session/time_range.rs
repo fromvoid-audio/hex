@@ -953,7 +953,7 @@ fn ripple_detaches_only_a_remapped_linked_source() {
 
 #[test]
 fn range_edits_drop_only_new_short_audio_and_midi_fragments() {
-    for length in [1_499, 1_500] {
+    for length in [749, 750] {
         let (editor, a, b) = fixture();
         let before = editor.project().clone();
         let range = |start, end| TimeRange::new(vec![a, b], start, end).unwrap();
@@ -1001,7 +1001,7 @@ fn range_edits_drop_only_new_short_audio_and_midi_fragments() {
         ] {
             let mut editor = Editor::new(before.clone(), 4).unwrap();
             editor.execute(Command::from(command)).unwrap();
-            let expected = base_count + usize::from(length == 1_500);
+            let expected = base_count + usize::from(length == 750);
             assert_eq!(editor.project().track(a).unwrap().clips().len(), expected);
             assert_eq!(
                 editor.project().track(b).unwrap().midi_clips().len(),
