@@ -241,6 +241,18 @@ impl EditorView {
                         }
                     }
                 }
+                Receipt::Aborted { reason, .. } if self.midi_editor.recorder.take.is_none() => {
+                    // Nothing was captured, so there is nothing to keep or discard.
+                    self.midi_editor.recorder.clear();
+                    self.status = "midi recording did not start".into();
+                    self.error = Some(
+                        format!(
+                            "midi recording did not start · {}",
+                            crate::editor::user_errors::midi_abort(reason)
+                        )
+                        .into(),
+                    );
+                }
                 Receipt::Aborted { reason, .. } => {
                     self.status = "midi recording interrupted · take retained".into();
                     self.midi_editor.recorder.seal();

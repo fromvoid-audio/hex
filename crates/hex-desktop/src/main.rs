@@ -151,7 +151,15 @@ fn main() -> ExitCode {
         );
     }
     let midi_worker = match hex_midi::Worker::start() {
-        Ok(worker) => Some(worker),
+        Ok(mut worker) => {
+            if let Err(error) = worker.watch_ports() {
+                record_startup_warning(
+                    log_handle.as_ref().ok(),
+                    &format!("newly connected midi devices need a restart: {error}"),
+                );
+            }
+            Some(worker)
+        }
         Err(error) => {
             record_startup_warning(
                 log_handle.as_ref().ok(),

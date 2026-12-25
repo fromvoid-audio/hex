@@ -78,6 +78,12 @@ pub(super) struct ControllerInput {
     )>,
     activation: u64,
     discovery: u64,
+    /// The system's port list changed and has not been read yet.
+    ports_stale: bool,
+    /// The discovery that answers `ports_stale`; a route change must not drop it.
+    port_change_discovery: Option<u64>,
+    /// Earliest reconnect after a note-delivery fault, so repeated faults cannot spin.
+    reconnect_at: Option<std::time::Instant>,
     blocked_for_streaming: bool,
     activity: activity::MidiActivityIndicator,
     menu_focus: Option<FocusHandle>,
@@ -241,6 +247,9 @@ impl ControllerInput {
         match result {
             Ok(connected) => {
                 self.connected = connected;
+                if connected {
+                    self.step_faulted = false;
+                }
                 None
             }
             Err(error) => {

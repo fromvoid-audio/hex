@@ -165,6 +165,24 @@ mod platform {
             .find(|source| source.unique_id() == Some(id))
     }
 
+    /// Keeps the notification client alive.
+    pub(crate) struct PortWatch(#[allow(dead_code)] Client);
+
+    pub(crate) fn watch_ports(changed: Arc<AtomicBool>) -> Result<PortWatch, String> {
+        Client::new_with_notifications("hex midi ports", move |notification: &Notification| {
+            if matches!(
+                notification,
+                Notification::SetupChanged
+                    | Notification::ObjectAdded(_)
+                    | Notification::ObjectRemoved(_)
+            ) {
+                changed.store(true, Ordering::Release);
+            }
+        })
+        .map(PortWatch)
+        .map_err(|status| format!("midi port notifications failed: {status}"))
+    }
+
     fn discover() -> Result<Vec<Port>, String> {
         let candidates = Sources
             .into_iter()
@@ -607,6 +625,12 @@ mod platform {
 mod platform {
     use super::*;
 
+    pub(crate) struct PortWatch;
+
+    pub(crate) fn watch_ports(_changed: Arc<AtomicBool>) -> Result<PortWatch, String> {
+        Err("controller input currently supports macos only".into())
+    }
+
     pub(super) fn run_with_outbox(
         requests: Receiver<Request>,
         _wake_tx: SyncSender<Request>,
@@ -669,6 +693,8 @@ mod platform {
         cancel_queued(&requests);
     }
 }
+
+pub(crate) use platform::{PortWatch, watch_ports};
 
 pub(crate) fn run(
     requests: Receiver<Request>,

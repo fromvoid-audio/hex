@@ -171,10 +171,16 @@ pub fn midi_input_preferences_path(home: &Path) -> PathBuf {
     app_support_dir_from(home).join("midi-input.json")
 }
 
-/// Missing preferences leave hardware input disabled and select channel zero.
+/// Missing preferences accept every channel of every connected controller, so a
+/// keyboard plays and records before anything is configured. A saved choice,
+/// including input switched off, is always respected.
 pub fn load_midi_input_preferences(path: &Path) -> Result<MidiInputPreferences, PreferencesError> {
     let Some(bytes) = read_document(path)? else {
-        return Ok(MidiInputPreferences::default());
+        return Ok(MidiInputPreferences {
+            all_ports: true,
+            omni: true,
+            ..MidiInputPreferences::default()
+        });
     };
     let header: VersionHeader = serde_json::from_slice(&bytes)
         .map_err(|error| PreferencesError::InvalidDocument(error.to_string()))?;
@@ -364,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_preferences_disable_input_and_default_to_channel_zero() {
+    fn missing_preferences_listen_to_every_connected_controller() {
         let dir = dir();
         let path = dir.0.join("midi-input.json");
         assert_eq!(
@@ -372,9 +378,9 @@ mod tests {
             MidiInputPreferences {
                 port: None,
                 ports: Vec::new(),
-                all_ports: false,
+                all_ports: true,
                 channel: 0,
-                omni: false,
+                omni: true,
                 mpe_zone: None,
             }
         );

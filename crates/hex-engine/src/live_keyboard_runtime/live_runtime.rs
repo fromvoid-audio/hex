@@ -425,10 +425,12 @@ impl ComputerKeyboardRuntime {
         // Repeated same-key on releases the prior occurrence before retriggering.
         self.release_hardware(Some(source), events, len);
         let sampler = (usize::from(velocity) - 1) * 128 + usize::from(pitch);
-        let capacity = self.voice_capacity();
-        if !self.supported.get(sampler).copied().unwrap_or(false)
-            || self.scratch.iter().flatten().count() >= capacity
-        {
+        // A key this instrument cannot sound is only skipped, so one stray press
+        // neither ends a take nor drops the notes that are already held.
+        if !self.supported.get(sampler).copied().unwrap_or(false) {
+            return Ok(());
+        }
+        if self.scratch.iter().flatten().count() >= self.voice_capacity() {
             self.fail_capture(crate::midi_capture::MidiCaptureFault::Capacity);
             if let Some(input) = self
                 .input

@@ -1,6 +1,8 @@
 //! Controller port, channel, and MPE selector management, discovery refresh, and prepared host connection.
 use super::*;
 
+const NOTE_RECONNECT_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+
 impl EditorView {
     pub(super) fn refresh_controller_inputs(&mut self, cx: &mut Context<Self>) {
         if self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::VerifiedStreaming {
@@ -28,6 +30,49 @@ impl EditorView {
             None => self.error = Some("controller input worker is unavailable".into()),
         }
         cx.notify();
+    }
+    /// Reads the port list again after a controller was connected or removed. An
+    /// active take keeps its connection; the new list waits until it ends.
+    pub(super) fn refresh_changed_controller_ports(&mut self, cx: &mut Context<Self>) -> bool {
+        let route = &mut self.recording.controller_input;
+        if route.handle.is_none() && route.ports_stale {
+            route.handle = cx
+                .try_global::<crate::controller_input::ControllerWorker>()
+                .map(|worker| worker.0.clone());
+        }
+        let Some(handle) = &route.handle else {
+            return false;
+        };
+        route.ports_stale |= handle.take_ports_changed();
+        if !route.ports_stale
+            || route.preferences.loading
+            || self.midi_editor.recorder.capture_active_on_audio()
+        {
+            return false;
+        }
+        let Some(request_id) = route.discovery.checked_add(1) else {
+            return false;
+        };
+        // A full command queue leaves the list stale and is retried next tick.
+        if handle
+            .send(hex_midi::Command::Discover { request_id })
+            .is_err()
+        {
+            return false;
+        }
+        route.discovery = request_id;
+        route.port_change_discovery = Some(request_id);
+        route.ports_stale = false;
+        true
+    }
+    /// Reopens the configured ports after note delivery failed. The selection
+    /// stays, so one lost event cannot switch the keyboard off.
+    fn recover_controller_notes(&mut self) {
+        self.error = Some("controller note input was interrupted · reconnecting".into());
+        let route = &mut self.recording.controller_input;
+        route.cancel();
+        route.step_faulted = true;
+        route.reconnect_at = Some(std::time::Instant::now() + NOTE_RECONNECT_DELAY);
     }
     pub(super) fn select_controller_port(&mut self, index: usize, cx: &mut Context<Self>) {
         if !self.controller_preferences_editable() {
@@ -451,7 +496,7 @@ impl EditorView {
             return false;
         }
         self.recording.controller_input.blocked_for_streaming = false;
-        let mut changed = false;
+        let mut changed = self.refresh_changed_controller_ports(cx);
         for _ in 0..4 {
             let event = self
                 .recording
@@ -461,8 +506,18 @@ impl EditorView {
                 .and_then(|handle| handle.try_event().ok());
             match event {
                 Some(hex_midi::Event::Ports { request_id, result }) => {
-                    if request_id == self.recording.controller_input.discovery {
+                    let port_change =
+                        self.recording.controller_input.port_change_discovery == Some(request_id);
+                    if port_change {
+                        self.recording.controller_input.port_change_discovery = None;
+                    }
+                    if port_change || request_id == self.recording.controller_input.discovery {
                         match result {
+                            // Something else on the system changed; keep playing.
+                            Ok(ports)
+                                if port_change
+                                    && ports == self.recording.controller_input.ports
+                                    && self.recording.controller_input.has_selected_ports() => {}
                             Ok(ports) => self.install_controller_selectors(ports, cx),
                             Err(error) => self.error = Some(theme::text(error).to_string().into()),
                         }
@@ -537,19 +592,18 @@ impl EditorView {
                     .live_notes()
                     .is_none_or(|notes| !notes.same_current_activation(*activation)))
         {
-            self.error = Some("controller note input stopped · reconnect the port".into());
-            self.recording.controller_input.cancel();
-            self.recording.controller_input.clear_selection();
-            self.reset_controller_selector(cx);
+            self.recover_controller_notes();
             return true;
         }
         if same_target && (delivery_fault || held_cancelled) {
-            self.error = Some("controller note input stopped · reconnect the port".into());
-            self.recording.controller_input.cancel();
-            self.recording.controller_input.step_faulted = true;
-            self.recording.controller_input.clear_selection();
-            self.reset_controller_selector(cx);
+            self.recover_controller_notes();
             return true;
+        }
+        if let Some(at) = self.recording.controller_input.reconnect_at {
+            if std::time::Instant::now() < at {
+                return changed;
+            }
+            self.recording.controller_input.reconnect_at = None;
         }
         if !self.recording.controller_input.has_selected_ports() {
             self.reset_controller_selector(cx);

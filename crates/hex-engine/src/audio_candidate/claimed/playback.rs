@@ -477,6 +477,12 @@ impl ClaimedAudioCandidateRuntime {
             .ok_or(crate::Invalid("candidate runtime is not current"))?
             .arm_midi_capture(binding, clock)
     }
+    /// Join the following renders into one delivered capture quantum.
+    pub fn begin_midi_capture_quantum(&mut self) {
+        if let Some(playback) = self.current_playback_mut() {
+            playback.begin_midi_capture_quantum();
+        }
+    }
     pub fn midi_capture_finish_fault(
         &self,
         take_id: u64,

@@ -19,6 +19,8 @@ fn settings_uses_stable_port_identity_preserves_missing_choice_and_saves_explici
             ..Default::default()
         };
         view.recording.controller_input.channel = 3;
+        view.recording.controller_input.omni = false;
+        view.recording.controller_input.all_ports = false;
         view.install_controller_selectors(
             vec![
                 hex_midi::Port {
@@ -423,6 +425,11 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
 
     editor.update(&mut visual, |view, cx| {
         assert!(!view.controller_target_supports_mpe_pitch());
+        // Start from input switched off, so no other route is being prepared.
+        view.recording.controller_input.preferences.value = Default::default();
+        view.recording.controller_input.all_ports = false;
+        view.recording.controller_input.omni = false;
+        view.recording.controller_input.ports_stale = false;
         view.recording.controller_input.handle = Some(handle.clone());
         view.install_controller_selectors(
             vec![
@@ -1150,8 +1157,8 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
         assert!(view.recording.controller_input.note_input.is_none());
     });
 
-    // 3. Genuine activation cancellation (as triggered by a CoreMIDI sink fault) still
-    // faults honestly and asks the user to reconnect.
+    // 3. Genuine activation cancellation (as triggered by a CoreMIDI sink fault) is
+    // reported and reconnects without switching the configured input off.
     editor.update(&mut visual, |view, cx| {
         let root2 = Arc::new(
             hex_live_input::ComputerKeyboardInput::default()
@@ -1170,7 +1177,9 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
         view.recording.controller_input.connected = true;
         view.tick_controller_input(cx);
         assert!(view.error.is_some());
-        assert!(!view.recording.controller_input.all_ports);
+        assert!(view.recording.controller_input.all_ports);
+        assert!(view.recording.controller_input.note_input.is_none());
+        assert!(view.recording.controller_input.target.is_none());
         let _ = token;
     });
 }
@@ -1490,7 +1499,7 @@ fn audio_root_retirement_after_midi_worker_teardown_preserves_port_without_error
         );
 
         // 2. Genuine note-delivery fault (InputLost / queue fault) still reports
-        //    an error and clears port selection even if Active::drop ran.
+        //    an error, then reconnects the same port after a short pause.
         let live = Arc::new(
             hex_live_input::ComputerKeyboardInput::default()
                 .with_live_notes()
@@ -1523,9 +1532,28 @@ fn audio_root_retirement_after_midi_worker_teardown_preserves_port_without_error
         assert!(view.tick_controller_input(cx));
         assert_eq!(
             view.error.as_deref(),
-            Some("controller note input stopped · reconnect the port")
+            Some("controller note input was interrupted · reconnecting")
         );
-        assert!(view.recording.controller_input.selected_port.is_none());
+        let route = &view.recording.controller_input;
+        assert_eq!(route.selected_port.as_ref().map(|port| port.id), Some(77));
+        assert!(
+            route.step_faulted,
+            "a step must not read a lost key as a rest"
+        );
+        assert!(
+            !view.tick_controller_input(cx),
+            "repeated faults cannot spin"
+        );
+        assert!(view.recording.controller_input.target.is_none());
+
+        view.recording.controller_input.reconnect_at = Some(std::time::Instant::now());
+        view.tick_controller_input(cx);
+        assert_eq!(view.recording.controller_input.target, Some(target));
+        let activation = view.recording.controller_input.activation;
+        view.recording
+            .controller_input
+            .connection_event(activation, Ok(true));
+        assert!(!view.recording.controller_input.step_faulted);
     });
 }
 
@@ -1868,6 +1896,110 @@ fn cancelled_controller_preparation_does_not_block_the_next_revision(
         assert!(view.recording.controller_input.input.is_none());
         view.recording.controller_input.clear_selection();
     });
+}
+
+#[gpui::test]
+fn a_connected_keyboard_is_picked_up_without_a_restart(cx: &mut gpui::TestAppContext) {
+    use crate::editor::midi_canvas::creation_tests::fixture;
+
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    let worker = hex_midi::Worker::start().unwrap();
+    let keyboard = hex_midi::Port {
+        id: 91,
+        name: "keyboard".into(),
+    };
+    editor.update(&mut visual, |view, cx| {
+        let route = &mut view.recording.controller_input;
+        route.handle = Some(worker.handle());
+        route.preferences.loading = false;
+        route.preferences.value.all_ports = true;
+        view.install_controller_selectors(Vec::new(), cx);
+        assert!(!view.recording.controller_input.has_selected_ports());
+        view.install_controller_selectors(vec![keyboard.clone()], cx);
+        assert_eq!(
+            view.recording.controller_input.active_ports(),
+            std::slice::from_ref(&keyboard)
+        );
+
+        // A take keeps its connection; the new list is read once it ends.
+        view.recording.controller_input.ports_stale = true;
+        view.midi_editor.recorder.set_test_preparing();
+        assert!(!view.refresh_changed_controller_ports(cx));
+        assert!(view.recording.controller_input.ports_stale);
+        view.midi_editor.recorder = Default::default();
+        assert!(view.refresh_changed_controller_ports(cx));
+        // A route change while the worker answers must not lose the new list.
+        view.recording.controller_input.cancel();
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        let ports = editor.update(&mut visual, |view, cx| {
+            view.tick_controller_input(cx);
+            let route = &view.recording.controller_input;
+            route
+                .port_change_discovery
+                .is_none()
+                .then(|| route.ports.clone())
+        });
+        if let Some(ports) = ports {
+            assert!(!ports.contains(&keyboard), "the new list was dropped");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "no port list");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[gpui::test]
+fn a_take_that_never_started_leaves_the_editor_usable(cx: &mut gpui::TestAppContext) {
+    let mut fixture = crate::editor::worker_ui_fixture::open_feedback(cx, true, false);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        let track = &view.state.as_ref().unwrap().project.tracks()[0];
+        let (track, clip) = (track.id(), track.midi_clips()[0].id());
+        view.selected_track = Some(track);
+        view.selected_clip = Some(clip);
+        view.audio_detail.clip_view_open = true;
+        view.recording.computer_keyboard.enabled = true;
+        view.toggle_track_arm(track, view.project_generation, false);
+        view.toggle_midi_overdub();
+        view.toggle_normal_record();
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    let mut stopped = false;
+    loop {
+        fixture
+            .backend
+            .render_direct(&mut [[0.0; 2]; 128], &mut [0.0; 256])
+            .unwrap();
+        let done = editor.update(cx, |view, cx| {
+            view.tick(cx);
+            let recorder = &view.midi_editor.recorder;
+            if !stopped && recorder.capture_active_on_audio() && !recorder.preparing() {
+                // The output stops before it can accept the requested take.
+                view.audio
+                    .as_mut()
+                    .unwrap()
+                    .control
+                    .command(hex_engine::PlaybackCommand::Stop)
+                    .unwrap();
+                stopped = true;
+                return false;
+            }
+            stopped && !view.midi_editor.recorder.capture_active_on_audio()
+        });
+        if done {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the take never ended");
+        std::thread::yield_now();
+    }
+    editor.read_with(cx, |view, _| {
+        assert!(!view.midi_editor.recorder.blocks_edits());
+        let error = view.error.as_deref().unwrap();
+        assert!(error.starts_with("midi recording did not start"), "{error}");
+    });
+    fixture.finish(cx);
 }
 
 #[gpui::test]

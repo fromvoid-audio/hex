@@ -507,6 +507,12 @@ impl Playback {
             .ok_or(Invalid("midi capture session runtime is unavailable"))?
             .arm_midi_capture(binding, clock)
     }
+    /// Join the following renders into one delivered capture quantum.
+    pub fn begin_midi_capture_quantum(&mut self) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.begin_midi_capture_quantum();
+        }
+    }
     /// Negative-only current input/fault check for ending a take before Stop
     /// resets playback. Unlike the sealed render getter, this checks live input.
     pub fn midi_capture_finish_fault(
