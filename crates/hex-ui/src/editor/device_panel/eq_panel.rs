@@ -61,9 +61,23 @@ use interaction::{
 #[cfg(all(test, not(feature = "ui-test-support")))]
 use model::spectrum_layers;
 use model::{ResponseModelInput, current, edit, ready_with_excluded_graph, response_model};
-pub(super) use model::{push_live_modulation, push_live_spectrum, upgrade};
+pub(super) use model::{push_live_modulation, push_live_spectrum};
 pub(super) use render_body::render_body;
 use render_body::text_segment_button;
+
+pub(super) const FRAME_WIDTH: f32 = crate::device_composition::EQ_FRAME_WIDTH;
+
+pub(super) fn is_eq_panel(kind: hex_lattice_contract::DeviceTypeId) -> bool {
+    hex_devices::effect_panel_type(kind) == eq::EQ_TYPE_ID
+}
+
+pub(in crate::editor) fn supports_eq_audition(kind: hex_lattice_contract::DeviceTypeId) -> bool {
+    is_eq_panel(kind)
+        && hex_devices::native_registry()
+            .ok()
+            .and_then(|registry| registry.definition(kind))
+            .is_some_and(|definition| definition.supports_transient_audition())
+}
 
 pub(super) struct Panel {
     entity: Entity<ResponseGraph>,

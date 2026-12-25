@@ -289,7 +289,6 @@ pub(super) fn must_mount_in(
                 || drag.destination.get().is_some_and(|target| target.before == Some(device) || target.replace == Some(device))
                 || drag.return_destination.get().is_some_and(|target| target.anchor() == Some(device))
         })
-        || panel.eq8_panels.get(&device).is_some_and(|panel| panel.audition_gesture_active)
 }
 
 /// Match the mounted card's trailing gutter. The final append bar is

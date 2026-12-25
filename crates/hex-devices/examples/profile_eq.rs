@@ -3,12 +3,12 @@
 //! Run with `cargo run --release -p hex-devices --example profile_eq`. This is
 //! not a physical audio callback deadline, allocation, listening, or external-
 //! product parity test.
-use hex_devices::{eq, eq8};
+use hex_devices::eq;
 use hex_lattice::{
     NativeDeviceDefinition, NativeInstrumentClock, PreparedOwnedProcessorRuntime,
     PreparedProcessorFactory, StereoFrame,
 };
-use hex_lattice_contract::{NativeDeviceMetadata, NativeDeviceState, ParameterValue};
+use hex_lattice_contract::NativeDeviceState;
 use std::{error::Error, hint::black_box, sync::Arc, time::Instant};
 
 const RATE: u32 = 48_000;
@@ -83,31 +83,6 @@ fn center_frequency(index: usize, count: usize) -> f32 {
     80.0 * (16_000.0_f32 / 80.0).powf(position)
 }
 
-fn legacy_eight_bells() -> Result<NativeDeviceState> {
-    let mut state = eq8::EQ8_DEFINITION.default_state()?;
-    for index in 0..8 {
-        for (id, value) in [
-            (
-                eq8::parameter::enabled(0, index),
-                ParameterValue::Bool(true),
-            ),
-            (eq8::parameter::kind(0, index), ParameterValue::Choice(0)),
-            (
-                eq8::parameter::frequency(0, index),
-                ParameterValue::Float(center_frequency(index, 8)),
-            ),
-            (
-                eq8::parameter::gain(0, index),
-                ParameterValue::Float(if index % 2 == 0 { 0.75 } else { -0.75 }),
-            ),
-            (eq8::parameter::q(0, index), ParameterValue::Float(0.9)),
-        ] {
-            state = eq8::EQ8_DEFINITION.patch_parameter(&state, id, value)?;
-        }
-    }
-    Ok(state)
-}
-
 fn new_eq(nodes: usize, automated: bool) -> Result<eq::EqState> {
     let mut state = eq::EqState::default();
     for index in 0..nodes {
@@ -141,12 +116,6 @@ fn new_eq(nodes: usize, automated: bool) -> Result<eq::EqState> {
 }
 
 fn scenarios() -> Result<Vec<Scenario>> {
-    let legacy_state = legacy_eight_bells()?;
-    let legacy = prepare_owned(
-        &eq8::EQ8_DEFINITION,
-        &legacy_state,
-        "legacy EQ8 did not prepare an owned processor",
-    )?;
     let static_eight_state = new_eq(8, false)?.encode()?;
     let static_eight = prepare_owned(
         &eq::EQ_DEFINITION,
@@ -166,14 +135,6 @@ fn scenarios() -> Result<Vec<Scenario>> {
         "64-band automated EQ did not prepare an owned processor",
     )?;
     Ok(vec![
-        Scenario {
-            label: "legacy_eq8_8_bells_static",
-            prepared: legacy,
-            clocked: false,
-            active_bands: 8,
-            automation_lanes: 0,
-            automation_points: 0,
-        },
         Scenario {
             label: "eq_8_bells_static",
             prepared: static_eight,
@@ -327,45 +288,12 @@ fn profile(scenario: &Scenario, block_frames: usize) -> Result<()> {
     Ok(())
 }
 
-fn legacy_pcm_difference(scenarios: &[Scenario]) -> Result<f32> {
-    let mut legacy = scenarios
-        .first()
-        .ok_or("missing legacy scenario")?
-        .prepared
-        .create_runtime()?;
-    let mut eq = scenarios
-        .get(1)
-        .ok_or("missing new EQ scenario")?
-        .prepared
-        .create_runtime()?;
-    let mut legacy_frames = input_template(8192, 0);
-    let mut eq_frames = legacy_frames.clone();
-    legacy.begin_block();
-    legacy.process_block(&mut legacy_frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    legacy.commit_block();
-    eq.begin_block();
-    eq.process_block(&mut eq_frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    eq.commit_block();
-    let _ = check_output(&legacy_frames)?;
-    let _ = check_output(&eq_frames)?;
-    Ok(legacy_frames
-        .iter()
-        .zip(eq_frames.iter())
-        .flat_map(|(old, new)| old.iter().zip(new.iter()))
-        .map(|(old, new)| (old - new).abs())
-        .fold(0.0_f32, f32::max))
-}
-
 fn main() -> Result<()> {
     let scenarios = scenarios()?;
     println!(
         "eq release profile os={} arch={} rate={RATE} warmup_blocks={WARMUP_BLOCKS} measured_blocks_per_trial={MEASURED_BLOCKS} trials={TRIALS}; node_freqs=log-spaced-80..16000-hz node_q=0.9 node_gain=alternating-+/-0.75-db automation_normalized=0.08..0.92 automation_end_beat=128-at-120-bpm signal_l=0.025*sin(frame*0.013)+0.009*cos(frame*0.031) signal_r=0.021*cos(frame*0.017)-0.008*sin(frame*0.027); realtime_ratio=mean_block_time/block_duration; no physical deadline claim",
         std::env::consts::OS,
         std::env::consts::ARCH,
-    );
-    println!(
-        "legacy_eq8_vs_eq_8_bells_static max_abs_sample_difference={:.9}",
-        legacy_pcm_difference(&scenarios)?
     );
     for block_frames in [128, 256] {
         for scenario in &scenarios {

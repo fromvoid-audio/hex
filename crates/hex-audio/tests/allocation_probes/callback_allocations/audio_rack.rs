@@ -20,9 +20,7 @@ fn real_two_branch_audio_rack_renders_inherits_drains_and_resets_with_zero_callb
     let utility_state = registry
         .default_state(hex_devices::utility::UTILITY_TYPE_ID)
         .unwrap();
-    let eq8_state = registry
-        .default_state(hex_devices::eq8::EQ8_TYPE_ID)
-        .unwrap();
+    let eq_state = registry.default_state(hex_devices::eq::EQ_TYPE_ID).unwrap();
 
     let spec_a = AudioRackSpec {
         rack_id: id(77),
@@ -52,7 +50,7 @@ fn real_two_branch_audio_rack_renders_inherits_drains_and_resets_with_zero_callb
                 muted: false,
                 devices: vec![AudioRackDeviceSpec {
                     device_id: id(201),
-                    state: eq8_state.clone(),
+                    state: eq_state.clone(),
                     bypassed: false,
                 }],
             },
@@ -86,7 +84,7 @@ fn real_two_branch_audio_rack_renders_inherits_drains_and_resets_with_zero_callb
     )
     .unwrap();
 
-    // Limiter has real lookahead latency; EQ8 branch must receive exact PDC compensation delay.
+    // Limiter has real lookahead latency; EQ branch must receive exact PDC compensation delay.
     let rack_latency = active.rack_latency_frames();
     assert!(rack_latency > 0);
     assert_eq!(active.branch_compensation_delay_frames(0), Some(0));
@@ -172,11 +170,9 @@ fn real_nested_depth_2_audio_rack_renders_inherits_drains_and_resets_with_zero_c
     let utility_state = registry
         .default_state(hex_devices::utility::UTILITY_TYPE_ID)
         .unwrap();
-    let eq8_state = registry
-        .default_state(hex_devices::eq8::EQ8_TYPE_ID)
-        .unwrap();
+    let eq_state = registry.default_state(hex_devices::eq::EQ_TYPE_ID).unwrap();
 
-    // Inner depth-2 Audio Rack: Limiter (real lookahead latency) || EQ8 (zero latency -> compensated).
+    // Inner depth-2 Audio Rack: Limiter (real lookahead latency) || EQ (zero latency -> compensated).
     let inner_a = AudioRackSpec {
         rack_id: id(88),
         sample_rate: RATE,
@@ -198,7 +194,7 @@ fn real_nested_depth_2_audio_rack_renders_inherits_drains_and_resets_with_zero_c
                 muted: false,
                 devices: vec![AudioRackDeviceSpec {
                     device_id: id(8201),
-                    state: eq8_state.clone(),
+                    state: eq_state.clone(),
                     bypassed: false,
                 }],
             },
@@ -235,7 +231,7 @@ fn real_nested_depth_2_audio_rack_renders_inherits_drains_and_resets_with_zero_c
                 muted: false,
                 devices: vec![AudioRackDeviceSpec {
                     device_id: id(201),
-                    state: eq8_state.clone(),
+                    state: eq_state.clone(),
                     bypassed: false,
                 }],
             },

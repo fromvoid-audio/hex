@@ -1079,12 +1079,15 @@ class ScopeTests(unittest.TestCase):
                 wider = plan.boundary_selection(root, [change], inventory, consumers)
                 self.assertEqual(wider["kind"], "packages")
                 selected = ci.planned_steps({**resolved, "affected_packages": consumers, "boundary": wider})
-                self.assertTrue(any(s.step_id == "affected-tests" for s in selected))
+                # The device suite runs once, with its test support included.
+                owner_step = ("feature-test-hex-devices-0" if change == "crates/hex-devices/src/lib.rs"
+                              else "affected-tests")
+                self.assertTrue(any(s.step_id == owner_step for s in selected))
                 # Consumers' allocation probes run only for build inputs; source
                 # changes keep the probe configuration compiling via clippy.
                 build_input = change.endswith(("Cargo.toml", "build.rs"))
                 self.assertEqual(any(s.step_id == "audio-allocation-probe" for s in selected), build_input)
-                self.assertTrue(any(s.step_id == "affected-feature-clippy"
+                self.assertTrue(any(s.step_id in {"affected-feature-clippy", "consumer-feature-clippy"}
                                     and "hex-audio/allocation-probe" in ",".join(s.argv) for s in selected))
         for broken in ({**boundary, "lint_packages": []},
                        {**boundary, "lint_packages": ["missing"]},
@@ -1979,8 +1982,10 @@ class SingleRunFeatureTests(unittest.TestCase):
         self.assertIn("--lib", comp_steps["consumer-clippy"].argv)
         self.assertIn("--bins", comp_steps["consumer-clippy"].argv)
         self.assertIn("hex-desktop", comp_steps["consumer-clippy"].argv)
-        self.assertIn("--lib", comp_steps["affected-feature-clippy"].argv)
-        self.assertIn("--bins", comp_steps["affected-feature-clippy"].argv)
+        self.assertIn("hex-devices/test-support", comp_steps["affected-feature-clippy"].argv)
+        self.assertIn("--all-targets", comp_steps["affected-feature-clippy"].argv)
+        self.assertIn("--lib", comp_steps["consumer-feature-clippy"].argv)
+        self.assertIn("--bins", comp_steps["consumer-feature-clippy"].argv)
 
     def test_compressor_narrow_boundary_active_on_live_workspace(self):
         root, inventory = self.live()
@@ -5607,15 +5612,6 @@ class ModuleScopeTests(unittest.TestCase):
             ),
             {owner: [eq]},
         )
-        self.assertEqual(
-            plan.module_test_filters(
-                root,
-                ["crates/hex-ui/src/editor/device_panel/eq_panel/state_edit/legacy.rs"],
-                inventory,
-                [owner],
-            ),
-            {owner: ["editor::device_panel::eq_panel::state_edit::legacy_tests::"]},
-        )
         selection = "editor::device_panel::eq_panel::selection::"
         slope = "editor::device_panel::eq_panel::slope::"
         group = "editor::device_panel::eq_panel::group_move::"
@@ -7384,38 +7380,6 @@ class ModuleScopeTests(unittest.TestCase):
                 self.assertTrue(steps["ui-unit-unit_timeline"].requires_tests)
                 for name in consumers:
                     self.assertTrue(any(name.startswith(prefix) for prefix in steps["ui-feature-tests"].argv))
-
-    def test_eq8_units_keep_rendered_marquee_and_group_consumers(self):
-        root = SCRIPTS.parent
-        owner = "hex-ui"
-        inventory = [{"name": owner, "manifest": "crates/hex-ui/Cargo.toml",
-                      "features": {"ui-test-support": [], "ui-unit-tier": []}, "dependencies": [],
-                      "targets": [{"kind": ["lib"]}]}]
-        units = (
-            "editor::device_panel::eq8_panel::graph::tests::",
-            "editor::device_panel::eq8_panel::group::tests::",
-            "editor::device_panel::eq8_panel::selection::tests::",
-        )
-        consumers = (
-            "editor::device_panel::tests::eq8_marquee_tests::eq8_group_drag_cancel_and_blank_selection_never_remove_fixed_device",
-            "editor::device_panel::tests::eq8_marquee_tests::eq8_marquee_group_move_and_disable_each_commit_one_undo",
-        )
-        paths = ("eq8_panel/graph.rs", "eq8_panel/group.rs", "eq8_panel/selection.rs",
-                 "tests/eq8_marquee_tests.rs")
-        for file in paths:
-            with self.subTest(file=file):
-                path = "crates/hex-ui/src/editor/device_panel/" + file
-                names = plan.module_test_filters(root, [path], inventory, [owner])
-                boundary = {"kind": "packages", "tests": [], "test_packages": [owner],
-                            "lint_packages": [owner], "single_run": {owner: "ui-test-support"},
-                            "module_filters": names}
-                steps = {step.step_id: step for step in ci.planned_steps({
-                    "scope": "rust", "affected_packages": [owner], "boundary": boundary,
-                    "cargo_inventory": inventory, "paths": [path]})}
-                self.assertEqual(steps["ui-default-lib-unit-tests"].argv[-3:], units)
-                self.assertTrue(steps["ui-default-lib-unit-tests"].requires_tests)
-                for consumer in consumers:
-                    self.assertTrue(any(consumer.startswith(name) for name in steps["ui-feature-tests"].argv))
 
     def test_save_policy_units_keep_rendered_open_and_save_as(self):
         root = SCRIPTS.parent

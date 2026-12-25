@@ -49,7 +49,7 @@ impl Fixture {
                 CompositionKind::Vector if index >= 24 => {
                     (NumericControlPresentation::InlineValue, 46.0, 14.0)
                 }
-                CompositionKind::Vector | CompositionKind::Eq8 => (
+                CompositionKind::Vector => (
                     NumericControlPresentation::MicroDial,
                     hex_widgets::MICRO_DIAL_WIDTH,
                     hex_widgets::MICRO_DIAL_HEIGHT,

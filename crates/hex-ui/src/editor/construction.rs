@@ -689,7 +689,6 @@ impl EditorView {
                 if let Some(audio) = view.audio.as_mut() {
                     let _ = audio.control.audition_cancel();
                 }
-                device_panel::clear_eq8_audition_gesture_flags(view);
                 if boundary_cancelled
                     || browser_cancelled
                     || focal_delete_cancelled

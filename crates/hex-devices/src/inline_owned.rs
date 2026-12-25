@@ -1031,7 +1031,6 @@ mod tests {
             ("delay", &crate::delay::DelayDefinition),
             ("limiter", &crate::limiter::LimiterDefinition),
             ("chorus", &crate::chorus::ChorusDefinition),
-            ("eq8", &crate::eq8::Eq8Definition),
             ("eq", &crate::eq::EqDefinition),
             ("shifter", &crate::shifter::ShifterDefinition),
         ];

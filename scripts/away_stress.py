@@ -117,8 +117,8 @@ def workloads(browser_dir):
     ]
     cases.extend(native_workloads())
     for package, target, features in (
-        ("hex-audio", "profile_eq8_audition", "allocation-probe"),
-        ("hex-engine", "profile_eq8_parameter_history", "instrument-test-support"),
+        ("hex-audio", "profile_eq_audition", "allocation-probe"),
+        ("hex-engine", "profile_eq_parameter_history", "instrument-test-support"),
     ):
         binary = build(package, target, features, example=True)
         for block in ("128", "256"):

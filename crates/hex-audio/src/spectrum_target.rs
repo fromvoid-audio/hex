@@ -303,7 +303,7 @@ mod tests {
         PostNodeIdentity::new(
             owner,
             device_id,
-            hex_engine::DeviceTypeId::from_static("hex.eq8"),
+            hex_engine::DeviceTypeId::from_static("hex.eq"),
         )
     }
 

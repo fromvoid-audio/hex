@@ -1014,7 +1014,7 @@ fn eq8_project() -> (hex_project::Project, hex_project::DeviceId) {
     else {
         panic!("track")
     };
-    let state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
+    let state = hex_devices::eq::eq8::Eq8State::default().encode().unwrap();
     let Created::Device(device) = editor
         .execute(Command::from(DeviceCommand::InsertDevice {
             track,
@@ -1029,7 +1029,8 @@ fn eq8_project() -> (hex_project::Project, hex_project::DeviceId) {
         .execute(Command::from(
             hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device,
-                parameter: hex_devices::eq8::parameter::frequency(0, 1),
+                // The frequency of the second band.
+                parameter: hex_lattice_contract::ParameterId::from_static(8),
                 points: vec![hex_project::AutomationPoint {
                     beat: hex_project::BeatTime::ZERO,
                     value: hex_project::AutomationValue::new(0.25).unwrap(),

@@ -61,13 +61,12 @@ mod compressor_panel;
 mod effect_preview;
 mod output_routing;
 pub(super) use compressor_panel::sidechain::drop_track_key;
-mod eq8_panel;
-pub(super) use eq8_panel::supports_eq_audition;
 mod eq_automation;
 mod eq_panel;
 mod limiter_panel;
 pub(super) use eq_panel::after_scroll_worker_event as eq_scroll_after_worker_event;
 pub(super) use eq_panel::reconcile_spectrum as reconcile_eq_spectrum;
+pub(super) use eq_panel::supports_eq_audition;
 mod device_add;
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(in crate::editor) use device_add::reveal_and_click_after as reveal_and_click_add_after;
@@ -96,9 +95,6 @@ pub(in crate::editor) fn tick_hovered_meter_isolated(
         for (&device, panel) in &view.device_panel.eq_panels {
             eq_panel::push_live_modulation(view, device, panel, cx);
         }
-        for (&device, control) in &view.device_panel.eq8_graphs {
-            eq8_panel::push_live_modulation(view, device, control, cx);
-        }
     }
     let needs_root = device_meter::tick_hovered_isolated(view, cx);
     compressor_panel::display::tick_isolated(view, cx);
@@ -123,16 +119,12 @@ pub(in crate::editor) fn push_live_spectra(
     for (&device, panel) in &view.device_panel.eq_panels {
         updated |= eq_panel::push_live_spectrum(view, device, panel, cx);
     }
-    for (&device, control) in &view.device_panel.eq8_graphs {
-        updated |= eq8_panel::push_live_spectrum(view, device, control, cx);
-    }
     for preview in view.device_panel.filter_previews.values() {
         updated |= preview.push_spectrum(view, cx);
     }
     let needs_root = view.audio_detail.clip_view_open
         && view.device_panel.active
         && view.device_panel.eq_panels.is_empty()
-        && view.device_panel.eq8_graphs.is_empty()
         && view.device_panel.filter_previews.is_empty();
     (updated, needs_root)
 }
@@ -210,9 +202,8 @@ pub(super) use chain_render::{reconcile_owner, trace_vst3_track_panel, track_cha
 pub(super) use state::{
     DEVICE_CHAIN_PADDING, DEVICE_FRAME_HEIGHT, DEVICE_PANEL_HEIGHT, DeviceDragSelection,
     DevicePanelOwner, DevicePanelState, PROPOSED_SLOT_WIDTH, ParameterKey, UTILITY_FRAME_WIDTH,
-    balance_spec, clear_eq8_audition_gesture_flags, control_style, device_layout_style,
-    displayed_owner, enqueue_return_edit, finalize_controls, retire_removed_eq8_graphs,
-    retire_removed_send_controls,
+    balance_spec, control_style, device_layout_style, displayed_owner, enqueue_return_edit,
+    finalize_controls, retire_removed_eq_panels, retire_removed_send_controls,
 };
 
 mod return_view;
@@ -417,11 +408,11 @@ pub(in crate::editor) fn meter_levels_for_test(
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
-pub(in crate::editor) fn has_mounted_eq8_and_meter_for_test(
+pub(in crate::editor) fn has_mounted_eq_and_meter_for_test(
     view: &EditorView,
     device: DeviceId,
 ) -> bool {
-    view.device_panel.eq8_graphs.contains_key(&device)
+    view.device_panel.eq_panels.contains_key(&device)
         && view.device_panel.meter_views.contains_key(&device)
 }
 
@@ -431,14 +422,6 @@ pub(in crate::editor) fn eq_graph_for_test(
     device: DeviceId,
 ) -> Entity<hex_widgets::ResponseGraph> {
     eq_panel::graph_for_test(view, device)
-}
-
-#[cfg(all(test, feature = "ui-test-support"))]
-pub(in crate::editor) fn eq8_graph_for_test(
-    view: &EditorView,
-    device: DeviceId,
-) -> Entity<hex_widgets::ResponseGraph> {
-    view.device_panel.eq8_graphs[&device].entity.clone()
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -511,7 +494,7 @@ mod owner_reset_tests {
             editor.project().tracks()[0].id(),
             editor.project().tracks()[1].id(),
         ];
-        for id in ["hex.rattle", "hex.eq", "hex.eq8"] {
+        for id in ["hex.rattle", "hex.eq", "hex.eq"] {
             editor
                 .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: tracks[0],
@@ -521,28 +504,30 @@ mod owner_reset_tests {
                 .unwrap();
         }
         let devices = editor.project().track(tracks[0]).unwrap().devices();
-        let (rattle, eq, eq8) = (devices[0].id(), devices[1].id(), devices[2].id());
-        // Add one node to EQ so we have a draggable node on the EQ response graph.
+        let (rattle, eq, other) = (devices[0].id(), devices[1].id(), devices[2].id());
+        // Add one node to each EQ so its response graph has a draggable node.
         let mut eq_state = hex_devices::eq::EqState::decode(devices[1].state()).unwrap();
         let node_id = hex_devices::eq::NodeId::new(1).unwrap();
         eq_state
             .add(hex_devices::eq::Node::new(node_id, 1_000.0, 0.0, 0).unwrap())
             .unwrap();
-        editor
-            .execute(Command::from(
-                hex_project::DeviceCommand::ReplaceDeviceState {
-                    device: eq,
-                    state: eq_state.encode().unwrap(),
-                },
-            ))
-            .unwrap();
+        for device in [eq, other] {
+            editor
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: eq_state.encode().unwrap(),
+                    },
+                ))
+                .unwrap();
+        }
         let project = editor.project().clone();
         let (handle, view) = crate::editor::rendered_test_fixture::editor_window(
             cx,
             project,
             std::sync::Arc::default(),
         );
-        (handle, view, tracks, rattle, eq, eq8)
+        (handle, view, tracks, rattle, eq, other)
     }
 
     fn start_graph_drag(
@@ -576,7 +561,7 @@ mod owner_reset_tests {
     fn owner_switch_and_project_replacement_clear_rattle_meter_hover_and_cancel_graph_captures(
         cx: &mut TestAppContext,
     ) {
-        let (handle, editor, tracks, rattle, eq, eq8) = setup_window(cx);
+        let (handle, editor, tracks, rattle, eq, other) = setup_window(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1800.0), px(900.0)));
         editor.update(&mut visual, |view, cx| {
@@ -588,8 +573,8 @@ mod owner_reset_tests {
         });
         visual.run_until_parked();
 
-        // Populate meter/hover state and verify rattle preview + EQ/EQ8 graphs exist.
-        let (eq_graph, eq8_graph) = editor.update(&mut visual, |view, cx| {
+        // Populate meter/hover state and verify rattle preview + EQ graphs exist.
+        let (eq_graph, other_graph) = editor.update(&mut visual, |view, cx| {
             view.device_panel
                 .meter_states
                 .insert(rattle, device_meter::MeterState::default());
@@ -598,10 +583,10 @@ mod owner_reset_tests {
             });
             assert!(view.device_panel.rattle_previews.contains_key(&rattle));
             assert!(view.device_panel.eq_panels.contains_key(&eq));
-            assert!(view.device_panel.eq8_graphs.contains_key(&eq8));
+            assert!(view.device_panel.eq_panels.contains_key(&other));
             (
                 eq_panel::graph_for_test(view, eq),
-                view.device_panel.eq8_graphs[&eq8].entity.clone(),
+                eq_panel::graph_for_test(view, other),
             )
         });
 
@@ -626,17 +611,16 @@ mod owner_reset_tests {
                     .is_none()
             );
             assert!(view.device_panel.eq_panels.is_empty());
-            assert!(view.device_panel.eq8_graphs.is_empty());
         });
         assert!(!eq_graph.read_with(&visual, |g, _| g.is_dragging()));
 
-        // Switch back to Track 0, start a drag on EQ8 graph, and test project generation change.
+        // Switch back to Track 0, start a drag on the other EQ graph, and test project generation change.
         editor.update(&mut visual, |view, cx| {
             view.selected_track = Some(tracks[0]);
             cx.notify();
         });
         visual.run_until_parked();
-        let (eq_graph_2, eq8_graph_2) = editor.update(&mut visual, |view, cx| {
+        let (eq_graph_2, other_graph_2) = editor.update(&mut visual, |view, cx| {
             view.device_panel
                 .meter_states
                 .insert(rattle, device_meter::MeterState::default());
@@ -646,13 +630,10 @@ mod owner_reset_tests {
             assert!(view.device_panel.rattle_previews.contains_key(&rattle));
             (
                 eq_panel::graph_for_test(view, eq),
-                view.device_panel.eq8_graphs[&eq8].entity.clone(),
+                eq_panel::graph_for_test(view, other),
             )
         });
-        let eq8_node = (0..8u32)
-            .find(|id| eq8_graph_2.read_with(&visual, |g, _| g.node_position(*id).is_some()))
-            .expect("enabled eq8 band");
-        start_graph_drag(&mut visual, &eq8_graph_2, eq8_node);
+        start_graph_drag(&mut visual, &other_graph_2, 1);
         editor.update(&mut visual, |view, cx| {
             view.project_generation += 1;
             view.selected_track = None;
@@ -671,13 +652,13 @@ mod owner_reset_tests {
                     .is_none()
             );
         });
-        assert!(!eq8_graph_2.read_with(&visual, |g, _| g.is_dragging()));
-        let _ = (eq8_graph, eq_graph_2);
+        assert!(!other_graph_2.read_with(&visual, |g, _| g.is_dragging()));
+        let _ = (other_graph, eq_graph_2);
     }
 
     #[gpui::test]
-    fn retire_removed_eq8_graphs_cancels_removed_eq_panel_capture(cx: &mut TestAppContext) {
-        let (handle, editor, tracks, _rattle, eq, _eq8) = setup_window(cx);
+    fn retire_removed_eq_panels_cancels_removed_eq_panel_capture(cx: &mut TestAppContext) {
+        let (handle, editor, tracks, _rattle, eq, _other) = setup_window(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1800.0), px(900.0)));
         editor.update(&mut visual, |view, cx| {
@@ -691,7 +672,7 @@ mod owner_reset_tests {
         let eq_graph = editor.read_with(&visual, |view, _| eq_panel::graph_for_test(view, eq));
         start_graph_drag(&mut visual, &eq_graph, 1);
         editor.update(&mut visual, |view, cx| {
-            retire_removed_eq8_graphs(view, cx, &HashSet::new());
+            retire_removed_eq_panels(view, cx, &HashSet::new());
             assert!(view.device_panel.eq_panels.is_empty());
         });
         assert!(!eq_graph.read_with(&visual, |g, _| g.is_dragging()));
@@ -701,7 +682,7 @@ mod owner_reset_tests {
     fn nested_begin_during_active_eq_pair_drag_preserves_plan_and_completes_gesture(
         cx: &mut TestAppContext,
     ) {
-        let (handle, editor, tracks, _rattle, eq, _eq8) = setup_window(cx);
+        let (handle, editor, tracks, _rattle, eq, _other) = setup_window(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1800.0), px(900.0)));
         editor.update(&mut visual, |view, cx| {

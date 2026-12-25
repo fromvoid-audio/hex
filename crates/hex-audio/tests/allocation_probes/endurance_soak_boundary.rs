@@ -233,7 +233,7 @@ fn endurance_soak_boundary_mixed_lifecycle_zero_alloc_and_zero_leak() {
         streamed_tracks.push(track);
     }
 
-    // 2 resident audio tracks with EQ8 + Saturator
+    // 2 resident audio tracks with EQ + Saturator
     let mut resident_tracks = Vec::new();
     for idx in 0..2usize {
         let Created::Imported { track, asset, .. } = editor
@@ -262,9 +262,7 @@ fn endurance_soak_boundary_mixed_lifecycle_zero_alloc_and_zero_leak() {
         sources_b.insert(asset, PreparedAudioSource::Resident(audio));
 
         let effect = if idx == 0 {
-            hex_devices::eq8::EQ8_DEFINITION
-                .default_state()
-                .expect("eq8")
+            hex_devices::eq::test_support::banded_state()
         } else {
             hex_devices::saturator::SATURATOR_DEFINITION
                 .default_state()
@@ -767,11 +765,9 @@ fn endurance_soak_boundary_mixed_lifecycle_zero_alloc_and_zero_leak() {
             .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
-                state: hex_devices::eq8::EQ8_DEFINITION
-                    .default_state()
-                    .expect("eq8"),
+                state: hex_devices::eq::test_support::banded_state(),
             }))
-            .expect("insert eq8");
+            .expect("insert eq");
     }
     for idx in 0..4usize {
         let Created::Track(track) = resident_only_editor

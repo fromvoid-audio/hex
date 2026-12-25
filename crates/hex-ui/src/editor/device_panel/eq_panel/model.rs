@@ -1,4 +1,4 @@
-//! EQ panel canonical state submission, upgrade, response model, and live spectrum projection.
+//! EQ panel canonical state submission, response model, and live spectrum projection.
 
 use super::*;
 
@@ -123,41 +123,6 @@ pub(super) fn edit(
         Err(error) => {
             view.device_panel.message = Some(format!(
                 "eq edit refused · {error} · limit: 64 nodes, 64 lanes, 160 points; identity space is finite"
-            ))
-        }
-    }
-    cx.notify();
-}
-pub(in crate::editor::device_panel) fn upgrade(
-    view: &mut EditorView,
-    cx: &mut Context<EditorView>,
-    device: DeviceId,
-) {
-    if !ready(view, cx) {
-        return;
-    }
-    let Some(expected) = current(view, device) else {
-        return;
-    };
-    let Some(next) = view.state.as_ref().map(|s| s.project.next_identity()) else {
-        return;
-    };
-    let rate = view
-        .state
-        .as_ref()
-        .map_or(48000, |s| s.project.sample_rate());
-    let result = EqState::upgrade_legacy(&expected, next)
-        .and_then(|s| s.encode())
-        .and_then(|s| {
-            hex_engine::native_effect_frequency_response(&s, rate, &[1000.0])
-                .map_err(|_| hex_lattice_contract::DeviceContractError::InvalidParameterValue)?;
-            Ok(s)
-        });
-    match result {
-        Ok(state) => submit(view, cx, device, expected, state, 40),
-        Err(error) => {
-            view.device_panel.message = Some(format!(
-                "eq upgrade refused · {error}; legacy state preserved"
             ))
         }
     }

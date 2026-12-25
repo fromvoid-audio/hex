@@ -244,7 +244,7 @@ fn native_effects_for_track(
     index: usize,
 ) -> Result<Vec<hex_lattice_contract::NativeDeviceState>, Box<dyn Error>> {
     // Rotate lightweight + realistic native devices across all 100 tracks so every
-    // device family (Utility, Filter, Compressor, EQ8, Saturator) is exercised live
+    // device family (Utility, Filter, Compressor, EQ, Saturator) is exercised live
     // while keeping 100-track real-time callback headroom comfortable on 128/256 blocks.
     let states = match index % 5 {
         0 => vec![
@@ -252,7 +252,7 @@ fn native_effects_for_track(
             hex_devices::filter::DEFINITION.default_state()?,
         ],
         1 => vec![
-            hex_devices::eq8::EQ8_DEFINITION.default_state()?,
+            hex_devices::eq::test_support::banded_state(),
             hex_devices::compressor::COMPRESSOR_DEFINITION.default_state()?,
         ],
         2 => vec![
@@ -264,7 +264,7 @@ fn native_effects_for_track(
             hex_devices::compressor::COMPRESSOR_DEFINITION.default_state()?,
         ],
         _ => vec![
-            hex_devices::eq8::EQ8_DEFINITION.default_state()?,
+            hex_devices::eq::test_support::banded_state(),
             hex_devices::saturator::SATURATOR_DEFINITION.default_state()?,
         ],
     };

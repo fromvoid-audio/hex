@@ -1302,22 +1302,16 @@ fn browser_instrument_dropped_on_instrument_card_replaces_in_place_and_retires_o
 }
 
 #[gpui::test]
-fn eq8_panel_renders_on_regular_and_return_tracks_and_retires_on_owner_switch(
+fn eq_panel_renders_on_regular_and_return_tracks_and_retires_on_owner_switch(
     cx: &mut TestAppContext,
 ) {
-    exercise_eq8_owners(cx, hex_devices::eq8::EQ8_TYPE_ID);
-}
-
-pub(super) fn exercise_eq8_owners(
-    cx: &mut TestAppContext,
-    type_id: hex_lattice_contract::DeviceTypeId,
-) {
+    let type_id = hex_devices::eq::EQ_TYPE_ID;
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _initial = receive_service_event(&service);
     service
         .submit(Request::Edit(Command::from(
             hex_project::TrackCommand::AddTrack {
-                name: "eq8 source".into(),
+                name: "eq source".into(),
             },
         )))
         .expect("add track");
@@ -1335,7 +1329,7 @@ pub(super) fn exercise_eq8_owners(
             type_id: Box::new(type_id),
             before: None,
         })
-        .expect("add regular EQ8");
+        .expect("add regular EQ");
     let regular_event = receive_service_event(&service);
     let regular_device = regular_event
         .state
@@ -1347,7 +1341,7 @@ pub(super) fn exercise_eq8_owners(
     service
         .submit(Request::Edit(Command::from(
             hex_project::TrackCommand::AddReturnTrack {
-                name: "eq8 return".into(),
+                name: "eq return".into(),
             },
         )))
         .expect("add return");
@@ -1363,10 +1357,10 @@ pub(super) fn exercise_eq8_owners(
             hex_project::DeviceCommand::InsertReturnDevice {
                 return_track,
                 before: None,
-                state: hex_engine::default_native_device_state(type_id).expect("EQ8 default state"),
+                state: hex_engine::default_native_device_state(type_id).expect("EQ default state"),
             },
         )))
-        .expect("insert return EQ8");
+        .expect("insert return EQ");
     let state = receive_service_event(&service).state;
     let return_device = state
         .project
@@ -1380,56 +1374,34 @@ pub(super) fn exercise_eq8_owners(
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
 
-    let regular_body = Box::leak(format!("eq8-body-{}", regular_device.value()).into_boxed_str());
+    let regular_body =
+        Box::leak(format!("eq-response-{}", regular_device.value()).into_boxed_str());
     assert!(
         visual.debug_bounds(regular_body).is_some(),
-        "regular EQ8 body"
+        "regular EQ body"
     );
     let scale = visual.update(|window, _| window.scale_factor());
     assert_eq!(
         visual
             .rendered_surface_geometry("device-plot-section")
-            .expect("shared rounded EQ8 graph")
+            .expect("shared rounded EQ graph")
             .0
             .top_left,
         px(hex_widgets::DEVICE_SECTION_RADIUS).scale(scale)
     );
-    let eq_body = visual.debug_bounds(regular_body).unwrap();
-    for id in [3, 4, 5, 202] {
-        let bounds = visual
-            .debug_bounds(Box::leak(
-                format!("device-{}-parameter-{id}", regular_device.value()).into_boxed_str(),
-            ))
-            .expect("selected-band control");
-        assert_eq!(
-            bounds.size,
-            size(
-                px(hex_widgets::MICRO_DIAL_WIDTH),
-                px(hex_widgets::MICRO_DIAL_HEIGHT)
-            )
-        );
-        assert!(bounds.origin.x >= eq_body.origin.x && bounds.right() <= eq_body.right());
-        assert!(
-            bounds.origin.y >= eq_body.origin.y
-                && bounds.bottom_left().y <= eq_body.bottom_left().y
-        );
-    }
     editor.update(cx, |view, cx| {
         view.session_grid.focused_return = Some(return_track);
         cx.notify();
     });
     visual.run_until_parked();
-    let return_body = Box::leak(format!("eq8-body-{}", return_device.value()).into_boxed_str());
-    assert!(
-        visual.debug_bounds(return_body).is_some(),
-        "Return EQ8 body"
-    );
+    let return_body = Box::leak(format!("eq-response-{}", return_device.value()).into_boxed_str());
+    assert!(visual.debug_bounds(return_body).is_some(), "Return EQ body");
     editor.read_with(cx, |view, _| {
         assert!(
-            !view.device_panel.eq8_panels.contains_key(&regular_device),
+            !view.device_panel.eq_panels.contains_key(&regular_device),
             "changing owner retires cached regular panel state"
         );
-        assert!(view.device_panel.eq8_panels.contains_key(&return_device));
+        assert!(view.device_panel.eq_panels.contains_key(&return_device));
     });
     editor.update(cx, |view, cx| {
         view.session_grid.focused_return = None;
@@ -1438,11 +1410,11 @@ pub(super) fn exercise_eq8_owners(
     visual.run_until_parked();
     assert!(
         visual.debug_bounds(regular_body).is_some(),
-        "regular EQ8 returns"
+        "regular EQ returns"
     );
     editor.read_with(cx, |view, _| {
-        assert!(view.device_panel.eq8_panels.contains_key(&regular_device));
-        assert!(!view.device_panel.eq8_panels.contains_key(&return_device));
+        assert!(view.device_panel.eq_panels.contains_key(&regular_device));
+        assert!(!view.device_panel.eq_panels.contains_key(&return_device));
     });
 }
 

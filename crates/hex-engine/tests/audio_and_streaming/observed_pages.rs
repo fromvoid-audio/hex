@@ -2,7 +2,7 @@
 use hex_devices::SineTable;
 use hex_engine::{
     Audio, BorrowedMediaPage, DeviceTypeId, Frame, LaunchQuantization, MediaPages,
-    NativeDeviceClass, PostNodeIdentity, PreparedRevision, SessionPlayback, SessionPlaybackCommand,
+    PostNodeIdentity, PreparedRevision, SessionPlayback, SessionPlaybackCommand,
     SessionPlaybackError, StreamSourceKey, StreamedSourceMetadata,
     compile::PreparedAudioSource,
     playback::{Playback, PlaybackCommand},
@@ -178,11 +178,7 @@ fn fixture_with_options(feeds: bool, automation: bool) -> Fixture {
         comparison: None,
         id,
         bypassed: false,
-        state: hex_engine::default_native_device_state_for_class(
-            NativeDeviceClass::Effect,
-            DeviceTypeId::from_static("hex.eq8"),
-        )
-        .unwrap(),
+        state: hex_devices::eq::test_support::banded_state(),
     });
     let project = Project::from_snapshot(snapshot).unwrap();
     let pcm: Vec<_> = (0..1024)
@@ -308,7 +304,7 @@ fn assert_mixed_pcm_and_observation(mut f: Fixture) {
         assert!(
             actual_nodes
                 .iter()
-                .any(|(id, _, _)| id.device_type == DeviceTypeId::from_static("hex.eq8"))
+                .any(|(id, _, _)| id.device_type == DeviceTypeId::from_static("hex.eq"))
         );
         assert_eq!(streamed.position(), resident.position());
         assert_eq!(streamed.performance_frame(), resident.performance_frame());

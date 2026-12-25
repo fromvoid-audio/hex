@@ -532,12 +532,12 @@ fn operator_modulation_with_volume(
 }
 
 #[test]
-fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<(), Box<dyn Error>>
-{
+fn registered_eq_effect_callback_allocates_and_deallocates_nothing() -> Result<(), Box<dyn Error>> {
+    use hex_devices::eq::test_support as eq_id;
     let mut editor = Editor::new(Project::new(48_000)?, 16)?;
     let Created::Track(track) = editor.execute(Command::from(
         hex_project::TrackCommand::InsertTrackWithDevice {
-            name: "eq eight allocation".into(),
+            name: "eq allocation".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state()?,
@@ -547,32 +547,24 @@ fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<
         return Err("track missing".into());
     };
     let class = hex_engine::NativeDeviceClass::Effect;
-    let mut state = hex_engine::default_native_device_state_for_class(
-        class,
-        DeviceTypeId::from_static("hex.eq8"),
-    )?;
+    let mut state = eq_id::banded_state();
     for (id, value) in [
-        (1, ParameterValue::Bool(true)),
-        (2, ParameterValue::Choice(3)),
-        (3, ParameterValue::Float(1_200.0)),
-        (4, ParameterValue::Float(8.0)),
-        (5, ParameterValue::Float(1.2)),
+        (eq_id::enabled(0, 0), ParameterValue::Bool(true)),
+        (eq_id::kind(0, 0), ParameterValue::Choice(3)),
+        (eq_id::frequency(0, 0), ParameterValue::Float(1_200.0)),
+        (eq_id::gain(0, 0), ParameterValue::Float(8.0)),
+        (eq_id::q(0, 0), ParameterValue::Float(1.2)),
     ] {
-        state = hex_engine::patch_native_device_parameter_for_class(
-            class,
-            &state,
-            ParameterId::from_static(id),
-            value,
-        )?;
+        state = hex_engine::patch_native_device_parameter_for_class(class, &state, id, value)?;
     }
-    let Created::Device(eq8_device) =
+    let Created::Device(eq_device) =
         editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
         }))?
     else {
-        return Err("eq8 device missing".into());
+        return Err("eq device missing".into());
     };
     let Created::Clip(clip) =
         editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -619,8 +611,8 @@ fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<
         .map_err(|_| "publication refused")?;
     let target_identity = hex_engine::PostNodeIdentity::new(
         hex_engine::ProcessorChainOwner::Track(track.value()),
-        eq8_device.value(),
-        DeviceTypeId::from_static("hex.eq8"),
+        eq_device.value(),
+        DeviceTypeId::from_static("hex.eq"),
     );
     control
         .command(PlaybackCommand::Play)
@@ -631,7 +623,7 @@ fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<
         oracle.render(&mut expected)?;
         let measured = measure(|| {
             callback.begin_block();
-            callback.render(&mut output).expect("eq8 unobserved render");
+            callback.render(&mut output).expect("eq unobserved render");
         });
         assert_eq!(output, expected);
         assert_eq!(
@@ -642,7 +634,7 @@ fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<
                 measured.bytes_current
             ),
             (0, 0, 0, 0),
-            "unobserved EQ8 callback allocation"
+            "unobserved EQ callback allocation"
         );
     }
     control
@@ -656,7 +648,7 @@ fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<
         oracle.render(&mut expected)?;
         let measured = measure(|| {
             callback.begin_block();
-            callback.render(&mut output).expect("eq8 render");
+            callback.render(&mut output).expect("eq render");
             let finite = output.iter().flatten().all(|sample| sample.is_finite());
             match callback.finish_spectrum_block(Instant::now(), finite && block_index != 47) {
                 Some(
@@ -683,42 +675,38 @@ fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<
     }
     assert!(
         active_output,
-        "registered EQ8 path produced no audible frames"
+        "registered EQ path produced no audible frames"
     );
     assert!(
         accepted_capture,
-        "matching EQ8 context never submitted output"
+        "matching EQ context never submitted output"
     );
     assert!(
         rejected_capture,
         "invalid output did not advance the capture gap"
     );
 
-    // Recompile and hand off several compatible EQ8 parameter edits while
+    // Recompile and hand off several compatible EQ parameter edits while
     // playback is active. The callback owns only the bounded runtime transfer;
     // project editing, preparation, oracle work and graph reclamation stay on
     // the control side.
     for (parameter, value) in [
-        (4, ParameterValue::Float(10.0)),
-        (5, ParameterValue::Float(2.4)),
-        (4, ParameterValue::Float(5.0)),
+        (eq_id::gain(0, 0), ParameterValue::Float(10.0)),
+        (eq_id::q(0, 0), ParameterValue::Float(2.4)),
+        (eq_id::gain(0, 0), ParameterValue::Float(5.0)),
     ] {
         let track_snapshot = editor.project().track(track).ok_or("track missing")?;
         let current = track_snapshot
             .devices()
             .iter()
-            .find(|device| device.id() == eq8_device)
-            .ok_or("eq8 missing")?
+            .find(|device| device.id() == eq_device)
+            .ok_or("eq missing")?
             .state();
-        let state = hex_engine::patch_native_device_parameter_for_class(
-            class,
-            current,
-            ParameterId::from_static(parameter),
-            value,
-        )?;
+        let state =
+            hex_engine::patch_native_device_parameter_for_class(class, current, parameter, value)?;
         editor.execute(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceState {
-                device: eq8_device,
+                device: eq_device,
                 state,
             },
         ))?;
@@ -746,7 +734,7 @@ fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<
             callback.begin_block();
             callback
                 .render(&mut output)
-                .expect("eq8 parameter handoff render");
+                .expect("eq parameter handoff render");
         });
         assert_eq!(
             (
@@ -756,13 +744,13 @@ fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<
                 measured.bytes_current
             ),
             (0, 0, 0, 0),
-            "compatible EQ8 parameter handoff callback allocation"
+            "compatible EQ parameter handoff callback allocation"
         );
         assert_eq!(
             control.status.applied_revision.load(Ordering::Acquire),
             accepted_revision
         );
-        assert_eq!(output, expected, "compatible EQ8 handoff changed PCM");
+        assert_eq!(output, expected, "compatible EQ handoff changed PCM");
         assert!(output.iter().flatten().all(|sample| sample.is_finite()));
         assert!(output.iter().flatten().any(|sample| sample.abs() > 1.0e-6));
         control.reclaim();
@@ -773,7 +761,7 @@ fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<
     control.request_shutdown();
     let measured = measure(|| {
         callback.begin_block();
-        callback.render(&mut output).expect("eq8 shutdown render");
+        callback.render(&mut output).expect("eq shutdown render");
     });
     assert_eq!(
         (

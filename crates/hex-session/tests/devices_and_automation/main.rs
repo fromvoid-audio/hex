@@ -3,7 +3,7 @@ mod delay;
 mod device_automation;
 mod device_automation_compressor;
 mod device_automation_delay_mix;
-mod device_automation_eq8_gain;
+mod device_automation_eq_gain;
 mod device_automation_gate;
 mod device_automation_lanes;
 mod device_automation_overdrive;

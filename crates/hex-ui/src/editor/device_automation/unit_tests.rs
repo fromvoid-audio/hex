@@ -261,8 +261,8 @@ fn automation_display_scales_match_control_scales_for_db_bipolar_and_log_paramet
     assert!((sat_output.display_position(sat_output.base) - 0.5).abs() < 1.0e-4);
     assert!((sat_output.canonical_from_display(0.5).unwrap() - 36.0 / 42.0).abs() < 1e-6);
 
-    // EQ & EQ8 OUTPUT_GAIN (0..=16.0 linear amplitude): 0 dB sits near 57%.
-    for type_id in ["hex.eq", "hex.eq8"] {
+    // EQ OUTPUT_GAIN (0..=16.0 linear amplitude): 0 dB sits near 57%.
+    for type_id in ["hex.eq"] {
         editor
             .execute(Command::from(
                 hex_project::DeviceCommand::ReplaceDeviceState {

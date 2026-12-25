@@ -472,7 +472,7 @@ impl Playback {
 
     /// Clear auditions from residual effect chains transferred into this
     /// candidate after a successful graph handoff. The active route chains are
-    /// left intact so compatible live EQ8 requests survive parameter previews.
+    /// left intact so compatible live audition requests survive parameter previews.
     pub fn cancel_retired_processor_auditions(&mut self) {
         if let Some(runtime) = self.runtime.session_mut() {
             runtime.cancel_retired_processor_auditions();

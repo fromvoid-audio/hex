@@ -15,7 +15,7 @@ fn spectrum_capture_stage_profile() -> Result<(), &'static str> {
                 identity: PostNodeIdentity::new(
                     hex_engine::ProcessorChainOwner::Track(1),
                     id,
-                    hex_engine::DeviceTypeId::from_static("hex.eq8"),
+                    hex_engine::DeviceTypeId::from_static("hex.eq"),
                 ),
                 project_generation: 1,
                 activation_floor: 1,

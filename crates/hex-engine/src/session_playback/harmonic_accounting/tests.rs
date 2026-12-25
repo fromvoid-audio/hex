@@ -435,9 +435,13 @@ fn check_admitted_inventory_and_handoff_ownership(shape: Shape) {
         projected.retained_contexts.len()
     );
     // Force a planner refusal on a real owner; no predecessor/source mutation.
+    // Whether the size of a pair or the total refuses first depends on the owners.
     let mut refused = input;
     refused.base = usize::MAX;
-    assert_eq!(planner::plan(&refused), Err(Refusal::Overflow));
+    assert!(matches!(
+        planner::plan(&refused),
+        Err(Refusal::Pair | Refusal::Overflow)
+    ));
     assert_eq!(runtime.accounted_runtime_storage_bytes().unwrap(), actual);
 }
 
@@ -466,8 +470,8 @@ ownership_shape_case!(
     Instrument::Analytic
 );
 ownership_shape_case!(
-    ownership_effect_eq8,
-    "hex.eq8",
+    ownership_effect_eq,
+    "hex.eq",
     TRACKS,
     0,
     None,
@@ -515,7 +519,7 @@ ownership_shape_case!(
 );
 ownership_shape_case!(
     ownership_instrument_lfo,
-    "hex.eq8",
+    "hex.eq",
     0,
     0,
     None,
@@ -523,7 +527,7 @@ ownership_shape_case!(
 );
 ownership_shape_case!(
     ownership_instrument_feedback,
-    "hex.eq8",
+    "hex.eq",
     0,
     0,
     None,
@@ -531,7 +535,7 @@ ownership_shape_case!(
 );
 ownership_shape_case!(
     ownership_instrument_sine,
-    "hex.eq8",
+    "hex.eq",
     0,
     0,
     None,
@@ -539,7 +543,7 @@ ownership_shape_case!(
 );
 ownership_shape_case!(
     ownership_instrument_fm4,
-    "hex.eq8",
+    "hex.eq",
     0,
     0,
     None,
@@ -547,7 +551,7 @@ ownership_shape_case!(
 );
 ownership_shape_case!(
     ownership_mutable_lfo,
-    "hex.eq8",
+    "hex.eq",
     TRACKS,
     0,
     Some((TRACKS, Instrument::Lfo)),
@@ -555,7 +559,7 @@ ownership_shape_case!(
 );
 ownership_shape_case!(
     ownership_returns_mutable_24,
-    "hex.eq8",
+    "hex.eq",
     TRACKS,
     16,
     Some((24, Instrument::Feedback)),
@@ -563,7 +567,7 @@ ownership_shape_case!(
 );
 ownership_shape_case!(
     ownership_returns_mutable_16,
-    "hex.eq8",
+    "hex.eq",
     32,
     16,
     Some((16, Instrument::Feedback)),
@@ -622,7 +626,7 @@ fn namespace_generation_ledger_and_retained_slot_refusals_are_independent() {
 fn refusal_on_real_admitted_track_return_and_mutable_owners_preserves_next_pcm() {
     let shape = Shape {
         tracks: TRACKS,
-        effect: "hex.eq8",
+        effect: "hex.eq",
         effect_tracks: 32,
         returns: 16,
         mutable: Some((16, Instrument::Feedback)),

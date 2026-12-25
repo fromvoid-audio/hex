@@ -1,11 +1,11 @@
-//! Headless EQ8 output-tap timing comparison; no CPAL device or UI.
+//! Headless EQ output-tap timing comparison; no CPAL device or UI.
 use hex_audio::{
     prepared,
     spectrum_worker::{CaptureOutcome, SpectrumStamp, SpectrumTargetId, spawn_spectrum_worker},
 };
 use hex_devices::SineTable;
 use hex_engine::{PreparedRevision, playback::Playback};
-use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
+use hex_lattice_contract::{DeviceTypeId, ParameterValue};
 use hex_project::{BeatTime, Command, Created, DeviceId, Editor, Project};
 use std::{collections::BTreeMap, error::Error, hint::black_box, sync::Arc, time::Instant};
 
@@ -26,7 +26,7 @@ impl Mode {
         match self {
             Self::NoWorker => "no_worker",
             Self::WorkerDisabled => "worker_target_off",
-            Self::Enabled => "eq8_spectrum_enabled",
+            Self::Enabled => "eq_spectrum_enabled",
         }
     }
 }
@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         [] => (128, DEFAULT_SAMPLES),
         [block] => (block.parse::<usize>()?, DEFAULT_SAMPLES),
         [block, samples] => (block.parse::<usize>()?, samples.parse::<usize>()?),
-        _ => return Err("usage: profile_eq8_spectrum [128|256] [sample count]".into()),
+        _ => return Err("usage: profile_eq_spectrum [128|256] [sample count]".into()),
     };
     if !matches!(block, 128 | 256) || !(100..=MAX_SAMPLES).contains(&samples) {
         return Err(
@@ -45,14 +45,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    let (revision, track_id, eq8) = fixture()?;
+    let (revision, track_id, eq) = fixture()?;
     for mode in [Mode::NoWorker, Mode::WorkerDisabled, Mode::Enabled] {
-        run(mode, Arc::clone(&revision), track_id, eq8, block, samples)?;
+        run(mode, Arc::clone(&revision), track_id, eq, block, samples)?;
     }
     Ok(())
 }
 
 fn fixture() -> Result<(Arc<PreparedRevision>, u64, DeviceId), Box<dyn Error>> {
+    use hex_devices::eq::test_support as eq_id;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
     let Created::Track(track) =
         editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
@@ -61,31 +62,28 @@ fn fixture() -> Result<(Arc<PreparedRevision>, u64, DeviceId), Box<dyn Error>> {
     else {
         return Err("midi track creation returned another object".into());
     };
-    let mut state = hex_engine::default_native_device_state_for_class(
-        hex_engine::NativeDeviceClass::Effect,
-        DeviceTypeId::from_static("hex.eq8"),
-    )?;
+    let mut state = hex_devices::eq::test_support::banded_state();
     for (id, value) in [
-        (1, ParameterValue::Bool(true)),
-        (3, ParameterValue::Float(1_200.0)),
-        (4, ParameterValue::Float(8.0)),
-        (5, ParameterValue::Float(1.2)),
+        (eq_id::enabled(0, 0), ParameterValue::Bool(true)),
+        (eq_id::frequency(0, 0), ParameterValue::Float(1_200.0)),
+        (eq_id::gain(0, 0), ParameterValue::Float(8.0)),
+        (eq_id::q(0, 0), ParameterValue::Float(1.2)),
     ] {
         state = hex_engine::patch_native_device_parameter_for_class(
             hex_engine::NativeDeviceClass::Effect,
             &state,
-            ParameterId::from_static(id),
+            id,
             value,
         )?;
     }
-    let Created::Device(eq8) =
+    let Created::Device(eq) =
         editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
         }))?
     else {
-        return Err("eq8 insertion returned another object".into());
+        return Err("eq insertion returned another object".into());
     };
     let Created::Clip(clip) =
         editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -112,7 +110,7 @@ fn fixture() -> Result<(Arc<PreparedRevision>, u64, DeviceId), Box<dyn Error>> {
             None,
         )?),
         track.value(),
-        eq8,
+        eq,
     ))
 }
 
@@ -160,7 +158,7 @@ fn run(
                 hex_engine::PostNodeIdentity::new(
                     hex_engine::ProcessorChainOwner::Track(track_id),
                     device.value(),
-                    DeviceTypeId::from_static("hex.eq8"),
+                    DeviceTypeId::from_static("hex.eq"),
                 ),
                 1,
                 publication,

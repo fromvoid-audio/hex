@@ -164,7 +164,6 @@ impl ChainCustody {
                 device.state().type_id() == hex_devices::transient_shaper::TYPE_ID;
             let rattle = device.state().type_id() == hex_devices::rattle::RATTLE_TYPE_ID;
             let eq = device.state().type_id() == EQ_TYPE_ID;
-            let eq8 = device.state().type_id() == hex_devices::eq8::EQ8_TYPE_ID;
             let eq_three = device.state().type_id() == hex_devices::eq_three::EQ_THREE_TYPE_ID;
             let channel_eq =
                 device.state().type_id() == hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID;
@@ -203,11 +202,6 @@ impl ChainCustody {
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
             } else if eq {
                 EQ_DEFINITION
-                    .migrate_state(device.state())
-                    .and_then(|state| state.with_host_metadata_from(device.state()))
-                    .map_err(|_| AudioStorageError::UnsupportedGraph)?
-            } else if eq8 {
-                hex_devices::eq8::EQ8_DEFINITION
                     .migrate_state(device.state())
                     .and_then(|state| state.with_host_metadata_from(device.state()))
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
@@ -429,7 +423,6 @@ impl ChainCustody {
                 || drum_bus
                 || transient_shaper
                 || eq
-                || eq8
                 || eq_three
                 || channel_eq
                 || redux

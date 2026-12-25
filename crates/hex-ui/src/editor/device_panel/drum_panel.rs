@@ -1062,7 +1062,7 @@ mod tests {
             Some((hex_engine::ProcessorChainOwner::Track(track.value()), 127))
         );
         let toggle = visual
-            .debug_bounds(format!("eq8-spectrum-{fx_id}").leak())
+            .debug_bounds(format!("eq-spectrum-{fx_id}").leak())
             .unwrap();
         visual.simulate_click(toggle.center(), Modifiers::default());
         visual.run_until_parked();

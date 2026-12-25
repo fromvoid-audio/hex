@@ -94,7 +94,7 @@ impl EditorView {
         // paired controls (e.g. envelope handles) keep their normal edit.
         let kind = hex_devices::effect_panel_type(entry.state().type_id());
         let filter = kind == hex_devices::filter::TYPE_ID && (first, second) == (CUTOFF, RESONANCE);
-        if !filter && kind != hex_devices::eq::EQ_TYPE_ID && kind != hex_devices::eq8::EQ8_TYPE_ID {
+        if !filter && kind != hex_devices::eq::EQ_TYPE_ID {
             return Ok(false);
         }
         // A preview publication can briefly outrun the matching transport

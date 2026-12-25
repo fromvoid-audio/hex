@@ -262,24 +262,15 @@ pub(in crate::editor) fn render_track(
         operator_panel::preview::cancel_hidden(view, &alive_operator);
         operator_panel::envelope::retire_removed(view, cx, &alive_operator);
         operator_panel::harmonics::retire(view, cx, |key| alive_operator.contains(&key.0));
-        let alive_eq8: HashSet<_> = identities
+        let alive_eq: HashSet<_> = identities
             .iter()
             .filter_map(|(device, identity)| {
                 (identity.class == NativeDeviceClass::Effect
-                    && eq8_panel::is_eq_panel(identity.type_id))
+                    && eq_panel::is_eq_panel(identity.type_id))
                 .then_some(*device)
             })
             .collect();
-        retire_removed_eq8_graphs(view, cx, &alive_eq8);
-        view.device_panel
-            .eq8_panels
-            .retain(|device, _| alive_eq8.contains(device));
-        view.device_panel
-            .eq8_responses
-            .retain(|device, _| alive_eq8.contains(device));
-        view.device_panel
-            .eq8_graph_gestures
-            .retain(|device, _| alive_eq8.contains(device));
+        retire_removed_eq_panels(view, cx, &alive_eq);
         view.device_panel.reconciled_track_chain = Some((
             view.project_generation,
             state.revision,

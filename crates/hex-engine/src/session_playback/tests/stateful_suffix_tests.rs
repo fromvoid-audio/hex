@@ -69,16 +69,10 @@ fn wide_analytic_release_and_span_storage_stays_within_derived_fixed_bound() {
 
 #[test]
 fn post_node_observation_preserves_pcm_and_exact_loop_render_offsets() {
-    use hex_lattice_contract::DeviceTypeId;
-
     let table = Arc::new(hex_devices::SineTable::new());
     let make_playback = |looping: bool| {
         let mut snapshot = project(0.5, 0, 8 << 32).snapshot();
-        let state = crate::default_native_device_state_for_class(
-            crate::NativeDeviceClass::Effect,
-            DeviceTypeId::from_static("hex.eq8"),
-        )
-        .unwrap();
+        let state = hex_devices::eq::test_support::banded_state();
         snapshot.tracks[0].devices.push(DeviceSnapshot {
             modulation: Default::default(),
             parent: None,
@@ -135,7 +129,7 @@ fn post_node_observation_preserves_pcm_and_exact_loop_render_offsets() {
             .render_with_post_node_observer(
                 &mut observed_output,
                 Some(&mut |identity, offset, frames| {
-                    if identity.device_type.as_str() == Ok("hex.eq8") {
+                    if identity.device_type.as_str() == Ok("hex.eq") {
                         calls.push((identity, offset, frames.len()));
                     }
                 }),
@@ -188,11 +182,7 @@ fn post_node_observation_covers_return_chains_bypass_and_session_rendering() {
     use hex_project::{ReturnTrackSnapshot, SendLevelSnapshot};
 
     let table = Arc::new(hex_devices::SineTable::new());
-    let eq8 = crate::default_native_device_state_for_class(
-        crate::NativeDeviceClass::Effect,
-        DeviceTypeId::from_static("hex.eq8"),
-    )
-    .unwrap();
+    let eq = hex_devices::eq::test_support::banded_state();
     let make_return_project = |bypassed: bool| {
         let mut snapshot = project(0.5, 0, 8 << 32).snapshot();
         snapshot.tracks[0].sends.push(SendLevelSnapshot {
@@ -212,7 +202,7 @@ fn post_node_observation_covers_return_chains_bypass_and_session_rendering() {
                 comparison: None,
                 id: 80,
                 bypassed,
-                state: eq8.clone(),
+                state: eq.clone(),
             }],
         });
         snapshot.next_id = snapshot.next_id.max(81);
@@ -221,7 +211,7 @@ fn post_node_observation_covers_return_chains_bypass_and_session_rendering() {
     let return_identity = crate::PostNodeIdentity::new(
         hex_lattice::ProcessorChainOwner::Return(70),
         80,
-        DeviceTypeId::from_static("hex.eq8"),
+        DeviceTypeId::from_static("hex.eq"),
     );
 
     let render_return = |bypassed: bool| {
@@ -942,28 +932,24 @@ fn detached_arrangement_effect_suffix_renders_after_its_source_ends() {
 }
 
 #[test]
-fn eq8_parameter_edits_inherit_arrangement_effect_history_without_retaining_old_suffix() {
-    use hex_devices::eq8::parameter as eq8_parameter;
+fn eq_parameter_edits_inherit_arrangement_effect_history_without_retaining_old_suffix() {
+    use hex_devices::eq::test_support as eq_parameter;
     use hex_lattice::NativeDeviceDefinition;
     use hex_lattice_contract::ParameterValue;
 
     let table = Arc::new(hex_devices::SineTable::new());
     let make_project = |gain_db: f32, q: f32, kind: u32| {
         let mut snapshot = project(0.5, 0, 8 << 32).snapshot();
-        let mut state = crate::default_native_device_state_for_class(
-            crate::NativeDeviceClass::Effect,
-            hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
-        )
-        .unwrap();
-        for parameter in [eq8_parameter::enabled(0, 0), eq8_parameter::enabled(1, 0)] {
+        let mut state = hex_devices::eq::test_support::banded_state();
+        for parameter in [eq_parameter::enabled(0, 0), eq_parameter::enabled(1, 0)] {
             state =
                 crate::patch_native_device_parameter(&state, parameter, ParameterValue::Bool(true))
                     .unwrap();
         }
         for (parameter, value) in [
-            (eq8_parameter::gain(0, 0), ParameterValue::Float(gain_db)),
-            (eq8_parameter::q(0, 0), ParameterValue::Float(q)),
-            (eq8_parameter::kind(0, 0), ParameterValue::Choice(kind)),
+            (eq_parameter::gain(0, 0), ParameterValue::Float(gain_db)),
+            (eq_parameter::q(0, 0), ParameterValue::Float(q)),
+            (eq_parameter::kind(0, 0), ParameterValue::Choice(kind)),
         ] {
             state = crate::patch_native_device_parameter(&state, parameter, value).unwrap();
         }
@@ -988,7 +974,7 @@ fn eq8_parameter_edits_inherit_arrangement_effect_history_without_retaining_old_
     let (old_project, old_state) = make_project(3.0, 1.0, 0);
     let mut old = SessionPlayback::new(revision(&old_project, Arc::clone(&table))).unwrap();
     old.apply(SessionPlaybackCommand::Play).unwrap();
-    let old_prepared = hex_devices::eq8::EQ8_DEFINITION
+    let old_prepared = hex_devices::eq::EQ_DEFINITION
         .prepare_runtime_factory(
             &old_state,
             &hex_lattice::DevicePreparationContext {
@@ -1000,7 +986,7 @@ fn eq8_parameter_edits_inherit_arrangement_effect_history_without_retaining_old_
         .unwrap()
         .unwrap();
     let hex_lattice::PreparedProcessorFactory::Owned(old_owned) = old_prepared else {
-        panic!("expected owned EQ8 factory");
+        panic!("expected owned EQ factory");
     };
     let mut reference_runtime = old_owned.create_runtime().unwrap();
     let mut input = [[0.0; 2]; 128];
@@ -1012,7 +998,7 @@ fn eq8_parameter_edits_inherit_arrangement_effect_history_without_retaining_old_
     reference_runtime.process_block(&mut expected, &hex_lattice::EMPTY_DEVICE_RESOURCES);
     reference_runtime.commit_block();
     old.render(&mut output).unwrap();
-    assert_eq!(output, expected, "initial registered EQ8 PCM oracle");
+    assert_eq!(output, expected, "initial registered EQ PCM oracle");
     assert!(!old.device_chains[0].committed_range_is_quiescent(0..1));
 
     for (gain_db, q, kind) in [(6.0, 1.0, 0), (6.0, 2.0, 0), (6.0, 2.0, 1)] {
@@ -1022,7 +1008,7 @@ fn eq8_parameter_edits_inherit_arrangement_effect_history_without_retaining_old_
         candidate.try_inherit_state_from(&mut old).unwrap();
         assert_eq!(candidate.tails.groups.iter().flatten().count(), 0);
         assert!(!candidate.device_chains[0].committed_range_is_quiescent(0..1));
-        let prepared = hex_devices::eq8::EQ8_DEFINITION
+        let prepared = hex_devices::eq::EQ_DEFINITION
             .prepare_runtime_factory(
                 &candidate_state,
                 &hex_lattice::DevicePreparationContext {
@@ -1034,7 +1020,7 @@ fn eq8_parameter_edits_inherit_arrangement_effect_history_without_retaining_old_
             .unwrap()
             .unwrap();
         let hex_lattice::PreparedProcessorFactory::Owned(owned) = prepared else {
-            panic!("expected owned EQ8 factory");
+            panic!("expected owned EQ factory");
         };
         let mut next_reference = owned.create_runtime().unwrap();
         assert!(next_reference.can_inherit_from(reference_runtime.as_ref()));
@@ -1048,7 +1034,7 @@ fn eq8_parameter_edits_inherit_arrangement_effect_history_without_retaining_old_
         next_reference.process_block(&mut expected, &hex_lattice::EMPTY_DEVICE_RESOURCES);
         next_reference.commit_block();
         candidate.render(&mut output).unwrap();
-        assert_eq!(output, expected, "retargeted EQ8 parameter PCM oracle");
+        assert_eq!(output, expected, "retargeted EQ parameter PCM oracle");
         assert!(
             output
                 .iter()

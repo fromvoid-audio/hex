@@ -501,7 +501,7 @@ fn removing_return_with_active_parameter_gesture_cancels_stale_owner() {
 }
 
 #[test]
-fn eq_eight_processes_on_regular_and_return_device_chains() {
+fn eq_processes_on_regular_and_return_device_chains() {
     use hex_engine::NativeDeviceClass;
 
     let service = Service::new(48_000, 16, 0).expect("service");
@@ -542,15 +542,20 @@ fn eq_eight_processes_on_regular_and_return_device_chains() {
     );
     let dry = rendered(&mut { note_event });
 
-    let mut eq = hex_engine::default_native_device_state_for_class(
-        NativeDeviceClass::Effect,
-        DeviceTypeId::from_static("hex.eq8"),
-    )
-    .expect("eq eight default state");
+    let mut eq = hex_devices::eq::test_support::banded_state();
     for (parameter, value) in [
-        (ParameterId::from_static(1), ParameterValue::Bool(true)),
-        (ParameterId::from_static(3), ParameterValue::Float(261.6)),
-        (ParameterId::from_static(4), ParameterValue::Float(12.0)),
+        (
+            hex_devices::eq::test_support::enabled(0, 0),
+            ParameterValue::Bool(true),
+        ),
+        (
+            hex_devices::eq::test_support::frequency(0, 0),
+            ParameterValue::Float(261.6),
+        ),
+        (
+            hex_devices::eq::test_support::gain(0, 0),
+            ParameterValue::Float(12.0),
+        ),
     ] {
         eq = hex_engine::patch_native_device_parameter_for_class(
             NativeDeviceClass::Effect,
@@ -558,7 +563,7 @@ fn eq_eight_processes_on_regular_and_return_device_chains() {
             parameter,
             value,
         )
-        .expect("eq eight parameter");
+        .expect("eq parameter");
     }
     let regular_insert = edit(
         &service,

@@ -3417,7 +3417,7 @@ fn unbounded_foreign_tail_keeps_playing_with_its_original_endpoint_until_stop() 
 
 #[test]
 fn foreign_continuation_preserves_native_eq_history_in_the_same_chain() {
-    use hex_devices::eq8::{EQ8_DEFINITION, parameter};
+    use hex_devices::eq::{EQ_DEFINITION, test_support as parameter};
 
     struct PassThrough;
     impl ForeignProcessors for PassThrough {
@@ -3446,13 +3446,13 @@ fn foreign_continuation_preserves_native_eq_history_in_the_same_chain() {
     };
     let previous = Arc::new(state(19).unwrap());
     let candidate = Arc::new(state(20).unwrap());
-    let mut eq = EQ8_DEFINITION.default_state().unwrap();
+    let mut eq = hex_devices::eq::test_support::banded_state();
     for (id, value) in [
         (parameter::enabled(0, 0), ParameterValue::Bool(true)),
         (parameter::frequency(0, 0), ParameterValue::Float(262.0)),
         (parameter::gain(0, 0), ParameterValue::Float(12.0)),
     ] {
-        eq = EQ8_DEFINITION.patch_parameter(&eq, id, value).unwrap();
+        eq = EQ_DEFINITION.patch_parameter(&eq, id, value).unwrap();
     }
     let eq = Arc::new(eq);
     let tuning = hex_lattice::TuningTable::default();
@@ -3461,7 +3461,7 @@ fn foreign_continuation_preserves_native_eq_history_in_the_same_chain() {
         tuning: &tuning,
         resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
     };
-    let eq_factory = EQ8_DEFINITION
+    let eq_factory = EQ_DEFINITION
         .prepare_runtime_factory(&eq, &context)
         .unwrap()
         .unwrap();

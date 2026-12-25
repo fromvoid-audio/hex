@@ -881,7 +881,7 @@ fn replacement_preparation_inner(
 
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
-fn closed_streamed_candidate_renders_eq8_through_the_original_vst3_worker() {
+fn closed_streamed_candidate_renders_eq_through_the_original_vst3_worker() {
     use hex_engine::MediaPages;
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
     let _serial = serial();
@@ -901,11 +901,11 @@ fn closed_streamed_candidate_renders_eq8_through_the_original_vst3_worker() {
     drop(owner);
     let mut editor = Editor::new(project, 8).unwrap();
     let plugin = editor.project().main_devices()[0].id();
-    let eq = &hex_devices::eq8::EQ8_DEFINITION;
+    let eq = &hex_devices::eq::EQ_DEFINITION;
     let state = eq
         .patch_parameter(
             &eq.default_state().unwrap(),
-            hex_devices::eq8::parameter::OUTPUT_GAIN,
+            hex_devices::eq::test_support::OUTPUT_GAIN,
             ParameterValue::Float(0.5),
         )
         .unwrap();

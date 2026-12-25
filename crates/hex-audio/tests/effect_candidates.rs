@@ -192,8 +192,6 @@ fn signed_effects_match_their_registered_processors() {
             }
             let blocks: &[usize] = if name == "eq" {
                 &[1031, 320, 322, 257, 511]
-            } else if name == "eq8" {
-                &[1031, 257, 320, 321, 322, 323, 324, 325, 511]
             } else {
                 &[1031, 257, 511]
             };
@@ -215,31 +213,18 @@ fn signed_effects_match_their_registered_processors() {
                         lane: 0
                     }));
                     assert!(!a.can_select(Selection { index: 0, lane: 2 }));
-                    let first = Selection {
-                        index: if name == "eq" { 4 } else { 0 },
-                        lane: 0,
-                    };
+                    let first = Selection { index: 4, lane: 0 };
                     match len {
-                        320 | 321 | 323 | 325 => {
-                            let target = if len == 321 {
-                                Selection { index: 1, lane: 1 }
-                            } else {
-                                first
-                            };
-                            assert!(a.can_select(target));
-                            a.select(Some(target));
-                            assert_eq!(a.requested_selection(), Some(target));
+                        320 => {
+                            assert!(a.can_select(first));
+                            a.select(Some(first));
+                            assert_eq!(a.requested_selection(), Some(first));
                         }
                         322 => a.select(None),
-                        324 => a.cancel_immediately(),
-                        511 if name == "eq8" => {
-                            assert!(!a.can_select(first));
-                            assert_eq!(a.requested_selection(), None);
-                        }
                         _ => {}
                     }
                 };
-                if matches!(name, "eq8" | "eq") {
+                if name == "eq" {
                     audition(&mut *reference);
                 }
                 let clock =
@@ -288,7 +273,7 @@ fn signed_effects_match_their_registered_processors() {
                 let cleared = reference.take_dynamics_meter();
                 let mut readings = [None; 3];
                 let stats = allocation_counter::measure(|| {
-                    if matches!(name, "eq8" | "eq") {
+                    if name == "eq" {
                         audition(&mut *rt);
                     }
                     for commit in [false, true] {
@@ -330,7 +315,7 @@ fn signed_effects_match_their_registered_processors() {
                 }
             }
         }
-        if name == "eq8" {
+        if name == "filter" {
             use hex_project::{Command, Created, DeviceCommand, Editor, Project};
             let last = descriptors.last().unwrap();
             let edited = package
@@ -339,7 +324,7 @@ fn signed_effects_match_their_registered_processors() {
             hex_devices::publish_effect_on_control(
                 package,
                 hex_devices::InstalledPresentation {
-                    name: "eq8 candidate".into(),
+                    name: "filter candidate".into(),
                     panel: None,
                     presets: vec![],
                 },

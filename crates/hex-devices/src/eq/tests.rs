@@ -50,90 +50,89 @@ fn sparse_identity_codec_delete_lanes_and_capacity() {
     assert!(NodeId::new(0).is_err());
     assert!(NodeId::new(u64::MAX).is_err());
 }
+/// FNV-1a over the exact output bits.
+fn digest(frames: &[StereoFrame]) -> u64 {
+    frames
+        .iter()
+        .flatten()
+        .flat_map(|sample| sample.to_bits().to_le_bytes())
+        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+}
 #[test]
-fn legacy_conversion_preserves_five_banks_and_valid_pcm() {
-    let definition = &super::super::EQ8_DEFINITION;
-    let mut authored = definition.default_state().unwrap();
-    for bank in 0..5 {
-        for (slot, kind) in [0, 1, 2, 3, 4, 5, 6, 7].into_iter().enumerate() {
-            for (id, value) in [
-                (
-                    super::super::parameter::enabled(bank, slot),
-                    ParameterValue::Bool(slot != 7),
-                ),
-                (
-                    super::super::parameter::kind(bank, slot),
-                    ParameterValue::Choice(kind),
-                ),
-                (
-                    super::super::parameter::frequency(bank, slot),
-                    ParameterValue::Float(100.0 + (slot * 200 + bank * 75) as f32),
-                ),
-                (
-                    super::super::parameter::gain(bank, slot),
-                    ParameterValue::Float(if slot % 2 == 0 { 3.0 } else { -4.0 }),
-                ),
-                (
-                    super::super::parameter::q(bank, slot),
-                    ParameterValue::Float(0.7),
-                ),
-            ] {
-                authored = definition.patch_parameter(&authored, id, value).unwrap();
-            }
+fn eq8_state_opens_with_all_five_banks_and_the_recorded_sound() {
+    let mut authored = eq8::Eq8State::default();
+    for (bank, bands) in authored.banks.iter_mut().enumerate() {
+        for (slot, band) in bands.iter_mut().enumerate() {
+            *band = eq8::Eq8Band {
+                enabled: slot != 7,
+                kind: slot as u8,
+                frequency_hz: 100.0 + (slot * 200 + bank * 75) as f32,
+                gain_db: if slot % 2 == 0 { 3.0 } else { -4.0 },
+                q: 0.7,
+            };
         }
     }
-    for mode in 0..3 {
-        let old = definition
-            .patch_parameter(
-                &authored,
-                super::super::parameter::MODE,
-                ParameterValue::Choice(mode),
-            )
-            .unwrap();
-        let upgraded = EqState::upgrade_legacy(&old, 100).unwrap();
+    // Output of the last EQ8 for the same state and input.
+    for (mode, recorded) in [
+        (0, 0x35b9_4bd8_422e_8c95),
+        (1, 0x0f99_a631_1396_bc38),
+        (2, 0x0f5d_94d8_55fd_9a49),
+    ] {
+        authored.mode = mode;
+        let upgraded = EqState::upgrade_legacy(&authored.encode().unwrap(), 100).unwrap();
         assert_eq!(upgraded.nodes.len(), 40);
         // Disabled notch settings survive, rather than being replaced by defaults.
         assert_eq!(upgraded.nodes[39].kind, NodeKind::Notch);
         assert!(!upgraded.nodes[39].enabled);
         assert_eq!(upgraded.nodes[39].q, 0.7);
-        let hex_lattice::PreparedProcessorFactory::Owned(legacy_factory) = definition
-            .prepare_runtime_factory(
-                &old,
-                &hex_lattice::DevicePreparationContext {
-                    sample_rate: 48000,
-                    tuning: &hex_lattice::TuningTable::default(),
-                    resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                },
-            )
+        let mut runtime = runtime::PreparedEq::new(upgraded, 48_000)
             .unwrap()
-            .unwrap()
-        else {
-            panic!("eq8 should prepare as OwnedProcessorRuntime");
-        };
-        let mut legacy = legacy_factory.create_runtime().unwrap();
-        let hex_lattice::PreparedProcessorFactory::Owned(new_factory) = EQ_DEFINITION
-            .prepare_runtime_factory(
-                &upgraded.encode().unwrap(),
-                &hex_lattice::DevicePreparationContext {
-                    sample_rate: 48000,
-                    tuning: &hex_lattice::TuningTable::default(),
-                    resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                },
-            )
-            .unwrap()
-            .unwrap()
-        else {
-            panic!("eq should prepare as OwnedProcessorRuntime");
-        };
-        let mut new = new_factory.create_runtime().unwrap();
-        let mut a = vec![[0.0; 2]; 4096];
-        a[0] = [1.0, -0.25];
-        a[99] = [0.5, 0.75];
-        let mut b = a.clone();
-        legacy.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-        new.process_block(&mut b, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-        assert_eq!(a, b, "legacy five-bank PCM at mode {mode}");
+            .create_runtime()
+            .unwrap();
+        let mut frames = vec![[0.0; 2]; 4096];
+        frames[0] = [1.0, -0.25];
+        frames[99] = [0.5, 0.75];
+        runtime.process_block(&mut frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert_eq!(digest(&frames), recorded, "mode {mode}");
     }
+}
+
+#[test]
+fn malformed_eq8_state_is_refused() {
+    let valid = eq8::Eq8State::default().encode().unwrap();
+    assert_eq!(
+        eq8::Eq8State::decode(&valid).unwrap(),
+        eq8::Eq8State::default()
+    );
+    let with = |offset: usize, bytes: &[u8]| {
+        let mut payload = valid.payload().to_vec();
+        payload[offset..offset + bytes.len()].copy_from_slice(bytes);
+        NativeDeviceState::new(eq8::EQ8_TYPE_ID, 1, payload).unwrap()
+    };
+    // Channel mode, output gain, then enabled, type, frequency, gain and q of a band.
+    for state in [
+        with(0, &[3]),
+        with(1, &f32::NAN.to_le_bytes()),
+        with(1, &17.0_f32.to_le_bytes()),
+        with(5, &[2]),
+        with(6, &[8]),
+        with(7, &f32::INFINITY.to_le_bytes()),
+        with(11, &25.0_f32.to_le_bytes()),
+        with(15, &0.0_f32.to_le_bytes()),
+        NativeDeviceState::new(eq8::EQ8_TYPE_ID, 1, valid.payload()[1..].to_vec()).unwrap(),
+    ] {
+        assert_eq!(
+            eq8::Eq8State::decode(&state),
+            Err(DeviceContractError::MalformedState)
+        );
+    }
+    let newer = NativeDeviceState::new(eq8::EQ8_TYPE_ID, 2, valid.payload().to_vec()).unwrap();
+    assert_eq!(
+        eq8::Eq8State::decode(&newer),
+        Err(DeviceContractError::UnsupportedStateVersion)
+    );
 }
 
 #[test]
@@ -297,45 +296,18 @@ fn audition_targets_stable_node_ids_and_survives_parameter_retarget() {
 }
 #[test]
 fn invalid_enabled_legacy_shelf_refuses_upgrade_preparation_without_changing_payload() {
-    let definition = &super::super::EQ8_DEFINITION;
-    let state = definition.default_state().unwrap();
-    let state = definition
-        .patch_parameter(
-            &state,
-            super::super::parameter::kind(0, 0),
-            ParameterValue::Choice(1),
-        )
-        .unwrap();
-    let state = definition
-        .patch_parameter(
-            &state,
-            super::super::parameter::q(0, 0),
-            ParameterValue::Float(18.0),
-        )
-        .unwrap();
-    let state = definition
-        .patch_parameter(
-            &state,
-            super::super::parameter::gain(0, 0),
-            ParameterValue::Float(24.0),
-        )
-        .unwrap();
-    let enabled = definition
-        .patch_parameter(
-            &state,
-            super::super::parameter::enabled(0, 0),
-            ParameterValue::Bool(true),
-        )
-        .unwrap();
-    let upgraded = EqState::upgrade_legacy(&enabled, 1).unwrap();
-    assert!(runtime::PreparedEq::new(upgraded, 48000).is_err());
-    assert!(runtime::PreparedEq::new(EqState::upgrade_legacy(&state, 1).unwrap(), 48000).is_ok());
-    assert_eq!(
-        definition
-            .read_parameter(&state, super::super::parameter::q(0, 0))
-            .unwrap(),
-        ParameterValue::Float(18.0)
-    );
+    let mut state = eq8::Eq8State::default();
+    let band = &mut state.banks[0][0];
+    (band.kind, band.q, band.gain_db) = (1, 18.0, 24.0);
+    let mut enabled = state;
+    enabled.banks[0][0].enabled = true;
+    let prepare = |state: eq8::Eq8State| {
+        let upgraded = EqState::upgrade_legacy(&state.encode().unwrap(), 1).unwrap();
+        assert_eq!(upgraded.nodes[0].q, 18.0);
+        runtime::PreparedEq::new(upgraded, 48_000)
+    };
+    assert!(prepare(enabled).is_err());
+    assert!(prepare(state).is_ok());
 }
 #[test]
 #[ignore = "optimized maximum-density timing fixture, run explicitly"]
@@ -986,7 +958,10 @@ fn shared_node_admission_and_factory_agree_with_descriptors_and_refusals() {
             Some(descriptor(id, field).unwrap())
         );
     }
-    for (parameter, descriptor) in [(MODE, DESCRIPTORS[200]), (OUTPUT_GAIN, DESCRIPTORS[201])] {
+    for (parameter, descriptor) in [
+        (MODE, MODE_DESCRIPTOR),
+        (OUTPUT_GAIN, OUTPUT_GAIN_DESCRIPTOR),
+    ] {
         assert!(
             EQ_DEFINITION
                 .supports_parameter_automation(&state, parameter)

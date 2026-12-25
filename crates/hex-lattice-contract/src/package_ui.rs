@@ -232,7 +232,7 @@ pub struct PackageUiCurveNodeBinding {
 }
 
 /// Reusable bounded curve/node/plot/spectrum primitive (`#3000`) consumed
-/// generically by EQ/EQ8/filter packages without per-type-ID GPUI switches.
+/// generically by EQ/filter packages without per-type-ID GPUI switches.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PackageUiCurvePlot {
     pub plot_id: u32,

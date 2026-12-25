@@ -19,7 +19,7 @@ fn has_unbounded_export_tail(project: &hex_project::Project) -> bool {
             && (device.state().type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID
                 || matches!(
                     device.state().type_id().as_str(),
-                    Ok("hex.utility" | "hex.eq" | "hex.eq8" | "hex.delay" | "hex.reverb")
+                    Ok("hex.utility" | "hex.eq" | "hex.delay" | "hex.reverb")
                 ))
     })
 }

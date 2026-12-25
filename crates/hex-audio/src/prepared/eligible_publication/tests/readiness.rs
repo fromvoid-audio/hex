@@ -1035,8 +1035,8 @@ fn ready_candidate_group_retry_case(cross_page: bool) {
         std::thread::yield_now();
     }
     // The observer facade uses the same real ready chunks and carries offsets
-    // across them. EQ8 capture selection itself remains outside this Utility-
-    // only eligible class; no fake EQ8 target is installed for this probe.
+    // across them. EQ capture selection itself remains outside this Utility-
+    // only eligible class; no fake EQ target is installed for this probe.
     let mut observed = [[false; 512]; 2];
     let mut observed_output = [[0.0; 2]; 512];
     let measured = allocation_counter::measure(|| {

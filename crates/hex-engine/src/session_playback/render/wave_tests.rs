@@ -730,8 +730,7 @@ fn capture_with_wave_matches_serial_capture_and_reports_wave_capacity() {
             .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
-                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.eq8"))
-                    .unwrap(),
+                state: hex_devices::eq::test_support::banded_state(),
             }))
             .unwrap();
         tracks.push(track);
@@ -923,7 +922,7 @@ fn build_pipelined_compensated_revision(
     }
     let mut media = std::collections::BTreeMap::new();
     let mut tracks = Vec::new();
-    let chains = ["hex.overdrive", "hex.eq8", "hex.compressor", "hex.filter"];
+    let chains = ["hex.overdrive", "hex.eq", "hex.compressor", "hex.filter"];
     for (i, dev) in chains.iter().enumerate() {
         let Created::Imported { track, asset, .. } = editor
             .execute(Command::from(
@@ -1644,7 +1643,7 @@ fn pipelined_wave_keeps_unobserved_tracks_parallel_and_matches_serial_with_track
     serial.render(&mut warm_s).unwrap();
     assert_eq!(warm_p, warm_s);
 
-    // Render 4 consecutive 256-frame blocks (1024 frames >= 3 * 256) with track 1 (hex.eq8) observed.
+    // Render 4 consecutive 256-frame blocks (1024 frames >= 3 * 256) with track 1 (hex.eq) observed.
     let observed_owner = ProcessorChainOwner::Track(tracks[1].value());
     let mut pipe_in = vec![[0.0; 2]; 1024];
     let mut pipe_out = vec![[0.0; 2]; 1024];

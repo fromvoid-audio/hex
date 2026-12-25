@@ -1049,7 +1049,7 @@ fn oracle_peaking_biquad(
 }
 
 #[test]
-fn eq_and_eq8_packages_pass_biquad_oracle_curve_schema_stale_band_refusal_and_zero_allocs() {
+fn eq_package_passes_biquad_oracle_curve_schema_stale_band_refusal_and_zero_allocs() {
     use hex_lattice_contract::package_ui::{
         PACKAGE_UI_VERSION_V1, PackageUiCurveNodeBinding, PackageUiCurvePlot, PackageUiItem,
         PackageUiSchema, PackageUiSection, UI_CAP_CURVE_PLOT, UI_CAP_SPECTRUM_OVERLAY,
@@ -1065,35 +1065,29 @@ fn eq_and_eq8_packages_pass_biquad_oracle_curve_schema_stale_band_refusal_and_ze
 
     let lib_dir = tmp.path().join("library");
     let catalog = DevicePackageCatalog::open_and_recover(&lib_dir).unwrap();
-    let mut defs = Vec::new();
-    for (src, type_id, display, band_count) in [
-        ("eq_v1.c", "hex.pkg.eq", "eq", 4u32),
-        ("eq8_v1.c", "hex.pkg.eq8", "eq8", 8u32),
-    ] {
-        let archive = build_package(
-            &tmp,
-            src,
-            type_id,
-            display,
-            DEVICE_KIND_AUDIO_EFFECT,
-            fx_caps,
-            token,
-        );
-        let rec = match catalog.install_file(&archive, &policy, None).unwrap() {
-            InstallOutcome::Installed(rec) => rec,
-            other => panic!("expected Installed for {display}, got {other:?}"),
-        };
-        let dylib = lib_dir
-            .join(&rec.generation_rel_dir)
-            .join(&rec.native_module_rel_path);
-        let def = InstalledPackageEffect::load_on_control(
-            &dylib,
-            rec.publisher_id.clone(),
-            hex_to_bytes32(&rec.package_sha256),
-        )
-        .unwrap();
-        defs.push((def, band_count));
-    }
+    let band_count = 4u32;
+    let archive = build_package(
+        &tmp,
+        "eq_v1.c",
+        "hex.pkg.eq",
+        "eq",
+        DEVICE_KIND_AUDIO_EFFECT,
+        fx_caps,
+        token,
+    );
+    let rec = match catalog.install_file(&archive, &policy, None).unwrap() {
+        InstallOutcome::Installed(rec) => rec,
+        other => panic!("expected Installed for eq, got {other:?}"),
+    };
+    let dylib = lib_dir
+        .join(&rec.generation_rel_dir)
+        .join(&rec.native_module_rel_path);
+    let def = InstalledPackageEffect::load_on_control(
+        &dylib,
+        rec.publisher_id.clone(),
+        hex_to_bytes32(&rec.package_sha256),
+    )
+    .unwrap();
 
     let tuning = TuningTable::default();
     let input_signal: Vec<[f32; 2]> = (0..128)
@@ -1106,192 +1100,190 @@ fn eq_and_eq8_packages_pass_biquad_oracle_curve_schema_stale_band_refusal_and_ze
         })
         .collect();
 
-    for (def, band_count) in &defs {
-        // Patch band 1 gain to +6 dB and band 2 gain to -4.5 dB via canonical patch_parameter.
-        let mut state = def.default_state().unwrap();
-        state = def
-            .patch_parameter(
-                &state,
-                ParameterId::from_static(12),
-                ParameterValue::Float(6.0),
-            )
-            .unwrap();
-        state = def
-            .patch_parameter(
-                &state,
-                ParameterId::from_static(22),
-                ParameterValue::Float(-4.5),
-            )
-            .unwrap();
-        // Dynamic/removed band parameter ID refuses explicitly.
-        assert!(
-            def.patch_parameter(
-                &state,
-                ParameterId::from_static(999),
-                ParameterValue::Float(1.0)
-            )
-            .is_err()
-        );
+    // Patch band 1 gain to +6 dB and band 2 gain to -4.5 dB via canonical patch_parameter.
+    let mut state = def.default_state().unwrap();
+    state = def
+        .patch_parameter(
+            &state,
+            ParameterId::from_static(12),
+            ParameterValue::Float(6.0),
+        )
+        .unwrap();
+    state = def
+        .patch_parameter(
+            &state,
+            ParameterId::from_static(22),
+            ParameterValue::Float(-4.5),
+        )
+        .unwrap();
+    // Dynamic/removed band parameter ID refuses explicitly.
+    assert!(
+        def.patch_parameter(
+            &state,
+            ParameterId::from_static(999),
+            ParameterValue::Float(1.0)
+        )
+        .is_err()
+    );
 
-        // Validate reusable CurvePlot + SpectrumOverlay declarative schema (zero type-ID switch).
-        let descs = def.descriptors_for_state(&state).unwrap();
-        let nodes: Vec<PackageUiCurveNodeBinding> = (1..=*band_count)
-            .map(|b| PackageUiCurveNodeBinding {
-                node_id: b,
-                freq_parameter: ParameterId::from_static(b * 10 + 1),
-                gain_parameter: ParameterId::from_static(b * 10 + 2),
-                q_parameter: Some(ParameterId::from_static(b * 10 + 3)),
-                enable_parameter: Some(ParameterId::from_static(b * 10 + 4)),
-            })
-            .collect();
-        let curve_schema = PackageUiSchema {
-            ui_version: PACKAGE_UI_VERSION_V1,
-            required_capabilities: UI_CAP_CURVE_PLOT | UI_CAP_SPECTRUM_OVERLAY,
-            frame_width: 360.0,
-            sections: vec![PackageUiSection {
-                heading: "eq".into(),
-                columns: 1,
-                items: vec![PackageUiItem::CurvePlot(PackageUiCurvePlot {
-                    plot_id: 1,
-                    label: "response".into(),
-                    min_freq_hz: 20.0,
-                    max_freq_hz: 20_000.0,
-                    min_db: -24.0,
-                    max_db: 24.0,
-                    spectrum_overlay: true,
-                    nodes,
-                })],
-            }],
-        };
-        assert_eq!(curve_schema.validate(&descs), Ok(()));
+    // Validate reusable CurvePlot + SpectrumOverlay declarative schema (zero type-ID switch).
+    let descs = def.descriptors_for_state(&state).unwrap();
+    let nodes: Vec<PackageUiCurveNodeBinding> = (1..=band_count)
+        .map(|b| PackageUiCurveNodeBinding {
+            node_id: b,
+            freq_parameter: ParameterId::from_static(b * 10 + 1),
+            gain_parameter: ParameterId::from_static(b * 10 + 2),
+            q_parameter: Some(ParameterId::from_static(b * 10 + 3)),
+            enable_parameter: Some(ParameterId::from_static(b * 10 + 4)),
+        })
+        .collect();
+    let curve_schema = PackageUiSchema {
+        ui_version: PACKAGE_UI_VERSION_V1,
+        required_capabilities: UI_CAP_CURVE_PLOT | UI_CAP_SPECTRUM_OVERLAY,
+        frame_width: 360.0,
+        sections: vec![PackageUiSection {
+            heading: "eq".into(),
+            columns: 1,
+            items: vec![PackageUiItem::CurvePlot(PackageUiCurvePlot {
+                plot_id: 1,
+                label: "response".into(),
+                min_freq_hz: 20.0,
+                max_freq_hz: 20_000.0,
+                min_db: -24.0,
+                max_db: 24.0,
+                spectrum_overlay: true,
+                nodes,
+            })],
+        }],
+    };
+    assert_eq!(curve_schema.validate(&descs), Ok(()));
 
-        // Build oracle band table matching patched state.
-        let mut oracle_bands = Vec::new();
-        for b in 1..=*band_count {
-            let ParameterValue::Float(f) = def
-                .read_parameter(&state, ParameterId::from_static(b * 10 + 1))
-                .unwrap()
-            else {
-                panic!("float");
-            };
-            let ParameterValue::Float(g) = def
-                .read_parameter(&state, ParameterId::from_static(b * 10 + 2))
-                .unwrap()
-            else {
-                panic!("float");
-            };
-            let ParameterValue::Float(q) = def
-                .read_parameter(&state, ParameterId::from_static(b * 10 + 3))
-                .unwrap()
-            else {
-                panic!("float");
-            };
-            oracle_bands.push((f, g, q, true));
-        }
-
-        // Verify odd-block + rollback biquad PCM oracle across 44.1/48/96 kHz.
-        for sample_rate in [44_100u32, 48_000, 96_000] {
-            let ctx = DevicePreparationContext {
-                sample_rate,
-                tuning: &tuning,
-                resources: &EMPTY_DEVICE_RESOURCES,
-            };
-            let Some(PreparedProcessorFactory::Owned(factory)) =
-                def.prepare_runtime_factory(&state, &ctx).unwrap()
-            else {
-                panic!("owned factory");
-            };
-            let mut rt = factory.create_runtime().unwrap();
-            let mut actual = input_signal.clone();
-            let mut cursor = 0usize;
-            for chunk_len in [19usize, 37, 72] {
-                rt.begin_block();
-                rt.process_block(
-                    &mut actual[cursor..cursor + chunk_len],
-                    &EMPTY_DEVICE_RESOURCES,
-                );
-                rt.commit_block();
-                cursor += chunk_len;
-            }
-            // Verify rollback_block() on a separate instance rolls back Rust metadata cleanly.
-            let mut rollback_rt = factory.create_runtime().unwrap();
-            let mut scratch = input_signal[..19].to_vec();
-            rollback_rt.begin_block();
-            rollback_rt.process_block(&mut scratch, &EMPTY_DEVICE_RESOURCES);
-            rollback_rt.rollback_block();
-            assert!(rollback_rt.committed_is_quiescent());
-            let mut expected = input_signal.clone();
-            oracle_peaking_biquad(&mut expected, sample_rate, &oracle_bands);
-            for (idx, (a, e)) in actual.iter().zip(expected.iter()).enumerate() {
-                assert!(
-                    (a[0] - e[0]).abs() < 1e-4 && (a[1] - e[1]).abs() < 1e-4,
-                    "eq({band_count}) @ {sample_rate} Hz frame {idx}: actual={a:?} expected={e:?}"
-                );
-            }
-        }
-
-        // Save/reopen round-trip & zero callback allocations.
-        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-        let Created::Track(track) = editor
-            .execute(ProjectCommand::from(hex_project::TrackCommand::AddTrack {
-                name: "eq".into(),
-            }))
+    // Build oracle band table matching patched state.
+    let mut oracle_bands = Vec::new();
+    for b in 1..=band_count {
+        let ParameterValue::Float(f) = def
+            .read_parameter(&state, ParameterId::from_static(b * 10 + 1))
             .unwrap()
         else {
-            panic!("track");
+            panic!("float");
         };
-        let Created::Device(dev_id) = editor
-            .execute(ProjectCommand::from(
-                hex_project::DeviceCommand::InsertDevice {
-                    track,
-                    before: None,
-                    state: state.clone(),
-                },
-            ))
+        let ParameterValue::Float(g) = def
+            .read_parameter(&state, ParameterId::from_static(b * 10 + 2))
             .unwrap()
         else {
-            panic!("device");
+            panic!("float");
         };
-        let save_path = tmp.path().join(format!("eq_{band_count}.hexproj"));
-        hex_storage::save_new(&save_path, editor.project()).unwrap();
-        let reopened = hex_storage::load(&save_path).unwrap();
-        assert_eq!(reopened.device(dev_id).unwrap().state(), &state);
+        let ParameterValue::Float(q) = def
+            .read_parameter(&state, ParameterId::from_static(b * 10 + 3))
+            .unwrap()
+        else {
+            panic!("float");
+        };
+        oracle_bands.push((f, g, q, true));
+    }
 
-        let ctx48 = DevicePreparationContext {
-            sample_rate: 48_000,
+    // Verify odd-block + rollback biquad PCM oracle across 44.1/48/96 kHz.
+    for sample_rate in [44_100u32, 48_000, 96_000] {
+        let ctx = DevicePreparationContext {
+            sample_rate,
             tuning: &tuning,
             resources: &EMPTY_DEVICE_RESOURCES,
         };
         let Some(PreparedProcessorFactory::Owned(factory)) =
-            def.prepare_runtime_factory(&state, &ctx48).unwrap()
+            def.prepare_runtime_factory(&state, &ctx).unwrap()
         else {
             panic!("owned factory");
         };
         let mut rt = factory.create_runtime().unwrap();
-        let mut block = [[0.25f32, -0.25f32]; 64];
-        rt.begin_block();
-        rt.process_block(&mut block, &EMPTY_DEVICE_RESOURCES);
-        rt.commit_block();
-        #[cfg(feature = "allocation-probe")]
-        {
-            let measured = allocation_counter::measure(|| {
-                for _ in 0..32 {
-                    block.fill([0.25, -0.25]);
-                    rt.begin_block();
-                    rt.process_block(&mut block, &EMPTY_DEVICE_RESOURCES);
-                    rt.commit_block();
-                }
-            });
-            assert_eq!(
-                (
-                    measured.count_total,
-                    measured.bytes_total,
-                    measured.count_current,
-                    measured.bytes_current
-                ),
-                (0, 0, 0, 0)
+        let mut actual = input_signal.clone();
+        let mut cursor = 0usize;
+        for chunk_len in [19usize, 37, 72] {
+            rt.begin_block();
+            rt.process_block(
+                &mut actual[cursor..cursor + chunk_len],
+                &EMPTY_DEVICE_RESOURCES,
+            );
+            rt.commit_block();
+            cursor += chunk_len;
+        }
+        // Verify rollback_block() on a separate instance rolls back Rust metadata cleanly.
+        let mut rollback_rt = factory.create_runtime().unwrap();
+        let mut scratch = input_signal[..19].to_vec();
+        rollback_rt.begin_block();
+        rollback_rt.process_block(&mut scratch, &EMPTY_DEVICE_RESOURCES);
+        rollback_rt.rollback_block();
+        assert!(rollback_rt.committed_is_quiescent());
+        let mut expected = input_signal.clone();
+        oracle_peaking_biquad(&mut expected, sample_rate, &oracle_bands);
+        for (idx, (a, e)) in actual.iter().zip(expected.iter()).enumerate() {
+            assert!(
+                (a[0] - e[0]).abs() < 1e-4 && (a[1] - e[1]).abs() < 1e-4,
+                "eq({band_count}) @ {sample_rate} Hz frame {idx}: actual={a:?} expected={e:?}"
             );
         }
+    }
+
+    // Save/reopen round-trip & zero callback allocations.
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(ProjectCommand::from(hex_project::TrackCommand::AddTrack {
+            name: "eq".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let Created::Device(dev_id) = editor
+        .execute(ProjectCommand::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: state.clone(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("device");
+    };
+    let save_path = tmp.path().join(format!("eq_{band_count}.hexproj"));
+    hex_storage::save_new(&save_path, editor.project()).unwrap();
+    let reopened = hex_storage::load(&save_path).unwrap();
+    assert_eq!(reopened.device(dev_id).unwrap().state(), &state);
+
+    let ctx48 = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let Some(PreparedProcessorFactory::Owned(factory)) =
+        def.prepare_runtime_factory(&state, &ctx48).unwrap()
+    else {
+        panic!("owned factory");
+    };
+    let mut rt = factory.create_runtime().unwrap();
+    let mut block = [[0.25f32, -0.25f32]; 64];
+    rt.begin_block();
+    rt.process_block(&mut block, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    #[cfg(feature = "allocation-probe")]
+    {
+        let measured = allocation_counter::measure(|| {
+            for _ in 0..32 {
+                block.fill([0.25, -0.25]);
+                rt.begin_block();
+                rt.process_block(&mut block, &EMPTY_DEVICE_RESOURCES);
+                rt.commit_block();
+            }
+        });
+        assert_eq!(
+            (
+                measured.count_total,
+                measured.bytes_total,
+                measured.count_current,
+                measured.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
     }
 }
 
@@ -2774,7 +2766,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
     assert_eq!(custom_sine_rec.origin, PackageOrigin::User);
 
     // 4. App upgrade to v1.1.0:
-    // - installs 10 new factory v1.1.0 generations
+    // - installs 9 new factory v1.1.0 generations
     // - preserves the conflicting user-origin `hex.pkg.sine 1.1.0` without overwriting!
     // - preserves the user-pinned default on `hex.pkg.utility 1.0.0`!
     let report_upgrade = bootstrap_factory_library(
@@ -2784,7 +2776,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         FactoryBootstrapMode::StartupOrUpgrade,
         None,
     );
-    assert_eq!(report_upgrade.installed_count(), 10);
+    assert_eq!(report_upgrade.installed_count(), 9);
     assert_eq!(report_upgrade.preserved_user_conflicts(), 1);
     assert_eq!(
         catalog
@@ -2886,13 +2878,13 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    // 7. Generic catalog loader loads all 11 default factory devices purely from disk (zero hardcoded switches!).
+    // 7. Generic catalog loader loads all 10 default factory devices purely from disk (zero hardcoded switches!).
     let mut load_entries = Vec::new();
     for spec in FACTORY_LIBRARY_SPECS {
         let rec = catalog
             .default_generation_for(spec.type_id)
             .unwrap()
-            .expect("all 11 devices discoverable via catalog");
+            .expect("all 10 devices discoverable via catalog");
         load_entries.push(InstalledPackageLoadEntry {
             dylib_path: lib_dir
                 .join(&rec.generation_rel_dir)
@@ -2903,7 +2895,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         });
     }
     let bank = InstalledPackageRuntimeBank::load_on_control(&load_entries).unwrap();
-    assert_eq!(bank.effects().len(), 7);
+    assert_eq!(bank.effects().len(), 6);
     assert_eq!(bank.instruments().len(), 4);
     let eff_refs = bank.effect_refs();
     let inst_refs = bank.instrument_refs();

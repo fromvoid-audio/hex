@@ -72,7 +72,7 @@ pub(super) fn bounded_window(
 
 #[gpui::test]
 fn eq_graph_dominates_body_without_permanent_control_rails(cx: &mut TestAppContext) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, _editor, _root) = bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     for width in [880.0, 1262.0, 1500.0] {
@@ -97,7 +97,7 @@ fn eq_graph_dominates_body_without_permanent_control_rails(cx: &mut TestAppConte
 fn eq_axis_labels_are_logarithmic_nonoverlapping_and_keep_the_plot_hit_map(
     cx: &mut TestAppContext,
 ) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
@@ -162,7 +162,7 @@ fn eq_axis_labels_are_logarithmic_nonoverlapping_and_keep_the_plot_hit_map(
 fn eq_default_spectrum_intent_and_explicit_toggle_do_not_edit_or_fake_audio(
     cx: &mut TestAppContext,
 ) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let original = state.project.clone();
     let (handle, editor, _root) = bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -177,7 +177,7 @@ fn eq_default_spectrum_intent_and_explicit_toggle_do_not_edit_or_fake_audio(
         assert!(view.device_panel.spectrum_results.is_empty());
     });
     let toggle = visual
-        .debug_bounds(selector("eq8-spectrum", device))
+        .debug_bounds(selector("eq-spectrum", device))
         .unwrap();
     visual.simulate_click(toggle.center(), Modifiers::default());
     visual.run_until_parked();
@@ -234,7 +234,7 @@ fn eq_real_selectors_keep_popup_anchor_keyboard_cancel_and_canonical_history(
     cx: &mut TestAppContext,
 ) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
@@ -442,7 +442,7 @@ fn eq_long_numbers_channel_names_and_cut_slopes_fit_and_edit_through_real_contro
     cx: &mut TestAppContext,
 ) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
@@ -539,7 +539,7 @@ fn eq_long_numbers_channel_names_and_cut_slopes_fit_and_edit_through_real_contro
 
 #[gpui::test]
 fn visible_eq_capture_survives_focus_on_another_visible_eq(cx: &mut TestAppContext) {
-    let (service, _, track, first) = fixture(false);
+    let (service, _, track, first) = fixture();
     service
         .submit(Request::AddNativeDevice {
             track,
@@ -659,7 +659,7 @@ fn eq_spectrum_follows_the_installed_graph_during_pending_and_refused_publicatio
     use hex_engine::{AudioSourceContext, PreparedRevision, playback::Playback};
 
     let _guard = status_fixture_guard();
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let prepared = PreparedRevision::prepare(
         &state.project,
         &Default::default(),
@@ -776,7 +776,7 @@ fn eq_spectrum_follows_the_installed_graph_during_pending_and_refused_publicatio
     }
 
     let toggle = visual
-        .debug_bounds(selector("eq8-spectrum", device))
+        .debug_bounds(selector("eq-spectrum", device))
         .unwrap();
     visual.simulate_click(toggle.center(), Modifiers::default());
     visual.run_until_parked();
@@ -794,7 +794,7 @@ fn eq_spectrum_follows_the_installed_graph_during_pending_and_refused_publicatio
 fn both_visible_eq_curves_advance_from_real_fft_results_without_focus_stealing(
     cx: &mut TestAppContext,
 ) {
-    let (service, _, track, first) = fixture(false);
+    let (service, _, track, first) = fixture();
     service
         .submit(Request::AddNativeDevice {
             track,
@@ -916,7 +916,7 @@ fn both_visible_eq_curves_advance_from_real_fft_results_without_focus_stealing(
 fn visible_eq_bus_membership_follows_mounted_cards_and_panel_custody(cx: &mut TestAppContext) {
     for main in [false, true] {
         let cx = &mut cx.new_app();
-        let (service, _, track, _) = fixture(false);
+        let (service, _, track, _) = fixture();
         service
             .submit(Request::Edit(Command::from(
                 hex_project::TrackCommand::AddReturnTrack {
@@ -1021,7 +1021,7 @@ fn visible_eq_bus_membership_follows_mounted_cards_and_panel_custody(cx: &mut Te
 fn eq_visible_membership_focus_off_owner_changes_and_removal_use_one_real_control_channel(
     cx: &mut TestAppContext,
 ) {
-    let (service, _, track, first) = fixture(false);
+    let (service, _, track, first) = fixture();
     service
         .submit(Request::AddNativeDevice {
             track,
@@ -1093,7 +1093,7 @@ fn eq_visible_membership_focus_off_owner_changes_and_removal_use_one_real_contro
     });
     admit(&editor, cx, &mut callback);
     let hover = visual
-        .debug_bounds(selector("eq8-spectrum", second))
+        .debug_bounds(selector("eq-spectrum", second))
         .unwrap();
     visual.simulate_mouse_move(hover.center(), None, Modifiers::default());
     visual.run_until_parked();
@@ -1144,7 +1144,7 @@ fn eq_visible_membership_focus_off_owner_changes_and_removal_use_one_real_contro
         });
     }
     let toggle = visual
-        .debug_bounds(selector("eq8-spectrum", second))
+        .debug_bounds(selector("eq-spectrum", second))
         .unwrap();
     visual.simulate_click(toggle.center(), Modifiers::default());
     visual.run_until_parked();
@@ -1199,7 +1199,7 @@ fn eq_analyzer_status_closed_public_client_is_visible_without_changing_intent(
     cx: &mut TestAppContext,
 ) {
     let _status_fixture_guard = status_fixture_guard();
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let original = state.project.clone();
     let (handle, editor, _root) = bounded_window(cx, service, state, track);
     // Existing instrumented constructor owns real endpoint guards; it never
@@ -1253,7 +1253,7 @@ fn eq_analyzer_status_closed_public_client_is_visible_without_changing_intent(
 fn eq_analyzer_off_focus_retains_other_waiting_intent_and_unrelated_errors(
     cx: &mut TestAppContext,
 ) {
-    let (service, _, track, first) = fixture(false);
+    let (service, _, track, first) = fixture();
     service
         .submit(Request::AddNativeDevice {
             track,
@@ -1279,7 +1279,7 @@ fn eq_analyzer_off_focus_retains_other_waiting_intent_and_unrelated_errors(
     });
     visual.run_until_parked();
     let toggle = visual
-        .debug_bounds(selector("eq8-spectrum", second))
+        .debug_bounds(selector("eq-spectrum", second))
         .unwrap();
     let viewport = visual.update(|window, _| window.viewport_size());
     assert!(toggle.center().x > px(0.0) && toggle.center().x < viewport.width);
@@ -1296,9 +1296,7 @@ fn eq_analyzer_off_focus_retains_other_waiting_intent_and_unrelated_errors(
         cx.notify();
     });
     visual.run_until_parked();
-    let toggle = visual
-        .debug_bounds(selector("eq8-spectrum", first))
-        .unwrap();
+    let toggle = visual.debug_bounds(selector("eq-spectrum", first)).unwrap();
     visual.simulate_click(toggle.center(), Modifiers::default());
     visual.run_until_parked();
     visual.simulate_click(toggle.center(), Modifiers::default());
@@ -1369,7 +1367,7 @@ fn eq_native_bundled_font_test_context(cx: &mut TestAppContext) {
 fn eq_production_rail_screenshot_sizes_keep_controls_disjoint_and_slope_popup_operable(
     cx: &mut TestAppContext,
 ) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
@@ -1523,7 +1521,7 @@ fn eq_production_rail_screenshot_sizes_keep_controls_disjoint_and_slope_popup_op
 
 #[gpui::test]
 fn eq_review_selection_of_non_eq_retains_visible_public_capture_target(cx: &mut TestAppContext) {
-    let (service, _, track, eq) = fixture(false);
+    let (service, _, track, eq) = fixture();
     service
         .submit(Request::AddNativeDevice {
             track,
@@ -1603,7 +1601,7 @@ fn eq_review_new_and_open_empty_projects_retire_only_owned_analyzer_status(
             // variants must never force a replacement under existing windows.
             let cx = &mut cx.new_app();
             eprintln!("EQ document status variant: Open={open}, old status={status}");
-            let (service, state, track, device) = fixture(false);
+            let (service, state, track, device) = fixture();
             let (handle, editor, root) = bounded_window(cx, service, state, track);
             let mut backend_owners = None;
             if status == "closed" {
@@ -1626,7 +1624,7 @@ fn eq_review_new_and_open_empty_projects_retire_only_owned_analyzer_status(
             visual.run_until_parked();
             if status != "closed" {
                 let toggle = visual
-                    .debug_bounds(selector("eq8-spectrum", device))
+                    .debug_bounds(selector("eq-spectrum", device))
                     .unwrap();
                 visual.simulate_click(toggle.center(), Modifiers::default());
                 visual.simulate_click(toggle.center(), Modifiers::default());
@@ -1692,7 +1690,7 @@ fn eq_review_new_and_open_empty_projects_retire_only_owned_analyzer_status(
 
 #[gpui::test]
 fn eq_review_boundary_node_outer_hit_wins_but_blank_axis_never_creates(cx: &mut TestAppContext) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
@@ -1811,7 +1809,7 @@ fn eq_status_review_setup_rate_and_pending_contexts_remain_distinct(cx: &mut Tes
     ] {
         let cx = &mut cx.new_app();
         eprintln!("EQ status context variant rate={rate}, setup={setup:?}");
-        let (service, state, track, device) = fixture(false);
+        let (service, state, track, device) = fixture();
         let before = state.project.clone();
         let (handle, editor, _root) = bounded_window(cx, service, state, track);
         // Existing guarded public control only: no CPAL, OS device, callback
@@ -1887,7 +1885,7 @@ fn eq_status_review_repeated_closed_endpoint_does_not_erase_newer_save_error(
     cx: &mut TestAppContext,
 ) {
     let _status_fixture_guard = status_fixture_guard();
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let before = state.project.clone();
     let (handle, editor, _root) = bounded_window(cx, service, state, track);
     let (mut output, backend) = headless_status_output();
@@ -1952,10 +1950,10 @@ fn eq_status_review_repeated_closed_endpoint_does_not_erase_newer_save_error(
 }
 
 #[gpui::test]
-fn eq_status_review_off_sparse_preserves_legacy_public_target_and_clears_own(
+fn eq_status_review_off_sparse_preserves_other_public_target_and_clears_own(
     cx: &mut TestAppContext,
 ) {
-    let (service, _, track, legacy) = fixture(true);
+    let (service, _, track, other) = fixture();
     service
         .submit(Request::AddNativeDevice {
             track,
@@ -1981,7 +1979,7 @@ fn eq_status_review_off_sparse_preserves_legacy_public_target_and_clears_own(
     });
     visual.run_until_parked();
     let toggle = visual
-        .debug_bounds(selector("eq8-spectrum", sparse))
+        .debug_bounds(selector("eq-spectrum", sparse))
         .unwrap();
     let viewport = visual.update(|window, _| window.viewport_size());
     assert!(toggle.center().x > px(0.0) && toggle.center().x < viewport.width);
@@ -1994,12 +1992,12 @@ fn eq_status_review_off_sparse_preserves_legacy_public_target_and_clears_own(
     let (mut control, mut callback) = hex_audio::spectrum_target::channel();
     let identity = hex_engine::PostNodeIdentity::new(
         hex_engine::ProcessorChainOwner::Track(track.value()),
-        legacy.value(),
-        hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
+        other.value(),
+        EQ_TYPE_ID,
     );
-    let (legacy_target, _) = control.select(identity, generation, 1, 48_000).unwrap();
+    let (other_target, _) = control.select(identity, generation, 1, 48_000).unwrap();
     callback.begin_block();
-    assert_eq!(callback.current(), Some(legacy_target));
+    assert_eq!(callback.current(), Some(other_target));
     editor.update(cx, |view, cx| {
         view.device_panel.eq_spectrum.test_channel = Some(control);
         cx.notify();
@@ -2018,18 +2016,18 @@ fn eq_status_review_off_sparse_preserves_legacy_public_target_and_clears_own(
                 .as_ref()
                 .unwrap()
                 .desired(),
-            Some(legacy_target),
-            "Off sparse selection cannot clear an independent legacy EQ8"
+            Some(other_target),
+            "Off sparse selection cannot clear an independent EQ"
         );
         assert_eq!(view.state.as_ref().unwrap().project, before);
     });
     assert_eq!(
         callback.current(),
-        Some(legacy_target),
-        "accepted legacy tap remains admitted"
+        Some(other_target),
+        "accepted other tap remains admitted"
     );
     let toggle = visual
-        .debug_bounds(selector("eq8-spectrum", sparse))
+        .debug_bounds(selector("eq-spectrum", sparse))
         .unwrap();
     visual.simulate_click(toggle.center(), Modifiers::default());
     visual.run_until_parked();
@@ -2056,7 +2054,7 @@ fn eq_status_review_off_sparse_preserves_legacy_public_target_and_clears_own(
         assert_eq!(targets.len(), 1, "Off removes only its own target");
         assert_eq!(
             targets.find(identity).map(|(_, target)| target),
-            Some(legacy_target)
+            Some(other_target)
         );
         assert!(view.audio.is_none());
         assert_eq!(view.state.as_ref().unwrap().project, before);
@@ -2074,7 +2072,7 @@ fn recovery_retires_endpoint_status(cx: &mut TestAppContext, setup_failure: bool
     let mut completed = 0;
     for unrelated in [false, true] {
         let cx = &mut cx.new_app();
-        let (service, state, track, device) = fixture(false);
+        let (service, state, track, device) = fixture();
         let before = state.project.clone();
         let (handle, editor, _root) = bounded_window(cx, service, state, track);
         let (mut output, backend) = headless_status_output();
@@ -2194,7 +2192,7 @@ fn eq_status_recovery_retires_closed_endpoint_while_preserving_newer_error(
 
 #[gpui::test]
 fn eq_spectrum_grab_freezes_analyzed_tone_peak_and_pulls_down_a_bell_cut(cx: &mut TestAppContext) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = bounded_window(cx, service, state, track);
     let (control, _callback) = hex_audio::spectrum_target::channel();
     editor.update(cx, |view, cx| {

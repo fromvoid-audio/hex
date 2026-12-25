@@ -214,6 +214,52 @@ fn ordinary_factory_prepares_external_provider_union_with_live_arm() {
         "the actual factory admits the complete provider union"
     );
 }
+/// Live playback readies every parameter of a device, however many it has.
+#[test]
+fn an_eq_with_every_node_prepares_all_of_its_live_parameters() {
+    use hex_devices::eq::{EqState, MAX_NODES, Node, NodeId};
+    let mut eq = EqState::default();
+    for id in 1..=MAX_NODES as u64 {
+        eq.add(Node::new(NodeId::new(id).unwrap(), 1_000.0, 3.0, 0).unwrap())
+            .unwrap();
+    }
+    let (mut editor, _, device) = fixture();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: eq.encode().unwrap(),
+            },
+        ))
+        .unwrap();
+    let targets = global_native_parameter_targets(editor.project()).unwrap();
+    let parameters = targets
+        .iter()
+        .filter(|target| matches!(target.target(), DeviceAutomationTarget::Parameter(_)))
+        .count();
+    let registry = hex_devices::native_registry().unwrap();
+    let instruments = hex_devices::native_instrument_registry().unwrap();
+    let media = std::collections::BTreeMap::new();
+    let program = prepare_with_registry_inputs_and_external(
+        editor.project().device(device).unwrap(),
+        &registry,
+        None,
+        &targets,
+    )
+    .unwrap();
+    assert_eq!(program.parameter_ids().len(), parameters);
+    crate::compile::project_with_source_bank(
+        editor.project(),
+        crate::compile::SourceBank::Resident(&media),
+        crate::compile::CompileOptions {
+            sine_table: Some(std::sync::Arc::new(crate::SineTable::new())),
+            external_inputs: &targets,
+            ..crate::compile::CompileOptions::new(&registry, &instruments)
+        },
+    )
+    .unwrap();
+}
+
 #[test]
 fn canonical_input_target_resolves_each_effect_owner_and_exact_current_value_domains() {
     let (mut editor, track, device) = fixture();

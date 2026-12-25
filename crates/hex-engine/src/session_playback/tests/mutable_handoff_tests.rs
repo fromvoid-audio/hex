@@ -1,9 +1,9 @@
 use super::*;
 
 #[test]
-fn held_eq8_audition_transfers_from_mutable_release_suffix_without_transferring_filter_history() {
+fn held_eq_audition_transfers_from_mutable_release_suffix_without_transferring_filter_history() {
     use hex_lattice::{ProcessorAuditionSelection, ProcessorChainOwner};
-    use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
+    use hex_lattice_contract::{DeviceTypeId, ParameterValue};
 
     let id = DeviceTypeId::from_static("test.instrument.mutable.feedback");
     let definition = MutableFeedbackDefinition {
@@ -17,29 +17,30 @@ fn held_eq8_audition_transfers_from_mutable_release_suffix_without_transferring_
     let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
     let table = Arc::new(hex_devices::SineTable::new());
     let mut source_snapshot = with_test_instrument(&project(0.5, 0, 1 << 32), id, 0).snapshot();
-    let eq8_type = DeviceTypeId::from_static("hex.eq8");
-    let mut eq8_state =
-        crate::default_native_device_state_for_class(crate::NativeDeviceClass::Effect, eq8_type)
-            .unwrap();
-    for parameter in [1, 41] {
-        eq8_state = crate::patch_native_device_parameter_for_class(
+    let eq_type = DeviceTypeId::from_static("hex.eq");
+    let mut eq_state = hex_devices::eq::test_support::banded_state();
+    for parameter in [
+        hex_devices::eq::test_support::enabled(0, 0),
+        hex_devices::eq::test_support::enabled(1, 0),
+    ] {
+        eq_state = crate::patch_native_device_parameter_for_class(
             crate::NativeDeviceClass::Effect,
-            &eq8_state,
-            ParameterId::from_static(parameter),
+            &eq_state,
+            parameter,
             ParameterValue::Bool(true),
         )
         .unwrap();
     }
-    let eq8_id = source_snapshot.next_id;
+    let eq_id = source_snapshot.next_id;
     source_snapshot.next_id += 1;
     source_snapshot.tracks[0].devices.push(DeviceSnapshot {
         modulation: Default::default(),
         parent: None,
         automation: Vec::new(),
         comparison: None,
-        id: eq8_id,
+        id: eq_id,
         bypassed: false,
-        state: eq8_state,
+        state: eq_state,
     });
     source_snapshot.tracks[0].instrument_position = Some(0);
     let source_project = legacy_project_from_snapshot(source_snapshot).unwrap();
@@ -66,8 +67,8 @@ fn held_eq8_audition_transfers_from_mutable_release_suffix_without_transferring_
         "independent source runtimes must begin with matching PCM"
     );
 
-    let identity = crate::PostNodeIdentity::new(ProcessorChainOwner::Track(1), eq8_id, eq8_type);
-    let selection = ProcessorAuditionSelection { index: 0, lane: 0 };
+    let identity = crate::PostNodeIdentity::new(ProcessorChainOwner::Track(1), eq_id, eq_type);
+    let selection = ProcessorAuditionSelection { index: 1, lane: 0 };
     assert!(previous.select_processor_audition(identity, Some(selection)));
     let mut auditioned = [[0.0; 2]; 16];
     let mut reference_auditioned = auditioned;

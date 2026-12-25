@@ -792,7 +792,7 @@ fn shutdown_returns_active_deferred_and_queued_graphs_for_control_drops() {
 fn stream_command_rejections_validate_generation_and_source_without_settling_fade() {
     let (mut control, mut callback) = channel(48_000).unwrap();
     let mut outcomes = wire_action_outcomes(&mut control, &mut callback);
-    let (playback, _) = super::tests::spectrum_eq8_graph_with_params(true, 0, -12.0, 1.0);
+    let (playback, _) = super::tests::spectrum_eq_graph_with_params(true, 0, -12.0, 1.0);
     let source = hex_engine::AudioSourceContext {
         project_generation: 7,
         editor_revision: 1,

@@ -47,13 +47,13 @@ fn metronome_fresh_seek_preserves_only_monitoring_after_accepted_exact_source_fe
         (true, false, true, false),
         (true, true, false, false),
     ] {
-        let (old, _) = fresh_spectrum_eq8_graph();
+        let (old, _) = fresh_spectrum_eq_graph();
         let old_source = Arc::clone(old.prepared_revision().unwrap());
         assert!(old_source.arrangement_seek_requires_preroll());
         let source = if same_source {
             Arc::clone(&old_source)
         } else {
-            Arc::clone(fresh_spectrum_eq8_graph().0.prepared_revision().unwrap())
+            Arc::clone(fresh_spectrum_eq_graph().0.prepared_revision().unwrap())
         };
         let mut oracle = metronome_prerolled_seek(Arc::clone(&source), 200);
         let mut expected = [[0.0; 2]; 128];
@@ -132,7 +132,7 @@ fn metronome_fresh_seek_preserves_only_monitoring_after_accepted_exact_source_fe
 #[test]
 fn metronome_rejected_fresh_seek_keeps_active_toggle_and_position() {
     for cancelled in [false, true] {
-        let (old, _) = fresh_spectrum_eq8_graph();
+        let (old, _) = fresh_spectrum_eq_graph();
         let source = Arc::clone(old.prepared_revision().unwrap());
         let candidate = metronome_prerolled_seek(source, 200);
         let (mut control, mut callback) = channel(48_000).unwrap();

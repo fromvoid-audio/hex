@@ -1,5 +1,5 @@
 //! Source-stamped lane edits use the ordinary worker publication and history.
-use hex_lattice_contract::{DeviceAutomationTarget, DeviceTypeId, ParameterId};
+use hex_lattice_contract::{DeviceAutomationTarget, ParameterId};
 use hex_project::{
     AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, Command, Created,
 };
@@ -18,7 +18,7 @@ fn event(service: &Service) -> Event {
     }
 }
 #[test]
-fn eq8_routing_lane_edits_preserve_base_value_history_and_refuse_stale_requests() {
+fn eq_routing_lane_edits_preserve_base_value_history_and_refuse_stale_requests() {
     let service = Service::new(48000, 16, 0).unwrap();
     event(&service);
     service
@@ -36,10 +36,7 @@ fn eq8_routing_lane_edits_preserve_base_value_history_and_refuse_stale_requests(
             hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
-                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                    "hex.eq8",
-                ))
-                .unwrap(),
+                state: hex_devices::eq::test_support::banded_state(),
             },
         )))
         .unwrap();

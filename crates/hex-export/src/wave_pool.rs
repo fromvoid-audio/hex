@@ -647,19 +647,18 @@ mod tests {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
-                    state: default_native_device_state(DeviceTypeId::from_static("hex.eq8"))
-                        .unwrap(),
+                    state: hex_devices::eq::test_support::banded_state(),
                 },
             ))
             .unwrap();
 
         let chains: [&[&str]; 6] = [
-            &["hex.eq8", "hex.compressor"],
+            &["hex.eq", "hex.compressor"],
             &["hex.filter", "hex.utility"],
-            &["hex.eq8", "hex.delay"],
+            &["hex.eq", "hex.delay"],
             &["hex.gate", "hex.compressor"],
             &["hex.filter", "hex.overdrive"],
-            &["hex.eq8", "hex.auto-pan"],
+            &["hex.eq", "hex.auto-pan"],
         ];
         let mut media = BTreeMap::new();
         let mut tracks = Vec::with_capacity(chains.len());

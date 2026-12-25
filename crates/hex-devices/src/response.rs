@@ -91,7 +91,7 @@ mod tests {
     fn registered_response_validates_frequencies_and_uses_prepared_eq() {
         let state = crate::native_registry()
             .unwrap()
-            .default_state(crate::eq8::EQ8_TYPE_ID)
+            .default_state(crate::eq::EQ_TYPE_ID)
             .unwrap();
         let response = native_effect_frequency_response(&state, 48_000, &[500.0, 1_000.0])
             .unwrap()

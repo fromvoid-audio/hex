@@ -190,7 +190,7 @@ fn comparison_target_device(
         return Some(found);
     }
 
-    // 2. Focused sibling device overlay (EQ / EQ8 ResponseGraph) or focused
+    // 2. Focused sibling device overlay (EQ ResponseGraph) or focused
     //    device card / non-text-editing descendant parameter control.
     view.device_panel
         .focused_device(window, cx)
@@ -217,7 +217,7 @@ fn comparison_shortcut(event: &gpui::KeyDownEvent) -> Option<ComparisonShortcut>
 impl EditorView {
     /// Handle `'` (toggle A/B) and `;` (copy active slot to inactive) comparison
     /// shortcuts in capture phase so they take precedence over any device
-    /// parameter adjustment (including sibling-mounted EQ/EQ8 response graphs,
+    /// parameter adjustment (including sibling-mounted EQ response graphs,
     /// dial drags, bar editors, and knobs), yielding only to text input fields,
     /// active Arrangement focal-point holds, and blocking modals.
     pub(in crate::editor) fn handle_device_comparison_key_down(

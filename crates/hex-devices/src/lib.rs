@@ -37,12 +37,10 @@ pub mod declick;
 pub mod delay;
 pub mod device_previews;
 pub mod device_view;
-pub mod drum_rack_drop;
-pub mod eq8;
-pub mod rack_template;
-pub use eq8::flexible as eq;
 pub mod drum_bus;
+pub mod drum_rack_drop;
 pub mod dyadra;
+pub mod eq;
 pub mod eq_three;
 pub mod erosion;
 pub mod external_audio_effect;
@@ -69,6 +67,7 @@ pub mod operator_state;
 pub mod operator_waveform;
 pub mod overdrive;
 pub mod phaser_flanger;
+pub mod rack_template;
 pub mod rattle;
 pub mod redux;
 pub mod reverb;
@@ -108,9 +107,8 @@ pub use installed::{
     publish_template_on_control,
 };
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 29] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = [
     &utility::UTILITY_DEFINITION,
-    &eq8::EQ8_DEFINITION,
     &eq::EQ_DEFINITION,
     &eq_three::EQ_THREE_DEFINITION,
     &channel_eq::CHANNEL_EQ_DEFINITION,

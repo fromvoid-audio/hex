@@ -1,8 +1,11 @@
-//! Actual prepared-callback allocation probe for transient EQ8 audition.
+//! Actual prepared-callback allocation probe for transient EQ audition.
 
 use allocation_counter::{AllocationInfo, measure};
 use hex_audio::prepared::{self, PublicationPolicy};
-use hex_devices::SineTable;
+use hex_devices::{
+    SineTable,
+    eq::test_support::{enabled, gain},
+};
 use hex_engine::{
     PreparedRevision,
     playback::{Playback, PlaybackCommand},
@@ -56,13 +59,13 @@ fn inherit_audition_oracle(
 }
 
 #[test]
-fn eq8_audition_begin_edit_release_hard_cancel_and_shutdown_are_callback_allocation_free()
+fn eq_audition_begin_edit_release_hard_cancel_and_shutdown_are_callback_allocation_free()
 -> Result<(), Box<dyn Error>> {
     audition_callback_allocations(false)
 }
 
 #[test]
-fn eq8_return_audition_begin_edit_release_hard_cancel_and_shutdown_are_callback_allocation_free()
+fn eq_return_audition_begin_edit_release_hard_cancel_and_shutdown_are_callback_allocation_free()
 -> Result<(), Box<dyn Error>> {
     audition_callback_allocations(true)
 }
@@ -71,7 +74,7 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
     let Created::Track(track) = editor.execute(Command::from(
         hex_project::TrackCommand::InsertTrackWithDevice {
-            name: "eq8 audition allocation".into(),
+            name: "eq audition allocation".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state()?,
@@ -115,36 +118,24 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
             state: operator_state,
         },
     ))?;
-    let mut state = hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.eq8"))?;
-    // EQ8 defaults to all bands disabled. Enable the tested band in both
+    let mut state = hex_devices::eq::test_support::banded_state();
+    // EQ defaults to all bands disabled. Enable the tested band in both
     // stereo banks so the callback admission test exercises valid DSP work.
-    for id in [1, 41] {
-        state = hex_engine::patch_native_device_parameter(
-            &state,
-            ParameterId::from_static(id),
-            ParameterValue::Bool(true),
-        )?;
+    for id in [enabled(0, 0), enabled(1, 0)] {
+        state = hex_engine::patch_native_device_parameter(&state, id, ParameterValue::Bool(true))?;
     }
     // A second nonneutral band makes normal cascade output distinguishable
     // from auditioning only band0; a single flat band is a weak audible oracle.
-    for id in [11, 51] {
-        state = hex_engine::patch_native_device_parameter(
-            &state,
-            ParameterId::from_static(id),
-            ParameterValue::Bool(true),
-        )?;
+    for id in [enabled(0, 2), enabled(1, 2)] {
+        state = hex_engine::patch_native_device_parameter(&state, id, ParameterValue::Bool(true))?;
     }
-    for id in [14, 54] {
-        state = hex_engine::patch_native_device_parameter(
-            &state,
-            ParameterId::from_static(id),
-            ParameterValue::Float(-9.0),
-        )?;
+    for id in [gain(0, 2), gain(1, 2)] {
+        state = hex_engine::patch_native_device_parameter(&state, id, ParameterValue::Float(-9.0))?;
     }
     let (owner, insertion) = if on_return {
         let Created::ReturnTrack(return_track) =
             editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
-                name: "eq8 audition return".into(),
+                name: "eq audition return".into(),
             }))?
         else {
             return Err("return missing".into());
@@ -173,7 +164,7 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
         )
     };
     let Created::Device(device) = editor.execute(insertion)? else {
-        return Err("eq8 device missing".into());
+        return Err("eq device missing".into());
     };
     let Created::Clip(clip) =
         editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -208,9 +199,9 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
     let identity = hex_engine::PostNodeIdentity::new(
         owner,
         device.value(),
-        DeviceTypeId::from_static("hex.eq8"),
+        DeviceTypeId::from_static("hex.eq"),
     );
-    let selection = hex_engine::ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = hex_engine::ProcessorAuditionSelection { index: 1, lane: 0 };
     // Oracles and construction stay outside measured callback scopes. Exact PCM
     // proves the typed target was actually selected, not merely requested.
     let mut oracle = Playback::try_from_prepared_with_session(Arc::clone(&first_revision))?;
@@ -264,11 +255,11 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
     let current_state = editor
         .project()
         .device(device)
-        .ok_or("eq8 device state missing after first edit")?
+        .ok_or("eq device state missing after first edit")?
         .state();
     let second_state = hex_engine::patch_native_device_parameter(
         current_state,
-        ParameterId::from_static(5),
+        hex_devices::eq::test_support::q(0, 0),
         ParameterValue::Float(2.0),
     )?;
     editor.execute(Command::from(
@@ -317,14 +308,14 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
     );
     assert!(output.iter().flatten().any(|value| value.abs() > 1.0e-6));
 
-    // Publish a real EQ8 gain edit while the transient target remains held.
+    // Publish a real EQ gain edit while the transient target remains held.
     let changed_state = hex_engine::patch_native_device_parameter(
         editor
             .project()
             .device(device)
-            .ok_or("eq8 device state missing")?
+            .ok_or("eq device state missing")?
             .state(),
-        ParameterId::from_static(4),
+        hex_devices::eq::test_support::gain(0, 0),
         ParameterValue::Float(6.0),
     )?;
     editor.execute(Command::from(

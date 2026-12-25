@@ -106,7 +106,6 @@ FACTORY_DEVICE_FILENAMES = frozenset({
     "hex.pkg.gate.hexdevice",
     "hex.pkg.auto_pan.hexdevice",
     "hex.pkg.eq.hexdevice",
-    "hex.pkg.eq8.hexdevice",
     "hex.pkg.sine.hexdevice",
     "hex.pkg.operator.hexdevice",
     "hex.pkg.fm4.hexdevice",
@@ -115,7 +114,7 @@ FACTORY_DEVICE_FILENAMES = frozenset({
 
 
 def stage_factory_devices(stage: Path, factory_dir: Path) -> dict:
-    """Validate and copy an offline 11-device factory .hexdevice library into the app bundle."""
+    """Validate and copy an offline 10-device factory .hexdevice library into the app bundle."""
     if factory_dir.is_symlink() or not factory_dir.is_dir():
         raise DeliveryError(f"factory devices directory is unavailable: {factory_dir}")
     manifest_src = factory_dir / FACTORY_DEVICES_MANIFEST

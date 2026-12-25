@@ -49,7 +49,7 @@ fn sparse_eq_output_gain_modulation_follows_the_exact_callback_samples_without_a
         device,
         OUTPUT_GAIN
     ));
-    assert!(!project_device_modulation_target_supported(
+    assert!(project_device_modulation_target_supported(
         editor.project(),
         device,
         MODE

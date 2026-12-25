@@ -49,7 +49,7 @@ fn build_dense_project(track_count: usize, grouped: bool) -> Arc<PreparedRevisio
         media.insert(asset, Audio::new(SAMPLE_RATE, frames).unwrap());
 
         for state in [
-            hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
+            hex_devices::eq::test_support::banded_state(),
             hex_devices::filter::DEFINITION.default_state().unwrap(),
             hex_devices::compressor::COMPRESSOR_DEFINITION
                 .default_state()
@@ -93,7 +93,7 @@ fn build_dense_project(track_count: usize, grouped: bool) -> Arc<PreparedRevisio
                 panic!("expected group");
             };
             for state in [
-                hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
+                hex_devices::eq::test_support::banded_state(),
                 hex_devices::compressor::COMPRESSOR_DEFINITION
                     .default_state()
                     .unwrap(),
@@ -207,7 +207,7 @@ fn main() {
     );
 
     for (name, track_count, grouped) in [
-        ("flat-64 (EQ8+Filter+Comp+Reverb)", 64, false),
+        ("flat-64 (EQ+Filter+Comp+Reverb)", 64, false),
         ("grouped-64->4-groups->4-returns (3 waves)", 64, true),
     ] {
         let revision = build_dense_project(track_count, grouped);

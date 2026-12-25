@@ -24,7 +24,7 @@ fn three_nodes(
     DeviceId,
     EqState,
 ) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());

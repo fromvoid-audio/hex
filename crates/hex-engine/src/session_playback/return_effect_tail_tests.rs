@@ -310,7 +310,7 @@ fn prepared_return_project_with_bus(
     Project::from_snapshot(snapshot).unwrap()
 }
 
-fn eq8_return_project(gain_db: f32, q: f32, kind: u32) -> Project {
+fn eq_return_project(gain_db: f32, q: f32, kind: u32) -> Project {
     let mut snapshot = super::tests::project(1.0, 0, 8 << 32).snapshot();
     let return_id = snapshot.next_id;
     snapshot.next_id += 1;
@@ -320,37 +320,37 @@ fn eq8_return_project(gain_db: f32, q: f32, kind: u32) -> Project {
             return_track: return_id,
             gain: 1.0,
         });
-    let mut state = hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap();
+    let mut state = hex_devices::eq::test_support::banded_state();
     for parameter in [
-        hex_devices::eq8::parameter::enabled(0, 0),
-        hex_devices::eq8::parameter::enabled(1, 0),
+        hex_devices::eq::test_support::enabled(0, 0),
+        hex_devices::eq::test_support::enabled(1, 0),
     ] {
-        state = hex_devices::eq8::EQ8_DEFINITION
+        state = hex_devices::eq::EQ_DEFINITION
             .patch_parameter(&state, parameter, ParameterValue::Bool(true))
             .unwrap();
     }
     for (parameter, value) in [
         (
-            hex_devices::eq8::parameter::gain(0, 0),
+            hex_devices::eq::test_support::gain(0, 0),
             ParameterValue::Float(gain_db),
         ),
         (
-            hex_devices::eq8::parameter::q(0, 0),
+            hex_devices::eq::test_support::q(0, 0),
             ParameterValue::Float(q),
         ),
         (
-            hex_devices::eq8::parameter::kind(0, 0),
+            hex_devices::eq::test_support::kind(0, 0),
             ParameterValue::Choice(kind),
         ),
     ] {
-        state = hex_devices::eq8::EQ8_DEFINITION
+        state = hex_devices::eq::EQ_DEFINITION
             .patch_parameter(&state, parameter, value)
             .unwrap();
     }
     snapshot.return_tracks.push(ReturnTrackSnapshot {
         pre_fader: false,
         id: return_id,
-        name: "eq8 return".into(),
+        name: "eq return".into(),
         gain: 1.0,
         muted: false,
         devices: vec![DeviceSnapshot {
@@ -865,9 +865,9 @@ fn unchanged_chain_inherits_history_once_without_a_duplicate_tail() {
 }
 
 #[test]
-fn eq8_return_parameter_edits_inherit_history_once_without_a_duplicate_tail() {
-    let mut previous = playback(&eq8_return_project(3.0, 1.0, 0));
-    let mut expected_previous = playback(&eq8_return_project(3.0, 1.0, 0));
+fn eq_return_parameter_edits_inherit_history_once_without_a_duplicate_tail() {
+    let mut previous = playback(&eq_return_project(3.0, 1.0, 0));
+    let mut expected_previous = playback(&eq_return_project(3.0, 1.0, 0));
     warm(&mut previous);
     warm(&mut expected_previous);
     assert!(!previous.return_chains[0].committed_range_is_quiescent(0..1));
@@ -875,7 +875,7 @@ fn eq8_return_parameter_edits_inherit_history_once_without_a_duplicate_tail() {
     let mut output = [[0.0; 2]; 128];
     let mut expected = output;
     for (gain_db, q, kind) in [(6.0, 1.0, 0), (6.0, 2.0, 0), (6.0, 2.0, 1)] {
-        let project = eq8_return_project(gain_db, q, kind);
+        let project = eq_return_project(gain_db, q, kind);
         let mut candidate = playback(&project);
         let mut expected_candidate = playback(&project);
         candidate.try_inherit_state_from(&mut previous).unwrap();
@@ -883,7 +883,7 @@ fn eq8_return_parameter_edits_inherit_history_once_without_a_duplicate_tail() {
             .try_inherit_state_from(&mut expected_previous)
             .unwrap();
         // Build the PCM oracle from the independently advanced old runtime,
-        // explicitly copying only the EQ8 history into the new settings.
+        // explicitly copying only the EQ history into the new settings.
         expected_candidate.return_chains[0].reset();
         expected_candidate.return_chains[0].inherit_from(&expected_previous.return_chains[0]);
         assert!(
@@ -904,7 +904,7 @@ fn eq8_return_parameter_edits_inherit_history_once_without_a_duplicate_tail() {
 
         candidate.render(&mut output).unwrap();
         expected_candidate.render(&mut expected).unwrap();
-        assert_eq!(output, expected, "retargeted Return EQ8 PCM oracle");
+        assert_eq!(output, expected, "retargeted Return EQ PCM oracle");
         assert!(output.iter().flatten().all(|sample| sample.is_finite()));
         assert!(output.iter().flatten().any(|sample| sample.abs() > 1.0e-6));
         previous = candidate;
@@ -913,19 +913,19 @@ fn eq8_return_parameter_edits_inherit_history_once_without_a_duplicate_tail() {
 }
 
 #[test]
-fn held_eq8_return_audition_survives_compatible_gain_q_and_filter_type_edits() {
+fn held_eq_return_audition_survives_compatible_gain_q_and_filter_type_edits() {
     use crate::PostNodeIdentity;
     use hex_lattice::{ProcessorAuditionSelection, ProcessorChainOwner};
 
-    let initial = eq8_return_project(3.0, 1.0, 0);
+    let initial = eq_return_project(3.0, 1.0, 0);
     let return_track = &initial.return_tracks()[0];
     let device_id = return_track.devices()[0].id().value();
     let identity = PostNodeIdentity::new(
         ProcessorChainOwner::Return(return_track.id().value()),
         device_id,
-        DeviceTypeId::from_static("hex.eq8"),
+        DeviceTypeId::from_static("hex.eq"),
     );
-    let selection = ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = ProcessorAuditionSelection { index: 1, lane: 0 };
     let mut previous = playback(&initial);
     warm(&mut previous);
     assert!(previous.select_processor_audition(identity, Some(selection)));
@@ -935,7 +935,7 @@ fn held_eq8_return_audition_survives_compatible_gain_q_and_filter_type_edits() {
     assert!(output.iter().flatten().any(|sample| sample.is_finite()));
 
     for (gain_db, q, kind) in [(6.0, 1.0, 0), (6.0, 2.0, 0), (6.0, 2.0, 1)] {
-        let mut candidate = playback(&eq8_return_project(gain_db, q, kind));
+        let mut candidate = playback(&eq_return_project(gain_db, q, kind));
         candidate.try_inherit_state_from(&mut previous).unwrap();
         assert!(
             candidate
@@ -943,7 +943,7 @@ fn held_eq8_return_audition_survives_compatible_gain_q_and_filter_type_edits() {
                 .slots()
                 .iter()
                 .all(Option::is_none),
-            "compatible EQ8 return retarget must not duplicate its current chain into a tail"
+            "compatible EQ return retarget must not duplicate its current chain into a tail"
         );
         assert!(candidate.processor_audition_is_active(identity, selection));
         candidate.render(&mut output).unwrap();
@@ -3895,7 +3895,7 @@ fn memoryless_utility_insert_before_existing_device_succeeds_seamlessly_on_track
         let prepare = |project: &Project| {
             Arc::new(PreparedRevision::prepare(project, &media, Arc::clone(&table), None).unwrap())
         };
-        let eq = crate::default_native_device_state(DeviceTypeId::from_static("hex.eq8")).unwrap();
+        let eq = hex_devices::eq::test_support::banded_state();
         let existing_track_device = match editor
             .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
@@ -3905,7 +3905,7 @@ fn memoryless_utility_insert_before_existing_device_succeeds_seamlessly_on_track
             .unwrap()
         {
             hex_project::Created::Device(id) => id,
-            _ => panic!("eq8"),
+            _ => panic!("eq"),
         };
         let existing_main_device = editor.project().main_devices()[0].id();
 

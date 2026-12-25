@@ -582,7 +582,7 @@ pub(in super::super) fn card(
 }
 
 impl EditorView {
-    /// Route plain `/` in capture phase to enable/disable selected EQ or EQ8
+    /// Route plain `/` in capture phase to enable/disable selected EQ
     /// nodes when their response graph has focus (whether mounted inline or in
     /// the sibling `DeviceOverlaysView`), leaving card-level `/` bypass intact
     /// when no EQ node is selected or focus is outside the graph.
@@ -635,21 +635,6 @@ impl EditorView {
             });
         if let Some(device) = eq_device {
             return super::super::eq_panel::toggle_selected_nodes_enabled(
-                self,
-                cx,
-                device,
-                !event.is_held,
-            );
-        }
-        let eq8_device = self
-            .device_panel
-            .eq8_graphs
-            .iter()
-            .find_map(|(&device, graph)| {
-                focused_in_panel(device, graph.entity_focus_handle(cx)).then_some(device)
-            });
-        if let Some(device) = eq8_device {
-            return super::super::eq8_panel::toggle_selected_bands_enabled(
                 self,
                 cx,
                 device,

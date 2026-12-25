@@ -1,8 +1,24 @@
 //! Sparse, bounded parametric EQ with stable authored node identities.
 //! Editing and the codec run on control; the runtime owns bounded, control-allocated DSP histories.
-use super::*;
+#[cfg(test)]
+use hex_lattice::PreparedOwnedProcessorRuntime;
+use hex_lattice::{
+    NativeDeviceDefinition, OutputTail, OwnedProcessorRuntime, ProcessorAuditionSelection,
+    StereoFrame, StereoMatrix,
+};
+use hex_lattice_contract::{
+    DeviceContractError, DeviceTypeId, MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE,
+    MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE, NativeDeviceMetadata, NativeDeviceState,
+    ParameterDescriptor, ParameterId, ParameterKind, ParameterPresentation, ParameterValue,
+};
+use std::any::Any as StdAny;
+use std::sync::Arc;
+
+pub mod eq8;
 mod runtime;
 mod state;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub use runtime::{EQ_RUNTIME_BYTES, EqRuntime, PreparedEq};
 pub use state::{AutomationLane, AutomationPoint, EqState, Node, NodeId, NodeKind, NodeParameter};
 
@@ -42,11 +58,45 @@ pub const MAX_POINTS: usize = 160;
 pub const EQ_STATE_VERSION: u32 = 1;
 pub const MODE: ParameterId = ParameterId::from_static(201);
 pub const OUTPUT_GAIN: ParameterId = ParameterId::from_static(202);
+const MIN_HZ: f32 = 20.0;
+const MAX_HZ: f32 = 20_000.0;
+const MAX_GAIN_DB: f32 = 24.0;
+const MIN_Q: f32 = 0.1;
+const MAX_Q: f32 = 18.0;
+const MAX_OUTPUT_GAIN: f32 = 16.0;
+const MODE_DESCRIPTOR: ParameterDescriptor = ParameterDescriptor {
+    id: MODE,
+    label: hex_lattice_contract::ParameterLabel::from_static("channel mode"),
+    kind: ParameterKind::Choice {
+        labels: &["stereo", "left/right", "mid/side"],
+    },
+    default: ParameterValue::Choice(0),
+    presentation: ParameterPresentation::Linear,
+};
+const OUTPUT_GAIN_DESCRIPTOR: ParameterDescriptor = ParameterDescriptor {
+    id: OUTPUT_GAIN,
+    label: hex_lattice_contract::ParameterLabel::from_static("output gain"),
+    kind: ParameterKind::Float {
+        min: 0.0,
+        max: MAX_OUTPUT_GAIN,
+        unit: Some("linear"),
+    },
+    default: ParameterValue::Float(1.0),
+    presentation: ParameterPresentation::LinearAmplitudeDecibels,
+};
+static DESCRIPTORS: [ParameterDescriptor; 2] = [MODE_DESCRIPTOR, OUTPUT_GAIN_DESCRIPTOR];
 const OUTPUT_GAIN_SEMANTICS: hex_lattice_contract::ParameterSemantics =
     hex_lattice_contract::ParameterSemantics {
         modulation: hex_lattice_contract::ParameterModulation::SampleRate,
         smoothing: hex_lattice_contract::ParameterSmoothing::DeviceManaged,
         ..crate::parameter_binding::SCALAR_ENVELOPE
+    };
+/// Routing follows every sample; a change of mode fades instead of clicking.
+const MODE_SEMANTICS: hex_lattice_contract::ParameterSemantics =
+    hex_lattice_contract::ParameterSemantics {
+        normalization: hex_lattice_contract::ParameterNormalization::Discrete,
+        stepping: hex_lattice_contract::ParameterStepping::Choice,
+        ..OUTPUT_GAIN_SEMANTICS
     };
 const KINDS: &[&str] = &[
     "bell",
@@ -112,7 +162,7 @@ impl NativeDeviceMetadata for EqDefinition {
         EQ_STATE_VERSION
     }
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
-        &DESCRIPTORS[200..]
+        &DESCRIPTORS
     }
     fn descriptors_for_state(
         &self,
@@ -132,25 +182,12 @@ impl NativeDeviceMetadata for EqDefinition {
         state: &NativeDeviceState,
         id: ParameterId,
     ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
-        use hex_lattice_contract::{
-            ParameterAccess as A, ParameterAutomation as E, ParameterChangeImpact as I,
-            ParameterModulation as M, ParameterNormalization as N, ParameterSemantics,
-            ParameterSmoothing as S, ParameterStepping as T,
-        };
         let settings = EqState::decode(state)?;
         if id == OUTPUT_GAIN {
             return Ok(Some(OUTPUT_GAIN_SEMANTICS));
         }
         if id == MODE {
-            return Ok(Some(ParameterSemantics {
-                access: A::ReadWrite,
-                normalization: N::Discrete,
-                stepping: T::Choice,
-                automation: E::DeviceArrangementEnvelope,
-                modulation: M::Unsupported,
-                smoothing: S::DeviceManaged,
-                change_impact: I::Structural,
-            }));
+            return Ok(Some(MODE_SEMANTICS));
         }
         let (node, field) = NodeId::from_parameter(id)?;
         let node = settings.node(node)?;
@@ -188,13 +225,13 @@ impl NativeDeviceMetadata for EqDefinition {
     ) -> Result<NativeDeviceState, DeviceContractError> {
         let mut settings = EqState::decode(state)?;
         if id == MODE {
-            DESCRIPTORS[200].validate(value)?;
+            MODE_DESCRIPTOR.validate(value)?;
             let ParameterValue::Choice(v) = value else {
                 return Err(DeviceContractError::InvalidParameterValue);
             };
             settings.mode = v as u8;
         } else if id == OUTPUT_GAIN {
-            DESCRIPTORS[201].validate(value)?;
+            OUTPUT_GAIN_DESCRIPTOR.validate(value)?;
             let ParameterValue::Float(v) = value else {
                 return Err(DeviceContractError::InvalidParameterValue);
             };

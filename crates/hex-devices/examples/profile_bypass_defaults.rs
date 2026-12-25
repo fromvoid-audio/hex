@@ -1,12 +1,12 @@
 //! Reproducible `--release` benchmark for `hex-lattice` default
 //! `process_bypassed_block` across all 8 stock effects that inherit it
-//! (`reverb`, `delay`, `chorus`, `shifter`, `limiter`, `eq8`, `filter`,
+//! (`reverb`, `delay`, `chorus`, `shifter`, `limiter`, `eq`, `filter`,
 //! `utility`), verifying bit-exact dry output and post-unbypass history.
 //!
 //! Run:
 //!   cargo run --release --locked -p hex-devices --example profile_bypass_defaults
 use hex_devices::{
-    chorus::CHORUS_DEFINITION, delay::DEFINITION as DELAY_DEFINITION, eq8::EQ8_DEFINITION,
+    chorus::CHORUS_DEFINITION, delay::DEFINITION as DELAY_DEFINITION, eq::EQ_DEFINITION,
     filter::DEFINITION as FILTER_DEFINITION, limiter::DEFINITION as LIMITER_DEFINITION,
     reverb::REVERB_DEFINITION, shifter::SHIFTER_DEFINITION,
 };
@@ -173,7 +173,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bench_device("chorus", &CHORUS_DEFINITION, rate, &source, &silent)?;
     bench_device("shifter", &SHIFTER_DEFINITION, rate, &source, &silent)?;
     bench_device("limiter", &LIMITER_DEFINITION, rate, &source, &silent)?;
-    bench_device("eq8", &EQ8_DEFINITION, rate, &source, &silent)?;
+    bench_device("eq", &EQ_DEFINITION, rate, &source, &silent)?;
     bench_device("filter", &FILTER_DEFINITION, rate, &source, &silent)?;
     Ok(())
 }

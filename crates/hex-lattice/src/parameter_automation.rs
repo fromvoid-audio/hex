@@ -9,7 +9,8 @@ use hex_lattice_contract::{
     ParameterSemantics, ParameterStepping, ParameterValue,
 };
 
-pub const MAX_AUTOMATION_LANES: usize = 256;
+/// Live playback readies every parameter, so a device may have a lane for each.
+pub const MAX_AUTOMATION_LANES: usize = hex_lattice_contract::MAX_PARAMETERS_PER_DEVICE;
 pub const MAX_AUTOMATION_POINTS: usize = 65_536;
 pub const MAX_AUTOMATION_POINTS_PER_LANE: usize = 1_024;
 const MAX_AUTOMATION_TOUCH_STEPS_PER_LANE: usize = 16_384;

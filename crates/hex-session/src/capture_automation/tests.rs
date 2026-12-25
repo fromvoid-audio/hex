@@ -1208,7 +1208,7 @@ fn captured_movements_follow_the_original_provider_across_replacement_and_undo()
         .unwrap()
     };
     let (mut editor, _, device, _) = make_project_with_utility_and_return();
-    let eq = hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.eq8")).unwrap();
+    let eq = hex_devices::eq::test_support::banded_state();
     for (target, replacement) in [
         (DeviceAutomationTarget::HostInputGain, eq),
         (DeviceAutomationTarget::Vst3 { parameter: 7 }, plugin(2)),

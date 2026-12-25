@@ -1,11 +1,7 @@
 use super::*;
 use hex_devices::eq::{EQ_TYPE_ID, EqState};
-fn fixture(legacy: bool) -> (Service, Arc<ViewState>, TrackId, DeviceId) {
-    fixture_for(if legacy {
-        hex_lattice_contract::DeviceTypeId::from_static("hex.eq8")
-    } else {
-        EQ_TYPE_ID
-    })
+fn fixture() -> (Service, Arc<ViewState>, TrackId, DeviceId) {
+    fixture_for(EQ_TYPE_ID)
 }
 fn fixture_for(
     kind: hex_lattice_contract::DeviceTypeId,
@@ -194,7 +190,7 @@ fn eq_x_removes_only_the_focused_band_and_preserves_history(cx: &mut TestAppCont
 fn eq_remove_key_history(cx: &mut TestAppContext, key: &str) {
     cx.update(super::super::super::bind_editor_keys);
     cx.update(hex_widgets::bind_numeric_control_keys);
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
@@ -280,7 +276,7 @@ fn eq_remove_key_history(cx: &mut TestAppContext, key: &str) {
 fn eq_backspace_refuses_pending_work_and_keeps_numeric_editing_local(cx: &mut TestAppContext) {
     cx.update(super::super::super::bind_editor_keys);
     cx.update(hex_widgets::bind_numeric_control_keys);
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
@@ -332,7 +328,7 @@ fn eq_backspace_refuses_pending_work_and_keeps_numeric_editing_local(cx: &mut Te
 fn eq_held_node_creation_clears_when_worker_retires_the_gesture(cx: &mut TestAppContext) {
     use hex_session::device_gesture::{GestureAck, GesturePhase, GestureRequest};
 
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
@@ -389,7 +385,7 @@ fn eq_held_node_creation_clears_when_worker_retires_the_gesture(cx: &mut TestApp
 
 #[gpui::test]
 fn eq_layout_contains_full_controls_without_overlap_at_supported_widths(cx: &mut TestAppContext) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
@@ -447,7 +443,7 @@ fn eq_layout_contains_full_controls_without_overlap_at_supported_widths(cx: &mut
             names.push(format!("eq-bank-{}-{i}", device.value()));
         }
         for prefix in [
-            "eq8-spectrum",
+            "eq-spectrum",
             "eq-spectrum-input",
             "eq-audition",
             "eq-grab-peak",
@@ -655,7 +651,7 @@ fn exercise_creation(
         .debug_bounds(selector("device-shell", device))
         .unwrap();
     assert!(
-        graph.size.width >= px(crate::device_composition::EQ8_FRAME_WIDTH * 0.7)
+        graph.size.width >= px(crate::device_composition::EQ_FRAME_WIDTH * 0.7)
             && graph.left() >= shell.left()
             && graph.right() <= shell.right(),
         "editable EQ graph must occupy the visible housing: graph={graph:?}, shell={shell:?}"
@@ -884,7 +880,7 @@ fn eq_notch_creation_escape_and_changed_source_cancel_without_reserving_identity
     creation_cancellation(cx, [0.5, 0.025]);
 }
 fn creation_cancellation(cx: &mut TestAppContext, origin: [f32; 2]) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let mut initial_next = state.project.next_identity();
     let (handle, editor, _root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -969,7 +965,7 @@ fn creation_cancellation(cx: &mut TestAppContext, origin: [f32; 2]) {
 fn eq_creation_outside_release_clamps_and_allocator_or_project_change_cancels(
     cx: &mut TestAppContext,
 ) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
@@ -1024,7 +1020,7 @@ fn eq_creation_outside_release_clamps_and_allocator_or_project_change_cancels(
 }
 #[gpui::test]
 fn eq_rendered_creation_drag_preserves_existing_lanes_and_history(cx: &mut TestAppContext) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     // Keep the complete EQ visible after the preceding instrument card.
@@ -1133,56 +1129,6 @@ fn eq_rendered_creation_drag_preserves_existing_lanes_and_history(cx: &mut TestA
     );
     assert!(editor.read_with(cx, |v, _| read(v, device).nodes[0].id) > replacement);
 }
-#[gpui::test]
-fn legacy_eq_upgrade_is_one_undoable_state_and_identity_transaction(cx: &mut TestAppContext) {
-    let (service, state, track, device) = fixture(true);
-    let original = state.project.device(device).unwrap().state().clone();
-    let cursor = state.project.next_identity();
-    let (handle, editor, _root) = graph_layout_tests::bounded_window(cx, service, state, track);
-    let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(1100.0), px(650.0)));
-    visual.run_until_parked();
-    let upgrade = visual.debug_bounds(selector("eq-upgrade", device)).unwrap();
-    visual.simulate_click(upgrade.center(), Modifiers::default());
-    pump_until(&editor, cx, |v| {
-        settled(v)
-            && v.state
-                .as_ref()
-                .unwrap()
-                .project
-                .device(device)
-                .unwrap()
-                .state()
-                .type_id()
-                == EQ_TYPE_ID
-    });
-    editor.read_with(cx, |v, _| {
-        assert_eq!(read(v, device).nodes.len(), 40);
-        assert_eq!(
-            v.state.as_ref().unwrap().project.next_identity(),
-            cursor + 40
-        );
-    });
-    editor.update(cx, |v, _| {
-        assert!(v.enqueue(Request::Undo));
-    });
-    pump_until(&editor, cx, |v| {
-        settled(v)
-            && v.state
-                .as_ref()
-                .unwrap()
-                .project
-                .device(device)
-                .unwrap()
-                .state()
-                == &original
-    });
-    assert_eq!(
-        editor.read_with(cx, |v, _| v.state.as_ref().unwrap().project.next_identity()),
-        cursor + 40
-    );
-}
-
 #[path = "eq_graph_layout_tests.rs"]
 pub(in crate::editor) mod graph_layout_tests;
 
@@ -1195,7 +1141,7 @@ mod marquee_tests;
 #[gpui::test]
 fn eq_node_controls_stay_bound_without_a_local_automation_editor(cx: &mut TestAppContext) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
@@ -1357,7 +1303,7 @@ fn eq_notch_hover_matches_creation_and_node_priority_at_narrow_and_wide_sizes(
     }
 
     cx.update(hex_widgets::bind_numeric_control_keys);
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     for (width, bank) in [(880.0, 1), (1500.0, 4)] {
@@ -1497,7 +1443,7 @@ fn eq_notch_hover_matches_creation_and_node_priority_at_narrow_and_wide_sizes(
 #[gpui::test]
 fn eq_notch_hint_retires_for_real_pending_work_and_invalid_numeric_draft(cx: &mut TestAppContext) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, _root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));

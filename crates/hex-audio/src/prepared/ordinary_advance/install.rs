@@ -155,7 +155,7 @@ impl Callback {
             next.playback.apply(PlaybackCommand::Stop);
         }
         let revision = next.revision;
-        // A held EQ8 selector normally follows the current pair
+        // A held EQ selector normally follows the current pair
         // through certified parameter retargets. If an active
         // instrument note forces its old processor chain into a
         // release tail, transfer only the transient selector to

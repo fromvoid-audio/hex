@@ -822,7 +822,7 @@ impl Render for HorizontalSlotFixture {
         }
         div().flex().child(
             crate::device_frame_with_panels(
-                vertical_device_name("eq8"),
+                vertical_device_name("eq"),
                 STYLE,
                 div(),
                 div(),

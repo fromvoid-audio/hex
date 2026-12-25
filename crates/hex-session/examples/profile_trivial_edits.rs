@@ -282,7 +282,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let generation = 0_u64;
 
     let utility = DeviceTypeId::new("hex.utility")?;
-    let eq8 = DeviceTypeId::new("hex.eq8")?;
+    let eq = DeviceTypeId::new("hex.eq")?;
 
     // 2 Return tracks with built-in effects.
     let mut return_ids = Vec::new();
@@ -371,7 +371,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         sampler_tracks.push(track);
     }
 
-    // 12 Audio tracks with resident 2.0s stereo audio clips + EQ8 + send.
+    // 12 Audio tracks with resident 2.0s stereo audio clips + EQ + send.
     let mut audio_tracks = Vec::new();
     for path in &audio_paths {
         let imported = run_ok(&service, Request::Import(path.clone()))?;
@@ -387,7 +387,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Request::AddNativeDevice {
                 track,
                 class: hex_engine::NativeDeviceClass::Effect,
-                type_id: Box::new(eq8),
+                type_id: Box::new(eq),
                 before: None,
             },
         )?;
@@ -470,7 +470,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let _ = &midi_tracks[11];
 
     println!(
-        "32-track realistic fixture: 8 Sampler (48k stereo PCM), 12 Audio (96k stereo WAV + EQ8), 12 MIDI (32 notes + Utility), 2 Returns, 48000 Hz, recovery journal enabled"
+        "32-track realistic fixture: 8 Sampler (48k stereo PCM), 12 Audio (96k stereo WAV + EQ), 12 MIDI (32 notes + Utility), 2 Returns, 48000 Hz, recovery journal enabled"
     );
     println!(
         "Warm-up: {WARMUP_ITERATIONS} iterations, Timed: {TIMED_ITERATIONS} iterations per operation"

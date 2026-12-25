@@ -107,7 +107,7 @@ fn open_response(mut event: Event, path: Option<std::path::PathBuf>, failed: boo
     event
 }
 
-fn eq8_project() -> (
+fn eq_project() -> (
     Arc<Project>,
     hex_project::TrackId,
     hex_project::DeviceId,
@@ -116,7 +116,7 @@ fn eq8_project() -> (
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let track = match editor
         .execute(Command::from(hex_project::TrackCommand::AddTrack {
-            name: "eq8 source".into(),
+            name: "eq source".into(),
         }))
         .expect("track")
     {
@@ -125,16 +125,16 @@ fn eq8_project() -> (
     };
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
-        hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
+        hex_lattice_contract::DeviceTypeId::from_static("hex.eq"),
     )
-    .expect("eq8 state");
+    .expect("eq state");
     let device = match editor
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
         }))
-        .expect("insert eq8")
+        .expect("insert eq")
     {
         hex_project::Created::Device(device) => device,
         other => panic!("unexpected device result: {other:?}"),
@@ -162,7 +162,7 @@ fn audio_track_arm_clears_when_the_track_is_removed_or_project_replaced(cx: &mut
         let service = Service::new(48_000, 8, 8_000_000).expect("test service");
         EditorView::new(window, cx, service, Err("offline test".into()))
     });
-    let (project, track, _, _) = eq8_project();
+    let (project, track, _, _) = eq_project();
     let mut edited = Editor::new((*project).clone(), 8).unwrap();
     edited
         .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
@@ -208,7 +208,7 @@ fn focused_return_and_track_io_menu_clear_on_removal_and_project_replace(cx: &mu
         let service = Service::new(48_000, 8, 8_000_000).expect("test service");
         EditorView::new(window, cx, service, Err("offline test".into()))
     });
-    let (base_project, track, _, _) = eq8_project();
+    let (base_project, track, _, _) = eq_project();
     let mut with_return = Editor::new((*base_project).clone(), 8).unwrap();
     with_return
         .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
@@ -263,13 +263,13 @@ fn spectrum_target_is_retired_when_detail_context_or_project_changes(cx: &mut Te
         let service = Service::new(48_000, 8, 8_000_000).expect("test service");
         EditorView::new(window, cx, service, Err("offline test".into()))
     });
-    let (project, track, device, other_track) = eq8_project();
+    let (project, track, device, other_track) = eq_project();
     let target = hex_audio::spectrum_target::SpectrumTarget {
         token: hex_audio::spectrum_worker::SpectrumTargetId(1),
         identity: hex_engine::PostNodeIdentity::new(
             hex_engine::ProcessorChainOwner::Track(track.value()),
             device.value(),
-            hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
+            hex_lattice_contract::DeviceTypeId::from_static("hex.eq"),
         ),
         project_generation: 1,
         activation_floor: 1,
@@ -279,7 +279,7 @@ fn spectrum_target_is_retired_when_detail_context_or_project_changes(cx: &mut Te
         identity: hex_engine::PostNodeIdentity::new(
             hex_engine::ProcessorChainOwner::Track(track.value()),
             device.value(),
-            hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
+            hex_lattice_contract::DeviceTypeId::from_static("hex.eq"),
         ),
         project_generation: 1,
         activation_floor: 1,
@@ -311,19 +311,19 @@ fn spectrum_target_is_retired_when_detail_context_or_project_changes(cx: &mut Te
             assert!(!view.processor_audition_target_is_visible_and_current(audition_target));
             view.selected_track = Some(track);
 
-            let mut without_eq8 = Editor::new((*project).clone(), 8).expect("editor");
-            without_eq8
+            let mut without_eq = Editor::new((*project).clone(), 8).expect("editor");
+            without_eq
                 .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
                     device,
                 )))
-                .expect("remove eq8");
-            view.state = Some(event(Arc::new(without_eq8.project().clone()), 2, false).state);
+                .expect("remove eq");
+            view.state = Some(event(Arc::new(without_eq.project().clone()), 2, false).state);
             assert!(!view.spectrum_target_is_visible_and_current(target));
             assert!(!view.processor_audition_target_is_visible_and_current(audition_target));
             view.state = Some(event(Arc::clone(&project), 3, false).state);
 
-            let mut replaced_eq8 = Editor::new((*project).clone(), 8).expect("editor");
-            replaced_eq8
+            let mut replaced_eq = Editor::new((*project).clone(), 8).expect("editor");
+            replaced_eq
                 .execute(Command::from(
                     hex_project::DeviceCommand::ReplaceDeviceState {
                         device,
@@ -334,8 +334,8 @@ fn spectrum_target_is_retired_when_detail_context_or_project_changes(cx: &mut Te
                         .expect("utility state"),
                     },
                 ))
-                .expect("replace eq8 type");
-            view.state = Some(event(Arc::new(replaced_eq8.project().clone()), 4, false).state);
+                .expect("replace eq type");
+            view.state = Some(event(Arc::new(replaced_eq.project().clone()), 4, false).state);
             assert!(!view.spectrum_target_is_visible_and_current(target));
             assert!(!view.processor_audition_target_is_visible_and_current(audition_target));
             view.state = Some(event(Arc::clone(&project), 5, false).state);

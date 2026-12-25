@@ -1,12 +1,11 @@
 //! EQ replaced EQ8. A song that holds an EQ8 opens with an EQ that sounds the
 //! same, or the conversion names the track whose sound can differ.
+use hex_devices::eq::eq8::{EQ8_TYPE_ID, Eq8State};
 use hex_devices::eq::{EQ_TYPE_ID, EqState, NodeId, NodeKind, NodeParameter};
-use hex_devices::eq8::{EQ8_DEFINITION, EQ8_TYPE_ID, parameter as p};
 use hex_engine::eq8_conversion::{Eq8Conversion, project_with_eq, unit_with_eq};
 use hex_engine::{Audio, Frame, PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice_contract::{
-    DeviceAutomationTarget as Target, NativeDeviceMetadata, NativeDeviceState, ParameterId,
-    ParameterValue as V,
+    DeviceAutomationTarget as Target, NativeDeviceState, ParameterId, ParameterValue as V,
 };
 use hex_project::{
     AssetId, AutomationInterpolation as Curve, AutomationPoint, AutomationReadSelection,
@@ -20,6 +19,8 @@ use std::{collections::BTreeMap, sync::Arc};
 
 const RATE: u32 = 8_000;
 const FRAMES: usize = 8_000;
+/// `eq8_recordings.txt` holds every 41st frame that the last EQ8 rendered.
+const STRIDE: usize = 41;
 
 struct Song {
     editor: Editor,
@@ -28,12 +29,46 @@ struct Song {
     device: DeviceId,
 }
 
+/// Parameter numbers of EQ8, as older projects store them.
+mod p {
+    use super::ParameterId;
+
+    const fn band(bank: u32, band: u32, field: u32) -> ParameterId {
+        ParameterId::from_static(bank * 40 + band * 5 + field + 1)
+    }
+    pub const fn enabled(bank: u32, index: u32) -> ParameterId {
+        band(bank, index, 0)
+    }
+    pub const fn kind(bank: u32, index: u32) -> ParameterId {
+        band(bank, index, 1)
+    }
+    pub const fn frequency(bank: u32, index: u32) -> ParameterId {
+        band(bank, index, 2)
+    }
+    pub const fn gain(bank: u32, index: u32) -> ParameterId {
+        band(bank, index, 3)
+    }
+    pub const fn q(bank: u32, index: u32) -> ParameterId {
+        band(bank, index, 4)
+    }
+    pub const OUTPUT_GAIN: ParameterId = ParameterId::from_static(202);
+}
+
 fn eq8(values: &[(ParameterId, V)]) -> NativeDeviceState {
-    values
-        .iter()
-        .fold(EQ8_DEFINITION.default_state().unwrap(), |state, (id, v)| {
-            EQ8_DEFINITION.patch_parameter(&state, *id, *v).unwrap()
-        })
+    let mut state = Eq8State::default();
+    for &(id, value) in values {
+        let index = id.value() as usize - 1;
+        let band = &mut state.banks[index / 40][index % 40 / 5];
+        match (index % 5, value) {
+            (0, V::Bool(value)) => band.enabled = value,
+            (1, V::Choice(value)) => band.kind = value as u8,
+            (2, V::Float(value)) => band.frequency_hz = value,
+            (3, V::Float(value)) => band.gain_db = value,
+            (4, V::Float(value)) => band.q = value,
+            _ => panic!("not a band parameter"),
+        }
+    }
+    state.encode().unwrap()
 }
 
 /// One band of every type, all switched on.
@@ -42,7 +77,7 @@ fn every_type() -> NativeDeviceState {
     for band in 0..8 {
         values.extend([
             (p::enabled(0, band), V::Bool(true)),
-            (p::kind(0, band), V::Choice(band as u32)),
+            (p::kind(0, band), V::Choice(band)),
             (p::frequency(0, band), V::Float(150.0 + 300.0 * band as f32)),
             (p::gain(0, band), V::Float(4.0)),
             (p::q(0, band), V::Float(0.8)),
@@ -123,23 +158,30 @@ impl Song {
         }
         output
     }
-    /// The difference over the whole song, relative to its level. Moving controls glide for a
+    /// The difference from the recorded EQ8, relative to its level. Moving controls glide for a
     /// few milliseconds, where the two devices are not identical.
-    fn difference(&self) -> f32 {
-        let old = self.render(self.editor.project());
-        let new = self.render(&self.convert().0);
-        let level = |frames: &mut dyn Iterator<Item = f32>| {
-            let (sum, count) = frames.fold((0.0, 0), |(sum, n), v| (sum + v * v, n + 1));
-            (sum / count as f32).sqrt()
-        };
-        let song = level(&mut old.iter().flatten().copied());
-        assert!(song > 0.01);
-        let mut difference = old
-            .iter()
+    fn difference(&self, recording: &str) -> f32 {
+        let old: Vec<f32> = include_str!("eq8_recordings.txt")
+            .lines()
+            .find_map(|line| line.strip_prefix(recording)?.strip_prefix(' '))
+            .expect("recording")
+            .split(' ')
+            .map(|word| f32::from_bits(u32::from_str_radix(word, 16).unwrap()))
+            .collect();
+        let new: Vec<f32> = self
+            .render(&self.convert().0)
+            .into_iter()
+            .step_by(STRIDE)
             .flatten()
-            .zip(new.iter().flatten())
-            .map(|(a, b)| a - b);
-        level(&mut difference) / song
+            .collect();
+        assert_eq!(old.len(), new.len());
+        let level = |values: &[f32]| {
+            (values.iter().map(|v| v * v).sum::<f32>() / values.len() as f32).sqrt()
+        };
+        let song = level(&old);
+        assert!(song > 0.01);
+        let difference: Vec<_> = old.iter().zip(&new).map(|(a, b)| a - b).collect();
+        level(&difference) / song
     }
 }
 
@@ -229,7 +271,7 @@ fn an_eq8_with_automation_and_modulation_opens_as_an_eq_that_sounds_the_same() {
         );
         device.modulation = modulate(next, own(p::q(0, 7)));
     });
-    assert!(song.difference() < 0.04, "{}", song.difference());
+    assert!(song.difference("moving") < 0.04);
     let (project, report) = song.convert();
     assert_eq!(report.converted, 1);
     assert!(report.changed_sound.is_empty());
@@ -275,7 +317,7 @@ fn automated_filter_types_play_the_same_types() {
         (p::gain(0, 4), V::Float(6.0)),
     ]));
     let every = [0, 3, 4, 5, 6, 7];
-    for curve in [Curve::Step, Curve::Linear] {
+    for (curve, recording) in [(Curve::Step, "types-step"), (Curve::Linear, "types-linear")] {
         let points: Vec<_> = every
             .iter()
             .enumerate()
@@ -287,7 +329,7 @@ fn automated_filter_types_play_the_same_types() {
                 vec![lane(Target::Parameter(p::kind(0, 4)), &points)],
             );
         });
-        assert!(song.difference() < 0.04, "{}", song.difference());
+        assert!(song.difference(recording) < 0.04);
         let (project, report) = song.convert();
         assert!(report.changed_sound.is_empty());
         let lanes = project.device(song.device).unwrap().automation();
@@ -301,7 +343,7 @@ fn automated_filter_types_play_the_same_types() {
 
 #[test]
 fn an_eq8_that_does_not_move_sounds_identical() {
-    assert_eq!(Song::new(every_type()).difference(), 0.0);
+    assert_eq!(Song::new(every_type()).difference("still"), 0.0);
 }
 
 #[test]
@@ -334,13 +376,12 @@ fn a_shelf_that_moves_is_reported_and_keeps_its_authored_shape() {
         NodeKind::LowShelf
     );
     // While the automation holds the authored gain, nothing changes.
-    assert!(song.difference() < 0.04, "{}", song.difference());
+    assert!(song.difference("held-shelf") < 0.04);
 
     // A band that is off never sounds, so it needs no mention.
-    let off = EQ8_DEFINITION
-        .patch_parameter(&shelf, p::enabled(0, 1), V::Bool(false))
-        .unwrap();
-    song.edit(|device, _| device.state = off);
+    let mut off = Eq8State::decode(&shelf).unwrap();
+    off.banks[0][1].enabled = false;
+    song.edit(|device, _| device.state = off.encode().unwrap());
     assert!(song.convert().1.changed_sound.is_empty());
 }
 
@@ -391,7 +432,7 @@ fn modulation_from_another_device_and_automation_in_a_group_follow_the_eq() {
             },
         );
     });
-    assert!(song.difference() < 0.04, "{}", song.difference());
+    assert!(song.difference("peer") < 0.04);
 
     // The same EQ8 on a group, with a lane that a track inside writes for it.
     let Created::Track(group) = song

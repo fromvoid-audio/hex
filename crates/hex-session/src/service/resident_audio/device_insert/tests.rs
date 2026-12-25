@@ -3516,7 +3516,7 @@ fn nesting_an_existing_effect_waits_for_the_exact_audio_receipt() {
         install_candidate(&service, &fixture).state
     };
     insert("hex.saturator");
-    let original = insert("hex.eq8");
+    let original = insert("hex.eq");
     let parent = original.project.main_devices()[0].id();
     let device = original.project.main_devices()[1].id();
     service

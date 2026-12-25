@@ -11,8 +11,8 @@
 //! to a new value a few milliseconds differently.
 //!
 //! Drum pads never accepted an EQ8, so rack states need no conversion.
+use hex_devices::eq::eq8::EQ8_TYPE_ID;
 use hex_devices::eq::{EQ_TYPE_ID, EqState, NodeId, NodeKind, NodeParameter};
-use hex_devices::eq8::EQ8_TYPE_ID;
 use hex_lattice_contract::{
     DeviceAutomationTarget as Target, NativeDeviceState, ParameterId, ParameterValue,
 };

@@ -17,8 +17,8 @@ fn actual_callback_project_and_eq_capture_preserve_pcm_and_final_context_validat
     };
     let (capture, mut reader, reaper) = spawn_native_spectrum_worker(initial).unwrap();
     let (mut control, mut callback) = channel_with_spectrum(48_000, Some(capture)).unwrap();
-    let (playback, identity) = super::tests::spectrum_eq8_graph_with_params(true, 0, -12.0, 1.0);
-    let (mut reference, _) = super::tests::spectrum_eq8_graph_with_params(true, 0, -12.0, 1.0);
+    let (playback, identity) = super::tests::spectrum_eq_graph_with_params(true, 0, -12.0, 1.0);
+    let (mut reference, _) = super::tests::spectrum_eq_graph_with_params(true, 0, -12.0, 1.0);
     let revision = control
         .publish_with_policy_and_context_generation(
             playback,
@@ -247,7 +247,7 @@ fn reference_player_and_master_spectrum_capture_concurrently_without_callback_al
     let (capture, mut reader, reaper) = spawn_native_spectrum_worker(initial).unwrap();
     reader.set_worker_active(true);
     let (mut control, mut callback) = channel_with_spectrum(rate, Some(capture)).unwrap();
-    let (playback, _) = super::tests::spectrum_eq8_graph_with_params(true, 0, 0.0, 1.0);
+    let (playback, _) = super::tests::spectrum_eq_graph_with_params(true, 0, 0.0, 1.0);
     let revision = control
         .publish_with_policy_and_context_generation(
             playback,

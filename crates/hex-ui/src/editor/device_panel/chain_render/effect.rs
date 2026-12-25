@@ -436,20 +436,6 @@ pub(in crate::editor::device_panel) fn effect_body(
             device_view,
             sample_rate,
         )
-    } else if panel.as_str() == Ok("hex.eq8") {
-        let sample_rate = view
-            .state
-            .as_ref()
-            .map_or(48_000, |state| state.project.sample_rate());
-        eq8_panel::render_body(
-            view,
-            cx,
-            device_id,
-            owner,
-            device.state(),
-            device_view,
-            sample_rate,
-        )
     } else {
         let body = if let Some(schema) = package_panel::installed_schema(device_view.type_id) {
             let snapshot = view.device_panel.package_snapshots.get(&device_id).cloned();

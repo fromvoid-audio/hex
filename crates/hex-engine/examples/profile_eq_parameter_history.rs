@@ -1,4 +1,4 @@
-//! Registered EQ8 compatible parameter-handoff profiler; headless, not a device deadline.
+//! Registered EQ compatible parameter-handoff profiler; headless, not a device deadline.
 use hex_devices::SineTable;
 use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
@@ -11,7 +11,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let block: usize = args.first().map_or(Ok(128), |s| s.parse())?;
     let samples: usize = args.get(1).map_or(Ok(2_000), |s| s.parse())?;
     if args.len() > 2 || !matches!(block, 128 | 256) || !(100..=20_000).contains(&samples) {
-        return Err("usage: profile_eq8_parameter_history [128|256] [100..20000]".into());
+        return Err("usage: profile_eq_parameter_history [128|256] [100..20000]".into());
     }
     let (mut editor, device) = fixture()?;
     let table = Arc::new(SineTable::new());
@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .devices()
             .iter()
             .find(|d| d.id() == device)
-            .ok_or("missing eq8")?
+            .ok_or("missing eq")?
             .state()
             .clone();
         for (id, value) in [
@@ -108,6 +108,7 @@ fn report(phase: &str, block: usize, samples: usize, values: &mut [u128], checks
 }
 
 fn fixture() -> Result<(Editor, DeviceId), Box<dyn Error>> {
+    use hex_devices::eq::test_support as eq_id;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
     let Created::Track(track) =
         editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
@@ -125,31 +126,28 @@ fn fixture() -> Result<(Editor, DeviceId), Box<dyn Error>> {
             )?,
         },
     ))?;
-    let mut state = hex_engine::default_native_device_state_for_class(
-        hex_engine::NativeDeviceClass::Effect,
-        DeviceTypeId::from_static("hex.eq8"),
-    )?;
+    let mut state = hex_devices::eq::test_support::banded_state();
     for (id, value) in [
-        (1, ParameterValue::Bool(true)),
-        (3, ParameterValue::Float(1_200.0)),
-        (4, ParameterValue::Float(8.0)),
-        (5, ParameterValue::Float(1.2)),
+        (eq_id::enabled(0, 0), ParameterValue::Bool(true)),
+        (eq_id::frequency(0, 0), ParameterValue::Float(1_200.0)),
+        (eq_id::gain(0, 0), ParameterValue::Float(8.0)),
+        (eq_id::q(0, 0), ParameterValue::Float(1.2)),
     ] {
         state = hex_engine::patch_native_device_parameter_for_class(
             hex_engine::NativeDeviceClass::Effect,
             &state,
-            ParameterId::from_static(id),
+            id,
             value,
         )?;
     }
-    let Created::Device(eq8) =
+    let Created::Device(eq) =
         editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
         }))?
     else {
-        return Err("eq8 insertion returned another object".into());
+        return Err("eq insertion returned another object".into());
     };
     let Created::Clip(clip) =
         editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -168,5 +166,5 @@ fn fixture() -> Result<(Editor, DeviceId), Box<dyn Error>> {
         channel: 0,
         velocity: 100,
     }))?;
-    Ok((editor, eq8))
+    Ok((editor, eq))
 }

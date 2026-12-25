@@ -252,7 +252,7 @@ pub fn native_device_parameter_for_class(
 pub fn native_effect_supports_spectrum(kind: DeviceTypeId) -> bool {
     matches!(
         hex_devices::effect_panel_type(kind).as_str(),
-        Ok("hex.eq" | "hex.eq8" | "hex.filter")
+        Ok("hex.eq" | "hex.filter")
     )
 }
 
@@ -286,13 +286,8 @@ mod tests {
     fn catalog_and_batched_values_use_registered_metadata_and_current_state() {
         let catalog = native_device_catalog().unwrap();
         let registry = hex_devices::native_registry().unwrap();
-        // Legacy EQ8 remains restorable but is deliberately absent from the add menu.
-        let visible_ids = registry
-            .definitions()
-            .iter()
-            .map(|device| device.type_id())
-            .filter(|id| id.as_str() != Ok("hex.eq8"));
-        assert!(catalog.iter().map(|entry| entry.type_id).eq(visible_ids));
+        let registered = registry.definitions().iter().map(|device| device.type_id());
+        assert!(catalog.iter().map(|entry| entry.type_id).eq(registered));
         let utility = catalog.iter().find(|entry| entry.name == "mix").unwrap();
         let original = crate::default_native_device_state(utility.type_id).unwrap();
         let first = utility.parameters[0];
@@ -399,49 +394,49 @@ mod tests {
 
     #[test]
     fn prepared_frequency_response_uses_registered_effect_coefficients_and_channel_banks() {
-        let state = crate::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
+        let state = hex_devices::eq::test_support::banded_state();
         let flat = native_effect_frequency_response(&state, 48_000, &[500.0, 1_000.0, 2_000.0])
             .unwrap()
-            .expect("eq8 response");
+            .expect("eq response");
         assert!(
             flat.iter()
                 .flatten()
                 .all(|magnitude| (*magnitude - 1.0).abs() < 1e-6)
         );
 
-        let definition = &hex_devices::eq8::EQ8_DEFINITION;
+        let definition = &hex_devices::eq::EQ_DEFINITION;
         let mut changed = definition
             .patch_parameter(
                 &state,
-                hex_devices::eq8::parameter::MODE,
+                hex_devices::eq::test_support::MODE,
                 ParameterValue::Choice(1),
             )
             .unwrap();
         changed = definition
             .patch_parameter(
                 &changed,
-                hex_devices::eq8::parameter::enabled(1, 3),
+                hex_devices::eq::test_support::enabled(1, 3),
                 ParameterValue::Bool(true),
             )
             .unwrap();
         changed = definition
             .patch_parameter(
                 &changed,
-                hex_devices::eq8::parameter::frequency(1, 3),
+                hex_devices::eq::test_support::frequency(1, 3),
                 ParameterValue::Float(1_000.0),
             )
             .unwrap();
         changed = definition
             .patch_parameter(
                 &changed,
-                hex_devices::eq8::parameter::gain(1, 3),
+                hex_devices::eq::test_support::gain(1, 3),
                 ParameterValue::Float(6.0),
             )
             .unwrap();
         let response =
             native_effect_frequency_response(&changed, 48_000, &[500.0, 1_000.0, 2_000.0])
                 .unwrap()
-                .expect("eq8 response");
+                .expect("eq response");
         assert!(response[1][0] > 1.9);
         assert!((response[1][1] - 1.0).abs() < 1e-6);
         assert_eq!(

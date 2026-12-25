@@ -1,7 +1,7 @@
 //! Data-driven device gallery registry derived directly from `hex-devices`.
 //!
 //! Every shipped built-in native instrument, MIDI processor, and audio effect
-//! (plus legacy `hex.eq8` and the synthetic review states) is enumerated from
+//! (plus the synthetic review states) is enumerated from
 //! the canonical `hex-devices` catalog so newly registered built-in devices
 //! automatically appear in the native layout review without manual drift.
 use hex_devices::device_view::{
@@ -46,7 +46,6 @@ pub(in crate::gallery) enum CompositionKind {
     Sampler,
     Utility,
     StackedPlot,
-    Eq8,
     Eq,
     Compressor,
     PairedRails,
@@ -73,9 +72,7 @@ impl GalleryEntry {
             CompositionKind::Vector => device_composition::VECTOR_WIDTH,
             CompositionKind::Utility => device_composition::UTILITY_FRAME_WIDTH,
             CompositionKind::Rattle => device_composition::RATTLE_FRAME_WIDTH,
-            CompositionKind::Eq8 | CompositionKind::Eq | CompositionKind::Sampler => {
-                device_composition::EQ8_FRAME_WIDTH
-            }
+            CompositionKind::Eq | CompositionKind::Sampler => device_composition::EQ_FRAME_WIDTH,
             CompositionKind::Compressor => device_composition::COMPRESSOR_FRAME_WIDTH,
             CompositionKind::CenteredRails => match self.type_id.as_deref() {
                 Some("hex.limiter") => device_composition::LIMITER_FRAME_WIDTH,
@@ -109,7 +106,6 @@ impl GalleryEntry {
             CompositionKind::Sampler => (6, 2, 1),
             CompositionKind::Utility => (4, 6, 1),
             CompositionKind::StackedPlot => (3, 0, 1),
-            CompositionKind::Eq8 => (4, 8, 9),
             CompositionKind::Eq => (4, 9, 3),
             CompositionKind::Compressor | CompositionKind::PairedRails => (6, 0, 0),
             CompositionKind::CenteredRails => (3, 0, 0),
@@ -134,7 +130,6 @@ fn specialized_spec(type_id: &str) -> Option<(&'static str, &'static str, Compos
         }
         "hex.instrument.sampler" => Some(("sampler", "sampler", CompositionKind::Sampler)),
         "hex.utility" => Some(("utility", "mix", CompositionKind::Utility)),
-        "hex.eq8" => Some(("eq8", "eq8", CompositionKind::Eq8)),
         "hex.eq" => Some((EQ_KEY, "eq", CompositionKind::Eq)),
         "hex.saturator" => Some(("saturator", "saturator", CompositionKind::StackedPlot)),
         "hex.compressor" => Some(("compressor", "compressor", CompositionKind::Compressor)),
@@ -241,29 +236,10 @@ pub(in crate::gallery) fn gallery_entries() -> Vec<GalleryEntry> {
         );
     }
 
-    // 3. Built-in audio effects (including legacy `hex.eq8`, which remains in
-    //    `hex_devices::native_registry()` for historical projects).
+    // 3. Built-in audio effects.
     if let Ok(effects) = native_device_catalog_for_class(NativeDeviceClass::Effect) {
         for item in effects {
             if let Some(entry) = entry_from_catalog(item, EntryCategory::Effect) {
-                let is_eq = entry.key == EQ_KEY;
-                if is_eq
-                    && let Ok(eq8_id) = hex_devices::eq8::EQ8_TYPE_ID.as_str()
-                    && let Ok(eq8_params) =
-                        hex_devices::device_view::native_device_descriptors_for_class(
-                            NativeDeviceClass::Effect,
-                            hex_devices::eq8::EQ8_TYPE_ID,
-                        )
-                {
-                    entries.push(GalleryEntry {
-                        key: "eq8".into(),
-                        label: "eq8".into(),
-                        type_id: Some(eq8_id.to_owned()),
-                        category: EntryCategory::Effect,
-                        composition: CompositionKind::Eq8,
-                        parameter_count: eq8_params.len(),
-                    });
-                }
                 entries.push(entry);
             }
         }
@@ -312,7 +288,7 @@ mod tests {
 
         assert_eq!(
             gallery_effects, expected_effects,
-            "every built-in audio effect (including legacy hex.eq8) must appear in gallery"
+            "every built-in audio effect must appear in gallery"
         );
         assert_eq!(
             gallery_instruments, expected_instruments,
@@ -323,11 +299,7 @@ mod tests {
             "every built-in MIDI processor (including midi rack) must appear in gallery"
         );
 
-        // Every cataloged device type_id across all 3 classes + legacy hex.eq8 is present.
-        let present_ids: HashSet<&str> = entries
-            .iter()
-            .filter_map(|e| e.type_id.as_deref())
-            .collect();
+        // Every cataloged device type_id across all 3 classes is present.
         for (class, expected_category) in [
             (NativeDeviceClass::Instrument, EntryCategory::Instrument),
             (
@@ -345,10 +317,6 @@ mod tests {
                 assert_eq!(entry.category, expected_category, "{id}");
             }
         }
-        assert!(
-            present_ids.contains(hex_devices::eq8::EQ8_TYPE_ID.as_str().unwrap()),
-            "legacy hex.eq8 must remain covered in gallery"
-        );
 
         // Unique keys, unique type_ids, lowercase non-empty labels, positive finite widths.
         let mut keys = HashSet::new();
@@ -372,7 +340,7 @@ mod tests {
             .iter()
             .filter(|e| e.type_id.is_some() && e.composition != CompositionKind::GenericWrapped)
             .count();
-        assert_eq!(dedicated_count, 17);
+        assert_eq!(dedicated_count, 16);
         assert_eq!(entries[0].key, VECTOR_KEY);
     }
 }
