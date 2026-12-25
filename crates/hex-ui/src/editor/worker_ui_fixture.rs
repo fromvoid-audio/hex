@@ -676,6 +676,38 @@ mod tests {
         fixture.finish(cx);
     }
     #[gpui::test]
+    fn shift_space_moves_running_playback_to_the_cursor(cx: &mut TestAppContext) {
+        let mut fixture = section_fixture(cx);
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        for frame in [12_000, 60_000, 24_000] {
+            fixture.editor.update(&mut visual, |view, _| {
+                view.interaction.edit_cursor = Some(crate::editor::EditCursor::new(
+                    None,
+                    frame,
+                    view.project_generation,
+                ));
+            });
+            visual.simulate_keystrokes("shift-space");
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !fixture.editor.update(&mut visual, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "{:?}", view.error);
+                let status = view.audio_status().unwrap();
+                let position = status.position.load(Acquire);
+                status.playing.load(Acquire) && (frame..frame + 4_800).contains(&position)
+            }) {
+                assert!(Instant::now() < deadline, "{frame} never played");
+                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+                std::thread::yield_now();
+            }
+            fixture.editor.read_with(&visual, |view, _| {
+                assert_eq!(view.playback_start_frame(), frame);
+            });
+        }
+        fixture.finish(cx);
+    }
+
+    #[gpui::test]
     fn section_button_repeat_keeps_preparation_while_playing(cx: &mut TestAppContext) {
         let mut fixture = section_fixture(cx);
         let mut visual = VisualTestContext::from_window(fixture.handle, cx);
