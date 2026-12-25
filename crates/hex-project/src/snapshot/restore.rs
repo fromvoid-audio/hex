@@ -564,6 +564,7 @@ impl Project {
         project.loop_region = snapshot.loop_region;
         project.master_gain = snapshot.master_gain;
         project.target_gain_db = target_gain_db;
+        project.automation_write_style = snapshot.automation_write_style;
         for track in project.tracks() {
             for device in track
                 .devices()

@@ -1,6 +1,26 @@
 //! Editor request admission, clip-scope wrapping, and queue submission.
 use super::*;
 
+/// An edit that only moves the controls of devices already in place, which a
+/// running MIDI take can follow. The signal path and its clips stay as they are.
+fn is_device_control(request: &Request) -> bool {
+    use hex_project::DeviceCommand;
+    use hex_session::service::SamplerEdit;
+    match request {
+        Request::SamplerEdit(edit) => matches!(
+            edit,
+            SamplerEdit::Parameter(_) | SamplerEdit::Slice(_) | SamplerEdit::LoopRegion(_)
+        ),
+        Request::Edit(hex_project::Command::Device(command)) => matches!(
+            **command,
+            DeviceCommand::ReplaceDeviceState { .. }
+                | DeviceCommand::ReplaceDeviceStateWithIdentityReservation { .. }
+                | DeviceCommand::ReplaceDeviceModulation { .. }
+        ),
+        _ => false,
+    }
+}
+
 impl EditorView {
     pub(in crate::editor) fn enqueue(&mut self, request: Request) -> bool {
         if matches!(request, Request::Undo | Request::Redo) {
@@ -333,7 +353,10 @@ impl EditorView {
             self.error = Some("finish the automation touch before another project action".into());
             return false;
         }
+        let device_control =
+            self.midi_editor.recorder.permits_device_controls() && is_device_control(&request);
         if self.midi_editor.recorder.blocks_edits()
+            && !device_control
             && !own_midi_request
             && !concurrent_automation_request
         {

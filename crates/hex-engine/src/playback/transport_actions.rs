@@ -507,6 +507,12 @@ impl Playback {
             .ok_or(Invalid("midi capture session runtime is unavailable"))?
             .arm_midi_capture(binding, clock)
     }
+    /// Join the following renders into one delivered capture quantum.
+    pub fn begin_midi_capture_quantum(&mut self) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.begin_midi_capture_quantum();
+        }
+    }
     /// Negative-only current input/fault check for ending a take before Stop
     /// resets playback. Unlike the sealed render getter, this checks live input.
     pub fn midi_capture_finish_fault(
@@ -514,6 +520,12 @@ impl Playback {
         take_id: u64,
     ) -> Option<crate::midi_capture::MidiCaptureFault> {
         self.runtime.session()?.midi_capture_finish_fault(take_id)
+    }
+    /// Whether this graph holds the running take `take_id`.
+    pub fn midi_capture_carries(&self, take_id: u64) -> bool {
+        self.runtime
+            .session()
+            .is_some_and(|runtime| runtime.midi_capture_carries(take_id))
     }
     pub fn midi_capture_fault(
         &self,

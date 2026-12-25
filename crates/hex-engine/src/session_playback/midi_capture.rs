@@ -77,7 +77,7 @@ impl SessionPlayback {
             || !position_valid
         {
             return Err(Invalid(
-                "midi capture requires a playing resident arrangement or active console clip",
+                "midi capture requires a playing arrangement or active console clip",
             ));
         }
         let latency = u64::from(self.revision.arrangement().main_latency_frames());
@@ -87,7 +87,7 @@ impl SessionPlayback {
             .ok_or(Invalid("midi capture latency exceeds frame range"))?;
         if !self.capture_route_supported() {
             return Err(Invalid(
-                "midi capture requires a playing resident arrangement or active console clip",
+                "midi capture requires a playing arrangement or active console clip",
             ));
         }
         let route = self
@@ -110,7 +110,17 @@ impl SessionPlayback {
         self.clocks.playing
             && !self.handoff_policy.linear_arrangement_export
             && !self.handoff_policy.current_sampler_console
-            && !self.revision.contains_streamed_sources()
+    }
+    /// Join the renders of one host quantum into a single delivered batch.
+    /// Streamed audio can split a quantum, or hold it without rendering.
+    pub(crate) fn begin_midi_capture_quantum(&mut self) {
+        if let Some(keyboard) = self.live_input.computer_keyboard.as_mut() {
+            if let Some(capture) = keyboard.capture.as_mut() {
+                capture.begin_quantum();
+            }
+        } else {
+            self.foreign_arrangement.begin_capture_quantum();
+        }
     }
     pub(super) fn begin_midi_capture_render(&mut self, frames: usize) {
         let supported = self.capture_route_supported();
@@ -121,7 +131,7 @@ impl SessionPlayback {
             if !self.foreign_arrangement.has_capture() {
                 return;
             }
-            self.foreign_arrangement.invalidate_capture_render();
+            self.foreign_arrangement.hide_capture_render();
             let Some(binding) = self.foreign_arrangement.capture_binding() else {
                 return;
             };
@@ -170,7 +180,7 @@ impl SessionPlayback {
         let Some(keyboard) = self.live_input.computer_keyboard.as_mut() else {
             return;
         };
-        keyboard.invalidate_capture_render();
+        keyboard.hide_capture_render();
         let Some(capture) = keyboard
             .capture
             .as_ref()
@@ -349,6 +359,85 @@ impl SessionPlayback {
             return keyboard.capture.as_ref()?.faulted;
         }
         self.foreign_arrangement.capture_fault(take_id)
+    }
+    /// A replacement graph refuses a running take it cannot continue. The take
+    /// then stays with the graph that is already playing.
+    pub(super) fn midi_capture_blocks_inheritance(&self, previous: &Self) -> bool {
+        self.midi_capture_active()
+            || (previous.midi_capture_active() && !self.can_carry_midi_capture_from(previous))
+    }
+    /// Whether a running take continues on this unused candidate: the same
+    /// physical input plays the same instrument, at the same latency and loop.
+    pub(crate) fn can_carry_midi_capture_from(&self, previous: &Self) -> bool {
+        if !previous.capture_route_supported()
+            || self.handoff_policy.live_restart
+            || self.handoff_policy.linear_arrangement_export
+            || self.handoff_policy.current_sampler_console
+            || self.loop_region() != previous.loop_region()
+            || self.revision.arrangement().sample_rate()
+                != previous.revision.arrangement().sample_rate()
+            || self.revision.arrangement().main_latency_frames()
+                != previous.revision.arrangement().main_latency_frames()
+        {
+            return false;
+        }
+        match (
+            self.live_input.computer_keyboard.as_ref(),
+            previous.live_input.computer_keyboard.as_ref(),
+        ) {
+            (Some(next), Some(old)) => next.can_carry_capture_from(old),
+            (None, None) => self
+                .foreign_arrangement
+                .can_carry_capture_from(&previous.foreign_arrangement),
+            _ => false,
+        }
+    }
+    /// Move a running take once the session state has committed. The storage
+    /// changes owner whole, so notes already accepted in this host
+    /// quantum stay in its batch. Nothing is allocated or dropped.
+    pub(crate) fn carry_midi_capture_from(&mut self, previous: &mut Self) {
+        if !previous.midi_capture_active() {
+            return;
+        }
+        let capture = if let Some(keyboard) = self.live_input.computer_keyboard.as_mut() {
+            let Some(old) = previous.live_input.computer_keyboard.as_mut() else {
+                return;
+            };
+            std::mem::swap(&mut keyboard.capture, &mut old.capture);
+            keyboard.capture.as_deref_mut()
+        } else {
+            self.foreign_arrangement
+                .swap_capture(&mut previous.foreign_arrangement);
+            self.foreign_arrangement.capture_mut()
+        };
+        let Some(capture) = capture else {
+            return;
+        };
+        let Some(route) = capture.binding.and_then(|binding| {
+            self.route_state
+                .routes
+                .iter()
+                .position(|route| route.id == binding.track)
+        }) else {
+            capture.fail(MidiCaptureFault::RouteChanged);
+            return;
+        };
+        // The next render still verifies the route's owner and the input.
+        capture.route = route;
+    }
+    pub(crate) fn midi_capture_carries(&self, take_id: u64) -> bool {
+        self.live_input
+            .computer_keyboard
+            .as_ref()
+            .map_or(self.foreign_arrangement.capture_ref(), |keyboard| {
+                keyboard.capture.as_deref()
+            })
+            .is_some_and(|capture| {
+                capture.is_active()
+                    && capture
+                        .binding
+                        .is_some_and(|binding| binding.take_id == take_id)
+            })
     }
     pub(crate) fn midi_capture_active(&self) -> bool {
         self.live_input

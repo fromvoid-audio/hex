@@ -444,7 +444,7 @@ pub(super) fn render_parameter(
     let revision = view.state.as_ref().map_or(0, |state| state.revision);
     let generation = view.project_generation;
     let owner = cx.entity().downgrade();
-    let pending = view.edit_pending()
+    let pending = view.device_control_pending()
         || view.device_panel.gesture.snapshot().is_some()
         || !view.device_panel.gesture_barriers.is_empty()
         || view.device_panel.pending_values.contains_key(&key);
@@ -456,7 +456,7 @@ pub(super) fn render_parameter(
                         .state
                         .as_ref()
                         .is_some_and(|state| state.revision == revision)
-                    && !view.edit_pending()
+                    && !view.device_control_pending()
                     && view.device_panel.gesture.snapshot().is_none()
                     && view.device_panel.gesture_barriers.is_empty()
                     && !view.device_panel.pending_values.contains_key(&key)

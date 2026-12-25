@@ -517,6 +517,42 @@ fn reusable_chord_refuses_all_onsets_and_preserves_hardware_when_one_pitch_or_sl
 }
 
 #[test]
+fn a_key_the_instrument_cannot_sound_keeps_held_notes_and_the_input() {
+    let (project, track) = fixture();
+    let input = input();
+    let mut runtime =
+        ComputerKeyboardRuntime::prepare(&project, track, Arc::clone(&input)).unwrap();
+    let live = input.live_notes().unwrap();
+    let activation = live.current_activation_on_control().unwrap();
+    live.publish(activation, on(60, 80)).unwrap();
+    live.publish(activation, on(68, 95)).unwrap();
+    live.publish(activation, on(64, 80)).unwrap();
+    runtime.supported[(95 - 1) * 128 + 68] = false;
+    runtime.begin_block();
+    runtime.render(&mut [[0.0; 2]; 64], None).unwrap();
+    runtime.commit();
+    let mut held: Vec<_> = runtime
+        .primary
+        .iter()
+        .flatten()
+        .filter(|voice| voice.gate.is_none())
+        .map(|voice| voice.source)
+        .collect();
+    held.sort_by_key(|source| match source {
+        VoiceSource::Hardware { pitch, .. } => *pitch,
+        _ => u8::MAX,
+    });
+    assert!(matches!(
+        held[..],
+        [
+            VoiceSource::Hardware { pitch: 60, .. },
+            VoiceSource::Hardware { pitch: 64, .. }
+        ]
+    ));
+    assert!(live.same_current_activation(activation));
+}
+
+#[test]
 fn sustain_pedal_holds_native_instrument_note_across_note_off_until_pedal_release() {
     let (project, track) = fixture();
     let sustained_input = input();

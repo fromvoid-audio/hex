@@ -313,6 +313,12 @@ impl RuntimeRef<'_> {
             Self::Eligible(p) => p.midi_capture_finish_fault(take_id),
         }
     }
+    pub(super) fn midi_capture_carries(&self, take_id: u64) -> bool {
+        match self {
+            Self::Ordinary(p) => p.midi_capture_carries(take_id),
+            Self::Eligible(p) => p.midi_capture_carries(take_id),
+        }
+    }
     pub(super) fn midi_capture_fault(
         &self,
         take_id: u64,
@@ -532,6 +538,12 @@ impl RuntimeMut<'_> {
         match self {
             Self::Ordinary(p) => p.arm_midi_capture(binding, clock),
             Self::Eligible(p) => p.arm_midi_capture(binding, clock),
+        }
+    }
+    pub(super) fn begin_midi_capture_quantum(&mut self) {
+        match self {
+            Self::Ordinary(p) => p.begin_midi_capture_quantum(),
+            Self::Eligible(p) => p.begin_midi_capture_quantum(),
         }
     }
     pub(super) fn finish_midi_capture(

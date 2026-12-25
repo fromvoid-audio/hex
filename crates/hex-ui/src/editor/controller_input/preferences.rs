@@ -66,7 +66,8 @@ impl EditorView {
                         let restore = value.all_ports || !value.selected_ports().is_empty();
                         view.recording.controller_input.preferences.value = value;
                         if restore {
-                            view.refresh_controller_inputs(cx);
+                            view.recording.controller_input.ports_stale = true;
+                            view.refresh_changed_controller_ports(cx);
                         }
                     }
                     Err(error) => {

@@ -162,6 +162,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::SaveCurrentWithFormatUpgrade { .. }
         | Request::SaveDefaultTemplate
         | Request::ResetDefaultTemplate
+        | Request::SetAutomationWriteStyle { .. }
         | Request::SaveDevicePreset { .. }
         | Request::SaveChainPreset { .. }
         | Request::SaveDeviceUnitPreset { .. }

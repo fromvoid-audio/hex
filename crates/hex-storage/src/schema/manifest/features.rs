@@ -2,14 +2,14 @@
 //! and unified capability-manifest version gates.
 use super::capabilities::{
     contains_audio_clip_loop_lead_in, contains_auto_first_section,
-    contains_automation_curves_and_freeze, contains_automation_modes, contains_clap_device_state,
-    contains_device_bypass_automation, contains_device_chain_out_section,
-    contains_device_output_routes, contains_fade_endpoint_floors, contains_group_track_limit,
-    contains_linked_scene_placements, contains_main_mono, contains_midi_expression,
-    contains_midi_processor, contains_midi_processor_chain, contains_processing_bypass,
-    contains_project_target_gain, contains_reference_track, contains_session_follow_action,
-    contains_solo_lock, contains_track_focal_ranges, contains_track_io_routing,
-    contains_track_mark_types,
+    contains_automation_curves_and_freeze, contains_automation_modes,
+    contains_automation_write_style, contains_clap_device_state, contains_device_bypass_automation,
+    contains_device_chain_out_section, contains_device_output_routes,
+    contains_fade_endpoint_floors, contains_group_track_limit, contains_linked_scene_placements,
+    contains_main_mono, contains_midi_expression, contains_midi_processor,
+    contains_midi_processor_chain, contains_processing_bypass, contains_project_target_gain,
+    contains_reference_track, contains_session_follow_action, contains_solo_lock,
+    contains_track_focal_ranges, contains_track_io_routing, contains_track_mark_types,
 };
 use super::dto::ProjectDe;
 use crate::{CAPABILITY_MANIFEST_SCHEMA_VERSION, Project, StorageError};
@@ -302,6 +302,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         ManifestGate::Dto {
             refusal: "schemas before 159 cannot carry automation_modes",
             present: |project| !project.automation_modes.is_empty(),
+        },
+    ),
+    SchemaFeature::manifest(
+        "automation_write_style",
+        crate::AUTOMATION_WRITE_STYLE_SCHEMA_VERSION,
+        "older schema cannot save the automation write style",
+        contains_automation_write_style,
+        ManifestGate::Dto {
+            refusal: "schemas before 178 cannot carry automation_write_style",
+            present: |project| project.automation_write_style.is_some(),
         },
     ),
     SchemaFeature::legacy(

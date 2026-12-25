@@ -212,7 +212,13 @@ impl ComputerKeyboardRuntime {
         self.hardware_sustain = previous.hardware_sustain;
         self.scratch_hardware_sustain = previous.hardware_sustain;
         self.activation_epoch = previous.activation_epoch;
-        if let Some((next, old)) = self.capture.as_mut().zip(previous.capture.as_ref()) {
+        // A running take has already moved here with its own key order.
+        if let Some((next, old)) = self
+            .capture
+            .as_mut()
+            .filter(|capture| !capture.is_active())
+            .zip(previous.capture.as_ref())
+        {
             next.next_keys = old.next_keys;
             next.scratch_next_keys = old.next_keys;
         }

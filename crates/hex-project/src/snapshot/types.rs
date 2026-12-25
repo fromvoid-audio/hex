@@ -68,6 +68,7 @@ pub struct Snapshot {
     pub loop_region: Option<LoopRegion>,
     pub master_gain: f32,
     pub target_gain_db: Option<f32>,
+    pub automation_write_style: crate::AutomationWriteStyle,
     pub main_devices: Vec<DeviceSnapshot>,
     pub tempo_points: Vec<TempoPoint>,
     pub meter_points: Vec<MeterPoint>,

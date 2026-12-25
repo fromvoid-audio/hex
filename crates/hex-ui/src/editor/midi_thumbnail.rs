@@ -48,7 +48,7 @@ pub(super) fn rendered_notes(
 }
 
 /// Completed note rectangles of the note layer named `selector`, in logical
-/// pixels.
+/// pixels. Timeline grid lines can be black too, but fill the layer's height.
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) fn rendered_note_layer(
     visual: &mut gpui::VisualTestContext,
@@ -56,10 +56,16 @@ pub(super) fn rendered_note_layer(
 ) -> Vec<(gpui::Bounds<gpui::Pixels>, gpui::Background)> {
     let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
     let scale = visual.update(|window, _| window.scale_factor());
+    let layer_height = visual
+        .debug_bounds(selector)
+        .map_or(f32::INFINITY, |layer| f32::from(layer.size.height) * scale);
     visual
         .rendered_filled_quads(selector)
         .into_iter()
-        .filter(|(_, color)| *color == gpui::Background::from(gpui::rgb(0x000000)))
+        .filter(|(bounds, color)| {
+            *color == gpui::Background::from(gpui::rgb(0x000000))
+                && (f64::from(bounds.size.height) as f32) < layer_height - 1.0
+        })
         .map(|(bounds, color)| {
             (
                 gpui::Bounds::new(

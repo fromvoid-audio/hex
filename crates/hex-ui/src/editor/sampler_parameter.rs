@@ -273,7 +273,7 @@ impl EditorView {
         device: hex_project::DeviceId,
         parameter: SamplerParameter,
     ) -> Option<Target> {
-        if !parameter.is_source_frame() || self.edit_pending() {
+        if !parameter.is_source_frame() || self.device_control_pending() {
             self.error =
                 Some("sampler boundary is unavailable while another edit is pending".into());
             return None;
@@ -408,7 +408,7 @@ impl EditorView {
             device,
             SamplerParameter::SliceBaseNote,
         );
-        if !target.current(self) || self.edit_pending() {
+        if !target.current(self) || self.device_control_pending() {
             self.error = Some("sampler slice target changed or another edit is pending".into());
             return;
         }
@@ -474,7 +474,7 @@ impl EditorView {
             device,
             SamplerParameter::LoopStartFrame,
         );
-        if !target.current(self) || self.edit_pending() {
+        if !target.current(self) || self.device_control_pending() {
             self.error = Some("sampler loop target changed or another edit is pending".into());
             return;
         }
@@ -737,7 +737,7 @@ impl EditorView {
         }
     }
     pub(super) fn submit_sampler_parameter(&mut self, target: Target, value: f64) {
-        if !target.current(self) || self.edit_pending() {
+        if !target.current(self) || self.device_control_pending() {
             self.error = Some("sampler edit target changed or another edit is pending".into());
             return;
         }

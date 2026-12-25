@@ -502,10 +502,12 @@ impl Playback {
         {
             return Err(PlaybackHandoffError::RuntimeFenceChanged);
         }
-        if previous
-            .runtime
-            .session()
-            .is_some_and(|runtime| runtime.midi_capture_active())
+        if let (Some(next), Some(old)) = (self.runtime.session(), previous.runtime.session())
+            && old.midi_capture_active()
+            && (fenced_restart
+                || tempo_anchor.is_some()
+                || previous.transport_fade.device_insert_held()
+                || !next.can_carry_midi_capture_from(old))
         {
             return Err(PlaybackHandoffError::Session(
                 crate::SessionPlaybackError::DeviceRuntime,
@@ -632,6 +634,12 @@ impl Playback {
             next.preserve_from(old, continued);
         }
         previous.cancel_tuning_audition();
+        // Before the previous graph gives up its keyboard, which ends its take.
+        if let (Some(next), Some(old)) =
+            (self.runtime.session_mut(), previous.runtime.session_mut())
+        {
+            next.carry_midi_capture_from(old);
+        }
         if preserve_keyboard {
             if let (Some(next), Some(old)) = (
                 self.runtime

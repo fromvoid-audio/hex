@@ -8,6 +8,14 @@ impl ComputerKeyboardRuntime {
             .as_ref()
             .is_some_and(|capture| capture.is_active())
     }
+    /// Held notes and note identities must continue too, or a note pressed
+    /// before the handoff could never be closed in the take.
+    pub(crate) fn can_carry_capture_from(&self, previous: &Self) -> bool {
+        self.capture.is_some()
+            && previous.midi_capture_active()
+            && self.requests_preservation_from(previous)
+            && self.can_preserve_from(previous)
+    }
     pub(crate) fn validate_capture_input(
         &self,
         binding: MidiCaptureBinding,
@@ -128,9 +136,9 @@ impl ComputerKeyboardRuntime {
         capture.invalidate();
         Ok(())
     }
-    pub(crate) fn invalidate_capture_render(&mut self) {
+    pub(crate) fn hide_capture_render(&mut self) {
         if let Some(capture) = &mut self.capture {
-            capture.invalidate();
+            capture.begin_render();
         }
     }
     pub(crate) fn fail_capture(&mut self, fault: MidiCaptureFault) {
@@ -167,11 +175,12 @@ impl ComputerKeyboardRuntime {
             .flatten()
             .filter(|voice| voice.id > first_occurrence && voice.gate.is_none())
         {
-            if self
+            // A new note may already have taken a voice released in this span.
+            if !self
                 .scratch
                 .iter()
                 .flatten()
-                .any(|after| after.id == voice.id && after.gate.is_some())
+                .any(|after| after.id == voice.id && after.gate.is_none())
                 && let Some(source) = capture_source(binding, voice)
                 && capture
                     .push(AcceptedMidiNote {
@@ -387,6 +396,59 @@ mod tests {
             assert_eq!(actual, [a[0] + b[0], a[1] + b[1]]);
         }
     }
+    #[test]
+    fn a_joined_quantum_keeps_notes_from_every_render_and_may_render_nothing() {
+        let (project, track, clock, input, mut runtime) = setup(false);
+        let keys = input.begin_ordered_keys_on_control().unwrap();
+        let binding = binding(&project, track, &input, keys);
+        let start = runtime.arm_midi_capture(binding, &clock).unwrap();
+
+        runtime.begin_midi_capture_quantum();
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        runtime.render(&mut [[0.0; 2]; 5]).unwrap();
+        input.set_key(1, Some((64, 100, 2))).unwrap();
+        runtime.render(&mut [[0.0; 2]; 3]).unwrap();
+        let captured = runtime.midi_capture_render(1).unwrap().unwrap();
+        assert_eq!((captured.clock, captured.frames), (start, 8));
+        let onsets: Vec<_> = captured
+            .events
+            .iter()
+            .map(|note| (note.performance_frame - start.performance_frame, note.event))
+            .collect();
+        assert_eq!(
+            onsets,
+            [
+                (
+                    0,
+                    MidiCaptureEvent::On {
+                        pitch: 60,
+                        velocity: 100
+                    }
+                ),
+                (
+                    5,
+                    MidiCaptureEvent::On {
+                        pitch: 64,
+                        velocity: 100
+                    }
+                ),
+            ]
+        );
+
+        runtime.begin_midi_capture_quantum();
+        assert!(runtime.midi_capture_render(1).unwrap().is_none());
+        assert_eq!(runtime.midi_capture_fault(1), None);
+
+        runtime.begin_midi_capture_quantum();
+        runtime.render(&mut [[0.0; 2]; 4]).unwrap();
+        let captured = runtime.midi_capture_render(1).unwrap().unwrap();
+        assert_eq!(
+            captured.clock.performance_frame,
+            start.performance_frame + 8
+        );
+        assert!(captured.events.is_empty());
+    }
+
     #[test]
     fn finish_returns_to_desired_monitor_without_retrigger_and_stop_wins() {
         let (project, track, clock, input, mut runtime) = setup(false);
@@ -691,7 +753,7 @@ mod tests {
         );
     }
     #[test]
-    fn pool_refusal_faults_capture_in_the_same_transaction_and_keeps_monitor_root() {
+    fn a_key_without_a_free_voice_is_skipped_and_the_take_continues() {
         let (project, track, clock, input, mut runtime) = setup(true);
         let live = input.live_notes().unwrap();
         let hardware = live.current_activation_on_control().unwrap();
@@ -713,13 +775,12 @@ mod tests {
             .unwrap();
         input.set_key(0, Some((60, 100, 1))).unwrap();
         runtime.render(&mut [[0.0; 2]; 8]).unwrap();
-        assert_eq!(
-            runtime.midi_capture_fault(1),
-            Some(MidiCaptureFault::Capacity)
-        );
-        assert!(runtime.midi_capture_render(1).is_err());
-        assert!(!input.is_cancelled());
-        assert!(!live.is_cancelled());
+        assert_eq!(runtime.midi_capture_fault(1), None);
+        let captured = runtime.midi_capture_render(1).unwrap().unwrap();
+        assert!(captured.events.is_empty());
+        assert!(!input.is_cancelled() && !input.rejected());
+        assert!(live.same_current_activation(hardware));
+        assert!(input.ordered_keys.as_ref().unwrap().active(keys));
     }
     #[test]
     fn pending_session_route_is_refused_before_arm_consumes_keys() {
@@ -742,15 +803,81 @@ mod tests {
         assert!(!input.is_cancelled());
     }
     #[test]
-    fn graph_handoff_refuses_an_active_take_without_consuming_its_input() {
+    fn a_take_continues_on_a_replacement_graph_with_its_held_note() {
+        let (project, track, clock, input, mut runtime) = setup(false);
+        let keys = input.begin_ordered_keys_on_control().unwrap();
+        let start = runtime
+            .arm_midi_capture(binding(&project, track, &input, keys), &clock)
+            .unwrap();
+        runtime.begin_midi_capture_quantum();
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        runtime.render(&mut [[0.0; 2]; 8]).unwrap();
+
+        // The handoff lands inside one host quantum, before its notes are read.
+        let mut candidate = playback(&project, track, &input);
+        candidate
+            .try_inherit_runtime_in_control_context(&mut runtime, Some(1), Some(1))
+            .unwrap();
+        assert!(!input.is_cancelled());
+        assert!(!runtime.midi_capture_carries(1) && candidate.midi_capture_carries(1));
+        input.set_key(0, None).unwrap();
+        candidate.render(&mut [[0.0; 2]; 8]).unwrap();
+        let captured = candidate.midi_capture_render(1).unwrap().unwrap();
+        assert_eq!((captured.clock, captured.frames), (start, 16));
+        let events: Vec<_> = captured
+            .events
+            .iter()
+            .map(|note| {
+                (
+                    note.occurrence_id,
+                    note.performance_frame - start.performance_frame,
+                    note.event,
+                )
+            })
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (
+                    events[0].0,
+                    0,
+                    MidiCaptureEvent::On {
+                        pitch: 60,
+                        velocity: 100
+                    }
+                ),
+                (events[0].0, 8, MidiCaptureEvent::Off),
+            ]
+        );
+        assert!(candidate.finish_midi_capture(1).is_ok());
+    }
+    #[test]
+    fn a_take_stays_with_its_graph_when_the_replacement_cannot_continue_it() {
         let (project, track, clock, input, mut runtime) = setup(false);
         let keys = input.begin_ordered_keys_on_control().unwrap();
         runtime
             .arm_midi_capture(binding(&project, track, &input, keys), &clock)
             .unwrap();
         input.set_key(0, Some((60, 100, 1))).unwrap();
-        let mut candidate = playback(&project, track, &input);
-        assert!(candidate.try_inherit_runtime_from(&mut runtime).is_err());
+        // Another physical input, and no input at all.
+        let other = Arc::new(
+            ComputerKeyboardInput::with_output_activation(Arc::clone(&clock))
+                .unwrap()
+                .with_recording_support()
+                .unwrap(),
+        );
+        for mut candidate in [
+            playback(&project, track, &other),
+            crate::playback::Playback::from_prepared(
+                crate::live_keyboard_runtime::tests::prepared(&project),
+            ),
+        ] {
+            assert!(
+                candidate
+                    .try_inherit_runtime_in_control_context(&mut runtime, Some(1), Some(1))
+                    .is_err()
+            );
+        }
         runtime.render(&mut [[0.0; 2]; 8]).unwrap();
         assert_eq!(
             runtime

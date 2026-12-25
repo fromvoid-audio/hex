@@ -8,9 +8,9 @@ use super::devices::{
     SectionSer, SidechainDto, TempoPointDto, TrackIoDto, TrackMixerAutomationDto, TrackSer,
 };
 use super::dto::{
-    AutoFirstSectionDto, AutomationModeEntryDto, DeviceChainOutSectionDto, DocumentDe, DocumentSer,
-    FocalRangeDto, GroupTrackLimitDto, MarkTypeDto, ProjectSer, ReferenceTrackDto,
-    SceneFollowActionDto, TrackFocalRangesDto, TrackMidiProcessorSer,
+    AutoFirstSectionDto, AutomationModeEntryDto, AutomationWriteStyleDto, DeviceChainOutSectionDto,
+    DocumentDe, DocumentSer, FocalRangeDto, GroupTrackLimitDto, MarkTypeDto, ProjectSer,
+    ReferenceTrackDto, SceneFollowActionDto, TrackFocalRangesDto, TrackMidiProcessorSer,
 };
 use super::features::{validate_manifest_post_decode, validate_manifest_pre_decode};
 use super::{SliceSeq, invalid};
@@ -45,6 +45,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         next_id: project.next_identity(),
         master_gain: project.master_gain(),
         target_gain_db: project.target_gain_db(),
+        automation_write_style: AutomationWriteStyleDto::saved(project.automation_write_style()),
         loop_region: project.loop_region().map(LoopRegionDto::from),
         tempo_points: SliceSeq(project.tempo_map().points(), TempoPointDto::from),
         meter_points: SliceSeq(project.meter_map().points(), MeterPointDto::from),
@@ -525,6 +526,10 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .transpose()?,
         master_gain: body.master_gain,
         target_gain_db: body.target_gain_db,
+        automation_write_style: body
+            .automation_write_style
+            .map(Into::into)
+            .unwrap_or_default(),
         main_devices: body
             .main_devices
             .into_iter()

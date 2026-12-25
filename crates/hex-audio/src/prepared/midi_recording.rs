@@ -16,15 +16,35 @@ impl Callback {
         }
     }
     fn midi_source_matches(&self, target: Target) -> bool {
+        let Some((editor_revision, audio_revision)) = self.capture.midi_recording().source() else {
+            return false;
+        };
         self.recording_source()
             == Some(AppliedAudioSource {
                 context: hex_engine::AudioSourceContext {
                     project_generation: target.project_generation,
-                    editor_revision: target.canonical_revision,
+                    editor_revision,
                 },
-                audio_revision: target.audio_revision,
+                audio_revision,
                 output_identity: target.output_identity,
             })
+    }
+    /// Follow a running take to the graph just installed, if it took the take
+    /// over. Otherwise the next quantum finds a changed source and ends it.
+    pub(super) fn follow_carried_midi_take(&mut self) {
+        let Some(target) = self.capture.midi_recording().target() else {
+            return;
+        };
+        let carried = self
+            .custody
+            .active()
+            .and_then(ActivePublication::current)
+            .is_some_and(|active| active.playback.midi_capture_carries(target.capture.take_id));
+        if carried && let Some(source) = self.recording_source() {
+            self.capture
+                .midi_recording_mut()
+                .carried_to(source.context.editor_revision, source.audio_revision);
+        }
     }
     fn midi_target_refusal(&self, target: Target) -> Option<AbortReason> {
         let status = self.transport.status();
@@ -171,8 +191,9 @@ impl Callback {
                             target.capture,
                             &self.transport.status().keyboard_activation,
                         )
-                        .map_err(|_| AbortReason::InputChanged)?;
+                        .map_err(|_| AbortReason::ArmRefused)?;
                 }
+                active.playback.begin_midi_capture_quantum();
                 Ok((
                     active.playback.midi_capture_clock(target.capture.route),
                     active
@@ -189,6 +210,8 @@ impl Callback {
                     .stage(clock, frames, latency)
                 {
                     self.invalidate_midi_recording(AbortReason::InvalidClock);
+                } else if new.is_some() {
+                    self.transport.status().publication_pending.midi_running();
                 }
             }
             Err(reason) => self.invalidate_midi_recording(reason),
@@ -225,6 +248,19 @@ impl Callback {
             .map(|active| active.playback.midi_capture_render(target.capture.take_id));
         match result {
             Some(Ok(Some(render))) => self.capture.midi_recording_mut().delivered(render),
+            // Streamed audio waited for its pages, so playback stood still and
+            // no note was accepted. The take continues from the same position.
+            Some(Ok(None))
+                if self.transport.status().stream_buffering.load(Acquire)
+                    && active.as_ref().is_some_and(|active| {
+                        active
+                            .playback
+                            .midi_capture_fault(target.capture.take_id)
+                            .is_none()
+                    }) =>
+            {
+                self.capture.midi_recording_mut().held();
+            }
             _ => {
                 let fault = active
                     .and_then(|active| active.playback.midi_capture_fault(target.capture.take_id));

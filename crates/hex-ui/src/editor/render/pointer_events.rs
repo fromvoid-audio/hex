@@ -142,7 +142,7 @@ impl EditorView {
         true
     }
 
-    /// Handle unmodified Spacebar transport toggles from `EditorView` or a
+    /// Handle Space and Shift+Space transport keys from `EditorView` or a
     /// sibling device overlay without altering keyboard focus.
     pub(in crate::editor) fn handle_space_key_down(
         &mut self,
@@ -156,8 +156,9 @@ impl EditorView {
         {
             return false;
         }
+        let modifiers = event.keystroke.modifiers;
         if event.keystroke.key == "space"
-            && event.keystroke.modifiers == gpui::Modifiers::default()
+            && (modifiers == gpui::Modifiers::default() || modifiers == gpui::Modifiers::shift())
             && !window.context_stack().iter().any(|context| {
                 context.contains("hex_text_editing")
                     || context.contains("hex_text_input")
@@ -167,9 +168,13 @@ impl EditorView {
                     || context.contains("hex_issue_report")
             })
         {
+            let clip_cursor = self.focused_clip_editor_play_start(window);
+            if modifiers.shift {
+                return event.is_held || self.lock_play_start_and_play(clip_cursor, cx);
+            }
             if !event.is_held {
                 let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
-                self.toggle_play_with_clip_cursor(self.focused_clip_editor_play_start(window));
+                self.toggle_play_with_clip_cursor(clip_cursor);
                 cx.notify();
             }
             return true;

@@ -4541,3 +4541,49 @@ fn scaled_automation_preserves_dense_lanes_and_requires_the_new_reader() {
         .retain(|v| v != "device_automation_capacity");
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }
+
+#[test]
+fn schema_178_round_trips_latch_and_opens_older_projects_on_touch() {
+    use hex_project::AutomationWriteStyle::{Latch, Touch};
+
+    let historical_bytes =
+        include_bytes!("../../../tests/fixtures/track-name-origin/schema62.json");
+    let migrated = crate::decode(historical_bytes).unwrap();
+    assert_eq!(migrated.automation_write_style(), Touch);
+    let older_schema = crate::schema_version_for(&migrated);
+    assert!(older_schema < crate::AUTOMATION_WRITE_STYLE_SCHEMA_VERSION);
+
+    let dir = crate::test_temp::TempDir::new("automation-write-style");
+    let old = dir.join("old.hex");
+    crate::save_new(&old, &migrated).unwrap();
+    let (_, token) = crate::load_with_token(&old).unwrap();
+    assert!(!token.requires_schema_upgrade_for(&migrated));
+
+    let mut editor = Editor::new(migrated, 8).unwrap();
+    editor.set_automation_write_style(Latch);
+    let latch = editor.project().clone();
+    assert!(token.requires_schema_upgrade_for(&latch));
+    let path = dir.join("latch.hex");
+    crate::save_new(&path, &latch).unwrap();
+    assert_eq!(crate::load(&path).unwrap(), latch);
+
+    let json: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(json["version"], 178);
+    assert_eq!(json["project"]["automation_write_style"], "latch");
+
+    let mut older = json.clone();
+    older["version"] = 177.into();
+    older["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "automation_write_style");
+    assert!(crate::decode(&serde_json::to_vec(&older).unwrap()).is_err());
+    let mut malformed = json;
+    malformed["project"]["automation_write_style"] = "hold".into();
+    assert!(crate::decode(&serde_json::to_vec(&malformed).unwrap()).is_err());
+    assert!(crate::encode_schema22(&latch).is_err());
+
+    // Going back to touch keeps the file readable by older builds.
+    editor.set_automation_write_style(Touch);
+    assert_eq!(crate::schema_version_for(editor.project()), older_schema);
+}

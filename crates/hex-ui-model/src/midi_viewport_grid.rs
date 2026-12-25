@@ -7,10 +7,14 @@ use hex_project::BeatTime;
 
 pub const ACCENT_PERIOD: u64 = 4 * BeatTime::ONE.raw();
 
-/// Level of a source-grid position: four-quarter accents act as bars.
+/// Level of a source-grid position: four-quarter accents act as bars. They
+/// form no larger groups, because moving a hidden source origin by one accent
+/// must not change any line.
 pub fn emphasis(raw: i128, span: u64, width: f32) -> GridEmphasis {
+    let period = i128::from(ACCENT_PERIOD);
     GridEmphasis::at(
-        raw,
+        // Read every position inside the second accent, past the origin group.
+        period + raw.rem_euclid(period),
         BeatTime::ONE.raw(),
         ACCENT_PERIOD,
         f64::from(width) / span.max(1) as f64,
@@ -107,6 +111,18 @@ pub fn source_prefix(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn emphasis_survives_moving_the_source_origin_by_whole_accents() {
+        let quarter = i128::from(BeatTime::ONE.raw());
+        for sixteenths in 0..64 {
+            let raw = sixteenths * quarter / 4;
+            let at = |raw| emphasis(raw, 16 * BeatTime::ONE.raw(), 800.0);
+            for accents in [-5, -1, 1, 4] {
+                assert_eq!(at(raw), at(raw + accents * 4 * quarter), "{sixteenths}");
+            }
+        }
+    }
+
     #[test]
     fn origin_translation_preserves_every_displayed_grid_period_and_subgrid_offset() {
         for start in [

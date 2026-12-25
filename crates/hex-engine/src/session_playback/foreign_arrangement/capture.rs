@@ -19,6 +19,27 @@ impl ForeignArrangement {
             .is_some_and(|capture| capture.is_active())
     }
 
+    pub(in crate::session_playback) fn capture_ref(&self) -> Option<&CaptureStorage> {
+        self.capture.as_deref()
+    }
+
+    pub(in crate::session_playback) fn capture_mut(&mut self) -> Option<&mut CaptureStorage> {
+        self.capture.as_deref_mut()
+    }
+
+    pub(in crate::session_playback) fn swap_capture(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.capture, &mut other.capture);
+    }
+
+    pub(in crate::session_playback) fn can_carry_capture_from(&self, previous: &Self) -> bool {
+        let Some(binding) = previous.capture_binding() else {
+            return false;
+        };
+        self.capture.is_some()
+            && self.shares_keyboard(previous)
+            && self.validate_capture_input(binding, None)
+    }
+
     pub(in crate::session_playback) fn capture_binding(&self) -> Option<MidiCaptureBinding> {
         self.capture
             .as_ref()
@@ -104,9 +125,15 @@ impl ForeignArrangement {
         Ok(())
     }
 
-    pub(in crate::session_playback) fn invalidate_capture_render(&mut self) {
+    pub(in crate::session_playback) fn begin_capture_quantum(&mut self) {
         if let Some(capture) = self.capture.as_mut() {
-            capture.invalidate();
+            capture.begin_quantum();
+        }
+    }
+
+    pub(in crate::session_playback) fn hide_capture_render(&mut self) {
+        if let Some(capture) = self.capture.as_mut() {
+            capture.begin_render();
         }
     }
 

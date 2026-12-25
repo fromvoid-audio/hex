@@ -20,6 +20,15 @@ pub(super) struct LiveOccurrence {
     pub(super) contributor_fade: Option<ContributorFade>,
 }
 
+/// Occurrences whose gate is still open.
+fn held(voices: &[Option<LiveOccurrence>]) -> usize {
+    voices
+        .iter()
+        .flatten()
+        .filter(|voice| voice.quiet_age.is_none())
+        .count()
+}
+
 /// Reconcile one committed live occurrence's source-age release deadline from
 /// `previous_tail` to `target_tail`. Returns `None` on invalid invariants or
 /// `u64` overflow so retarget preflight refuses atomically before mutating.
@@ -244,11 +253,11 @@ impl MutableInstrumentTrackRuntime {
             )
             .is_ok()
     }
-    /// Conservative room for a live scheduler, including existing authored
-    /// releases plus the full future authored envelope. Rejections cannot steal
+    /// Conservative room for a live scheduler, including the authored voices in
+    /// use plus the full future authored envelope. Rejections cannot steal
     /// a continuing authored voice or consume its reserved NoteOff capacity.
     pub(crate) fn live_voice_capacity(&self, authored_envelope: usize) -> usize {
-        self.live_voice_capacity_for_proofs(self.scratch.len(), authored_envelope)
+        self.live_voice_capacity_for_proofs(self.occupied_authored_scratch(), authored_envelope)
     }
     /// Apply the same admission reserve to a donor's committed proofs before
     /// inheriting its live ledger into a candidate with a new peak envelope.
@@ -279,15 +288,46 @@ impl MutableInstrumentTrackRuntime {
     }
 
     pub(crate) fn live_input_voice_capacity(&self, input: LiveInputId, authored: usize) -> usize {
+        let steals = self.steals_releasing_voices();
         let others = self.live.as_ref().map_or(0, |live| {
             live.scratch
                 .iter()
                 .flatten()
-                .filter(|voice| voice.input != input)
+                .filter(|voice| voice.input != input && !(steals && voice.quiet_age.is_some()))
                 .count()
         });
         self.live_voice_capacity(authored).saturating_sub(others)
     }
+    #[cfg(test)]
+    pub(crate) fn held_live_count(&self) -> usize {
+        self.live.as_ref().map_or(0, |live| held(&live.primary))
+    }
+    /// Voices these occurrences take from new notes. An instrument that steals
+    /// reuses a released voice at once, whatever tail its record still reserves.
+    fn occupied_live(&self, voices: &[Option<LiveOccurrence>]) -> usize {
+        if self.steals_releasing_voices() {
+            held(voices)
+        } else {
+            voices.iter().flatten().count()
+        }
+    }
+    /// Scratch occurrences that authored admission must leave a voice for.
+    pub(super) fn occupied_live_scratch(&self) -> usize {
+        self.live
+            .as_ref()
+            .map_or(0, |live| self.occupied_live(&live.scratch))
+    }
+    fn occupied_authored_scratch(&self) -> usize {
+        if self.steals_releasing_voices() {
+            self.scratch
+                .iter()
+                .filter(|proof| !proof.note_off_sent)
+                .count()
+        } else {
+            self.scratch.len()
+        }
+    }
+    #[cfg(test)]
     pub(crate) fn source_live_count(&self) -> usize {
         self.live
             .as_ref()
@@ -297,12 +337,11 @@ impl MutableInstrumentTrackRuntime {
     /// Match the transaction selected by the caller's route transition.
     pub(crate) fn transition_live_count(&self, speculative: bool) -> usize {
         self.live.as_ref().map_or(0, |live| {
-            let voices = if speculative {
+            self.occupied_live(if speculative {
                 &live.scratch
             } else {
                 &live.primary
-            };
-            voices.iter().flatten().count()
+            })
         })
     }
     /// A scheduling span contains transitions at offset zero only. The first
@@ -345,6 +384,8 @@ impl MutableInstrumentTrackRuntime {
             .max_active_occurrences()
             .min(MAX_MUTABLE_OCCURRENCE_PROOFS);
         let supports_pressure = self.supports_note_pressure();
+        let authored = self.occupied_authored_scratch();
+        let steals = self.steals_releasing_voices();
         let live = self
             .live
             .as_mut()
@@ -471,14 +512,38 @@ impl MutableInstrumentTrackRuntime {
                     {
                         return Err(MutableInstrumentRuntimeError::DuplicateOccurrence);
                     }
-                    if self.scratch.len() + live.scratch.iter().flatten().count() >= capacity {
+                    let recorded = live.scratch.iter().flatten().count();
+                    let occupied = if steals {
+                        held(&live.scratch)
+                    } else {
+                        recorded
+                    };
+                    if authored + occupied >= capacity {
                         return Err(MutableInstrumentRuntimeError::OccurrenceCapacity);
                     }
-                    let slot = live
-                        .scratch
-                        .iter_mut()
-                        .find(|slot| slot.is_none())
-                        .ok_or(MutableInstrumentRuntimeError::OccurrenceCapacity)?;
+                    // A stolen or finished release keeps its record until its
+                    // longest tail expires. Drop those the instrument no longer
+                    // sounds; it still needs a record for every active voice.
+                    if recorded >= capacity && self.pair.supports_active_occurrence_ids() {
+                        let mut ids = [0; MAX_MUTABLE_OCCURRENCE_PROOFS];
+                        let count = self
+                            .pair
+                            .active_occurrence_ids(&mut ids)
+                            .map_err(map_runtime_error)?;
+                        for slot in &mut live.scratch {
+                            if slot.is_some_and(|voice| {
+                                voice.quiet_age.is_some()
+                                    && ids[..count].binary_search(&voice.id).is_err()
+                            }) {
+                                *slot = None;
+                            }
+                        }
+                    }
+                    // Every record still sounds. Losing one onset is safer than
+                    // refusing the block; its later events find no record.
+                    let Some(slot) = live.scratch.iter_mut().find(|slot| slot.is_none()) else {
+                        continue;
+                    };
                     self.next_id_scratch = self
                         .next_id_scratch
                         .checked_add(1)

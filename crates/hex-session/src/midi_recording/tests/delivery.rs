@@ -247,6 +247,45 @@ fn interrupted_or_noncontiguous_delivery_cannot_become_a_complete_take() {
         .is_err()
     );
     assert!(!take.complete());
+    assert!(take.salvage(None).is_none());
+}
+
+#[test]
+fn an_interrupted_take_keeps_its_notes_and_closes_held_ones() {
+    use hex_engine::midi_capture::*;
+    let clock = |performance_frame: u64| MidiCaptureClock {
+        content_frame: performance_frame + 8_400,
+        performance_frame,
+        loop_pass: 0,
+    };
+    let on = MidiCaptureEvent::On {
+        pitch: 60,
+        velocity: 93,
+    };
+    let last_delivered = [Some(clock(140)), None, Some(clock(90))];
+    for (last, end) in last_delivered.into_iter().zip([8_540, 8_531, 8_531]) {
+        let mut take = MidiTake::new(8_000, 16_000, clock(100)).unwrap();
+        for (occurrence_id, performance_frame, event) in
+            [(1, 110, on), (1, 120, MidiCaptureEvent::Off), (2, 130, on)]
+        {
+            let note = AcceptedMidiNote {
+                source: capture_source(),
+                occurrence_id,
+                performance_frame,
+                event,
+            };
+            take.push(note, performance_frame + 8_400).unwrap();
+        }
+        take.interrupt();
+        let kept = take.salvage(last).unwrap();
+        let spans: Vec<_> = kept
+            .notes
+            .iter()
+            .map(|note| (note.start_frame, note.end_frame))
+            .collect();
+        assert_eq!(spans, [(8_510, 8_520), (8_530, end)]);
+        assert_eq!(kept.stop_frame, end);
+    }
 }
 
 #[test]

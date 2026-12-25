@@ -12,7 +12,7 @@ use super::*;
 use hex_audio::midi_recording::{Receipt, Target};
 use hex_engine::midi_capture::MidiCaptureBinding;
 use hex_session::midi_recording::{
-    MidiTake, MidiTakeBinding, RecordedMidiNote, RecordedNoteExpression,
+    CompletedMidiTake, MidiTake, MidiTakeBinding, RecordedMidiNote, RecordedNoteExpression,
 };
 use std::sync::{Arc, atomic::Ordering::Acquire};
 
@@ -69,6 +69,12 @@ impl Recorder {
     pub(super) fn blocks_edits(&self) -> bool {
         self.mode != Mode::Idle
     }
+    /// True once the audio endpoint holds the take. A device control then moves
+    /// freely: its new graph takes the take over, and committing the take
+    /// validates against the project as it is at that time.
+    pub(super) fn permits_device_controls(&self) -> bool {
+        self.mode == Mode::Capturing && self.take.is_some()
+    }
     /// True while the audio endpoint may still hold the `MIDI` recording bit in
     /// `publication_pending`, which causes `RestoreStoppedPlayback` to fail
     /// with `"native epoch output is not current or publication is pending"`.
@@ -118,6 +124,13 @@ impl Recorder {
         if let Some((input, keys)) = self.input.as_ref().zip(self.keys) {
             let _ = input.seal_ordered_keys_on_control(keys);
         }
+    }
+    fn complete(&mut self, payload: CompletedMidiTake) {
+        self.stop_frame = Some(payload.stop_frame);
+        self.notes = Some(payload.notes.into());
+        self.author_order = payload.author_order.map(Arc::new);
+        self.expressions = Some(payload.expressions.into());
+        self.mode = Mode::Ready;
     }
     fn clear(&mut self) {
         self.seal();

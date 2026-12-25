@@ -206,6 +206,8 @@ pub(crate) struct CaptureStorage {
     events: [AcceptedMidiNote; MAX_ACCEPTED_MIDI_NOTES_PER_RENDER],
     len: usize,
     valid: bool,
+    /// The host joins consecutive renders into one delivered quantum.
+    joined: bool,
 }
 impl Default for CaptureStorage {
     fn default() -> Self {
@@ -240,6 +242,7 @@ impl Default for CaptureStorage {
             events: [empty; MAX_ACCEPTED_MIDI_NOTES_PER_RENDER],
             len: 0,
             valid: false,
+            joined: false,
         }
     }
 }
@@ -250,6 +253,20 @@ impl CaptureStorage {
     pub(crate) fn invalidate(&mut self) {
         self.valid = false;
         self.len = 0;
+    }
+    /// Start one host quantum that may take several renders, or none while
+    /// streamed audio waits for its pages.
+    pub(crate) fn begin_quantum(&mut self) {
+        self.invalidate();
+        self.frames = 0;
+        self.joined = true;
+    }
+    /// Hide the previous render's batch, but keep the earlier part of a joined
+    /// quantum: its notes have not been delivered yet.
+    pub(crate) fn begin_render(&mut self) {
+        if !self.joined || self.frames == 0 {
+            self.invalidate();
+        }
     }
     pub(crate) fn fail(&mut self, fault: MidiCaptureFault) {
         self.invalidate();
@@ -263,7 +280,7 @@ impl CaptureStorage {
         loop_pass: u64,
         frames: usize,
     ) -> Result<(), Invalid> {
-        self.invalidate();
+        self.begin_render();
         if !self.is_active() {
             return Ok(());
         }
@@ -288,19 +305,47 @@ impl CaptureStorage {
                 .end_frame
                 .checked_add(self.latency_frames)
                 .ok_or(Invalid("midi capture latency exceeds frame range"))?;
+            if self.joined && self.frames > 0 && content >= end {
+                // The take already reached its end earlier in this quantum.
+                return Ok(());
+            }
             if content < binding.first_frame || content >= end {
                 self.fail(MidiCaptureFault::Clock);
                 return Err(Invalid("midi capture position left its clip"));
             }
             frames.min(usize::try_from(end - content).unwrap_or(usize::MAX))
         };
-        self.clock = MidiCaptureClock {
+        let clock = MidiCaptureClock {
             content_frame: content,
             performance_frame: performance,
             loop_pass,
         };
-        self.frames = delivered_frames;
+        if self.joined && self.frames > 0 {
+            if self.clock_after(self.frames, binding) != Some(clock) {
+                self.fail(MidiCaptureFault::Clock);
+                return Err(Invalid("midi capture quantum is not continuous"));
+            }
+            self.valid = false;
+            self.frames += delivered_frames;
+        } else {
+            self.clock = clock;
+            self.frames = delivered_frames;
+        }
         Ok(())
+    }
+    fn clock_after(&self, frames: usize, binding: MidiCaptureBinding) -> Option<MidiCaptureClock> {
+        let frames = u64::try_from(frames).ok()?;
+        let (content_frame, loop_pass) = advance_midi_capture_clock(
+            self.clock.content_frame,
+            self.clock.loop_pass,
+            frames,
+            binding.loop_region,
+        )?;
+        Some(MidiCaptureClock {
+            content_frame,
+            performance_frame: self.clock.performance_frame.checked_add(frames)?,
+            loop_pass,
+        })
     }
     pub(crate) fn push(&mut self, event: AcceptedMidiNote) -> Result<(), Invalid> {
         if !self.is_active() {

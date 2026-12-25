@@ -27,6 +27,43 @@ pub enum AutomationMode {
     Write,
 }
 
+/// How a recorded control move ends: the project's transport automation style.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum AutomationWriteStyle {
+    /// Write until release, then rejoin the existing curve.
+    #[default]
+    Touch,
+    /// Hold the released value until Stop.
+    Latch,
+}
+
+impl AutomationWriteStyle {
+    /// Lowercase UI label and persistence key.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Touch => "touch",
+            Self::Latch => "latch",
+        }
+    }
+
+    /// The other style, as chosen by the transport toggle.
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Touch => Self::Latch,
+            Self::Latch => Self::Touch,
+        }
+    }
+}
+
+impl From<AutomationWriteStyle> for AutomationMode {
+    fn from(style: AutomationWriteStyle) -> Self {
+        match style {
+            AutomationWriteStyle::Touch => Self::Touch,
+            AutomationWriteStyle::Latch => Self::Latch,
+        }
+    }
+}
+
 impl AutomationMode {
     /// All console automation modes in canonical display order.
     pub const ALL: [Self; 5] = [Self::Off, Self::Read, Self::Touch, Self::Latch, Self::Write];

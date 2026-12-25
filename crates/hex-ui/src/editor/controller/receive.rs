@@ -592,6 +592,7 @@ impl EditorView {
                 Vec::new()
             };
         self.state = Some(Arc::clone(&event_state));
+        self.sync_automation_write_style(event.project_replaced);
         if !event.project_replaced {
             if let Ok(mut cache) = self
                 .timeline_caches
