@@ -44,6 +44,8 @@ verify_commands = [
   ["cargo", "test", "--locked", "-p", "hex-session", "--lib", "manual_describes_every_device_and_modulator", "--", "--ignored"],
 ]
 build_commands = [
+  # The version bump just before this leaves the lockfile behind.
+  ["cargo", "update", "--workspace", "--offline"],
   ["cargo", "build", "--release", "--locked", "-p", "hex-desktop", "--bin", "hex-desktop"],
   ["python3", "scripts/capture-screenshots.py", "--manual", "docs/manual"],
   ["python3", "scripts/manual.py", "render", "--version", "{version}", "--source", "{git_sha}", "--output", "target/ship-manual"],

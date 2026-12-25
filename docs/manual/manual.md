@@ -11,9 +11,9 @@ shortcuts in this manual use mac names. on windows and linux, read `command` as 
 ## set up audio and midi
 
 1. choose **hex → settings…** or press `command+,`.
-2. under **audio**, pick an output device, sample rate and buffer size. a smaller buffer responds faster and costs more processing.
-3. pick an audio input if you want to record.
-4. connect a midi keyboard at any time and play. hex listens to every midi device it finds. to use only one port or channel, choose it under **midi & plug-ins**.
+2. under **audio**, choose an output device, sample rate and buffer size. a smaller buffer responds faster and needs more processing.
+3. choose an audio input if you want to record.
+4. under **midi & plug-ins**, leave **all ports** selected to play from any connected midi keyboard, or choose a specific port and channel. you can connect a keyboard while hex is open.
 
 ## make a first loop
 
@@ -102,10 +102,10 @@ press `command+f` to search. pick a category such as **samples**, **devices** or
 
 - move through results with `up` and `down`. `right` plays a sample and `left` closes a folder.
 - drag a sample onto a track, or press `return` during playback to place it at the playhead on the selected track.
-- press `c` to mark a sample, then tap `v` to place it as often as you like, on any track.
-- press `r` for a random sample from the folder in view, or `command+option+r` to include subfolders.
+- press `c` to mark a sample, then tap `v` to place it repeatedly on the selected track.
+- press `r` to pick a random sample from the visible results. `command+option+r` includes collapsed subfolders and respects the current filters.
 - turn on **s** in the preview bar to hear loops in time with the song. this needs a tempo in the filename, such as `drums_124bpm.wav`.
-- to replace the sample in a clip, select the clip, click **r** and step through samples while the song plays. `enter` keeps one and `escape` restores the original.
+- to try other sounds while the song plays, click **r** on an audio clip or **replace** on a [sampler](#sampler). step through samples with `up` and `down`. `enter` keeps the choice and `escape` restores the original.
 
 ## places, collections and tags
 
@@ -126,13 +126,14 @@ a hex track holds audio clips and midi clips side by side. there are no separate
 
 ## adding and arranging tracks
 
-- press `t` to add a track below the selected one.
-- drag a track's name up or down to move it. drop it on a group to put it inside.
+- press `t` or `command+shift+t` to add a track below the selected one.
+- drag a track's name to move it. drop it on a group to put it inside.
 - press `command+r` to rename a track.
-- `command+d` duplicates the selected tracks. `shift+d` duplicates them without their clips.
-- `x` or `backspace` with a track header selected deletes the track.
-- right-click a track header and choose **save as default track** to give new tracks the same devices.
-- **track → remove empty and muted-only tracks…** clears out unused ones.
+- select track headers in the arrangement or console to copy, cut and paste whole tracks with `command+c`, `command+x` and `command+v`.
+- `d` or `command+d` duplicates the selected tracks. `shift+d` copies their setup without clips.
+- `x` or `backspace` deletes the selected tracks.
+- right-click a header and choose **save as default track** to give new tracks the same devices.
+- **track → remove empty and muted-only tracks…** clears out unused tracks.
 
 click the small triangle on a track's name to give it a colored tag.
 
@@ -181,38 +182,46 @@ tracks run from top to bottom and time runs from left to right.
 
 ## playback
 
-- `space` starts from the edit cursor or the start of the time selection. press it again to pause.
+- `space` plays from the edit cursor or the start of the selection. press it again to pause. when a clip editor has focus, its cursor sets the start.
+- `shift+space` locks the current start and plays from it, even during playback. subsequent starts use the lock. move the cursor and press `shift+space` again to move the lock.
+- `option`-click or `option`-drag in the ruler to set the lock without starting playback. drag the locked marker to move it.
+- `u` or `command+u` releases the lock. use `command+u` while the computer midi keyboard is on.
 - `escape` stops. press it twice to cut off effect tails and return to the beginning.
-- `shift+space` locks the play start at the edit cursor and plays from it, also while playing. playback then always begins there. move the cursor and press it again to move the lock.
-- `u` unlocks the play start.
-- `w` sets the loop to the current selection and turns looping on. `command+l` turns the loop on and off. `[` and `]` set its start and end.
+- `w` loops the selection. `command+l` switches an existing loop on or off. `[` and `]` set its start and end.
 
-right-click the play button for **note chase**, which plays long notes that began before the start position, and **play with history**, which prepares effects from the music before the cursor.
+right-click the play button for **note chase**, which plays notes that began before the start position, and **play with history**, which prepares effects from the music before the cursor.
 
 ## selecting and moving clips
 
-- click a clip's header to select it, and drag the header to move it.
+- click a clip's header to select it. drag the header to move it.
 - drag an edge to trim. hold `option` on an edge to loop the clip, or `shift` to stretch it.
 - hold `command` while dragging to ignore the grid, or `shift` to line up with nearby clips and locators.
-- hold `command+option` and drag to slide the contents while the clip stays in place.
+- hold `command+option` and drag to slide the contents without moving the clip.
 - `d` makes an independent copy. `command+d` makes a [linked copy](#linked-copies).
 - `shift+d` extends a clip or time selection as a loop.
-- `e` splits at the cursor. hold `e` and click to cut with the mouse.
 - `r` reverses, `c` or `/` switches a clip off and on, and `x` deletes it.
-- `g` groups clips into one. `command+g` renders them into one plain clip.
+- `g` groups clips into one. `command+g` or `option+g` renders them into one plain clip.
+
+### splitting clips
+
+tap `e` to split at the cursor. hold `e` and click to cut clips along the line under the pointer. hold `command` to ignore the grid. release `e` to finish.
+
+new arrangement clips and cut pieces must be at least a 1/128 note long. hex removes shorter pieces when splitting. if every piece would be too short, the original stays whole. imports, recordings and copies keep their original length.
 
 ## time selections
 
-drag across a lane below the clip headers to select time. hold `2` to select time anywhere, even over a header. `y` switches between a time selection and the clips it covers.
+drag below the clip headers to select time on a track. hold `2` to start anywhere, even over a header. `y` switches between a time selection and the clips it covers.
 
-drag across the beats in the ruler above the tracks, or in the same ruler below **main**, to select time on every track. click a ruler to move playback there. drag the row of seconds at the top to scrub.
+- drag across either beat ruler, above the tracks or below **main**, to select time on every track, including hidden tracks.
+- drag below the scene headers on **main** to select scene time alone. hold `shift` to extend the selection.
+- click a beat ruler to move playback there. drag the row of seconds at the top to scrub.
 
-`command+shift` with `c`, `x`, `v`, `d` or `backspace` copies, cuts, pastes, duplicates or deletes time across the whole song. `command+i` inserts silence as long as the time selection.
+`command+shift` with `c`, `x`, `v`, `d` or `backspace` copies, cuts, inserts, duplicates or deletes time across the whole song. `command+i` inserts silence as long as the selection.
 
 ## pasting
 
 - `command+v` pastes at the cursor. with a time range selected, it repeats the copy until the range is full.
-- `v` pastes at the playhead while the song plays. tap it in rhythm.
+- tap `v` during playback to paste at the position you hear. **in** on the toolbar sets how the placement snaps.
 - `command+y` pastes over the whole selection, gaps included.
 - `shift+v` pastes as audio.
 
@@ -223,17 +232,24 @@ drag across the beats in the ruler above the tracks, or in the same ruler below 
 
 ## fades
 
-hold `f` to show fade handles on audio clips. drag a corner for the length and the diamond for the curve. `option+f` adds a fade over a selected clip edge, or a crossfade where two clips meet. with clips selected instead of time, it adds short default fades.
+hold `f` to show fade handles on audio clips. drag a corner for the length and the diamond for the curve.
 
-when you split a clip inside a fade, or drop another clip over part of it, the rest of the fade keeps its shape.
+- select time over a clip edge and press `option+f` to fit a fade to the range. select across a join for a crossfade.
+- with clips or an audio event selected and no time range, `option+f` adds short default fades.
+- `command+option+f` fits fades only when a time range is selected.
+
+when a split or overlap cuts through a fade, the remaining part keeps its shape.
 
 ## zoom and grid
 
-- `z` fits the selection, and pressing it again goes back.
+- `z` fits the selection. press it again to go back.
 - `command+=` and `command+-` zoom. `command+0` shows the whole song.
 - hold `shift+z` for a temporary close-up at the pointer.
 - `option+left` and `option+right` scroll.
-- `+` and `-` make the grid coarser or finer. `command+4` switches snapping on and off.
+- `command+option+=` and `command+option+-` change waveform height. `command+option+0` resets it.
+- `+` makes the grid coarser and `-` makes it finer. `command+4` switches snapping on and off.
+
+the grid and rulers distinguish bars, beats and subdivisions. the adaptive grid follows the meter as you zoom out, including in 3/4, 6/8 and 7/8.
 
 ## locators and bookmarks
 
@@ -248,10 +264,10 @@ a scene is a named section of the song, such as a verse. scenes sit in the lane 
 ## working with scenes
 
 - click in the scene lane and press `e` to split a scene. `command+r` renames it.
-- drag below the scene headers, or across empty time, to select time for scenes only. press `g` to turn empty time into a scene, or to merge the scenes the selection touches. clips stay as they are.
-- drag a scene's header to move that whole section, with its clips, automation and tempo.
+- select time below the scene headers on **main** and press `g` to create a scene in a gap or merge two or more scenes. the clips stay in place.
+- drag a scene's header to move the section with its clips, automation and tempo.
 - hold `option` while dragging to copy it. drop it on another scene to replace that one.
-- hold `option+command` while dragging to move only the marker and leave the music.
+- hold `command+option` while dragging to move only the marker. `command+option+backspace` removes the marker and keeps the music.
 - `command+d` duplicates the selected scenes as one.
 - click a scene's play triangle to start there. during playback it waits for the launch quantization set in the toolbar. hold `w` and click to loop the scene.
 
@@ -303,15 +319,17 @@ select an audio clip to open its editor. **events** shows the pieces inside the 
 
 ## warping and pitch
 
-turn on **warp** to make a clip follow the tempo, and choose a mode:
+turn on **warp** to make a clip follow the tempo. choose a mode for the material.
 
 - **beats** keeps attacks sharp. use it for drums.
-- **re-pitch** changes speed and pitch together, like tape.
+- **re-pitch** changes speed and pitch together.
 - **tones** suits single notes, such as a bass or a voice.
 - **texture** suits pads and noise.
-- **complex** and **complex+** suit whole mixes. they need the most processing.
+- **complex** and **complex+** suit whole mixes and need the most processing.
 
-double-click a transient tick to pin it to the grid, then drag the pin to move that moment in time. turn the **pitch** dial to transpose without changing the length.
+double-click a transient tick to pin it to the grid, then drag the pin to move that moment in time.
+
+turn **pitch** to transpose. with warp off, lowering the pitch slows the sound and lengthens its tail. extend the clip's right edge to hear the rest.
 
 ## clip automation
 
@@ -346,22 +364,31 @@ hex keeps pitch, timbre and pressure for each note, and sends them to plug-ins t
 
 ## the computer keyboard
 
-press `m` to play notes from the letter keys. `z` and `x` change the octave, `c` and `v` the velocity. single-letter shortcuts are off until you press `m` again.
+press `m` to play notes from the computer keyboard. the keys `a w s e d f t g y h u j k o l p ;` play consecutive semitones. `z` and `x` change the octave. `c` and `v` lower and raise velocity.
+
+press `m` again to return to single-letter editing shortcuts.
+
+### step entry
+
+turn on **step** in the piano roll and press `m` to enable the computer keyboard. hold a note or chord and press `right` to enter it and advance one grid step. press `right` without holding notes to enter a rest. `left` moves the cursor back one step.
 
 ## groove and variations
 
-- right-click a clip and choose **copy groove**, then choose **apply groove** on a midi clip to give it the same timing and velocity.
+- right-click a clip and choose **copy groove**, then choose **apply groove** on a midi clip to match its timing and velocity.
 - **apply rhythm gate** turns the copied rhythm into volume automation.
-- **clip variations…** proposes changes to notes or audio while the song plays. **roll** makes a new one and `enter` keeps it.
+- **clip variations…** lets you try changes to notes or audio. press `r` for another variation, `space` to play or pause, `return` to keep it or `escape` to cancel.
 
 # recording
 
 ## midi
 
 1. arm a track with an instrument by clicking **○** on its header.
-2. turn **midi overdub** on to add to existing clips, or leave it off to replace them.
-3. press `` ` `` or click **●** to record, then play.
-4. press it again to finish. playback continues.
+2. connect a midi keyboard or press `m` to play from the computer keyboard. choose **all ports** under **settings → midi & plug-ins** to record from any connected keyboard.
+3. turn **midi overdub** on to add notes to existing clips, or leave it off to replace them.
+4. press `` ` `` or click **●** to record. play your notes and adjust device controls as needed.
+5. press the record button again to finish. playback continues. start recording again for another take.
+
+to record the control moves too, turn on **automation record**.
 
 ## audio
 
@@ -395,10 +422,13 @@ press `a` to show automation. `shift+a` shows every lane in use. click a device 
 ## drawing
 
 - click to add a point and drag to move it. hold `command` to ignore the grid.
-- drag across points to select them, and press `backspace` to delete them.
-- `h` switches the selected points between curve and step.
+- hold `s` while dragging a point to snap its value without moving it in time.
+- `option`-drag a device automation segment to bend it. `option`-double-click to straighten it.
+- drag across points to select them. `h` switches them between curves and steps. `backspace` deletes them.
+- double-click a device automation point to remove it.
 - drag across empty space to select a range. drag its handles to scale or stretch the curve, or press `0` to simplify it.
 - select points and click the value in the status bar to type an exact number.
+- press `i` to add a locator without leaving automation view.
 
 ## automation inside a group
 
@@ -449,7 +479,9 @@ to make a bass duck under a kick, put a compressor on the bass, choose the kick 
 
 ## latency and load
 
-hex delays tracks to line them up when a device adds latency. **view → track latency indicators** shows how much. **view → track performance indicators** shows which tracks use the most processing.
+hex delays tracks to line them up when a device adds latency. **view → track latency indicators** shows the delay. **view → track performance indicators** shows which tracks use the most processing.
+
+click the cpu meter in the toolbar to open the profiler. choose **copy report** to copy timing measurements, audio device overload counts and details about late audio callbacks. the report leaves out project names, device names and file paths.
 
 # the insight view
 
@@ -508,15 +540,18 @@ select a track to see its devices along the bottom. sound runs from left to righ
 ## building a chain
 
 - click **+** at the end of the chain, or drag a device from the browser.
-- drag a device by its header to move it, also to another track. hold `option` to copy.
+- drag a device by its header to move it within the chain or to another track. hold `option` to copy.
+- `left` and `right` move between devices. `command+a` selects all devices on the track.
+- `command+c`, `command+x` and `command+v` copy, cut and paste devices.
 - `/` bypasses the selected device. `d` duplicates it and `x` deletes it.
-- `left` and `right` move between devices, and `command+a` selects them all.
-- `-` and `+` collapse and expand.
+- `-` and `+` collapse and expand selected devices.
 - right-click selected effects and choose **group in container** to blend them with the dry sound.
 
 ## adjusting controls
 
-drag a dial up or down. hold `shift` for fine steps. double-click to reset it, or click the number to type a value.
+drag a dial up or down. hold `shift` for fine steps. double-click to reset it, or click the number to type a value. press `return` to accept or `escape` to cancel.
+
+select a modulator to highlight its targets. modulated controls show both the live value and your original setting.
 
 ## comparing two settings
 
@@ -561,16 +596,19 @@ a four-operator fm synthesizer. each operator is an oscillator that can be heard
 
 ![the sampler device.](devices/hex.instrument.sampler.png){.device}
 
-plays a sample from the keyboard. drop a sound on it, or click **load**.
+plays a sample from the keyboard. drop a sound on it or click **load**. new samplers start in **one-shot** with **trigger**, immediate attack and full sustain.
 
-- **main**: gain, pitch, trim and the volume envelope. drag the handles on the waveform to set the start, end, loop and crossfade.
-- **playback**: **classic** plays while you hold the key and can loop, **one-shot** plays the whole sound and **slice** maps each part of a loop to its own key. **chop** finds the slices for you. **sync beats** fits the sample to the tempo.
-- **voice**: number of voices, mono, glide and choke.
-- **filter**: low, high, band pass or notch, with its own envelope.
-- **mod**: pitch envelope and lfo.
-- **grain**: plays the sample as small overlapping grains around **position**.
+- **main** sets gain, pitch, trim and the volume envelope. drag the waveform handles to set the start, end, loop and crossfade.
+- **playback** offers **classic** for held and looped notes, **one-shot** for individual hits and **slice** for playing parts of a loop on separate keys.
+- in **one-shot** and **slice**, **gate** follows the key release and **trigger** lets the sound finish.
+- **chop** finds slices. **sync beats** fits the sample to the tempo.
+- **voice** sets the voice count, mono or legato playback, glide and choke.
+- **filter** offers low pass, high pass, band pass and notch, with its own envelope.
+- **mod** contains the pitch envelope and lfo.
+- **grain** plays overlapping grains around **position**.
+- **replace** lets you [try other samples](#samples) while your pattern plays.
 
-**replace** lets you step through samples in the browser while the pattern plays. `enter` keeps one and `escape` goes back. right-click an audio clip and choose **slice transients to sampler** to turn a loop into slices and a midi clip.
+right-click an audio clip and choose **slice transients to sampler** to turn a loop into slices and a midi clip.
 
 ## multisample
 
@@ -766,10 +804,10 @@ stops peaks from passing a ceiling.
 
 ![the clipper device.](devices/hex.clipper.png){.device}
 
-cuts off peaks. it is louder and rougher than a limiter.
+cuts off peaks above a set level.
 
-- **drive**: level into the clipper.
-- **ceiling**: where it cuts.
+- **drive** sets the level going into the clipper.
+- **ceiling** sets where it cuts.
 
 ## transient shaper
 
@@ -1147,11 +1185,11 @@ jumps to a new value at a steady rate.
 
 ![the ramp modulator.](devices/hex.modulator.ramp.png){.device}
 
-moves once from one end to the other when a note starts.
+starts a rising or falling movement when a note begins.
 
-- **duration** and **curve**.
-- **direction**: rising or falling.
-- **loop** or **one shot**.
+- **duration** sets how long the ramp takes. **curve** shapes the movement.
+- **direction** selects rising or falling.
+- **one shot** runs once. **loop** repeats the ramp.
 
 ## adsr
 
@@ -1189,9 +1227,9 @@ uses the sound going into the device as the modulation itself, fast enough to ad
 
 ![the macro modulator.](devices/hex.modulator.macro.png){.device}
 
-one dial that can move many controls.
+one dial moves several mapped controls together.
 
-- **value**.
+- **value** sets the dial position. each mapping has its own depth.
 
 ## macro 4
 
@@ -1300,7 +1338,7 @@ press `command+,`.
 
 # keyboard shortcuts
 
-single letters play notes instead while the computer midi keyboard is on.
+single-letter editing shortcuts give way to notes while the computer midi keyboard is on. shortcuts for clips, tracks, devices and notes depend on which area has focus.
 
 ## projects and windows
 
@@ -1319,6 +1357,9 @@ single letters play notes instead while the computer midi keyboard is on.
 | settings | `command+,` |
 | changelog | `command+shift+l` |
 | report an issue | `command+shift+r` |
+| submit the issue report | `command+return` |
+| confirm / cancel a name change | `return` / `escape` |
+| close an open panel or cancel a dialog | `escape` |
 | full screen (windows only) | `f11` |
 | close the window / quit | `command+w` / `command+q` |
 
@@ -1327,49 +1368,60 @@ single letters play notes instead while the computer midi keyboard is on.
 | action | shortcut |
 | --- | --- |
 | play or pause | `space` |
-| stop, or cancel a drag | `escape` |
+| stop or cancel a drag | `escape` |
+| cut off tails and return to the beginning | press `escape` twice |
 | record | backtick (`` ` ``) |
 | metronome | `command+k` or `§` |
 | loop on or off | `command+l` |
 | loop the selection | `w` |
 | set the start / end of the loop | `[` / `]` |
-| lock the play start at the cursor and play | `shift+space` |
+| lock the play start and play | `shift+space` |
+| set the lock without playing | `option`-click or `option`-drag in the ruler |
 | unlock the play start | `u` or `command+u` |
 | computer midi keyboard | `m` |
+| octave down / up while playing keys | `z` / `x` |
+| velocity down / up while playing keys | `c` / `v` |
 | capture midi / automation | `command+option+c` / `command+option+a` |
 | listen to the rolling recorder / keep it | `command+shift+i` / `command+shift+k` |
+| sample a track's output | `option`-click its arm button |
 | switch between mix and reference | `shift+r` |
 
 ## zoom and view
 
 | action | shortcut |
 | --- | --- |
-| zoom to the selection, or back | `z` |
+| zoom to the selection or back | `z` |
+| temporary close-up at the pointer | hold `shift+z` |
 | fit the whole arrangement | `command+0` |
-| zoom in / out | `command+=` / `command+-` |
+| zoom in | `command+=` or `command++` |
+| zoom out | `command+-` |
 | scroll left / right | `option+left` / `option+right` |
-| taller / shorter waveforms / reset | `command+option+=` / `command+option+-` / `command+option+0` |
+| taller waveforms | `command+option+=` or `command+option++` |
+| shorter waveforms / reset | `command+option+-` / `command+option+0` |
 | coarser / finer grid | `+` / `-` |
 | snap to grid | `command+4` |
-| show automation / all lanes | `a` / `shift+a` |
+| show automation / all lanes in use | `a` / `shift+a` |
 | compact tracks / reset track heights | `command+h` / `h` |
-| focus a scene | `q` |
+| focus selected scenes | `q` |
 
-## tracks
+## track headers
 
 | action | shortcut |
 | --- | --- |
-| add a track / a midi track | `t` / `command+shift+t` |
+| add a track | `t` or `command+shift+t` |
 | previous / next track | `up` / `down` |
 | rename | `command+r` |
 | solo only the selected tracks / add to the solo | `s` / `shift+s` |
-| clear solo / lock solo | `option+s` / `shift+option+s` |
+| clear regular solos / lock solo | `option+s` / `shift+option+s` |
 | mute | `\` |
-| select all tracks | `command+a` on a track header |
-| duplicate with clips / linked clips | `d` / `command+d` on a track header |
-| duplicate without clips | `shift+d` on a track header |
-| remove | `x` or `backspace` on a track header |
-| mark a focal point | hold `8` and drag |
+| select all tracks | `command+a` |
+| copy / cut / paste tracks | `command+c` / `command+x` / `command+v` |
+| duplicate with clips | `d` or `command+d` |
+| duplicate without clips | `shift+d` |
+| group tracks | `g` |
+| remove | `x`, `backspace` or `delete` |
+| resize all tracks | `option`-drag a header's bottom edge |
+| toggle the focal point brush / choose its type | tap `'` / hold `'` |
 
 ## clips and time
 
@@ -1377,58 +1429,95 @@ single letters play notes instead while the computer midi keyboard is on.
 | --- | --- |
 | select all clips on the track | `command+a` |
 | add a midi clip | `command+shift+m` |
+| rename a clip | `command+r` |
 | copy / cut / paste | `command+c` / `command+x` / `command+v` |
-| paste at the playhead | `v` |
+| paste at the audible playhead | `v` |
 | paste over the selection | `command+y` |
 | duplicate / duplicate as a linked copy | `d` / `command+d` |
 | make a linked copy independent | `shift+i` |
 | extend as a loop | `shift+d` |
-| delete | `x` or `backspace` |
-| split | `e` |
+| delete | `x`, `backspace` or `delete` |
+| split at the cursor | tap `e` |
+| cut the clip under the pointer | hold `e` and click |
+| cut without snapping | hold `e` and `command`-click |
 | group / consolidate | `g` / `command+g` or `option+g` |
 | regroup an audio loop | `shift+g` |
 | reverse | `r` |
 | activate or deactivate | `c` or `/` |
-| move / trim | `left` and `right` / `shift+left` and `shift+right` |
+| move left / right | `left` / `right` |
+| trim left / right | `shift+left` / `shift+right` |
 | switch between object and time selection | `y` |
-| make a time selection | hold `2` and drag |
-| mute brush | hold `5` and drag |
-| show fades / add fades / crossfade | hold `f` / `option+f` / `command+option+f` |
+| select time anywhere | hold `2` and drag |
+| draw a gain or velocity ramp | hold `3` and drag |
+| draw gain or velocity freehand | hold `4` and drag |
+| mute or unmute a span | hold `5` and drag |
+| show fade handles | hold `f` |
+| fit fades to a range or add default fades | `option+f` |
+| fit fades only to a selected range | `command+option+f` |
 | quantize a midi clip | `option+q` |
+| ignore the grid | `command`-drag |
+| align with nearby clips and locators | `shift`-drag the header |
 | slide the contents of a clip | `command+option`-drag |
-| repeat from the clip edge | `option`-drag the header edge |
+| repeat / stretch from the clip edge | `option`-drag / `shift`-drag the edge |
 
 ## whole song
 
 | action | shortcut |
 | --- | --- |
 | copy / cut / insert time | `command+shift+c` / `command+shift+x` / `command+shift+v` |
-| duplicate / delete time | `command+shift+d` / `command+shift+backspace` |
+| duplicate time | `command+shift+d` |
+| delete time | `command+shift+backspace` or `command+shift+delete` |
 | insert silence | `command+i` |
-| move a scene earlier / later | `command+option+up` / `command+option+down` |
-| loop a scene | hold `w` and click its play button |
-| delete a scene marker and keep its clips | `option+command+backspace` |
 | add a locator | `i` |
 | previous / next locator | `command+option+left` / `command+option+right` |
 | place a bookmark | tap `l` |
 | move or remove a bookmark | hold `l`, then drag or click |
-| mark brush / choose its type | tap `'` / hold `'` |
 
-## bouncing
+## scenes and console
+
+| action | shortcut |
+| --- | --- |
+| split a scene on main | `e` |
+| create or merge scenes from a main selection | `g` |
+| rename a scene | `command+r` |
+| copy / cut / paste arrangement scenes | `command+c` / `command+x` / `command+v` |
+| duplicate selected arrangement scenes | `command+d` |
+| loop a scene | hold `w` and click its play button |
+| copy a scene | `option`-drag its header |
+| move only the scene marker | `command+option`-drag its header |
+| remove a marker and keep the music | `command+option+backspace` or `command+option+delete` |
+| move between console cells | arrow keys |
+| launch the selected console clip or scene | `return` |
+| move a console scene earlier / later | `command+option+up` / `command+option+down` |
+| previous / next console return header | `left` / `right` |
+| mute the focused return | `\` |
+| rename the focused return | `command+r` |
+| change views while dragging a clip or console scene | `tab` |
+| start dragging an arrangement scene to the console | `shift+option`-drag, then press `tab` |
+
+## bounce shortcuts
 
 | action | shortcut |
 | --- | --- |
 | bounce and mute the source / keep the source | `b` / `command+b` |
-| the same as one mixed file | `shift+b` / `command+shift+b` |
-| bounce by dragging / into an existing track | hold `b` / hold `shift+b` while dropping |
+| bounce as one mixed file and mute / keep the source | `shift+b` / `command+shift+b` |
+| bounce by dragging / merge into an existing track | hold `b` / hold `shift+b` while dropping |
 | paste as audio | `shift+v` |
 
-## automation
+## automation editing
 
 | action | shortcut |
 | --- | --- |
-| switch nodes between steps and curves | `h` with nodes selected |
+| switch selected points between steps and curves | `h` |
 | simplify the selected range | `0` |
+| snap a point's value while dragging | hold `s` or `shift+s` |
+| ignore the time grid | `command`-drag |
+| bend / straighten a device automation segment | `option`-drag / `option`-double-click |
+| remove selected points | `backspace` or `delete` |
+| copy / cut / paste | `command+c` / `command+x` / `command+v` |
+| insert copied automation | `command+shift+v` |
+| duplicate | `d` |
+| add a locator | `i` |
 
 ## devices
 
@@ -1436,81 +1525,173 @@ single letters play notes instead while the computer midi keyboard is on.
 | --- | --- |
 | previous / next device | `left` / `right` |
 | select all devices on the track | `command+a` |
+| copy / cut / paste | `command+c` / `command+x` / `command+v` |
+| duplicate | `d` |
+| copy to another position | `option`-drag the header |
 | switch off or on | `/` |
 | collapse / expand | `-` / `+` |
 | switch between a and b / copy to the other | `'` / `;` |
 | remove | `x` or `backspace` |
+| adjust a dial in fine steps | `shift`-drag |
+| previous / next item in the device picker | `up` / `down` |
+| insert the chosen device / close the picker | `return` / `escape` |
+| open the focused source picker or source manager | `return` |
+| start or finish mapping a focused modulator | `return` |
+| leave modulation mapping | `escape` |
+| raise / lower a focused macro | `up` or `right` / `down` or `left` |
+| toggle a focused button modulator | an arrow key |
+| remove a focused modulator | `backspace` or `delete` |
+| activate the focused vector section, power switch, options or routing | `return` |
+| open vector routing settings | `option+return` on routing |
+| previous / next vector routing | `up` or `left` / `down` or `right` |
+| close vector routing | `escape` |
+| switch selected eq bands off or on | `/` |
+| remove a selected eq band | `x` or `backspace` |
+| change an eq cut slope | `shift`-scroll |
 
 ## midi editor
 
 | action | shortcut |
 | --- | --- |
-| draw notes | `b` |
+| toggle draw mode | `b` |
 | select all notes | `command+a` |
-| move by an octave | `shift+up` / `shift+down` |
+| move selected notes or the cursor earlier / later | `left` / `right` |
+| shorten / lengthen selected notes | `shift+left` / `shift+right` |
+| move up / down a semitone | `up` / `down` |
+| move up / down an octave | `shift+up` / `shift+down` |
 | quantize | `q` |
-| duplicate | `d` |
-| delete | `backspace` |
+| duplicate notes or a time selection | `d` |
+| copy notes while dragging | `option`-drag |
+| mute or unmute notes | `c` or `/` |
+| delete | `x`, `backspace` or `delete` |
+| enter held notes or a rest in step entry | `right` |
+| move back one step in step entry | `left` |
+
+## audio event editor
+
+| action | shortcut |
+| --- | --- |
+| select the whole event range | `command+a` |
+| split into events | `e` |
+| move the selected event earlier / later | `left` / `right` |
+| shorten / lengthen the selected event | `shift+left` / `shift+right` |
+| copy / cut / paste | `command+c` / `command+x` / `command+v` |
+| insert copied events | `command+shift+v` |
+| duplicate a selected event | `d` |
+| duplicate the selected range | `command+d` |
+| delete | `x`, `backspace` or `delete` |
+| mute an event or selected time | `/` |
+| add fades to the selected event | `option+f` |
+| fit fades to the selected time | `command+option+f` |
+| toggle snapping | `command+4` |
+| zoom in / out | `command+=` or `command++` / `command+-` |
+| fit the whole clip | `command+0` |
+| scroll left / right | `option+left` / `option+right` |
+| cancel a drag or clear the time selection | `escape` |
 
 ## browser
 
 | action | shortcut |
 | --- | --- |
 | search | `command+f` |
+| clear the search | `escape` |
 | previous / next item | `up` / `down` |
 | listen / close a folder | `right` / `left` |
-| insert at the playhead | `return` |
-| random sound / random sound of the same kind | `r` / `command+option+r` |
+| activate a search result or insert a sample during playback | `return` |
+| random visible sample / include subfolders | `r` / `command+option+r` |
 | rename | `command+r` |
 | mark a sample / place it on the selected track | `c` / `v` |
 | raise / lower the rating | `+` / `-` |
+| keep / cancel a sample replacement | `return` / `escape` |
+
+## clip variations
+
+| action | shortcut |
+| --- | --- |
+| roll another variation | `r` |
+| play or pause | `space` |
+| keep / cancel the variation | `return` / `escape` |
+
+## text, values and menus
+
+| action | shortcut |
+| --- | --- |
+| move the cursor | `left` / `right` |
+| extend the selection | `shift+left` / `shift+right` |
+| go to the start / end | `home` / `end` |
+| go to the start / end of a text field | `command+left` / `command+right` |
+| select all | `command+a` |
+| copy / cut / paste | `command+c` / `command+x` / `command+v` |
+| delete backward / forward | `backspace` / `delete` |
+| raise / lower a value | `up` / `down` |
+| adjust a value in fine steps | `shift+up` / `shift+down` |
+| adjust in fine steps where supported | `command+up` / `command+down` |
+| accept / cancel a value | `return` / `escape` |
+| open a selector or accept a choice | `return` |
+| previous / next choice | `up` / `down` |
+| close a selector without changing it | `escape` |
 
 # what's new in hex
 
-## what's new in 0.1.11
+## what's new in 0.1.12
 
 ### highlights
 
-- scan and insert compatible clap stereo effects from the plug-ins browser on macos apple silicon. adjust them in their own editors and save the changes with your project. clap support remains early.
-- select effects, right-click a selected title and choose **group in container**. turn **mix** to blend the nested native, vst3 or clap effects with the original signal.
-- enable **open most recent project on startup** in **settings → editing** to return to your last project when you launch hex.
-- record mute and device bypass changes in latch, hear them immediately and switch them again during the same pass.
+- hold `e` and click to cut arrangement clips under the pointer. release `e` to finish.
+- press `shift+space` to lock the play start and play from it, even during playback. press `u` to unlock it.
+- click **replace** on sampler and use `up` and `down` in the browser to hear samples with your pattern. `return` keeps the choice and `escape` restores the original.
+- select a modulator to highlight its targets. device controls, curves, envelopes and mixer controls show live modulation.
+- record from the computer keyboard or a midi keyboard connected while hex is open.
 
 ### instruments and effects
 
-- reduce vector processing costs for fm, lfos, sparse harmonic spectra and release tails. adjust envelope attack and peak together during playback.
-- improve repeated vector notes and voice counting in long arrangements, duplicated midi loops and trimmed loop boundaries.
-- keep sampler voices playing when muting unrelated tracks. mute and unmute dedicated instrument tracks with a short fade.
-- keep held vst3 notes playing through compatible time-range deletions and duplication of independent instrument tracks.
-- press `command+a` with a device header focused to select all device slots on the track. remove selected midi processors and effects together in one edit.
-
-### automation and mixing
-
-- record latched switches alongside mixer moves, native knobs and filter or eq drags. keep the last switch change even when you stop on the same frame.
-- keep pan and mute automation playing while recording volume. preserve held filter and eq moves when turning off automation recording.
-- retain curved device, pan and send automation through time selection and section edits. bypass automation switches at the authored beat and stays discrete when cut.
-- solo a track through downstream buses without hearing their local clips. soloing a bus keeps its exclusive inputs audible, and solo follows shared instrument outputs.
-- preserve volume, pan and send modulation on grouped tracks and return volume and pan modulation during latency compensation.
-- keep volume ramps running while adjusting sends and finish live device moves on tracks with mixer automation.
+- new samplers start in **one-shot** with **trigger**, immediate attack and full sustain. short notes play the full sample.
+- hear sampler changes, including pitch adjustments, while dragging controls during playback.
+- duplicate scenes and undo edits without interrupting sampler notes or retriggering finished hits.
+- keep console midi loops playing through long vector releases.
+- vector uses less processing when voices are idle or only one operator is audible.
+- build longer native effect chains with less memory.
+- duplicate tracks containing several vst3 plug-ins more quickly.
 
 ### arrangement and editing
 
-- keep waveforms visible while moving or copying audio events and releasing a split clip trim. trim autoscroll follows the actual audio or midi edge.
-- limit linked audio event drags and nudges to the shared start boundary. hold `shift` before dragging event gain for fine adjustment from the start.
-- protect audio after an empty `command+d` selection and refuse audio event duplicates that would overwrite their source.
-- edit the nearest midi controller point and keep per-note expression intact when a removal click misses the curve.
-- reduce clicks when reversing resident audio, trimming streamed audio or changing the playback start during playback and undo.
+- drag below scene headers on **main** to select scene time alone. press `g` to create a scene in a gap or merge selected scenes.
+- drag either beat ruler to select time across every track, including hidden tracks.
+- see bars, beats and subdivisions more clearly. the adaptive grid follows bar boundaries when zoomed out in 3/4, 6/8 and 7/8.
+- split close to a clip edge. hex removes pieces shorter than a 1/128 note and keeps the original if every piece would be too short.
+- keep the remaining shape of a fade when a split or overlap cuts through it.
+- see the waveform while resizing an audio clip and preview the contents while moving a time selection.
+- drag clips from the full visible header at any track height.
+- tap `v` to place a sample at the audible playhead before input quantization. repeated pastes also work with streamed project samples.
+- keep short audio edges and the last hit when grouping a time selection.
+- keep the longer tail when pitching down unwarped audio.
+- see waveforms for audio streamed from disk.
+- edit pitch on **beats** clips with many transients.
+- keep trimmed midi notes playable when duplicating arrangement scenes.
+- edit midi velocities and clip loops without interrupting arrangement playback.
+- press `i` to add a locator in automation view.
 
-### browser and playback
+### recording, automation and mixing
 
-- sample auditions start at −12 db. synced previews stay aligned more reliably with high latency and small audio buffers.
-- prepare queued console audio ahead of quantized launches and release sounding midi notes more reliably when changing scenes.
-- improve seeking in long flac recordings and reject malformed flac frames and invalid aiff sample rates before playback.
+- record successive midi takes without losing monitored input between passes.
+- adjust device controls while recording midi.
+- save the **touch** or **latch** automation recording mode with each project.
+- draw straight device automation ramps and bend them into smooth curves that match playback.
+- use more device automation lanes and staggered vst3 curves in large projects.
+- preview vst3 automation drags without repeatedly restarting playback.
+- hear less crackle while dragging native effect automation.
+- keep automated plug-ins running while moving a loop range, whether looping is on or off.
+- distinguish groups from individual tracks more easily in the console.
+- use track clipboard shortcuts and `tab` from console track headers.
 
 ### fixes and stability
 
-- keep ordinary undo in place after switching reference tracks. stop monitoring replaced reference media and limit retries after failed loads.
-- preserve clip and track selection when track removal is refused. recover live scene deletion after a cancelled seek.
-- keep pending automation with its original project during new and open. preserve recording lanes and report refused passes when the project changes.
-- improve midi note and sustain release ordering when hardware output queues fill, reducing the risk of stuck notes.
-- add playback restart, output continuity, worker timing and audio device interruption details to diagnostics for investigating live edits.
+- restore saved vst3 instances when reopening projects with automation.
+- reopen projects containing long texture warps.
+- recover pending edits after a plug-in tail blocks an audio update.
+- restore paused sampler notes after a latency change in the console.
+- keep clip edits responsive in arrangements with tempo-following loops.
+- reduce interruptions when audio starts on macos, including the first playback buffer with latency compensation.
+- see audio device overload counts, their timing and details about late audio callbacks in copied performance reports.
+- use ctrl shortcuts and alt gestures again on windows.
+- read the revised manual online with each release.

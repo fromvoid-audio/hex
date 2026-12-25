@@ -385,5 +385,14 @@ mod tests {
             .filter(|id| !manual.contains(&format!("(devices/{id}.png)")))
             .collect();
         assert!(missing.is_empty(), "not in the manual: {missing:?}");
+        // The release photographs every device shown, and only these can be.
+        let unknown: Vec<_> = manual
+            .split("(devices/")
+            .skip(1)
+            .filter_map(|rest| rest.split_once(".png)"))
+            .map(|(id, _)| id)
+            .filter(|id| !entries.iter().any(|entry| entry == id))
+            .collect();
+        assert!(unknown.is_empty(), "no such device: {unknown:?}");
     }
 }

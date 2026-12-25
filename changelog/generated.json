@@ -1186,6 +1186,208 @@
         ],
         "reason": ""
       }
+    },
+    {
+      "generated_at": "2026-12-25T15:14:13.004275+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "9b29edb5040f2f241ee39e58c031a2f80c8933fb",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "37133bcf9d54f195ed001e84906bab5d6a066c9dcf7a92374e67cdcdbd4bf65d",
+        "source": "98d8571edd8fb0bb1923668327204e7f371b3617",
+        "version": "0.1.12"
+      },
+      "input_sha256": "c050004346a71104adc13fe83f1b8586a05653cd096a0366dd6b3627c62adc27",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "hold e and click to cut arrangement clips under the pointer. release e to finish."
+          },
+          {
+            "category": "features",
+            "text": "press shift+space to lock the play start and play from it, even during playback. press u to unlock it."
+          },
+          {
+            "category": "features",
+            "text": "click replace on sampler and use up and down in the browser to hear samples with your pattern. return keeps the choice and escape restores the original."
+          },
+          {
+            "category": "features",
+            "text": "select a modulator to highlight its targets. device controls, curves, envelopes and mixer controls show live modulation."
+          },
+          {
+            "category": "features",
+            "text": "record from the computer keyboard or a midi keyboard connected while hex is open."
+          },
+          {
+            "category": "features",
+            "text": "new samplers start in one-shot with trigger, immediate attack and full sustain. short notes play the full sample."
+          },
+          {
+            "category": "features",
+            "text": "hear sampler changes, including pitch adjustments, while dragging controls during playback."
+          },
+          {
+            "category": "features",
+            "text": "duplicate scenes and undo edits without interrupting sampler notes or retriggering finished hits."
+          },
+          {
+            "category": "features",
+            "text": "keep console midi loops playing through long vector releases."
+          },
+          {
+            "category": "features",
+            "text": "vector uses less processing when voices are idle or only one operator is audible."
+          },
+          {
+            "category": "features",
+            "text": "build longer native effect chains with less memory."
+          },
+          {
+            "category": "features",
+            "text": "duplicate tracks containing several vst3 plug-ins more quickly."
+          },
+          {
+            "category": "improvements",
+            "text": "drag below scene headers on main to select scene time alone. press g to create a scene in a gap or merge selected scenes."
+          },
+          {
+            "category": "improvements",
+            "text": "drag either beat ruler to select time across every track, including hidden tracks."
+          },
+          {
+            "category": "improvements",
+            "text": "see bars, beats and subdivisions more clearly. the adaptive grid follows bar boundaries when zoomed out in 3/4, 6/8 and 7/8."
+          },
+          {
+            "category": "improvements",
+            "text": "split close to a clip edge. hex removes pieces shorter than a 1/128 note and keeps the original if every piece would be too short."
+          },
+          {
+            "category": "improvements",
+            "text": "keep the remaining shape of a fade when a split or overlap cuts through it."
+          },
+          {
+            "category": "improvements",
+            "text": "see the waveform while resizing an audio clip and preview the contents while moving a time selection."
+          },
+          {
+            "category": "improvements",
+            "text": "drag clips from the full visible header at any track height."
+          },
+          {
+            "category": "improvements",
+            "text": "tap v to place a sample at the audible playhead before input quantization. repeated pastes also work with streamed project samples."
+          },
+          {
+            "category": "improvements",
+            "text": "keep short audio edges and the last hit when grouping a time selection."
+          },
+          {
+            "category": "improvements",
+            "text": "keep the longer tail when pitching down unwarped audio."
+          },
+          {
+            "category": "improvements",
+            "text": "see waveforms for audio streamed from disk."
+          },
+          {
+            "category": "improvements",
+            "text": "edit pitch on beats clips with many transients."
+          },
+          {
+            "category": "improvements",
+            "text": "keep trimmed midi notes playable when duplicating arrangement scenes."
+          },
+          {
+            "category": "improvements",
+            "text": "edit midi velocities and clip loops without interrupting arrangement playback."
+          },
+          {
+            "category": "improvements",
+            "text": "press i to add a locator in automation view."
+          },
+          {
+            "category": "improvements",
+            "text": "record successive midi takes without losing monitored input between passes."
+          },
+          {
+            "category": "improvements",
+            "text": "adjust device controls while recording midi."
+          },
+          {
+            "category": "improvements",
+            "text": "save the touch or latch automation recording mode with each project."
+          },
+          {
+            "category": "improvements",
+            "text": "draw straight device automation ramps and bend them into smooth curves that match playback."
+          },
+          {
+            "category": "improvements",
+            "text": "use more device automation lanes and staggered vst3 curves in large projects."
+          },
+          {
+            "category": "improvements",
+            "text": "preview vst3 automation drags without repeatedly restarting playback."
+          },
+          {
+            "category": "improvements",
+            "text": "hear less crackle while dragging native effect automation."
+          },
+          {
+            "category": "improvements",
+            "text": "keep automated plug-ins running while moving a loop range, whether looping is on or off."
+          },
+          {
+            "category": "improvements",
+            "text": "distinguish groups from individual tracks more easily in the console."
+          },
+          {
+            "category": "improvements",
+            "text": "use track clipboard shortcuts and tab from console track headers."
+          },
+          {
+            "category": "fixes",
+            "text": "restore saved vst3 instances when reopening projects with automation."
+          },
+          {
+            "category": "fixes",
+            "text": "reopen projects containing long texture warps."
+          },
+          {
+            "category": "fixes",
+            "text": "recover pending edits after a plug-in tail blocks an audio update."
+          },
+          {
+            "category": "fixes",
+            "text": "restore paused sampler notes after a latency change in the console."
+          },
+          {
+            "category": "fixes",
+            "text": "keep clip edits responsive in arrangements with tempo-following loops."
+          },
+          {
+            "category": "fixes",
+            "text": "reduce interruptions when audio starts on macos, including the first playback buffer with latency compensation."
+          },
+          {
+            "category": "fixes",
+            "text": "see audio device overload counts, their timing and details about late audio callbacks in copied performance reports."
+          },
+          {
+            "category": "fixes",
+            "text": "use ctrl shortcuts and alt gestures again on windows."
+          },
+          {
+            "category": "fixes",
+            "text": "read the revised manual online with each release."
+          }
+        ],
+        "reason": ""
+      }
     }
   ],
   "format": 1
