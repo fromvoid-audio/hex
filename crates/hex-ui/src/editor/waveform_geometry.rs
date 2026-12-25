@@ -255,6 +255,8 @@ pub(super) struct WaveformPaintSample {
     pub(super) lane_count: usize,
     pub(super) envelope_points: usize,
     pub(super) outline_fingerprint: [u64; 2],
+    /// Window x range where the first lane has visible height.
+    pub(super) audible: Option<(f32, f32)>,
     pub(super) overrange_ready: bool,
 }
 

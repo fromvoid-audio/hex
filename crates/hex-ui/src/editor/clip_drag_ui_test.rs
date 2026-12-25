@@ -546,10 +546,38 @@ pub(super) fn upper_rail_fixture_with_service(
     upper_rail_fixture_with_frames(cx, service, 96_000)
 }
 
+/// The same clip playing a 480 Hz square tone, so its peaks have height
+/// wherever audio is drawn and none where there is silence.
+pub(super) fn tone_owned_fixture(
+    cx: &mut TestAppContext,
+) -> (
+    Arc<super::test_environment::Environment>,
+    gpui::AnyWindowHandle,
+    gpui::Entity<EditorView>,
+) {
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    upper_rail_fixture_with_samples(cx, service, 96_000, |frame| {
+        if frame / 50 % 2 == 0 { 8192 } else { -8192 }
+    })
+}
+
 pub(super) fn upper_rail_fixture_with_frames(
     cx: &mut TestAppContext,
     service: Service,
     frames: u32,
+) -> (
+    Arc<super::test_environment::Environment>,
+    gpui::AnyWindowHandle,
+    gpui::Entity<EditorView>,
+) {
+    upper_rail_fixture_with_samples(cx, service, frames, |_| 8192)
+}
+
+fn upper_rail_fixture_with_samples(
+    cx: &mut TestAppContext,
+    service: Service,
+    frames: u32,
+    sample: fn(u32) -> i16,
 ) -> (
     Arc<super::test_environment::Environment>,
     gpui::AnyWindowHandle,
@@ -563,7 +591,7 @@ pub(super) fn upper_rail_fixture_with_frames(
         acknowledged: false,
     };
     let wav = files.root().join("upper-rail-resize.wav");
-    // Constant mono PCM16 at 48 kHz under the leased root.
+    // Mono PCM16 at 48 kHz under the leased root.
     let mut bytes = Vec::new();
     bytes.extend_from_slice(b"RIFF");
     bytes.extend_from_slice(&(36 + frames * 2).to_le_bytes());
@@ -577,8 +605,8 @@ pub(super) fn upper_rail_fixture_with_frames(
     bytes.extend_from_slice(&16_u16.to_le_bytes());
     bytes.extend_from_slice(b"data");
     bytes.extend_from_slice(&(frames * 2).to_le_bytes());
-    for _ in 0..frames {
-        bytes.extend_from_slice(&8192_i16.to_le_bytes());
+    for frame in 0..frames {
+        bytes.extend_from_slice(&sample(frame).to_le_bytes());
     }
     std::fs::write(&wav, bytes).unwrap();
     std::fs::create_dir(files.root().join("samples")).unwrap();
