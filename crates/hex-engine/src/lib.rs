@@ -631,6 +631,7 @@ fn map_device_contract_error(error: hex_lattice_contract::DeviceContractError) -
             "foreign processing resources are unavailable for this graph"
         }
         Error::ForeignProcessingFailed => "foreign processor exchange failed",
+        Error::ProcessingStalled => "audio processing stalled",
     })
 }
 

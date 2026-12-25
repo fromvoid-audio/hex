@@ -434,7 +434,7 @@ fn worker_exited_reclaim_preserves_owner_index_without_overwriting_track_zero() 
         let (owner, chain, err) = pool.reclaim_task(slot, &mut out);
         assert_eq!(owner, slot, "reclaim_task must preserve exact owner index");
         if slot == 4 {
-            assert_eq!(err, Some(DeviceContractError::InvalidDescriptor));
+            assert_eq!(err, Some(DeviceContractError::ProcessingStalled));
             assert!(chain.is_empty());
             saw_slot_4_err = true;
         } else {
@@ -1129,7 +1129,7 @@ fn hung_live_worker_mid_dsp_aborts_within_recovery_budget_and_degrades_inline() 
         assert_eq!(owner, expected_owner);
         if expected_owner == blocked_owner {
             assert!(chain.is_empty());
-            assert_eq!(err, Some(DeviceContractError::InvalidDescriptor));
+            assert_eq!(err, Some(DeviceContractError::ProcessingStalled));
         } else {
             assert_eq!(chain.len(), 1);
             assert!(err.is_none());
@@ -1195,6 +1195,127 @@ fn hung_live_worker_mid_dsp_aborts_within_recovery_budget_and_degrades_inline() 
     // Unblock the simulated hung worker and join all worker threads cleanly.
     drop(_release_guard);
     drop(pool);
+}
+
+/// macOS can pause a worker for a few hundred milliseconds, for example while it
+/// checks a freshly built program. That is a dropout, not a lost track.
+#[test]
+fn worker_paused_for_300_ms_returns_its_track_and_keeps_the_pool() {
+    use hex_lattice::{
+        DeviceMeter, DeviceResources, NativeProcessorRuntime, PreparedNativeProcessor,
+        PreparedProcessorInstance, ProcessorChainOwner, StereoFrame, StereoMatrix,
+    };
+    use hex_lattice_contract::DeviceTypeId;
+    use std::{any::Any, sync::atomic::AtomicBool, thread};
+
+    const PAUSE: Duration = Duration::from_millis(300);
+
+    #[derive(Clone)]
+    struct Pausing {
+        coordinator: thread::ThreadId,
+        paused: Arc<AtomicBool>,
+    }
+
+    impl PreparedNativeProcessor for Pausing {
+        fn runtime_version(&self) -> u32 {
+            1
+        }
+        fn declared_runtime_bytes(&self) -> usize {
+            std::mem::size_of::<Self>()
+        }
+        fn create_runtime(&self) -> Box<dyn NativeProcessorRuntime> {
+            Box::new(self.clone())
+        }
+    }
+
+    impl NativeProcessorRuntime for Pausing {
+        fn process_block(&mut self, frames: &mut [StereoFrame], _resources: &dyn DeviceResources) {
+            for frame in frames.iter_mut() {
+                *frame = frame.map(|sample| sample * 0.5);
+            }
+            if thread::current().id() != self.coordinator {
+                if !self.paused.swap(true, SeqCst) {
+                    thread::sleep(PAUSE);
+                }
+                return;
+            }
+            // Leave the coordinator's work pending until a worker holds a track.
+            let start = Instant::now();
+            while !self.paused.load(Acquire) && start.elapsed() < Duration::from_secs(1) {
+                thread::yield_now();
+            }
+        }
+        fn reset(&mut self) {}
+        fn can_copy_history_from(&self, _previous: &dyn NativeProcessorRuntime) -> bool {
+            false
+        }
+        fn copy_history_from(&mut self, _previous: &dyn NativeProcessorRuntime) {}
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    let processor = Pausing {
+        coordinator: thread::current().id(),
+        paused: Arc::default(),
+    };
+    let mut chains: Vec<_> = (0..6u64)
+        .map(|owner| {
+            NativeRuntimeChain::new(vec![PreparedProcessorInstance {
+                meter: Arc::new(DeviceMeter::default()),
+                owner: ProcessorChainOwner::Track(owner + 1),
+                device_id: owner + 1,
+                device_type: DeviceTypeId::from_static("hex.test.pausing"),
+                matrix: StereoMatrix::identity(),
+                bypassed: false,
+                sample_rate: 48_000,
+                configuration: None,
+                definition: Some(Arc::new(processor.clone())),
+            }])
+            .unwrap()
+        })
+        .collect();
+    let input = [[0.5_f32, -0.25_f32]; 16];
+    let mut pool = AudioWorkerPool::new(2, 48_000).unwrap();
+    let workers = pool.worker_count();
+
+    for block in 0..2 {
+        let clock = pool.prepare_clock().expect("clock available");
+        clock.history_len = 0;
+        clock.incoming_len = 0;
+        let slots: Vec<_> = std::mem::take(&mut chains)
+            .into_iter()
+            .enumerate()
+            .map(|(owner_index, chain)| {
+                pool.push_task(
+                    &input,
+                    hex_engine::wave_executor::WaveSlotSpec {
+                        owner_index,
+                        chain,
+                        frame_offset: 0,
+                        stage_start: 0,
+                        stage_end: 1,
+                        compensated: false,
+                        stage_arrivals: &[],
+                    },
+                )
+                .ok()
+                .unwrap()
+            })
+            .collect();
+        pool.execute_staged();
+        assert!(processor.paused.load(Acquire), "no worker was paused");
+        for (track, slot) in slots.into_iter().enumerate() {
+            let mut out = [[0.0_f32; 2]; 16];
+            let (owner, chain, error) = pool.reclaim_task(slot, &mut out);
+            assert_eq!((owner, error), (track, None), "block {block}");
+            assert_eq!(chain.len(), 1, "block {block} lost the devices of {track}");
+            assert_eq!(out, [[0.25, -0.125]; 16], "block {block} track {track}");
+            chains.push(chain);
+        }
+        pool.finish_wave();
+        assert_eq!(pool.worker_count(), workers, "block {block}");
+    }
 }
 
 #[test]
