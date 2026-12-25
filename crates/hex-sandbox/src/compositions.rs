@@ -209,54 +209,6 @@ impl Gallery {
                 )
             }
             CompositionKind::Eq => eq::body(fixture, active_theme),
-            CompositionKind::Eq8 => {
-                let mut bands = device_composition::rail_column()
-                    .w(px(96.0))
-                    .h_full()
-                    .gap(px(1.0))
-                    .child(caption(active_theme, "bands"));
-                for index in 0..8 {
-                    bands = bands.child(
-                        hex_widgets::device_compact_row(
-                            theme::device_style(active_theme, theme::DeviceStyleRole::Layout),
-                            index == self.active_tab,
-                        )
-                        .w(px(92.0))
-                        .h(px(17.0))
-                        .child(
-                            hex_widgets::device_inline_caption(
-                                theme::text((index + 1).to_string()),
-                                theme::device_style(active_theme, theme::DeviceStyleRole::Control),
-                            )
-                            .w(px(10.0)),
-                        )
-                        .child(fixture.toggle(index, 18.0))
-                        .child(fixture.selector(index, 64.0)),
-                    );
-                }
-                let toolbar = device_layout(DeviceLayout::Row)
-                    .h(px(16.0))
-                    .items_center()
-                    .child(fixture.selector(8, 64.0));
-                let mut controls = device_composition::control_row(active_theme)
-                    .h(px(40.0))
-                    .gap(px(2.0));
-                for index in 0..4 {
-                    controls = controls.child(fixture.number(index));
-                }
-                device_composition::split_body(
-                    active_theme,
-                    device_composition::compact_rail(active_theme, bands)
-                        .w(px(96.0))
-                        .flex_shrink_0(),
-                    device_composition::plot_column(
-                        active_theme,
-                        toolbar,
-                        graph(fixture),
-                        controls,
-                    ),
-                )
-            }
             CompositionKind::Compressor => {
                 let rail = device_composition::dense_rail(
                     active_theme,

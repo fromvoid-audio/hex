@@ -610,7 +610,7 @@ fn exercise_nested_effects(cx: &mut TestAppContext, host: hex_lattice_contract::
         };
         (id, event)
     };
-    let (eq, _) = insert(hex_devices::eq8::EQ8_TYPE_ID);
+    let (eq, _) = insert(hex_devices::eq::EQ_TYPE_ID);
     let (utility, event) = insert(hex_devices::utility::UTILITY_TYPE_ID);
     let original = event.state.project.clone();
     let (handle, editor) = actor_editor_window(cx, service, event.state, track);

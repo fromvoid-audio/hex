@@ -2691,6 +2691,7 @@ fn stateful_eq_return_parameter_handoffs_are_callback_allocation_free() -> Resul
 }
 
 fn stateful_return_handoff_allocations(eq_enabled: bool) -> Result<(), Box<dyn Error>> {
+    use hex_devices::eq::test_support as eq_id;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
     let asset = match editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
         path: "memory/return-callback.wav".into(),
@@ -2734,22 +2735,16 @@ fn stateful_return_handoff_allocations(eq_enabled: bool) -> Result<(), Box<dyn E
     }))?;
     let effect = hex_engine::NativeDeviceClass::Effect;
     let device_state = if eq_enabled {
-        let mut state = hex_engine::default_native_device_state_for_class(
-            effect,
-            DeviceTypeId::from_static("hex.eq"),
-        )?;
+        let mut state = eq_id::banded_state();
         for (parameter, value) in [
-            (1, ParameterValue::Bool(true)),
-            (2, ParameterValue::Choice(0)),
-            (3, ParameterValue::Float(1_200.0)),
-            (4, ParameterValue::Float(3.0)),
-            (5, ParameterValue::Float(1.2)),
+            (eq_id::enabled(0, 0), ParameterValue::Bool(true)),
+            (eq_id::kind(0, 0), ParameterValue::Choice(0)),
+            (eq_id::frequency(0, 0), ParameterValue::Float(1_200.0)),
+            (eq_id::gain(0, 0), ParameterValue::Float(3.0)),
+            (eq_id::q(0, 0), ParameterValue::Float(1.2)),
         ] {
             state = hex_engine::patch_native_device_parameter_for_class(
-                effect,
-                &state,
-                ParameterId::new(parameter)?,
-                value,
+                effect, &state, parameter, value,
             )?;
         }
         state
@@ -2812,16 +2807,16 @@ fn stateful_return_handoff_allocations(eq_enabled: bool) -> Result<(), Box<dyn E
         .ok_or("expected return track")?
         .devices()[0]
         .id();
-    let edits: &[(u32, ParameterValue)] = if eq_enabled {
+    let edits: &[(ParameterId, ParameterValue)] = if eq_enabled {
         &[
-            (4, ParameterValue::Float(10.0)),
-            (5, ParameterValue::Float(2.4)),
-            (2, ParameterValue::Choice(1)),
+            (eq_id::gain(0, 0), ParameterValue::Float(10.0)),
+            (eq_id::q(0, 0), ParameterValue::Float(2.4)),
+            (eq_id::kind(0, 0), ParameterValue::Choice(1)),
         ]
     } else {
         &[
-            (8, ParameterValue::Bool(true)),
-            (8, ParameterValue::Bool(false)),
+            (ParameterId::from_static(8), ParameterValue::Bool(true)),
+            (ParameterId::from_static(8), ParameterValue::Bool(false)),
         ]
     };
     for &(parameter, value) in edits {
@@ -2833,12 +2828,8 @@ fn stateful_return_handoff_allocations(eq_enabled: bool) -> Result<(), Box<dyn E
             .ok_or("expected return track")?
             .devices()[0]
             .state();
-        let state = hex_engine::patch_native_device_parameter_for_class(
-            effect,
-            current,
-            ParameterId::new(parameter)?,
-            value,
-        )?;
+        let state =
+            hex_engine::patch_native_device_parameter_for_class(effect, current, parameter, value)?;
         editor.execute(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceState {
                 device: changed_return,

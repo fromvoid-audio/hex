@@ -111,7 +111,7 @@ def excluded_crate_owners(info: dict[str, object]) -> tuple[str, ...]:
 #   combined into one single test build.
 # - hex-engine/hex-export instrument-test-support: probe/fixture modules only.
 # - hex-desktop/recording-fault-test-support, hex-audio/stream-test-support,
-#   hex-stream/test-support, hex-plugin-host/test-support, hex-media/test-support,
+#   hex-devices/test-support, hex-stream/test-support, hex-plugin-host/test-support, hex-media/test-support,
 #   hex-mts/test-support, hex-lattice/conformance: reviewed additive test-support
 #   features folded so default+feature test once instead of spawning redundant
 #   builds. allocation-probe installs a counting global allocator and keeps its
@@ -123,6 +123,7 @@ ADDITIVE_TEST_FEATURES: dict[str, tuple[str, ...]] = {
         "recovery-checkpoint-test-support",
         "source-overview-test-support",
     ),
+    "hex-devices": ("test-support",),
     "hex-engine": ("instrument-test-support",),
     "hex-export": ("instrument-test-support",),
     "hex-desktop": ("recording-fault-test-support",),
@@ -226,9 +227,6 @@ UI_DEFAULT_LIB_UNIT_MODULES: dict[str, tuple[str, ...]] = {
     "src/editor/arrangement_sections.rs": (
         "editor::arrangement_sections::tests::section_insertion_uses_edges_and_does_not_move_a_clicked_source",
     ),
-    "src/editor/device_panel/eq8_panel/graph.rs": ("editor::device_panel::eq8_panel::graph::tests::",),
-    "src/editor/device_panel/eq8_panel/group.rs": ("editor::device_panel::eq8_panel::group::tests::",),
-    "src/editor/device_panel/eq8_panel/selection.rs": ("editor::device_panel::eq8_panel::selection::tests::",),
     "src/editor/device_panel/eq_panel.rs": ("editor::device_panel::eq_panel::tests::",),
     "src/editor/device_panel/eq_panel/actions.rs": ("editor::device_panel::eq_panel::actions::tests::",),
     "src/editor/fade_handles.rs": ("editor::fade_handles::tests::",),

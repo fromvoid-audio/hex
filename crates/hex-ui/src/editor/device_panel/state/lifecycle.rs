@@ -210,26 +210,8 @@ fn release_active_graph_captures(
             cancel_audition = true;
         }
     }
-    let mut excluded_eq8_device = None;
-    for (&device, graph) in &mut view.device_panel.eq8_graphs {
-        if Some(graph.entity_id()) == excluded_graph {
-            excluded_eq8_device = Some(device);
-        } else if graph.release_pointer_capture(cx) {
-            cancel_audition = true;
-            if let Some(panel) = view.device_panel.eq8_panels.get_mut(&device) {
-                panel.audition_gesture_active = false;
-            }
-        }
-    }
     if cancel_audition && let Some(audio) = view.audio.as_mut() {
         let _ = audio.control.audition_cancel();
-    }
-    if let Some(device) = excluded_eq8_device {
-        view.device_panel
-            .eq8_graph_gestures
-            .retain(|&gesture_device, _| gesture_device == device);
-    } else {
-        view.device_panel.eq8_graph_gestures.clear();
     }
     for panel in view.device_panel.delay_panels.values_mut() {
         if Some(panel.entity_id()) != excluded_graph {
@@ -374,7 +356,7 @@ pub(in crate::editor) fn clear_owner_state(
         operator_panel::preview::cancel_interactions(view, cx);
         operator_panel::envelope::cancel_all(view, cx);
         operator_panel::harmonics::retire(view, cx, |_| false);
-        retire_removed_eq8_graphs(view, cx, &HashSet::new());
+        retire_removed_eq_panels(view, cx, &HashSet::new());
     }
     let delay_panels: Vec<_> = view.device_panel.delay_panels.drain().collect();
     for (_, panel) in delay_panels {
@@ -396,11 +378,7 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.operator_navigation_focus.clear();
     view.device_panel.operator_section_focus.clear();
     view.device_panel.modulator_slot_focus.clear();
-    view.device_panel.eq8_panels.clear();
     view.device_panel.eq_panels.clear();
-    view.device_panel.eq8_audition_toggles.clear();
-    view.device_panel.eq8_graphs.clear();
-    view.device_panel.eq8_responses.clear();
     view.device_panel.saturator_previews.clear();
     view.device_panel.compressor_previews.clear();
     view.device_panel.filter_previews.clear();
@@ -426,7 +404,6 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.package_meters.clear();
     view.device_panel.meter_views.clear();
     *hovered_meter = None;
-    view.device_panel.eq8_graph_gestures.clear();
     view.device_panel.spectrum_results.clear();
     view.device_panel.chain_window = Default::default();
     view.device_panel.out_section.reset_owner_window();
@@ -450,12 +427,6 @@ pub(in crate::editor) fn clear_owner_state(
         view.device_panel.generation = view.project_generation;
     } else {
         view.device_panel.message = None;
-    }
-}
-
-pub(in crate::editor) fn clear_eq8_audition_gesture_flags(view: &mut EditorView) {
-    for panel in view.device_panel.eq8_panels.values_mut() {
-        panel.audition_gesture_active = false;
     }
 }
 
@@ -493,41 +464,25 @@ pub(in crate::editor) fn cancel_all_controls(view: &mut EditorView, cx: &mut Con
     }
     view.device_panel.views.clear();
     view.device_panel.pending_values.clear();
-    retire_removed_eq8_graphs(view, cx, &HashSet::new());
+    retire_removed_eq_panels(view, cx, &HashSet::new());
 }
 
-pub(in crate::editor) fn retire_removed_eq8_graphs(
+pub(in crate::editor) fn retire_removed_eq_panels(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
     alive: &HashSet<DeviceId>,
 ) {
-    let stale_eq: Vec<_> = view
+    let stale: Vec<_> = view
         .device_panel
         .eq_panels
         .keys()
         .filter(|device| !alive.contains(device))
         .copied()
         .collect();
-    for device in stale_eq {
+    for device in stale {
         if let Some(panel) = view.device_panel.eq_panels.remove(&device) {
             panel.cancel(cx);
         }
-    }
-    let stale: Vec<_> = view
-        .device_panel
-        .eq8_graphs
-        .keys()
-        .filter(|device| !alive.contains(device))
-        .copied()
-        .collect();
-    for device in stale {
-        if let Some(graph) = view.device_panel.eq8_graphs.remove(&device) {
-            graph.entity.update(cx, |graph, cx| graph.cancel(cx));
-        }
-        view.device_panel.eq8_responses.remove(&device);
-        view.device_panel.eq8_panels.remove(&device);
-        view.device_panel.eq8_audition_toggles.remove(&device);
-        view.device_panel.eq8_graph_gestures.remove(&device);
     }
 }
 
@@ -543,7 +498,7 @@ pub(in crate::editor) fn clear_removed_processor_audition_target(
                     device.value() == target.identity.device_id
                         && identity.class == NativeDeviceClass::Effect
                         && identity.type_id == target.identity.device_type
-                        && eq8_panel::is_eq_panel(identity.type_id)
+                        && eq_panel::is_eq_panel(identity.type_id)
                 })
         })
     }) == Some(true);

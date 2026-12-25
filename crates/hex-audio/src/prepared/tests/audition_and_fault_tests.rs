@@ -18,7 +18,7 @@ fn seek_cancels_a_waiting_begin_without_blocking_a_later_fresh_press() {
         first_revision
     );
 
-    let selection = hex_engine::ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = hex_engine::ProcessorAuditionSelection { index: 1, lane: 0 };
     control
         .processor_audition
         .select(identity, 3, 2, 48_000, selection)
@@ -124,7 +124,7 @@ fn audition_waits_for_actual_generation_and_revision_floor_then_activates() {
         first_revision
     );
 
-    let selection = hex_engine::ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = hex_engine::ProcessorAuditionSelection { index: 1, lane: 0 };
     control
         .processor_audition
         .select(identity, 3, first_revision + 1, 48_000, selection)
@@ -320,7 +320,7 @@ fn compatible_parameter_publications_preserve_the_held_audition() {
         .publish_with_policy_and_context_generation(playback, PublicationPolicy::InheritRuntime, 2)
         .unwrap();
     callback.begin_block();
-    let selection = hex_engine::ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = hex_engine::ProcessorAuditionSelection { index: 1, lane: 0 };
     control
         .processor_audition
         .select(identity, 2, first_revision, 48_000, selection)
@@ -388,7 +388,7 @@ fn wrong_sample_rate_target_is_rejected_without_replaying() {
         .unwrap();
     callback.begin_block();
 
-    let selection = hex_engine::ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = hex_engine::ProcessorAuditionSelection { index: 1, lane: 0 };
     control
         .processor_audition
         .select(identity, 2, revision, 44_100, selection)
@@ -422,7 +422,7 @@ fn mode_change_invalidates_the_old_audition_epoch_and_needs_a_fresh_press() {
         .publish_with_policy_and_context_generation(playback, PublicationPolicy::InheritRuntime, 2)
         .unwrap();
     callback.begin_block();
-    let selection = hex_engine::ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = hex_engine::ProcessorAuditionSelection { index: 1, lane: 0 };
     control
         .processor_audition
         .select(identity, 2, first_revision, 48_000, selection)
@@ -507,7 +507,7 @@ fn a_fresh_audition_admitted_after_priority_stop_survives_same_block_consumption
     callback.begin_block();
 
     control.stop();
-    let selection = hex_engine::ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = hex_engine::ProcessorAuditionSelection { index: 1, lane: 0 };
     control
         .processor_audition
         .select(identity, 2, revision, 48_000, selection)
@@ -914,7 +914,7 @@ fn render_fault_fences_a_waiting_begin_before_a_future_graph_is_published() {
         .unwrap();
     callback.begin_block();
 
-    let selection = hex_engine::ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = hex_engine::ProcessorAuditionSelection { index: 1, lane: 0 };
     control
         .processor_audition
         .select(identity, 3, first_revision + 1, 48_000, selection)

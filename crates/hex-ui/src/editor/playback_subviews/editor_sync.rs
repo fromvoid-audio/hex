@@ -575,7 +575,7 @@ impl EditorView {
             .into_any_element()
     }
 
-    /// Host a live device-panel entity (e.g. EQ/EQ8 `ResponseGraph` or
+    /// Host a live device-panel entity (e.g. EQ `ResponseGraph` or
     /// `DeviceMeterView`) in the sibling [`PlaybackOverlayView`] when active,
     /// leaving a sized placeholder inside `EditorView` so 60 Hz entity updates
     /// never dirty `EditorView` in GPUI's view tree. Falls back to inline

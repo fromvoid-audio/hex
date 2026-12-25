@@ -434,8 +434,7 @@ fn paired_commit_is_atomic_and_undoes_as_one_state_change() {
     let hex_project::Created::Track(track) = created_track else {
         panic!("track command returned an unexpected object");
     };
-    let eq_type = DeviceTypeId::new("hex.eq").unwrap();
-    let state = hex_engine::default_native_device_state(eq_type).unwrap();
+    let state = hex_devices::eq::test_support::banded_state();
     let (created_device, prepared) = session
         .command_prepared_revision(
             hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
@@ -450,8 +449,8 @@ fn paired_commit_is_atomic_and_undoes_as_one_state_change() {
         panic!("device command returned an unexpected object");
     };
     let original = session.project().device(device).unwrap().state().clone();
-    let first = ParameterId::new(18).unwrap();
-    let second = ParameterId::new(19).unwrap();
+    let first = hex_devices::eq::test_support::frequency(0, 3);
+    let second = hex_devices::eq::test_support::gain(0, 3);
     assert!(
         session
             .preview_device_parameter_pair(
@@ -687,8 +686,7 @@ fn paired_worker_skips_unchanged_pair_until_change_rebase_or_owner_loss() {
     else {
         panic!("track");
     };
-    let state =
-        hex_engine::default_native_device_state(DeviceTypeId::new("hex.eq").unwrap()).unwrap();
+    let state = hex_devices::eq::test_support::banded_state();
     let (hex_project::Created::Device(device), prepared) = session
         .command_prepared_revision(
             hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
@@ -702,8 +700,8 @@ fn paired_worker_skips_unchanged_pair_until_change_rebase_or_owner_loss() {
     else {
         panic!("device");
     };
-    let first = ParameterId::new(18).unwrap();
-    let second = ParameterId::new(19).unwrap();
+    let first = hex_devices::eq::test_support::frequency(0, 3);
+    let second = hex_devices::eq::test_support::gain(0, 3);
     let key = GestureKey {
         generation: 1,
         token: 1,

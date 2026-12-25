@@ -533,6 +533,7 @@ fn operator_modulation_with_volume(
 
 #[test]
 fn registered_eq_effect_callback_allocates_and_deallocates_nothing() -> Result<(), Box<dyn Error>> {
+    use hex_devices::eq::test_support as eq_id;
     let mut editor = Editor::new(Project::new(48_000)?, 16)?;
     let Created::Track(track) = editor.execute(Command::from(
         hex_project::TrackCommand::InsertTrackWithDevice {
@@ -546,23 +547,15 @@ fn registered_eq_effect_callback_allocates_and_deallocates_nothing() -> Result<(
         return Err("track missing".into());
     };
     let class = hex_engine::NativeDeviceClass::Effect;
-    let mut state = hex_engine::default_native_device_state_for_class(
-        class,
-        DeviceTypeId::from_static("hex.eq"),
-    )?;
+    let mut state = eq_id::banded_state();
     for (id, value) in [
-        (1, ParameterValue::Bool(true)),
-        (2, ParameterValue::Choice(3)),
-        (3, ParameterValue::Float(1_200.0)),
-        (4, ParameterValue::Float(8.0)),
-        (5, ParameterValue::Float(1.2)),
+        (eq_id::enabled(0, 0), ParameterValue::Bool(true)),
+        (eq_id::kind(0, 0), ParameterValue::Choice(3)),
+        (eq_id::frequency(0, 0), ParameterValue::Float(1_200.0)),
+        (eq_id::gain(0, 0), ParameterValue::Float(8.0)),
+        (eq_id::q(0, 0), ParameterValue::Float(1.2)),
     ] {
-        state = hex_engine::patch_native_device_parameter_for_class(
-            class,
-            &state,
-            ParameterId::from_static(id),
-            value,
-        )?;
+        state = hex_engine::patch_native_device_parameter_for_class(class, &state, id, value)?;
     }
     let Created::Device(eq_device) =
         editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {

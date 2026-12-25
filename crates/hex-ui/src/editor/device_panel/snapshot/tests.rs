@@ -1,6 +1,7 @@
 use super::*;
 use gpui::TestAppContext;
-use hex_lattice_contract::{DeviceParameterSnapshot, ParameterId, ParameterValue};
+use hex_devices::eq::test_support::{frequency, gain};
+use hex_lattice_contract::{DeviceParameterSnapshot, ParameterValue};
 use hex_project::{Command, Created, Editor, Project};
 use hex_session::device_gesture::{GestureKey, GesturePhase, GestureRequest};
 use hex_session::service::Request;
@@ -18,10 +19,7 @@ fn fixture(cx: &mut TestAppContext) -> (gpui::Entity<EditorView>, DeviceId, Devi
     };
     let mut devices = Vec::new();
     for _ in 0..2 {
-        let state = hex_engine::default_native_device_state(
-            hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
-        )
-        .unwrap();
+        let state = hex_devices::eq::test_support::banded_state();
         let Created::Device(device) = project
             .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
@@ -43,8 +41,8 @@ fn fixture(cx: &mut TestAppContext) -> (gpui::Entity<EditorView>, DeviceId, Devi
 }
 fn values() -> DeviceParameterSnapshot {
     DeviceParameterSnapshot::new(&[
-        (ParameterId::from_static(18), ParameterValue::Float(1500.0)),
-        (ParameterId::from_static(19), ParameterValue::Float(6.0)),
+        (frequency(0, 3), ParameterValue::Float(1500.0)),
+        (gain(0, 3), ParameterValue::Float(6.0)),
     ])
     .unwrap()
 }
@@ -103,7 +101,7 @@ fn snapshot_overlay_requires_exact_device_parameter_generation(cx: &mut TestAppC
                 view,
                 super::super::ParameterKey {
                     device,
-                    parameter: ParameterId::from_static(18)
+                    parameter: frequency(0, 3)
                 },
                 ParameterValue::Float(0.0)
             ),

@@ -5,11 +5,10 @@ use gpui::{Context, Div, canvas, div, prelude::*, px, rgb};
 
 pub(super) const CLIP_DETAIL_BODY_HEIGHT: f32 = 228.0;
 
-fn cancel_eq8_audition(view: &mut EditorView) {
+fn cancel_eq_audition(view: &mut EditorView) {
     if let Some(audio) = view.audio.as_mut() {
         let _ = audio.control.audition_cancel();
     }
-    super::device_panel::clear_eq8_audition_gesture_flags(view);
 }
 
 impl EditorView {
@@ -144,7 +143,7 @@ impl EditorView {
                             if !view.audio_detail.clip_view_open {
                                 view.audio_detail.event.gesture = None;
                                 view.cancel_midi_note_gesture();
-                                cancel_eq8_audition(view);
+                                cancel_eq_audition(view);
                                 if view.midi_editor.focus.is_focused(window)
                                     || view.audio_detail.focus.is_focused(window)
                                 {
@@ -216,7 +215,7 @@ impl EditorView {
             return false;
         }
         self.cancel_midi_note_gesture();
-        cancel_eq8_audition(self);
+        cancel_eq_audition(self);
         self.session_grid.focused_return = None;
         self.device_panel.active = false;
         if self.midi_editor.focus.is_focused(window) || self.audio_detail.focus.is_focused(window) {
@@ -241,7 +240,7 @@ impl EditorView {
     /// Track focus selects devices without implicitly opening a closed pane.
     pub(super) fn focus_track_details(&mut self, window: &mut gpui::Window) {
         self.cancel_midi_note_gesture();
-        cancel_eq8_audition(self);
+        cancel_eq_audition(self);
         self.session_grid.focused_return = None;
         self.device_panel.active = true;
         self.audio_detail.detail_context = None;
@@ -262,7 +261,7 @@ impl EditorView {
             return false;
         }
         self.cancel_midi_note_gesture();
-        cancel_eq8_audition(self);
+        cancel_eq_audition(self);
         self.session_grid.focused_return = Some(return_track);
         self.device_panel.active = true;
         if self.midi_editor.focus.is_focused(window) || self.audio_detail.focus.is_focused(window) {

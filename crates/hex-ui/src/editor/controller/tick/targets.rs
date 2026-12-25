@@ -104,7 +104,6 @@ impl EditorView {
             if let Some(audio) = self.audio.as_mut() {
                 let _ = audio.control.audition_cancel();
             }
-            crate::editor::device_panel::clear_eq8_audition_gesture_flags(self);
             return true;
         }
         false

@@ -51,6 +51,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn fixture() -> Result<(Arc<PreparedRevision>, u64, DeviceId), Box<dyn Error>> {
+    use hex_devices::eq::test_support as eq_id;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
     let Created::Track(track) =
         editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
@@ -70,20 +71,20 @@ fn fixture() -> Result<(Arc<PreparedRevision>, u64, DeviceId), Box<dyn Error>> {
     ))?;
     let mut state = hex_devices::eq::test_support::banded_state();
     for (id, value) in [
-        (1, ParameterValue::Bool(true)),
-        (3, ParameterValue::Float(1_200.0)),
-        (4, ParameterValue::Float(8.0)),
-        (5, ParameterValue::Float(1.2)),
-        (6, ParameterValue::Bool(true)),
-        (7, ParameterValue::Choice(1)),
-        (8, ParameterValue::Float(400.0)),
-        (9, ParameterValue::Float(-9.0)),
-        (10, ParameterValue::Float(0.8)),
+        (eq_id::enabled(0, 0), ParameterValue::Bool(true)),
+        (eq_id::frequency(0, 0), ParameterValue::Float(1_200.0)),
+        (eq_id::gain(0, 0), ParameterValue::Float(8.0)),
+        (eq_id::q(0, 0), ParameterValue::Float(1.2)),
+        (eq_id::enabled(0, 1), ParameterValue::Bool(true)),
+        (eq_id::kind(0, 1), ParameterValue::Choice(1)),
+        (eq_id::frequency(0, 1), ParameterValue::Float(400.0)),
+        (eq_id::gain(0, 1), ParameterValue::Float(-9.0)),
+        (eq_id::q(0, 1), ParameterValue::Float(0.8)),
     ] {
         state = hex_engine::patch_native_device_parameter_for_class(
             hex_engine::NativeDeviceClass::Effect,
             &state,
-            ParameterId::from_static(id),
+            id,
             value,
         )?;
     }
@@ -153,7 +154,7 @@ fn run(
         device.value(),
         DeviceTypeId::from_static("hex.eq"),
     );
-    let selection = ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = ProcessorAuditionSelection { index: 1, lane: 0 };
     if !matches!(mode, Mode::Normal) {
         control
             .processor_audition

@@ -388,7 +388,7 @@ pub(in crate::editor) fn toggle(
     let identity = hex_engine::PostNodeIdentity::new(owner, device.value(), kind);
     text_segment_button(
         &*cx,
-        format!("eq8-spectrum-{}", device.value()),
+        format!("eq-spectrum-{}", device.value()),
         "spectrum",
         if hex_devices::effect_panel_type(kind) == hex_devices::filter::TYPE_ID {
             "show live input and output spectra"
@@ -398,7 +398,7 @@ pub(in crate::editor) fn toggle(
         theme::DeviceActionRole::Normal,
         enabled,
     )
-    .debug_selector(move || format!("eq8-spectrum-{}", device.value()))
+    .debug_selector(move || format!("eq-spectrum-{}", device.value()))
     .on_click(cx.listener(move |view, _, _, cx| {
         if generation != view.project_generation
             || view.state.as_ref().map(|state| state.revision) != revision

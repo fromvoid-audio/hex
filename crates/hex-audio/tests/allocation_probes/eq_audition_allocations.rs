@@ -2,7 +2,10 @@
 
 use allocation_counter::{AllocationInfo, measure};
 use hex_audio::prepared::{self, PublicationPolicy};
-use hex_devices::SineTable;
+use hex_devices::{
+    SineTable,
+    eq::test_support::{enabled, gain},
+};
 use hex_engine::{
     PreparedRevision,
     playback::{Playback, PlaybackCommand},
@@ -118,28 +121,16 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
     let mut state = hex_devices::eq::test_support::banded_state();
     // EQ defaults to all bands disabled. Enable the tested band in both
     // stereo banks so the callback admission test exercises valid DSP work.
-    for id in [1, 41] {
-        state = hex_engine::patch_native_device_parameter(
-            &state,
-            ParameterId::from_static(id),
-            ParameterValue::Bool(true),
-        )?;
+    for id in [enabled(0, 0), enabled(1, 0)] {
+        state = hex_engine::patch_native_device_parameter(&state, id, ParameterValue::Bool(true))?;
     }
     // A second nonneutral band makes normal cascade output distinguishable
     // from auditioning only band0; a single flat band is a weak audible oracle.
-    for id in [11, 51] {
-        state = hex_engine::patch_native_device_parameter(
-            &state,
-            ParameterId::from_static(id),
-            ParameterValue::Bool(true),
-        )?;
+    for id in [enabled(0, 2), enabled(1, 2)] {
+        state = hex_engine::patch_native_device_parameter(&state, id, ParameterValue::Bool(true))?;
     }
-    for id in [14, 54] {
-        state = hex_engine::patch_native_device_parameter(
-            &state,
-            ParameterId::from_static(id),
-            ParameterValue::Float(-9.0),
-        )?;
+    for id in [gain(0, 2), gain(1, 2)] {
+        state = hex_engine::patch_native_device_parameter(&state, id, ParameterValue::Float(-9.0))?;
     }
     let (owner, insertion) = if on_return {
         let Created::ReturnTrack(return_track) =
@@ -210,7 +201,7 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
         device.value(),
         DeviceTypeId::from_static("hex.eq"),
     );
-    let selection = hex_engine::ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = hex_engine::ProcessorAuditionSelection { index: 1, lane: 0 };
     // Oracles and construction stay outside measured callback scopes. Exact PCM
     // proves the typed target was actually selected, not merely requested.
     let mut oracle = Playback::try_from_prepared_with_session(Arc::clone(&first_revision))?;
@@ -268,7 +259,7 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
         .state();
     let second_state = hex_engine::patch_native_device_parameter(
         current_state,
-        ParameterId::from_static(5),
+        hex_devices::eq::test_support::q(0, 0),
         ParameterValue::Float(2.0),
     )?;
     editor.execute(Command::from(
@@ -324,7 +315,7 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
             .device(device)
             .ok_or("eq device state missing")?
             .state(),
-        ParameterId::from_static(4),
+        hex_devices::eq::test_support::gain(0, 0),
         ParameterValue::Float(6.0),
     )?;
     editor.execute(Command::from(

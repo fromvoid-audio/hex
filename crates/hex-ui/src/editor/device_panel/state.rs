@@ -4,10 +4,9 @@ use super::*;
 mod lifecycle;
 pub(super) use lifecycle::finalize_controls_except_graph;
 pub(in crate::editor) use lifecycle::{
-    cancel_all_controls, clear_eq8_audition_gesture_flags, clear_owner_state,
-    clear_removed_processor_audition_target, displayed_owner, enqueue_return_edit,
-    finalize_controls, finalize_or_cancel_controls, owner_exists, retire_removed_eq8_graphs,
-    retire_removed_send_controls, retire_transfer_previews,
+    cancel_all_controls, clear_owner_state, clear_removed_processor_audition_target,
+    displayed_owner, enqueue_return_edit, finalize_controls, finalize_or_cancel_controls,
+    owner_exists, retire_removed_eq_panels, retire_removed_send_controls, retire_transfer_previews,
 };
 pub(in crate::editor) const DEVICE_PANEL_BORDER_WIDTH: f32 = 1.0;
 pub(in crate::editor) const DEVICE_CHAIN_PADDING: f32 = 3.0;
@@ -36,11 +35,6 @@ pub(in crate::editor) struct SendControlKey {
 
 pub(in crate::editor) struct SendControl {
     pub(in crate::editor) entity: Entity<NumericControl>,
-    pub(in crate::editor) _subscription: Subscription,
-}
-
-pub(in crate::editor) struct Eq8AuditionToggle {
-    pub(in crate::editor) entity: Entity<Toggle>,
     pub(in crate::editor) _subscription: Subscription,
 }
 
@@ -136,9 +130,6 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) eq_spectrum: eq_panel::SpectrumSelection,
     pub(super) sampler_cursor: sampler_overview::CursorState,
     pub(super) sampler_tabs: HashMap<DeviceId, chain_render::sampler::SamplerTab>,
-    pub(super) eq8_panels: HashMap<DeviceId, eq8_panel::Eq8PanelState>,
-    pub(super) eq8_graphs: HashMap<DeviceId, eq8_panel::GraphControl>,
-    pub(super) eq8_responses: HashMap<DeviceId, eq8_panel::ResponseCache>,
     pub(super) saturator_previews: HashMap<DeviceId, saturator_panel::PreviewCache>,
     pub(super) compressor_previews: HashMap<DeviceId, compressor_panel::PreviewCache>,
     pub(super) compressor_panels: HashMap<DeviceId, compressor_panel::Panels>,
@@ -154,8 +145,6 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) overdrive_previews: HashMap<DeviceId, overdrive_panel::PreviewCache>,
     pub(super) overdrive_graphs: HashMap<DeviceId, overdrive_panel::GraphControl>,
     pub(super) rattle_previews: HashMap<DeviceId, rattle_panel::PreviewCache>,
-    pub(super) eq8_graph_gestures: HashMap<DeviceId, eq8_panel::GraphGestureState>,
-    pub(super) eq8_audition_toggles: HashMap<DeviceId, Eq8AuditionToggle>,
     pub(in crate::editor) spectrum_results: HashMap<
         hex_audio::spectrum_worker::SpectrumTargetId,
         hex_audio::spectrum_worker::PublishedSpectra,
@@ -572,17 +561,11 @@ impl DevicePanelState {
     }
 
     /// Resolve the device owning current keyboard focus, checking sibling
-    /// overlay response graphs (EQ / EQ8) as well as inline device cards and
+    /// overlay response graphs (EQ) as well as inline device cards and
     /// their descendant parameter controls.
     pub(in crate::editor) fn focused_device(&self, window: &Window, cx: &App) -> Option<DeviceId> {
         for (&device, panel) in &self.eq_panels {
             let handle = panel.entity_focus_handle(cx);
-            if handle.is_focused(window) || handle.contains_focused(window, cx) {
-                return Some(device);
-            }
-        }
-        for (&device, graph) in &self.eq8_graphs {
-            let handle = graph.entity_focus_handle(cx);
             if handle.is_focused(window) || handle.contains_focused(window, cx) {
                 return Some(device);
             }

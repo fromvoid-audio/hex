@@ -33,10 +33,13 @@ fn fixture() -> (Session, DeviceId, Arc<PreparedRevision>) {
 fn values(frequency: f32, gain: f32) -> DeviceParameterSnapshot {
     DeviceParameterSnapshot::new(&[
         (
-            ParameterId::from_static(18),
+            hex_devices::eq::test_support::frequency(0, 3),
             ParameterValue::Float(frequency),
         ),
-        (ParameterId::from_static(19), ParameterValue::Float(gain)),
+        (
+            hex_devices::eq::test_support::gain(0, 3),
+            ParameterValue::Float(gain),
+        ),
     ])
     .unwrap()
 }
@@ -191,7 +194,7 @@ fn snapshot_stale_domain_and_parameter_refusal_preserves_overlay() {
         (
             1,
             DeviceParameterSnapshot::new(&[(
-                ParameterId::from_static(18),
+                hex_devices::eq::test_support::frequency(0, 3),
                 ParameterValue::Float(1500.0),
             )])
             .unwrap(),

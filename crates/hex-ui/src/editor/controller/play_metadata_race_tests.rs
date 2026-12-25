@@ -60,16 +60,17 @@ fn eq_preview_applied_before_worker_submitted_preserves_preroll_and_allows_toggl
     let mut fixture = open_resident_fixture(cx);
     let editor = fixture.editor.clone();
 
-    // Add EQ8 (active bands by default) to the track and settle it cleanly.
+    // Add an EQ with bands to the track and settle it cleanly.
     let initial_applied = editor.update(cx, |view, _| {
         let track = view.state.as_ref().unwrap().project.tracks()[0].id();
         let applied = view.audio_status().unwrap().applied_revision.load(Acquire);
-        assert!(view.enqueue(Request::AddNativeDevice {
-            track,
-            class: hex_engine::NativeDeviceClass::Effect,
-            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static("hex.eq8")),
-            before: None,
-        }));
+        assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_devices::eq::test_support::banded_state(),
+            }
+        ))));
         applied
     });
     let _ = wait_until_applied_advances(&mut fixture, cx, initial_applied);
@@ -86,7 +87,7 @@ fn eq_preview_applied_before_worker_submitted_preserves_preroll_and_allows_toggl
         if ready {
             break;
         }
-        assert!(Instant::now() < deadline, "EQ8 device add did not settle");
+        assert!(Instant::now() < deadline, "EQ device add did not settle");
         std::thread::yield_now();
     }
 
@@ -115,8 +116,8 @@ fn eq_preview_applied_before_worker_submitted_preserves_preroll_and_allows_toggl
             .begin_pair(
                 view.project_generation,
                 device,
-                hex_lattice_contract::ParameterId::from_static(3),
-                hex_lattice_contract::ParameterId::from_static(4),
+                hex_devices::eq::test_support::frequency(0, 0),
+                hex_devices::eq::test_support::gain(0, 0),
                 hex_session::device_gesture::ParameterPairValue {
                     first: hex_session::device_gesture::ParameterValue::Float(1_000.0),
                     second: hex_session::device_gesture::ParameterValue::Float(0.0),
@@ -154,7 +155,7 @@ fn eq_preview_applied_before_worker_submitted_preserves_preroll_and_allows_toggl
         }
         assert!(
             Instant::now() < deadline,
-            "EQ8 preview did not apply revision past {before_preview_applied}"
+            "EQ preview did not apply revision past {before_preview_applied}"
         );
         std::thread::yield_now();
     };

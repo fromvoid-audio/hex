@@ -112,32 +112,19 @@ pub(super) fn render(
             .find(|device| device.id() == id)
             .map(|device| device.state().type_id())
     });
-    // The shared retirement helper owns both legacy and current EQ graphs.
-    let alive_eq8: HashSet<_> = devices
+    let alive_eq: HashSet<_> = devices
         .iter()
-        .filter(|device| eq8_panel::is_eq_panel(device.state().type_id()))
+        .filter(|device| eq_panel::is_eq_panel(device.state().type_id()))
         .map(hex_project::Device::id)
         .collect();
-    retire_removed_eq8_graphs(view, cx, &alive_eq8);
-    view.device_panel
-        .eq8_panels
-        .retain(|device, _| alive_eq8.contains(device));
-    view.device_panel
-        .eq8_audition_toggles
-        .retain(|device, _| alive_eq8.contains(device));
-    view.device_panel
-        .eq8_responses
-        .retain(|device, _| alive_eq8.contains(device));
-    view.device_panel
-        .eq8_graph_gestures
-        .retain(|device, _| alive_eq8.contains(device));
+    retire_removed_eq_panels(view, cx, &alive_eq);
     if let Some(audio) = view.audio.as_mut()
         && let Some(target) = audio.control.audition_desired()
         && target.identity.owner == owner.processor()
         && !devices.iter().any(|device| {
             device.id().value() == target.identity.device_id
                 && device.state().type_id() == target.identity.device_type
-                && eq8_panel::is_eq_panel(target.identity.device_type)
+                && eq_panel::is_eq_panel(target.identity.device_type)
         })
     {
         let _ = audio.control.audition_cancel();

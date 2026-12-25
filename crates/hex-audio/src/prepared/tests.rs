@@ -328,7 +328,7 @@ fn spectrum_graph(
         PostNodeIdentity::new(
             hex_engine::ProcessorChainOwner::Track(TRACK_ID),
             DEVICE_ID,
-            DeviceTypeId::from_static(if flexible { "hex.eq" } else { "hex.eq" }),
+            DeviceTypeId::from_static("hex.eq"),
         ),
     )
 }

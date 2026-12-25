@@ -1129,7 +1129,7 @@ fn audio_detail_playhead_isolates_from_editor_view_during_playback(cx: &mut Test
 }
 
 #[gpui::test]
-fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut TestAppContext) {
+fn hovered_device_meter_and_eq_spectrum_do_not_rerender_editor_view(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
     let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = model
@@ -1140,16 +1140,16 @@ fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut Te
     else {
         panic!("track created");
     };
-    let eq8_state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
+    let eq_state = hex_devices::eq::test_support::banded_state();
     let Created::Device(device_id) = model
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
-            state: eq8_state,
+            state: eq_state,
         }))
         .unwrap()
     else {
-        panic!("eq8 device created");
+        panic!("eq device created");
     };
     let project = model.project().clone();
 
@@ -1179,9 +1179,9 @@ fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut Te
 
     assert!(
         editor.read_with(&visual, |view, _| {
-            crate::editor::device_panel::has_mounted_eq8_and_meter_for_test(view, device_id)
+            crate::editor::device_panel::has_mounted_eq_and_meter_for_test(view, device_id)
         }),
-        "EQ8 graph and isolated DeviceMeterView must be mounted after initial render"
+        "EQ graph and isolated DeviceMeterView must be mounted after initial render"
     );
 
     let target = editor
@@ -1189,11 +1189,11 @@ fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut Te
             let identity = hex_engine::PostNodeIdentity::new(
                 hex_engine::ProcessorChainOwner::Track(track.value()),
                 device_id.value(),
-                hex_devices::eq8::EQ8_TYPE_ID,
+                hex_devices::eq::EQ_TYPE_ID,
             );
             crate::editor::device_panel::desired_spectrum_target_for_test(view, identity)
         })
-        .expect("mounted EQ8 should publish a spectrum target");
+        .expect("mounted EQ should publish a spectrum target");
 
     // Generate 5 distinct real FFT output frames through the spectrum worker so
     // every iteration below triggers a genuine `ResponseGraph::set_analyzers`
@@ -1236,7 +1236,7 @@ fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut Te
     let sibling_on = editor.read_with(&visual, |view, _| view.uses_sibling_playback_overlay());
     assert!(sibling_on, "sibling overlay must be active");
 
-    // Push 5 distinct live EQ8 spectrum frames and tick the hovered device meter.
+    // Push 5 distinct live EQ spectrum frames and tick the hovered device meter.
     // Neither should require root EditorView::render().
     for (idx, published_step) in frames_published.into_iter().enumerate() {
         let before = editor.read_with(&visual, |view, _| view.render_count);
@@ -1246,10 +1246,10 @@ fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut Te
                 .insert(target.token, published_step);
 
             let (updated, needs_root) = crate::editor::device_panel::push_live_spectra(view, cx);
-            assert!(updated, "EQ8 live spectrum should push into mounted graph");
+            assert!(updated, "EQ live spectrum should push into mounted graph");
             assert!(
                 !needs_root,
-                "mounted EQ8 graph must not require root EditorView re-render"
+                "mounted EQ graph must not require root EditorView re-render"
             );
 
             let _ = crate::editor::device_panel::tick_hovered_meter_isolated(view, cx);
@@ -1260,7 +1260,7 @@ fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut Te
         let a11y_nodes = visual.update(|window, _| window.accessibility_nodes().count());
         assert!(
             a11y_nodes > 0,
-            "EQ8 panel must maintain a valid accessibility tree so AnyView::cached stays active"
+            "EQ panel must maintain a valid accessibility tree so AnyView::cached stays active"
         );
         visual.update(|window, cx| {
             window.draw(cx).clear();
@@ -1276,7 +1276,7 @@ fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut Te
     assert_eq!(
         editor.read_with(&visual, |view, _| view.render_count),
         baseline_editor_renders,
-        "EQ8 live spectrum and hovered device meter updates must not re-render root EditorView"
+        "EQ live spectrum and hovered device meter updates must not re-render root EditorView"
     );
 }
 
@@ -1585,7 +1585,7 @@ fn hosted_eq_node_drag_spacebar_holds_position_and_toggles_play(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn hosted_eq8_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext) {
+fn hosted_banded_eq_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext) {
     use gpui::Focusable;
     use hex_session::service::Request;
 
@@ -1601,7 +1601,7 @@ fn hosted_eq8_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext)
                         window,
                         cx,
                         service,
-                        Err("hosted eq8 drag spacebar test".into()),
+                        Err("hosted eq drag spacebar test".into()),
                     )
                 });
                 EditorWindowRoot::new(editor, cx)
@@ -1623,17 +1623,17 @@ fn hosted_eq8_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext)
         if editor.read_with(cx, |view, _| view.state.is_some() && settled(view)) {
             break;
         }
-        assert!(Instant::now() < deadline, "hosted eq8 fixture did not open");
+        assert!(Instant::now() < deadline, "hosted eq fixture did not open");
         std::thread::yield_now();
     }
-    let eq8_state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
+    let eq_state = hex_devices::eq::test_support::banded_state();
     editor.update(cx, |view, _| {
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "hosted eq8".into(),
+                name: "hosted eq".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Effect,
-                state: eq8_state,
+                state: eq_state,
             }
         ))));
     });
@@ -1650,7 +1650,7 @@ fn hosted_eq8_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext)
         }) {
             break;
         }
-        assert!(Instant::now() < deadline, "eq8 track did not insert");
+        assert!(Instant::now() < deadline, "eq track did not insert");
         std::thread::yield_now();
     }
     let (track, device) = editor.read_with(cx, |view, _| {
@@ -1672,15 +1672,14 @@ fn hosted_eq8_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext)
 
     assert!(editor.read_with(&visual, |view, _| view.uses_sibling_playback_overlay()));
     let graph = editor.read_with(&visual, |view, _| {
-        crate::editor::device_panel::eq8_graph_for_test(view, device)
+        crate::editor::device_panel::eq_graph_for_test(view, device)
     });
     let plot_bounds = graph
         .read_with(&visual, |graph, _| graph.plot_bounds())
-        .expect("mounted EQ8 plot bounds");
-    // Band 1 (node id 1) is enabled by default in EQ8.
+        .expect("mounted EQ plot bounds");
     let before_pos = graph
         .read_with(&visual, |graph, _| graph.node_position(1))
-        .expect("EQ8 band 1 position");
+        .expect("EQ band 1 position");
     let to_screen = |pos: [f32; 2]| {
         point(
             plot_bounds.left() + plot_bounds.size.width * pos[0],
@@ -1702,7 +1701,7 @@ fn hosted_eq8_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext)
         view.device_panel
             .gesture
             .snapshot()
-            .expect("active EQ8 drag gesture")
+            .expect("active EQ drag gesture")
             .key
     });
     visual.simulate_keystrokes("space");
@@ -1721,7 +1720,7 @@ fn hosted_eq8_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext)
         assert_eq!(
             view.device_panel.gesture.snapshot().map(|s| s.key),
             Some(key),
-            "Spacebar must not cancel the active EQ8 gesture"
+            "Spacebar must not cancel the active EQ gesture"
         );
     });
     visual.update(|window, cx| {
@@ -1731,7 +1730,7 @@ fn hosted_eq8_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext)
         assert!(
             (held_pos[0] - target_pos[0]).abs() < 0.02
                 && (held_pos[1] - target_pos[1]).abs() < 0.02,
-            "EQ8 band jumped back after Spacebar: got {held_pos:?}, expected ~{target_pos:?}"
+            "EQ band jumped back after Spacebar: got {held_pos:?}, expected ~{target_pos:?}"
         );
     });
     visual.simulate_mouse_up(target_screen, MouseButton::Left, Modifiers::default());
@@ -1742,7 +1741,7 @@ fn hosted_eq8_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext)
         if editor.read_with(&visual, |view, _| settled(view)) {
             break;
         }
-        assert!(Instant::now() < deadline, "EQ8 commit did not settle");
+        assert!(Instant::now() < deadline, "EQ commit did not settle");
         std::thread::yield_now();
     }
 
@@ -1942,16 +1941,16 @@ fn unhovered_device_meters_tick_isolated_and_survive_transient_handoff_without_r
     else {
         panic!("track created");
     };
-    let eq8_state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
+    let eq_state = hex_devices::eq::test_support::banded_state();
     let Created::Device(device_id) = model
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
-            state: eq8_state,
+            state: eq_state,
         }))
         .unwrap()
     else {
-        panic!("eq8 device created");
+        panic!("eq device created");
     };
     let project = model.project().clone();
     let prepared = Arc::new(
@@ -2030,7 +2029,7 @@ fn unhovered_device_meters_tick_isolated_and_survive_transient_handoff_without_r
         visual.run_until_parked();
     }
     assert!(editor.read_with(&visual, |view, _| {
-        crate::editor::device_panel::has_mounted_eq8_and_meter_for_test(view, device_id)
+        crate::editor::device_panel::has_mounted_eq_and_meter_for_test(view, device_id)
     }));
 
     let baseline_renders = editor.read_with(&visual, |view, _| view.render_count);
@@ -2038,7 +2037,7 @@ fn unhovered_device_meters_tick_isolated_and_survive_transient_handoff_without_r
         crate::editor::device_panel::package_panel::output_meter(
             view,
             device_id,
-            hex_devices::eq8::EQ8_TYPE_ID,
+            hex_devices::eq::EQ_TYPE_ID,
             &hex_lattice_contract::package_ui::PackageUiMeter {
                 meter_id: 1,
                 label: "out".into(),

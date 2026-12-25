@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn playback_audition_routes_to_arrangement_session_runtime_and_return_owner() {
     let (mut playback, _) = spectrum_eq_graph();
-    let selection = hex_engine::ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = hex_engine::ProcessorAuditionSelection { index: 1, lane: 0 };
     let return_identity = PostNodeIdentity::new(
         hex_engine::ProcessorChainOwner::Return(3),
         12,

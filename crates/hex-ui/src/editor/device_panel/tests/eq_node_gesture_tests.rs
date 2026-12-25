@@ -9,7 +9,7 @@ fn node_window(
     graph_layout_tests::BrowserRoot,
     DeviceId,
 ) {
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor, root) = graph_layout_tests::bounded_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
@@ -2480,7 +2480,7 @@ fn four_review_blurred_queue_cannot_readmit_a_late_old_begin(cx: &mut TestAppCon
 #[gpui::test]
 fn eq_overlay_history_shortcuts_restore_the_whole_node_drag(cx: &mut TestAppContext) {
     let directory = super::device_comparison_tests::Directory::new();
-    let (service, state, track, device) = fixture(false);
+    let (service, state, track, device) = fixture();
     let (handle, editor) = directory.hosted_window(cx, service, state, track, None);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());

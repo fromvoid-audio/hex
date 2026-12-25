@@ -568,12 +568,13 @@ fn check_held_checkpoint_mute(with_pair: bool, conflict: bool) {
     };
     if with_pair {
         service
-            .submit(Request::AddNativeDevice {
-                track,
-                class: hex_engine::NativeDeviceClass::Effect,
-                type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static("hex.eq")),
-                before: None,
-            })
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: hex_devices::eq::test_support::banded_state(),
+                },
+            )))
             .unwrap();
         let inserted = next();
         assert!(inserted.error.is_none(), "{:?}", inserted.error);
@@ -590,8 +591,8 @@ fn check_held_checkpoint_mute(with_pair: bool, conflict: bool) {
                 key,
                 target: GestureTarget::DeviceParameterPair {
                     device,
-                    first: ParameterId::new(18).unwrap(),
-                    second: ParameterId::new(19).unwrap(),
+                    first: hex_devices::eq::test_support::frequency(0, 3),
+                    second: hex_devices::eq::test_support::gain(0, 3),
                 },
             }))
             .unwrap();
@@ -2749,7 +2750,7 @@ fn switch_rebase_reports_refusal_replacement_and_cancellation_without_a_new_prev
 }
 
 fn resident_eq_drag(
-    type_id: hex_lattice_contract::DeviceTypeId,
+    state: hex_lattice_contract::NativeDeviceState,
 ) -> (Service, Arc<Observed>, Event) {
     let observed = Arc::new(Observed::default());
     observed.auto_output_identity.store(1, Ordering::Release);
@@ -2795,12 +2796,13 @@ fn resident_eq_drag(
     let track = track_event.state.project.tracks()[0].id();
 
     service
-        .submit(Request::AddNativeDevice {
-            track,
-            class: hex_engine::NativeDeviceClass::Effect,
-            type_id: Box::new(type_id),
-            before: None,
-        })
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            },
+        )))
         .unwrap();
     let dev_event = next();
     (service, observed, dev_event)
@@ -2811,7 +2813,8 @@ fn pending_solo_preserves_eq_creation_until_its_final_drag_position() {
     use crate::device_gesture::{EqNodeCreationSnapshot, GestureKey, GestureRequest};
     use hex_devices::eq::{Node, NodeId};
 
-    let (service, observed, initial) = resident_eq_drag(hex_devices::eq::EQ_TYPE_ID);
+    let (service, observed, initial) =
+        resident_eq_drag(hex_devices::eq::EqState::default().encode().unwrap());
     let track = initial.state.project.tracks()[0].id();
     let entry = &initial.state.project.tracks()[0].devices()[0];
     let device = entry.id();
@@ -2892,7 +2895,7 @@ fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_a
     use hex_lattice_contract::ParameterId;
 
     let (mut service, observed, dev_event) =
-        resident_eq_drag(hex_lattice_contract::DeviceTypeId::from_static("hex.eq"));
+        resident_eq_drag(hex_devices::eq::test_support::banded_state());
     let next = || {
         service
             .events
@@ -2908,8 +2911,8 @@ fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_a
         .unwrap()
         .state()
         .clone();
-    let first = ParameterId::new(18).unwrap();
-    let second = ParameterId::new(19).unwrap();
+    let first = hex_devices::eq::test_support::frequency(0, 3);
+    let second = hex_devices::eq::test_support::gain(0, 3);
     let initial_pair = ParameterPairValue {
         first: hex_engine::native_device_parameter(&original_state, first).unwrap(),
         second: hex_engine::native_device_parameter(&original_state, second).unwrap(),

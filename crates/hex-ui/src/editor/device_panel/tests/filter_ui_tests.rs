@@ -85,7 +85,7 @@ pub(super) fn exercise_filter(
     visual.run_until_parked();
     assert!(visual.debug_bounds(selector("filter-spectrum")).is_some());
     assert!(visual.debug_bounds(selector("filter-input")).is_some());
-    let button = visual.debug_bounds(selector("eq8-spectrum")).unwrap();
+    let button = visual.debug_bounds(selector("eq-spectrum")).unwrap();
     assert!(button.right() <= response.right() + px(6.));
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();

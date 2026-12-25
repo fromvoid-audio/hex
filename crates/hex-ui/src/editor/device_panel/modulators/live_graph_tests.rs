@@ -226,15 +226,15 @@ fn eq_nodes_move_with_modulated_gain(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn eq8_nodes_move_with_modulated_frequency(cx: &mut gpui::TestAppContext) {
-    let state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
+fn eq_nodes_move_with_modulated_frequency(cx: &mut gpui::TestAppContext) {
+    use hex_devices::eq::test_support::{banded_state, frequency};
     let (live, own) = live_nodes(
         cx,
         true,
-        state,
-        ParameterId::from_static(2 * 5 + 2 + 1),
-        2,
-        |view, device| view.device_panel.eq8_graphs[&device].entity.clone(),
+        banded_state(),
+        frequency(0, 2),
+        3,
+        |view, device| view.device_panel.eq_panels[&device].graph(),
     );
     assert_ne!(live[0][0], live[1][0]);
     assert_eq!([live[0][1], live[1][1]], [own[1]; 2]);

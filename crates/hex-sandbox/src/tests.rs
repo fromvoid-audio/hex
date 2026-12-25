@@ -618,7 +618,7 @@ fn shared_housing_visibility_does_not_transfer_to_another_fixture(cx: &mut TestA
 fn sandbox_horizontal_macro_and_modulator_panels_expand_with_square_slots_and_rings(
     cx: &mut TestAppContext,
 ) {
-    let (handle, _view) = open(cx, "eq8");
+    let (handle, _view) = open(cx, "eq");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1100.0), px(660.0)));
     visual.run_until_parked();

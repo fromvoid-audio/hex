@@ -4,13 +4,8 @@
 //! inventory/state/variant/allocator comparison and one-step history publication.
 //! No DSP, curve evaluation, resource custody or window interaction lives here.
 use hex_devices::eq::{EQ_TYPE_ID, EqState, NodeParameter};
-use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
+use hex_lattice_contract::NativeDeviceState;
 use hex_project::{Device, DeviceAutomationReplacement, Invalid};
-
-#[path = "state_edit/legacy.rs"]
-mod legacy;
-
-const EQ8_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.eq8");
 
 pub(super) fn prepare(
     entry: &Device,
@@ -20,10 +15,8 @@ pub(super) fn prepare(
     if entry.state() != expected {
         return Err(Invalid("eq source changed; refresh and retry the edit"));
     }
-    let upgrade = expected.type_id() == EQ8_TYPE_ID && state.type_id() == EQ_TYPE_ID;
-    if !upgrade
-        && (state.type_id() != expected.type_id()
-            || hex_devices::effect_panel_type(expected.type_id()) != EQ_TYPE_ID)
+    if state.type_id() != expected.type_id()
+        || hex_devices::effect_panel_type(expected.type_id()) != EQ_TYPE_ID
     {
         return Err(Invalid("eq edit has an unsupported provider"));
     }
@@ -32,9 +25,7 @@ pub(super) fn prepare(
         .and_then(|_| state.require_asset_free_processing())
         .map_err(|_| Invalid("eq edit cannot discard unsupported asset bindings"))?;
     let next = EqState::from_editor(&state).map_err(|_| Invalid("eq edit state is malformed"))?;
-    let automation = if upgrade {
-        legacy::prepare(entry, expected, &state, &next)?
-    } else {
+    let automation = {
         let prior =
             EqState::from_editor(expected).map_err(|_| Invalid("eq source state is malformed"))?;
         let mut removed = Vec::new();
@@ -70,8 +61,7 @@ pub(super) fn prepare(
             None
         }
     };
-    // Both supported EQ formats are asset-free. Copy neutral host trims exactly,
-    // including an EQ8 upgrade where same-provider metadata copying is unavailable.
+    // EQ state is asset-free. Copy neutral host trims exactly.
     let state = state
         .with_input_gain_millidb(expected.input_gain_millidb())
         .and_then(|state| state.with_output_gain_millidb(expected.output_gain_millidb()))
@@ -213,7 +203,7 @@ mod tests {
         assert_eq!(e.project().snapshot(), before);
     }
     #[test]
-    fn no_op_creation_preserve_inventory_and_legacy_upgrade_is_explicit() {
+    fn creating_a_node_keeps_the_automation_inventory() {
         let (mut e, device, mut eq) = fixture();
         lane(
             &mut e,
@@ -240,44 +230,6 @@ mod tests {
                 .1
                 .is_none()
         );
-        let Created::Track(track) = e
-            .execute(Command::from(hex_project::TrackCommand::AddTrack {
-                name: "legacy".into(),
-            }))
-            .unwrap()
-        else {
-            panic!("track")
-        };
-        let old = hex_devices::eq8::EQ8_DEFINITION
-            .default_state()
-            .unwrap()
-            .with_input_gain_millidb(6123)
-            .unwrap()
-            .with_output_gain_millidb(-3456)
-            .unwrap();
-        let Created::Device(legacy) = e
-            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
-                track,
-                before: None,
-                state: old,
-            }))
-            .unwrap()
-        else {
-            panic!("device")
-        };
-        lane(&mut e, legacy, Target::Parameter(OUTPUT_GAIN));
-        let entry = e.project().device(legacy).unwrap();
-        let upgraded = EqState::upgrade_legacy(entry.state(), 1000)
-            .unwrap()
-            .encode()
-            .unwrap();
-        let (state, change) = prepare(entry, entry.state(), upgraded).unwrap();
-        let change = change.unwrap();
-        assert_eq!(change.expected(), entry.automation());
-        assert_eq!(change.replacement(), entry.automation());
-        assert_eq!(EqState::decode(&state).unwrap().nodes.len(), 40);
-        assert_eq!(state.input_gain_millidb(), 6123);
-        assert_eq!(state.output_gain_millidb(), -3456);
     }
     #[test]
     fn stale_or_malformed_sources_refuse_without_changing_authored_data() {
@@ -291,7 +243,3 @@ mod tests {
         assert_eq!(e.project().snapshot(), before);
     }
 }
-
-#[cfg(all(test, feature = "ui-unit-tier"))]
-#[path = "state_edit/legacy_tests.rs"]
-mod legacy_tests;

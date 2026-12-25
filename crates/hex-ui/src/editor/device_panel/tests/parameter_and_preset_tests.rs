@@ -771,18 +771,42 @@ fn modulation_panel_maps_delay_feedback_mix_and_oscillator_without_changing_auth
 }
 
 #[gpui::test]
-fn modulation_panel_maps_continuous_and_discrete_eq8_controls_without_editing_authored_values(
+fn modulation_panel_maps_continuous_and_discrete_eq_controls_without_editing_authored_values(
     cx: &mut TestAppContext,
 ) {
-    use hex_devices::eq8::{EQ8_TYPE_ID, parameter};
+    use hex_devices::eq::{self, EQ_TYPE_ID, NodeId, NodeParameter};
     use hex_lattice_contract::ParameterId;
     use hex_project::{DeviceAutomationTarget, ModulationDestination};
-    let (service, state, track, device) = actor_native_effect_fixture(EQ8_TYPE_ID);
-    let original = state.project.device(device).unwrap().state().clone();
+    let (service, state, track, device) = actor_native_effect_fixture(EQ_TYPE_ID);
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(1500.0), px(650.0)));
+    visual.simulate_resize(size(px(1900.0), px(650.0)));
     visual.run_until_parked();
+    // The node's own controls appear while it is selected.
+    let graph = visual
+        .debug_bounds(Box::leak(
+            format!("eq-response-{}", device.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    eq_ui_tests::eq_double_click(&mut visual, graph.center());
+    let state = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .state()
+            .clone()
+    };
+    let node = |view: &EditorView| -> Option<NodeId> {
+        Some(eq::EqState::decode(&state(view)).ok()?.nodes.first()?.id)
+    };
+    pump_until(&editor, cx, |view| {
+        node(view).is_some() && !view.edit_pending()
+    });
+    visual.run_until_parked();
+    let (original, node) = editor.read_with(cx, |view, _| (state(view), node(view).unwrap()));
     let click = click_modulator_control;
     click(&mut visual, "device-modulator-toggle".into(), false);
     add_modulator_from_menu(&mut visual, device, "lfo");
@@ -802,14 +826,15 @@ fn modulation_panel_maps_continuous_and_discrete_eq8_controls_without_editing_au
     click(&mut visual, format!("lfo-{}-map", source.value()), true);
     let target_key =
         |parameter: ParameterId| format!("map-target-{}-{}", device.value(), parameter.value());
+    let field = |field| node.parameter(field).unwrap();
     let targets = [
-        parameter::MODE,
-        parameter::enabled(0, 0),
-        parameter::kind(0, 0),
-        parameter::OUTPUT_GAIN,
-        parameter::frequency(0, 0),
-        parameter::gain(0, 0),
-        parameter::q(0, 0),
+        eq::MODE,
+        eq::OUTPUT_GAIN,
+        field(NodeParameter::Enabled),
+        field(NodeParameter::Kind),
+        field(NodeParameter::Frequency),
+        field(NodeParameter::Gain),
+        field(NodeParameter::Q),
     ];
     let route_count = |view: &EditorView| {
         view.state
@@ -823,20 +848,6 @@ fn modulation_panel_maps_continuous_and_discrete_eq8_controls_without_editing_au
             .len()
     };
     for (index, parameter) in targets.into_iter().enumerate() {
-        if parameter == parameter::OUTPUT_GAIN {
-            let toolbar = visual
-                .debug_bounds(Box::leak(
-                    format!("eq8-toolbar-{}", device.value()).into_boxed_str(),
-                ))
-                .unwrap();
-            // Bring the bottom dial row into the scrollable housing's viewport.
-            visual.simulate_event(gpui::ScrollWheelEvent {
-                position: toolbar.center(),
-                delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-80.0))),
-                ..Default::default()
-            });
-            visual.run_until_parked();
-        }
         click(&mut visual, target_key(parameter), false);
         assert!(
             editor.read_with(cx, |view, _| {
@@ -844,7 +855,7 @@ fn modulation_panel_maps_continuous_and_discrete_eq8_controls_without_editing_au
                     || !view.pending_requests.is_empty()
                     || route_count(view) == index + 1
             }),
-            "visible EQ8 dial {} did not dispatch",
+            "visible EQ control {} did not dispatch",
             parameter.value()
         );
         pump_until(&editor, cx, |view| route_count(view) == index + 1);
@@ -858,7 +869,7 @@ fn modulation_panel_maps_continuous_and_discrete_eq8_controls_without_editing_au
             assert_eq!(
                 route.destination,
                 ModulationDestination::Device {
-                    device_type: EQ8_TYPE_ID,
+                    device_type: EQ_TYPE_ID,
                     target: DeviceAutomationTarget::Parameter(parameter),
                     vst3_class: None,
                 }
