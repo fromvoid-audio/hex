@@ -11,6 +11,7 @@ pub(super) struct SourceInputPreparation<'a> {
 pub(super) struct SourceInputState {
     pub(super) id: LiveInputId,
     pub(super) capacity: usize,
+    pub(super) steals: bool,
     pub(super) mutable: bool,
     pub(super) note_pressure: bool,
     pub(super) context: Option<Arc<crate::shared_analytic::SharedContextOwner>>,
@@ -37,6 +38,9 @@ impl SourceInputState {
         Ok(Box::new(Self {
             id: LiveInputId { track, generation },
             capacity: source.capacity,
+            steals: source
+                .runtime
+                .is_some_and(MutableInstrumentTrackRuntime::steals_releasing_voices),
             mutable: source.runtime.is_some(),
             note_pressure: source
                 .runtime
@@ -325,6 +329,42 @@ impl ComputerKeyboardRuntime {
             },
             |source| source.capacity,
         )
+    }
+    /// Voices unavailable to a new note. An instrument that steals reuses a
+    /// released voice at once, so only held notes count against its capacity.
+    pub(super) fn occupied_voices(&self) -> usize {
+        let steals = self.source_input.as_ref().map_or_else(
+            || {
+                self.mutable
+                    .as_ref()
+                    .is_some_and(NativeInstrumentRuntimePair::steals_releasing_voices)
+            },
+            |source| source.steals,
+        );
+        self.scratch
+            .iter()
+            .flatten()
+            .filter(|voice| !steals || voice.gate.is_none())
+            .count()
+    }
+    /// Make sure one slot is free for a new note, forgetting the oldest release
+    /// if needed. False means every voice the instrument can lend is in use.
+    pub(super) fn reserve_voice(&mut self) -> bool {
+        if self.occupied_voices() >= self.voice_capacity() {
+            return false;
+        }
+        if self.scratch.iter().all(Option::is_some)
+            && let Some(oldest) = self
+                .scratch
+                .iter_mut()
+                .filter(|slot| slot.is_some_and(|voice| voice.gate.is_some()))
+                .max_by_key(|slot| {
+                    slot.map_or(0, |voice| voice.age - voice.gate.unwrap_or(voice.age))
+                })
+        {
+            *oldest = None;
+        }
+        true
     }
 }
 

@@ -180,25 +180,9 @@ impl ComputerKeyboardRuntime {
         let pitch = ((event.word & 255) - 1) as u8;
         let velocity = ((event.word >> 8) & 255) as u8;
         let sampler = self.input.sampler_index(event.key, pitch, velocity)?;
-        let capacity = self.voice_capacity();
-        if !self.supported.get(sampler).copied().unwrap_or(false)
-            || self.scratch.iter().flatten().count() >= capacity
-        {
-            self.input.reject();
-            self.fail_capture(crate::midi_capture::MidiCaptureFault::Capacity);
+        // As for hardware, skip only this press and keep any running take.
+        if !self.supported.get(sampler).copied().unwrap_or(false) || !self.reserve_voice() {
             self.scratch_rejected_desired[event.key] = event.word;
-            if let Some((queue, batch)) = self
-                .input
-                .lease()
-                .and_then(|input| input.ordered_keys.as_ref())
-                .zip(
-                    self.capture
-                        .as_ref()
-                        .and_then(|capture| capture.key_batch.as_ref()),
-                )
-            {
-                queue.fault(batch.activation);
-            }
             return Ok(());
         }
         let next = self
@@ -425,22 +409,12 @@ impl ComputerKeyboardRuntime {
         // Repeated same-key on releases the prior occurrence before retriggering.
         self.release_hardware(Some(source), events, len);
         let sampler = (usize::from(velocity) - 1) * 128 + usize::from(pitch);
-        // A key this instrument cannot sound is only skipped, so one stray press
-        // neither ends a take nor drops the notes that are already held.
+        // A key this instrument cannot sound, or has no voice for, is only
+        // skipped. One press neither ends a take nor drops the notes already held.
         if !self.supported.get(sampler).copied().unwrap_or(false) {
             return Ok(());
         }
-        if self.scratch.iter().flatten().count() >= self.voice_capacity() {
-            self.fail_capture(crate::midi_capture::MidiCaptureFault::Capacity);
-            if let Some(input) = self
-                .input
-                .lease()
-                .and_then(|input| input.live_notes.as_ref())
-                && let Some(batch) = &self.live_batch
-            {
-                let _ = input.fail_activation(batch.activation);
-            }
-            self.release_hardware(None, events, len);
+        if !self.reserve_voice() {
             return Ok(());
         }
         let slot = self

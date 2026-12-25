@@ -222,16 +222,16 @@ pub(crate) fn exercise(
     editor.update(&mut visual, |view, _| {
         let before = view.state.as_ref().unwrap().project.snapshot();
         assert!(view.tick_midi_recording());
-        assert!(view.midi_editor.recorder.mode == Mode::Interrupted);
-        assert!(view.midi_editor.recorder.blocks_edits());
-        assert!(view.midi_editor.recorder.pending_commit.is_none());
+        // Every note that fitted is committed; none waits for a manual discard.
+        assert!(view.midi_editor.recorder.mode == Mode::Committing);
+        assert!(view.midi_editor.recorder.pending_commit.is_some());
         assert!(
             view.error
                 .as_ref()
                 .unwrap()
                 .contains("recording events arrived faster than they could be saved")
         );
-        let notes = view.midi_editor.recorder.take.as_ref().unwrap().notes();
+        let notes = view.midi_editor.recorder.notes.as_deref().unwrap();
         assert_eq!(notes.len(), 512);
         let first = notes[0].start_frame;
         for (index, note) in notes.iter().enumerate() {
@@ -241,14 +241,13 @@ pub(crate) fn exercise(
         }
         assert!(!view.enqueue(Request::Edit(Command::from(
             hex_project::MidiCommand::AddMidiTrack {
-                name: "blocked while take is retained".into(),
+                name: "blocked while the take commits".into(),
             }
         ))));
         assert_eq!(view.state.as_ref().unwrap().revision, revision);
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         assert!(view.audio.as_ref().unwrap().control.midi_target().is_none());
-        view.discard_midi_take();
-        assert!(!view.midi_editor.recorder.blocks_edits());
+        view.midi_editor.recorder.clear();
         view.audio
             .as_mut()
             .unwrap()

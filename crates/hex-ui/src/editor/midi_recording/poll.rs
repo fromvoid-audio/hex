@@ -110,12 +110,7 @@ impl EditorView {
                     || audio.control.status().is_none()
             })
         {
-            self.midi_editor.recorder.seal();
-            if let Some(take) = &mut self.midi_editor.recorder.take {
-                take.interrupt();
-            }
-            self.midi_editor.recorder.mode = Mode::Interrupted;
-            self.error = Some("midi output changed · incomplete take retained".into());
+            self.keep_interrupted_midi_take(None, "the audio output changed");
             return true;
         }
         if self.midi_editor.recorder.preparing() {
@@ -221,23 +216,17 @@ impl EditorView {
                     let Some((clock, take)) =
                         clock.and_then(|c| recorder.take.take().map(|t| (c, t)))
                     else {
-                        recorder.mode = Mode::Interrupted;
-                        self.error = Some("midi take completion is missing delivered notes".into());
+                        self.keep_interrupted_midi_take(None, "its end was not confirmed");
                         continue;
                     };
                     match take.finish_for_commit(clock) {
                         Ok(payload) => {
-                            recorder.stop_frame = Some(payload.stop_frame);
-                            recorder.notes = Some(payload.notes.into());
-                            recorder.author_order = payload.author_order.map(Arc::new);
-                            recorder.expressions = Some(payload.expressions.into());
-                            recorder.mode = Mode::Ready;
+                            recorder.complete(payload);
                             self.commit_midi_take();
                         }
                         Err((take, reason)) => {
                             recorder.take = Some(take);
-                            recorder.mode = Mode::Interrupted;
-                            self.error = Some(reason.into());
+                            self.keep_interrupted_midi_take(Some(clock), reason);
                         }
                     }
                 }
@@ -253,21 +242,14 @@ impl EditorView {
                         .into(),
                     );
                 }
-                Receipt::Aborted { reason, .. } => {
-                    self.status = "midi recording interrupted · take retained".into();
-                    self.midi_editor.recorder.seal();
-                    if let Some(take) = &mut self.midi_editor.recorder.take {
-                        take.interrupt();
-                    }
-                    self.midi_editor.recorder.mode = Mode::Interrupted;
-                    self.error = Some(
-                        format!(
-                            "midi recording interrupted · {} · take retained; discard explicitly",
-                            crate::editor::user_errors::midi_abort(reason)
-                        )
-                        .into(),
-                    );
-                }
+                Receipt::Aborted {
+                    reason,
+                    last_delivered,
+                    ..
+                } => self.keep_interrupted_midi_take(
+                    last_delivered,
+                    crate::editor::user_errors::midi_abort(reason),
+                ),
             }
         }
         if self.midi_editor.recorder.mode == Mode::Capturing
