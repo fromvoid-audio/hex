@@ -54,6 +54,17 @@ pub(super) fn load_and_prepare_project(
     let project = hex_storage::load(input)?;
     let project = hex_engine::eq8_conversion::project_with_eq(&project)?
         .map_or(project, |(converted, _)| converted);
+    let project = match hex_engine::removed_devices::project_without_removed(&project)? {
+        Some((remaining, removed)) => {
+            eprintln!(
+                "{} removed from {} · no longer part of hex",
+                removed.names.join(", "),
+                removed.tracks.join(", ")
+            );
+            remaining
+        }
+        None => project,
+    };
     let project_dir = project_base_dir(input);
 
     // 1. Collect timeline audio assets and note which ones require resident

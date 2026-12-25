@@ -326,7 +326,7 @@ fn definition_is_admitted_by_builtin_and_explicit_registries() {
             .is_some()
     );
     assert!(builtins.definition(crate::dyadra::TYPE_ID).is_some());
-    assert_eq!(builtins.definitions().len(), 10);
+    assert_eq!(builtins.definitions().len(), 9);
 }
 
 #[test]

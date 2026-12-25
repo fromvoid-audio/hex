@@ -280,12 +280,6 @@ fn capability_driven_instrument_automation_supports_operator_subtractive_drum_ra
             ],
         ),
         (
-            hex_devices::multisample::MULTISAMPLE_DEFINITION
-                .default_state()
-                .unwrap(),
-            vec![hex_devices::multisample::GAIN],
-        ),
-        (
             hex_devices::native_instrument_registry()
                 .unwrap()
                 .default_state(hex_lattice::drum_rack::DRUM_RACK_TYPE_ID)

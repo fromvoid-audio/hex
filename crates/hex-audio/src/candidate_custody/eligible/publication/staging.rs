@@ -611,6 +611,7 @@ impl super::Custody {
             Queued {
                 state,
                 insert_cut: None,
+                mute_fade_restarts: 0,
             },
             AudioCandidateTicket { stamp },
         )

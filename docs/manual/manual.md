@@ -611,18 +611,6 @@ plays a sample from the keyboard. drop a sound on it or click **load**. new samp
 
 right-click an audio clip and choose **slice transients to sampler** to turn a loop into slices and a midi clip.
 
-## multisample
-
-![the multisample device.](devices/hex.instrument.multisample.png){.device}
-
-plays instruments made of several samples spread over keys and velocities.
-
-- **gain**: output level.
-- **overlap policy**: which sample plays when zones overlap.
-- **voice limit**: the most notes that can sound at once.
-
-there is no editor for key and velocity zones yet.
-
 ## wavetable
 
 ![the wavetable device.](devices/hex.instrument.wavetable.png){.device}

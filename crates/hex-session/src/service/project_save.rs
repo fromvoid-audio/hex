@@ -232,15 +232,23 @@ impl Image {
                 READERS.fetch_sub(1, Ordering::Relaxed);
             }
         }
-        READERS
+        let deadline = Instant::now() + timeout;
+        while READERS
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 (n < 4).then_some(n + 1)
             })
-            .map_err(|_| {
-                "media checks still busy · reconnect the media drive and retry saving".to_owned()
-            })?;
+            .is_err()
+        {
+            // Healthy checks finish quickly. Only give up on stuck ones.
+            if Instant::now() >= deadline {
+                return Err(
+                    "media checks still busy · reconnect the media drive and retry saving"
+                        .to_owned(),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let permit = Permit;
-        let deadline = Instant::now() + timeout;
         let (reply, result) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("hex-save-media".into())
@@ -649,6 +657,24 @@ impl FingerprintBudget {
         }
     }
 
+    /// Another save can hold the shared reader and its one queued slot. Wait
+    /// for the slot within this save's own deadline, so a busy reader does not
+    /// drop a fingerprint that would still fit.
+    fn queue(&self, mut job: FingerprintRead) -> Option<()> {
+        let worker = self.worker.as_ref()?;
+        loop {
+            job = match worker.try_send(job) {
+                Ok(()) => return Some(()),
+                Err(mpsc::TrySendError::Full(job)) => job,
+                Err(mpsc::TrySendError::Disconnected(_)) => return None,
+            };
+            if self.cancellation.is_cancelled() || Instant::now() >= self.deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn for_file(&mut self, path: &Path) -> Option<AssetFingerprint> {
         if let Some(result) = self.observed.get(path) {
             return *result;
@@ -660,18 +686,15 @@ impl FingerprintBudget {
             return None;
         }
         let (reply, result) = mpsc::sync_channel(1);
-        self.worker
-            .as_ref()?
-            .try_send(FingerprintRead {
-                path: path.to_path_buf(),
-                limit: self.remaining,
-                cancellation: self
-                    .cancellation
-                    .clone()
-                    .with_preparation_deadline(self.deadline),
-                reply,
-            })
-            .ok()?;
+        self.queue(FingerprintRead {
+            path: path.to_path_buf(),
+            limit: self.remaining,
+            cancellation: self
+                .cancellation
+                .clone()
+                .with_preparation_deadline(self.deadline),
+            reply,
+        })?;
         let (charged, fingerprint) = result
             .recv_timeout(self.deadline.saturating_duration_since(Instant::now()))
             .ok()?;

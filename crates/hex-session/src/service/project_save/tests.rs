@@ -801,3 +801,41 @@ fn repeated_saves_reuse_only_unchanged_source_fingerprints() {
     assert_eq!(read(), 4);
     assert_eq!(read(), 0);
 }
+
+#[test]
+fn a_save_waits_for_a_busy_fingerprint_reader_within_its_deadline() {
+    use std::{sync::mpsc, time::Duration};
+    let files = Files::new();
+    let source = files.0.join("kick.wav");
+    fs::write(&source, b"aaaa").unwrap();
+    let request = super::RequestCancellation::new(
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        std::sync::Arc::new(AtomicU64::new(0)),
+        0,
+    );
+    // Another save already occupies the only queued slot.
+    let (sender, jobs) = mpsc::sync_channel(1);
+    let (reply, _other) = mpsc::sync_channel(1);
+    let read = super::FingerprintRead {
+        path: source.clone(),
+        limit: 4,
+        cancellation: request.clone(),
+        reply,
+    };
+    assert!(sender.try_send(read).is_ok());
+    let mut budget = super::FingerprintBudget::new(&request);
+    budget.worker = Some(sender);
+    budget.deadline = std::time::Instant::now() + crate::test_wait::HANG_BOUND;
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        let mut cache = Default::default();
+        for job in jobs.iter().take(2) {
+            job.run(&mut cache);
+        }
+    });
+    assert_eq!(
+        budget.for_file(&source),
+        Some(hex_media::source_file_fingerprint(&source, 4, || false).unwrap())
+    );
+    reader.join().unwrap();
+}

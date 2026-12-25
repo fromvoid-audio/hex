@@ -104,6 +104,7 @@ pub mod eq8_conversion;
 mod main_chain;
 mod mixer_envelope;
 mod native_device_view;
+pub mod removed_devices;
 pub use automation_offsets::read_offset_parameter;
 pub mod wave_executor;
 pub use audio_input_storage::{

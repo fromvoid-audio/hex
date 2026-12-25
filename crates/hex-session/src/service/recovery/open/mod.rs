@@ -11,6 +11,7 @@ pub(in crate::service) struct OpenChanges {
     pub(in crate::service) dirty: bool,
     pub(in crate::service) shared_sources: hex_project::SharedSourceConversion,
     pub(in crate::service) eq8: hex_engine::eq8_conversion::Eq8Conversion,
+    pub(in crate::service) removed: hex_engine::removed_devices::RemovedDevices,
 }
 
 impl OpenChanges {
@@ -36,6 +37,13 @@ impl OpenChanges {
             status.push_str(&format!(
                 " · check the eq sound on {}",
                 self.eq8.changed_sound.join(", ")
+            ));
+        }
+        if !self.removed.names.is_empty() {
+            status.push_str(&format!(
+                " · {} removed from {} · no longer part of hex",
+                self.removed.names.join(", "),
+                self.removed.tracks.join(", ")
             ));
         }
         status
@@ -170,6 +178,15 @@ pub(in crate::service) fn open_source_with_file_backing(
         }
         None => Default::default(),
     };
+    let removed = match hex_engine::removed_devices::project_without_removed(&project)
+        .map_err(|error| format!("could not open without a removed device · {error}"))?
+    {
+        Some((remaining, report)) => {
+            project = remaining;
+            report
+        }
+        None => Default::default(),
+    };
     let dirty = (!matches!(source, ProjectSource::Template(_)) && document.is_none())
         || !relinks.is_empty();
     if !relinks.is_empty() {
@@ -214,6 +231,7 @@ pub(in crate::service) fn open_source_with_file_backing(
             dirty,
             shared_sources,
             eq8,
+            removed,
         },
     ))
 }

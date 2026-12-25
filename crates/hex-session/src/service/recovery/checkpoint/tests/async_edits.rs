@@ -234,7 +234,7 @@ fn check_mute_custody_on_exit(close_consumer: bool) {
         assert!(Instant::now() < until, "service did not stop");
         std::thread::yield_now();
     }
-    service.shutdown(Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     assert_eq!(hex_storage::load_journal(&path).unwrap(), *initial);
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
@@ -395,7 +395,7 @@ fn track_switch_view_and_ack_precede_checkpoint_without_blocking() {
         .collect();
     assert_eq!(timed, ["toggle_solo", "toggle_mute", "toggle_tracks_mute"]);
     drop(rows);
-    service.shutdown(std::time::Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
 }
@@ -547,7 +547,7 @@ fn check_consecutive_section_copies(conflict: bool, variant: u8) {
             .len(),
         final_count
     );
-    service.shutdown(Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
 }
@@ -623,7 +623,7 @@ fn section_copy_and_undo_ack_immediately_and_coalesce_journal() {
     service.submit(Request::Redo).unwrap();
     assert_eq!(next(&service).state.project, committed.state.project);
     assert!(service.try_arrangement_edit_view().is_err());
-    service.shutdown(std::time::Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
@@ -851,7 +851,7 @@ fn consecutive_pastes_with_checkpoint_conflict(conflict: bool) {
     } else {
         wait_for_journal(&path, &second_redo.state.project);
     }
-    service.shutdown(Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
 }
@@ -907,7 +907,7 @@ fn new_project_waits_for_an_in_flight_paste_checkpoint() {
         view.project_generation
     );
     assert_eq!(hex_storage::load_journal(&path).unwrap(), *pasted.project);
-    service.shutdown(std::time::Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
 }
@@ -995,7 +995,7 @@ fn project_replacement_follows_both_committed_pastes_without_stale_source() {
         hex_storage::load_journal(&path).unwrap(),
         *second_state.project
     );
-    service.shutdown(Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
 }
@@ -1062,7 +1062,7 @@ fn third_paste_coalesces_without_waiting_for_in_flight_checkpoint() {
             remaining
         );
     }
-    service.shutdown(Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
 }
@@ -1135,7 +1135,7 @@ fn retained_paste_terminals_survive_a_full_event_queue() {
         (first_revision, first_revision + 1)
     );
     wait_for_journal(&path, &second.state.project);
-    service.shutdown(Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
 }
@@ -1221,7 +1221,7 @@ fn check_second_paste_custody_on_exit(close_consumer: bool) {
         );
         std::thread::yield_now();
     }
-    service.shutdown(Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     assert_eq!(hex_storage::load_journal(&path).unwrap(), *second.project);
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
@@ -1324,7 +1324,7 @@ fn check_paste_fence(fence: PasteFence) {
             );
         }
     }
-    service.shutdown(Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
 }
@@ -1358,7 +1358,7 @@ fn shutdown_retains_an_in_flight_paste_checkpoint_until_publication() {
             .is_err()
     );
     release.send(()).unwrap();
-    service.shutdown(std::time::Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     assert_eq!(hex_storage::load_journal(&path).unwrap(), *pasted.project);
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
@@ -1518,7 +1518,7 @@ fn paste_view_and_ack_precede_checkpoint_for_single_clip_and_multi_clip_insert()
         }
     )));
     drop(rows);
-    service.shutdown(Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
 }
@@ -1681,7 +1681,7 @@ fn midi_note_update_reports_only_its_recovery_maintenance() {
         assert!(value.parse::<u128>().is_ok());
     }
     drop(rows);
-    service.shutdown(Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
 }
@@ -1848,7 +1848,7 @@ fn duplicate_view_and_ack_precede_checkpoint_while_preserving_journal_custody() 
                 .any(|part| part.starts_with("duplicate_recovery_us="))
     }));
     drop(rows);
-    service.shutdown(std::time::Duration::from_secs(2)).unwrap();
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
 }

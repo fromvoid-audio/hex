@@ -382,15 +382,6 @@ build. Keep that build installed for projects using it. The new build needs
 a host supporting resource-dependent release timing. Hex refuses a setup
 if playback at any mapped pitch exceeds the declared 23,040,000-frame bound.
 
-Multisample starts with one zone spanning the keyboard. Loading a WAV
-from the browser binds slot 1. Set another zone's slot to 1 to reuse
-that sample with a different key range, velocity range, root, tuning,
-gain or release. Slot 0 disables a zone. Keep at least one zone assigned
-to each loaded source. The module accepts up to 64 zones and 64 distinct
-slots. Additional sources currently require host API bindings. The
-generic panel has no multi-file picker or graphical zone editor. Only
-master gain is live.
-
 Operator starts from the actual default patch, including the three
 nonzero FM routes. It exposes 518 values, with 33 live controls. Its
 comparison module applies differences from the default in descriptor
@@ -461,7 +452,7 @@ restores the previous state. Sample bindings stay with the device.
 
 The v1 host passes at most 128 borrowed PCM views per call
 (`HEX_PACKAGE_ABI_MAX_RESOURCES`). A device may impose a smaller limit.
-The sample player handles one slot and Multisample handles up to 64.
+The sample player handles one slot.
 
 Run `./hex-device new player --publisher example.audio --type-id example.player --instrument --sample-player --rust`.
 Build and install it, insert it on a track in a resident project, then

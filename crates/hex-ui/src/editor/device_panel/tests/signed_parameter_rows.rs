@@ -19,7 +19,6 @@ panel!(sine, Instrument);
 panel!(fm4, Instrument);
 panel!(subtractive, Instrument);
 panel!(wavetable, Instrument);
-panel!(multisample, Instrument);
 
 fn exercise(cx: &mut TestAppContext, name: &str, class: NativeDeviceClass) {
     let (env, prefix) = if class == NativeDeviceClass::Effect {
@@ -48,17 +47,7 @@ fn exercise(cx: &mut TestAppContext, name: &str, class: NativeDeviceClass) {
     let actual = metadata(package);
     assert_eq!(actual.type_id, package);
     assert_eq!(actual.ports, native.ports);
-    // The portable Multisample also exposes each zone's nine setup fields
-    // after the shared controls. Keep the extra bindings accessible.
-    let zone_controls = if name == "multisample" {
-        9 * hex_devices::multisample::MAX_ZONES
-    } else {
-        0
-    };
-    assert_eq!(
-        actual.parameters.len(),
-        native.parameters.len() + zone_controls
-    );
+    assert_eq!(actual.parameters.len(), native.parameters.len());
     for (index, expected) in native.parameters.iter().enumerate() {
         let control = &actual.parameters[index];
         assert_eq!(control.descriptor, expected.descriptor);
@@ -132,7 +121,7 @@ fn exercise(cx: &mut TestAppContext, name: &str, class: NativeDeviceClass) {
         let registry = hex_devices::native_instrument_registry().unwrap();
         let pitch = |id| registry.definition(id).unwrap().supports_per_note_pitch();
         assert_eq!(pitch(package), pitch(stock));
-        if matches!(name, "fm4" | "subtractive" | "wavetable" | "multisample") {
+        if matches!(name, "fm4" | "subtractive" | "wavetable") {
             let installed = registry.definition(package).unwrap();
             let builtin = registry.definition(stock).unwrap();
             let base = installed.default_state().unwrap();

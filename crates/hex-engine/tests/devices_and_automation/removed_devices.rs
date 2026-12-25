@@ -1,0 +1,202 @@
+//! A song that holds a device Hex no longer has opens without it.
+use hex_engine::removed_devices::{RemovedDevices, check_unit, project_without_removed};
+use hex_lattice::drum_rack::DrumRackSpec;
+use hex_lattice_contract::{DeviceTypeId, NativeDeviceState, ParameterId};
+use hex_project::{
+    AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
+    Command, Created, DeviceCommand, DeviceComparison, DeviceId, DeviceVariant, Editor, Project,
+    TrackCommand, TrackId,
+};
+use std::num::NonZeroU64;
+
+fn removed() -> NativeDeviceState {
+    NativeDeviceState::new(
+        DeviceTypeId::from_static("hex.instrument.multisample"),
+        1,
+        vec![1, 2, 3],
+    )
+    .unwrap()
+}
+
+fn run(editor: &mut Editor, command: impl Into<Command>) -> Created {
+    editor.execute(command.into()).unwrap()
+}
+
+fn track(editor: &mut Editor, name: &str) -> TrackId {
+    let Created::Track(track) = run(editor, TrackCommand::AddTrack { name: name.into() }) else {
+        panic!("track")
+    };
+    track
+}
+
+fn instrument(editor: &mut Editor, track: TrackId, state: NativeDeviceState) -> DeviceId {
+    let Created::Device(device) = run(editor, DeviceCommand::InsertInstrument { track, state })
+    else {
+        panic!("instrument")
+    };
+    device
+}
+
+fn effect(editor: &mut Editor, track: TrackId) -> DeviceId {
+    let state =
+        hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility")).unwrap();
+    let Created::Device(device) = run(
+        editor,
+        DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        },
+    ) else {
+        panic!("effect")
+    };
+    device
+}
+
+fn editor() -> Editor {
+    Editor::new(Project::new(48_000).unwrap(), 32).unwrap()
+}
+
+#[test]
+fn a_removed_instrument_leaves_with_its_lanes_and_its_track_stays() {
+    let mut editor = editor();
+    let keys = track(&mut editor, "keys");
+    let device = instrument(&mut editor, keys, removed());
+    let utility = effect(&mut editor, keys);
+    run(
+        &mut editor,
+        AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter: ParameterId::from_static(1),
+            points: vec![AutomationPoint {
+                beat: BeatTime::ZERO,
+                value: AutomationValue::new(0.5).unwrap(),
+                outgoing: AutomationInterpolation::Linear,
+            }],
+        },
+    );
+    run(
+        &mut editor,
+        DeviceCommand::CaptureTrackSound {
+            track: keys,
+            slot: DeviceVariant::A,
+            overwrite: false,
+        },
+    );
+
+    let (opened, report) = project_without_removed(editor.project()).unwrap().unwrap();
+    assert_eq!(
+        report,
+        RemovedDevices {
+            names: vec!["multisample"],
+            tracks: vec!["keys".into()],
+        }
+    );
+    let row = opened.track(keys).unwrap();
+    assert!(row.instrument().is_none());
+    assert_eq!(row.devices().len(), 1);
+    assert_eq!(row.devices()[0].id(), utility);
+    assert!(opened.native_sources().is_empty());
+    assert!(opened.track_sounds().is_empty());
+    assert!(project_without_removed(&opened).unwrap().is_none());
+}
+
+#[test]
+fn a_removed_instrument_leaves_its_group_and_its_drum_pad() {
+    let mut editor = editor();
+    let lead = track(&mut editor, "lead");
+    let Created::Track(group) = run(
+        &mut editor,
+        TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[lead]).unwrap(),
+            name: "synths".into(),
+        },
+    ) else {
+        panic!("group")
+    };
+    instrument(&mut editor, group, removed());
+
+    let drums = track(&mut editor, "drums");
+    let id = NonZeroU64::new(1).unwrap();
+    let mut rack = DrumRackSpec::empty_grid(id, 36, 4).unwrap();
+    let pads: Vec<_> = rack.pads.iter().map(|pad| pad.pad_id).collect();
+    let sampler = hex_devices::sampler::state::empty_state().unwrap();
+    rack.set_pad_state(pads[0], Some(removed())).unwrap();
+    rack.set_pad_state(pads[1], Some(sampler)).unwrap();
+    let state = rack
+        .encode_state()
+        .and_then(|state| state.with_output_gain_millidb(-3_000))
+        .unwrap();
+    let kit = instrument(&mut editor, drums, state.clone());
+    // The inactive A/B state of the rack holds the device too.
+    run(
+        &mut editor,
+        DeviceCommand::ReplaceDeviceComparison {
+            device: kit,
+            state: state.clone(),
+            comparison: Some(DeviceComparison::new(DeviceVariant::A, state)),
+        },
+    );
+
+    let (opened, report) = project_without_removed(editor.project()).unwrap().unwrap();
+    assert_eq!(report.names, ["multisample"]);
+    assert_eq!(report.tracks.len(), 2, "{:?}", report.tracks);
+    for name in ["synths", "drums"] {
+        assert!(report.tracks.iter().any(|track| track == name), "{name}");
+    }
+    assert!(opened.track(group).unwrap().instrument().is_none());
+    let kit = opened.device(kit).unwrap();
+    for state in [kit.state(), kit.comparison().unwrap().inactive()] {
+        assert_eq!(state.output_gain_millidb(), -3_000);
+        let rack = DrumRackSpec::decode_and_migrate_state(state).unwrap();
+        assert!(rack.pad_by_id(pads[0]).unwrap().state.is_none());
+        assert!(rack.pad_by_id(pads[1]).unwrap().state.is_some());
+    }
+}
+
+#[test]
+fn other_songs_are_untouched_and_presets_are_refused() {
+    let mut editor = editor();
+    let keys = track(&mut editor, "keys");
+    let sampler = hex_devices::sampler::state::empty_state().unwrap();
+    let kept = instrument(&mut editor, keys, sampler);
+    assert!(project_without_removed(editor.project()).unwrap().is_none());
+    check_unit(&editor.project().capture_portable_device_unit(kept).unwrap()).unwrap();
+
+    let old = track(&mut editor, "old");
+    let gone = instrument(&mut editor, old, removed());
+    assert_eq!(
+        check_unit(&editor.project().capture_portable_device_unit(gone).unwrap()).unwrap_err(),
+        "this preset needs multisample, which hex no longer includes"
+    );
+}
+
+#[test]
+fn a_removed_instrument_leaves_every_linked_track_and_its_unlinked_source() {
+    let mut editor = editor();
+    let first = track(&mut editor, "first");
+    instrument(&mut editor, first, removed());
+    let source = editor.project().track(first).unwrap().source_id();
+    let second = track(&mut editor, "second");
+    run(
+        &mut editor,
+        DeviceCommand::BindTrackSource {
+            track: second,
+            source,
+        },
+    );
+    run(
+        &mut editor,
+        DeviceCommand::CreateNativeSource {
+            name: "spare".into(),
+            devices: vec![removed()],
+            instrument_index: 0,
+        },
+    );
+
+    let (opened, _) = project_without_removed(editor.project()).unwrap().unwrap();
+    assert!(opened.native_sources().is_empty());
+    for id in [first, second] {
+        assert!(opened.track(id).unwrap().instrument().is_none());
+    }
+}

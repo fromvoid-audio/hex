@@ -188,9 +188,17 @@ pub(super) fn save_chain(
     )
 }
 
-/// Read a preset file. An EQ8 in it, which EQ replaced, arrives as an EQ.
+/// Read a preset file. An EQ8 in it, which EQ replaced, arrives as an EQ. A
+/// preset holding a device that Hex no longer has is refused.
 fn read_contents(path: &Path) -> Result<PresetContents, String> {
-    with_eq(hex_storage::preset::load_contents(path).map_err(|error| error.to_string())?)
+    let contents = hex_storage::preset::load_contents(path).map_err(|error| error.to_string())?;
+    match &contents {
+        PresetContents::State(preset) => {
+            hex_engine::removed_devices::check_states([&preset.state])?;
+        }
+        PresetContents::Unit(unit) => hex_engine::removed_devices::check_unit(unit)?,
+    }
+    with_eq(contents)
 }
 
 fn with_eq(contents: PresetContents) -> Result<PresetContents, String> {
@@ -437,6 +445,7 @@ pub(super) fn save_default(
 
 fn validate_template(template: &hex_project::TrackTemplate) -> Result<(), String> {
     for (_, unit) in template.units() {
+        hex_engine::removed_devices::check_unit(unit)?;
         validate_unit(native_class(unit.class()), unit)?;
     }
     Ok(())
