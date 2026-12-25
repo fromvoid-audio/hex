@@ -5,7 +5,7 @@ use gpui::{Context, Window};
 use hex_project::{BeatTime, ClipCommand, ClipId, Command, SplitTarget, Track, TrackId};
 use hex_session::service::Request;
 
-const SHORT_SPLIT: &str = "split would make a clip shorter than 1/64";
+pub(in crate::editor) const SHORT_SPLIT: &str = "split would make a clip shorter than 1/64";
 
 // Check only pieces created by cuts inside a clip. A range can cut both
 // edges of one clip, so its middle must also fit. Never discard split audio.
@@ -22,7 +22,7 @@ fn short_piece(start: u64, end: u64, cuts: [u64; 2], short: impl Fn(u64, u64) ->
     previous != start && short(previous, end)
 }
 
-fn split_too_short(
+pub(in crate::editor) fn split_too_short(
     cx: &gpui::App,
     project: &hex_project::Project,
     tracks: &[TrackId],
@@ -102,7 +102,7 @@ fn track_has_crossing_clip(track: &Track, frame: u64, beat: Option<BeatTime>) ->
 }
 
 impl EditorView {
-    fn arrangement_split_command(&self, target: SplitTarget) -> Command {
+    pub(in crate::editor) fn arrangement_split_command(&self, target: SplitTarget) -> Command {
         let command = if let Some(milliseconds) = self.settings.track_defaults.auto_split_fade_ms()
         {
             ClipCommand::SplitWithAutoFade {

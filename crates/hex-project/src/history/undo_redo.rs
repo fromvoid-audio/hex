@@ -44,6 +44,15 @@ impl Editor {
         self.prepare_history_transition(false, prepare)
     }
 
+    /// Forget the edit that was just undone, so Redo cannot bring it back.
+    pub fn discard_next_redo(&mut self) -> bool {
+        let discarded = self.redo.pop().is_some();
+        if discarded {
+            self.advance_history_revision();
+        }
+        discarded
+    }
+
     pub fn redo(&mut self) -> bool {
         let Some(mut next) = self.redo.pop() else {
             return false;

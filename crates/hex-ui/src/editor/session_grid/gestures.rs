@@ -479,6 +479,7 @@ impl EditorView {
                 self.cancel_pending_loop_focus();
                 self.session_grid.send_menu_track = None;
                 self.interaction.mute_brush_key_held = false;
+                self.interaction.cut_tool = Default::default();
                 self.interaction.momentary_tool_blur = None;
                 self.interaction.gain_brush = Default::default();
             }

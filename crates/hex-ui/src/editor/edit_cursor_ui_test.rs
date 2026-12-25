@@ -693,7 +693,7 @@ fn clicked_audio_cursor_is_visible_and_e_uses_it_offline(cx: &mut TestAppContext
     editor.read_with(cx, |view, _| {
         assert!(view.test_probes.last_enqueued_edit.is_none())
     });
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     editor.read_with(cx, |view, _| {
         assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::SplitClip { clip: id, frame: position }) if id == clip && position == frame));
     });
@@ -753,7 +753,7 @@ fn command_click_is_free_and_e_routes_midi_split(cx: &mut TestAppContext) {
             .frame_to_beat(frame)
             .expect("beat")
     });
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     editor.read_with(cx, |view, _| {
         assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_midi()).cloned(), Some(hex_project::MidiCommand::SplitMidiClip { clip: id, beat: position }) if id == clip && position == beat));
     });
@@ -837,7 +837,7 @@ fn main_cursor_keeps_track_overlays_but_section_lane_gap_refuses_e(cx: &mut Test
     visual.simulate_mouse_up(header, MouseButton::Left, unsnapped);
     visual.run_until_parked();
     assert!(visual.debug_bounds("section-edit-cursor").is_some());
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     editor.read_with(cx, |view, _| {
         assert!(
             view.test_probes.last_enqueued_edit.is_none(),
@@ -859,7 +859,7 @@ fn empty_position_and_missing_cursor_do_not_dispatch_a_split(cx: &mut TestAppCon
     let (handle, editor) = editor_window(cx, project, Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     editor.read_with(cx, |view, _| {
         assert!(view.test_probes.last_enqueued_edit.is_none())
     });
@@ -875,7 +875,7 @@ fn empty_position_and_missing_cursor_do_not_dispatch_a_split(cx: &mut TestAppCon
     visual.simulate_mouse_down(click, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(click, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     editor.read_with(cx, |view, _| {
         assert_eq!(
             view.interaction
@@ -2901,7 +2901,7 @@ fn e_splits_both_time_selection_edges_in_scope_with_one_undo(cx: &mut TestAppCon
         let (down, up) = if reversed { (end, start) } else { (start, end) };
         visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
-        visual.simulate_keystrokes("e");
+        crate::editor::cut_tool::tap_e(&mut visual);
         editor.read_with(&visual, |v, _| {
             assert!(
                 v.test_probes.last_enqueued_edit.is_none(),
@@ -2923,7 +2923,7 @@ fn e_splits_both_time_selection_edges_in_scope_with_one_undo(cx: &mut TestAppCon
         visual.update(|window, cx| {
             editor.read_with(cx, |v, _| v.browser.search.read(cx).focus(window))
         });
-        visual.simulate_keystrokes("e");
+        crate::editor::cut_tool::tap_e(&mut visual);
         visual.simulate_input("e");
         editor.read_with(&visual, |v, cx| {
             assert!(v.test_probes.last_enqueued_edit.is_none());
@@ -2934,7 +2934,7 @@ fn e_splits_both_time_selection_edges_in_scope_with_one_undo(cx: &mut TestAppCon
             v.recording.computer_keyboard.enabled = true;
             cx.notify();
         });
-        visual.simulate_keystrokes("e");
+        crate::editor::cut_tool::tap_e(&mut visual);
         editor.read_with(&visual, |v, _| {
             assert!(
                 v.test_probes.last_enqueued_edit.is_none(),
@@ -2946,7 +2946,7 @@ fn e_splits_both_time_selection_edges_in_scope_with_one_undo(cx: &mut TestAppCon
             v.settings.theme.open = true;
             cx.notify();
         });
-        visual.simulate_keystrokes("e");
+        crate::editor::cut_tool::tap_e(&mut visual);
         editor.read_with(&visual, |v, _| {
             assert!(
                 v.test_probes.last_enqueued_edit.is_none(),
@@ -2990,7 +2990,7 @@ fn e_splits_both_time_selection_edges_in_scope_with_one_undo(cx: &mut TestAppCon
                 );
             })
         });
-        visual.simulate_keystrokes("e");
+        crate::editor::cut_tool::tap_e(&mut visual);
         pump(&editor, &mut visual);
         let after = editor.read_with(&visual, |v, _| {
             let p = &v.state.as_ref().unwrap().project;
@@ -3076,7 +3076,7 @@ fn split_does_not_escape_a_held_tempo_control(cx: &mut TestAppContext) {
     visual.run_until_parked();
     let tempo = visual.debug_bounds("project-tempo-value").unwrap();
     visual.simulate_mouse_down(tempo.center(), MouseButton::Left, Modifiers::default());
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     editor.read_with(&visual, |v, _| {
         assert!(
             v.test_probes.last_enqueued_edit.is_none(),
@@ -5035,7 +5035,7 @@ fn vertical_cursor_drag_e_splits_all_touched_tracks_only(cx: &mut TestAppContext
         cursor.frame
     });
     assert!(frame > clip_start && frame < clip_start + clip_duration);
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     editor.update(&mut visual, |view, _| {
         assert!(
             matches!(
@@ -5060,7 +5060,7 @@ fn vertical_cursor_drag_e_splits_all_touched_tracks_only(cx: &mut TestAppContext
     visual.simulate_mouse_move(p0, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(p0, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     editor.update(&mut visual, |view, _| {
         assert!(
             matches!(
@@ -5086,7 +5086,7 @@ fn vertical_cursor_drag_e_splits_all_touched_tracks_only(cx: &mut TestAppContext
     visual.simulate_mouse_move(p2, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(p2, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     editor.update(&mut visual, |view, _| {
         assert!(
             matches!(
@@ -5110,7 +5110,7 @@ fn vertical_cursor_drag_e_splits_all_touched_tracks_only(cx: &mut TestAppContext
     visual.simulate_mouse_down(p0, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(p0, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     editor.update(&mut visual, |view, _| {
         assert!(
             matches!(
@@ -5214,7 +5214,7 @@ fn vertical_cursor_drag_skips_hidden_tracks_inside_collapsed_group(cx: &mut Test
     visual.simulate_mouse_move(p3, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(p3, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     editor.read_with(&visual, |view, _| {
         assert!(!view.arrangement_track_visible(hidden_child));
         assert!(
@@ -5266,7 +5266,7 @@ fn split_guards_both_outer_pieces_and_the_selected_middle(cx: &mut TestAppContex
                     });
                 cx.notify();
             });
-            visual.simulate_keystrokes("e");
+            crate::editor::cut_tool::tap_e(&mut visual);
             editor.read_with(cx, |view, _| {
                 assert_eq!(
                     view.test_probes.last_enqueued_edit.is_some(),
@@ -5309,7 +5309,7 @@ fn midi_split_accepts_rounded_sixty_fourth_and_logs_one_frame_short(cx: &mut Tes
             ));
             cx.notify();
         });
-        visual.simulate_keystrokes("e");
+        crate::editor::cut_tool::tap_e(&mut visual);
         editor.read_with(cx, |view, _| {
             assert_eq!(
                 view.test_probes.last_enqueued_edit.is_some(),

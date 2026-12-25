@@ -114,6 +114,7 @@ impl Request {
                 | Request::InsertProjectSample { .. }
                 | Request::ChangeProjectSampleRate { .. }
                 | Request::Undo
+                | Request::TakeBackSplit { .. }
                 | Request::ReorderTracks { .. }
                 | Request::ReparentTracks { .. }
                 | Request::MoveTrackDevices { .. }

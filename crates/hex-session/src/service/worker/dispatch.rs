@@ -21,14 +21,15 @@ impl WorkerLoop {
         let project_generation = self.core.doc.project_generation;
         let revision = self.core.doc.revision;
         let comparison_binding = match &request {
-            Request::CompareDevice { .. } | Request::Undo | Request::Redo => {
-                ComparisonAudioBinding::advance(
-                    &self.core.doc.state,
-                    project_generation,
-                    revision.saturating_add(1),
-                    &self.core.doc.session,
-                )
-            }
+            Request::CompareDevice { .. }
+            | Request::Undo
+            | Request::Redo
+            | Request::TakeBackSplit { .. } => ComparisonAudioBinding::advance(
+                &self.core.doc.state,
+                project_generation,
+                revision.saturating_add(1),
+                &self.core.doc.session,
+            ),
             _ => None,
         };
         let private_sampler = hex_engine::native_device_resources::requires_private_sampler_sources(
@@ -403,6 +404,7 @@ impl WorkerLoop {
                 | Request::CollectSamples(_)
                 | Request::SaveVersion(_)
                 | Request::SaveProjectAs { .. }
+                | Request::TakeBackSplit { .. }
                 | Request::TuningLibrary { .. }
                 | Request::Undo) => document_ops::handle(&mut ctx, req),
                 req @ (Request::ContinueStoppedPlaybackRestore

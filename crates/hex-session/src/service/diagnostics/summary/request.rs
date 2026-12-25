@@ -855,6 +855,12 @@ pub(in super::super) fn request(value: &Request) -> Description {
         }
         Request::Undo => describe!("undo"; []; omitted=""),
         Request::Redo => describe!("redo"; []; omitted=""),
+        Request::TakeBackSplit {
+            project_generation,
+            revision,
+        } => {
+            describe!("take_back_split"; ["project_generation" => project_generation, "revision" => revision]; omitted="")
+        }
         Request::SaveNew(value0) => {
             describe!("save_new"; ["value0_redacted_bytes" => value0.as_os_str().len()]; omitted="")
         }

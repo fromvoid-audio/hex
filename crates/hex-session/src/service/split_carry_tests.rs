@@ -102,3 +102,60 @@ fn mixed_track_split_with_subframe_carry_prepares_and_undoes_atomically() {
     let redo = run(&service, Request::Redo);
     assert_eq!(redo.state.project.snapshot(), after);
 }
+
+#[test]
+fn a_split_is_taken_back_without_a_trace_only_while_it_is_the_newest_edit() {
+    let service = Service::new(48_000, 32, 0).unwrap();
+    next_event(&service);
+    let added = run(
+        &service,
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "midi".into(),
+        })),
+    );
+    let track = added.state.project.tracks()[0].id();
+    let placed = run(
+        &service,
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4).unwrap(),
+        })),
+    );
+    let split = |frame| {
+        Request::Edit(Command::from(
+            hex_project::ClipCommand::SplitTracksAtFrame {
+                tracks: vec![track],
+                frame,
+            },
+        ))
+    };
+    let take_back = |event: &Event| Request::TakeBackSplit {
+        project_generation: 0,
+        revision: event.state.revision,
+    };
+    let clips = |event: &Event| event.state.project.track(track).unwrap().midi_clips().len();
+    let steps = |event: &Event| {
+        let history = event.history_summary.as_ref().unwrap();
+        (history.undo.len(), history.redo.len())
+    };
+
+    // The newest edit is not a split.
+    let kept = run(&service, take_back(&placed));
+    assert_eq!((clips(&kept), steps(&kept)), (1, steps(&placed)));
+
+    let first = run(&service, split(24_000));
+    assert_eq!(clips(&first), 2);
+    let restored = run(&service, take_back(&first));
+    assert_eq!(
+        restored.state.project.tracks(),
+        placed.state.project.tracks()
+    );
+    assert_eq!(steps(&restored), steps(&placed));
+
+    // A later edit, or a second request, must not lose anything.
+    let second = run(&service, split(24_000));
+    let third = run(&service, split(48_000));
+    let kept = run(&service, take_back(&second));
+    assert_eq!((clips(&kept), steps(&kept)), (3, steps(&third)));
+}

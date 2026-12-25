@@ -102,6 +102,7 @@ impl State {
                     | Request::SaveDefaultTemplate
                     | Request::Undo
                     | Request::Redo
+                    | Request::TakeBackSplit { .. }
                     | Request::Export(_)
                     | Request::ExportRange { .. }
             )

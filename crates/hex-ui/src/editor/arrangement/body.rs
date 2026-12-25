@@ -219,6 +219,9 @@ impl EditorView {
                             {
                                 return false;
                             }
+                            if view.cut_at_pointer(event, window, cx) {
+                                return true;
+                            }
                             if view.interaction.gain_brush.armed.is_some()
                                 && view.visible_lane_at(x, y).is_some()
                             {

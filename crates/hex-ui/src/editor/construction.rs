@@ -564,6 +564,13 @@ impl EditorView {
                 ))
             {
                 cx.stop_propagation();
+                return;
+            }
+            if window.window_handle().window_id() == keyboard_window_id
+                && let Some(entity) = keyboard_entity.upgrade()
+            {
+                let cut_key = event.keystroke.key == "e" && !event.keystroke.modifiers.modified();
+                entity.update(cx, |view, _| view.note_cut_key(cut_key, window));
             }
         });
         let focus = cx.focus_handle();
