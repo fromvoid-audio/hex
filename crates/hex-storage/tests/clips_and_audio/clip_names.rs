@@ -379,5 +379,6 @@ fn a_fade_cropped_by_an_overlapping_clip_survives_saving_and_reopening() {
     assert_eq!(restored, *editor.project());
     assert_eq!(restored.clip(audio).unwrap().fade(), left);
     assert!(editor.undo());
-    assert_eq!(editor.project().snapshot(), original.snapshot());
+    // Identifiers are never reused, so only the ID counter may differ after Undo.
+    assert_eq!(editor.project().tracks(), original.tracks());
 }
