@@ -1362,7 +1362,7 @@ fn grouping_offscreen_group_head_scrolls_above_and_below_into_view(cx: &mut Test
 fn grouping_already_visible_track_preserves_arrangement_scroll(cx: &mut TestAppContext) {
     use gpui::{px, size};
     let (mut visual, editor, ids) = live_tracks(cx, 12, false);
-    visual.simulate_resize(size(px(1200.0), px(520.0)));
+    visual.simulate_resize(size(px(1200.0), px(532.0)));
     visual.run_until_parked();
     let before = editor.read_with(&visual, |view, _| {
         view.tracks.scroll.list.logical_scroll_top()

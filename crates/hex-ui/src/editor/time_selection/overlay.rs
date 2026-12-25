@@ -252,7 +252,7 @@ impl EditorView {
         theme: impl theme::ThemeSource,
     ) -> Option<Stateful<Div>> {
         let active_theme = theme.active_theme();
-        if !self.interaction.time_selection_project_scope {
+        if !self.interaction.time_selection_project_scope && self.scene_time_range().is_none() {
             return None;
         }
         let selection = self.displayed_time_selection()?;

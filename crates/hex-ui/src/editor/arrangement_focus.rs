@@ -318,10 +318,10 @@ impl EditorView {
                 .interaction
                 .edit_cursor
                 .filter(|cursor| cursor.generation == self.project_generation);
-            if let Some(selection) = self.normalized_time_selection() {
+            if let Some((start, _)) = self.selected_time_span() {
                 Some(CursorFollowKey {
                     generation: self.project_generation,
-                    frame: selection.start(),
+                    frame: start,
                     placed_at: edit_cursor.map(|cursor| cursor.pulse_started),
                 })
             } else {

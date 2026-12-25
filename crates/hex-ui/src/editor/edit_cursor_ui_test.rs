@@ -1755,7 +1755,7 @@ fn completed_time_selection_survives_idle_ticks_and_remains_rendered(cx: &mut Te
             visual.run_until_parked();
             let lane = visual
                 .debug_bounds(if project_scope {
-                    "main-track-lane"
+                    "bottom-beat-row"
                 } else {
                     Box::leak(format!("arrangement-lane-{}", target.value()).into_boxed_str())
                 })
@@ -4988,7 +4988,8 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
     }
 
     // Plain ruler press activates scrub without unlocking/replacing locked_play_start.
-    visual.simulate_mouse_down(ruler_at(0.35), MouseButton::Left, Modifiers::default());
+    let seconds_at = |x: f32| point(ruler_at(x).x, ruler.top() + px(3.0));
+    visual.simulate_mouse_down(seconds_at(0.35), MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert!(view.scrub_active());

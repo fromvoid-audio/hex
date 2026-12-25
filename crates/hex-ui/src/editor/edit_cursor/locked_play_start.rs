@@ -516,7 +516,7 @@ impl EditorView {
         if !self.play_start_marker_available(cx) {
             return false;
         }
-        if clip_editor_start.is_some() || self.normalized_time_selection().is_none() {
+        if clip_editor_start.is_some() || self.selected_time_span().is_none() {
             // Pin the active transport frame without editing the clip.
             let clip_start = clip_editor_start.or_else(|| {
                 self.selected_clip

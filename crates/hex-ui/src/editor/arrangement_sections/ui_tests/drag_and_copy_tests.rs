@@ -1002,11 +1002,7 @@ fn lower_scene_edges_and_seam_start_time_selection(cx: &mut TestAppContext) {
         visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
-            assert!(
-                view.normalized_time_selection().is_some(),
-                "offset {offset}"
-            );
-            assert!(view.interaction.time_selection_project_scope);
+            assert!(view.scene_time_range().is_some(), "offset {offset}");
             assert!(view.timeline_nav.sections.pending.is_none());
             assert_eq!(view.worker_requests_pending, 0);
         });

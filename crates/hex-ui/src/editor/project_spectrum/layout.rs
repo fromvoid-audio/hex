@@ -29,8 +29,12 @@ pub(super) fn bounded_height(requested: f32, viewport: gpui::Size<Pixels>) -> f3
         - super::super::header::TOOLBAR_HEIGHT;
     let panel_chrome =
         2.0 * (2.0 * hex_widgets::PANEL_FRAME_INSET + super::super::workspace_view::PANEL_GUTTER);
-    let max =
-        (f32::from(viewport.height) - 394.0 - panel_chrome - extra_toolbar).clamp(72.0, 300.0);
+    let max = (f32::from(viewport.height)
+        - 394.0
+        - super::super::arrangement::BOTTOM_RULER_HEIGHT
+        - panel_chrome
+        - extra_toolbar)
+        .clamp(72.0, 300.0);
     if requested.is_finite() {
         requested.clamp(72.0, max)
     } else {
@@ -50,8 +54,10 @@ impl EditorView {
             .map_or(0, |state| state.project.return_tracks().len());
         let grid_chrome = match self.mode {
             crate::editor::EditorMode::Arrangement => {
-                // Arrangement header, main track and pinned returns.
-                42.0 + 44.0 + super::super::return_tracks::section_height(returns)
+                // Arrangement header, main track, its beat ruler and pinned returns.
+                42.0 + 44.0
+                    + super::super::arrangement::BOTTOM_RULER_HEIGHT
+                    + super::super::return_tracks::section_height(returns)
             }
             crate::editor::EditorMode::Session => {
                 use hex_ui_model::console_mixer_layout::{MIN_FADER_HEIGHT, RESIZE_HANDLE_HEIGHT};

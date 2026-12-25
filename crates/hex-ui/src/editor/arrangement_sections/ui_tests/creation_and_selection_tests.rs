@@ -78,8 +78,8 @@ fn dragging_main_gap_then_g_creates_a_section_even_without_tracks(cx: &mut TestA
     visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     let (start, end) = editor.read_with(&visual, |view, _| {
-        assert!(view.interaction.time_selection_project_scope);
-        assert!(view.normalized_time_selection().is_none());
+        assert!(!view.interaction.time_selection_project_scope);
+        assert!(view.scene_time_range().is_some());
         let selection = view.interaction.time_selection.unwrap();
         assert!(selection.anchor_frame < selection.end_frame);
         let map = view.state.as_ref().unwrap().project.tempo_map();

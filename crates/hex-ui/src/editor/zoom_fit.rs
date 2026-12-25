@@ -319,8 +319,7 @@ impl EditorView {
                     .or_else(|| project.midi_clip(id).and_then(midi_range))
             };
             let range = self
-                .normalized_time_selection()
-                .map(|r| (r.start(), r.end()))
+                .selected_time_span()
                 .or_else(|| self.selected_clip.and_then(clip_range))
                 .or_else(|| {
                     self.timeline_nav.sections.selected.and_then(|id| {

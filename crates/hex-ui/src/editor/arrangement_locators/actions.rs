@@ -231,7 +231,7 @@ impl EditorView {
             .project_point_cursor()
             .filter(|_| self.tracks.automation_view.enabled)
             .map(|cursor| cursor.frame)
-            .or_else(|| self.normalized_time_selection().map(|range| range.start()))
+            .or_else(|| self.selected_time_span().map(|(start, _)| start))
             .or_else(|| {
                 self.interaction
                     .edit_cursor

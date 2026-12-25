@@ -87,7 +87,7 @@ impl EditorView {
             return true;
         }
         let Some(range) = self.content_time_selection() else {
-            self.error = Some("fade time selection is no longer available".into());
+            self.error = Some(self.range_without_tracks_reason().into());
             return true;
         };
         self.cancel_duplicate_chain();
