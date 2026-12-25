@@ -1,11 +1,9 @@
-//! Release microbenchmark for `hex.instrument.wavetable`, `hex.instrument.subtractive`,
-//! and `hex.instrument.fm4`.
+//! Release microbenchmark for `hex.instrument.wavetable` and `hex.instrument.fm4`.
 //!
 //! Run with:
 //! `cargo run --release -p hex-devices --example profile_synths`
 
 use hex_devices::fm4::device::FM4_DEFINITION;
-use hex_devices::subtractive::SUBTRACTIVE_DEFINITION;
 use hex_devices::wavetable::{WAVETABLE_DEFINITION, WavetableInterpolation, WavetableState};
 use hex_lattice::{
     BorrowedDeviceResources, DevicePreparationContext, DeviceResourceIdentity, DeviceResourcePcm,
@@ -106,26 +104,6 @@ fn make_wavetable_runtime(
     (factory.create_runtime(), view)
 }
 
-fn make_subtractive_runtime() -> Box<dyn MutableInstrumentRuntime> {
-    let tuning = TuningTable::default();
-    let state = SUBTRACTIVE_DEFINITION
-        .default_state()
-        .expect("subtractive default");
-    let context = DevicePreparationContext {
-        sample_rate: SAMPLE_RATE,
-        tuning: &tuning,
-        resources: &EMPTY_DEVICE_RESOURCES,
-    };
-    let prepared = SUBTRACTIVE_DEFINITION
-        .prepare_instrument(&state, &context)
-        .expect("prepare subtractive");
-    let factory = prepared
-        .prepare_mutable_runtime()
-        .expect("mutable runtime")
-        .expect("some factory");
-    factory.create_runtime()
-}
-
 fn trigger_voices(
     rt: &mut dyn MutableInstrumentRuntime,
     count: usize,
@@ -202,53 +180,6 @@ fn main() {
         bench_runtime("wavetable_16v_bend", 20, 400, |buf| {
             rt.preflight_events(&[], BLOCK_SIZE, &resources).unwrap();
             rt.process_block(&[], buf, &resources);
-        });
-    }
-
-    // 2. Subtractive benchmarks
-    {
-        let mut rt = make_subtractive_runtime();
-        bench_runtime("subtractive_idle", 20, 400, |buf| {
-            rt.preflight_events(&[], BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
-                .unwrap();
-            rt.process_block(&[], buf, &EMPTY_DEVICE_RESOURCES);
-        });
-    }
-    {
-        let mut rt = make_subtractive_runtime();
-        trigger_voices(rt.as_mut(), 4, None, &EMPTY_DEVICE_RESOURCES);
-        bench_runtime("subtractive_4v_steady", 20, 400, |buf| {
-            rt.preflight_events(&[], BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
-                .unwrap();
-            rt.process_block(&[], buf, &EMPTY_DEVICE_RESOURCES);
-        });
-    }
-    {
-        let mut rt = make_subtractive_runtime();
-        trigger_voices(rt.as_mut(), 16, None, &EMPTY_DEVICE_RESOURCES);
-        bench_runtime("subtractive_16v_steady", 20, 400, |buf| {
-            rt.preflight_events(&[], BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
-                .unwrap();
-            rt.process_block(&[], buf, &EMPTY_DEVICE_RESOURCES);
-        });
-    }
-    {
-        let mut rt = make_subtractive_runtime();
-        trigger_voices(rt.as_mut(), 16, None, &EMPTY_DEVICE_RESOURCES);
-        let note_offs: Vec<NativeInstrumentEvent> = (0..16)
-            .map(|i| NativeInstrumentEvent::NoteOff {
-                frame_offset: 0,
-                occurrence_id: (i + 1) as u64,
-            })
-            .collect();
-        let mut warm = [[0.0_f32; 2]; BLOCK_SIZE];
-        rt.preflight_events(&note_offs, BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
-            .unwrap();
-        rt.process_block(&note_offs, &mut warm, &EMPTY_DEVICE_RESOURCES);
-        bench_runtime("subtractive_16v_release", 2, 10, |buf| {
-            rt.preflight_events(&[], BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
-                .unwrap();
-            rt.process_block(&[], buf, &EMPTY_DEVICE_RESOURCES);
         });
     }
 

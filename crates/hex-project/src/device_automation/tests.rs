@@ -1719,7 +1719,7 @@ fn host_bypass_automation_works_on_all_device_classes_overrides_atomically_and_r
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track: midi_track,
             state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.wavetable"),
                 1,
                 vec![],
             )

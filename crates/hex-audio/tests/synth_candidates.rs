@@ -39,7 +39,7 @@ impl hex_lattice::NativeParameterAutomation for Step {
 #[ignore = "requires locally built synth modules via scripts/build_synth_candidates.py --verify"]
 fn signed_synths_match_native_voices() {
     let modules = std::env::var("HEX_SYNTH_MODULES").unwrap();
-    assert_eq!(modules.lines().count(), 6);
+    assert_eq!(modules.lines().count(), 5);
     let mut hz = *TuningTable::neutral().frequencies();
     for (pitch, frequency) in hz.iter_mut().enumerate() {
         *frequency *= 1.0 + ((pitch % 11) as f64 + 1.) * 0.001;
@@ -70,7 +70,7 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
         let stock = registry
             .definition(DeviceTypeId::new(&format!("hex.instrument.{name}")).unwrap())
             .unwrap();
-        let package = if matches!(name, "subtractive" | "wavetable") {
+        let package = if name == "wavetable" {
             assert!(!package.supports_modulation_bank(&package.default_state().unwrap()));
             package.with_static_modulation(stock).unwrap()
         } else if name == "fm4" {
@@ -145,7 +145,7 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
                     "{name} at {sample_rate} Hz"
                 );
             }
-            if matches!(name, "subtractive" | "wavetable") {
+            if name == "wavetable" {
                 assert!(package.supports_modulation_bank(&base));
                 for d in factory.parameter_automation_descriptors() {
                     assert_eq!(

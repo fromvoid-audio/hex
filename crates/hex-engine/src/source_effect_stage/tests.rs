@@ -4578,7 +4578,7 @@ fn zero_latency_effects_prepare_automate_and_live_preview_in_source_chains() {
         metadata::validate_authored(&state, &registry).unwrap();
 
         let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
-        let sub_state = hex_devices::subtractive::SUBTRACTIVE_DEFINITION
+        let sub_state = hex_devices::wavetable::WAVETABLE_DEFINITION
             .default_state()
             .unwrap();
         let Created::Track(track) = editor

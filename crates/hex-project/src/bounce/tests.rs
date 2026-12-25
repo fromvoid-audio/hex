@@ -2360,7 +2360,7 @@ fn in_place_bounce_clears_track_midi_processor_and_undo_restores_it() {
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
             state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.wavetable"),
                 1,
                 vec![],
             )
@@ -2482,7 +2482,7 @@ fn bounce_routing_checks_scope_to_target_tracks() {
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track: target,
             state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.wavetable"),
                 1,
                 vec![],
             )
@@ -2509,7 +2509,7 @@ fn bounce_routing_checks_scope_to_target_tracks() {
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track: unrelated_b,
             state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.wavetable"),
                 1,
                 vec![],
             )
@@ -2813,7 +2813,7 @@ fn group_bounce_routing_checks_scope_to_group_subtree() {
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track: child,
             state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.wavetable"),
                 1,
                 vec![],
             )
@@ -2849,7 +2849,7 @@ fn group_bounce_routing_checks_scope_to_group_subtree() {
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track: outside_b,
             state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.wavetable"),
                 1,
                 vec![],
             )

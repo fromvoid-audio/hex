@@ -229,7 +229,7 @@ fn drop_sample_and_instrument_onto_drum_rack_pads_renders_distinct_audible_pads_
     assert!(session.native_source(imported_asset).is_some());
     assert_eq!(session.project().native_sources().len(), 1);
 
-    // 2. Drop real native Subtractive instrument onto Pad 2 (note 37).
+    // 2. Drop real native Wavetable instrument onto Pad 2 (note 37).
     let rev_before_inst = session.history_revision();
     let inst_receipt = session
         .drop_onto_drum_rack_pad(
@@ -240,7 +240,7 @@ fn drop_sample_and_instrument_onto_drum_rack_pads_renders_distinct_audible_pads_
                 device,
                 pad_id: NonZeroU64::new(2).unwrap(),
                 input: DrumRackPadDropInput::NativeInstrument {
-                    type_id: DeviceTypeId::from_static("hex.instrument.subtractive"),
+                    type_id: DeviceTypeId::from_static("hex.instrument.wavetable"),
                     pad_name: Some("synth snare".into()),
                 },
             },
@@ -264,7 +264,7 @@ fn drop_sample_and_instrument_onto_drum_rack_pads_renders_distinct_audible_pads_
     assert!(!summaries[1].has_sample_asset);
     assert_eq!(
         summaries[1].occupied_type,
-        Some(DeviceTypeId::from_static("hex.instrument.subtractive"))
+        Some(DeviceTypeId::from_static("hex.instrument.wavetable"))
     );
 
     // 3. Render through real SessionPlayback::new_with_device_resources using the exact
@@ -290,7 +290,7 @@ fn drop_sample_and_instrument_onto_drum_rack_pads_renders_distinct_audible_pads_
     );
     assert!(
         pad2_energy > 5.0,
-        "dropped Subtractive pad must be audible: {pad2_energy}"
+        "dropped Wavetable pad must be audible: {pad2_energy}"
     );
 
     // 4. Refusal paths leave prior pads, project state, and media 100% intact!
@@ -328,7 +328,7 @@ fn drop_sample_and_instrument_onto_drum_rack_pads_renders_distinct_audible_pads_
                     device,
                     pad_id: NonZeroU64::new(3).unwrap(),
                     input: DrumRackPadDropInput::NativeInstrument {
-                        type_id: DeviceTypeId::from_static("hex.instrument.subtractive"),
+                        type_id: DeviceTypeId::from_static("hex.instrument.wavetable"),
                         pad_name: None,
                     },
                 },
@@ -348,7 +348,7 @@ fn drop_sample_and_instrument_onto_drum_rack_pads_renders_distinct_audible_pads_
                     device,
                     pad_id: NonZeroU64::new(999).unwrap(),
                     input: DrumRackPadDropInput::NativeInstrument {
-                        type_id: DeviceTypeId::from_static("hex.instrument.subtractive"),
+                        type_id: DeviceTypeId::from_static("hex.instrument.wavetable"),
                         pad_name: None,
                     },
                 },

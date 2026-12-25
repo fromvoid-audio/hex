@@ -1942,7 +1942,7 @@ fn filter_curve_changes_held_audio_before_release_on_track_and_pad() {
             event
         };
         let pad = NonZeroU64::MIN;
-        let synth = hex_devices::subtractive::SUBTRACTIVE_TYPE_ID;
+        let synth = hex_devices::wavetable::WAVETABLE_TYPE_ID;
         let state = if nested {
             let empty = rack::default_drum_rack_with_empty_pads(pad, 60, 1).unwrap();
             let rack = rack::build_pad_instrument_state(&empty, pad, synth, None).unwrap();

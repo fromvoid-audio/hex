@@ -1786,8 +1786,8 @@ fn mpe_pitch_support_follows_the_selected_instrument(cx: &mut gpui::TestAppConte
             true,
         ),
         (
-            "subtractive",
-            hex_devices::subtractive::SUBTRACTIVE_DEFINITION
+            "wavetable",
+            hex_devices::wavetable::WAVETABLE_DEFINITION
                 .default_state()
                 .unwrap(),
             true,

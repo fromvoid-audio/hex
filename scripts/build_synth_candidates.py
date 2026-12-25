@@ -1,4 +1,4 @@
-"""Sign independent Sine, FM4, Operator, Wavetable, Classic Sampler and subtractive voice comparisons for a local host."""
+"""Sign independent Sine, FM4, Operator, Wavetable and Classic Sampler voice comparisons for a local host."""
 import argparse
 import os
 from pathlib import Path
@@ -26,7 +26,7 @@ def main():
         modules = []
         # Absolute ceilings. Mutable voices report the actual prepared release.
         for name, release_ms in (
-            ("fm4", 120_000), ("subtractive", 10_000), ("sine", 50),
+            ("fm4", 120_000), ("sine", 50),
             ("operator", 600_000), ("wavetable", 10_000), ("sampler", 60_000),
         ):
             analytic = name == "sine"

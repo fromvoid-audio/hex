@@ -74,7 +74,6 @@ pub mod sampler;
 pub mod saturator;
 mod scalar_effect;
 pub mod shifter;
-pub mod subtractive;
 mod transactional_ring;
 pub mod transient_shaper;
 pub mod tuning_audition;
@@ -136,13 +135,12 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = 
     &kiln::KILN_DEFINITION,
     &container::DEFINITION,
 ];
-static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 8] = [
+static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 7] = [
     &SINE_INSTRUMENT,
     &sampler::catalog::DEFINITION,
     &wavetable::WAVETABLE_DEFINITION,
     &fm4::device::FM4_DEFINITION,
     &operator_state::OPERATOR_METADATA,
-    &subtractive::SUBTRACTIVE_DEFINITION,
     &external_instrument::EXTERNAL_INSTRUMENT_DEFINITION,
     &dyadra::DEFINITION,
 ];
@@ -791,7 +789,7 @@ mod tests {
         let midi_rack_caps = DevicePortCapabilities::from_ports(midi_rack.ports()).unwrap();
         assert!(midi_rack_caps.accepts_midi && midi_rack_caps.emits_midi);
 
-        // Cross-catalog typed graph: MIDI Pitch -> Subtractive -> Shifter (MIDI-controlled)
+        // Cross-catalog typed graph: MIDI Pitch -> Wavetable -> Shifter (MIDI-controlled)
         // plus parallel Sine -> Compressor sidechain with PDC alignment.
         let nodes = [
             DevicePortNode {
@@ -801,7 +799,7 @@ mod tests {
             },
             DevicePortNode {
                 node_id: 2,
-                ports: subtractive::SUBTRACTIVE_DEFINITION.ports(),
+                ports: wavetable::WAVETABLE_DEFINITION.ports(),
                 latency_frames: 64,
             },
             DevicePortNode {

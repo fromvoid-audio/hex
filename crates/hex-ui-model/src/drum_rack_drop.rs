@@ -295,13 +295,13 @@ mod tests {
             evaluate_pad_drop_target(
                 target,
                 &DrumRackPadDropPayload::NativeInstrument {
-                    type_id: "hex.instrument.subtractive".into(),
-                    display_name: "Subtractive".into(),
+                    type_id: "hex.instrument.wavetable".into(),
+                    display_name: "Wavetable".into(),
                 },
             ),
             PadDropTargetFeedback::Accepted {
                 pad_id: target.pad_id,
-                preview_label: "subtractive".into(),
+                preview_label: "wavetable".into(),
             }
         );
 
@@ -398,8 +398,8 @@ mod tests {
         let _ = controller.update_hover(
             target,
             DrumRackPadDropPayload::NativeInstrument {
-                type_id: "hex.instrument.subtractive".into(),
-                display_name: "subtractive".into(),
+                type_id: "hex.instrument.wavetable".into(),
+                display_name: "wavetable".into(),
             },
         );
         assert_eq!(controller.release_drop(), Ok(target));

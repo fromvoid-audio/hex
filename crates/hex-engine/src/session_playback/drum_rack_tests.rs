@@ -40,23 +40,23 @@ fn beat_frac(num: u64, den: u64) -> BeatTime {
     BeatTime::from_raw((num << 32) / den)
 }
 
-fn subtractive_pad_state() -> NativeDeviceState {
+fn wavetable_pad_state() -> NativeDeviceState {
     let base = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Instrument,
-        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        hex_devices::wavetable::WAVETABLE_TYPE_ID,
     )
     .unwrap();
     let attack = crate::patch_native_device_parameter_for_class(
         crate::NativeDeviceClass::Instrument,
         &base,
-        hex_devices::subtractive::parameter::ATTACK,
+        hex_devices::wavetable::ATTACK,
         ParameterValue::Float(0.001),
     )
     .unwrap();
     crate::patch_native_device_parameter_for_class(
         crate::NativeDeviceClass::Instrument,
         &attack,
-        hex_devices::subtractive::parameter::RELEASE,
+        hex_devices::wavetable::RELEASE,
         ParameterValue::Float(0.002),
     )
     .unwrap()
@@ -248,7 +248,7 @@ fn render_blocks(
 }
 
 #[test]
-fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_cuts_sampler() {
+fn two_pad_sampler_and_wavetable_drum_rack_matches_exact_summed_pcm_and_choke_cuts_sampler() {
     let (mut editor, store, asset, source, track_a, track_b) = build_shared_drum_project(|asset| {
         DrumRackSpec {
             rack_id: id(10),
@@ -282,7 +282,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
                     gain: 0.5,
                     muted: false,
                     output_port: hex_lattice::multi_output::NativeOutputPortId::MAIN_STEREO,
-                    state: Some(subtractive_pad_state()),
+                    state: Some(wavetable_pad_state()),
                 },
             ],
         }
@@ -290,7 +290,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
         .unwrap()
     });
 
-    // Track A plays pitch 36 (Sampler pad) at beat 0; Track B plays pitch 38 (Subtractive pad) at beat 1/64.
+    // Track A plays pitch 36 (Sampler pad) at beat 0; Track B plays pitch 38 (Wavetable pad) at beat 1/64.
     let Created::Clip(clip_a) = editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_a,
@@ -357,9 +357,9 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
         }))
         .unwrap();
 
-    // Oracle 2: isolated Subtractive playing pitch 64 (play_note) on clip B only.
+    // Oracle 2: isolated Wavetable playing pitch 64 (play_note) on clip B only.
     let (mut oracle_b_ed, store_b, _, _, _, ob_track_b) =
-        build_shared_drum_project(|_| subtractive_pad_state());
+        build_shared_drum_project(|_| wavetable_pad_state());
     let Created::Clip(ob_clip) = oracle_b_ed
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: ob_track_b,
@@ -410,7 +410,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
             .max((d[1] - expected_r).abs());
     }
     assert!(energy_a > 1.0, "sampler pad must produce audio");
-    assert!(energy_b > 1.0, "subtractive pad must produce audio");
+    assert!(energy_b > 1.0, "wavetable pad must produce audio");
     assert!(
         max_err < 1e-5,
         "drum rack must match exact weighted sum of independent pads, max_err={max_err}"
@@ -453,7 +453,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
                 gain: 0.5,
                 muted: false,
                 output_port: hex_lattice::multi_output::NativeOutputPortId::MAIN_STEREO,
-                state: Some(subtractive_pad_state()),
+                state: Some(wavetable_pad_state()),
             },
         ],
     };
@@ -532,7 +532,7 @@ fn live_drum_rack_pad_rename_remap_removal_undo_redo_and_snapshot_roundtrip() {
                         gain: 0.5,
                         muted: false,
                         output_port: hex_lattice::multi_output::NativeOutputPortId::MAIN_STEREO,
-                        state: Some(subtractive_pad_state()),
+                        state: Some(wavetable_pad_state()),
                     },
                 ],
             }
@@ -658,7 +658,7 @@ fn live_drum_rack_pad_rename_remap_removal_undo_redo_and_snapshot_roundtrip() {
 }
 
 #[test]
-fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_and_migration() {
+fn two_pad_multi_output_drum_rack_sampler_main_and_wavetable_aux_oracle_choke_and_migration() {
     use hex_lattice::{
         DevicePreparationContext, NativeInstrumentEvent, TuningTable,
         drum_rack::DRUM_RACK_STATE_VERSION, drum_rack::DRUM_RACK_STATE_VERSION_V1,
@@ -703,7 +703,7 @@ fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_
                         gain: 0.5,
                         muted: false,
                         output_port: NativeOutputPortId::AUX_STEREO,
-                        state: Some(subtractive_pad_state()),
+                        state: Some(wavetable_pad_state()),
                     },
                 ],
             }
@@ -757,7 +757,7 @@ fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_
 
     let mut drum_rt = prepared_mo.create_runtime();
 
-    // Isolated Sampler oracle (pitch 60, vel 110) and isolated Subtractive oracle (pitch 64, vel 95).
+    // Isolated Sampler oracle (pitch 60, vel 110) and isolated Wavetable oracle (pitch 64, vel 95).
     let sampler_state = sampler_pad_state(asset);
     let mut sampler_rt = leaf
         .prepare_instrument(&sampler_state, &ctx)
@@ -766,7 +766,7 @@ fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_
         .unwrap()
         .unwrap()
         .create_runtime();
-    let sub_state = subtractive_pad_state();
+    let sub_state = wavetable_pad_state();
     let sub_ctx = DevicePreparationContext {
         sample_rate: RATE,
         tuning: &tuning,
@@ -894,8 +894,8 @@ fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_
         &hex_lattice::EMPTY_DEVICE_RESOURCES,
     );
 
-    // Exact per-destination PCM oracle: Track(2) == 0.75 * Sampler (zero Subtractive leakage);
-    // Return(10) == 0.5 * Subtractive (zero Sampler leakage, silence before frame 128)!
+    // Exact per-destination PCM oracle: Track(2) == 0.75 * Sampler (zero Wavetable leakage);
+    // Return(10) == 0.5 * Wavetable (zero Sampler leakage, silence before frame 128)!
     assert!(
         dest_return[..128]
             .iter()

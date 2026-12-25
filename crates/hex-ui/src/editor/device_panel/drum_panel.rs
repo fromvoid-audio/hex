@@ -990,9 +990,9 @@ mod tests {
         });
         let replaced = load(
             &mut visual,
-            DeviceTypeId::from_static("hex.instrument.subtractive"),
+            DeviceTypeId::from_static("hex.instrument.wavetable"),
         );
-        assert_eq!(replaced[15].name, "subtractive");
+        assert_eq!(replaced[15].name, "wavetable");
         let soloed = click(&mut visual, format!("drum-{id}-solo"));
         assert!(soloed[15].soloed);
         let coloured = click(&mut visual, format!("drum-{id}-colour-1"));

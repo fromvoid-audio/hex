@@ -22,23 +22,23 @@ fn beat_frac(num: u64, den: u64) -> BeatTime {
     BeatTime::from_raw((num << 32) / den)
 }
 
-fn subtractive_state() -> NativeDeviceState {
+fn wavetable_state() -> NativeDeviceState {
     let base = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Instrument,
-        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        hex_devices::wavetable::WAVETABLE_TYPE_ID,
     )
     .unwrap();
     let attack = crate::patch_native_device_parameter_for_class(
         crate::NativeDeviceClass::Instrument,
         &base,
-        hex_devices::subtractive::parameter::ATTACK,
+        hex_devices::wavetable::ATTACK,
         ParameterValue::Float(0.001),
     )
     .unwrap();
     crate::patch_native_device_parameter_for_class(
         crate::NativeDeviceClass::Instrument,
         &attack,
-        hex_devices::subtractive::parameter::RELEASE,
+        hex_devices::wavetable::RELEASE,
         ParameterValue::Float(0.005),
     )
     .unwrap()
@@ -177,7 +177,7 @@ fn build_shared_source_project(
 
 #[test]
 fn two_branch_shared_source_rack_matches_exact_summed_pcm_bypass_removal_history_and_snapshot() {
-    let sub = subtractive_state();
+    let sub = wavetable_state();
     let fm4 = fm4_state();
 
     let rack_spec = InstrumentRackSpec {
@@ -357,14 +357,14 @@ fn instrument_rack_key_velocity_zones_crossfade_overlap_live_edit_and_migration_
         instrument_rack::InstrumentRackOverlapPolicy, instrument_rack::InstrumentRackZone,
     };
 
-    let sub = subtractive_state();
+    let sub = wavetable_state();
     let fm4 = fm4_state();
 
     // Shared-source project has:
     //   Contributor A: pitch 60, vel 110 at beat 0
     //   Contributor B: pitch 67, vel 95 at beat 1/64
     // Split zones:
-    //   Branch 0 (Subtractive): keys 0..=63 (captures ONLY pitch 60!)
+    //   Branch 0 (Wavetable): keys 0..=63 (captures ONLY pitch 60!)
     //   Branch 1 (FM4):         keys 64..=127 (captures ONLY pitch 67!)
     let split_spec = InstrumentRackSpec {
         rack_id: id(20),
@@ -529,14 +529,14 @@ fn nested_two_level_shared_source_instrument_rack_matches_pcm_oracle_across_live
         instrument_rack::InstrumentRackOverlapPolicy, instrument_rack::InstrumentRackZone,
     };
 
-    let sub = subtractive_state();
+    let sub = wavetable_state();
     let fm4 = fm4_state();
 
     // Depth-2 nested Instrument Rack inside ONE shared NativeSource with two contributor tracks:
     //   Outer Branch 0 (gain 0.5) -> Inner Rack (id 200):
-    //     Inner Branch 0 (gain 1.0, keys 0..=63):   Subtractive (captures pitch 60!)
+    //     Inner Branch 0 (gain 1.0, keys 0..=63):   Wavetable (captures pitch 60!)
     //     Inner Branch 1 (gain 1.0, keys 64..=127): FM4         (captures pitch 67!)
-    //   Outer Branch 1 (gain 0.25, full range):     Subtractive (plays BOTH 60 and 67!)
+    //   Outer Branch 1 (gain 0.25, full range):     Wavetable (plays BOTH 60 and 67!)
     let make_nested_spec = |inner_b1_zone: InstrumentRackZone| {
         let inner = InstrumentRackSpec {
             rack_id: id(200),

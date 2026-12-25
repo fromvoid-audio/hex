@@ -243,32 +243,29 @@ fn activate(
             if active.is_some() {
                 return Ok(Activation::RestartRequired);
             }
-            let device = if matches!(metadata.panel, Some(Err(_))) {
-                device
-            } else {
-                match id.as_str() {
-                    Ok("hex.pkg.fm4.full")
-                        if device.capabilities()
-                            & hex_lattice_contract::package_abi::CAP_INSTRUMENT_MODULATION
-                            != 0 =>
-                    {
-                        device.with_control_model(&hex_devices::fm4::device::FM4_DEFINITION)
+            let device =
+                if matches!(metadata.panel, Some(Err(_))) {
+                    device
+                } else {
+                    match id.as_str() {
+                        Ok("hex.pkg.fm4.full")
+                            if device.capabilities()
+                                & hex_lattice_contract::package_abi::CAP_INSTRUMENT_MODULATION
+                                != 0 =>
+                        {
+                            device.with_control_model(&hex_devices::fm4::device::FM4_DEFINITION)
+                        }
+                        Ok("hex.pkg.operator.full") => device
+                            .with_control_model(&hex_devices::operator_state::OPERATOR_METADATA),
+                        Ok("hex.pkg.sampler.modes") => {
+                            device.with_control_model(&hex_devices::sampler::catalog::DEFINITION)
+                        }
+                        Ok("hex.pkg.wavetable.full") => device
+                            .with_static_modulation(&hex_devices::wavetable::WAVETABLE_DEFINITION),
+                        _ => Ok(device),
                     }
-                    Ok("hex.pkg.operator.full") => {
-                        device.with_control_model(&hex_devices::operator_state::OPERATOR_METADATA)
-                    }
-                    Ok("hex.pkg.sampler.modes") => {
-                        device.with_control_model(&hex_devices::sampler::catalog::DEFINITION)
-                    }
-                    Ok("hex.pkg.subtractive.full") => device
-                        .with_static_modulation(&hex_devices::subtractive::SUBTRACTIVE_DEFINITION),
-                    Ok("hex.pkg.wavetable.full") => {
-                        device.with_static_modulation(&hex_devices::wavetable::WAVETABLE_DEFINITION)
-                    }
-                    _ => Ok(device),
-                }
-                .map_err(|_| "instrument package control bank is incompatible".to_string())?
-            };
+                    .map_err(|_| "instrument package control bank is incompatible".to_string())?
+                };
             hex_devices::publish_instrument_on_control(device, metadata)
         }
         _ => return Err("unsupported package category".into()),

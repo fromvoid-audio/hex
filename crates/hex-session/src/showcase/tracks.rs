@@ -10,7 +10,6 @@ use hex_devices::{
     operator_state::OPERATOR_TYPE_ID,
     reverb::REVERB_TYPE_ID,
     saturator::SATURATOR_TYPE_ID,
-    subtractive::SUBTRACTIVE_TYPE_ID,
 };
 use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
 use hex_project::{
@@ -349,7 +348,7 @@ pub(super) fn build_tracks(
         0.0,
     );
     bass.devices = vec![device(ids, default_effect(SATURATOR_TYPE_ID)?)];
-    bass.instrument = Some(device(ids, default_instrument(SUBTRACTIVE_TYPE_ID)?));
+    bass.instrument = Some(device(ids, default_instrument(WAVETABLE_TYPE_ID)?));
     bass.instrument_position = Some(0);
     bass.content = TrackContentSnapshot::Hybrid {
         audio_clips: Vec::new(),
@@ -410,7 +409,7 @@ pub(super) fn build_tracks(
         device(ids, default_effect(CHORUS_TYPE_ID)?),
         device(ids, default_effect(REVERB_TYPE_ID)?),
     ];
-    chords.instrument = Some(device(ids, default_instrument(SUBTRACTIVE_TYPE_ID)?));
+    chords.instrument = Some(device(ids, default_instrument(WAVETABLE_TYPE_ID)?));
     chords.instrument_position = Some(0);
     chords.sends = send(0.42);
     chords.content = TrackContentSnapshot::Hybrid {

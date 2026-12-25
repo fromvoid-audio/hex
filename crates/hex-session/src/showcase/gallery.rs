@@ -16,7 +16,6 @@ use hex_devices::{
     fm4::device::FM4_TYPE_ID,
     modulation::{adsr, ahd_release, note_counter, note_pressure, note_snapshots, ramp},
     sampler::state::SamplerState,
-    subtractive::SUBTRACTIVE_TYPE_ID,
     utility::UTILITY_TYPE_ID,
 };
 use hex_engine::native_device_resources::original_pcm_facts_on_control;
@@ -140,7 +139,7 @@ fn filled_drum_rack() -> Result<NativeDeviceState, String> {
             drum_rack_drop::build_pad_instrument_state(
                 &rack,
                 pad.pad_id,
-                SUBTRACTIVE_TYPE_ID,
+                WAVETABLE_TYPE_ID,
                 Some(name),
             ),
             "drum pad",
@@ -157,7 +156,7 @@ fn modulator_host(modulator: DeviceTypeId) -> DeviceTypeId {
         | ahd_release::TYPE_ID
         | note_counter::TYPE_ID
         | note_snapshots::TYPE_ID
-        | ramp::TYPE_ID => SUBTRACTIVE_TYPE_ID,
+        | ramp::TYPE_ID => WAVETABLE_TYPE_ID,
         _ => UTILITY_TYPE_ID,
     }
 }

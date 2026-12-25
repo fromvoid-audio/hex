@@ -480,7 +480,7 @@ fn host_bypass_entry_resolves_for_all_device_classes_including_midi_processors_a
                 track,
                 state: hex_engine::default_native_device_state_for_class(
                     NativeDeviceClass::Instrument,
-                    DeviceTypeId::from_static("hex.instrument.subtractive"),
+                    DeviceTypeId::from_static("hex.instrument.wavetable"),
                 )
                 .unwrap(),
             },

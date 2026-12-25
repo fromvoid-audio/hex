@@ -46,23 +46,23 @@ fn beat_frac(num: u64, den: u64) -> BeatTime {
 }
 
 #[test]
-fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
+fn two_pad_sampler_and_wavetable_drum_rack_allocates_nothing_on_callback() {
     let sub_base = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        hex_devices::wavetable::WAVETABLE_TYPE_ID,
     )
     .unwrap();
     let sub_attack = patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &sub_base,
-        hex_devices::subtractive::parameter::ATTACK,
+        hex_devices::wavetable::ATTACK,
         ParameterValue::Float(0.001),
     )
     .unwrap();
     let sub = patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &sub_attack,
-        hex_devices::subtractive::parameter::RELEASE,
+        hex_devices::wavetable::RELEASE,
         ParameterValue::Float(0.002),
     )
     .unwrap();
@@ -315,7 +315,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
     let mut scratch = vec![[0.0_f32; 2]; 256];
     let info = measure(|| {
         pb_a.apply(SessionPlaybackCommand::Play).unwrap();
-        // Renders Sampler onset + Subtractive choke cut of Sampler!
+        // Renders Sampler onset + Wavetable choke cut of Sampler!
         for _ in 0..4 {
             pb_a.render(&mut scratch).unwrap();
         }
@@ -335,7 +335,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
             info.bytes_current
         ),
         (0, 0, 0, 0),
-        "drum rack callback (Sampler+Subtractive, choke cut, live retarget, Stop) must allocate nothing: {info:?}"
+        "drum rack callback (Sampler+Wavetable, choke cut, live retarget, Stop) must allocate nothing: {info:?}"
     );
     // Drop retired playback & leased resources off callback on control.
     drop(pb_a);
@@ -344,7 +344,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
 }
 
 #[test]
-fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_callback() {
+fn two_pad_multi_output_drum_rack_sampler_and_wavetable_allocates_nothing_on_callback() {
     use hex_lattice::{
         DevicePreparationContext, NativeInstrumentEvent, TuningTable,
         multi_output::MultiOutputDestinationBuffer, multi_output::MultiOutputInstrumentRuntime,
@@ -356,13 +356,13 @@ fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_c
 
     let sub_base = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        hex_devices::wavetable::WAVETABLE_TYPE_ID,
     )
     .unwrap();
     let sub = patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &sub_base,
-        hex_devices::subtractive::parameter::RELEASE,
+        hex_devices::wavetable::RELEASE,
         ParameterValue::Float(0.002),
     )
     .unwrap();
@@ -685,7 +685,7 @@ fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_c
             info.bytes_current
         ),
         (0, 0, 0, 0),
-        "multi-output drum rack callback (Sampler+Subtractive, PDC, choke, handoff, Stop) must allocate nothing: {info:?}"
+        "multi-output drum rack callback (Sampler+Wavetable, PDC, choke, handoff, Stop) must allocate nothing: {info:?}"
     );
     // Drop retired runtime, routers, and leased resources off-callback on control.
     drop(runtime);
