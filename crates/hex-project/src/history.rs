@@ -127,6 +127,36 @@ impl Editor {
         self.default_track = template.filter(|t| !t.units().is_empty());
     }
 
+    /// Change the project's automation write style. It is a saved preference, not
+    /// an edit: no Undo step is added, Redo is kept, and every retained snapshot
+    /// takes the new style so moving through history never switches it back.
+    /// Callers must not hold a staged edit or history edge across this call.
+    /// Returns whether the style changed.
+    pub fn set_automation_write_style(&mut self, style: crate::AutomationWriteStyle) -> bool {
+        if self.project.automation_write_style == style {
+            return false;
+        }
+        let snapshots = std::iter::once(&mut self.project)
+            .chain(self.undo.iter_mut().map(|entry| &mut entry.project))
+            .chain(self.redo.iter_mut().map(|entry| &mut entry.project));
+        for project in snapshots {
+            // An unfinished import finds its start by snapshot identity.
+            let import_start = match &mut self.track_import_start {
+                Some((_, TrackImportPosition::Pending(start)))
+                    if std::ptr::eq(start.as_ptr(), Arc::as_ptr(project)) =>
+                {
+                    Some(start)
+                }
+                _ => None,
+            };
+            Arc::make_mut(project).automation_write_style = style;
+            if let Some(start) = import_start {
+                *start = Arc::downgrade(project);
+            }
+        }
+        true
+    }
+
     /// Frozen control-side locations used to stage media before admitting a new track.
     pub fn default_track_with_originals(&self) -> Option<&Arc<crate::TrackTemplate>> {
         self.default_track
@@ -479,6 +509,71 @@ impl Editor {
             Action::Named("edit device"),
         );
         Ok(prepared)
+    }
+}
+
+#[cfg(test)]
+mod write_style_tests {
+    use super::*;
+    use crate::{AutomationWriteStyle, TrackCommand};
+
+    fn add_track(name: &str) -> Command {
+        Command::from(TrackCommand::AddTrack { name: name.into() })
+    }
+
+    #[test]
+    fn write_style_leaves_undo_and_redo_alone_and_survives_both() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        editor.execute(add_track("drums")).unwrap();
+        editor.execute(add_track("bass")).unwrap();
+        assert!(editor.undo());
+        let history = editor.history_descriptions();
+        let revision = editor.history_revision();
+
+        assert!(editor.set_automation_write_style(AutomationWriteStyle::Latch));
+        assert!(!editor.set_automation_write_style(AutomationWriteStyle::Latch));
+        assert_eq!(editor.history_descriptions(), history);
+        assert_eq!(editor.history_revision(), revision);
+
+        for (step, tracks) in [(true, 2), (false, 1), (false, 0)] {
+            assert!(if step { editor.redo() } else { editor.undo() });
+            assert_eq!(editor.project().tracks().len(), tracks);
+            assert_eq!(
+                editor.project().automation_write_style(),
+                AutomationWriteStyle::Latch
+            );
+        }
+    }
+
+    #[test]
+    fn write_style_round_trips_through_a_snapshot_and_a_rate_change() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        editor.set_automation_write_style(AutomationWriteStyle::Latch);
+        let restored = Project::from_snapshot(editor.project().snapshot()).unwrap();
+        assert_eq!(&restored, editor.project());
+        assert_eq!(
+            editor
+                .project()
+                .at_sample_rate(44_100)
+                .unwrap()
+                .automation_write_style(),
+            AutomationWriteStyle::Latch
+        );
+    }
+
+    #[test]
+    fn write_style_keeps_an_unfinished_track_import_open() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        editor.execute(add_track("drums")).unwrap();
+        editor.track_import_start = Some((
+            7,
+            TrackImportPosition::Pending(Arc::downgrade(&editor.project)),
+        ));
+        editor.set_automation_write_style(AutomationWriteStyle::Latch);
+        let Some((7, TrackImportPosition::Pending(start))) = &editor.track_import_start else {
+            panic!("import start was dropped");
+        };
+        assert!(Arc::ptr_eq(&start.upgrade().unwrap(), &editor.project));
     }
 }
 

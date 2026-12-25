@@ -4,22 +4,16 @@ use super::EditorView;
 use super::waveform::toggle_button_with_style;
 use crate::theme;
 use gpui::{Context, Div, Stateful, prelude::*, px};
-use hex_project::{AutomationMode, DeviceId, MixerLaneTarget, TrackId};
+use hex_project::{AutomationMode, AutomationWriteStyle, DeviceId, MixerLaneTarget, TrackId};
 use hex_session::automation_pass::{
     AutomationPassClock, AutomationPassCommit, AutomationPassCoordinator, AutomationPassEvent,
     AutomationPassLaneKey, PassProvenance,
 };
+use hex_session::service::Request;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering::Acquire;
 
 pub(super) const WRITE_TINT_OPACITY: f32 = 0.42;
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum WriteStyle {
-    #[default]
-    Touch,
-    Latch,
-}
 
 /// Control-side console automation pass state owned by [`super::domains::RecordingState`].
 #[derive(Default)]
@@ -31,14 +25,16 @@ pub(in crate::editor) struct ConsoleAutomationState {
     last_switch_source: Option<PassProvenance>,
     pub(super) graph_pair: Option<graph_pair::GraphPairTake>,
     pub(super) pending_graph: Option<(graph_pair::GraphPreview, super::pending_edit::Receipt)>,
-    style: WriteStyle,
+    style: AutomationWriteStyle,
+    /// Style in the last received project, so an older event cannot undo a newer click.
+    project_style: AutomationWriteStyle,
     next_sequence: u64,
 }
 
 impl ConsoleAutomationState {
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn latch_for_test(&mut self) {
-        self.style = WriteStyle::Latch;
+        self.style = AutomationWriteStyle::Latch;
     }
 
     pub(in crate::editor) fn is_active(&self) -> bool {
@@ -100,6 +96,17 @@ pub(super) fn toggle_end(
 }
 
 impl EditorView {
+    /// Adopt the received project's style when it changed or the project did.
+    pub(in crate::editor) fn sync_automation_write_style(&mut self, replaced: bool) {
+        let Some(state) = &self.state else { return };
+        let saved = state.project.automation_write_style();
+        let automation = &mut self.recording.console_automation;
+        if replaced || automation.project_style != saved {
+            automation.project_style = saved;
+            automation.style = saved;
+        }
+    }
+
     pub(super) fn writing_track_automation(&self, track: TrackId) -> bool {
         if self.recording.gain.writing_track() == Some(track) {
             return true;
@@ -140,10 +147,7 @@ impl EditorView {
 
     pub(super) fn automation_write_mode(&self) -> Option<AutomationMode> {
         self.automation_record_armed()
-            .then_some(match self.recording.console_automation.style {
-                WriteStyle::Touch => AutomationMode::Touch,
-                WriteStyle::Latch => AutomationMode::Latch,
-            })
+            .then(|| self.recording.console_automation.style.into())
     }
 
     pub(super) fn automation_release(&self) -> hex_engine::LiveOverrideRelease {
@@ -195,8 +199,10 @@ impl EditorView {
     ) -> Stateful<Div> {
         let theme = theme::ActiveTheme::get(cx);
         let (label, tooltip) = match self.recording.console_automation.style {
-            WriteStyle::Touch => ("touch", "write until release · click for latch"),
-            WriteStyle::Latch => ("latch", "hold after release until stop · click for touch"),
+            AutomationWriteStyle::Touch => ("touch", "write until release · click for latch"),
+            AutomationWriteStyle::Latch => {
+                ("latch", "hold after release until stop · click for touch")
+            }
         };
         let mut style = theme::action_style(theme);
         if self.recording.console_automation.has_latched() {
@@ -212,11 +218,13 @@ impl EditorView {
             .on_click(cx.listener(|view, _, _, cx| {
                 cx.stop_propagation();
                 view.finish_automation_pass_before_stop();
-                let style = &mut view.recording.console_automation.style;
-                *style = match style {
-                    WriteStyle::Touch => WriteStyle::Latch,
-                    WriteStyle::Latch => WriteStyle::Touch,
-                };
+                let style = view.recording.console_automation.style.toggled();
+                if view.enqueue(Request::SetAutomationWriteStyle {
+                    project_generation: view.project_generation,
+                    style,
+                }) {
+                    view.recording.console_automation.style = style;
+                }
                 cx.notify();
             }))
     }
@@ -748,7 +756,7 @@ mod unit_tests {
         );
         let editor = fixture.editor.clone();
         editor.update(cx, |view, _| {
-            view.recording.console_automation.style = WriteStyle::Latch;
+            view.recording.console_automation.style = AutomationWriteStyle::Latch;
             view.toggle_play();
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
@@ -911,7 +919,7 @@ mod unit_tests {
         );
         let editor = fixture.editor.clone();
         editor.update(cx, |view, _| {
-            view.recording.console_automation.style = WriteStyle::Latch;
+            view.recording.console_automation.style = AutomationWriteStyle::Latch;
             view.toggle_play();
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
@@ -996,5 +1004,67 @@ mod unit_tests {
             std::thread::yield_now();
         }
         fixture.finish(cx);
+    }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod project_style_tests {
+    use super::*;
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+    use hex_project::AutomationWriteStyle::{Latch, Touch};
+
+    fn click_mode(visual: &mut VisualTestContext, editor: &Entity<EditorView>) {
+        let button = visual.debug_bounds("transport-automation-mode").unwrap();
+        visual.simulate_click(button.center(), Modifiers::default());
+        pump(editor, visual);
+    }
+
+    fn send(visual: &mut VisualTestContext, editor: &Entity<EditorView>, request: Request) {
+        editor.update(&mut *visual, |view, _| assert!(view.enqueue(request)));
+        pump(editor, visual);
+    }
+
+    fn assert_style(
+        visual: &mut VisualTestContext,
+        editor: &Entity<EditorView>,
+        style: AutomationWriteStyle,
+    ) {
+        editor.read_with(&*visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert_eq!(view.recording.console_automation.style, style);
+            let project = &view.state.as_ref().unwrap().project;
+            assert_eq!(project.automation_write_style(), style);
+        });
+    }
+
+    #[gpui::test]
+    fn transport_mode_is_saved_with_each_project(cx: &mut TestAppContext) {
+        let (mut visual, editor, environment, _) = fixture(cx);
+        let visual = &mut visual;
+        let could_undo = editor.read_with(&*visual, |v, _| v.state.as_ref().unwrap().can_undo);
+        assert_style(visual, &editor, Touch);
+        let touch = environment.root().join("touch.hex");
+        send(visual, &editor, Request::SaveNew(touch.clone()));
+
+        click_mode(visual, &editor);
+        assert_style(visual, &editor, Latch);
+        editor.read_with(&*visual, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            assert!(state.unsaved);
+            assert_eq!(state.can_undo, could_undo);
+        });
+        let latch = environment.root().join("latch.hex");
+        send(visual, &editor, Request::SaveNew(latch.clone()));
+
+        for (path, style) in [(touch, Touch), (latch, Latch)] {
+            send(visual, &editor, Request::Open(path));
+            assert_style(visual, &editor, style);
+        }
+        editor.update(&mut *visual, |view, _| {
+            view.recording.mode.set_normal_record(true);
+            view.toggle_automation_record();
+            assert_eq!(view.automation_write_mode(), Some(AutomationMode::Latch));
+        });
     }
 }

@@ -103,6 +103,21 @@ impl WorkerLoop {
             *resident_preview = None;
             project_generation = project_generation.saturating_add(1);
         }
+        if exec.outcome.canonical.preference_changed {
+            // Same revision and audio sources; only the saved preference differs.
+            *state = view_state_bound(
+                session,
+                Arc::clone(midi_preview),
+                revision,
+                project_generation,
+                unsaved,
+                document.as_ref().map(|handle| handle.path.as_path()),
+                state
+                    .canonical_audio_source
+                    .clone()
+                    .map(|source| (source, state.comparison_audio.clone())),
+            );
+        }
         if comparison_changed {
             // The only producer is the comparison-classified Editor transaction.
             // Keep the actual prepared owner and its exact preparation snapshot.

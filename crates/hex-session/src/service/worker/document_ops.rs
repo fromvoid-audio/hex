@@ -51,6 +51,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::SaveCurrentWithFormatUpgrade { .. }
         | Request::Export(_)
         | Request::ExportRange { .. } => save::handle(ctx, request),
+        Request::SetAutomationWriteStyle {
+            project_generation,
+            style,
+        } => {
+            if project_generation != ctx.worker.doc.project_generation {
+                ctx.outcome.error = Some("project changed · automation mode not saved".into());
+            } else if ctx
+                .worker
+                .doc
+                .session
+                .editor
+                .set_automation_write_style(style)
+            {
+                ctx.worker.doc.unsaved = true;
+                ctx.outcome.canonical.preference_changed = true;
+            }
+            ControlFlow::Continue(())
+        }
         Request::SaveDefaultTemplate | Request::ResetDefaultTemplate => {
             default_template::handle(ctx, request)
         }

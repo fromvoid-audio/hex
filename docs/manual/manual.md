@@ -392,6 +392,8 @@ turn on **record** and **automation record**, start playback and move a control.
 - **touch** returns to the earlier curve when you let go.
 - **latch** holds the last value until you stop.
 
+hex saves this choice with each project.
+
 native devices, plug-ins, the mixer, mute and device bypass can all be recorded.
 
 ## overriding

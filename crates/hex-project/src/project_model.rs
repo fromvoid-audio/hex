@@ -50,6 +50,9 @@ pub struct Project {
     pub(crate) loop_region: Option<LoopRegion>,
     pub(crate) master_gain: f32,
     pub(crate) target_gain_db: Option<f32>,
+    /// How a released control ends an automation take. A project preference:
+    /// see [`crate::Editor::set_automation_write_style`].
+    pub(crate) automation_write_style: crate::AutomationWriteStyle,
     pub(crate) main_devices: CowContent<Vec<Device>>,
     /// Number of trailing devices in `main_devices` assigned to the far-right `out` section.
     pub(crate) main_out_device_count: usize,
@@ -103,6 +106,7 @@ impl Project {
             loop_region: None,
             master_gain: 1.0,
             target_gain_db: None,
+            automation_write_style: Default::default(),
             main_devices: CowContent::default(),
             main_out_device_count: 0,
             main_processing_bypassed: false,
@@ -149,6 +153,7 @@ impl Project {
             loop_region,
             master_gain,
             target_gain_db,
+            automation_write_style,
             main_devices,
             main_out_device_count,
             main_processing_bypassed,
@@ -190,6 +195,7 @@ impl Project {
             && reference_track == &other.reference_track
             && master_gain == &other.master_gain
             && target_gain_db == &other.target_gain_db
+            && automation_write_style == &other.automation_write_style
             && tempo_map == &other.tempo_map
             && meter_map == &other.meter_map
             && offline_assets == &other.offline_assets
@@ -396,6 +402,11 @@ impl Project {
     /// Visual metering reference only; does not alter audio rendering.
     pub fn target_gain_db(&self) -> Option<f32> {
         self.target_gain_db
+    }
+
+    /// Whether automation recording stops on release or holds until Stop.
+    pub fn automation_write_style(&self) -> crate::AutomationWriteStyle {
+        self.automation_write_style
     }
     /// Canonical piecewise-constant tempo map. Global tempo edits preserve
     /// musical onsets; each audio clip retains its own source-processing clock.
