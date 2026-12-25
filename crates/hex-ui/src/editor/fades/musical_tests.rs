@@ -100,7 +100,9 @@ fn transformed_cropped_musical_fades_keep_readouts_reset_adjust_and_projected_cu
                 .clone()
                 .expect("fade edit")
         });
-        let expected = if reset { (0, 0) } else { (240, 9_600) };
+        // The fade out plays twice as long after halving the tempo. Fitting it
+        // to the clip for another edit keeps that audible length.
+        let expected = if reset { (0, 0) } else { (240, 19_200) };
         let mut history = Editor::new(project.clone(), 4).unwrap();
         history.execute(command).unwrap();
         assert_eq!(

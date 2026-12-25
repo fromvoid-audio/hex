@@ -11,6 +11,36 @@ mod projection;
 use accepted_root::{AcceptedLoopSourceRequest, accepted_loop_source};
 pub(super) use projection::LoopProjection;
 
+/// Draw part of a reversed clip from its processing root, beyond the edges of
+/// its accepted waveform. The caller has already matched both clips' roots and
+/// content windows.
+pub(super) fn directed_root_waveform_view(
+    request: WaveformPreview<'_>,
+    visible: std::ops::Range<u64>,
+    cache: Rc<WaveformViewCache>,
+    grid: Option<WaveformGrid>,
+) -> Option<Div> {
+    let root = request.prepared?.preview_root.as_ref()?;
+    let projection = Arc::new(LoopProjection {
+        original: request.original.clone(),
+        preview: request.preview.clone(),
+        tempo: request.tempo.clone(),
+        prepared: true,
+        accepted_origin: root.origin,
+        gain_override: None,
+        retimed: false,
+    });
+    Some(waveform_canvas(
+        Arc::clone(&root.waveform),
+        WaveformMapping::Loop(projection),
+        visible.start,
+        visible.end,
+        Some(cache),
+        grid,
+        request.ink,
+    ))
+}
+
 pub(super) fn loop_waveform_view(
     request: WaveformPreview<'_>,
     start: u64,

@@ -50,7 +50,9 @@ impl EditorView {
     }
 
     pub(super) fn arrangement_tool_cursor_layer(&self) -> Option<Div> {
-        if self.interaction.mute_brush_key_held || self.interaction.cut_tool.cutting() {
+        if self.interaction.cut_tool.cutting() {
+            Some(div().absolute().inset_0().cursor(CursorStyle::Split))
+        } else if self.interaction.mute_brush_key_held {
             Some(div().absolute().inset_0().cursor(CursorStyle::Crosshair))
         } else {
             self.time_selection_cursor_layer()

@@ -1498,6 +1498,10 @@ pub enum CursorStyle {
     /// other platforms retain a horizontal resize fallback.
     Loop,
 
+    /// Split tool cursor. macOS caches original scissors artwork; other
+    /// platforms use the crosshair.
+    Split,
+
     /// A resize up cursor
     /// corresponds to the CSS cursor value `n-resize`
     ResizeUp,

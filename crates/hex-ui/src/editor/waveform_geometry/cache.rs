@@ -209,8 +209,19 @@ impl WaveformGeometryCache {
         if geometry.channels[1].outline.is_empty() && !geometry.channels[0].outline.is_empty() {
             observations[1] = observations[0];
         }
+        let (low, high, _) = observations[0];
+        let middle = low.midpoint(high) - f32::from(offset.y);
+        let audible = geometry.channels[0]
+            .outline
+            .iter()
+            .filter(|point| high - low > 1.0 && (f32::from(point.y) - middle).abs() > 0.5)
+            .map(|point| f32::from(point.x + offset.x))
+            .fold(None, |range: Option<(f32, f32)>, x| {
+                Some(range.map_or((x, x), |(a, b)| (a.min(x), b.max(x))))
+            });
         self.painted.push_back(WaveformPaintSample {
             colors,
+            audible,
             bounds,
             mask,
             ordinates: observations.map(|(lo, hi, _)| (lo, hi)),

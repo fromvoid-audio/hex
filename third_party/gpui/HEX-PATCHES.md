@@ -759,3 +759,10 @@ zero for the frame totals. The fixture behind `verify_cached_scene_replay` cover
 the frame counts.
 Confined to `src/scene.rs`, `src/window.rs`, `src/platform.rs`,
 `src/platform/mac/window.rs` and `src/platform/blade/blade_renderer.rs`.
+
+25 December split tool: additive `CursorStyle::Split` uses original scissors
+artwork through the existing vector cursor owner, with the crosshair as the
+fallback elsewhere. `GPUIApplication` overrides `sendEvent:` to hand a key
+release made with Command down to its own window, because NSApplication drops it
+and a held key then looks pressed until something else ends it. Every other
+event goes to NSApplication unchanged. No workspace FFI or unsafe code is added.
