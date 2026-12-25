@@ -665,6 +665,10 @@ impl EditorView {
                 .map(|layer| layer.right(px(header_width))),
         )
         .children(
+            self.cut_line_layer(cx)
+                .map(|layer| layer.right(px(header_width))),
+        )
+        .children(
             self.arrangement_tool_cursor_layer()
                 .map(|layer| layer.right(px(header_width))),
         )

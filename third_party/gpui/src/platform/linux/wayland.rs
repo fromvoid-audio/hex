@@ -16,7 +16,7 @@ impl CursorStyle {
         match self {
             CursorStyle::Hidden | CursorStyle::Arrow => Shape::Default,
             CursorStyle::IBeam => Shape::Text,
-            CursorStyle::Crosshair => Shape::Crosshair,
+            CursorStyle::Crosshair | CursorStyle::Split => Shape::Crosshair,
             CursorStyle::ClosedHand => Shape::Grabbing,
             CursorStyle::OpenHand => Shape::Grab,
             CursorStyle::PointingHand => Shape::Pointer,

@@ -106,6 +106,7 @@ const LEFT_BRACKET_SVG: &[u8] =
 const RIGHT_BRACKET_SVG: &[u8] =
     include_bytes!("../../../../../assets/cursors/resize-right-bracket.svg");
 const LOOP_SVG: &[u8] = include_bytes!("../../../../../assets/cursors/loop.svg");
+const SPLIT_SVG: &[u8] = include_bytes!("../../../../../assets/cursors/split.svg");
 
 /// Rasterize the 24-point cursor at 2x, then let NSImage scale it to logical points.
 fn make_vector_cursor(svg: &[u8]) -> Option<StrongPtr> {
@@ -140,12 +141,35 @@ fn make_vector_cursor(svg: &[u8]) -> Option<StrongPtr> {
     }
 }
 
+/// NSApplication drops key releases while Command is down, so a held key would
+/// look pressed forever. Hand those to their window directly.
+extern "C" fn send_event(this: &Object, _: Sel, event: id) {
+    // Compare raw values: AppKit sends event types that NSEventType lacks.
+    const KEY_UP: NSUInteger = 11;
+    unsafe {
+        let kind: NSUInteger = msg_send![event, type];
+        if kind == KEY_UP {
+            let flags: NSUInteger = msg_send![event, modifierFlags];
+            let window: id = msg_send![event, window];
+            if flags & NSEventModifierFlags::NSCommandKeyMask.bits() != 0 && window != nil {
+                let _: () = msg_send![window, sendEvent: event];
+                return;
+            }
+        }
+        let _: () = msg_send![super(this, class!(NSApplication)), sendEvent: event];
+    }
+}
+
 #[ctor]
 unsafe fn build_classes() {
     unsafe {
         APP_CLASS = {
             let mut decl = ClassDecl::new("GPUIApplication", class!(NSApplication)).unwrap();
             decl.add_ivar::<*mut c_void>(MAC_PLATFORM_IVAR);
+            decl.add_method(
+                sel!(sendEvent:),
+                send_event as extern "C" fn(&Object, Sel, id),
+            );
             decl.register()
         }
     };
@@ -258,6 +282,7 @@ pub(crate) struct MacPlatformState {
     resize_left_bracket_cursor: Option<StrongPtr>,
     resize_right_bracket_cursor: Option<StrongPtr>,
     loop_cursor: Option<StrongPtr>,
+    split_cursor: Option<StrongPtr>,
 }
 
 impl Default for MacPlatform {
@@ -321,6 +346,7 @@ impl MacPlatform {
             resize_left_bracket_cursor,
             resize_right_bracket_cursor,
             loop_cursor: if headless { None } else { make_vector_cursor(LOOP_SVG) },
+            split_cursor: if headless { None } else { make_vector_cursor(SPLIT_SVG) },
         }))
     }
 
@@ -1149,6 +1175,7 @@ impl Platform for MacPlatform {
                 let state = self.0.lock();
                 match style {
                     CursorStyle::Loop => state.loop_cursor.as_ref().map(|cursor| **cursor),
+                    CursorStyle::Split => state.split_cursor.as_ref().map(|cursor| **cursor),
                     CursorStyle::Hidden => state.hidden_cursor.as_ref().map(|cursor| **cursor),
                     CursorStyle::ResizeLeftBracket => state
                         .resize_left_bracket_cursor
@@ -1164,7 +1191,7 @@ impl Platform for MacPlatform {
             let new_cursor: id = bracket_cursor.unwrap_or_else(|| match style {
                 CursorStyle::Hidden | CursorStyle::Arrow => msg_send![class!(NSCursor), arrowCursor],
                 CursorStyle::IBeam => msg_send![class!(NSCursor), IBeamCursor],
-                CursorStyle::Crosshair => msg_send![class!(NSCursor), crosshairCursor],
+                CursorStyle::Crosshair | CursorStyle::Split => msg_send![class!(NSCursor), crosshairCursor],
                 CursorStyle::ClosedHand => msg_send![class!(NSCursor), closedHandCursor],
                 CursorStyle::OpenHand => msg_send![class!(NSCursor), openHandCursor],
                 CursorStyle::PointingHand => msg_send![class!(NSCursor), pointingHandCursor],
