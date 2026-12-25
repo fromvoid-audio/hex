@@ -320,3 +320,60 @@ pub(super) fn spectrum_layers(
         None => (None, input, None),
     }
 }
+
+/// Move the curve and nodes with live modulation, without redrawing the panel.
+pub(in crate::editor::device_panel) fn push_live_modulation(
+    view: &EditorView,
+    device: DeviceId,
+    panel: &Panel,
+    cx: &mut Context<EditorView>,
+) {
+    let live = live_response(view, device, panel, theme::ActiveTheme::get(cx));
+    let _ = panel
+        .entity
+        .update(cx, |graph, cx| graph.set_live(live, cx));
+}
+
+fn live_response(
+    view: &EditorView,
+    device: DeviceId,
+    panel: &Panel,
+    theme: theme::ActiveTheme,
+) -> Option<ResponseGraphLive> {
+    let (displayed, rate, _) = panel.response.as_ref()?;
+    let modulated = super::super::modulators::live::modulated_state(
+        view,
+        device,
+        NativeDeviceClass::Effect,
+        displayed,
+        theme,
+    )?;
+    let authored = EqState::decode(displayed).ok()?;
+    let state = EqState::decode(&modulated.state).ok()?;
+    let mut curves = response::curves(&modulated.state, &state, *rate)?;
+    let primary = std::mem::take(&mut curves[usize::from(panel.bank == 2 || panel.bank == 4)]);
+    let nodes = state
+        .nodes
+        .iter()
+        .filter(|node| node.bank == panel.bank)
+        .filter_map(|node| {
+            let position = node_position(node, *rate);
+            let own = node_position(authored.node(node.id).ok()?, *rate);
+            Some(ResponseGraphLiveNode {
+                id: node.id.value(),
+                position,
+                color: modulated.color(
+                    NodeParameter::ALL
+                        .into_iter()
+                        .filter_map(|field| node.id.parameter(field).ok()),
+                )?,
+            })
+            .filter(|_| position != own)
+        })
+        .collect();
+    Some(ResponseGraphLive {
+        primary,
+        nodes,
+        color: modulated.first_color()?,
+    })
+}

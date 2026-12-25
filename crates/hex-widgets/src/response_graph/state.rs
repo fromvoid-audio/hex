@@ -15,6 +15,8 @@ impl ResponseGraph {
         Self {
             id: id.into(),
             model,
+            live: None,
+            highlights: (Vec::new(), 0),
             node_policies: None,
             references: std::sync::Arc::from([]),
             style,
@@ -305,6 +307,48 @@ impl ResponseGraph {
             cx.notify();
         }
         Ok(visual_changed)
+    }
+
+    /// Show where live modulation puts the response, or clear it with `None`.
+    /// Editing, hit testing and the model are not affected. Returns `Ok(true)`
+    /// when the picture changed.
+    pub fn set_live(
+        &mut self,
+        live: Option<ResponseGraphLive>,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, &'static str> {
+        if live.as_ref().is_some_and(|live| !live.valid()) {
+            return Err("invalid live response");
+        }
+        if self.live == live {
+            return Ok(false);
+        }
+        self.live = live;
+        cx.notify();
+        Ok(true)
+    }
+
+    /// Ring these nodes, wherever they are drawn. An empty list clears them.
+    pub fn set_highlighted_nodes(
+        &mut self,
+        mut nodes: Vec<u32>,
+        color: u32,
+        cx: &mut Context<Self>,
+    ) {
+        nodes.sort_unstable();
+        let highlights = (nodes, color);
+        if self.highlights != highlights {
+            self.highlights = highlights;
+            cx.notify();
+        }
+    }
+
+    pub fn highlighted_nodes(&self) -> &[u32] {
+        &self.highlights.0
+    }
+
+    pub fn live(&self) -> Option<&ResponseGraphLive> {
+        self.live.as_ref()
     }
 
     pub fn set_model(

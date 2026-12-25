@@ -103,6 +103,12 @@ pub(in crate::editor) fn tick_hovered_meter_isolated(
 ) -> bool {
     if view.audio_detail.clip_view_open && view.device_panel.active {
         cx.emit(modulators::live::Tick);
+        for (&device, panel) in &view.device_panel.eq_panels {
+            eq_panel::push_live_modulation(view, device, panel, cx);
+        }
+        for (&device, control) in &view.device_panel.eq8_graphs {
+            eq8_panel::push_live_modulation(view, device, control, cx);
+        }
     }
     let needs_root = device_meter::tick_hovered_isolated(view, cx);
     compressor_panel::display::tick_isolated(view, cx);

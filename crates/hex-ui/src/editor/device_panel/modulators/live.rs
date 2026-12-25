@@ -70,6 +70,88 @@ impl Signal {
     }
 }
 
+/// A device state as modulation currently shapes it, for displays that draw a
+/// whole device instead of one control.
+pub(in crate::editor::device_panel) struct ModulatedState {
+    pub(in crate::editor::device_panel) state: NativeDeviceState,
+    /// Every modulated parameter, with its modulator's color.
+    colors: Vec<(ParameterId, u32)>,
+}
+
+impl ModulatedState {
+    /// The color for something drawn from `parameters`, if any is modulated.
+    pub(in crate::editor::device_panel) fn color(
+        &self,
+        parameters: impl IntoIterator<Item = ParameterId>,
+    ) -> Option<u32> {
+        parameters.into_iter().find_map(|id| {
+            self.colors
+                .iter()
+                .find(|(modulated, _)| *modulated == id)
+                .map(|(_, color)| *color)
+        })
+    }
+
+    pub(in crate::editor::device_panel) fn first_color(&self) -> Option<u32> {
+        self.colors.first().map(|(_, color)| *color)
+    }
+}
+
+/// Add live modulation to `displayed`, the state a panel draws, which already
+/// holds automation and any drag in progress. `None` when nothing is modulated
+/// or no audible sample is available.
+pub(in crate::editor::device_panel) fn modulated_state(
+    view: &EditorView,
+    device: DeviceId,
+    class: NativeDeviceClass,
+    displayed: &NativeDeviceState,
+    theme: theme::ActiveTheme,
+) -> Option<ModulatedState> {
+    let bank = view.state.as_ref()?.project.device(device)?.modulation();
+    if bank.is_empty() {
+        return None;
+    }
+    let (_, _, metadata) = view.device_panel.views.get(&device)?;
+    let metadata = metadata.as_ref().ok()?;
+    let mut state = displayed.clone();
+    let mut colors: Vec<(ParameterId, u32)> = Vec::new();
+    for route in bank.routes().iter().filter(|route| route.enabled) {
+        let ModulationDestination::Device {
+            target: target @ DeviceAutomationTarget::Parameter(id),
+            ..
+        } = route.destination
+        else {
+            continue;
+        };
+        let Some(source) = bank
+            .sources()
+            .iter()
+            .find(|source| source.enabled && source.id == route.source)
+        else {
+            continue;
+        };
+        if colors.iter().any(|(seen, _)| *seen == id) {
+            continue;
+        }
+        let Some((descriptor, law)) = metadata
+            .parameters
+            .iter()
+            .find(|row| row.descriptor.id == id)
+            .and_then(|row| Some((row.descriptor, row.semantics?.normalization)))
+        else {
+            continue;
+        };
+        let base = hex_engine::native_device_parameter_for_class(class, displayed, id).ok()?;
+        let base = law.normalize(descriptor, base).ok()?;
+        let position = Signal::Target(target, base, None).sample(view, device)?;
+        let value = law.denormalize(descriptor, position).ok()?;
+        state =
+            hex_engine::patch_native_device_parameter_for_class(class, &state, id, value).ok()?;
+        colors.push((id, theme::element_colors(theme, source.color).accent));
+    }
+    (!colors.is_empty()).then_some(ModulatedState { state, colors })
+}
+
 struct TargetDisplay {
     low: f32,
     high: f32,
@@ -343,6 +425,10 @@ fn subscribe(
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
+#[path = "live_graph_tests.rs"]
+mod live_graph_tests;
+
+#[cfg(all(test, feature = "ui-test-support"))]
 #[gpui::test]
 fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
@@ -461,6 +547,21 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
         cx.notify();
     });
     let mapped = position(&mut visual);
+    // Every reachable control is outlined; only the affected one is marked.
+    let mut shown = |kind: &str, parameter: ParameterId, suffix: &str| {
+        let selector = format!(
+            "map-{kind}-{}-{}{suffix}",
+            device.value(),
+            parameter.value()
+        );
+        visual
+            .debug_bounds(Box::leak(selector.into_boxed_str()))
+            .is_some()
+    };
+    use hex_devices::utility::parameter::{BALANCE, GAIN};
+    assert!(shown("target", BALANCE, "") && shown("target", GAIN, ""));
+    assert!(shown("depth", GAIN, "-affected"));
+    assert!(!shown("depth", BALANCE, "-affected"));
     let target = visual
         .debug_bounds(Box::leak(
             format!(

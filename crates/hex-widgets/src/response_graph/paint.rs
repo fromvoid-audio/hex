@@ -154,6 +154,8 @@ impl gpui::Render for ResponseGraph {
                                     analyzer_peak: effective.peak,
                                     analyzer_style: effective.style,
                                     nodes: &graph.model.nodes,
+                                    live: graph.live.as_ref(),
+                                    highlights: &graph.highlights,
                                     circular_nodes,
                                     hovered_node,
                                     curve_preview,
@@ -197,6 +199,8 @@ struct PaintGraphSpec<'a> {
     analyzer_peak: Option<&'a [[f32; 2]]>,
     analyzer_style: ResponseGraphAnalyzerStyle,
     nodes: &'a [ResponseGraphNode],
+    live: Option<&'a ResponseGraphLive>,
+    highlights: &'a (Vec<u32>, u32),
     circular_nodes: bool,
     hovered_node: Option<u32>,
     curve_preview: Option<([f32; 2], bool)>,
@@ -216,6 +220,8 @@ fn paint_graph(spec: PaintGraphSpec<'_>, window: &mut Window) {
         analyzer_peak,
         analyzer_style,
         nodes,
+        live,
+        highlights: (highlighted, highlight),
         circular_nodes,
         hovered_node,
         curve_preview,
@@ -261,7 +267,16 @@ fn paint_graph(spec: PaintGraphSpec<'_>, window: &mut Window) {
         window.paint_path(secondary.clone(), rgb(style.muted));
     }
     if let Some(primary) = &static_paths.primary {
-        window.paint_path(primary.clone(), rgb(style.accent));
+        let color = gpui::Hsla::from(rgb(style.accent));
+        window.paint_path(
+            primary.clone(),
+            color.opacity(if live.is_some() { 0.4 } else { 1.0 }),
+        );
+    }
+    if let Some(live) = live
+        && let Some(path) = build_curve_path(origin, width, height, &live.primary, px(1.15))
+    {
+        window.paint_path(path, rgb(live.color));
     }
     if let Some((position, grabbed)) = curve_preview {
         let center = point(
@@ -303,6 +318,48 @@ fn paint_graph(spec: PaintGraphSpec<'_>, window: &mut Window) {
         if let Ok(marker) = marker.build() {
             window.paint_path(marker, node_color(*node, style));
         }
+    }
+    let ring = |id: u32, center: Point<Pixels>, window: &mut Window| {
+        if highlighted.binary_search(&id).is_ok() {
+            let radius = px(7.0);
+            window.paint_quad(quad(
+                Bounds::new(
+                    point(center.x - radius, center.y - radius),
+                    size(radius * 2.0, radius * 2.0),
+                ),
+                radius,
+                gpui::transparent_black(),
+                px(1.5),
+                rgb(*highlight),
+                Default::default(),
+            ));
+        }
+    };
+    for node in nodes {
+        let center = point(
+            origin.x + width * node.position[0],
+            origin.y + height * (1.0 - node.position[1]),
+        );
+        ring(node.id, center, window);
+    }
+    for node in live.iter().flat_map(|live| &live.nodes) {
+        let radius = px(3.5);
+        let center = point(
+            origin.x + width * node.position[0],
+            origin.y + height * (1.0 - node.position[1]),
+        );
+        ring(node.id, center, window);
+        window.paint_quad(quad(
+            Bounds::new(
+                point(center.x - radius, center.y - radius),
+                size(radius * 2.0, radius * 2.0),
+            ),
+            radius,
+            rgb(node.color),
+            px(0.0),
+            gpui::transparent_black(),
+            Default::default(),
+        ));
     }
 }
 

@@ -14,14 +14,15 @@ use gpui::{
     Context, Div, ElementId, Entity, Focusable as _, Stateful, Subscription, div, prelude::*, px,
     rgb,
 };
+pub(super) use graph::push_live_modulation;
 use graph::{GraphModelRequest, band_id, choice, graph_entity, graph_model, id, parameter, value};
 use hex_engine::{NativeDeviceClass, NativeDeviceParameterView, NativeDeviceView};
 use hex_lattice_contract::{NativeDeviceState, ParameterId, ParameterValue};
 use hex_project::DeviceId;
 use hex_session::device_gesture::{GestureTarget, ParameterPairValue};
 use hex_widgets::{
-    ResponseGraph, ResponseGraphEvent, ResponseGraphModel, ResponseGraphNode, Toggle,
-    ToggleAppearance, ToggleChanged, ToggleConfig,
+    ResponseGraph, ResponseGraphEvent, ResponseGraphLive, ResponseGraphLiveNode,
+    ResponseGraphModel, ResponseGraphNode, Toggle, ToggleAppearance, ToggleChanged, ToggleConfig,
 };
 
 pub(super) const FRAME_WIDTH: f32 = crate::device_composition::EQ8_FRAME_WIDTH;

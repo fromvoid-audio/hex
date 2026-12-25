@@ -214,9 +214,24 @@ pub(in crate::editor::device_panel) fn render_body(
         .filter(|node| node.kind == eq::NodeKind::Bell)
         .map(|node| node.id.value())
         .collect();
+    let affected = super::super::modulators::affected_parameters(view, device);
+    let highlighted = displayed
+        .nodes
+        .iter()
+        .filter(|node| {
+            NodeParameter::ALL.into_iter().any(|field| {
+                node.id
+                    .parameter(field)
+                    .is_ok_and(|id| affected.contains(&id))
+            })
+        })
+        .map(|node| node.id.value())
+        .collect();
+    let highlight = super::super::modulators::affected_color(active_theme);
     if let Some(model) = model {
         let policies = node_policies(&model.nodes, nodes_editable);
         entity.update(cx, |graph, cx| {
+            graph.set_highlighted_nodes(highlighted, highlight, cx);
             graph.set_creation_drag_enabled(true);
             graph.set_curve_creation_enabled(show_creation_hint, cx);
             graph.set_spectrum_grab_enabled(grab_peak && show_creation_hint, cx);
