@@ -1632,27 +1632,34 @@ fn shaped_outer_fades_follow_moved_event_output_coordinates_and_recursive_splits
             frame: 6500,
         }))
         .unwrap();
-    // Each cut discards its interior handle. The last piece is shorter
-    // than its surviving fade-out, so the ramp spans that entire piece.
-    let first_fade = ClipFade::new(5100, 0, 2300, 0)
+    // The first cut moves the legacy silent endpoints to the corners. Every
+    // piece then follows that curve, including both sides of the cut fade-out.
+    let cornered = ClipFade::new(8000, 0, 2300, 2900)
         .unwrap()
-        .with_shape(0, 0, 600, 0)
+        .with_shape(0, 0, 600, -500)
         .unwrap();
-    let last_fade = ClipFade::new(1500, 0, 0, 1500)
-        .unwrap()
-        .with_shape(0, 0, 0, -500)
-        .unwrap();
+    let mut pieces: Vec<_> = editor.project().tracks()[0]
+        .clips()
+        .iter()
+        .map(|piece| (piece.start(), piece.duration(), piece.retained_fade()))
+        .collect();
+    pieces.sort_unstable_by_key(|piece| piece.0);
+    assert_eq!(
+        pieces.iter().map(|piece| piece.0).collect::<Vec<_>>(),
+        [0, 5100, 6500]
+    );
+    let gains: Vec<f32> = pieces
+        .iter()
+        .flat_map(|&(_, duration, fade)| (0..duration).map(move |frame| fade.gain_at(frame)))
+        .collect();
+    for (frame, gain) in gains.iter().enumerate() {
+        let error = (gain - cornered.gain_at(frame as u64)).abs();
+        assert!(error < 0.003, "piece gain at {frame}: {error}");
+    }
     let expected: Vec<_> = moved
         .into_iter()
-        .enumerate()
-        .map(|(frame, pcm)| {
-            let gain = match frame {
-                0..5100 => first_fade.gain_at(frame as u64),
-                5100..6500 => 1.0,
-                _ => last_fade.gain_at((frame - 6500) as u64),
-            };
-            pcm.map(|sample| sample * gain)
-        })
+        .zip(gains)
+        .map(|(pcm, gain)| pcm.map(|sample| sample * gain))
         .collect();
     assert_eq!(
         render(&prepare(&editor, &media, &context), 0, 8000, 127),

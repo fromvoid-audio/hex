@@ -687,7 +687,9 @@ fn pasted_audio_inherits_the_selected_fade_domain() {
     assert_eq!(pasted.fade().span(), pasted.duration());
     assert_eq!(pasted.fade().in_start(), 0);
     assert_eq!(pasted.fade().out_end_offset(), 0);
-    assert_eq!(pasted.fade().fade_in(), 0);
+    // The copied range starts halfway up the fade in and ends before the fade out.
+    assert_eq!(pasted.fade().fade_in(), 24_000);
+    assert_eq!(pasted.fade().endpoint_floors(), [500, 0]);
     assert_eq!(pasted.fade().fade_out(), 0);
 }
 

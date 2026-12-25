@@ -1,5 +1,7 @@
 use crate::Invalid;
 
+mod crop;
+
 /// Baseline used before the existing horizontal and vertical curve controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FadeCurveLaw {
@@ -373,12 +375,48 @@ impl ClipFade {
     /// Fit the visible segment `[offset, offset + duration)` of this fade strictly
     /// to local corners (`offset == 0`, `span == duration`, `in_start == 0`,
     /// `out_end_offset == 0`), discarding ramps and floors that lie entirely
-    /// outside that visible segment.
+    /// outside that visible segment and cropping ramps that lie partly outside.
     pub(crate) fn fit_segment_to_corners(self, duration: u64) -> Result<Self, Invalid> {
         self.validate_segment(duration)?;
         let vis_start = self.offset;
         let vis_end = self.offset.saturating_add(duration).min(self.span);
         self.fit_visible_domain_to_corners(duration, vis_start, vis_end)
+    }
+    /// Whether a crop ending at `end` needs no silent endpoint or padding.
+    fn can_crop_to_corners(self, end: u64) -> bool {
+        self.in_start == 0 && self.out_end_offset == 0 && end <= self.span
+    }
+    /// Fit the authored-domain interval `[vis_start, vis_end)` that plays over
+    /// `duration` clip frames. The two lengths differ after a tempo change.
+    /// `clip_frame` maps a domain position into the clip, so each ramp keeps
+    /// its place in the music.
+    pub(crate) fn fit_projected_domain_to_corners(
+        self,
+        duration: u64,
+        (vis_start, vis_end): (u64, u64),
+        clip_frame: impl Fn(u64) -> Result<Option<u64>, Invalid>,
+    ) -> Result<Self, Invalid> {
+        let length = vis_end.saturating_sub(vis_start);
+        if length == 0 || length == duration || !self.can_crop_to_corners(vis_end) {
+            return self.fit_visible_domain_to_corners(duration, vis_start, vis_end);
+        }
+        let part = self.crop_to_corners(vis_start, vis_end)?;
+        let fade_in = match part.fade_in {
+            0 => 0,
+            ramp if ramp == length => duration,
+            ramp => clip_frame(vis_start + ramp)?.map_or(duration, |at| at.min(duration)),
+        };
+        let fade_out = match part.fade_out {
+            0 => 0,
+            ramp if ramp == length => duration,
+            ramp => clip_frame(vis_end - ramp)?.map_or(duration, |at| duration.saturating_sub(at)),
+        };
+        Ok(Self {
+            span: duration,
+            fade_in,
+            fade_out,
+            ..part
+        })
     }
     /// Fit the visible authored-domain interval `[vis_start, vis_end)` of this
     /// fade strictly to local corners (`offset == 0`, `span == duration`,
@@ -392,6 +430,9 @@ impl ClipFade {
     ) -> Result<Self, Invalid> {
         if vis_start >= vis_end {
             return Self::neutral(duration);
+        }
+        if vis_end - vis_start == duration && self.can_crop_to_corners(vis_end) {
+            return self.crop_to_corners(vis_start, vis_end);
         }
         let [in_law, out_law] = self.laws;
         let in_end = self.in_start.saturating_add(self.fade_in);
@@ -450,9 +491,9 @@ impl ClipFade {
     }
     /// Split a clip fade at `cut` inside `original_duration`, producing left
     /// (`cut`) and right (`original_duration - cut`) clip-local fades anchored
-    /// to each half's own corners: the uncut outer fade is preserved (clamped to
-    /// the half's duration if the cut falls inside the ramp) and each newly
-    /// created cut edge starts neutral at its corner.
+    /// to each half's own corners. A cut outside the ramps leaves them unchanged
+    /// and starts its new edges neutral. A cut inside a ramp keeps both parts on
+    /// the original curve, meeting at the level it had there.
     pub fn split_at_corners(
         self,
         original_duration: u64,
@@ -461,44 +502,17 @@ impl ClipFade {
         if cut == 0 || cut >= original_duration {
             return Err(Invalid("split cursor must be inside the clip"));
         }
-        let fitted = self.fit_segment_to_corners(original_duration)?;
-        let left_duration = cut;
-        let right_duration = original_duration - cut;
-        let [in_law, out_law] = fitted.laws;
-        let left_in = fitted.fade_in.min(left_duration);
-        let right_out = fitted.fade_out.min(right_duration);
-        let left = Self::new(left_duration, 0, left_in, 0)?
-            .with_shape(0, 0, if left_in > 0 { fitted.in_curve } else { 0 }, 0)?
-            .with_curve_positions(if left_in > 0 { fitted.in_position } else { 500 }, 500)?
-            .with_endpoint_floors(fitted.in_floor, 0)?
-            .with_curve_laws([
-                if left_in > 0 {
-                    in_law
-                } else {
-                    FadeCurveLaw::Linear
-                },
-                FadeCurveLaw::Linear,
-            ]);
-        let right = Self::new(right_duration, 0, 0, right_out)?
-            .with_shape(0, 0, 0, if right_out > 0 { fitted.out_curve } else { 0 })?
-            .with_curve_positions(
-                500,
-                if right_out > 0 {
-                    fitted.out_position
-                } else {
-                    500
-                },
-            )?
-            .with_endpoint_floors(0, fitted.out_floor)?
-            .with_curve_laws([
-                FadeCurveLaw::Linear,
-                if right_out > 0 {
-                    out_law
-                } else {
-                    FadeCurveLaw::Linear
-                },
-            ]);
-        Ok((left, right))
+        self.validate_segment(original_duration)?;
+        // Legacy silent endpoints have no corner form, so they fit first.
+        let (fade, start) = if self.in_start == 0 && self.out_end_offset == 0 {
+            (self, self.offset)
+        } else {
+            (self.fit_segment_to_corners(original_duration)?, 0)
+        };
+        Ok((
+            fade.crop_to_corners(start, start + cut)?,
+            fade.crop_to_corners(start + cut, start + original_duration)?,
+        ))
     }
     /// Domain knots, including both sides of silent endpoint steps.
     pub fn breakpoints(self) -> [Option<u64>; 8] {
