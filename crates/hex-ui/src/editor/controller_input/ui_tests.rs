@@ -2004,16 +2004,210 @@ fn a_take_that_never_started_leaves_the_editor_usable(cx: &mut gpui::TestAppCont
 
 #[gpui::test]
 fn record_monitored_computer_keys_with_clip_audition(cx: &mut gpui::TestAppContext) {
-    record_monitored_keys(cx, false);
+    record_monitored_keys(cx, false, Moved::Nothing);
 }
 
 #[gpui::test]
 fn record_monitored_controller_keys_with_clip_audition(cx: &mut gpui::TestAppContext) {
-    record_monitored_keys(cx, true);
+    record_monitored_keys(cx, true, Moved::Nothing);
 }
 
-fn record_monitored_keys(cx: &mut gpui::TestAppContext, hardware: bool) {
+#[gpui::test]
+fn a_device_control_moves_while_computer_keys_record(cx: &mut gpui::TestAppContext) {
+    record_monitored_keys(cx, false, Moved::Synth);
+}
+
+#[gpui::test]
+fn a_device_control_moves_while_controller_keys_record(cx: &mut gpui::TestAppContext) {
+    record_monitored_keys(cx, true, Moved::Synth);
+}
+
+#[gpui::test]
+fn a_sampler_control_moves_while_computer_keys_record(cx: &mut gpui::TestAppContext) {
+    record_monitored_keys(cx, false, Moved::Sampler);
+}
+
+#[gpui::test]
+fn a_sampler_control_moves_while_controller_keys_record(cx: &mut gpui::TestAppContext) {
+    record_monitored_keys(cx, true, Moved::Sampler);
+}
+
+#[gpui::test]
+fn an_effect_control_moves_while_computer_keys_record(cx: &mut gpui::TestAppContext) {
+    record_monitored_keys(cx, false, Moved::Effect);
+}
+
+/// The running graph cannot take over a graph with another delay, so the take
+/// keeps playing its own and the new sound follows afterwards.
+#[gpui::test]
+fn a_control_that_changes_the_delay_leaves_the_take_running(cx: &mut gpui::TestAppContext) {
+    record_monitored_keys(cx, false, Moved::EffectDelay);
+}
+
+/// The control moved while a note is held in the running take.
+#[derive(Clone, Copy, PartialEq)]
+enum Moved {
+    Nothing,
+    Synth,
+    Sampler,
+    Effect,
+    EffectDelay,
+}
+
+impl Moved {
+    /// The parameter of an ordinary device control, with its old and new value.
+    fn parameter(
+        self,
+    ) -> (
+        hex_lattice_contract::ParameterId,
+        [hex_lattice_contract::ParameterValue; 2],
+    ) {
+        use hex_lattice_contract::{
+            ParameterId,
+            ParameterValue::{Choice, Float},
+        };
+        match self {
+            Self::Effect => (ParameterId::from_static(1), [Float(-18.0), Float(-30.0)]),
+            Self::EffectDelay => (ParameterId::from_static(13), [Choice(0), Choice(2)]),
+            _ => (ParameterId::from_static(78), [Float(0.3), Float(0.6)]),
+        }
+    }
+
+    fn on_effect(self) -> bool {
+        matches!(self, Self::Effect | Self::EffectDelay)
+    }
+}
+
+/// Replace the track's instrument with a sampler holding a short sample.
+fn load_sampler(
+    fixture: &mut crate::editor::worker_ui_fixture::WorkerUiFixture,
+    path: &std::path::Path,
+    cx: &mut gpui::TestAppContext,
+) {
+    use hex_session::service::{Request, SamplerLoadSlot, SamplerLoadTarget};
+    crate::test_temp::write_silent_pcm16_wav(path, 4800);
+    apply_before_recording(fixture, cx, |project_generation, track, revision| {
+        Request::LoadFirstSampler {
+            request_id: 1,
+            project_generation,
+            revision,
+            target: SamplerLoadTarget::Track {
+                track: track.id(),
+                slot: SamplerLoadSlot::New(hex_project::InstrumentLoadPlacement::Replace(
+                    track.instrument().unwrap().id(),
+                )),
+            },
+            path: path.to_owned(),
+            cancel: Arc::default(),
+        }
+    });
+}
+
+/// Apply one edit of the recording track and wait until it plays.
+fn apply_before_recording(
+    fixture: &mut crate::editor::worker_ui_fixture::WorkerUiFixture,
+    cx: &mut gpui::TestAppContext,
+    request: impl FnOnce(u64, &hex_project::Track, u64) -> hex_session::service::Request,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let revision = fixture.editor.update(cx, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let (track, revision) = (&state.project.tracks()[0], state.revision);
+        let request = request(view.project_generation, track, revision);
+        let track = track.id();
+        view.selected_track = Some(track);
+        view.device_panel.owner = Some(crate::editor::device_panel::DevicePanelOwner::Track(track));
+        assert!(view.enqueue(request));
+        revision
+    });
+    loop {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        if fixture.editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{} {:?}", view.status, view.error);
+            let state = view.state.as_ref().unwrap();
+            state.revision > revision
+                && view.audio_pub.applied_project_revision == Some(state.revision)
+        }) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the edit never played"
+        );
+        std::thread::yield_now();
+    }
+}
+
+/// Drag the sampler's gain as its knob does: values while held, then release.
+fn move_sampler_gain(
+    editor: &gpui::Entity<EditorView>,
+    track: hex_project::TrackId,
+    cx: &mut gpui::TestAppContext,
+    tick: &mut impl FnMut(&mut gpui::TestAppContext),
+) {
+    use hex_engine::SamplerParameter::Gain;
+    let device = editor.read_with(cx, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        project.track(track).unwrap().instrument().unwrap().id()
+    });
+    for value in [0.8, 0.6, 0.5] {
+        editor.update(cx, |view, _| {
+            assert!(!view.device_control_pending());
+            view.audition_sampler_drag(
+                device,
+                hex_session::service::SamplerDrag::parameter(None, Gain, value),
+            );
+        });
+        for _ in 0..4 {
+            tick(cx);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    editor.update(cx, |view, _| {
+        let target = crate::editor::sampler_parameter::Target::new(
+            view.project_generation,
+            view.state.as_ref().unwrap().revision,
+            hex_session::service::SamplerParameterOwner::Track(track),
+            device,
+            Gain,
+        );
+        view.submit_sampler_parameter(target, 0.5);
+        assert!(view.sampler_parameter_pending(), "{:?}", view.error);
+        view.finish_sampler_drag();
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while editor.read_with(cx, |view, _| view.device_control_pending()) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the sampler control never settled"
+        );
+        tick(cx);
+        std::thread::yield_now();
+    }
+}
+
+fn record_monitored_keys(cx: &mut gpui::TestAppContext, hardware: bool, moved: Moved) {
     let mut fixture = crate::editor::worker_ui_fixture::open_feedback(cx, true, false);
+    let sample = crate::test_temp::TestTempFile::new("hex-ui-record-sampler", "wav");
+    if moved == Moved::Sampler {
+        load_sampler(&mut fixture, sample.path(), cx);
+    } else if moved.on_effect() {
+        apply_before_recording(&mut fixture, cx, |_, track, _| {
+            let state = hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Effect,
+                hex_engine::DeviceTypeId::from_static("hex.compressor"),
+            )
+            .unwrap();
+            hex_session::service::Request::Edit(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track: track.id(),
+                    before: None,
+                    state,
+                },
+            ))
+        });
+    }
     let editor = fixture.editor.clone();
     let track = editor.update(cx, |view, _| {
         let track = &view.state.as_ref().unwrap().project.tracks()[0];
@@ -2124,6 +2318,38 @@ fn record_monitored_keys(cx: &mut gpui::TestAppContext, hardware: bool) {
     for _ in 0..4 {
         tick(cx);
     }
+    let (parameter, [before, value]) = moved.parameter();
+    if moved == Moved::Sampler {
+        move_sampler_gain(&editor, track, cx, &mut tick);
+    }
+    if !matches!(moved, Moved::Nothing | Moved::Sampler) {
+        use hex_session::device_gesture::GestureTarget;
+        editor.update(cx, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            let track = project.track(track).unwrap();
+            let device = if moved.on_effect() {
+                track.devices()[0].id()
+            } else {
+                track.instrument().unwrap().id()
+            };
+            view.begin_device_gesture(GestureTarget::DeviceParameter { device, parameter }, before)
+                .unwrap();
+            view.change_device_gesture(value).unwrap();
+        });
+        for _ in 0..8 {
+            tick(cx);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        editor.update(cx, |view, _| view.finish_device_gesture(value).unwrap());
+        while editor.read_with(cx, |view, _| view.device_gesture_pending()) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the control never settled"
+            );
+            tick(cx);
+            std::thread::yield_now();
+        }
+    }
     if let Some(sink) = &sink {
         send_controller_note(sink, 4, 62, false);
     } else {
@@ -2136,7 +2362,8 @@ fn record_monitored_keys(cx: &mut gpui::TestAppContext, hardware: bool) {
         let notes: Vec<_> = preview.notes().collect();
         assert_eq!(notes.len(), 1);
         let (start, end, pitch, held) = notes[0];
-        assert_eq!((end - start, pitch, held), (512, 62, false));
+        assert_eq!((pitch, held), (62, false));
+        assert!(end - start >= 512 && (moved != Moved::Nothing || end - start == 512));
         view.toggle_normal_record();
     });
     loop {
@@ -2160,7 +2387,64 @@ fn record_monitored_keys(cx: &mut gpui::TestAppContext, hardware: bool) {
         assert_eq!(notes.len(), 2);
         assert!(notes.contains(&(60, 100)));
         assert!(notes.contains(&(62, 100)));
+        let recorded = track.instrument().unwrap().state();
+        if moved == Moved::Sampler {
+            let gain = hex_engine::sampler_parameter_value_on_control(
+                hex_engine::SamplerParameter::Gain,
+                recorded,
+            );
+            assert_eq!(gain.unwrap(), 0.5);
+        } else {
+            let (class, state) = if moved.on_effect() {
+                (
+                    hex_engine::NativeDeviceClass::Effect,
+                    track.devices()[0].state(),
+                )
+            } else {
+                (hex_engine::NativeDeviceClass::Instrument, recorded)
+            };
+            let current =
+                hex_engine::native_device_parameter_for_class(class, state, parameter).unwrap();
+            assert_eq!(current == value, moved != Moved::Nothing);
+        }
+        // Automation record is off, so moving the control only sets its value.
+        assert!(!view.state.as_ref().unwrap().project.has_device_automation());
     });
+    let settled = |view: &EditorView| {
+        view.audio_pub.applied_project_revision == view.state.as_ref().map(|state| state.revision)
+    };
+    while !editor.read_with(cx, |view, _| settled(view)) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the sound never followed the project"
+        );
+        tick(cx);
+        std::thread::yield_now();
+    }
+    if moved != Moved::Nothing {
+        // The take is one undo step, on top of the control's own.
+        editor.update(cx, |view, _| {
+            assert!(view.enqueue(hex_session::service::Request::Undo));
+        });
+        while editor.read_with(cx, |view, _| view.edit_pending()) {
+            assert!(std::time::Instant::now() < deadline, "undo never finished");
+            tick(cx);
+            std::thread::yield_now();
+        }
+        editor.read_with(cx, |view, _| {
+            let track = view.state.as_ref().unwrap().project.track(track).unwrap();
+            let notes = track.midi_clips().iter().flat_map(|clip| clip.notes());
+            assert_eq!(notes.count(), 1);
+            if moved == Moved::Synth {
+                let current = hex_engine::native_device_parameter_for_class(
+                    hex_engine::NativeDeviceClass::Instrument,
+                    track.instrument().unwrap().state(),
+                    parameter,
+                );
+                assert_eq!(current.unwrap(), value);
+            }
+        });
+    }
     fixture.finish(cx);
 }
 

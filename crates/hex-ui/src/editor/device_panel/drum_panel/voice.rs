@@ -96,7 +96,7 @@ impl Address {
             cache.draft = matches!(phase, NumericEventPhase::Begin | NumericEventPhase::Change)
                 .then_some((key, value));
         }
-        if phase == NumericEventPhase::Commit && !view.edit_pending() {
+        if phase == NumericEventPhase::Commit && !view.device_control_pending() {
             self.target.apply(
                 view,
                 Ok(Edit::Voice(parameter(self.slot, key.parameter, value))),

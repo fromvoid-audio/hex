@@ -12,7 +12,7 @@ enum Edit {
 }
 
 fn submit(view: &mut EditorView, id: DeviceId, side: usize, edit: Edit) {
-    if view.edit_pending() || view.device_panel.gesture.snapshot().is_some() {
+    if view.device_control_pending() || view.device_panel.gesture.snapshot().is_some() {
         view.error = Some("finish the current edit before changing voice routing".into());
         return;
     }
@@ -76,7 +76,7 @@ impl RenderOnce for Depth {
         let Some(revision) = view.state.as_ref().map(|s| s.revision) else {
             return div();
         };
-        let pending = view.edit_pending();
+        let pending = view.device_control_pending();
         let name = format!("dyadra-depth-{}-{side}-{target}-{source}", id.value());
         let style = theme::control_style(&*cx);
         let config = NumericSpec::new(-100., 100., 0., NumericScale::Bipolar, 2, None::<&str>)

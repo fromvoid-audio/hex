@@ -7,6 +7,8 @@ const MIDI: u8 = 4;
 const NATIVE_EPOCH: u8 = 8;
 const NATIVE_INPUT: u8 = 16;
 const VST3_INPUT: u8 = 32;
+/// The callback holds the running take, so a compatible graph can carry it on.
+const MIDI_RUNNING: u8 = 64;
 const PARAMETER_INPUT: u8 = NATIVE_INPUT | VST3_INPUT;
 
 /// Native latches and VST3 points have independent callback channels. An
@@ -19,6 +21,8 @@ pub(crate) enum ParameterInputOwner {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     Editor = PARAMETER_INPUT,
 }
+
+const RUNNING_TAKE: u8 = MIDI | MIDI_RUNNING;
 
 #[derive(Default)]
 pub(super) struct PublicationAdmission(AtomicU8);
@@ -35,7 +39,9 @@ impl PublicationAdmission {
     }
     pub(super) fn reserve_publication(&self) -> bool {
         self.0
-            .compare_exchange(0, PUBLICATION, Ordering::AcqRel, Ordering::Acquire)
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                matches!(current, 0 | RUNNING_TAKE).then_some(current | PUBLICATION)
+            })
             .is_ok()
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -92,14 +98,49 @@ impl PublicationAdmission {
             })
             .is_ok()
     }
+    /// Callback only, before the take's terminal receipt can reach control.
+    pub(super) fn midi_running(&self) {
+        self.0.fetch_or(MIDI_RUNNING, Ordering::Release);
+    }
+    /// A recording that a replacement graph would interrupt. A running MIDI
+    /// take is not one: the callback carries it or refuses the graph.
+    pub(super) fn recording_blocks_publication(&self) -> bool {
+        let current = self.0.load(Ordering::Acquire);
+        current & (GAIN | PARAMETER_INPUT) != 0 || current & RUNNING_TAKE == MIDI
+    }
     pub(super) fn midi_finished(&self) {
-        self.0.fetch_and(!MIDI, Ordering::Release);
+        self.0.fetch_and(!RUNNING_TAKE, Ordering::Release);
     }
     pub(super) fn legacy_gain_started(&self) {
         self.0.fetch_or(GAIN, Ordering::Release);
     }
     pub(super) fn gain_finished(&self) {
         self.0.fetch_and(!GAIN, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod midi_tests {
+    use super::*;
+    #[test]
+    fn a_running_take_admits_publications_and_a_pending_one_does_not() {
+        let gate = PublicationAdmission::default();
+        assert!(gate.reserve_midi());
+        assert!(gate.recording_blocks_publication());
+        assert!(!gate.reserve_publication());
+        gate.midi_running();
+        assert!(gate.recording_active());
+        assert!(!gate.recording_blocks_publication());
+        assert!(gate.reserve_publication());
+        assert!(!gate.reserve_publication());
+        gate.midi_finished();
+        gate.store(false, Ordering::Release);
+        assert!(!gate.recording_active());
+        assert!(gate.reserve_gain());
+        assert!(gate.reserve_midi());
+        gate.midi_running();
+        assert!(gate.recording_blocks_publication());
+        assert!(!gate.reserve_publication());
     }
 }
 

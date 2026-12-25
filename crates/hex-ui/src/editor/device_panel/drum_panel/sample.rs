@@ -188,7 +188,7 @@ impl Controls {
                         cx.stop_propagation();
                         window.prevent_default();
                         if enabled
-                            && !view.edit_pending()
+                            && !view.device_control_pending()
                             && let Some(current_target) =
                                 view.device_panel.drum_sample.as_ref().map(|c| c.target)
                         {
@@ -266,7 +266,8 @@ impl Controls {
                             view.finish_sampler_drag();
                         }
                         NumericEventPhase::Change
-                            if current.sampler(view).is_some() && !view.edit_pending() =>
+                            if current.sampler(view).is_some()
+                                && !view.device_control_pending() =>
                         {
                             view.audition_sampler_drag(
                                 current.device,
@@ -363,7 +364,7 @@ pub(super) fn render(
         AuthoredMode::OneShot { .. } => "one-shot",
         AuthoredMode::Slice { .. } => "slice",
     };
-    let busy = view.edit_pending();
+    let busy = view.device_control_pending();
     let overview = sampler_overview::render_pad(view, target, child, &name, authored.reverse, cx);
     let preview = sampler_overview::pad_preview(view, target);
     let pending_snapshot = view
@@ -382,7 +383,7 @@ pub(super) fn render(
                         .state
                         .as_ref()
                         .is_some_and(|state| state.revision == revision)
-                    && !view.edit_pending()
+                    && !view.device_control_pending()
                     && view.pending_edits.pending_drum_sampler.is_none()
             })
             .unwrap_or(false)

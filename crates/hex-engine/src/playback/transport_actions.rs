@@ -521,6 +521,12 @@ impl Playback {
     ) -> Option<crate::midi_capture::MidiCaptureFault> {
         self.runtime.session()?.midi_capture_finish_fault(take_id)
     }
+    /// Whether this graph holds the running take `take_id`.
+    pub fn midi_capture_carries(&self, take_id: u64) -> bool {
+        self.runtime
+            .session()
+            .is_some_and(|runtime| runtime.midi_capture_carries(take_id))
+    }
     pub fn midi_capture_fault(
         &self,
         take_id: u64,

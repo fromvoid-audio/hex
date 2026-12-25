@@ -534,7 +534,7 @@ fn render_source(
                 }
                 if dbl_click_slice_mode
                     && event.click_count >= 2
-                    && !view.edit_pending()
+                    && !view.device_control_pending()
                     && let Destination::Direct(owner, device_id) = target.destination
                     && let Some(frame) = frame_at_x(
                         f32::from(event.position.x - bounds.left()),
@@ -586,7 +586,7 @@ fn render_source(
                 let Some(starts) = right_click_slices.as_ref() else {
                     return;
                 };
-                if !bounds.contains(&event.position) || view.edit_pending() {
+                if !bounds.contains(&event.position) || view.device_control_pending() {
                     return;
                 }
                 let current_view = view
@@ -650,7 +650,7 @@ fn render_source(
                 true,
                 start_view,
                 edge_handle_bottom,
-                !view.edit_pending(),
+                !view.device_control_pending(),
             ))
         })
         .when((0.0..=1.0).contains(&end_view), |wf| {
@@ -665,7 +665,7 @@ fn render_source(
                 false,
                 end_view,
                 edge_handle_bottom,
-                !view.edit_pending(),
+                !view.device_control_pending(),
             ))
         });
     let waveform = if let (Some(enabled), Some(loop_start), Some(loop_end), fade_ms) = loop_params
@@ -726,7 +726,7 @@ fn render_source(
                     position,
                     0.,
                     hex_widgets::REGION_EDGE_HIT_TOLERANCE_PX * 2.,
-                    !view.edit_pending(),
+                    !view.device_control_pending(),
                 )
                 .child(
                     div()
@@ -752,7 +752,7 @@ fn render_source(
                         .left(gpui::relative(xfade_pos as f32))
                         .ml(px(-hex_widgets::REGION_EDGE_HIT_TOLERANCE_PX))
                         .w(px(hex_widgets::REGION_EDGE_HIT_TOLERANCE_PX * 2.))
-                        .when(!view.edit_pending(), |el| el.cursor_col_resize())
+                        .when(!view.device_control_pending(), |el| el.cursor_col_resize())
                         .child(
                             div()
                                 .absolute()
@@ -896,7 +896,7 @@ fn render_source(
                             fraction,
                             RULER_HEIGHT,
                             hex_widgets::REGION_EDGE_HIT_TOLERANCE_PX * 2.0,
-                            !view.edit_pending(),
+                            !view.device_control_pending(),
                         )
                         .debug_selector(move || handle_selector.clone()),
                     );

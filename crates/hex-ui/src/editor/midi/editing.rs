@@ -162,9 +162,34 @@ impl EditorView {
             || self.device_gesture_pending()
     }
 
+    /// Whether a device control must wait. As [`Self::edit_pending`], except
+    /// that a running MIDI take keeps recording while the control moves.
+    pub(in crate::editor) fn device_control_pending(&self) -> bool {
+        self.device_control_blocked_outside_request_queue()
+            || self.worker_requests_pending != 0
+            || !self.pending_requests.is_empty()
+    }
+
+    fn device_control_blocked_outside_request_queue(&self) -> bool {
+        self.recording_blocks_device_controls()
+            || self.edit_blocked_by_local_work()
+            || self.device_gesture_pending()
+    }
+
+    pub(in crate::editor) fn recording_blocks_device_controls(&self) -> bool {
+        self.recording.audio.blocks_edits()
+            || self.recording.gain.blocks_edits()
+            || self.recording.native_automation.has_deferred_or_busy()
+            || (self.midi_editor.recorder.blocks_edits()
+                && !self.midi_editor.recorder.permits_device_controls())
+    }
+
     fn edit_blocked_outside_request_queue_except_device_gesture(&self) -> bool {
-        self.any_recording_blocks_edits()
-            || self.tracks.automation_view.devices.pointer_active()
+        self.any_recording_blocks_edits() || self.edit_blocked_by_local_work()
+    }
+
+    fn edit_blocked_by_local_work(&self) -> bool {
+        self.tracks.automation_view.devices.pointer_active()
             || self.sampler_parameter_pending()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -185,7 +210,7 @@ impl EditorView {
     /// or a backed-up UI overflow queue, not on unrelated in-flight worker edits such as
     /// clip duplication or section copy.
     pub(in crate::editor) fn track_gain_edit_blocked(&self) -> bool {
-        self.edit_blocked_outside_request_queue()
+        self.device_control_blocked_outside_request_queue()
             || !self.pending_requests.is_empty()
             || self.track_reorder_active()
             || self.pending_edits.pending_track_clipboard.is_some()
@@ -194,7 +219,7 @@ impl EditorView {
 
     /// Scoped mixer-control admission (main volume, return volume, track pan).
     pub(in crate::editor) fn mixer_edit_blocked(&self) -> bool {
-        self.edit_blocked_outside_request_queue()
+        self.device_control_blocked_outside_request_queue()
             || !self.pending_requests.is_empty()
             || self.track_reorder_active()
             || self.pending_edits.pending_track_clipboard.is_some()

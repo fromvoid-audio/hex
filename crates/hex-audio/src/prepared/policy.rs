@@ -367,6 +367,17 @@ impl PublicationPolicy {
         }
     }
 
+    /// A running take follows only a plain replacement of the same playback. A
+    /// restart, a cut or a new document would break its clock or its notes.
+    pub(super) fn may_carry_midi_take(self) -> bool {
+        match self {
+            Self::InheritRuntime | Self::InheritUnderArrangement(_) => true,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            Self::InheritUnderNativeParameter { .. } => true,
+            _ => false,
+        }
+    }
+
     pub(super) fn fresh_fence(self) -> Option<FreshRuntimeFence> {
         match self {
             Self::InstallFreshRuntimeIfUnchanged(fence)
