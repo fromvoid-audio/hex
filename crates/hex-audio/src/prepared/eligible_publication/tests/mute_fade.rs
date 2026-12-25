@@ -518,3 +518,140 @@ fn late_marked_sample_plays_once_from_attack_through_tail() {
     assert_smooth_steps(&entry, [0.0; 2], 0.75 / 221.0 + 1e-4);
     assert_eq!(entry[639], pcm[40 * 128 + 80 * 128 + 639 - start as usize]);
 }
+
+/// The file page after the cursor is held back while a mute fade is running.
+/// The edit must wait for it instead of being refused.
+#[cfg(feature = "stream-test-support")]
+#[test]
+fn a_mute_fade_over_a_cold_page_starts_again_and_applies() {
+    let _serial = serial();
+    use hex_engine::AudioSourceContext;
+    const LEVEL: Frame = [0.25; 2];
+    let (mut control, mut data, errors, mut retirement) = anchored();
+    let project = readiness::project_with_frames(32_768);
+    let track = project.tracks()[0].id();
+    let asset = project.assets().next().unwrap().id();
+    let wav = stream_fixture::Wav::with_frames(32_768);
+    let definition = wav.definition(asset, 11);
+    let metadata = definition.metadata.clone();
+    let mut editor = Editor::new(project, 8).unwrap();
+    let context = AudioSourceContext {
+        project_generation: 2,
+        editor_revision: 7,
+    };
+    let next_context = AudioSourceContext {
+        editor_revision: 8,
+        ..context
+    };
+    let mut first =
+        stream_fixture::owner_with_context(editor.project(), metadata.clone(), Some(context));
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))
+        .unwrap();
+    let second =
+        stream_fixture::owner_with_context(editor.project(), metadata.clone(), Some(next_context));
+    control
+        .configure_audio_candidate_publication(reservation(&mut first))
+        .unwrap();
+    control.configure_audio_candidate_streaming(2).unwrap();
+    let (gate, entered, release) = hex_stream::test_support::PageGate::new(hex_stream::PageKey {
+        source: metadata.key(),
+        page_index: 1,
+    });
+    let domain = control
+        .begin_audio_candidate_domain_preparation_with_gate(
+            hex_stream::StreamConfig::with_pool_pages(4),
+            vec![definition],
+            hex_stream::StreamReadinessReservation {
+                extents_per_role: 2,
+            },
+            gate,
+        )
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while control
+        .poll_audio_candidate_domain_preparation(domain)
+        .unwrap()
+        != crate::AudioCandidateDomainPreparationProgress::Ready
+    {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    data.owner_mut()
+        .unwrap()
+        .run(|callback, _| callback.begin_block());
+    let first_ticket = control
+        .stage_eligible_audio_candidate(
+            first,
+            vec![domain],
+            PublicationPolicy::InheritRuntime,
+            context.project_generation,
+        )
+        .unwrap_or_else(|error| panic!("{}", error.reason));
+    control.command(PlaybackCommand::Play).unwrap();
+    let mut block = |frames: usize| {
+        let mut pcm = [[0.0; 2]; 64];
+        zero(allocation_counter::measure(|| {
+            data.owner_mut().unwrap().run(|callback, _| {
+                callback.begin_block();
+                callback.render(&mut pcm[..frames]).unwrap();
+            })
+        }));
+        pcm
+    };
+    while block(64) != [LEVEL; 64] {
+        assert!(std::time::Instant::now() < deadline, "clip did not play");
+        std::thread::yield_now();
+    }
+    // Leave less of the first page than one fade needs.
+    let cut = hex_engine::STREAM_PAGE_FRAMES as u64 - 48;
+    while let left @ 1.. = cut - control.status.position.load(Acquire) {
+        block(left.min(64) as usize);
+    }
+    let second_ticket = control
+        .stage_eligible_audio_candidate(
+            second,
+            vec![domain],
+            PublicationPolicy::InheritRuntime,
+            context.project_generation,
+        )
+        .unwrap_or_else(|error| panic!("{}", error.reason));
+    let faded = block(32);
+    assert!(faded[31][0] < LEVEL[0], "the fade did not start");
+    block(64);
+    entered
+        .recv_timeout(std::time::Duration::from_millis(250))
+        .unwrap();
+    assert_eq!(control.status.rejected_revision(), None);
+    release.send(()).unwrap();
+
+    while control.status.applied_audio_source().unwrap().context != next_context {
+        block(64);
+        assert_eq!(control.status.rejected_revision(), None);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the edit never applied"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(block(64), [[0.0; 2]; 64]);
+
+    crate::lifecycle::test_dispose_backend(
+        &mut Some(()),
+        &mut false,
+        &mut false,
+        &mut retirement,
+        |_| Ok(()),
+    )
+    .unwrap();
+    drop(data);
+    drop(errors);
+    let _ = retirement.advance().unwrap();
+    drop(recover(&mut control, &first_ticket));
+    drop(recover(&mut control, &second_ticket));
+    drop(control);
+    finish(&mut retirement);
+}
