@@ -1,3 +1,4 @@
+mod group_instruments;
 mod session_audio_large;
 mod session_audio_release;
 mod session_playback;

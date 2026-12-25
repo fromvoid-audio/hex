@@ -313,7 +313,7 @@ fn group_content_and_track_limit_refusals_preserve_ids_and_redo() {
     );
     assert!(
         e.execute(Command::from(
-            hex_project::DeviceCommand::InsertInstrument {
+            hex_project::DeviceCommand::InsertMidiProcessor {
                 track: g,
                 state: hex_project::default_instrument_state().unwrap()
             }
@@ -360,12 +360,11 @@ fn batch_validates_group_content_before_preparing_and_preserves_history_on_refus
     let before = e.project().snapshot();
     let mut prepared = false;
     let result: Result<_, hex_project::Invalid> = e.execute_many_prepared(
-        vec![Command::from(
-            hex_project::DeviceCommand::InsertInstrument {
-                track: g,
-                state: hex_project::default_instrument_state().unwrap(),
-            },
-        )],
+        vec![Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: g,
+            start: hex_project::BeatTime::ZERO,
+            length: hex_project::BeatTime::ONE,
+        })],
         |_, _| {
             prepared = true;
             Ok(())

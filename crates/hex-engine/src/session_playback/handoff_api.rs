@@ -52,7 +52,7 @@ impl SessionPlayback {
                 let Some(track) = self.revision.arrangement().tracks().get(index) else {
                     return false;
                 };
-                if !track.instrument_enabled() {
+                if !track.source_input_enabled() {
                     return false;
                 }
                 let mut active = false;

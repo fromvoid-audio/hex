@@ -261,7 +261,7 @@ pub(in crate::editor) fn device_move_would_be_noop_in_section(
     before: Option<DeviceId>,
 ) -> bool {
     let Some(source_track) = project.tracks().iter().find(|track| {
-        track.ordered_device_chain().any(|node| match node {
+        project.own_device_chain(track).any(|node| match node {
             hex_project::TrackDeviceRef::MidiProcessor(candidate)
             | hex_project::TrackDeviceRef::Instrument(candidate)
             | hex_project::TrackDeviceRef::Effect(candidate) => candidate.id() == device,

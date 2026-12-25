@@ -372,12 +372,18 @@ impl Project {
         source: Option<SourceId>,
     ) -> Result<(), Invalid> {
         let target = self.track(track).ok_or(Invalid("track no longer exists"))?;
-        if target.is_group() {
-            return Err(Invalid("group tracks cannot have an instrument source"));
+        if target.is_group() && source.is_some() {
+            return Err(Invalid(
+                "group tracks cannot link another track's instrument",
+            ));
         }
         if target.source_id() == source {
             return Ok(());
         }
+        if target.is_group() {
+            self.release_group_instrument(track);
+        }
+        let target = self.track(track).ok_or(Invalid("track no longer exists"))?;
         let position = target.instrument_position.unwrap_or(0);
         let old_receiver = target.source_id().filter(|old| {
             self.native_source(*old)
@@ -430,7 +436,9 @@ impl Project {
                     .native_source(binding.source_id())
                     .ok_or(Invalid("track source is missing"))?;
                 source.validate_binding()?;
-                if track.is_group() || !Arc::ptr_eq(&source.definition, &binding.0.definition) {
+                if (track.is_group() && !track.retained_source_path())
+                    || !Arc::ptr_eq(&source.definition, &binding.0.definition)
+                {
                     return Err(Invalid(
                         "track source binding does not match retained definition",
                     ));
@@ -442,7 +450,7 @@ impl Project {
                 let track = self
                     .track(receiver)
                     .ok_or(Invalid("source receiver track is missing"))?;
-                if track.is_group() || track.source_id() != Some(source.id()) {
+                if track.source_id() != Some(source.id()) {
                     return Err(Invalid("source receiver must be a bound track"));
                 }
             }

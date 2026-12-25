@@ -372,10 +372,12 @@ impl PluginEffectInsertion {
             let track = project
                 .track(track)
                 .ok_or("instrument destination no longer exists")?;
-            if track.is_group() || self.before.is_some() {
-                return Err("select an ordinary track for the vst3 instrument".into());
+            if self.before.is_some() {
+                return Err("vst3 instruments cannot be inserted before a device".into());
             }
-            let current = track.instrument().map(hex_project::Device::id);
+            let current = project
+                .own_instrument(track.id())
+                .map(hex_project::Device::id);
             match self.destination {
                 PluginEffectDestination::ReplaceInstrument { instrument, .. }
                     if current != Some(instrument) || !track.receives_source_audio() =>
@@ -387,8 +389,8 @@ impl PluginEffectInsertion {
                 }
                 _ => {}
             }
-            if track
-                .source_id()
+            if current
+                .and(track.source_id())
                 .and_then(|id| project.native_source(id))
                 .is_some_and(|source| !source.post_instrument_effects().is_empty())
             {

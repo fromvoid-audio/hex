@@ -80,11 +80,14 @@ impl EditorView {
             return false;
         };
         if let Some(anchor) = drop_target.before
-            && !target_track.ordered_device_chain().any(|node| match node {
-                hex_project::TrackDeviceRef::MidiProcessor(device)
-                | hex_project::TrackDeviceRef::Instrument(device)
-                | hex_project::TrackDeviceRef::Effect(device) => device.id() == anchor,
-            })
+            && !state
+                .project
+                .own_device_chain(target_track)
+                .any(|node| match node {
+                    hex_project::TrackDeviceRef::MidiProcessor(device)
+                    | hex_project::TrackDeviceRef::Instrument(device)
+                    | hex_project::TrackDeviceRef::Effect(device) => device.id() == anchor,
+                })
         {
             self.error = Some("device drop target changed; drag again".into());
             self.device_panel.message = self.error.as_ref().map(ToString::to_string);
@@ -129,8 +132,9 @@ impl EditorView {
             return false;
         }
         let before = if is_instrument_drag && drop_target.replace.is_none() {
-            target_track
-                .ordered_device_chain()
+            state
+                .project
+                .own_device_chain(target_track)
                 .next()
                 .map(|node| match node {
                     hex_project::TrackDeviceRef::MidiProcessor(device)
@@ -141,7 +145,7 @@ impl EditorView {
             drop_target.before
         };
         if is_instrument_drag
-            && target_track.instrument().is_some()
+            && state.project.own_instrument(track).is_some()
             && drop_target.replace.is_none()
         {
             self.error = Some("instrument slot is already occupied".into());
@@ -151,10 +155,10 @@ impl EditorView {
             return false;
         }
         if drag.source.is_catalog_vst3_instrument()
-            && (target_track.is_group()
-                || (target_track.instrument().is_some() && !target_track.receives_source_audio()))
+            && state.project.own_instrument(track).is_some()
+            && !target_track.receives_source_audio()
         {
-            self.error = Some("select an ordinary receiving track for the vst3 instrument".into());
+            self.error = Some("select the track that owns the instrument".into());
             self.device_panel.message = self.error.as_ref().map(ToString::to_string);
             self.clear_native_device_drag(drag);
             cx.notify();
@@ -169,8 +173,9 @@ impl EditorView {
             } else {
                 (
                     is_instrument_drag
-                        && target_track
-                            .instrument()
+                        && state
+                            .project
+                            .own_instrument(track)
                             .is_some_and(|instrument| instrument.id() == replacement),
                     "instrument replacement target changed; drag again",
                 )

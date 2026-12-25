@@ -45,7 +45,7 @@ impl EditorView {
                 type_id,
             } => {
                 state.project.tracks().iter().any(|track| {
-                    track.ordered_device_chain().any(|node| {
+                    state.project.own_device_chain(track).any(|node| {
                         let (candidate, candidate_class) = match node {
                             hex_project::TrackDeviceRef::MidiProcessor(device) => {
                                 (device, hex_engine::NativeDeviceClass::MidiProcessor)

@@ -157,6 +157,7 @@ pub(in crate::editor) fn visible_pad_filter(
 mod filter_panel;
 mod fold;
 mod gate_panel;
+mod group_instrument;
 mod keyboard;
 mod navigation;
 mod nested;

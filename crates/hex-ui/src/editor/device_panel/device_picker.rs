@@ -153,10 +153,9 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
         if (nested_parent.is_some() || out_section) && class != NativeDeviceClass::Effect {
             continue;
         }
-        if matches!(
-            class,
-            NativeDeviceClass::Instrument | NativeDeviceClass::MidiProcessor
-        ) && (!matches!(owner, DevicePanelOwner::Track(_)) || is_group_track)
+        if class != NativeDeviceClass::Effect
+            && (!matches!(owner, DevicePanelOwner::Track(_))
+                || (is_group_track && class == NativeDeviceClass::MidiProcessor))
         {
             continue;
         }
@@ -211,8 +210,7 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
                         (NativeDeviceClass::Instrument, DevicePanelOwner::Track(track)) => view
                             .state
                             .as_ref()
-                            .and_then(|state| state.project.track(track))
-                            .is_some_and(|track| track.instrument().is_some()),
+                            .is_some_and(|state| state.project.own_instrument(track).is_some()),
                         _ => false,
                     };
                     let prefix = if nested_parent.is_some() {
@@ -243,10 +241,13 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
         }
     }
     if nested_parent.is_none() {
-        let has_instrument = track_ref.is_some_and(|track| track.instrument().is_some());
+        let has_instrument = track_ref.is_some_and(|track| {
+            view.state
+                .as_ref()
+                .is_some_and(|state| state.project.own_instrument(track.id()).is_some())
+        });
         let can_host_vst3_instrument = !out_section
             && matches!(owner, DevicePanelOwner::Track(_))
-            && !is_group_track
             && (!has_instrument
                 || track_ref.is_some_and(hex_project::Track::receives_source_audio));
         let owner_prefix = match owner {

@@ -39,7 +39,11 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = AUTOMATION_WRITE_STYLE_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = GROUP_INSTRUMENT_SCHEMA_VERSION;
+/// Schema 179 admits an instrument on a group track, played by the tracks
+/// inside. The layout is unchanged: the group is the retained receiver of its
+/// source. Projects without one keep their previous schema.
+pub const GROUP_INSTRUMENT_SCHEMA_VERSION: u32 = 179;
 /// Schema 178 stores the project's automation write style. Only `latch` is
 /// written; a missing field, as in every earlier schema, means `touch`, so
 /// projects left on touch keep their previous schema.

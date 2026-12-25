@@ -307,10 +307,11 @@ pub(crate) fn paste_in_section(
                 if section == DeviceChainSection::Out {
                     return Err(Invalid("instruments cannot be placed in the out section"));
                 }
+                project.release_borrowed_instrument(track)?;
                 let target = project
                     .track(track)
                     .ok_or(Invalid("device track no longer exists"))?;
-                if target.instrument.is_some() || target.is_group() {
+                if target.instrument.is_some() {
                     return Err(Invalid("destination cannot accept an instrument"));
                 }
                 if crate::returns::device_count(project)? >= crate::MAX_DEVICES {
@@ -381,9 +382,7 @@ fn preflight_paste(
             let track = project
                 .track(id)
                 .ok_or(Invalid("device track no longer exists"))?;
-            if instruments > 1
-                || (instruments > 0 && (track.instrument.is_some() || track.is_group()))
-            {
+            if instruments > 1 || (instruments > 0 && project.has_own_instrument(track)) {
                 return Err(Invalid("destination cannot accept an instrument"));
             }
             track.devices().len()

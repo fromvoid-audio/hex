@@ -315,7 +315,7 @@ fn device_picker_plus_on_first_effect_of_multi_effect_track_inserts_native_instr
 }
 
 #[gpui::test]
-fn device_picker_hides_instruments_on_group_track_and_allows_effects(cx: &mut TestAppContext) {
+fn device_picker_offers_instruments_and_effects_on_a_group(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
     cx.update(hex_widgets::bind_text_input_keys);
     let (service, state, track, _, _, _) = actor_utility_fixture();
@@ -355,12 +355,8 @@ fn device_picker_hides_instruments_on_group_track_and_allows_effects(cx: &mut Te
     assert!(
         visual
             .debug_bounds("add-native-instrument-hex.instrument.sine")
-            .is_none(),
-        "group track device picker must hide native instruments"
-    );
-    assert!(
-        visual.debug_bounds("device-picker-empty").is_some(),
-        "searching for instruments on a group track must show empty picker"
+            .is_some(),
+        "group track device picker must offer native instruments"
     );
 
     click(&mut visual, "device-picker-search-clear");

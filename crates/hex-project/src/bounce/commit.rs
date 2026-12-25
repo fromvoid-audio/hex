@@ -613,6 +613,14 @@ fn collapse_group_in_place(project: &mut Project, group: TrackId) -> Result<Trac
         .ok_or(Invalid("bounce group is missing"))?;
     let children: Vec<_> = children.iter().map(crate::Track::id).collect();
     project.remove_track_rows(&children)?;
+    if project
+        .track(group)
+        .is_some_and(|owner| owner.instrument().is_some())
+    {
+        project.apply(Command::from(crate::DeviceCommand::RemoveInstrument {
+            track: group,
+        }))?;
+    }
     // The bounced clip carries post-device/pre-mixer PCM. Convert the group
     // row in place into an ordinary track so its identity, position, parent
     // group, mixer, automation and sends stay live while retiring its printed
@@ -622,6 +630,7 @@ fn collapse_group_in_place(project: &mut Project, group: TrackId) -> Result<Trac
     owner.devices.clear();
     owner.out_device_count = 0;
     owner.group_output_mutes = Default::default();
+    owner.retained_source_path = false;
     owner.group_track_limit = None;
     Ok(group)
 }

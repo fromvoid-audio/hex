@@ -55,10 +55,10 @@ impl EditorView {
                     return Err("wait for the pending vst3 insertion");
                 }
                 if selection.role() == hex_plugin_catalog::PluginRole::Instrument
-                    && (target.is_group()
-                        || (target.instrument().is_some() && !target.receives_source_audio()))
+                    && self.own_instrument(track).is_some()
+                    && !target.receives_source_audio()
                 {
-                    return Err("select an ordinary receiving track for the vst3 instrument");
+                    return Err("select the track that owns the instrument");
                 }
                 Ok(None)
             }
@@ -69,10 +69,7 @@ impl EditorView {
                 class: NativeDeviceClass::Instrument,
                 type_id,
             } => {
-                let target = self.check_device_append_target(track, cx)?;
-                if target.is_group() {
-                    return Err("group tracks accept audio effects, not clips or instruments");
-                }
+                self.check_device_append_target(track, cx)?;
                 Ok(Some(Request::DropNativeDevice {
                     project_generation: generation,
                     revision: drag.revision,
@@ -82,7 +79,7 @@ impl EditorView {
                     },
                     track,
                     before: None,
-                    replace: target.instrument().map(hex_project::Device::id),
+                    replace: self.own_instrument(track),
                     control: None,
                 }))
             }
@@ -133,6 +130,12 @@ impl EditorView {
         })
     }
 
+    /// The instrument in the track's own slot, ignoring one it plays on its group.
+    pub(super) fn own_instrument(&self, track: TrackId) -> Option<hex_project::DeviceId> {
+        let device = self.state.as_ref()?.project.own_instrument(track)?;
+        Some(device.id())
+    }
+
     pub(super) fn check_device_append_target(
         &self,
         track: TrackId,
@@ -179,10 +182,7 @@ impl EditorView {
     ) -> Result<Request, &'static str> {
         let target = self.check_device_append_target(track, cx)?;
         if class == NativeDeviceClass::Instrument {
-            if target.is_group() {
-                return Err("group tracks accept audio effects, not clips or instruments");
-            }
-            if target.instrument().is_some() {
+            if self.own_instrument(track).is_some() {
                 return Err(
                     "instrument slot is already occupied · header drop does not replace it",
                 );
@@ -230,25 +230,7 @@ impl EditorView {
         let revision = self.state.as_ref().map(|state| state.revision);
         let owner = cx.entity();
         let sample_owner = owner.clone();
-        let hover_owner = owner.clone();
         header
-            .on_drag_move::<BrowserAudioDrag>(move |event, window, cx| {
-                let pointer = event.event.position;
-                if !event.bounds.contains(&pointer) {
-                    return;
-                }
-                let view = hover_owner.read(cx);
-                // The edge of a group header can still insert a new sampler track.
-                if view
-                    .state
-                    .as_ref()
-                    .and_then(|state| state.project.track(track))
-                    .is_some_and(hex_project::Track::is_group)
-                    && view.painted_sampler_track_gap(pointer).is_none()
-                {
-                    cx.set_active_drag_cursor_style(gpui::CursorStyle::OperationNotAllowed, window);
-                }
-            })
             .drag_over::<BrowserAudioDrag>(move |style, drag, _, cx| {
                 let view = sample_owner.read(cx);
                 let is_gap = view.mode == super::EditorMode::Arrangement
@@ -394,9 +376,7 @@ mod tests {
     use std::{cell::Cell, rc::Rc, sync::Arc};
 
     #[gpui::test]
-    fn header_device_request_refuses_browser_native_instrument_on_group_track(
-        cx: &mut TestAppContext,
-    ) {
+    fn header_device_request_accepts_a_browser_instrument_on_a_group(cx: &mut TestAppContext) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(ordinary) = editor
             .execute(Command::from(hex_project::TrackCommand::AddTrack {
@@ -438,7 +418,7 @@ mod tests {
             };
             view.device_panel.active_native_drag = Some(inst_drag.clone());
 
-            assert_eq!(
+            assert!(matches!(
                 view.header_device_request(
                     &inst_drag,
                     generation,
@@ -446,11 +426,9 @@ mod tests {
                     group,
                     false,
                     cx
-                )
-                .unwrap_err(),
-                "group tracks accept audio effects, not clips or instruments",
-                "group track header must reject browser native instruments on drag-over and drop"
-            );
+                ),
+                Ok(Some(Request::DropNativeDevice { track, replace: None, .. })) if track == group
+            ));
             assert!(
                 view.browser_device_append_request(
                     group,
@@ -458,7 +436,7 @@ mod tests {
                     DeviceTypeId::from_static("hex.instrument.sine"),
                     cx
                 )
-                .is_err()
+                .is_ok()
             );
             assert!(
                 view.header_device_request(

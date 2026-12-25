@@ -9,8 +9,8 @@ pub(in crate::editor) fn chain_ids(
         DevicePanelOwner::Track(id) => project
             .track(id)
             .map(|track| {
-                track
-                    .ordered_device_chain()
+                project
+                    .own_device_chain(track)
                     .map(|node| match node {
                         hex_project::TrackDeviceRef::MidiProcessor(item)
                         | hex_project::TrackDeviceRef::Instrument(item)
@@ -53,7 +53,7 @@ pub(in crate::editor) fn section_chain_ids(
                     let out_start = track.out_section_start();
                     let mut effect_idx = 0usize;
                     let mut ids = Vec::new();
-                    for node in track.ordered_device_chain() {
+                    for node in project.own_device_chain(track) {
                         match node {
                             hex_project::TrackDeviceRef::MidiProcessor(item)
                             | hex_project::TrackDeviceRef::Instrument(item) => {
@@ -206,7 +206,7 @@ pub(in crate::editor) fn duplicate_device_action_in_section(
                 destination,
                 hex_project::DeviceChainOwner::Track(id)
                     if project.track(id).is_some_and(|track|
-                        !track.is_group() && track.instrument().is_none())
+                        project.own_instrument(track.id()).is_none())
             ))
     {
         return Err(if section == hex_project::DeviceChainSection::Out {

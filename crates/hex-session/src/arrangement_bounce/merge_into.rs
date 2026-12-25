@@ -3,6 +3,7 @@
 //! Render at original timeline positions before shifting the selected audio.
 //! Cross-track merges print independent mixers before summing. Same-track copies
 //! share one live mixer. The destination group and Main remain downstream.
+use super::group_instruments::InstrumentGroups;
 use super::{
     PrepareBounceError, PreparedBounceWork,
     isolate::{isolate_merge_target, sidechain_key_dependencies},
@@ -38,15 +39,20 @@ pub(super) fn isolate_merge_sources(
     let source_track_ids =
         super::isolate::merge_render_tracks(project, &plan.source_tracks, parent);
     let source_ids: BTreeSet<u64> = source_track_ids.iter().map(|id| id.value()).collect();
-    let key_only = if project.sidechains().is_empty() {
+    let instrument_groups = InstrumentGroups::outside(project, &source_track_ids);
+    let mut key_only = if project.sidechains().is_empty() {
         BTreeMap::new()
     } else {
         sidechain_key_dependencies(project, &source_track_ids)
     };
+    key_only.retain(|&track, _| !instrument_groups.keeps(track));
+    let key_only = key_only;
     let mut snapshot = project.snapshot_for_bounce();
-    snapshot
-        .tracks
-        .retain(|track| source_ids.contains(&track.id) || key_only.contains_key(&track.id));
+    snapshot.tracks.retain(|track| {
+        source_ids.contains(&track.id)
+            || key_only.contains_key(&track.id)
+            || instrument_groups.keeps(track.id)
+    });
 
     if let BounceMergeSource::Clips { clips, .. } = source {
         let selected_clips: BTreeSet<u64> = clips.iter().map(|id| id.value()).collect();
@@ -73,6 +79,7 @@ pub(super) fn isolate_merge_sources(
                                 .is_some_and(|d| d.id == instrument_id)
                         })
                         && native_source.receiver != Some(track.id)
+                        && !instrument_groups.is_player(track.id)
                     {
                         promoted_source_instrument = Some((track.id, instrument_id));
                     }
@@ -110,7 +117,10 @@ pub(super) fn isolate_merge_sources(
                         .get(s.instrument_index)
                         .is_some_and(|d| d.id == inst_id)
                 });
-                if is_shared && !receivers.contains(&(track.id, inst_id)) {
+                if is_shared
+                    && !instrument_groups.is_player(track.id)
+                    && !receivers.contains(&(track.id, inst_id))
+                {
                     let audio_clips =
                         std::mem::take(track.audio_clips_mut().map_err(|e| e.to_string())?);
                     track.instrument = None;
@@ -324,6 +334,7 @@ pub(super) fn isolate_merge_sources(
     });
     snapshot.loop_region = None;
     snapshot.master_gain = 1.0;
+    instrument_groups.neutralize(&mut snapshot);
     snapshot.retain_clip_aliases_after_projection();
     snapshot.retain_automatic_track_names_after_projection();
     snapshot.retain_device_chain_out_sections_after_projection();

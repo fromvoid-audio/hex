@@ -235,9 +235,8 @@ impl Project {
                         .track(track)
                         .ok_or(Invalid("instrument track no longer exists"))?;
                     let replacing = placement.replacement();
-                    if target.is_group()
-                        || target.instrument().map(crate::Device::id) != replacing
-                        || (replacing.is_some() && !target.receives_source_audio())
+                    let own = self.own_instrument(track).map(crate::Device::id);
+                    if own != replacing || (replacing.is_some() && !target.receives_source_audio())
                     {
                         return Err(Invalid(
                             "device source import target changed or is ineligible",
