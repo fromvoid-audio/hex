@@ -208,7 +208,13 @@ fn every_removed_instrument_is_named_and_dropped() {
         ("hex.instrument.subtractive", "subtractive"),
     ] {
         let type_id = DeviceTypeId::from_static(id);
-        assert!(hex_engine::default_native_device_state(type_id).is_err());
+        assert!(
+            hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Instrument,
+                type_id,
+            )
+            .is_err()
+        );
         let mut editor = editor();
         let keys = track(&mut editor, "keys");
         let state = NativeDeviceState::new(type_id, 1, vec![1, 2, 3]).unwrap();
