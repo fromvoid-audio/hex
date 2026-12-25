@@ -27,6 +27,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::ChangeProjectSampleRate { .. }
         | Request::Undo
         | Request::Redo
+        | Request::TakeBackSplit { .. }
         | Request::RecoverTruncatedImport(_)
         | Request::RestartRecovery(_)
         | Request::RelinkMedia(_) => {

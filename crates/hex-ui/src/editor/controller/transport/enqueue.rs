@@ -203,6 +203,7 @@ impl EditorView {
                 | Request::RemoveClipSilence { .. }
                 | Request::Undo
                 | Request::Redo
+                | Request::TakeBackSplit { .. }
                 | Request::TuningLibrary {
                     operation: TuningLibraryOperation::Load { .. }
                         | TuningLibraryOperation::Import { .. },
@@ -688,6 +689,7 @@ impl EditorView {
                 | Request::SamplerEdit(hex_session::service::SamplerEdit::History(_))
                 | Request::SamplerEdit(hex_session::service::SamplerEdit::Midi(_))
                 | Request::Redo
+                | Request::TakeBackSplit { .. }
                 | Request::RestorePlayback { .. }
                 | Request::RestoreStoppedPlayback
         ) || Self::mutates_clipboard_or_project(&request)

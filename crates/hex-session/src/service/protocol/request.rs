@@ -758,6 +758,13 @@ pub enum Request {
     },
     Undo,
     Redo,
+    /// Undo a clip split without keeping it for Redo, for a held cut key.
+    /// Changes nothing unless that split is still the newest edit at exactly
+    /// this revision.
+    TakeBackSplit {
+        project_generation: u64,
+        revision: u64,
+    },
     SaveNew(PathBuf),
     /// Ordinary desktop Save. Supply the chosen base only for an untitled
     /// document. Reuse the latest build for one hour, then advance once.

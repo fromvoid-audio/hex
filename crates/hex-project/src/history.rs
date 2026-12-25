@@ -246,6 +246,13 @@ impl Editor {
         (undo, redo)
     }
 
+    /// Whether the newest edit split clips.
+    pub fn next_undo_is_clip_split(&self) -> bool {
+        self.undo
+            .back()
+            .is_some_and(|edge| edge.action.is_clip_split())
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

@@ -11,6 +11,26 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
     match request {
         Request::ContinueRecovery => {}
 
+        // A split needs none of the special history routes below, so Undo's
+        // ordinary route restores the project and its playback.
+        Request::TakeBackSplit {
+            project_generation,
+            revision,
+        } => {
+            let doc = &ctx.worker.doc;
+            if project_generation != doc.project_generation
+                || revision != doc.revision
+                || !doc.session.editor.next_undo_is_clip_split()
+            {
+                return;
+            }
+            handle(ctx, Request::Undo);
+            if ctx.outcome.canonical.committed_redo.take().is_some() {
+                ctx.worker.doc.session.editor.discard_next_redo();
+                ctx.outcome.status = None;
+            }
+        }
+
         Request::ChangeProjectSampleRate {
             project_generation: captured,
             revision: captured_revision,

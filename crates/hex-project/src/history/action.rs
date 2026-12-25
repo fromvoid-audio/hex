@@ -5,6 +5,9 @@ use crate::{
     TrackCommand as Track,
 };
 
+/// Every clip split, so a held cut can recognize the one it takes back.
+const SPLIT_CLIP: &str = "split clip";
+
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Named(&'static str),
@@ -13,6 +16,10 @@ pub(super) enum Action {
 }
 
 impl Action {
+    pub(super) fn is_clip_split(self) -> bool {
+        matches!(self, Self::Named(SPLIT_CLIP))
+    }
+
     pub(super) fn describe(self) -> String {
         match self {
             Self::Named(label) => label.to_owned(),
@@ -51,7 +58,10 @@ impl Action {
                 Clip::RenameClip { .. } => "rename clip",
                 Clip::RemoveClip(_) => "delete clip",
                 Clip::CommitArrangementBounce { .. } => "bounce arrangement",
-                Clip::SplitClip { .. } | Clip::SplitWithAutoFade { .. } => "split clip",
+                Clip::SplitClip { .. }
+                | Clip::SplitWithAutoFade { .. }
+                | Clip::SplitTracksAtFrame { .. }
+                | Clip::SplitTimeRange { .. } => SPLIT_CLIP,
                 Clip::SetAudioClipGain { .. } => "change clip gain",
                 Clip::SetAudioClipPitch { .. } => "change clip pitch",
                 Clip::SetClipFades { .. } | Clip::SetClipFadeEnvelope { .. } => "edit fades",
@@ -97,6 +107,7 @@ impl Action {
                 | Midi::MoveMidiClipWithOverwrite { .. }
                 | Midi::MoveMidiClipToNewTrack { .. } => "move clip",
                 Midi::CopyMidiClipTo { .. } | Midi::CopyMidiClipToNewTrack { .. } => "copy clip",
+                Midi::SplitMidiClip { .. } => SPLIT_CLIP,
                 Midi::RemoveMidiClip(_) => "delete clip",
                 Midi::AddMidiNote { .. } => "add note",
                 Midi::AddMidiNotes { .. } | Midi::AddMidiNotesWithExpression { .. } => "add notes",

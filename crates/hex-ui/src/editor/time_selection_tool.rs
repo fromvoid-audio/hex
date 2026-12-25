@@ -25,6 +25,7 @@ impl EditorView {
         self.interaction.gain_brush = Default::default();
         self.interaction.time_selection_key_held = false;
         self.interaction.mute_brush_key_held = false;
+        self.interaction.cut_tool = Default::default();
         self.interaction.momentary_tool_blur = None;
     }
 
@@ -49,7 +50,7 @@ impl EditorView {
     }
 
     pub(super) fn arrangement_tool_cursor_layer(&self) -> Option<Div> {
-        if self.interaction.mute_brush_key_held {
+        if self.interaction.mute_brush_key_held || self.interaction.cut_tool.cutting() {
             Some(div().absolute().inset_0().cursor(CursorStyle::Crosshair))
         } else {
             self.time_selection_cursor_layer()
@@ -72,14 +73,18 @@ impl EditorView {
         }
     }
 
-    fn time_selection_tool_has_focus(&self, window: &Window) -> bool {
+    pub(super) fn time_selection_tool_has_focus(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
             || self.midi_editor.focus.is_focused(window)
             || self.audio_detail.focus.is_focused(window)
             || self.focused_header_target(window).is_some()
     }
 
-    fn arm_header_momentary_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn arm_header_momentary_blur(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.interaction.momentary_tool_blur = self.focused_header_focus(window).map(|handle| {
             cx.on_blur(&handle, window, |view, window, cx| {
                 view.clear_time_selection_key_on_blur(window, cx);
@@ -121,6 +126,7 @@ impl EditorView {
             _ => return false,
         };
         if conflicts_with_other
+            || self.interaction.cut_tool.held()
             || event.keystroke.modifiers.modified()
             || (event.is_held && !any_held)
             || !self.time_selection_tool_has_focus(window)
@@ -177,6 +183,9 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> bool {
         let key = event.keystroke.key.as_str();
+        if self.cut_key_up(key, cx) {
+            return true;
+        }
         if let Some(tool) = self.interaction.gain_brush.armed {
             let digit = tool.digit();
             let shifted: &[&str] = if digit == '3' { &["#", "£"] } else { &["$"] };
@@ -211,6 +220,7 @@ impl EditorView {
     ) {
         if (self.interaction.time_selection_key_held
             || self.interaction.mute_brush_key_held
+            || self.interaction.cut_tool.held()
             || self.interaction.gain_brush.armed.is_some())
             && !self.time_selection_tool_has_focus(window)
         {

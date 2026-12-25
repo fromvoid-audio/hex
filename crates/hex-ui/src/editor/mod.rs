@@ -140,6 +140,7 @@ mod capture_automation;
 mod capture_history;
 mod capture_midi;
 mod command_palette;
+mod cut_tool;
 mod device_preset;
 mod dialogs;
 mod disk_overload;

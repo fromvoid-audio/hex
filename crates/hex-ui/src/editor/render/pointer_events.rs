@@ -432,6 +432,7 @@ impl EditorView {
                 if !event.modifiers.shift {
                     view.release_loop_shift();
                 }
+                view.cut_command_changed(event.modifiers.platform, cx);
                 view.update_external_audio_target(window, cx);
                 let marker_only =
                     crate::section_input::EditModifiers::from(event.modifiers).marker_only;

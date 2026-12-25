@@ -560,7 +560,7 @@ mod ui_tests {
         assert!(visual.debug_bounds("main-project-edit-cursor").is_some());
 
         // Pressing `e` splits clips across all tracks at the placed global cursor.
-        visual.simulate_keystrokes("e");
+        crate::editor::cut_tool::tap_e(&mut visual);
         editor.update(&mut visual, |view, _| {
             assert!(matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()),
                 Some(hex_project::ClipCommand::SplitTracksAtFrame { tracks: split_tracks, frame })

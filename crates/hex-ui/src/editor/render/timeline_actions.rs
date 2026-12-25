@@ -495,9 +495,7 @@ impl EditorView {
             }),
         )
         .on_action(cx.trace(|view, _: &SplitClip, window, cx| {
-            if !view.split_section_at_cursor(window) {
-                view.split_arrangement_clips(window, cx);
-            }
+            view.split_action(window, cx);
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &ExportProject, window, cx| {

@@ -107,7 +107,7 @@ fn split_and_edit_partial_group_range(cx: &mut TestAppContext) {
     let lane = group_lane(&mut visual, group);
     let middle = point(bar.center().x, lane.center().y);
     visual.simulate_click(middle, Modifiers::default());
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     assert!(view.read_with(&visual, |v, _| v.edit_pending()));
     receive(&mut visual, &view);
     assert_counts(&visual, &view, &ids, [2, 2, 1]);
@@ -149,7 +149,7 @@ fn drag_group_time_selection_preserves_descendant_rows(cx: &mut TestAppContext) 
         visual.simulate_mouse_up(b, MouseButton::Left, mods);
     };
     drag(&mut visual, start, end, false);
-    visual.simulate_keystrokes("e");
+    crate::editor::cut_tool::tap_e(&mut visual);
     receive(&mut visual, &view);
     assert_counts(&visual, &view, &ids, [3, 3, 1]);
     visual.simulate_keystrokes("cmd-z");
