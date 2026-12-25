@@ -308,14 +308,14 @@ fn main_gain_slider_composes_with_lane_selection_in_both_views(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn main_lane_drag_selects_all_tracks_and_copy_uses_project_scope(cx: &mut TestAppContext) {
+fn beat_ruler_drag_selects_all_tracks_and_copy_uses_project_scope(cx: &mut TestAppContext) {
     cx.update(super::bind_editor_keys);
     let (handle, editor) = editor_window(cx, project_with_tracks(3), Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let lane = visual
-        .debug_bounds("main-track-lane")
-        .expect("main timeline lane");
+        .debug_bounds("bottom-beat-row")
+        .expect("beat ruler below main");
     let start = point(
         lane.origin.x + lane.size.width * 0.2,
         lane.origin.y + lane.size.height * 0.7,
@@ -403,22 +403,15 @@ fn unsnapped_main_gestures_keep_main_geometry_after_resize_and_pan(cx: &mut Test
             assert!(view.begin_main_time_selection_gesture(x, y, true, false));
             assert!(view.update_time_selection_gesture(left + width * 0.6, y, true));
             assert!(view.finish_time_selection_gesture());
-            let range = view.normalized_time_selection().expect("main range");
             assert_eq!(
-                (range.start(), range.end()),
-                (expected, viewport.start + viewport.length * 3 / 5)
+                view.scene_time_range(),
+                Some((expected, viewport.start + viewport.length * 3 / 5))
             );
-            assert_eq!(range.tracks().len(), 3);
-            assert!(view.interaction.time_selection_project_scope);
+            assert!(view.normalized_time_selection().is_none());
+            assert!(!view.interaction.time_selection_project_scope);
             assert!(view.selected_track.is_none());
-
-            // Grabbing the selected rectangle without moving must not shift its contents.
-            let handle_y = lane.top + 2.0;
-            assert!(view.begin_main_time_range_move_gesture(x, handle_y));
-            assert!(!view.update_time_range_move_gesture(x, handle_y, true));
-            assert!(view.finish_time_range_move_gesture());
-            assert_eq!(view.normalized_time_selection().as_ref(), Some(&range));
-            assert!(view.test_probes.last_enqueued_edit.is_none());
+            // A scene range holds no clips, so its bar moves nothing.
+            assert!(!view.begin_main_time_range_move_gesture(x, lane.top + 2.0));
 
             assert!(view.begin_main_time_selection_gesture(x, y, true, false));
             // Inside Main's right edge but outside the narrower regular lane:

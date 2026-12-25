@@ -50,7 +50,7 @@ impl EditorView {
             .is_some_and(|s| s.anchor_frame != s.end_frame)
         {
             let Some(range) = self.content_time_selection() else {
-                self.error = Some("time selection no longer belongs to current tracks".into());
+                self.error = Some(self.range_without_tracks_reason().into());
                 return true;
             };
             Some(range)
@@ -197,6 +197,10 @@ impl EditorView {
             self.error = Some("applying edit · wait before grouping clips".into());
             return;
         }
+        if !repeat && self.scene_time_range().is_some() {
+            self.create_or_merge_scenes_in_range();
+            return;
+        }
         let has_range = self
             .interaction
             .time_selection
@@ -212,7 +216,7 @@ impl EditorView {
                 return;
             }
             let Some(range) = self.normalized_time_selection() else {
-                self.error = Some("time selection no longer belongs to current tracks".into());
+                self.error = Some(self.range_without_tracks_reason().into());
                 return;
             };
             let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
@@ -346,7 +350,7 @@ impl EditorView {
 
     fn consolidate_time_selection(&mut self) {
         let Some(range) = self.normalized_time_selection() else {
-            self.error = Some("time selection no longer belongs to current tracks".into());
+            self.error = Some(self.range_without_tracks_reason().into());
             return;
         };
         let Some(state) = self.state.as_ref() else {

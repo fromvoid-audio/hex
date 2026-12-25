@@ -409,7 +409,7 @@ impl EditorView {
         if self.timeline_nav.sections.gesture.is_none()
             && self.timeline_nav.sections.pending.is_none()
             && self.timeline_nav.sections.name.is_none()
-            && self.normalized_time_selection().is_none()
+            && self.selected_time_span().is_none()
             && let Some(cursor) =
                 self.timeline_nav.sections.cursor.filter(|c| {
                     c.generation == self.project_generation && c.revision == state.revision

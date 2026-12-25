@@ -284,7 +284,7 @@ impl EditorView {
                 {
                     let range = self
                         .normalized_time_selection()
-                        .ok_or("time selection no longer belongs to current tracks")?;
+                        .ok_or_else(|| self.range_without_tracks_reason())?;
                     return state
                         .project
                         .time_range_has_active_clips(&range)

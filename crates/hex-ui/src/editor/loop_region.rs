@@ -208,8 +208,8 @@ impl EditorView {
             .is_some_and(|s| s.anchor_frame != s.end_frame)
         {
             return self
-                .normalized_time_selection()
-                .map(|range| Some((range.start(), range.end())))
+                .selected_time_span()
+                .map(Some)
                 .ok_or("time selection no longer belongs to current tracks");
         }
         let Some(state) = &self.state else {

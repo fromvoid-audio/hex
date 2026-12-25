@@ -78,7 +78,7 @@ fn open_straddling_arrangement_fixture(cx: &mut TestAppContext) -> ClickThroughF
 
     let (handle, editor) = actor_editor_window(cx, service, state, track1);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(960.0), px(640.0)));
+    visual.simulate_resize(size(px(960.0), px(652.0)));
     editor.update(&mut visual, |view, cx| {
         view.mode = EditorMode::Arrangement;
         view.browser.open = false;
@@ -153,7 +153,7 @@ fn clicking_device_panel_never_hits_overflowing_arrangement_track(cx: &mut TestA
     });
     assert!(
         track2_lane.top < arrangement.top + arrangement.height
-            && track2_lane.top + track2_lane.height > f32::from(device_panel.top()) + 16.0,
+            && track2_lane.top + track2_lane.height > f32::from(device_panel.top()) + 10.0,
         "precondition: track 2's unclipped lane ({:?}) must straddle arrangement bottom ({}) and overlap device-panel top ({})",
         track2_lane,
         arrangement.top + arrangement.height,
@@ -292,7 +292,7 @@ fn clicking_device_panel_never_hits_overflowing_inline_automation_lanes(cx: &mut
         .debug_bounds(gain_selector)
         .expect("inline gain automation plot bounds");
     assert!(
-        f32::from(gain_plot.bottom()) > f32::from(device_panel.top()) + 12.0,
+        f32::from(gain_plot.bottom()) > f32::from(device_panel.top()) + 10.0,
         "precondition: track 2's inline gain plot ({:?}) must extend beneath device-panel ({:?})",
         gain_plot,
         device_panel,
@@ -368,7 +368,7 @@ fn clicking_device_panel_never_hits_overflowing_inline_automation_lanes(cx: &mut
         .debug_bounds(plot_selector)
         .expect("inline device automation plot bounds");
     assert!(
-        f32::from(plot_bounds.bottom()) > f32::from(device_panel.top()) + 12.0,
+        f32::from(plot_bounds.bottom()) > f32::from(device_panel.top()) + 10.0,
         "precondition: track 2's inline device automation plot ({:?}) must extend beneath device-panel ({:?})",
         plot_bounds,
         device_panel,

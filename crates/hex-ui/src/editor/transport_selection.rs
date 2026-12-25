@@ -417,8 +417,8 @@ impl EditorView {
         {
             return cursor.frame;
         }
-        if let Some(selection) = self.normalized_time_selection() {
-            return selection.start();
+        if let Some((start, _)) = self.selected_time_span() {
+            return start;
         }
         if let Some(frame) = self.selected_arrangement_play_start() {
             return section.unwrap_or(frame);

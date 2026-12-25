@@ -163,7 +163,7 @@ impl EditorView {
         if self.timeline_nav.sections.naming() {
             return true;
         }
-        if !self.section_has_focus(window) || self.normalized_time_selection().is_some() {
+        if !self.section_has_focus(window) || self.selected_time_span().is_some() {
             return false;
         }
         let Some(cursor) = self.timeline_nav.sections.cursor else {
@@ -281,6 +281,39 @@ impl EditorView {
             },
         ));
         true
+    }
+    /// `g` on a range drawn in Main: empty time becomes a scene, and the scenes
+    /// it touches merge. Neither changes a clip.
+    pub(in crate::editor) fn create_or_merge_scenes_in_range(&mut self) {
+        if self.create_section_in_selected_gap() {
+            return;
+        }
+        let (Some((start, end)), Some(state)) = (self.scene_time_range(), self.state.as_ref())
+        else {
+            return;
+        };
+        let (Some(start), Some(end)) = (
+            Self::section_beat_at_frame(&state.project, start),
+            Self::section_beat_at_frame(&state.project, end),
+        ) else {
+            return;
+        };
+        let scenes: Vec<_> = state
+            .project
+            .arrangement_sections()
+            .iter()
+            .filter(|section| section.start() < end && section.end() > start)
+            .map(|section| section.id())
+            .collect();
+        if scenes.len() < 2 {
+            self.error = Some("select empty time to create a scene, or two scenes to merge".into());
+        } else if !self.section_input_open() {
+            self.error = Some("applying edit · wait before merging scenes".into());
+        } else {
+            self.section_metadata(Command::from(
+                hex_project::SectionCommand::MergeArrangementSections(scenes),
+            ));
+        }
     }
     /// Merge the current section selection, or explain why it cannot merge.
     pub(in crate::editor) fn merge_selected_sections(&mut self) {

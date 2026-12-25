@@ -25,6 +25,10 @@ impl EditorView {
         {
             return;
         }
+        if self.scene_time_range().is_some() {
+            self.error = Some(self.range_without_tracks_reason().into());
+            return;
+        }
         let Some(range) = self.content_time_selection() else {
             let clips = self.selected_clip_ids();
             if !clips.is_empty() {
@@ -384,6 +388,10 @@ impl EditorView {
             || !self.focus.is_focused(window)
         {
             return false;
+        }
+        if self.scene_time_range().is_some() {
+            self.error = Some(self.range_without_tracks_reason().into());
+            return true;
         }
         let Some(range) = self.content_time_selection() else {
             return false;

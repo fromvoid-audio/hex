@@ -1191,7 +1191,8 @@ fn loop_review_ruler_scrub_keeps_held_and_released_targets_until_refusal(cx: &mu
             view.audio_pub.pending_seek_ticket = Some(1)
         });
         let bounds = visual.debug_bounds("timeline-ruler").unwrap();
-        let start = bounds.center();
+        // The seconds row keeps scrubbing; beats select time.
+        let start = gpui::point(bounds.center().x, bounds.top() + gpui::px(3.0));
         let end = start + gpui::point(gpui::px(10.0), gpui::px(0.0));
         visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());

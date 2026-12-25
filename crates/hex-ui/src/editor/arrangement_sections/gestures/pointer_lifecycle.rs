@@ -186,7 +186,10 @@ impl EditorView {
             revision: state.revision,
         });
         if id.is_none() && !double {
-            if !extend || !self.interaction.time_selection_project_scope {
+            if !extend
+                || !(self.interaction.time_selection_project_scope
+                    || self.scene_time_range().is_some())
+            {
                 self.select_section_metadata(None);
             }
             // The Main range receiver also owns empty projects. A stationary
