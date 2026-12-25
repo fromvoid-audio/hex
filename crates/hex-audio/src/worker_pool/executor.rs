@@ -463,6 +463,7 @@ impl WaveExecutor for AudioWorkerPool {
                     wave_epoch,
                     clock: clock_spec,
                     sample_timing: sample,
+                    watch_pauses: self.timing.is_some(),
                     worker_count: total_workers,
                 })
                 .is_ok()

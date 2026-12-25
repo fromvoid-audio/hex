@@ -84,6 +84,7 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
             previous_callback_start,
             (timing && start_ns.is_some()).then_some(start),
         );
+        let cpu_start = timing.then(crate::callback_clock::thread_cpu_ns).flatten();
         let playing_at_entry = timing && status.playing.load(Relaxed);
         let mut begin_block_ns = timing.then_some(0);
         let mut render_ns = timing.then_some(0);
@@ -210,6 +211,10 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
                 Some(CallbackPhases {
                     playing_at_entry,
                     playing_at_exit: status.playing.load(Relaxed),
+                    cpu_ns: crate::callback_clock::checked_elapsed_ns(
+                        cpu_start,
+                        crate::callback_clock::thread_cpu_ns(),
+                    ),
                     begin_block_ns,
                     render_ns,
                     post_render_ns,

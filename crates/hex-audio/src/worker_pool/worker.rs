@@ -1,5 +1,6 @@
 //! Persistent background worker thread loop and reply push discipline.
 use super::*;
+use crate::callback_clock::{checked_elapsed_ns, thread_cpu_ns};
 
 fn push_reply_until_shutdown(
     tx: &mut Producer<WorkerReply>,
@@ -66,6 +67,40 @@ fn run_slot(task: &mut WaveTaskSlot, clock: &WaveClockSpec, sample_timing: bool)
     }
 }
 
+/// Finds out how long this worker was not running while it held a task.
+struct PauseWatch {
+    wall: Instant,
+    cpu_ns: Option<u64>,
+}
+
+impl PauseWatch {
+    /// A task shorter than this cannot hide a pause worth reporting, so it
+    /// costs no kernel call.
+    const SHORT_TASK: Duration = Duration::from_micros(250);
+
+    fn start() -> Self {
+        Self {
+            wall: Instant::now(),
+            cpu_ns: thread_cpu_ns(),
+        }
+    }
+
+    fn finish_task(&mut self, shared: &WorkerShared) {
+        let wall = self.wall.elapsed();
+        if wall < Self::SHORT_TASK {
+            return;
+        }
+        let next = Self::start();
+        if let Some(cpu_ns) = checked_elapsed_ns(self.cpu_ns, next.cpu_ns) {
+            let wall_ns = u64::try_from(wall.as_nanos()).unwrap_or(u64::MAX);
+            shared
+                .longest_pause_ns
+                .fetch_max(wall_ns.saturating_sub(cpu_ns), Release);
+        }
+        *self = next;
+    }
+}
+
 pub(super) struct WorkerLoopArgs {
     pub(super) shared: Arc<WorkerShared>,
     pub(super) worker_index: usize,
@@ -76,6 +111,7 @@ pub(super) struct WorkerLoopArgs {
     pub(super) tx: Producer<WorkerReply>,
     pub(super) done_tx: Producer<(usize, Box<WaveTaskSlot>, u32)>,
     pub(super) period: Duration,
+    pub(super) workgroup: Option<DeviceWorkgroup>,
 }
 
 pub(super) fn worker_loop(args: WorkerLoopArgs) {
@@ -89,6 +125,7 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
         mut tx,
         mut done_tx,
         period,
+        workgroup,
     } = args;
     let mut exit_guard = ExitFlagGuard {
         pool_flag: &shared.worker_exited,
@@ -96,7 +133,7 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
         clean: false,
     };
     wakeup.register_current_thread();
-    let mut deadline = WorkerDeadline::for_current_thread(period);
+    let mut deadline = WorkerDeadline::for_current_thread(period, workgroup);
     deadline.enter();
     let mut last_active = Instant::now();
     let mut idle_spins = 0_u32;
@@ -110,16 +147,23 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
             wave_epoch,
             clock,
             sample_timing,
+            watch_pauses,
             worker_count,
         }) = rx.pop()
         {
             progressed = true;
+            let mut pause = watch_pauses.then(PauseWatch::start);
             // Process LPT-pinned core-local tasks first, then steal any remaining
             // sibling tasks until the wave drains or an abort is signaled.
             while let Some((slot_index, mut task)) =
                 pop_local_or_steal(&shared, worker_index, worker_count, wave_epoch)
             {
                 let ns = run_slot(&mut task, &clock, sample_timing);
+                // Record before handing the task back: the callback may read
+                // the result as soon as it has the last one.
+                if let Some(pause) = &mut pause {
+                    pause.finish_task(&shared);
+                }
                 #[cfg(test)]
                 shared.worker_tasks_executed.fetch_add(1, Relaxed);
                 let mut pending = (slot_index, task, ns);

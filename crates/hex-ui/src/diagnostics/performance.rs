@@ -2,7 +2,9 @@
 //! Poll gaps can include idle time or sleep and are not frame render durations.
 use super::{App, SessionDiagnostics};
 use gpui::DrawStats;
-use hex_audio::audio_diagnostics::{AudioDiagnosticEvent, AudioDiagnosticKind};
+use hex_audio::audio_diagnostics::{
+    AudioDiagnosticEvent, AudioDiagnosticKind, process_page_ins_on_control,
+};
 use hex_diagnostics::{Category, Level};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -12,8 +14,15 @@ use std::time::{Duration, Instant};
 pub(super) struct History {
     last_poll: Option<Instant>,
     gaps: VecDeque<(Instant, Duration)>,
-    late: VecDeque<AudioDiagnosticEvent>,
+    /// Late callbacks with the pages read back from disk around each one.
+    late: VecDeque<(AudioDiagnosticEvent, Option<u32>)>,
+    page_ins: VecDeque<(Instant, u32)>,
 }
+
+/// Page-in samples kept, and the shortest time between two of them. They reach
+/// back further than a callback event takes to arrive.
+const PAGE_IN_SAMPLES: usize = 32;
+const PAGE_IN_PERIOD: Duration = Duration::from_millis(20);
 
 /// Shortest time that one redraw summary covers.
 const REDRAW_SUMMARY_PERIOD: Duration = Duration::from_secs(5);
@@ -82,6 +91,14 @@ pub(crate) fn record_redraws(cx: &mut App, stats: DrawStats, now: Instant) {
 
 impl History {
     pub(super) fn poll(&mut self, now: Instant) {
+        if self
+            .page_ins
+            .back()
+            .is_none_or(|(last, _)| now.saturating_duration_since(*last) >= PAGE_IN_PERIOD)
+            && let Some(total) = process_page_ins_on_control()
+        {
+            self.sample_page_ins(now, total);
+        }
         if let Some(last) = self.last_poll.replace(now) {
             let gap = now.saturating_duration_since(last);
             if gap >= Duration::from_millis(150) {
@@ -93,6 +110,20 @@ impl History {
         }
     }
 
+    fn sample_page_ins(&mut self, now: Instant, total: u32) {
+        if self.page_ins.len() == PAGE_IN_SAMPLES {
+            self.page_ins.pop_front();
+        }
+        self.page_ins.push_back((now, total));
+    }
+
+    /// Pages read back since the last sample before the callback began.
+    fn page_ins_since(&self, entry: Option<Instant>, total: Option<u32>) -> Option<u32> {
+        let entry = entry?;
+        let (_, before) = self.page_ins.iter().rev().find(|(at, _)| *at <= entry)?;
+        Some(total?.wrapping_sub(*before))
+    }
+
     pub(super) fn observe(&mut self, event: AudioDiagnosticEvent) {
         if matches!(event.kind, AudioDiagnosticKind::CallbackTiming {elapsed_ns, deadline_ns, ..}
             if deadline_ns > 0 && elapsed_ns > deadline_ns)
@@ -100,7 +131,9 @@ impl History {
             if self.late.len() == 16 {
                 self.late.pop_front();
             }
-            self.late.push_back(event);
+            let page_ins =
+                self.page_ins_since(event.host_callback_entry, process_page_ins_on_control());
+            self.late.push_back((event, page_ins));
         }
     }
 
@@ -115,7 +148,12 @@ impl History {
             "late callback wall times (this output, independent of meter reset, newest first)"
         );
         let mut found = false;
-        for event in self.late.iter().rev().filter(|e| Some(e.output) == output) {
+        for (event, page_ins) in self
+            .late
+            .iter()
+            .rev()
+            .filter(|(e, _)| Some(e.output) == output)
+        {
             let AudioDiagnosticKind::CallbackTiming {
                 elapsed_ns,
                 deadline_ns,
@@ -131,7 +169,7 @@ impl History {
                 .map_or_else(|| "unknown".into(), |t| age(t).to_string());
             let _ = write!(
                 text,
-                "seq={} entry_age_ms={entry} rev={} command={} pending={} frame={} performance_frame={} frames={} hz={} elapsed_ns={elapsed_ns} deadline_ns={deadline_ns} start_interval_ns={start_interval_ns:?}",
+                "seq={} entry_age_ms={entry} rev={} command={} pending={} frame={} performance_frame={} frames={} hz={} elapsed_ns={elapsed_ns} deadline_ns={deadline_ns} start_interval_ns={start_interval_ns:?} page_ins={page_ins:?}",
                 event.sequence,
                 event.applied_revision,
                 event.consumed_command,
@@ -144,9 +182,10 @@ impl History {
             if let Some(p) = phases {
                 let _ = write!(
                     text,
-                    " playing={}->{} begin_block_ns={:?} render_ns={:?} post_render_ns={:?}",
+                    " playing={}->{} cpu_ns={:?} begin_block_ns={:?} render_ns={:?} post_render_ns={:?}",
                     p.playing_at_entry,
                     p.playing_at_exit,
+                    p.cpu_ns,
                     p.begin_block_ns,
                     p.render_ns,
                     p.post_render_ns
@@ -154,8 +193,11 @@ impl History {
                 if let Some(workers) = p.workers {
                     let _ = write!(
                         text,
-                        " parallel_waves={} inline_waves={} worker_join_ns={:?}",
-                        workers.parallel_waves, workers.inline_waves, workers.join_ns
+                        " parallel_waves={} inline_waves={} worker_join_ns={:?} worker_paused_ns={:?}",
+                        workers.parallel_waves,
+                        workers.inline_waves,
+                        workers.join_ns,
+                        workers.worker_paused_ns
                     );
                 } else {
                     text.push_str(" worker_pool=unavailable");
@@ -227,6 +269,24 @@ mod tests {
     }
 
     #[test]
+    fn page_ins_count_from_the_last_sample_before_the_callback() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut history = History::default();
+        assert_eq!(history.page_ins_since(Some(at(5)), Some(9)), None);
+        history.sample_page_ins(at(0), 100);
+        history.sample_page_ins(at(20), 104);
+        history.sample_page_ins(at(40), 150);
+        assert_eq!(history.page_ins_since(Some(at(30)), Some(151)), Some(47));
+        assert_eq!(history.page_ins_since(Some(at(45)), Some(151)), Some(1));
+        assert_eq!(history.page_ins_since(None, Some(151)), None);
+        for index in 0..100 {
+            history.sample_page_ins(at(60 + index), 0);
+        }
+        assert_eq!(history.page_ins.len(), PAGE_IN_SAMPLES);
+    }
+
+    #[test]
     fn report_keeps_only_recent_late_callbacks_on_the_selected_output() {
         let now = Instant::now();
         let mut history = History::default();
@@ -253,6 +313,7 @@ mod tests {
                 phases: Some(CallbackPhases {
                     playing_at_entry: false,
                     playing_at_exit: true,
+                    cpu_ns: Some(3900000),
                     begin_block_ns: Some(200000),
                     render_ns: Some(2700000),
                     post_render_ns: Some(1100000),
@@ -272,6 +333,7 @@ mod tests {
                     parallel_waves: 3,
                     inline_waves: 1,
                     join_ns: Some(850000),
+                    worker_paused_ns: Some(700000),
                 });
             }
             history.observe(event);
@@ -288,7 +350,8 @@ mod tests {
         assert!(!text.contains("seq=0 "));
         assert!(text.contains("seq=16 "));
         assert_eq!(text.matches("worker_pool=unavailable").count(), 15);
-        assert!(text.contains("parallel_waves=3 inline_waves=1 worker_join_ns=Some(850000)"));
+        assert!(text.contains("parallel_waves=3 inline_waves=1 worker_join_ns=Some(850000) worker_paused_ns=Some(700000)"));
+        assert!(text.contains("cpu_ns=Some(3900000)"));
         assert!(text.contains("render_ns=Some(2700000)"));
         assert!(text.contains("post_render_ns=Some(1100000)"));
         assert!(text.contains("start_interval_ns=Some(3500000)"));

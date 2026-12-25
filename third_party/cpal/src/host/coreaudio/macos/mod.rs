@@ -887,9 +887,164 @@ impl Drop for WorkerSemaphore {
     }
 }
 
+/// Pages this process has read back from disk or swap since it started.
+/// Call on control: the query takes a kernel lock.
+pub fn process_page_ins() -> Option<u32> {
+    use mach2::task_info::{task_events_info, TASK_EVENTS_INFO, TASK_EVENTS_INFO_COUNT};
+    let mut info = task_events_info::default();
+    let mut count = TASK_EVENTS_INFO_COUNT;
+    // SAFETY: the storage and count match the requested flavor.
+    let status = unsafe {
+        mach2::task::task_info(
+            mach2::traps::mach_task_self(),
+            TASK_EVENTS_INFO,
+            (&mut info as *mut task_events_info).cast(),
+            &mut count,
+        )
+    };
+    (status == mach2::kern_return::KERN_SUCCESS && count >= 2).then_some(info.pageins as u32)
+}
+
+/// The scheduling group of a device's I/O thread.
+///
+/// Worker threads that finish work for one device cycle join it, so macOS
+/// schedules them together with the callback that waits for them. Acquire on
+/// control and share it with the workers.
+#[derive(Clone)]
+pub struct WorkerWorkgroup(Arc<RetainedWorkgroup>);
+
+struct RetainedWorkgroup(std::ptr::NonNull<std::ffi::c_void>);
+
+// SAFETY: `os_workgroup_t` is a reference-counted system object. Apple
+// documents joining and leaving it from any number of threads.
+unsafe impl Send for RetainedWorkgroup {}
+unsafe impl Sync for RetainedWorkgroup {}
+
+impl Drop for RetainedWorkgroup {
+    fn drop(&mut self) {
+        // SAFETY: release exactly the reference returned by the device query.
+        unsafe { workgroup_ffi::os_release(self.0.as_ptr()) };
+    }
+}
+
+mod workgroup_ffi {
+    use std::ffi::{c_int, c_void};
+
+    /// Match `os_workgroup_join_token_opaque_s` in `<os/workgroup_base.h>`.
+    #[repr(C)]
+    pub(super) struct JoinToken {
+        pub(super) sig: u32,
+        pub(super) opaque: [u8; 36],
+    }
+
+    // Exported by libSystem since macOS 11.
+    extern "C" {
+        pub(super) fn os_workgroup_join(group: *mut c_void, token: *mut JoinToken) -> c_int;
+        pub(super) fn os_workgroup_leave(group: *mut c_void, token: *mut JoinToken);
+        pub(super) fn os_release(object: *mut c_void);
+    }
+}
+
+impl Device {
+    /// Scheduling group of this device's I/O thread. A device without one
+    /// refuses. Call on control.
+    pub fn worker_workgroup(&self) -> Result<WorkerWorkgroup, Error> {
+        use objc2_core_audio::{
+            kAudioDevicePropertyIOThreadOSWorkgroup, AudioObjectGetPropertyData,
+        };
+        let address = AudioObjectPropertyAddress {
+            mSelector: kAudioDevicePropertyIOThreadOSWorkgroup,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain,
+        };
+        let mut group: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut size = std::mem::size_of_val(&group) as u32;
+        // SAFETY: the property returns one retained object pointer, and the
+        // storage and size match it.
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                self.audio_device_id,
+                std::ptr::NonNull::from(&address),
+                0,
+                std::ptr::null(),
+                std::ptr::NonNull::from(&mut size),
+                std::ptr::NonNull::from(&mut group).cast(),
+            )
+        };
+        check_os_status(status)?;
+        std::ptr::NonNull::new(group)
+            .filter(|_| size as usize == std::mem::size_of_val(&group))
+            .map(|group| WorkerWorkgroup(Arc::new(RetainedWorkgroup(group))))
+            .ok_or_else(|| {
+                Error::with_message(ErrorKind::UnsupportedOperation, "device has no workgroup")
+            })
+    }
+}
+
+/// Current-thread membership in a [`WorkerWorkgroup`].
+///
+/// Join after entering a [`WorkerTimeConstraint`] and leave before giving it up.
+pub struct WorkerWorkgroupMembership {
+    group: WorkerWorkgroup,
+    token: Box<std::cell::UnsafeCell<workgroup_ffi::JoinToken>>,
+    joined: bool,
+    _current_thread_only: std::marker::PhantomData<*mut ()>,
+}
+
+impl WorkerWorkgroupMembership {
+    /// Prepare the current thread's membership without joining.
+    pub fn for_current_thread(group: WorkerWorkgroup) -> Self {
+        Self {
+            group,
+            token: Box::new(std::cell::UnsafeCell::new(workgroup_ffi::JoinToken {
+                sig: 0,
+                opaque: [0; 36],
+            })),
+            joined: false,
+            _current_thread_only: std::marker::PhantomData,
+        }
+    }
+
+    /// Join the group. A cancelled group, such as one of a removed device, refuses.
+    pub fn join(&mut self) -> Result<(), Error> {
+        if !self.joined {
+            // SAFETY: the group is retained and the boxed token stays at one
+            // address until this thread leaves.
+            let status = unsafe {
+                workgroup_ffi::os_workgroup_join((self.group.0).0.as_ptr(), self.token.get())
+            };
+            if status != 0 {
+                return Err(Error::with_message(
+                    ErrorKind::BackendError,
+                    format!("os_workgroup_join failed ({status})"),
+                ));
+            }
+            self.joined = true;
+        }
+        Ok(())
+    }
+
+    /// Leave the group.
+    pub fn leave(&mut self) {
+        if self.joined {
+            // SAFETY: this non-Send owner joined on this thread with this token.
+            unsafe {
+                workgroup_ffi::os_workgroup_leave((self.group.0).0.as_ptr(), self.token.get())
+            };
+            self.joined = false;
+        }
+    }
+}
+
+impl Drop for WorkerWorkgroupMembership {
+    fn drop(&mut self) {
+        self.leave();
+    }
+}
+
 #[cfg(test)]
 mod worker_time_constraint_regression {
-    use super::{WorkerSemaphore, WorkerTimeConstraint};
+    use super::{WorkerSemaphore, WorkerTimeConstraint, WorkerWorkgroupMembership};
     use std::{
         sync::Arc,
         time::{Duration, Instant},
@@ -932,6 +1087,45 @@ mod worker_time_constraint_regression {
             );
             worker.leave().unwrap();
             assert!(worker.is_ordinary().unwrap());
+        }
+    }
+
+    #[test]
+    fn page_ins_never_go_back() {
+        let before = super::process_page_ins().unwrap();
+        assert!(super::process_page_ins().unwrap() >= before);
+    }
+
+    /// Needs an output device but opens no stream.
+    #[test]
+    #[ignore]
+    fn constrained_workers_join_and_leave_the_device_workgroup() {
+        let group = super::default_output_device()
+            .expect("output device")
+            .worker_workgroup()
+            .unwrap();
+        let workers = [(); 3].map(|()| {
+            let group = group.clone();
+            std::thread::spawn(move || {
+                let period = Duration::from_micros(2_900);
+                let mut constraint = WorkerTimeConstraint::for_current_thread(
+                    period,
+                    Duration::from_millis(1),
+                    Duration::from_millis(2),
+                )
+                .unwrap();
+                let mut membership = WorkerWorkgroupMembership::for_current_thread(group);
+                for _ in 0..3 {
+                    constraint.enter().unwrap();
+                    membership.join().unwrap();
+                    membership.join().unwrap();
+                    membership.leave();
+                    constraint.leave().unwrap();
+                }
+            })
+        });
+        for worker in workers {
+            worker.join().unwrap();
         }
     }
 }

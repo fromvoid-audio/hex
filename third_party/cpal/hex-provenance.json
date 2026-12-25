@@ -210,7 +210,7 @@
       "original": "29da4b60b376f742a4c7c211bbd8aed7f292fd78b6cfb5045e0f21e676328aa2"
     },
     "src/host/coreaudio/macos/mod.rs": {
-      "current": "7b14494387611d86360ffdf71f7750f053c2ce03131b399d2be22324d46e7e6c",
+      "current": "b8cc915350982ff63dba3dd487383bc38ba0d46127fe7053af517ee15b00ee9f",
       "original": "8ac0856b57aa6bf54695b0048de3aef38e512fea1783c0dc61a0dff78d71e8b0"
     },
     "src/host/coreaudio/macos/property_listener.rs": {
@@ -218,7 +218,7 @@
       "original": "d3166160385a01e14c671df35e8697e23d3dca146f410f86ef42c762249465bf"
     },
     "src/host/coreaudio/mod.rs": {
-      "current": "5bd60e90f5b762681d339935b1c5ceb7c99b8e11b19544764ba7bdbda6e741ec",
+      "current": "7e46f288a457bc6ba7252cb1ad65c91c09beae97a1f16f7c973eac477f942f9f",
       "original": "39fe3f1a779d0c6055a58e34e4a5bdc7260f6e521f91827aaa1f6224d83889ee"
     },
     "src/host/custom/mod.rs": {
@@ -306,7 +306,7 @@
       "original": "e06bda3f0c18387d769efc784e2cbb94a10f583fe07666dbdd05fecf61c47689"
     },
     "src/platform/mod.rs": {
-      "current": "a3d4d7e8dcc1156029d9a4fee852f9dd9bda164e90db472ed989460a35b6926e",
+      "current": "836fdfd5cf7823a05d48c1bd97d921b23debdfbe554d748d27ab1944023b0693",
       "original": "5dc2cc165a5a2b77ede9027051befa030b192e10a0d09249f4c4bb44f311cfcf"
     },
     "src/sample_format.rs": {
@@ -323,7 +323,7 @@
     }
   },
   "package": "cpal",
-  "patch_sha256": "a319f885432660d8bd44dd847e7e1ab78fe2804f85f211b95c6b237f6204753f",
+  "patch_sha256": "74ea83067b8171e293a204db68c66abadf1859bbd677489438fdecd7d133fc50",
   "upstream_vcs": "e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7",
   "version": "0.18.2"
 }

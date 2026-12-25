@@ -18,6 +18,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const TRACE_CAPACITY: usize = 256;
 pub const MAX_DRAIN_PER_POLL: usize = 64;
 
+/// Memory pages Hex has read back from disk or swap since it started. `None`
+/// where the platform does not report it. Never call this on an audio callback.
+pub fn process_page_ins_on_control() -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    return cpal::platform::process_page_ins();
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 /// Categories are independent of application log severity. Zero is default off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AudioDiagnosticsFlags(u32);
@@ -95,15 +104,21 @@ pub struct WorkerTiming {
     /// Wall time collecting outstanding tasks after local DSP and queue
     /// takeovers. Includes scheduling and recovery, not worker CPU time.
     pub join_ns: Option<u64>,
+    /// Longest time one worker held a task without running, across the waves
+    /// of this buffer. Absent where the platform has no thread clock.
+    pub worker_paused_ns: Option<u64>,
 }
 
 /// Wall time across all chunks of one physical callback, including any
-/// descheduling. No phase is a measure of thread CPU time. Missing or
+/// descheduling. Only `cpu_ns` measures thread CPU time. Missing or
 /// regressing clock reads invalidate only the affected phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallbackPhases {
     pub playing_at_entry: bool,
     pub playing_at_exit: bool,
+    /// CPU time of the callback thread. The rest of the wall time it was not
+    /// running: other work on the machine took its core.
+    pub cpu_ns: Option<u64>,
     /// Command consumption and publication in `begin_block`.
     pub begin_block_ns: Option<u64>,
     /// Prepared rendering, including stream transitions and worker waits.

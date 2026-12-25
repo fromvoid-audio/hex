@@ -116,6 +116,24 @@ impl CallbackClock {
     }
 }
 
+/// CPU time used so far by the calling thread. `None` where the platform has no
+/// such clock. One non-blocking kernel call, without allocation.
+///
+/// Wall time minus CPU time is the time the thread was not running.
+#[inline]
+pub(crate) fn thread_cpu_ns() -> Option<u64> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        let time = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+        u64::try_from(time.tv_sec)
+            .ok()?
+            .checked_mul(1_000_000_000)?
+            .checked_add(u64::try_from(time.tv_nsec).ok()?)
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    None
+}
+
 /// Checked nanosecond difference between two optional timestamps from the same
 /// [`CallbackClock`] origin. Never fabricates `0` on unavailability or regression.
 #[inline]
@@ -158,6 +176,19 @@ mod tests {
         assert_eq!(unavailable.try_elapsed_ns(None), None);
     }
 
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn thread_cpu_time_counts_work_and_not_sleep() {
+        let clock = CallbackClock::prewarm_monotonic();
+        let slept_from = thread_cpu_ns();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let slept = checked_elapsed_ns(slept_from, thread_cpu_ns()).unwrap();
+        assert!(slept < 10_000_000, "{slept}");
+        let (worked_from, start) = (thread_cpu_ns(), clock.try_now_ns());
+        while checked_elapsed_ns(worked_from, thread_cpu_ns()).unwrap() < 2_000_000 {}
+        assert!(clock.try_elapsed_ns(start).unwrap() >= 1_900_000);
+    }
+
     #[cfg(feature = "allocation-probe")]
     #[test]
     fn callback_clock_reads_allocate_zero_bytes_in_both_policies() {
@@ -168,6 +199,10 @@ mod tests {
                 let start = monotonic.try_now_ns();
                 let elapsed = monotonic.try_elapsed_ns(start);
                 assert!(elapsed.is_some());
+                assert_eq!(
+                    thread_cpu_ns().is_some(),
+                    cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                );
                 assert!(unavailable.try_now_ns().is_none());
                 assert!(unavailable.try_elapsed_ns(start).is_none());
             }

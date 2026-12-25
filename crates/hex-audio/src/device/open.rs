@@ -168,6 +168,7 @@ pub(crate) fn open_prepared_with_selection(
         config.sample_rate,
         device_rate,
         buffer_plan.hardware_buffer,
+        crate::worker_pool::device_workgroup_on_control(&device).as_ref(),
     ) {
         callback.attach_worker_pool_on_control(pool);
     }
