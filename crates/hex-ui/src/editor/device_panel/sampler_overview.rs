@@ -3,6 +3,7 @@
 //! frame boundaries, including the end boundary at `source_frames`.
 use super::*;
 use gpui::{MouseDownEvent, canvas};
+use modulators::live_shape;
 use std::{cell::Cell, rc::Rc};
 
 const LOOP_LANE: f32 = 16.;
@@ -246,6 +247,7 @@ fn frame_at_x(x: f32, width: f32, frames: u64, view_range: ViewRange) -> Option<
 
 struct SourceRender<'a> {
     device: &'a NativeDeviceState,
+    modulation: Option<live_shape::Subject<'a>>,
     target: Option<SourceTarget>,
     slices: Option<(u8, Vec<usize>)>,
     name: &'a str,
@@ -256,6 +258,7 @@ pub(super) fn render(
     view: &mut EditorView,
     owner: hex_session::service::SamplerParameterOwner,
     device: &hex_project::Device,
+    modulation_view: Option<&NativeDeviceView>,
     name: &str,
     reverse: bool,
     cx: &mut Context<EditorView>,
@@ -266,6 +269,8 @@ pub(super) fn render(
         view,
         SourceRender {
             device: device.state(),
+            modulation: modulation_view
+                .map(|view| live_shape::Subject::instrument(device.id(), &view.parameters)),
             target,
             slices,
             name,
@@ -290,6 +295,7 @@ pub(super) fn render_pad(
         view,
         SourceRender {
             device: child,
+            modulation: None,
             target,
             slices,
             name,
@@ -307,6 +313,69 @@ pub(super) fn pad_preview(
     boundary::preview_for(view, Destination::Pad(pad))
 }
 
+struct LiveLayout {
+    view_range: ViewRange,
+    span: Option<hex_widgets::RegionSpan>,
+    slices: bool,
+    reverse: bool,
+}
+
+/// The modulated region and loop edges, and the modulated envelope.
+fn live_layers(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    subject: live_shape::Subject<'_>,
+    source: SourceTarget,
+    layout: LiveLayout,
+) -> [Option<Div>; 2] {
+    use hex_engine::SamplerParameter::{EndFrame, LoopEndFrame, LoopStartFrame, StartFrame};
+    let LiveLayout {
+        view_range,
+        span,
+        slices,
+        reverse,
+    } = layout;
+    let value = |state: &_, p| hex_engine::sampler_parameter_value_on_control(p, state).ok();
+    let frames = source.frames.max(1) as f64;
+    let edges = live_shape::placed(
+        view,
+        cx,
+        subject,
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom(px(RULER_HEIGHT)),
+        move |state| {
+            // A mode without a loop keeps those two lines out of sight.
+            let edge = |p| {
+                value(state, p).map_or(-1., |frame| {
+                    view_range.source_to_view(frame / frames) as f32
+                })
+            };
+            Some(live_shape::Shape::Marks(
+                [StartFrame, EndFrame, LoopStartFrame, LoopEndFrame]
+                    .map(edge)
+                    .to_vec(),
+            ))
+        },
+    );
+    let tab = view
+        .device_panel
+        .sampler_tabs
+        .get(&subject.device())
+        .copied()
+        .unwrap_or_default();
+    let contour = span.and_then(|span| {
+        live_shape::placed(view, cx, subject, envelope::area(slices), move |state| {
+            let graph = envelope::Graph::read(tab, state, |p| value(state, p))?;
+            Some(live_shape::Shape::curve(graph.points(span, reverse)))
+        })
+    });
+    [edges, contour]
+}
+
 fn render_source(
     view: &mut EditorView,
     input: SourceRender<'_>,
@@ -315,6 +384,7 @@ fn render_source(
 ) -> Div {
     let SourceRender {
         device,
+        modulation,
         target,
         slices,
         name,
@@ -440,6 +510,20 @@ fn render_source(
             },
             Rc::clone(&hit_bounds),
             cx,
+        )
+    });
+    let live = modulation.zip(target).map(|(subject, source)| {
+        live_layers(
+            view,
+            cx,
+            subject,
+            source,
+            LiveLayout {
+                view_range,
+                span: visible_region,
+                slices: slices.is_some(),
+                reverse,
+            },
         )
     });
     let has_loop_lane = matches!(loop_params, (Some(_), Some(_), Some(_), _));
@@ -984,6 +1068,7 @@ fn render_source(
     };
     let waveform = waveform
         .children(overlay)
+        .children(live.into_iter().flatten().flatten())
         .when_some(target, |waveform, source| {
             waveform.child(playhead::overlay(view, source, view_range, cx))
         })

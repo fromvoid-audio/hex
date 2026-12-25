@@ -1,5 +1,6 @@
 //! Ableton-style Gate composition using shared Lattice dials, live activity
 //! display with draggable Threshold/Return/Floor handles, and external sidechain.
+use super::modulators::live_shape;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     effective_parameter_value, finalize_controls_except_graph,
@@ -117,6 +118,11 @@ pub(super) fn render_body(
         ),
         display_style,
         text_color: theme::color_in(active_theme, theme::PaletteRole::Text),
+        live: display::live_views(
+            view,
+            cx,
+            live_shape::Subject::effect(device, &device_view.parameters),
+        ),
     };
     let live_display = device_compact_section(display_style, DeviceSectionSurface::Display)
         .flex()

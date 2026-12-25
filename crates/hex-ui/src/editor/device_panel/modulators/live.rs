@@ -170,6 +170,21 @@ pub(in crate::editor::device_panel) fn modulated_state(
     displayed: &NativeDeviceState,
     theme: theme::ActiveTheme,
 ) -> Option<ModulatedState> {
+    let (_, _, metadata) = view.device_panel.views.get(&device)?;
+    let parameters = &metadata.as_ref().ok()?.parameters;
+    modulated_state_with(view, device, class, parameters, displayed, theme)
+}
+
+/// [`modulated_state`] while a panel renders, when its metadata is taken out of
+/// the view and passed along instead.
+pub(super) fn modulated_state_with(
+    view: &EditorView,
+    device: DeviceId,
+    class: NativeDeviceClass,
+    parameters: &[NativeDeviceParameterView],
+    displayed: &NativeDeviceState,
+    theme: theme::ActiveTheme,
+) -> Option<ModulatedState> {
     let bank = view.state.as_ref()?.project.device(device)?.modulation();
     let peers = external_routes(view, |destination| {
         matches!(
@@ -191,8 +206,6 @@ pub(in crate::editor::device_panel) fn modulated_state(
                 .find(|source| source.enabled && source.id == route.source)?;
             Some((source, route.destination))
         });
-    let (_, _, metadata) = view.device_panel.views.get(&device)?;
-    let metadata = metadata.as_ref().ok()?;
     let mut state = displayed.clone();
     let mut colors: Vec<(ParameterId, u32)> = Vec::new();
     for (source, destination) in own.chain(peers.iter().map(|e| (e.source, e.route.destination))) {
@@ -210,8 +223,7 @@ pub(in crate::editor::device_panel) fn modulated_state(
         if colors.iter().any(|(seen, _)| *seen == id) {
             continue;
         }
-        let Some((descriptor, law)) = metadata
-            .parameters
+        let Some((descriptor, law)) = parameters
             .iter()
             .find(|row| row.descriptor.id == id)
             .and_then(|row| Some((row.descriptor, row.semantics?.normalization)))

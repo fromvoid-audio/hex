@@ -4,6 +4,7 @@
 //! gestures, and a bounded wall-clock activity window.
 
 use super::super::device_meter::DynamicsReading;
+use super::super::modulators::live_shape::{self, Shape, Subject};
 use crate::{editor::EditorView, theme};
 use gpui::{
     Bounds, Context, CursorStyle, Div, Entity, FocusHandle, KeyDownEvent, MouseButton,
@@ -11,6 +12,7 @@ use gpui::{
     canvas, div, point, prelude::*, px, relative, rgb,
 };
 use hex_devices::device_previews::CompressorTransferCurve;
+use hex_engine::NativeDeviceClass;
 use hex_project::DeviceId;
 use hex_widgets::{ControlStyle, LevelMeterStyle, MeterColors, MeterLevel};
 use std::{
@@ -262,6 +264,8 @@ pub(in crate::editor::device_panel) struct CompressorDisplayView {
     target: Option<hex_widgets::MeterTargetSpec>,
     display_style: ControlStyle,
     text_color: u32,
+    /// Modulated curve or threshold, then modulated output, over their settings.
+    live: [Option<gpui::AnyView>; 2],
     in_meter_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     out_meter_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     curve_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -283,6 +287,7 @@ struct DisplaySnapshot {
     target: Option<hex_widgets::MeterTargetSpec>,
     display_style: ControlStyle,
     text_color: u32,
+    live: [Option<gpui::AnyView>; 2],
 }
 
 impl CompressorDisplayView {
@@ -298,6 +303,7 @@ impl CompressorDisplayView {
             target,
             display_style,
             text_color,
+            live,
         } = snapshot;
         let mut history = History::default();
         history.update(now, reading);
@@ -315,6 +321,7 @@ impl CompressorDisplayView {
             target,
             display_style,
             text_color,
+            live,
             in_meter_bounds: Rc::new(Cell::new(None)),
             out_meter_bounds: Rc::new(Cell::new(None)),
             curve_bounds: Rc::new(Cell::new(None)),
@@ -350,6 +357,7 @@ impl CompressorDisplayView {
             target,
             display_style,
             text_color,
+            live,
         } = snapshot;
         let had_history = !self.history.points.is_empty();
         self.history.update(now, reading);
@@ -364,6 +372,7 @@ impl CompressorDisplayView {
             || !hex_widgets::MeterTargetSpec::same_bits(self.target, target)
             || self.display_style != display_style
             || self.text_color != text_color
+            || self.live != live
             || activity_scrolling;
         self.mode = mode;
         self.reading = reading;
@@ -375,6 +384,7 @@ impl CompressorDisplayView {
         self.target = target;
         self.display_style = display_style;
         self.text_color = text_color;
+        self.live = live;
         changed
     }
 
@@ -867,6 +877,7 @@ impl CompressorDisplayView {
                                 .bg(rgb(handle_color)),
                         )
                     }))
+                    .children(self.live_layer(target))
                     .child(
                         canvas(
                             move |bounds, _, _| {
@@ -1050,7 +1061,8 @@ impl CompressorDisplayView {
                                 .border_color(rgb(style.background)),
                         ),
                 )
-            });
+            })
+            .children(self.live_layer(HandleTarget::Threshold));
         graph.child(plot)
     }
 
@@ -1257,8 +1269,15 @@ impl CompressorDisplayView {
                                 .pr(px(1.0))
                                 .child(left_triangle_handle(handle_color, active)),
                         )
-                    }),
+                    })
+                    .children(self.live_layer(HandleTarget::Threshold)),
             )
+    }
+
+    fn live_layer(&self, target: HandleTarget) -> Option<Div> {
+        let index = usize::from(target == HandleTarget::Output);
+        let live = self.live[index].clone()?;
+        Some(div().absolute().inset_0().child(live))
     }
 }
 
@@ -1489,16 +1508,50 @@ pub(super) fn mode_buttons(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn live_views(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    subject: Subject<'_>,
+    mode: Mode,
+) -> [Option<gpui::AnyView>; 2] {
+    let level = |state: &_, parameter, target: HandleTarget| {
+        let (min, max) = target.bounds_db();
+        let db = live_shape::float(state, NativeDeviceClass::Effect, parameter)?;
+        Some(db_to_fraction(db, min, max))
+    };
+    let main = live_shape::live_view(view, cx, subject, move |state| {
+        let threshold = level(state, super::THRESHOLD, HandleTarget::Threshold)?;
+        if mode != Mode::Curve {
+            return Some(Shape::Levels(vec![threshold]));
+        }
+        let curve = hex_devices::device_previews::native_compressor_transfer_curve(state).ok()?;
+        Some(Shape::Curve {
+            node: Some([threshold, curve_y_at_fraction(&curve, threshold)]),
+            points: curve.points.to_vec(),
+        })
+    });
+    let output = (mode == Mode::Meters)
+        .then(|| {
+            live_shape::live_view(view, cx, subject, move |state| {
+                level(state, super::OUTPUT, HandleTarget::Output)
+                    .map(|level| Shape::Levels(vec![level]))
+            })
+        })
+        .flatten();
+    [main, output]
+}
+
 pub(super) fn render(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
-    device: DeviceId,
+    subject: Subject<'_>,
     mode: Mode,
     reading: Option<Reading>,
-    threshold_db: Option<f32>,
-    output_db: Option<f32>,
+    [threshold_db, output_db]: [Option<f32>; 2],
     curve: Option<Result<CompressorTransferCurve, String>>,
 ) -> Div {
+    let device = subject.device();
+    let live = live_views(view, cx, subject, mode);
     let active_theme = theme::ActiveTheme::get(cx);
     let now = Instant::now();
     let colors = theme::meter_colors(active_theme);
@@ -1516,6 +1569,7 @@ pub(super) fn render(
         target,
         display_style: style,
         text_color,
+        live,
     };
     let display_entity = if let Some(existing) = view.device_panel.compressor_displays.get(&device)
     {
@@ -1686,6 +1740,7 @@ mod tests {
                 target: None,
                 display_style: style,
                 text_color,
+                live: [None, None],
             },
         );
         // Idle when stopped with no reading.
@@ -1736,6 +1791,7 @@ mod tests {
             target: None,
             display_style: style,
             text_color,
+            live: [None, None],
         }));
         assert!(view.sync_live(
             start + SAMPLE_INTERVAL * 5,

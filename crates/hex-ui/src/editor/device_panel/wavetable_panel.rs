@@ -5,6 +5,7 @@ use crate::{device_composition, theme::PaletteRole};
 use gpui::{PathBuilder, canvas, point, relative};
 use hex_devices::wavetable as wt;
 use hex_lattice_contract::ParameterId;
+use modulators::live_shape;
 use numeric_display::NumericDisplayCodec as Codec;
 use std::sync::OnceLock;
 
@@ -122,71 +123,41 @@ pub(super) fn render_body(
     };
     let position = value(wt::TABLE_POSITION).clamp(0., 1.);
     let position_b = value(wt::B_POSITION).clamp(0., 1.);
-    let envelopes = wt::ENVELOPES.map(|[a, d, s, r, c, l]| {
-        let [a, d, s, r, c, l] = [a, d, s, r, c, l].map(&mut value);
-        let frames = |v: f32| (f64::from(v) * f64::from(rate)).round() as u64;
-        wt::Envelope {
-            attack: frames(a),
-            decay: frames(d),
-            sustain: f64::from(s),
-            release: frames(r),
-            curve: f64::from(c),
-            looping: l == 1.,
-        }
-    });
-    let mut shape = |bank, mode, amount| Scope {
-        bank: value(bank) as usize,
-        warp: wt::Warp {
-            mode: value(mode) as u32,
-            amount: f64::from(value(amount)),
-        },
-        expanded,
-    };
-    let shape_a = shape(wt::A_BANK, wt::A_WARP, wt::A_AMOUNT);
-    let shape_b = shape(wt::B_BANK, wt::B_WARP, wt::B_AMOUNT);
+    let envelopes = [0, 1, 2].map(|i| read_envelope(i, rate, &mut value));
+    let shape_a = read_scope(false, expanded, &mut value);
+    let shape_b = read_scope(true, expanded, &mut value);
     let sample_a = imported && value(wt::A_SOURCE) != 0.;
     let sample_b = imported && value(wt::B_SOURCE) != 0.;
     let linked = value(wt::LINK) == 1.;
     let cutoff_b = if linked { wt::F1_CUTOFF } else { wt::F2_CUTOFF };
     let inline_filters = expanded && page == Page::Oscillators;
-    let responses = (filters || inline_filters).then(|| {
-        let mut response = |mode, cutoff, res, slope| {
-            let hz = value(cutoff);
-            (
-                wt::Filter::new(
-                    rate,
-                    value(mode) as u32,
-                    hz,
-                    value(res),
-                    value(slope) as u32,
-                    0.,
-                ),
-                hz,
-            )
-        };
-        [
-            response(wt::F1_MODE, wt::F1_CUTOFF, wt::F1_RES, wt::F1_SLOPE),
-            response(wt::F2_MODE, cutoff_b, wt::F2_RES, wt::F2_SLOPE),
-        ]
-    });
-    let lfo_views = wt::LFOS.map(|[shape, _, sync, phase, _]| {
-        (
-            value(shape) as u32,
-            value(sync) != 0.,
-            f64::from(value(phase)),
-        )
-    });
+    let responses = (filters || inline_filters)
+        .then(|| [false, true].map(|second| read_response(second, rate, &mut value)));
+    let lfo_views = [0, 1].map(|i| read_lfo(i, &mut value));
+    let synced = wt::LFOS.map(|[_, _, sync, _, _]| value(sync) != 0.);
     let voicing = (page == Page::Voices).then(|| {
         let mode = value(wt::UNISON) as u32;
         let mono = value(wt::VOICE_MODE) == 1.;
-        let lanes = wt::stack(
-            mode,
-            value(wt::STACK_COUNT) as usize + 2,
-            f64::from(value(wt::DETUNE)),
-            f64::from(value(wt::WIDTH)),
-        );
-        (mono, mode, lanes)
+        (mono, mode, read_spread(&mut value))
     });
+    let frame_size = authored.as_ref().map_or(0, |s| s.frame_size);
+    let scan = |sample| {
+        if sample {
+            scan_width(view, device, frame_size).map(Scan::Window)
+        } else {
+            (imported || matches!(source, Ok(wt::WavetableSource::BasicShapes)))
+                .then_some(Scan::Stack)
+        }
+    };
+    let scans = [scan(sample_a), scan(sample_b)];
+    let subject = live_shape::Subject::instrument(id, &model.parameters);
+    let layout = LiveLayout {
+        page,
+        expanded,
+        rate,
+        scans,
+    };
+    let live = live_plots(view, cx, subject, layout);
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Instrument,
         type_id: model.type_id,
@@ -306,6 +277,7 @@ pub(super) fn render_body(
             .child(heading("stereo spread"));
         let plot = div()
             .size_full()
+            .relative()
             .debug_selector(|| "wavetable-spread".into())
             .child(
                 canvas(
@@ -327,10 +299,9 @@ pub(super) fn render_body(
                         if let Ok(path) = grid.build() {
                             window.paint_path(path, gpui::Hsla::from(rgb(wave)).opacity(0.32));
                         }
-                        let extent = if style >= 3 { 13. } else { 1.4 };
                         for lane in &lanes[..count] {
-                            let x = 0.5 + lane.pan as f32 * 0.44;
-                            let y = 0.5 - 0.42 * (12. * lane.ratio.log2() as f32 / extent);
+                            let [x, y] = spread_point(style, lane);
+                            let y = 1. - y;
                             let mut line = PathBuilder::stroke(px(1.5));
                             line.move_to(at(0.5, 0.5));
                             line.line_to(at(x, y));
@@ -352,7 +323,8 @@ pub(super) fn render_body(
                     },
                 )
                 .size_full(),
-            );
+            )
+            .children(live.spread);
         let axis = row()
             .child(heading("left"))
             .child(heading("pitch offset"))
@@ -404,8 +376,11 @@ pub(super) fn render_body(
                 .w(px(360.))
                 .flex_shrink_0(),
         );
-        for (i, [shape, rate, sync, phase, fade]) in wt::LFOS.iter().copied().enumerate() {
-            let (waveform, synced, offset) = lfo_views[i];
+        for (i, ([shape, rate, sync, phase, fade], live)) in
+            wt::LFOS.into_iter().zip(live.lfos).enumerate()
+        {
+            let lfo = lfo_views[i];
+            let synced = synced[i];
             let title = row()
                 .child(heading(if i == 0 { "lfo 1" } else { "lfo 2" }))
                 .child(control(
@@ -436,6 +411,7 @@ pub(super) fn render_body(
             };
             let graph = div()
                 .size_full()
+                .relative()
                 .debug_selector(move || format!("wavetable-lfo-{}", i + 1))
                 .child(
                     canvas(
@@ -443,14 +419,10 @@ pub(super) fn render_body(
                         move |bounds, _, window, _| {
                             let mut path = PathBuilder::stroke(px(1.6));
                             for n in 0..=256 {
-                                let t = n as f32 / 256.;
-                                let y = wt::lfo_wave(
-                                    waveform,
-                                    offset + f64::from(t) * if waveform == 5 { 8. } else { 2. },
-                                );
+                                let [t, y] = lfo_point(lfo, n);
                                 let at = point(
                                     bounds.origin.x + bounds.size.width * t,
-                                    bounds.origin.y + bounds.size.height * (0.5 - 0.42 * y as f32),
+                                    bounds.origin.y + bounds.size.height * (1. - y),
                                 );
                                 if n == 0 {
                                     path.move_to(at)
@@ -464,7 +436,8 @@ pub(super) fn render_body(
                         },
                     )
                     .size_full(),
-                );
+                )
+                .children(live);
             body = body.child(device_composition::plot_column(
                 theme, title, graph, controls,
             ));
@@ -472,12 +445,13 @@ pub(super) fn render_body(
         return body.child(output);
     }
     if page == Page::Envelopes {
-        for (i, (name, tag)) in [
+        for (i, ((name, tag), live)) in [
             ("amplitude", "wavetable-amp"),
             ("env 2 · scan", "wavetable-env2"),
             ("env 3 · cutoff", "wavetable-env3"),
         ]
         .into_iter()
+        .zip(live.envelopes)
         .enumerate()
         {
             let [a, d, s, r, c, l] = wt::ENVELOPES[i];
@@ -514,7 +488,7 @@ pub(super) fn render_body(
             body = body.child(device_composition::plot_column(
                 theme,
                 title,
-                contour(envelopes[i], color, tag),
+                contour(envelopes[i], color, tag).children(live),
                 controls,
             ));
         }
@@ -717,6 +691,7 @@ pub(super) fn render_body(
         graph
     };
     let make_graph = |parameter,
+                      live: Option<Div>,
                       position: f32,
                       selector: &'static str,
                       marker: &'static str,
@@ -734,13 +709,7 @@ pub(super) fn render_body(
             (sample_b, "wavetable-sample-b")
         };
         if sample {
-            graph = graph.child(sample_graph(
-                view,
-                device,
-                authored.as_ref().map_or(0, |s| s.frame_size),
-                position,
-                tag,
-            ));
+            graph = graph.child(sample_graph(view, device, frame_size, position, tag, live));
         } else if imported || matches!(source, Ok(wt::WavetableSource::BasicShapes)) {
             graph = graph
                 .child(
@@ -772,7 +741,8 @@ pub(super) fn render_body(
                             .size_full(),
                         )
                         .debug_selector(move || marker.into()),
-                );
+                )
+                .children(live);
         } else {
             graph = graph
                 .flex()
@@ -790,9 +760,14 @@ pub(super) fn render_body(
         }
         drag(graph, parameter)
     };
-    let plot = |parameter, (filter, hz): (wt::Filter, f32), selector: &'static str, color| {
+    let plot = |parameter,
+                (filter, hz): (wt::Filter, f32),
+                live: Option<Div>,
+                selector: &'static str,
+                color| {
         drag(
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
@@ -805,11 +780,43 @@ pub(super) fn render_body(
                         },
                     )
                     .size_full(),
-                ),
+                )
+                .children(live),
             parameter,
         )
     };
     let secondary = theme::color_in(theme, PaletteRole::Primary);
+    let [filter_a, filter_b] = live.filters;
+    let [scan_a, scan_b] = live.scans;
+    let [live_amp, _, _] = live.envelopes;
+    let (graph_a, graph_b, inline_live) = if let Some([a, b]) = responses.filter(|_| filters) {
+        (
+            plot(wt::F1_CUTOFF, a, filter_a, "wavetable-filter-1", accent),
+            plot(cutoff_b, b, filter_b, "wavetable-filter-2", secondary),
+            [None, None],
+        )
+    } else {
+        let graph_a = make_graph(
+            wt::TABLE_POSITION,
+            scan_a,
+            position,
+            "wavetable-scan",
+            "wavetable-scan-marker",
+            accent,
+            shape_a,
+        );
+        let graph_b = make_graph(
+            wt::B_POSITION,
+            scan_b,
+            position_b,
+            "wavetable-scan-b",
+            "wavetable-scan-marker-b",
+            secondary,
+            shape_b,
+        );
+        (graph_a, graph_b, [filter_a, filter_b])
+    };
+    let [inline_a, inline_b] = inline_live;
     let inline = inline_headers
         .zip(responses)
         .map(|([first, second], [a, b])| {
@@ -823,38 +830,26 @@ pub(super) fn render_body(
                 .child(first)
                 .child(device_composition::plot(
                     theme,
-                    plot(wt::F1_CUTOFF, a, "wavetable-inline-filter-1", accent),
+                    plot(
+                        wt::F1_CUTOFF,
+                        a,
+                        inline_a,
+                        "wavetable-inline-filter-1",
+                        accent,
+                    ),
                 ))
                 .child(second)
                 .child(device_composition::plot(
                     theme,
-                    plot(cutoff_b, b, "wavetable-inline-filter-2", secondary),
+                    plot(
+                        cutoff_b,
+                        b,
+                        inline_b,
+                        "wavetable-inline-filter-2",
+                        secondary,
+                    ),
                 ))
         });
-    let (graph_a, graph_b) = if let Some([a, b]) = responses.filter(|_| filters) {
-        (
-            plot(wt::F1_CUTOFF, a, "wavetable-filter-1", accent),
-            plot(cutoff_b, b, "wavetable-filter-2", secondary),
-        )
-    } else {
-        let graph_a = make_graph(
-            wt::TABLE_POSITION,
-            position,
-            "wavetable-scan",
-            "wavetable-scan-marker",
-            accent,
-            shape_a,
-        );
-        let graph_b = make_graph(
-            wt::B_POSITION,
-            position_b,
-            "wavetable-scan-b",
-            "wavetable-scan-marker-b",
-            secondary,
-            shape_b,
-        );
-        (graph_a, graph_b)
-    };
     let section = |header: Div, graph: Div, controls: Vec<Div>| {
         div()
             .flex()
@@ -876,7 +871,7 @@ pub(super) fn render_body(
         .child(row().child(heading("amplitude")).child(heading("adsr")))
         .child(device_composition::plot(
             theme,
-            contour(envelopes[0], accent, "wavetable-mini-amp"),
+            contour(envelopes[0], accent, "wavetable-mini-amp").children(live_amp),
         ))
         .child(row().child(attack_dial).child(release_dial))
         .child(interpolation);
@@ -889,6 +884,297 @@ pub(super) fn render_body(
                 .flex_shrink_0(),
         )
         .child(output)
+}
+
+fn read_envelope(
+    index: usize,
+    rate: u32,
+    mut value: impl FnMut(ParameterId) -> f32,
+) -> wt::Envelope {
+    let [a, d, s, r, c, l] = wt::ENVELOPES[index].map(&mut value);
+    let frames = |v: f32| (f64::from(v) * f64::from(rate)).round() as u64;
+    wt::Envelope {
+        attack: frames(a),
+        decay: frames(d),
+        sustain: f64::from(s),
+        release: frames(r),
+        curve: f64::from(c),
+        looping: l == 1.,
+    }
+}
+
+fn read_scope(second: bool, expanded: bool, mut value: impl FnMut(ParameterId) -> f32) -> Scope {
+    let [bank, mode, amount] = if second {
+        [wt::B_BANK, wt::B_WARP, wt::B_AMOUNT]
+    } else {
+        [wt::A_BANK, wt::A_WARP, wt::A_AMOUNT]
+    }
+    .map(&mut value);
+    Scope {
+        bank: bank as usize,
+        warp: wt::Warp {
+            mode: mode as u32,
+            amount: f64::from(amount),
+        },
+        expanded,
+    }
+}
+
+/// One filter's linear response and cutoff. A linked second filter uses the
+/// first one's cutoff.
+fn read_response(
+    second: bool,
+    rate: u32,
+    mut value: impl FnMut(ParameterId) -> f32,
+) -> (wt::Filter, f32) {
+    let ids = if !second {
+        [wt::F1_MODE, wt::F1_CUTOFF, wt::F1_RES, wt::F1_SLOPE]
+    } else if value(wt::LINK) == 1. {
+        [wt::F2_MODE, wt::F1_CUTOFF, wt::F2_RES, wt::F2_SLOPE]
+    } else {
+        [wt::F2_MODE, wt::F2_CUTOFF, wt::F2_RES, wt::F2_SLOPE]
+    };
+    let [mode, hz, res, slope] = ids.map(&mut value);
+    let filter = wt::Filter::new(rate, mode as u32, hz, res, slope as u32, 0.);
+    (filter, hz)
+}
+
+/// One LFO's waveform and start phase.
+fn read_lfo(index: usize, mut value: impl FnMut(ParameterId) -> f32) -> (u32, f64) {
+    let [shape, _, _, phase, _] = wt::LFOS[index];
+    (value(shape) as u32, f64::from(value(phase)))
+}
+
+fn read_spread(mut value: impl FnMut(ParameterId) -> f32) -> ([wt::Strand; 8], usize) {
+    wt::stack(
+        value(wt::UNISON) as u32,
+        value(wt::STACK_COUNT) as usize + 2,
+        f64::from(value(wt::DETUNE)),
+        f64::from(value(wt::WIDTH)),
+    )
+}
+
+// The points below run from 0 to 1 in their plot, with y upward.
+
+fn spread_point(style: u32, lane: &wt::Strand) -> [f32; 2] {
+    let extent = if style >= 3 { 13. } else { 1.4 };
+    [
+        0.5 + lane.pan as f32 * 0.44,
+        0.5 + 0.42 * (12. * lane.ratio.log2() as f32 / extent),
+    ]
+}
+
+fn lfo_point((waveform, offset): (u32, f64), n: usize) -> [f32; 2] {
+    let t = n as f32 / 256.;
+    let cycles = if waveform == 5 { 8. } else { 2. };
+    let y = wt::lfo_wave(waveform, offset + f64::from(t) * cycles);
+    [t, 0.5 + 0.42 * y as f32]
+}
+
+fn scan_point(position: f32) -> [f32; 2] {
+    [0.035 + 0.15 * position, 0.24 + 0.52 * position]
+}
+
+fn envelope_points(env: wt::Envelope) -> impl Iterator<Item = [f32; 2]> {
+    let cycle = env.attack + env.decay;
+    let gate = if env.looping && cycle > 0 {
+        cycle * 2
+    } else {
+        cycle + (cycle + env.release).max(4) / 4
+    };
+    let total = gate + env.release;
+    let level = env.held(gate);
+    (0..=256).map(move |i| {
+        let frame = total * i / 256;
+        let value = if frame < gate {
+            env.held(frame)
+        } else {
+            env.released(level, frame - gate)
+        };
+        [i as f32 / 256., value as f32]
+    })
+}
+
+fn response_y(filter: &wt::Filter, hz: f64) -> f32 {
+    (0.75 + 20. * filter.magnitude(hz).max(0.0001).log10() as f32 / 64.).clamp(0.02, 0.98)
+}
+
+fn response_node(filter: &wt::Filter, hz: f32) -> [f32; 2] {
+    [(hz / 20.).log10() / 3., response_y(filter, f64::from(hz))]
+}
+
+fn response_points(filter: &wt::Filter) -> impl Iterator<Item = [f32; 2]> + '_ {
+    (0..=192).map(|i| {
+        let t = i as f32 / 192.;
+        [t, response_y(filter, 20. * 1000f64.powf(f64::from(t)))]
+    })
+}
+
+/// What an oscillator plot shows of its table.
+#[derive(Clone, Copy)]
+enum Scan {
+    Stack,
+    /// A sample, with the scan window's share of its length.
+    Window(f64),
+}
+
+struct LiveLayout {
+    page: Page,
+    expanded: bool,
+    rate: u32,
+    scans: [Option<Scan>; 2],
+}
+
+/// Modulated shapes over the plots of the open page.
+#[derive(Default)]
+struct LivePlots {
+    scans: [Option<Div>; 2],
+    filters: [Option<Div>; 2],
+    envelopes: [Option<Div>; 3],
+    lfos: [Option<Div>; 2],
+    spread: Option<Div>,
+}
+
+fn live_plots(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    subject: live_shape::Subject<'_>,
+    layout: LiveLayout,
+) -> LivePlots {
+    use live_shape::Shape;
+    let LiveLayout {
+        page,
+        expanded,
+        rate,
+        scans,
+    } = layout;
+    let value = |state: &NativeDeviceState, id| {
+        live_shape::float(state, NativeDeviceClass::Instrument, id).unwrap_or_default()
+    };
+    let full = || div().absolute().inset_0();
+    let mut live = LivePlots::default();
+    let envelopes = match page {
+        Page::Envelopes => 3,
+        Page::Oscillators | Page::Filters => 1,
+        Page::Matrix | Page::Voices => 0,
+    };
+    for (index, plot) in live.envelopes.iter_mut().enumerate().take(envelopes) {
+        let area = div()
+            .absolute()
+            .left(ENVELOPE_INSET.width)
+            .right(ENVELOPE_INSET.width)
+            .top(ENVELOPE_INSET.height)
+            .bottom(ENVELOPE_INSET.height);
+        *plot = live_shape::placed(view, cx, subject, area, move |state| {
+            let envelope = read_envelope(index, rate, |id| value(state, id));
+            Some(Shape::curve(envelope_points(envelope).collect::<Vec<_>>()))
+        });
+    }
+    if page == Page::Filters || (page == Page::Oscillators && expanded) {
+        live.filters = [false, true].map(|second| {
+            live_shape::placed(view, cx, subject, full(), move |state| {
+                let (filter, hz) = read_response(second, rate, |id| value(state, id));
+                Some(Shape::Curve {
+                    points: response_points(&filter).collect(),
+                    node: Some(response_node(&filter, hz)),
+                })
+            })
+        });
+    }
+    match page {
+        Page::Oscillators => {
+            for (index, plot) in live.scans.iter_mut().enumerate() {
+                let Some(scan) = scans[index] else {
+                    continue;
+                };
+                let second = index == 1;
+                *plot = live_shape::placed(view, cx, subject, full(), move |state| {
+                    let parameter = if second {
+                        wt::B_POSITION
+                    } else {
+                        wt::TABLE_POSITION
+                    };
+                    let position = value(state, parameter).clamp(0., 1.);
+                    match scan {
+                        Scan::Window(width) => {
+                            let start = f64::from(position) * (1. - width);
+                            Some(Shape::Marks(vec![start as f32, (start + width) as f32]))
+                        }
+                        Scan::Stack => {
+                            let scope = read_scope(second, expanded, |id| value(state, id));
+                            let bank = bank_cycles(scope.bank)?;
+                            // A quarter of the points still outlines the cycle.
+                            let points = (0..=FRAME).step_by(4);
+                            Some(Shape::Curve {
+                                points: points
+                                    .map(|i| stack_point(bank, scope.warp, position, i))
+                                    .collect(),
+                                node: Some(scan_point(position)),
+                            })
+                        }
+                    }
+                });
+            }
+        }
+        Page::Matrix => {
+            live.lfos = [0, 1].map(|index| {
+                live_shape::placed(view, cx, subject, full(), move |state| {
+                    let lfo = read_lfo(index, |id| value(state, id));
+                    let points: Vec<_> = (0..=256).map(|n| lfo_point(lfo, n)).collect();
+                    Some(Shape::curve(points))
+                })
+            });
+        }
+        Page::Voices => {
+            live.spread = live_shape::placed(view, cx, subject, full(), move |state| {
+                let style = value(state, wt::UNISON) as u32;
+                let (lanes, count) = read_spread(|id| value(state, id));
+                // Out to each voice and back, as the display draws them.
+                let points: Vec<_> = lanes[..count]
+                    .iter()
+                    .flat_map(|lane| [[0.5, 0.5], spread_point(style, lane)])
+                    .collect();
+                Some(Shape::curve(points))
+            });
+        }
+        Page::Filters | Page::Envelopes => {}
+    }
+    live
+}
+
+const FRAME: usize = wt::DEFAULT_WAVETABLE_FRAME_SIZE as usize;
+const ENVELOPE_INSET: gpui::Size<Pixels> = gpui::Size {
+    width: px(3.),
+    height: px(4.),
+};
+
+/// Four cycles of a factory bank, one after the other.
+fn bank_cycles(bank: usize) -> Option<&'static [f32]> {
+    static BANKS: [OnceLock<Option<Vec<f32>>>; wt::BANK_NAMES.len()] =
+        [const { OnceLock::new() }; wt::BANK_NAMES.len()];
+    BANKS
+        .get(bank)?
+        .get_or_init(|| wt::factory_cycles(bank, 48000, 180.).ok())
+        .as_deref()
+        .filter(|cycles| cycles.len() == 4 * FRAME)
+}
+
+/// One point of the cycle at a table position. `bank` holds four cycles.
+fn stack_point(bank: &[f32], warp: wt::Warp, position: f32, i: usize) -> [f32; 2] {
+    let index = (3. * position).floor().min(2.) as usize;
+    let mix = 3. * position - index as f32;
+    let phase = warp.phase((i % FRAME) as f64 / FRAME as f64) * FRAME as f64;
+    let at = phase as usize;
+    let morph = |sample: usize| {
+        let a = index * FRAME + sample % FRAME;
+        bank[a] + mix * (bank[a + FRAME] - bank[a])
+    };
+    let from = morph(at);
+    let sample = warp.shape(f64::from(
+        from + (morph(at + 1) - from) * phase.fract() as f32,
+    )) as f32;
+    let [x, y] = scan_point(position);
+    [x + 0.78 * i as f32 / FRAME as f32, y + 0.20 * sample]
 }
 
 #[derive(Clone, Copy)]
@@ -908,18 +1194,9 @@ fn paint_stack(
     wave: u32,
     accent: u32,
 ) {
-    static BANKS: [OnceLock<Option<Vec<f32>>>; wt::BANK_NAMES.len()] =
-        [const { OnceLock::new() }; wt::BANK_NAMES.len()];
-    let Some(bank) = BANKS.get(scope.bank).and_then(|b| {
-        b.get_or_init(|| wt::factory_cycles(scope.bank, 48000, 180.).ok())
-            .as_ref()
-    }) else {
+    let Some(bank) = bank_cycles(scope.bank) else {
         return;
     };
-    let n = usize::from(wt::DEFAULT_WAVETABLE_FRAME_SIZE);
-    if bank.len() != 4 * n {
-        return;
-    }
     let w = f32::from(bounds.size.width);
     let h = f32::from(bounds.size.height);
     let layers = if scope.expanded { 24 } else { 12 };
@@ -930,24 +1207,12 @@ fn paint_stack(
         } else {
             (layer - 1) as f32 / layers as f32
         };
-        let index = (3. * t).floor().min(2.) as usize;
-        let mix = 3. * t - index as f32;
         let mut path = PathBuilder::stroke(px(if selected { 1.9 } else { 0.8 }));
-        for i in 0..=n {
-            let phase = scope.warp.phase((i % n) as f64 / n as f64) * n as f64;
-            let at = phase as usize;
-            let morph = |sample: usize| {
-                let a = index * n + sample % n;
-                bank[a] + mix * (bank[a + n] - bank[a])
-            };
-            let x = morph(at);
-            let sample = scope
-                .warp
-                .shape(f64::from(x + (morph(at + 1) - x) * phase.fract() as f32))
-                as f32;
+        for i in 0..=FRAME {
+            let [x, y] = stack_point(bank, scope.warp, t, i);
             let p = point(
-                bounds.origin.x + px(w * (0.035 + 0.15 * t + 0.78 * i as f32 / n as f32)),
-                bounds.origin.y + px(h * (0.76 - 0.52 * t - 0.20 * sample)),
+                bounds.origin.x + px(w * x),
+                bounds.origin.y + px(h * (1. - y)),
             );
             if i == 0 {
                 path.move_to(p);
@@ -991,17 +1256,18 @@ fn paint_response(
         window.paint_path(path, gpui::Hsla::from(rgb(grid)).opacity(0.28));
     }
     let mut path = PathBuilder::stroke(px(1.7));
-    let y =
-        |f| (0.25 - 20. * filter.magnitude(f).max(0.0001).log10() as f32 / 64.).clamp(0.02, 0.98);
-    path.move_to(xy(0., y(20.)));
-    for i in 1..=192 {
-        let t = i as f32 / 192.;
-        path.line_to(xy(t, y(20. * 1000f64.powf(f64::from(t)))));
+    for (i, [x, y]) in response_points(&filter).enumerate() {
+        if i == 0 {
+            path.move_to(xy(x, 1. - y));
+        } else {
+            path.line_to(xy(x, 1. - y));
+        }
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, rgb(color));
     }
-    let at = xy((hz / 20.).log10() / 3., y(f64::from(hz)));
+    let [x, y] = response_node(&filter, hz);
+    let at = xy(x, 1. - y);
     window.paint_quad(
         gpui::fill(
             Bounds::new(
@@ -1015,45 +1281,46 @@ fn paint_response(
 }
 
 fn contour(env: wt::Envelope, color: u32, tag: &'static str) -> Div {
-    div().size_full().debug_selector(move || tag.into()).child(
-        canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let cycle = env.attack + env.decay;
-                let gate = if env.looping && cycle > 0 {
-                    cycle * 2
-                } else {
-                    cycle + (cycle + env.release).max(4) / 4
-                };
-                let total = gate + env.release;
-                let mut path = PathBuilder::stroke(px(1.7));
-                let level = env.held(gate);
-                for i in 0..=256 {
-                    let frame = total * i / 256;
-                    let value = if frame < gate {
-                        env.held(frame)
-                    } else {
-                        env.released(level, frame - gate)
-                    };
-                    let at = point(
-                        bounds.origin.x + px(3.) + (bounds.size.width - px(6.)) * (i as f32 / 256.),
-                        bounds.origin.y
-                            + px(4.)
-                            + (bounds.size.height - px(8.)) * (1. - value as f32),
-                    );
-                    if i == 0 {
-                        path.move_to(at)
-                    } else {
-                        path.line_to(at)
+    div()
+        .size_full()
+        .relative()
+        .debug_selector(move || tag.into())
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let mut path = PathBuilder::stroke(px(1.7));
+                    let inset = ENVELOPE_INSET;
+                    for (i, [x, y]) in envelope_points(env).enumerate() {
+                        let at = point(
+                            bounds.origin.x
+                                + inset.width
+                                + (bounds.size.width - inset.width * 2.) * x,
+                            bounds.origin.y
+                                + inset.height
+                                + (bounds.size.height - inset.height * 2.) * (1. - y),
+                        );
+                        if i == 0 {
+                            path.move_to(at)
+                        } else {
+                            path.line_to(at)
+                        }
                     }
-                }
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, rgb(color));
-                }
-            },
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgb(color));
+                    }
+                },
+            )
+            .size_full(),
         )
-        .size_full(),
-    )
+}
+
+/// The scan window's share of the imported sample.
+fn scan_width(view: &EditorView, device: &hex_project::Device, size: u16) -> Option<f64> {
+    let project = &view.state.as_ref()?.project;
+    let reference = device.state().asset_references().first()?;
+    let frames = project.device_asset(reference.asset)?.source_frames();
+    Some(f64::from(size) / frames.max(1) as f64)
 }
 
 /// Show the cached original, highlighting the span covered by the scan window.
@@ -1063,6 +1330,7 @@ fn sample_graph(
     size: u16,
     position: f32,
     tag: &'static str,
+    live: Option<Div>,
 ) -> Div {
     use crate::editor::overview_waveform;
     let Some((state, asset)) = view.state.as_ref().and_then(|state| {
@@ -1096,17 +1364,26 @@ fn sample_graph(
                 .child(theme::text(name.as_ref())),
         )
         .child(
-            overview_waveform::render(
-                overview_waveform::Source::Sampler {
-                    table: state.source_overviews.clone(),
-                    asset: asset.id(),
-                },
-                view.timeline_caches.overview_waveform_cache.clone(),
-                Some((start, start + width)),
-            )
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .debug_selector(move || tag.into()),
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .child(
+                    overview_waveform::render(
+                        overview_waveform::Source::Sampler {
+                            table: state.source_overviews.clone(),
+                            asset: asset.id(),
+                        },
+                        view.timeline_caches.overview_waveform_cache.clone(),
+                        Some((start, start + width)),
+                    )
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .debug_selector(move || tag.into()),
+                )
+                .children(live),
         )
 }

@@ -20,9 +20,9 @@ listed gap update this page.
 
 - One control: `modulators::target_overlay`, or `mixer_target_overlay` for the
   mixer. Both include modulators on other devices.
-- A display drawn from a whole device: `modulators::live::modulated_state`
-  returns the device state as modulated right now. Build the display's live
-  layer from it on each meter tick and update only that display's own view.
+- A display drawn from a whole device: `modulators::live_shape`. Use `overlay`
+  or `placed` for a drawn shape and `follow_graph` for a `ResponseGraph`. Both
+  take one function from device state to picture, and update only their own view.
 - Selection: `modulators::affected_parameters` and `affected_color`.
 
 ## Checked on 2026-12-25
@@ -41,10 +41,16 @@ is drawn on the assignment row in the modulator panel.
 
 Not checked: drum pad sampler fields, if a pad can be modulated at all.
 
-Gaps for displays, each drawn from the user's settings only:
+Displays with a setting that can be modulated draw the audible shape over the
+user's own:
 
-- Filter curve, Compressor curve, Gate thresholds
-- Overdrive and Delay filter graphs, Operator filter and envelopes
-- Saturator, Peak, Kiln and Rattle shapes
-- Auto Pan and Shifter LFO shapes, Reverb plots
-- Wavetable graphs, Dyadra envelopes, Sampler overview and envelope
+- Filter, Compressor, Gate, Overdrive, Saturator, Kiln and Rattle
+- Auto Pan and Shifter LFO shapes, Reverb decay
+- Operator filter, envelopes and LFO
+- Wavetable graphs, Dyadra envelopes, Sampler region and envelope
+
+No modulator can be assigned to the settings behind the Clipper and Transient
+Shaper shapes, the Delay filter, the Reverb input filter and the Operator
+harmonics, so those displays have nothing to follow.
+
+Gaps for displays: none.

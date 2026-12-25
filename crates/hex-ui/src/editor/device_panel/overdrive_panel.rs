@@ -1,4 +1,5 @@
 //! Compact Overdrive panel with interactive X/Y bandpass display and shared Lattice dials.
+use super::modulators::live_shape;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     effect_preview, effective_parameter_value, finalize_controls_except_graph,
@@ -349,7 +350,24 @@ fn graph_entity(
     entity.update(cx, |graph, cx| {
         let _ = graph.set_model(model, style, cx);
     });
-    container = container.child(entity);
+    let rate = view
+        .state
+        .as_ref()
+        .map_or(48_000, |state| state.project.sample_rate());
+    let follower = live_shape::follow_graph(
+        view,
+        cx,
+        live_shape::Subject::effect(device, &device_view.parameters),
+        &entity,
+        move |state| {
+            let response =
+                hex_devices::device_previews::native_overdrive_filter_response(state, rate).ok()?;
+            let value = |id| live_shape::float(state, NativeDeviceClass::Effect, id);
+            let node = [freq_to_x(value(FREQUENCY)?), bw_to_y(value(BANDWIDTH)?)];
+            Some((response.points.to_vec(), vec![(1, node)]))
+        },
+    );
+    container = container.relative().child(entity).children(follower);
     container
 }
 
