@@ -32,6 +32,9 @@ struct SinkState {
     begun: AtomicU64,
     confirmed: AtomicU64,
     finished: AtomicU64,
+    /// While playing, no stopped fence exists and the callback refuses every
+    /// new graph, so the worker stays on this installed program.
+    refusing_while_playing: AtomicU64,
 }
 
 struct StoppedForeignHistorySink {
@@ -53,6 +56,22 @@ impl WorkerAudioSink for StoppedForeignHistorySink {
         true
     }
     fn resident_publication_readiness(&mut self) -> ResidentPublicationReadiness {
+        if self.state.refusing_while_playing.load(Ordering::Acquire) != 0 {
+            let submission = self.state.latest_submission.lock().unwrap().unwrap();
+            let applied_revision = self.state.applied_revision.load(Ordering::Acquire);
+            return if submission.audio_revision == applied_revision {
+                ResidentPublicationReadiness::Applied {
+                    submission,
+                    publication_in_flight: false,
+                }
+            } else {
+                ResidentPublicationReadiness::Refused {
+                    submission,
+                    applied_revision,
+                    publication_in_flight: false,
+                }
+            };
+        }
         if let Some((submission, applied_revision)) = *self.state.refused_submission.lock().unwrap()
         {
             return ResidentPublicationReadiness::Refused {
@@ -108,6 +127,9 @@ impl WorkerAudioSink for StoppedForeignHistorySink {
         predecessor: ResidentGraphSubmission,
         successor: hex_engine::AudioSourceContext,
     ) -> Result<bool, String> {
+        if self.state.refusing_while_playing.load(Ordering::Acquire) != 0 {
+            return Ok(false);
+        }
         let mut fenced = self.state.fenced.lock().unwrap();
         if fenced.is_some() {
             return Err("stopped vst3 history fence is already held".into());
@@ -162,6 +184,11 @@ impl WorkerAudioSink for StoppedForeignHistorySink {
         binding: ForeignProcessorBinding,
     ) -> hex_engine::ForeignProgramFrontier {
         assert_eq!(binding, self.binding);
+        if let Some(installed) =
+            NonZeroU64::new(self.state.refusing_while_playing.load(Ordering::Acquire))
+        {
+            return hex_engine::ForeignProgramFrontier::Program(installed);
+        }
         if self.state.fenced.lock().unwrap().is_some() {
             hex_engine::ForeignProgramFrontier::Stopped {
                 open_quantum: None,
@@ -617,4 +644,45 @@ fn vst3_lane_drag_prepares_a_reversible_preview_for_the_running_effect() {
     wait(&|| state.curve_cleared.load(Ordering::Acquire));
     assert_eq!(state.next_audio_revision.load(Ordering::Acquire), revision);
     assert_eq!(state.program_revision.load(Ordering::Acquire), program);
+}
+
+/// The callback can refuse a graph after its edit has committed. Later edits
+/// must be prepared against the graph that still plays. Otherwise each refused
+/// program joins the history until the edits themselves fail.
+#[test]
+fn edits_after_refused_audio_updates_keep_preparing_against_the_playing_graph() {
+    let (project, child, _, device) = build_group_track_with_automated_vst3();
+    let dir = crate::test_temp::TempDir::new("hex-refused-foreign-history");
+    let (service, sink_state, _) = open_automated_effect(&project, child, device, &dir);
+    let settled = sink_state.latest_submission.lock().unwrap().unwrap();
+    sink_state
+        .applied_revision
+        .store(settled.audio_revision, Ordering::Release);
+    sink_state.refusing_while_playing.store(
+        sink_state.program_revision.load(Ordering::Acquire),
+        Ordering::Release,
+    );
+
+    for step in 1..=24_u64 {
+        // Each lane edit compiles a new program for the running worker.
+        service
+            .submit(Request::Edit(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: DeviceAutomationTarget::Vst3 { parameter: 7 },
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(step as f32 / 100.0).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    }],
+                },
+            )))
+            .unwrap();
+        let edited = next_event(&service);
+        assert!(
+            edited.error.is_none(),
+            "edit {step} failed: {:?}",
+            edited.error
+        );
+    }
 }

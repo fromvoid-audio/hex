@@ -831,13 +831,17 @@ fn moving_the_loop_while_playing_keeps_audio_updating_beside_another_plugin() {
     );
 
     // Set the loop, move it while enabled, set another range with the loop
-    // switched off, switch that loop on, then solo the track.
+    // switched off, switch that loop on, change the tempo, then solo the track.
     let edits = [
         None,
         Some(loop_region(9000, 13_000)),
         Some(set_loop(20_000, 24_000, false)),
         Some(set_loop(30_000, 34_000, false)),
         Some(Command::from(hex_project::TrackCommand::ToggleLoopRegion)),
+        Some(Command::from(hex_project::TrackCommand::SetTempoPoint {
+            beat: BeatTime::ZERO,
+            tempo: hex_project::Tempo::new(130_000_000).unwrap(),
+        })),
         Some(Command::from(hex_project::TrackCommand::ToggleSolo {
             track,
             exclusive: true,
@@ -848,11 +852,9 @@ fn moving_the_loop_while_playing_keeps_audio_updating_beside_another_plugin() {
             editor.execute(edit).unwrap();
         }
         let project = editor.project().clone();
-        let keeps_worker = effect_edit(&project).same_authored_plugin_program(
-            &effect_edit(&previous_project),
-            automated.value(),
-            Some(16),
-        );
+        let (edit, before) = (effect_edit(&project), effect_edit(&previous_project));
+        let keeps_worker = edit.same_authored_plugin_program(&before, automated.value(), Some(16))
+            || edit.retimes_existing_authored_effect(&before, automated.value());
         let candidate = Arc::new(
             compile(&project, if keeps_worker { 1 } else { 2 }, index as u64 + 2)
                 .with_foreign_program_history_from(&previous, |_| ForeignProgramFrontier::Unknown)

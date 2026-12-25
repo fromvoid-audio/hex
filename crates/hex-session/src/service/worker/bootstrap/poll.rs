@@ -223,7 +223,7 @@ impl WorkerLoop {
                 }
                 resident_audio::poll_pending(
                     session,
-                    resident_snapshot.as_ref(),
+                    resident_snapshot.as_mut(),
                     audio.as_deref_mut(),
                     export_lane.admission_with_resident_owners(
                         compiled.as_ref().map(|(_, p)| {
@@ -345,7 +345,7 @@ impl WorkerLoopCore {
         }
         resident_audio::poll_pending(
             &self.doc.session,
-            self.media.resident_snapshot.as_ref(),
+            self.media.resident_snapshot.as_mut(),
             audio.as_deref_mut(),
             self.lanes.export_lane.admission_with_resident_owners(
                 self.media.compiled.as_ref().map(|(_, p)| {

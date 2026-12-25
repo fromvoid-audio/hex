@@ -46,7 +46,14 @@ pub(super) struct Snapshot {
     pub(super) prepared_context: hex_engine::AudioSourceContext,
     /// Latest submission of this exact prepared owner; never an application ACK.
     pub(super) submission: Option<ResidentGraphSubmission>,
+    /// First submission of this owner. A seek can submit it again, and only a
+    /// callback that stayed before all of them never installed it.
+    pub(super) first_submission: Option<ResidentGraphSubmission>,
     pub(super) prepared: Arc<PreparedRevision>,
+    /// Graph whose foreign programs this one continues. It keeps playing if
+    /// the callback refuses this one, so the next edit must continue it too.
+    /// Released once this graph is installed.
+    pub(super) continues: Option<Arc<PreparedRevision>>,
     pub(super) resources: PreparedDeviceResources,
     pub(super) inputs: RuntimeInputs,
     pub(super) file_sources: Option<ResidentFileSet>,
@@ -75,6 +82,36 @@ impl Snapshot {
         };
         if self.submission != next {
             self.submission = next;
+        }
+        if self.first_submission.is_none_or(|first| {
+            next.is_some_and(|next| next.output_identity != first.output_identity)
+        }) {
+            self.first_submission = next;
+        }
+    }
+
+    /// Graph that a new edit must continue: this one, unless the callback
+    /// refused it and still plays its predecessor.
+    pub(super) fn playing_graph(
+        &self,
+        readiness: ResidentPublicationReadiness,
+    ) -> &Arc<PreparedRevision> {
+        self.continues
+            .as_ref()
+            .filter(|_| {
+                self.first_submission
+                    .is_some_and(|first| first.was_refused(readiness))
+            })
+            .unwrap_or(&self.prepared)
+    }
+
+    fn release_installed_predecessor(&mut self, sink: &mut dyn WorkerAudioSink) {
+        if self.continues.is_some()
+            && self.submission.is_some_and(|submission| {
+                submission.matches_applied(sink.resident_publication_readiness())
+            })
+        {
+            self.continues = None;
         }
     }
     pub(super) fn include_file_sources<'a>(
