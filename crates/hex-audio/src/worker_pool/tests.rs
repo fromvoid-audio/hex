@@ -48,7 +48,7 @@ fn dense_revision_of(
             .collect();
         media.insert(asset, Audio::new(RATE, frames).unwrap());
         for state in [
-            hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
+            hex_devices::eq::test_support::banded_state(),
             hex_devices::filter::DEFINITION.default_state().unwrap(),
             hex_devices::compressor::COMPRESSOR_DEFINITION
                 .default_state()
@@ -1412,7 +1412,7 @@ fn setup_streamed_callback(
         );
         definitions.push(def);
         for state in [
-            hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
+            hex_devices::eq::test_support::banded_state(),
             hex_devices::filter::DEFINITION.default_state().unwrap(),
             hex_devices::compressor::COMPRESSOR_DEFINITION
                 .default_state()
@@ -1674,7 +1674,7 @@ fn benchmark_48_track_wave_pool_release() {
                 .collect();
             media.insert(asset, Audio::new(RATE, frames).unwrap());
             let mut states = vec![
-                hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
+                hex_devices::eq::test_support::banded_state(),
                 hex_devices::filter::DEFINITION.default_state().unwrap(),
                 hex_devices::compressor::COMPRESSOR_DEFINITION
                     .default_state()

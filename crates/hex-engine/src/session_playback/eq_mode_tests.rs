@@ -1,24 +1,24 @@
 use super::*;
-use hex_devices::eq8::{EQ8_DEFINITION, parameter};
+use hex_devices::eq::{EQ_DEFINITION, test_support as parameter};
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 use hex_project::DeviceSnapshot;
 
-fn eq8_state(mode: u32) -> hex_lattice_contract::NativeDeviceState {
-    let mut state = EQ8_DEFINITION.default_state().expect("default eq8");
+fn eq_state(mode: u32) -> hex_lattice_contract::NativeDeviceState {
+    let mut state = hex_devices::eq::test_support::banded_state();
     for (id, value) in [
         (parameter::enabled(0, 0), ParameterValue::Bool(true)),
         (parameter::frequency(0, 0), ParameterValue::Float(262.0)),
         (parameter::gain(0, 0), ParameterValue::Float(12.0)),
         (parameter::MODE, ParameterValue::Choice(mode)),
     ] {
-        state = EQ8_DEFINITION
+        state = EQ_DEFINITION
             .patch_parameter(&state, id, value)
-            .expect("valid eq8 parameter");
+            .expect("valid eq parameter");
     }
     state
 }
 
-fn project_with_eq8(mode: u32) -> Project {
+fn project_with_eq(mode: u32) -> Project {
     let mut snapshot = project(1.0, 0, 8 << 32).snapshot();
     let device = snapshot.next_id;
     snapshot.next_id = device + 1;
@@ -29,9 +29,9 @@ fn project_with_eq8(mode: u32) -> Project {
         comparison: None,
         id: device,
         bypassed: false,
-        state: eq8_state(mode),
+        state: eq_state(mode),
     });
-    Project::from_snapshot(snapshot).expect("valid eq8 project")
+    Project::from_snapshot(snapshot).expect("valid eq project")
 }
 
 fn largest_step(frames: &[[f32; 2]]) -> f32 {
@@ -42,9 +42,9 @@ fn largest_step(frames: &[[f32; 2]]) -> f32 {
 }
 
 #[test]
-fn live_eq8_bypass_inherits_sounding_filter_without_detached_tail_or_click() {
+fn live_eq_bypass_inherits_sounding_filter_without_detached_tail_or_click() {
     let table = Arc::new(hex_devices::SineTable::new());
-    let original = project_with_eq8(0);
+    let original = project_with_eq(0);
     let original_revision = revision(&original, Arc::clone(&table));
     let mut previous = SessionPlayback::new(Arc::clone(&original_revision)).unwrap();
     previous.apply(SessionPlaybackCommand::Play).unwrap();
@@ -83,7 +83,7 @@ fn live_eq8_bypass_inherits_sounding_filter_without_detached_tail_or_click() {
 fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continuity() {
     for owner in 0..3 {
         let table = Arc::new(hex_devices::SineTable::new());
-        let mut snapshot = project_with_eq8(0).snapshot();
+        let mut snapshot = project_with_eq(0).snapshot();
         if owner != 0 {
             let device = snapshot.tracks[0].devices.remove(0);
             if owner == 1 {
@@ -120,9 +120,9 @@ fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continui
             1 => original.return_tracks()[0].devices()[0].id(),
             _ => original.main_devices()[0].id(),
         };
-        let edited_state = EQ8_DEFINITION
+        let edited_state = EQ_DEFINITION
             .patch_parameter(
-                &eq8_state(0),
+                &eq_state(0),
                 parameter::gain(0, 0),
                 ParameterValue::Float(-12.0),
             )
@@ -166,9 +166,9 @@ fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continui
             boundary <= steady * 1.5,
             "combined change step {boundary}, steady {steady}"
         );
-        let interim_state = EQ8_DEFINITION
+        let interim_state = EQ_DEFINITION
             .patch_parameter(
-                &eq8_state(0),
+                &eq_state(0),
                 parameter::gain(0, 0),
                 ParameterValue::Float(-6.0),
             )
@@ -207,9 +207,9 @@ fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continui
             edit_step <= steady * 1.5,
             "owner {owner}: bypass-ramp edit step {edit_step}, steady {steady}"
         );
-        let edited_state = EQ8_DEFINITION
+        let edited_state = EQ_DEFINITION
             .patch_parameter(
-                &eq8_state(0),
+                &eq_state(0),
                 parameter::gain(0, 0),
                 ParameterValue::Float(6.0),
             )
@@ -256,7 +256,7 @@ fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continui
     }
 }
 
-/// Prepare the editor's project after switching the EQ8 to `mode`.
+/// Prepare the editor's project after switching the EQ to `mode`.
 fn switch_mode(
     editor: &mut Editor,
     mode: u32,
@@ -268,7 +268,7 @@ fn switch_mode(
         .execute(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceState {
                 device,
-                state: eq8_state(mode),
+                state: eq_state(mode),
             },
         ))
         .expect("switch mode");
@@ -283,15 +283,15 @@ fn switch_mode(
     )
 }
 
-/// Pulse #4106: a second EQ8 mode switch while the first is still fading finds
+/// Pulse #4106: a second EQ mode switch while the first is still fading finds
 /// the device's single fade branch full. The whole handoff is refused as
 /// transiently busy with the predecessor intact (no detached tail, no dropped
 /// routing); once the predecessor renders through the fade, the retry is
 /// admitted and the output stays continuous across both switches.
 #[test]
-fn eq8_second_mode_switch_defers_until_the_first_fade_drains() {
+fn eq_second_mode_switch_defers_until_the_first_fade_drains() {
     let table = Arc::new(hex_devices::SineTable::new());
-    let original = project_with_eq8(0);
+    let original = project_with_eq(0);
     let original_revision = revision(&original, Arc::clone(&table));
     let mut first = SessionPlayback::new(Arc::clone(&original_revision)).expect("first");
     first.apply(SessionPlaybackCommand::Play).expect("play");
@@ -346,13 +346,13 @@ fn eq8_second_mode_switch_defers_until_the_first_fade_drains() {
     );
 }
 
-/// Pulse #4106: a live EQ8 stereo to mid/side switch retargets the playing
+/// Pulse #4106: a live EQ stereo to mid/side switch retargets the playing
 /// chain and crossfades inside it. Before, the refused retarget detached the
 /// old EQ as a ringing tail beside a fresh, empty EQ, and the output stepped.
 #[test]
-fn eq8_mode_switch_retargets_live_chain_without_a_detached_tail() {
+fn eq_mode_switch_retargets_live_chain_without_a_detached_tail() {
     let table = Arc::new(hex_devices::SineTable::new());
-    let original = project_with_eq8(0);
+    let original = project_with_eq(0);
     let original_revision = revision(&original, Arc::clone(&table));
     let mut previous = SessionPlayback::new(Arc::clone(&original_revision)).expect("previous");
     previous
@@ -368,7 +368,7 @@ fn eq8_mode_switch_retargets_live_chain_without_a_detached_tail() {
         .execute(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceState {
                 device,
-                state: eq8_state(2),
+                state: eq_state(2),
             },
         ))
         .expect("switch mode");

@@ -270,33 +270,33 @@ fn automated_saturator_callback_publication_and_late_failure_retry_are_allocatio
         .map_err(|_| "saturator allocation probe panicked")?
         .map_err(Into::into)
 }
-/// Pulse #4106: an EQ8 stereo to mid/side switch during playback hands the
+/// Pulse #4106: an EQ stereo to mid/side switch during playback hands the
 /// outgoing routing to a fixed inline crossfade. A second (mid/side to
 /// left/right) switch published while that fade runs is deferred as busy by the
 /// callback and admitted once the fade drains. The handoffs, the deferral and
 /// the crossfading callback blocks allocate and free nothing.
 #[test]
-fn eq8_channel_mode_switch_crossfade_is_allocation_free() -> Result<(), Box<dyn Error>> {
+fn eq_channel_mode_switch_crossfade_is_allocation_free() -> Result<(), Box<dyn Error>> {
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
-        .spawn(|| run_eq8_mode_switch_probe().map_err(|e| e.to_string()))?
+        .spawn(|| run_eq_mode_switch_probe().map_err(|e| e.to_string()))?
         .join()
-        .map_err(|_| "eq8 mode switch allocation probe panicked")?
+        .map_err(|_| "eq mode switch allocation probe panicked")?
         .map_err(Into::into)
 }
-fn run_eq8_mode_switch_probe() -> Result<(), Box<dyn Error>> {
-    use hex_devices::eq8::{EQ8_DEFINITION, parameter};
+fn run_eq_mode_switch_probe() -> Result<(), Box<dyn Error>> {
+    use hex_devices::eq::{EQ_DEFINITION, test_support as parameter};
     use hex_lattice_contract::NativeDeviceMetadata;
     let (project, track, _) = source()?;
     let mut editor = Editor::new(project, 16)?;
     let device = editor.project().track(track).ok_or("track")?.devices()[0].id();
-    let mut state = EQ8_DEFINITION.default_state()?;
+    let mut state = hex_devices::eq::test_support::banded_state();
     for (id, value) in [
         (parameter::enabled(0, 0), ParameterValue::Bool(true)),
         (parameter::frequency(0, 0), ParameterValue::Float(1_000.0)),
         (parameter::gain(0, 0), ParameterValue::Float(12.0)),
     ] {
-        state = EQ8_DEFINITION.patch_parameter(&state, id, value)?;
+        state = EQ_DEFINITION.patch_parameter(&state, id, value)?;
     }
     editor.execute(Command::from(
         hex_project::DeviceCommand::ReplaceDeviceState {
@@ -319,7 +319,7 @@ fn run_eq8_mode_switch_probe() -> Result<(), Box<dyn Error>> {
     editor.execute(Command::from(
         hex_project::DeviceCommand::ReplaceDeviceState {
             device,
-            state: EQ8_DEFINITION.patch_parameter(
+            state: EQ_DEFINITION.patch_parameter(
                 &state,
                 parameter::MODE,
                 ParameterValue::Choice(2),
@@ -338,7 +338,7 @@ fn run_eq8_mode_switch_probe() -> Result<(), Box<dyn Error>> {
     editor.execute(Command::from(
         hex_project::DeviceCommand::ReplaceDeviceState {
             device,
-            state: EQ8_DEFINITION.patch_parameter(
+            state: EQ_DEFINITION.patch_parameter(
                 &state,
                 parameter::MODE,
                 ParameterValue::Choice(1),

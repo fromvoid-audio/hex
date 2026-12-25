@@ -129,7 +129,7 @@ class DevicePackageBuilderTests(unittest.TestCase):
             stage = root / "stage.app"
             (stage / "Contents" / "Resources").mkdir(parents=True)
             evidence = delivery.stage_factory_devices(stage, factory_dir)
-            self.assertEqual(evidence["count"], 11)
+            self.assertEqual(evidence["count"], 10)
             self.assertEqual(evidence["publisher_id"], "hex.factory")
             self.assertEqual(evidence["resource_dir"], "Contents/Resources/factory-devices")
             dest = stage / "Contents" / "Resources" / "factory-devices"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Offline builder for the complete 11-device Hex factory `.hexdevice` library (#3004).
+"""Offline builder for the complete 10-device Hex factory `.hexdevice` library (#3004).
 
-Compiles and packages all eleven native factory devices (7 audio effects + 4 instruments)
+Compiles and packages all ten native factory devices (6 audio effects + 4 instruments)
 using the exact same `scripts/build_device_package.py` pipeline and pinned C ABI v1 header
 as any third-party package, emitting deterministic `.hexdevice` archives, receipts, and a
 `factory-library-manifest.json` index with zero network access.
@@ -55,7 +55,7 @@ SINE_CAPS = (
 SAMPLER_CAPS = SINE_CAPS | CAP_BORROWED_RESOURCES
 
 FACTORY_DEVICES: list[dict[str, Any]] = [
-    # 7 stock audio effects
+    # 6 stock audio effects
     {
         "source": "utility_v1.c",
         "type_id": "hex.pkg.utility",
@@ -101,14 +101,6 @@ FACTORY_DEVICES: list[dict[str, Any]] = [
         "type_id": "hex.pkg.eq",
         "display_name": "eq",
         "filename": "hex.pkg.eq.hexdevice",
-        "device_kind": 1,
-        "capabilities": EFFECT_BASE_CAPS,
-    },
-    {
-        "source": "eq8_v1.c",
-        "type_id": "hex.pkg.eq8",
-        "display_name": "eq8",
-        "filename": "hex.pkg.eq8.hexdevice",
         "device_kind": 1,
         "capabilities": EFFECT_BASE_CAPS,
     },
@@ -223,7 +215,7 @@ def build_factory_library(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build offline 11-device Hex factory .hexdevice library")
+    parser = argparse.ArgumentParser(description="Build offline 10-device Hex factory .hexdevice library")
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--version", default="1.0.0")
     parser.add_argument("--auth-token", required=True)

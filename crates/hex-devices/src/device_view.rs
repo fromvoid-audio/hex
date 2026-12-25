@@ -495,7 +495,6 @@ fn catalog_entries<D: NativeDeviceMetadata + ?Sized>(
 ) -> Result<Vec<NativeDeviceCatalogEntry>, DeviceViewError> {
     definitions
         .iter()
-        .filter(|definition| definition.type_id().as_str() != Ok("hex.eq8"))
         .map(|definition| {
             let type_id = definition.type_id();
             let ports = definition.ports();
@@ -589,9 +588,7 @@ pub fn native_device_view_for_class(
             if panel != state.type_id()
                 && matches!(
                     panel,
-                    crate::limiter::TYPE_ID
-                        | crate::reverb::REVERB_TYPE_ID
-                        | crate::eq8::EQ8_TYPE_ID
+                    crate::limiter::TYPE_ID | crate::reverb::REVERB_TYPE_ID
                 )
             {
                 let stock = registry

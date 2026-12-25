@@ -1,4 +1,4 @@
-//! Headless EQ8 audition lease timing and PCM oracles; no CPAL device or UI.
+//! Headless EQ audition lease timing and PCM oracles; no CPAL device or UI.
 use hex_audio::prepared;
 use hex_devices::SineTable;
 use hex_engine::{PreparedRevision, ProcessorAuditionSelection, playback::Playback};
@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         [] => (128, DEFAULT_SAMPLES),
         [block] => (block.parse::<usize>()?, DEFAULT_SAMPLES),
         [block, samples] => (block.parse::<usize>()?, samples.parse::<usize>()?),
-        _ => return Err("usage: profile_eq8_audition [128|256] [sample count]".into()),
+        _ => return Err("usage: profile_eq_audition [128|256] [sample count]".into()),
     };
     if !matches!(block, 128 | 256) || !(100..=MAX_SAMPLES).contains(&samples) {
         return Err(
@@ -43,9 +43,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    let (revision, track_id, eq8) = fixture()?;
+    let (revision, track_id, eq) = fixture()?;
     for mode in [Mode::Normal, Mode::Held, Mode::Released, Mode::Cancelled] {
-        run(mode, Arc::clone(&revision), track_id, eq8, block, samples)?;
+        run(mode, Arc::clone(&revision), track_id, eq, block, samples)?;
     }
     Ok(())
 }
@@ -68,10 +68,7 @@ fn fixture() -> Result<(Arc<PreparedRevision>, u64, DeviceId), Box<dyn Error>> {
             )?,
         },
     ))?;
-    let mut state = hex_engine::default_native_device_state_for_class(
-        hex_engine::NativeDeviceClass::Effect,
-        DeviceTypeId::from_static("hex.eq8"),
-    )?;
+    let mut state = hex_devices::eq::test_support::banded_state();
     for (id, value) in [
         (1, ParameterValue::Bool(true)),
         (3, ParameterValue::Float(1_200.0)),
@@ -90,14 +87,14 @@ fn fixture() -> Result<(Arc<PreparedRevision>, u64, DeviceId), Box<dyn Error>> {
             value,
         )?;
     }
-    let Created::Device(eq8) =
+    let Created::Device(eq) =
         editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
         }))?
     else {
-        return Err("eq8 insertion returned another object".into());
+        return Err("eq insertion returned another object".into());
     };
     let Created::Clip(clip) =
         editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -124,7 +121,7 @@ fn fixture() -> Result<(Arc<PreparedRevision>, u64, DeviceId), Box<dyn Error>> {
             None,
         )?),
         track.value(),
-        eq8,
+        eq,
     ))
 }
 
@@ -154,7 +151,7 @@ fn run(
     let identity = hex_engine::PostNodeIdentity::new(
         hex_engine::ProcessorChainOwner::Track(track_id),
         device.value(),
-        DeviceTypeId::from_static("hex.eq8"),
+        DeviceTypeId::from_static("hex.eq"),
     );
     let selection = ProcessorAuditionSelection { index: 0, lane: 0 };
     if !matches!(mode, Mode::Normal) {

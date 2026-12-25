@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Shared device fixtures for the tests of other crates.
+test-support = []
+
 [dependencies]
 hex-dsp = { path = "../hex-dsp" }
 hex-lattice = { path = "../hex-lattice" }

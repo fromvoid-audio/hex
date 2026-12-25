@@ -542,11 +542,7 @@ fn eq_eight_processes_on_regular_and_return_device_chains() {
     );
     let dry = rendered(&mut { note_event });
 
-    let mut eq = hex_engine::default_native_device_state_for_class(
-        NativeDeviceClass::Effect,
-        DeviceTypeId::from_static("hex.eq8"),
-    )
-    .expect("eq eight default state");
+    let mut eq = hex_devices::eq::test_support::banded_state();
     for (parameter, value) in [
         (ParameterId::from_static(1), ParameterValue::Bool(true)),
         (ParameterId::from_static(3), ParameterValue::Float(261.6)),

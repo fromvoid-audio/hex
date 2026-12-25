@@ -16,7 +16,7 @@ mod compressor_modulation_tests;
 mod delay_storage_tests;
 mod draft;
 #[cfg(test)]
-mod eq8_storage_tests;
+mod eq_modulation_tests;
 #[cfg(test)]
 mod eq_storage_tests;
 #[cfg(test)]

@@ -434,8 +434,8 @@ fn paired_commit_is_atomic_and_undoes_as_one_state_change() {
     let hex_project::Created::Track(track) = created_track else {
         panic!("track command returned an unexpected object");
     };
-    let eq8_type = DeviceTypeId::new("hex.eq8").unwrap();
-    let state = hex_engine::default_native_device_state(eq8_type).unwrap();
+    let eq_type = DeviceTypeId::new("hex.eq").unwrap();
+    let state = hex_engine::default_native_device_state(eq_type).unwrap();
     let (created_device, prepared) = session
         .command_prepared_revision(
             hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
@@ -688,7 +688,7 @@ fn paired_worker_skips_unchanged_pair_until_change_rebase_or_owner_loss() {
         panic!("track");
     };
     let state =
-        hex_engine::default_native_device_state(DeviceTypeId::new("hex.eq8").unwrap()).unwrap();
+        hex_engine::default_native_device_state(DeviceTypeId::new("hex.eq").unwrap()).unwrap();
     let (hex_project::Created::Device(device), prepared) = session
         .command_prepared_revision(
             hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {

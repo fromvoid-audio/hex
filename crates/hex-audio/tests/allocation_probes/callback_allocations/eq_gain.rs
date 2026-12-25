@@ -1,26 +1,25 @@
-//! EQ8 uses ordinary publication, shared lane evaluation and runtime custody.
+//! EQ uses ordinary publication, shared lane evaluation and runtime custody.
 use super::*;
-use hex_devices::eq8::{EQ8_TYPE_ID, parameter as p};
+use hex_devices::eq::{EQ_TYPE_ID, test_support as p};
 use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue};
 
 #[test]
-fn eq8_gain_automation_callback_publication_history_and_save_reopen() -> Result<(), Box<dyn Error>>
-{
-    eq8_gain_callback(false)
+fn eq_gain_automation_callback_publication_history_and_save_reopen() -> Result<(), Box<dyn Error>> {
+    eq_gain_callback(false)
 }
 
 #[test]
-fn eq8_gain_and_band_modulation_with_automation_publication_is_allocation_free()
+fn eq_gain_and_band_modulation_with_automation_publication_is_allocation_free()
 -> Result<(), Box<dyn Error>> {
-    eq8_gain_callback(true)
+    eq_gain_callback(true)
 }
 
-fn eq8_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
+fn eq_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
     let Created::Imported { track, asset, .. } = editor.execute(Command::from(
         hex_project::ClipCommand::ImportPreparedAudioTrack {
-            name: "eq8_gain automation".into(),
-            path: "memory/eq8_gain.wav".into(),
+            name: "eq_gain automation".into(),
+            path: "memory/eq_gain.wav".into(),
             source_sample_rate: RATE,
             source_frames: (BLOCK * 3) as u64,
             playback_frames: (BLOCK * 3) as u64,
@@ -36,13 +35,13 @@ fn eq8_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
             before: None,
             state: {
                 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
-                let state = hex_engine::default_native_device_state(EQ8_TYPE_ID)?;
-                let state = hex_devices::eq8::EQ8_DEFINITION.patch_parameter(
+                let state = hex_devices::eq::test_support::banded_state();
+                let state = hex_devices::eq::EQ_DEFINITION.patch_parameter(
                     &state,
                     p::enabled(0, 1),
                     ParameterValue::Bool(true),
                 )?;
-                hex_devices::eq8::EQ8_DEFINITION.patch_parameter(
+                hex_devices::eq::EQ_DEFINITION.patch_parameter(
                     &state,
                     p::gain(0, 1),
                     ParameterValue::Float(6.0),
@@ -50,7 +49,7 @@ fn eq8_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
             },
         }))?
     else {
-        return Err("expected eq8_gain".into());
+        return Err("expected eq_gain".into());
     };
     let media = BTreeMap::from([(asset, Audio::new(RATE, vec![[0.0001, -0.0001]; BLOCK * 3])?)]);
     let lane = |value| -> Result<Command, hex_project::Invalid> {
@@ -104,7 +103,7 @@ fn eq8_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
                     source,
                     output: ModulationOutputId::MAIN,
                     destination: ModulationDestination::Device {
-                        device_type: EQ8_TYPE_ID,
+                        device_type: EQ_TYPE_ID,
                         target: DeviceAutomationTarget::Parameter(parameter),
                         vst3_class: None,
                     },
@@ -217,7 +216,7 @@ fn eq8_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
         },
     ))?;
     let temp_file = crate::common::TestTempFile::new(
-        &format!("hex-eq8_gain-automation-{with_modulation}"),
+        &format!("hex-eq_gain-automation-{with_modulation}"),
         "hex",
     );
     hex_storage::save_new(temp_file.path(), editor.project())?;

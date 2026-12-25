@@ -323,7 +323,7 @@ impl EqState {
         {
             return Err(DeviceContractError::MalformedState);
         }
-        DESCRIPTORS[201].validate(ParameterValue::Float(self.output_gain))?;
+        OUTPUT_GAIN_DESCRIPTOR.validate(ParameterValue::Float(self.output_gain))?;
         for (i, node) in self.nodes.iter().enumerate() {
             node.validate()?;
             if self.nodes[..i].iter().any(|n| n.id == node.id) {
@@ -364,20 +364,16 @@ impl EqState {
         state: &NativeDeviceState,
         first_id: u64,
     ) -> Result<Self, DeviceContractError> {
-        let old = decode(state)?;
+        let old = eq8::Eq8State::decode(state)?;
         let mut result = Self {
-            mode: match old.mode {
-                ChannelMode::Stereo => 0,
-                ChannelMode::LeftRight => 1,
-                ChannelMode::MidSide => 2,
-            },
+            mode: old.mode,
             output_gain: old.output_gain,
             ..Self::default()
         };
         for (bank, bands) in old.banks.iter().enumerate() {
             for (slot, band) in bands.iter().enumerate() {
                 let id = first_id
-                    .checked_add((bank * BAND_COUNT + slot) as u64)
+                    .checked_add((bank * eq8::BAND_COUNT + slot) as u64)
                     .ok_or(DeviceContractError::InvalidId)?;
                 let (kind, slope) = match band.kind {
                     0 => (NodeKind::Bell, 0),

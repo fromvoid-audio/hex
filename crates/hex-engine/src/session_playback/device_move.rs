@@ -379,12 +379,12 @@ mod tests {
                 gain: 0.3,
             }))
             .unwrap();
-        // Track 0 has 3 devices: EQ8, Compressor (moved), Utility.
+        // Track 0 has 3 devices: EQ, Compressor (moved), Utility.
         editor
             .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: tracks[0],
                 before: None,
-                state: hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
+                state: hex_devices::eq::test_support::banded_state(),
             }))
             .unwrap();
         let Created::Device(moved) = editor
@@ -408,12 +408,12 @@ mod tests {
                     .unwrap(),
             }))
             .unwrap();
-        // Track 1 already has 2 devices: EQ8, Reverb.
+        // Track 1 already has 2 devices: EQ, Reverb.
         editor
             .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: tracks[1],
                 before: None,
-                state: hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
+                state: hex_devices::eq::test_support::banded_state(),
             }))
             .unwrap();
         editor

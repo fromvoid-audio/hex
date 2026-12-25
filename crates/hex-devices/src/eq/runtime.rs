@@ -3,6 +3,26 @@ use hex_lattice::{NativeInstrumentClock, NativeProcessorAudition};
 
 mod automation;
 
+type Coefficients = hex_dsp::BiquadCoefficients;
+/// Up to four second-order sections, for the steepest cuts.
+type BandStages = [Coefficients; 4];
+
+fn quiet(value: f64) -> f64 {
+    hex_dsp::flush_below(value, hex_dsp::POWER_FLOOR)
+}
+
+fn finite_f32(value: f64) -> f32 {
+    if !value.is_finite() {
+        0.0
+    } else {
+        value.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
+    }
+}
+
+fn response_magnitude(coefficients: Coefficients, frequency_hz: f64, sample_rate: f64) -> f64 {
+    coefficients.magnitude_at_omega(std::f64::consts::TAU * frequency_hz / sample_rate)
+}
+
 const CADENCE: u64 = 64;
 
 fn scaled_cadence(sample_rate: u32) -> u64 {
@@ -257,10 +277,13 @@ impl hex_lattice::PreparedOwnedProcessorRuntime for PreparedEq {
         &self,
         id: ParameterId,
     ) -> Option<hex_lattice_contract::ParameterSemantics> {
-        if id == OUTPUT_GAIN {
-            return self
-                .supports_parameter_automation(id)
-                .then_some(OUTPUT_GAIN_SEMANTICS);
+        let shared = match id {
+            OUTPUT_GAIN => Some(OUTPUT_GAIN_SEMANTICS),
+            MODE => Some(MODE_SEMANTICS),
+            _ => None,
+        };
+        if shared.is_some() {
+            return shared.filter(|_| self.supports_parameter_automation(id));
         }
         let index = self
             .configuration

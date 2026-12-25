@@ -129,19 +129,6 @@ pub(super) fn prepare_processor_factory(
             Some(PreparedProcessorFactory::Owned(owner)),
             Some(declaration),
         ))
-    } else if migrated_type == hex_devices::eq8::EQ8_TYPE_ID {
-        let (owner, declaration) = OwnedShared::new_owned(
-            hex_devices::eq8::Eq8Definition::prepare_owned(configuration, rate, parameters)
-                .map_err(|_| AudioStorageError::UnsupportedGraph)?,
-        )
-        .into_owned_processor_parts_on_control();
-        declaration
-            .parts(&owner)
-            .ok_or(AudioStorageError::UnknownStorage)?;
-        Ok((
-            Some(PreparedProcessorFactory::Owned(owner)),
-            Some(declaration),
-        ))
     } else if migrated_type == hex_devices::reverb::REVERB_TYPE_ID {
         let (owner, declaration) = OwnedShared::new_owned(
             hex_devices::reverb::ReverbDefinition::prepare_owned_room_for_parameters(
@@ -197,8 +184,6 @@ pub(super) fn native_effect_metadata(
         Ok(&hex_devices::compressor::COMPRESSOR_DEFINITION)
     } else if migrated_type == EQ_TYPE_ID {
         Ok(&EQ_DEFINITION)
-    } else if migrated_type == hex_devices::eq8::EQ8_TYPE_ID {
-        Ok(&hex_devices::eq8::EQ8_DEFINITION)
     } else if migrated_type == hex_devices::eq_three::EQ_THREE_TYPE_ID {
         Ok(&hex_devices::eq_three::EQ_THREE_DEFINITION)
     } else if migrated_type == hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID {

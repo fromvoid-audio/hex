@@ -247,12 +247,12 @@ fn multi_track_multi_device_main_and_return_latency_floor_retains_until_stop() {
                 .unwrap(),
         }))
         .unwrap();
-    // Multi-device Main chain: EQ8 + 3.0 ms Limiter (144 frames).
+    // Multi-device Main chain: EQ + 3.0 ms Limiter (144 frames).
     editor
         .execute(Command::from(
             hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
-                state: hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
+                state: hex_devices::eq::test_support::banded_state(),
             },
         ))
         .unwrap();

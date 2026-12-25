@@ -1832,7 +1832,7 @@ fn track_sound_service_prepares_selected_and_complete_recall_with_one_undo() {
 #[test]
 fn presets_and_default_tracks_with_eq8_load_with_eq() {
     let directory = Directory::new();
-    let eq_state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
+    let eq_state = hex_devices::eq::eq8::Eq8State::default().encode().unwrap();
     let state = directory.0.join("state.hex-device-preset.json");
     hex_storage::preset::save_new(
         &state,
@@ -1841,13 +1841,25 @@ fn presets_and_default_tracks_with_eq8_load_with_eq() {
             state: eq_state.clone(),
             comparison: Some(hex_project::DeviceComparison::new(
                 hex_project::DeviceVariant::A,
-                eq_state,
+                eq_state.clone(),
             )),
         },
     )
     .unwrap();
-    let (_service, positioned, device) = fixture(NativeDeviceClass::Effect, "hex.eq8");
-    let project = &positioned.state.project;
+    let (_service, added, _) = fixture(NativeDeviceClass::Effect, "hex.utility");
+    let track = added.state.project.tracks()[0].id();
+    let mut editor = hex_project::Editor::new((*added.state.project).clone(), 8).unwrap();
+    let hex_project::Created::Device(device) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: eq_state,
+        }))
+        .unwrap()
+    else {
+        panic!("device")
+    };
+    let project = editor.project();
     let unit = directory.0.join("unit.hex-device-preset.json");
     hex_storage::preset::save_unit_new(
         &unit,
@@ -1860,7 +1872,6 @@ fn presets_and_default_tracks_with_eq8_load_with_eq() {
         assert_eq!(type_id, hex_devices::eq::EQ_TYPE_ID);
     }
 
-    let track = project.tracks()[0].id();
     let template = project.capture_track_template(track).unwrap();
     hex_storage::preset::defaults::save_track(&directory.0, Some(&template)).unwrap();
     let loaded = load_track_template(&directory.0).unwrap().unwrap();
@@ -1870,5 +1881,5 @@ fn presets_and_default_tracks_with_eq8_load_with_eq() {
         .map(|(_, unit)| unit.nodes()[0].state.type_id())
         .collect();
     assert!(types.contains(&hex_devices::eq::EQ_TYPE_ID));
-    assert!(!types.contains(&hex_devices::eq8::EQ8_TYPE_ID));
+    assert!(!types.contains(&hex_devices::eq::eq8::EQ8_TYPE_ID));
 }

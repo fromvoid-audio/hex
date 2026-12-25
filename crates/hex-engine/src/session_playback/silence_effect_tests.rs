@@ -101,7 +101,7 @@ fn offline_direct_commit_matches_transactional_playback_bit_for_bit_and_preserve
         &hex_devices::compressor::CompressorDefinition as &dyn NativeDeviceMetadata,
         &hex_devices::delay::DelayDefinition,
         &hex_devices::reverb::ReverbDefinition,
-        &hex_devices::eq8::Eq8Definition,
+        &hex_devices::eq::EqDefinition,
     ] {
         snapshot.tracks[0]
             .devices

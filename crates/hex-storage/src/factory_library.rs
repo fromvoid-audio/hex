@@ -2,7 +2,7 @@
 //! restore/reinstall through the ordinary `.hexdevice` installer (`#3004`).
 //!
 //! # Purpose
-//! Provision all eleven factory native devices (7 effects + 4 instruments)
+//! Provision all ten factory native devices (6 effects + 4 instruments)
 //! from bundled offline `.hexdevice` archives through the exact same
 //! [`DevicePackageCatalog`] atomic staging, validation, and admission pipeline
 //! used for user-dropped packages — with zero network access and zero static
@@ -37,7 +37,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Total number of bundled factory native devices (7 audio effects + 4 instruments).
-pub const FACTORY_LIBRARY_DEVICE_COUNT: usize = 11;
+pub const FACTORY_LIBRARY_DEVICE_COUNT: usize = 10;
 
 /// Static package inventory metadata describing one offline factory `.hexdevice`
 /// artifact. Carries identifiers/filenames only — never DSP code or UI state.
@@ -49,7 +49,7 @@ pub struct FactoryPackageSpec {
     pub device_kind: u32,
 }
 
-/// Complete eleven-device offline factory inventory reconciled against the
+/// Complete ten-device offline factory inventory reconciled against the
 /// current native catalog (`#3004`).
 pub const FACTORY_LIBRARY_SPECS: [FactoryPackageSpec; FACTORY_LIBRARY_DEVICE_COUNT] = [
     FactoryPackageSpec {
@@ -86,12 +86,6 @@ pub const FACTORY_LIBRARY_SPECS: [FactoryPackageSpec; FACTORY_LIBRARY_DEVICE_COU
         type_id: "hex.pkg.eq",
         display_name: "eq",
         filename: "hex.pkg.eq.hexdevice",
-        device_kind: DEVICE_KIND_AUDIO_EFFECT,
-    },
-    FactoryPackageSpec {
-        type_id: "hex.pkg.eq8",
-        display_name: "eq8",
-        filename: "hex.pkg.eq8.hexdevice",
         device_kind: DEVICE_KIND_AUDIO_EFFECT,
     },
     FactoryPackageSpec {

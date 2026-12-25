@@ -57,22 +57,22 @@ fn operator(kind: Instrument) -> hex_lattice_contract::NativeDeviceState {
 }
 
 fn effect(id: &'static str) -> hex_lattice_contract::NativeDeviceState {
+    if id == "hex.eq" {
+        let enabled = crate::patch_native_device_parameter(
+            &hex_devices::eq::test_support::banded_state(),
+            hex_devices::eq::test_support::enabled(0, 0),
+            ParameterValue::Bool(true),
+        )
+        .unwrap();
+        return crate::patch_native_device_parameter(
+            &enabled,
+            hex_devices::eq::test_support::gain(0, 0),
+            ParameterValue::Float(6.0),
+        )
+        .unwrap();
+    }
     let state = crate::default_native_device_state(DeviceTypeId::from_static(id)).unwrap();
     match id {
-        "hex.eq8" => {
-            let enabled = crate::patch_native_device_parameter(
-                &state,
-                hex_devices::eq8::parameter::enabled(0, 0),
-                ParameterValue::Bool(true),
-            )
-            .unwrap();
-            crate::patch_native_device_parameter(
-                &enabled,
-                hex_devices::eq8::parameter::gain(0, 0),
-                ParameterValue::Float(6.0),
-            )
-            .unwrap()
-        }
         "hex.utility" => crate::patch_native_device_parameter(
             &state,
             hex_devices::utility::parameter::DC_REMOVE,

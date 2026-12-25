@@ -107,7 +107,7 @@ fn main_render_error_closes_transaction_for_immediate_handoff_and_retry() {
 #[test]
 fn global_main_audition_cancellation_preserves_normal_pcm_after_restart() {
     use hex_lattice::{ProcessorAuditionSelection, ProcessorChainOwner};
-    use hex_lattice_contract::{NativeDeviceMetadata, ParameterId, ParameterValue};
+    use hex_lattice_contract::ParameterValue;
     use hex_project::{Command, Created, Editor};
     let mut edit = Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { asset, .. } = edit
@@ -125,24 +125,23 @@ fn global_main_audition_cancellation_preserves_normal_pcm_after_restart() {
     else {
         panic!("import")
     };
-    let mut state = hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap();
-    for parameter in [1, 41] {
-        state = crate::patch_native_device_parameter(
-            &state,
-            ParameterId::from_static(parameter),
-            ParameterValue::Bool(true),
-        )
-        .unwrap();
+    let mut state = hex_devices::eq::test_support::banded_state();
+    for parameter in [
+        hex_devices::eq::test_support::enabled(0, 0),
+        hex_devices::eq::test_support::enabled(1, 0),
+    ] {
+        state = crate::patch_native_device_parameter(&state, parameter, ParameterValue::Bool(true))
+            .unwrap();
     }
     state = crate::patch_native_device_parameter(
         &state,
-        hex_devices::eq8::parameter::enabled(0, 1),
+        hex_devices::eq::test_support::enabled(0, 1),
         ParameterValue::Bool(true),
     )
     .unwrap();
     state = crate::patch_native_device_parameter(
         &state,
-        hex_devices::eq8::parameter::gain(0, 1),
+        hex_devices::eq::test_support::gain(0, 1),
         ParameterValue::Float(12.0),
     )
     .unwrap();
@@ -177,9 +176,9 @@ fn global_main_audition_cancellation_preserves_normal_pcm_after_restart() {
     let identity = PostNodeIdentity::new(
         ProcessorChainOwner::Main,
         device.value(),
-        DeviceTypeId::from_static("hex.eq8"),
+        DeviceTypeId::from_static("hex.eq"),
     );
-    let selection = ProcessorAuditionSelection { index: 0, lane: 0 };
+    let selection = ProcessorAuditionSelection { index: 1, lane: 0 };
     let mut audition = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     let mut normal = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     for runtime in [&mut audition, &mut normal] {

@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn seek_cancels_a_waiting_begin_without_blocking_a_later_fresh_press() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let (playback, identity) = spectrum_eq8_graph();
+    let (playback, identity) = spectrum_eq_graph();
     let first_revision = control
         .publish_with_policy_and_context_generation(playback, PublicationPolicy::InheritRuntime, 2)
         .unwrap();
@@ -35,7 +35,7 @@ fn seek_cancels_a_waiting_begin_without_blocking_a_later_fresh_press() {
     assert_eq!(callback.capture.processor_audition_lease(), None);
     assert_eq!(callback.capture.processor_audition().current(), None);
 
-    let (replacement, replacement_identity) = fresh_spectrum_eq8_graph();
+    let (replacement, replacement_identity) = fresh_spectrum_eq_graph();
     assert_eq!(replacement_identity, identity);
     let second_revision = control
         .publish_with_policy_and_context_generation(
@@ -109,7 +109,7 @@ fn seek_cancels_a_waiting_begin_without_blocking_a_later_fresh_press() {
 #[test]
 fn audition_waits_for_actual_generation_and_revision_floor_then_activates() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let (playback, identity) = spectrum_eq8_graph();
+    let (playback, identity) = spectrum_eq_graph();
     let first_revision = control
         .publish_with_policy_and_context_generation(playback, PublicationPolicy::InheritRuntime, 2)
         .unwrap();
@@ -135,7 +135,7 @@ fn audition_waits_for_actual_generation_and_revision_floor_then_activates() {
     assert_eq!(callback.capture.processor_audition_lease(), None);
     assert!(callback.capture.processor_audition().current().is_some());
 
-    let (replacement, replacement_identity) = fresh_spectrum_eq8_graph();
+    let (replacement, replacement_identity) = fresh_spectrum_eq_graph();
     assert_eq!(replacement_identity, identity);
     let second_revision = control
         .publish_with_policy_and_context_generation(
@@ -188,7 +188,7 @@ fn audition_waits_for_actual_generation_and_revision_floor_then_activates() {
 #[test]
 fn sparse_eq_callback_publication_held_stable_audition_release_and_retirement_allocate_nothing() {
     let (mut control, mut callback) = channel(48000).unwrap();
-    let (playback, identity) = spectrum_eq_graph_with_params(true, 0, 3.0, 1.0, true, false);
+    let (playback, identity) = spectrum_graph(true, 0, 3.0, 1.0, true, None);
     let first = control
         .publish_with_policy_and_context_generation(playback, PublicationPolicy::InheritRuntime, 2)
         .unwrap();
@@ -228,7 +228,7 @@ fn sparse_eq_callback_publication_held_stable_audition_release_and_retirement_al
         ),
         (0, 0, 0, 0)
     );
-    let (candidate, _) = spectrum_eq_graph_with_params(false, 0, 6.0, 2.0, true, false);
+    let (candidate, _) = spectrum_graph(false, 0, 6.0, 2.0, true, None);
     let revision = control
         .publish_with_policy_and_context_generation(candidate, PublicationPolicy::InheritRuntime, 2)
         .unwrap();
@@ -315,7 +315,7 @@ fn sparse_eq_callback_publication_held_stable_audition_release_and_retirement_al
 #[test]
 fn compatible_parameter_publications_preserve_the_held_audition() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let (playback, identity) = spectrum_eq8_graph();
+    let (playback, identity) = spectrum_eq_graph();
     let first_revision = control
         .publish_with_policy_and_context_generation(playback, PublicationPolicy::InheritRuntime, 2)
         .unwrap();
@@ -339,7 +339,7 @@ fn compatible_parameter_publications_preserve_the_held_audition() {
     );
 
     for (gain, q) in [(6.0, 1.0), (6.0, 2.0)] {
-        let (candidate, candidate_identity) = spectrum_eq8_graph_with_params(false, 0, gain, q);
+        let (candidate, candidate_identity) = spectrum_eq_graph_with_params(false, 0, gain, q);
         assert_eq!(candidate_identity, identity);
         let revision = control
             .publish_with_policy_and_context_generation(
@@ -382,7 +382,7 @@ fn compatible_parameter_publications_preserve_the_held_audition() {
 #[test]
 fn wrong_sample_rate_target_is_rejected_without_replaying() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let (playback, identity) = spectrum_eq8_graph();
+    let (playback, identity) = spectrum_eq_graph();
     let revision = control
         .publish_with_policy_and_context_generation(playback, PublicationPolicy::InheritRuntime, 2)
         .unwrap();
@@ -417,7 +417,7 @@ fn wrong_sample_rate_target_is_rejected_without_replaying() {
 #[test]
 fn mode_change_invalidates_the_old_audition_epoch_and_needs_a_fresh_press() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let (playback, identity) = spectrum_eq8_graph();
+    let (playback, identity) = spectrum_eq_graph();
     let first_revision = control
         .publish_with_policy_and_context_generation(playback, PublicationPolicy::InheritRuntime, 2)
         .unwrap();
@@ -438,7 +438,7 @@ fn mode_change_invalidates_the_old_audition_epoch_and_needs_a_fresh_press() {
 
     // Stereo -> left/right invalidates the prior transient selection while
     // keeping the stable device ID. The old held epoch must stay rejected.
-    let (replacement, replacement_identity) = spectrum_eq8_graph_with_mode(false, 1);
+    let (replacement, replacement_identity) = spectrum_eq_graph_with_mode(false, 1);
     assert_eq!(replacement_identity, identity);
     let second_revision = control
         .publish_with_policy_and_context_generation(
@@ -500,7 +500,7 @@ fn mode_change_invalidates_the_old_audition_epoch_and_needs_a_fresh_press() {
 #[test]
 fn a_fresh_audition_admitted_after_priority_stop_survives_same_block_consumption() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let (playback, identity) = spectrum_eq8_graph();
+    let (playback, identity) = spectrum_eq_graph();
     let revision = control
         .publish_with_policy_and_context_generation(playback, PublicationPolicy::InheritRuntime, 2)
         .unwrap();
@@ -561,7 +561,7 @@ fn render_fault_refuses_new_capture_admissions() {
 #[test]
 fn stale_play_queued_before_fault_does_not_restart_resident_graph() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let (playback, _) = spectrum_eq8_graph();
+    let (playback, _) = spectrum_eq_graph();
     control.publish(playback).unwrap();
     control.command(PlaybackCommand::Play).unwrap();
     callback.begin_block();
@@ -605,7 +605,7 @@ fn stale_play_queued_before_fault_does_not_restart_resident_graph() {
 #[test]
 fn admission_delayed_across_fault_cannot_restart_playback() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let (playback, _) = spectrum_eq8_graph();
+    let (playback, _) = spectrum_eq_graph();
     control.publish(playback).unwrap();
     callback.begin_block();
     callback.render(&mut [[0.0; 2]; 32]).unwrap();
@@ -648,7 +648,7 @@ fn stale_play_is_rejected_after_replacement_and_new_play_is_allowed() {
     let mut reader = control
         .enable_action_outcomes_on_control(&mut callback)
         .unwrap();
-    let (playback, _) = spectrum_eq8_graph();
+    let (playback, _) = spectrum_eq_graph();
     control.publish(playback).unwrap();
     callback.begin_block();
     callback.render(&mut [[0.0; 2]; 32]).unwrap();
@@ -656,7 +656,7 @@ fn stale_play_is_rejected_after_replacement_and_new_play_is_allowed() {
     let stale_second = control
         .command_with_ticket(PlaybackCommand::PlayFrom(45))
         .unwrap();
-    let (replacement, _) = fresh_spectrum_eq8_graph();
+    let (replacement, _) = fresh_spectrum_eq_graph();
     let revision = control
         .publish_with_policy(replacement, PublicationPolicy::InstallFreshRuntime)
         .unwrap();
@@ -712,7 +712,7 @@ fn stale_play_is_rejected_after_replacement_and_new_play_is_allowed() {
 #[test]
 fn fresh_play_from_after_fault_retains_explicit_cursor() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let (playback, _) = spectrum_eq8_graph();
+    let (playback, _) = spectrum_eq_graph();
     control.publish(playback).unwrap();
     callback.begin_block();
     callback.render(&mut [[0.0; 2]; 32]).unwrap();
@@ -756,7 +756,7 @@ fn fresh_play_from_after_fault_retains_explicit_cursor() {
 #[test]
 fn priority_stop_preserves_zero_cursor_over_post_fault_play_from() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let (playback, _) = spectrum_eq8_graph();
+    let (playback, _) = spectrum_eq_graph();
     control.publish(playback).unwrap();
     callback.begin_block();
     callback.report_render_fault(Some(&Invalid("injected failure")), 32);
@@ -811,7 +811,7 @@ fn multiple_rejected_actions_are_each_observable_after_one_callback() {
 #[test]
 fn first_render_cause_is_latched_before_stop_and_new_admission_clears_it() {
     let (mut control, mut callback) = channel(48_000).expect("channel");
-    let (playback, _) = spectrum_eq8_graph();
+    let (playback, _) = spectrum_eq_graph();
     let revision = control.publish(playback).expect("publish");
     control.command(PlaybackCommand::Play).expect("play");
     callback.begin_block();
@@ -854,7 +854,7 @@ fn first_render_cause_is_latched_before_stop_and_new_admission_clears_it() {
         .expect("later seek");
     callback.begin_block();
     assert_eq!(control.status.recovery_position(), 45);
-    let (replacement, _) = spectrum_eq8_graph();
+    let (replacement, _) = spectrum_eq_graph();
     let replacement_revision = control
         .publish_with_policy(replacement, PublicationPolicy::InstallFreshRuntime)
         .expect("replacement");
@@ -883,7 +883,7 @@ fn first_render_cause_is_latched_before_stop_and_new_admission_clears_it() {
 #[test]
 fn device_fault_keeps_recovery_cursor_across_graph_admission() {
     let (mut control, mut callback) = channel(48_000).expect("channel");
-    let (playback, _) = spectrum_eq8_graph();
+    let (playback, _) = spectrum_eq_graph();
     control.publish(playback).expect("publish");
     control.command(PlaybackCommand::Play).expect("play");
     callback.begin_block();
@@ -892,7 +892,7 @@ fn device_fault_keeps_recovery_cursor_across_graph_admission() {
     callback.stop_after_fault();
     assert_eq!(control.status.position.load(Relaxed), 0);
     assert_eq!(control.status.recovery_position(), 64);
-    let (replacement, _) = spectrum_eq8_graph();
+    let (replacement, _) = spectrum_eq_graph();
     control
         .publish_with_policy(replacement, PublicationPolicy::InstallFreshRuntime)
         .expect("replacement");
@@ -908,7 +908,7 @@ fn device_fault_keeps_recovery_cursor_across_graph_admission() {
 #[test]
 fn render_fault_fences_a_waiting_begin_before_a_future_graph_is_published() {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let (playback, identity) = spectrum_eq8_graph();
+    let (playback, identity) = spectrum_eq_graph();
     let first_revision = control
         .publish_with_policy_and_context_generation(playback, PublicationPolicy::InheritRuntime, 2)
         .unwrap();
@@ -927,7 +927,7 @@ fn render_fault_fences_a_waiting_begin_before_a_future_graph_is_published() {
 
     callback.stop_after_fault();
     assert_eq!(callback.capture.processor_audition().current(), None);
-    let (replacement, _) = spectrum_eq8_graph();
+    let (replacement, _) = spectrum_eq_graph();
     let second_revision = control
         .publish_with_policy_and_context_generation(
             replacement,

@@ -2010,17 +2010,17 @@ fn resident_gate_power_restarts_closed_and_installs_at_the_callback_boundary() {
 }
 
 #[test]
-fn resident_eq8_power_reverses_wet_or_restarts_silent_at_the_callback_boundary() {
-    use hex_devices::eq8::{EQ8_DEFINITION, parameter};
+fn resident_eq_power_reverses_wet_or_restarts_silent_at_the_callback_boundary() {
+    use hex_devices::eq::{EQ_DEFINITION, test_support as parameter};
 
-    let mut state = EQ8_DEFINITION.default_state().unwrap();
+    let mut state = hex_devices::eq::test_support::banded_state();
     for (parameter, value) in [
         (parameter::enabled(0, 0), ParameterValue::Bool(true)),
         (parameter::frequency(0, 0), ParameterValue::Float(40.0)),
         (parameter::gain(0, 0), ParameterValue::Float(12.0)),
         (parameter::q(0, 0), ParameterValue::Float(8.0)),
     ] {
-        state = EQ8_DEFINITION
+        state = EQ_DEFINITION
             .patch_parameter(&state, parameter, value)
             .unwrap();
     }

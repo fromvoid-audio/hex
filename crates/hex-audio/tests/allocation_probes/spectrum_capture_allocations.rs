@@ -49,7 +49,7 @@ fn wrapped_target_updates_publish_the_latest_set_without_callback_allocations() 
         PostNodeIdentity::new(
             ProcessorChainOwner::Main,
             device,
-            DeviceTypeId::from_static("hex.eq8"),
+            DeviceTypeId::from_static("hex.eq"),
         )
     };
     control.select(identity(1), 0, 1, 44_100).unwrap();

@@ -1,4 +1,4 @@
-//! Bounded control-to-callback lease for transient EQ8 band audition.
+//! Bounded control-to-callback lease for transient EQ band audition.
 use hex_engine::{PostNodeIdentity, ProcessorAuditionSelection, ProcessorChainOwner};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::{
@@ -414,7 +414,7 @@ mod tests {
         PostNodeIdentity::new(
             ProcessorChainOwner::Track(9),
             device_id,
-            hex_engine::DeviceTypeId::from_static("hex.eq8"),
+            hex_engine::DeviceTypeId::from_static("hex.eq"),
         )
     }
 
@@ -450,7 +450,7 @@ mod tests {
         let main = PostNodeIdentity::new(
             ProcessorChainOwner::Main,
             17,
-            hex_engine::DeviceTypeId::from_static("hex.eq8"),
+            hex_engine::DeviceTypeId::from_static("hex.eq"),
         );
         let chosen = selection(3);
         let (target, _) = control.select(main, 7, 12, 48_000, chosen).unwrap();

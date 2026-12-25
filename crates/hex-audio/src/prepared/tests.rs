@@ -10,47 +10,43 @@ fn spectrum_test_target(
 ) -> spectrum_target::SpectrumTarget {
     spectrum_target::SpectrumTarget {
         token: crate::spectrum_worker::SpectrumTargetId(1),
-        identity: PostNodeIdentity::new(
-            owner,
-            11,
-            hex_engine::DeviceTypeId::from_static("hex.eq8"),
-        ),
+        identity: PostNodeIdentity::new(owner, 11, hex_engine::DeviceTypeId::from_static("hex.eq")),
         project_generation,
         activation_floor,
         sample_rate_hz,
     }
 }
 
-fn spectrum_eq8_graph() -> (Playback, PostNodeIdentity) {
-    spectrum_eq8_graph_with_playing(true)
+fn spectrum_eq_graph() -> (Playback, PostNodeIdentity) {
+    spectrum_eq_graph_with_playing(true)
 }
 
-fn fresh_spectrum_eq8_graph() -> (Playback, PostNodeIdentity) {
-    spectrum_eq8_graph_with_playing(false)
+fn fresh_spectrum_eq_graph() -> (Playback, PostNodeIdentity) {
+    spectrum_eq_graph_with_playing(false)
 }
 
-fn spectrum_eq8_graph_with_playing(playing: bool) -> (Playback, PostNodeIdentity) {
-    spectrum_eq8_graph_with_mode(playing, 0)
+fn spectrum_eq_graph_with_playing(playing: bool) -> (Playback, PostNodeIdentity) {
+    spectrum_eq_graph_with_mode(playing, 0)
 }
 
-fn spectrum_eq8_graph_with_mode(playing: bool, mode: u32) -> (Playback, PostNodeIdentity) {
-    spectrum_eq8_graph_with_params(playing, mode, 0.0, 1.0)
+fn spectrum_eq_graph_with_mode(playing: bool, mode: u32) -> (Playback, PostNodeIdentity) {
+    spectrum_eq_graph_with_params(playing, mode, 0.0, 1.0)
 }
 
-pub(super) fn spectrum_eq8_graph_with_params(
+pub(super) fn spectrum_eq_graph_with_params(
     playing: bool,
     mode: u32,
     gain_db: f32,
     q: f32,
 ) -> (Playback, PostNodeIdentity) {
-    spectrum_eq_graph_with_params(playing, mode, gain_db, q, false, false)
+    spectrum_graph(playing, mode, gain_db, q, false, None)
 }
 
 pub(super) fn spectrum_bus_graph(filter_main: bool) -> (Playback, [PostNodeIdentity; 3]) {
     let main_type = if filter_main {
         hex_engine::DeviceTypeId::from_static("hex.filter")
     } else {
-        hex_engine::DeviceTypeId::from_static("hex.eq8")
+        hex_engine::DeviceTypeId::from_static("hex.eq")
     };
     let (playback, track) = spectrum_graph(true, 0, 12.0, 1.0, false, Some(main_type));
     (
@@ -64,24 +60,6 @@ pub(super) fn spectrum_bus_graph(filter_main: bool) -> (Playback, [PostNodeIdent
             ),
             PostNodeIdentity::new(hex_engine::ProcessorChainOwner::Main, 13, main_type),
         ],
-    )
-}
-
-fn spectrum_eq_graph_with_params(
-    playing: bool,
-    mode: u32,
-    gain_db: f32,
-    q: f32,
-    flexible: bool,
-    effect_buses: bool,
-) -> (Playback, PostNodeIdentity) {
-    spectrum_graph(
-        playing,
-        mode,
-        gain_db,
-        q,
-        flexible,
-        effect_buses.then_some(hex_engine::DeviceTypeId::from_static("hex.eq8")),
     )
 }
 
@@ -101,61 +79,54 @@ fn spectrum_graph(
         TempoPoint, TrackContentSnapshot, TrackSnapshot,
     };
 
+    use hex_devices::eq::test_support as eq;
     const DEVICE_ID: u64 = 11;
     const TRACK_ID: u64 = 1;
     const ASSET_ID: u64 = 4;
     const CLIP_ID: u64 = 5;
     const FRAMES: u64 = 512;
-    let mut state = hex_engine::default_native_device_state_for_class(
-        hex_engine::NativeDeviceClass::Effect,
-        DeviceTypeId::from_static("hex.eq8"),
-    )
-    .unwrap();
+    let mut state = hex_devices::eq::test_support::banded_state();
     // The audition contract intentionally refuses disabled bands. Enable
     // band zero in both stereo banks so this prepared callback fixture
     // exercises the admitted path rather than only waiting/rejection.
-    for parameter in [1, 41] {
+    for parameter in [eq::enabled(0, 0), eq::enabled(1, 0)] {
         state = hex_engine::patch_native_device_parameter(
             &state,
-            hex_lattice_contract::ParameterId::from_static(parameter),
+            parameter,
             hex_lattice_contract::ParameterValue::Bool(true),
         )
         .unwrap();
     }
     state = hex_engine::patch_native_device_parameter(
         &state,
-        hex_lattice_contract::ParameterId::from_static(201),
+        eq::MODE,
         hex_lattice_contract::ParameterValue::Choice(mode),
     )
     .unwrap();
     state = hex_engine::patch_native_device_parameter(
         &state,
-        hex_lattice_contract::ParameterId::from_static(4),
+        eq::gain(0, 0),
         hex_lattice_contract::ParameterValue::Float(gain_db),
     )
     .unwrap();
     state = hex_engine::patch_native_device_parameter(
         &state,
-        hex_lattice_contract::ParameterId::from_static(5),
+        eq::q(0, 0),
         hex_lattice_contract::ParameterValue::Float(q),
     )
     .unwrap();
-    let mut return_state = hex_engine::default_native_device_state_for_class(
-        hex_engine::NativeDeviceClass::Effect,
-        DeviceTypeId::from_static("hex.eq8"),
-    )
-    .unwrap();
-    for parameter in [1, 41] {
+    let mut return_state = hex_devices::eq::test_support::banded_state();
+    for parameter in [eq::enabled(0, 0), eq::enabled(1, 0)] {
         return_state = hex_engine::patch_native_device_parameter(
             &return_state,
-            hex_lattice_contract::ParameterId::from_static(parameter),
+            parameter,
             hex_lattice_contract::ParameterValue::Bool(true),
         )
         .unwrap();
     }
     return_state = hex_engine::patch_native_device_parameter(
         &return_state,
-        hex_lattice_contract::ParameterId::from_static(201),
+        eq::MODE,
         hex_lattice_contract::ParameterValue::Choice(mode),
     )
     .unwrap();
@@ -357,7 +328,7 @@ fn spectrum_graph(
         PostNodeIdentity::new(
             hex_engine::ProcessorChainOwner::Track(TRACK_ID),
             DEVICE_ID,
-            DeviceTypeId::from_static(if flexible { "hex.eq" } else { "hex.eq8" }),
+            DeviceTypeId::from_static(if flexible { "hex.eq" } else { "hex.eq" }),
         ),
     )
 }

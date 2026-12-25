@@ -2685,12 +2685,12 @@ fn stateful_utility_return_render_and_retirement_are_callback_allocation_free()
 }
 
 #[test]
-fn stateful_eq8_return_parameter_handoffs_are_callback_allocation_free()
--> Result<(), Box<dyn Error>> {
+fn stateful_eq_return_parameter_handoffs_are_callback_allocation_free() -> Result<(), Box<dyn Error>>
+{
     stateful_return_handoff_allocations(true)
 }
 
-fn stateful_return_handoff_allocations(eq8_enabled: bool) -> Result<(), Box<dyn Error>> {
+fn stateful_return_handoff_allocations(eq_enabled: bool) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
     let asset = match editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
         path: "memory/return-callback.wav".into(),
@@ -2733,10 +2733,10 @@ fn stateful_return_handoff_allocations(eq8_enabled: bool) -> Result<(), Box<dyn 
         gain: 0.5,
     }))?;
     let effect = hex_engine::NativeDeviceClass::Effect;
-    let device_state = if eq8_enabled {
+    let device_state = if eq_enabled {
         let mut state = hex_engine::default_native_device_state_for_class(
             effect,
-            DeviceTypeId::from_static("hex.eq8"),
+            DeviceTypeId::from_static("hex.eq"),
         )?;
         for (parameter, value) in [
             (1, ParameterValue::Bool(true)),
@@ -2812,7 +2812,7 @@ fn stateful_return_handoff_allocations(eq8_enabled: bool) -> Result<(), Box<dyn 
         .ok_or("expected return track")?
         .devices()[0]
         .id();
-    let edits: &[(u32, ParameterValue)] = if eq8_enabled {
+    let edits: &[(u32, ParameterValue)] = if eq_enabled {
         &[
             (4, ParameterValue::Float(10.0)),
             (5, ParameterValue::Float(2.4)),
@@ -2873,7 +2873,7 @@ fn stateful_return_handoff_allocations(eq8_enabled: bool) -> Result<(), Box<dyn 
         oracle = replacement_oracle;
         revision = next_revision;
     }
-    if !eq8_enabled {
+    if !eq_enabled {
         // Keep the original bypass/retired-tail coverage after measuring actual
         // mute and unmute parameter handoffs above.
         editor.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
@@ -4053,4 +4053,4 @@ fn mutable_arrangement_source_and_transport_loops_are_callback_allocation_free()
 }
 
 mod delay_mix;
-mod eq8_gain;
+mod eq_gain;

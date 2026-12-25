@@ -97,16 +97,6 @@ pub(crate) fn pair_bytes(
             scratch,
         )));
     }
-    if let Some(eq8) = entry.owned_runtime::<hex_devices::eq8::Eq8Runtime>() {
-        let (inline, [committed, scratch]) =
-            eq8.control_storage().ok_or(AudioStorageError::Overflow)?;
-        return Ok(Some((
-            inline
-                .checked_add(committed)
-                .ok_or(AudioStorageError::Overflow)?,
-            scratch,
-        )));
-    }
     macro_rules! inline_owned_bytes {
         ($($runtime:ty),+ $(,)?) => {
             $(
@@ -182,7 +172,6 @@ pub(crate) fn is_closed_type(id: hex_lattice_contract::DeviceTypeId) -> bool {
         || id == hex_devices::gate::GATE_TYPE_ID
         || id == hex_devices::compressor::COMPRESSOR_TYPE_ID
         || id == hex_devices::eq::EQ_TYPE_ID
-        || id == hex_devices::eq8::EQ8_TYPE_ID
         || id == hex_devices::eq_three::EQ_THREE_TYPE_ID
         || id == hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID
         || id == hex_devices::redux::REDUX_TYPE_ID

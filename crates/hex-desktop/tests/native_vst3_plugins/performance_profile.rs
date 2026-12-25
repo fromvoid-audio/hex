@@ -138,7 +138,7 @@ fn fixture(files: &Files, rate: u32, profile: PlaybackProfile) -> PathBuf {
         for kind in [
             "hex.utility",
             if index == 1 && switch_profile {
-                "hex.eq8"
+                "hex.eq"
             } else if index % 4 == 0 {
                 "hex.reverb"
             } else {

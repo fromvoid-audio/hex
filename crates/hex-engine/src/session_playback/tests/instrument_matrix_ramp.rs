@@ -7,26 +7,22 @@ use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 /// 5 ms at the fixture's 48 kHz, the #4101 static matrix ramp length.
 const RAMP_FRAMES: usize = 240;
 
-/// Instrument, then a stateful EQ8, then a memoryless Utility. The EQ8 keeps
+/// Instrument, then a stateful EQ, then a memoryless Utility. The EQ keeps
 /// the suffix nonquiescent while the note sounds, so an incompatible change
 /// would retain the old suffix as a tail. The Utility comes last so its gain
-/// ramp multiplies the unchanged EQ8 output exactly.
-fn instrument_eq8_utility(
+/// ramp multiplies the unchanged EQ output exactly.
+fn instrument_eq_utility(
     utility_gain: f32,
-    remove_eq8: bool,
+    remove_eq: bool,
     table: &Arc<hex_devices::SineTable>,
 ) -> Arc<PreparedRevision> {
-    use hex_devices::eq8::parameter as eq8;
-    let mut eq8_state = crate::default_native_device_state_for_class(
-        crate::NativeDeviceClass::Effect,
-        hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
-    )
-    .unwrap();
+    use hex_devices::eq::test_support as eq;
+    let mut eq_state = hex_devices::eq::test_support::banded_state();
     for (id, value) in [
-        (eq8::enabled(0, 0), ParameterValue::Bool(true)),
-        (eq8::gain(0, 0), ParameterValue::Float(3.0)),
+        (eq::enabled(0, 0), ParameterValue::Bool(true)),
+        (eq::gain(0, 0), ParameterValue::Float(3.0)),
     ] {
-        eq8_state = crate::patch_native_device_parameter(&eq8_state, id, value).unwrap();
+        eq_state = crate::patch_native_device_parameter(&eq_state, id, value).unwrap();
     }
     let neutral = UTILITY_DEFINITION.default_state().unwrap();
     let utility_state = UTILITY_DEFINITION
@@ -37,7 +33,7 @@ fn instrument_eq8_utility(
         )
         .unwrap();
     let mut snapshot = project(1.0, 0, 8 << 32).snapshot();
-    snapshot.tracks[0].devices = [(20, eq8_state), (21, utility_state)]
+    snapshot.tracks[0].devices = [(20, eq_state), (21, utility_state)]
         .into_iter()
         .map(|(id, state)| DeviceSnapshot {
             modulation: Default::default(),
@@ -49,7 +45,7 @@ fn instrument_eq8_utility(
             state,
         })
         .collect();
-    if remove_eq8 {
+    if remove_eq {
         snapshot.tracks[0].devices.retain(|device| device.id != 20);
     }
     snapshot.next_id = 22;
@@ -76,8 +72,8 @@ fn sounding(revision: &Arc<PreparedRevision>) -> SessionPlayback {
 fn utility_gain_edit_after_a_sounding_instrument_ramps_over_five_ms() {
     const TARGET: f32 = 0.25;
     let table = Arc::new(hex_devices::SineTable::new());
-    let old_revision = instrument_eq8_utility(1.0, false, &table);
-    let candidate_revision = instrument_eq8_utility(TARGET, false, &table);
+    let old_revision = instrument_eq_utility(1.0, false, &table);
+    let candidate_revision = instrument_eq_utility(TARGET, false, &table);
 
     let mut expected = [[0.0; 2]; 512];
     sounding(&old_revision).render(&mut expected).unwrap();
@@ -119,8 +115,8 @@ fn utility_gain_edit_after_a_sounding_instrument_ramps_over_five_ms() {
 #[test]
 fn removed_suffix_after_a_sounding_instrument_keeps_a_retained_tail() {
     let table = Arc::new(hex_devices::SineTable::new());
-    let old_revision = instrument_eq8_utility(1.0, false, &table);
-    let candidate_revision = instrument_eq8_utility(0.25, true, &table);
+    let old_revision = instrument_eq_utility(1.0, false, &table);
+    let candidate_revision = instrument_eq_utility(0.25, true, &table);
     let mut previous = sounding(&old_revision);
     let mut current = SessionPlayback::new(candidate_revision).unwrap();
     current.try_inherit_state_from(&mut previous).unwrap();

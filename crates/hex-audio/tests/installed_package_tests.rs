@@ -1049,7 +1049,7 @@ fn oracle_peaking_biquad(
 }
 
 #[test]
-fn eq_and_eq8_packages_pass_biquad_oracle_curve_schema_stale_band_refusal_and_zero_allocs() {
+fn eq_package_passes_biquad_oracle_curve_schema_stale_band_refusal_and_zero_allocs() {
     use hex_lattice_contract::package_ui::{
         PACKAGE_UI_VERSION_V1, PackageUiCurveNodeBinding, PackageUiCurvePlot, PackageUiItem,
         PackageUiSchema, PackageUiSection, UI_CAP_CURVE_PLOT, UI_CAP_SPECTRUM_OVERLAY,
@@ -1066,10 +1066,7 @@ fn eq_and_eq8_packages_pass_biquad_oracle_curve_schema_stale_band_refusal_and_ze
     let lib_dir = tmp.path().join("library");
     let catalog = DevicePackageCatalog::open_and_recover(&lib_dir).unwrap();
     let mut defs = Vec::new();
-    for (src, type_id, display, band_count) in [
-        ("eq_v1.c", "hex.pkg.eq", "eq", 4u32),
-        ("eq8_v1.c", "hex.pkg.eq8", "eq8", 8u32),
-    ] {
+    for (src, type_id, display, band_count) in [("eq_v1.c", "hex.pkg.eq", "eq", 4u32)] {
         let archive = build_package(
             &tmp,
             src,

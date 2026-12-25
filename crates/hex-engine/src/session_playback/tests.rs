@@ -2275,8 +2275,8 @@ mod saturator_tests;
 #[path = "transition_busy_tests.rs"]
 mod transition_busy_tests;
 
-#[path = "eq8_mode_tests.rs"]
-mod eq8_mode_tests;
+#[path = "eq_mode_tests.rs"]
+mod eq_mode_tests;
 
 #[path = "flexible_eq_mode_tests.rs"]
 mod flexible_eq_mode_tests;

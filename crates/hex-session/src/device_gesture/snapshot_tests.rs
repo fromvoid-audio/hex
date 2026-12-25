@@ -14,8 +14,7 @@ fn fixture() -> (Session, DeviceId, Arc<PreparedRevision>) {
     else {
         panic!()
     };
-    let state =
-        hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.eq8")).unwrap();
+    let state = hex_devices::eq::test_support::banded_state();
     let (Created::Device(device), prepared) = session
         .command_prepared_revision(
             Command::from(hex_project::DeviceCommand::InsertDevice {

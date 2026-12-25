@@ -1329,7 +1329,7 @@ fn registered_source_effect_factory_bounds_cover_each_supported_factory() {
         &hex_devices::compressor::COMPRESSOR_DEFINITION,
         &hex_devices::delay::DEFINITION,
         &hex_devices::eq::EQ_DEFINITION,
-        &hex_devices::eq8::EQ8_DEFINITION,
+        &hex_devices::eq::EQ_DEFINITION,
         &hex_devices::gate::GATE_DEFINITION,
         &hex_devices::reverb::REVERB_DEFINITION,
     ];

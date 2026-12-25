@@ -1,7 +1,7 @@
-//! Validate the exact prepared and paired runtime custody of closed EQ8.
+//! Modulated EQ parameters sound the same in native and sealed playback.
 use super::host_output_modulation_tests::compare_native_and_sealed_pcm;
 use crate::Audio;
-use hex_devices::eq8::{EQ8_DEFINITION, parameter};
+use hex_devices::eq::{EQ_DEFINITION, test_support as parameter};
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 use hex_project::{
     AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, Command, Created,
@@ -10,14 +10,14 @@ use hex_project::{
 use std::cell::Cell;
 
 #[test]
-fn sealed_eq8_matches_ordinary_pcm_during_a_mode_fade_and_automated_gain() {
+fn sealed_eq_matches_ordinary_pcm_during_a_mode_fade_and_automated_gain() {
     const RATE: u32 = 48_000;
     const FRAMES: usize = 557;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
         .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
-            name: "eq eight".into(),
-            path: "eq-eight.wav".into(),
+            name: "eq".into(),
+            path: "eq.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
         }))
@@ -25,14 +25,14 @@ fn sealed_eq8_matches_ordinary_pcm_during_a_mode_fade_and_automated_gain() {
     else {
         panic!("audio fixture");
     };
-    let mut state = EQ8_DEFINITION.default_state().unwrap();
+    let mut state = hex_devices::eq::test_support::banded_state();
     for (id, value) in [
         (parameter::enabled(0, 0), ParameterValue::Bool(true)),
         (parameter::gain(0, 0), ParameterValue::Float(8.0)),
         (parameter::enabled(1, 0), ParameterValue::Bool(true)),
         (parameter::gain(1, 0), ParameterValue::Float(-12.0)),
     ] {
-        state = EQ8_DEFINITION.patch_parameter(&state, id, value).unwrap();
+        state = EQ_DEFINITION.patch_parameter(&state, id, value).unwrap();
     }
     let Created::Device(device) = editor
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
@@ -42,7 +42,7 @@ fn sealed_eq8_matches_ordinary_pcm_during_a_mode_fade_and_automated_gain() {
         }))
         .unwrap()
     else {
-        panic!("eq8 fixture");
+        panic!("eq fixture");
     };
     let change = editor.project().tempo_map().frame_to_beat(101).unwrap();
     for (parameter, start, end) in [
@@ -84,8 +84,8 @@ fn sealed_eq8_matches_ordinary_pcm_during_a_mode_fade_and_automated_gain() {
 }
 
 #[test]
-fn eq8_gain_modulation_matches_the_sample_targets_and_provider_smoother() {
-    use hex_devices::eq8::EQ8_TYPE_ID;
+fn eq_gain_modulation_follows_every_sample() {
+    use hex_devices::eq::EQ_TYPE_ID;
     use hex_devices::modulation::lfo::{Rate, Settings, Waveform};
     use hex_project::{
         DeviceModulation, DeviceModulationRoute, ModulationAmount, ModulationDestination,
@@ -96,8 +96,8 @@ fn eq8_gain_modulation_matches_the_sample_targets_and_provider_smoother() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
         .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
-            name: "eq eight".into(),
-            path: "eq-eight.wav".into(),
+            name: "eq".into(),
+            path: "eq.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
         }))
@@ -105,7 +105,7 @@ fn eq8_gain_modulation_matches_the_sample_targets_and_provider_smoother() {
     else {
         panic!("audio fixture")
     };
-    let state = EQ8_DEFINITION.default_state().unwrap();
+    let state = hex_devices::eq::test_support::banded_state();
     let Created::Device(device) = editor
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
@@ -114,7 +114,7 @@ fn eq8_gain_modulation_matches_the_sample_targets_and_provider_smoother() {
         }))
         .unwrap()
     else {
-        panic!("eq8 fixture")
+        panic!("eq fixture")
     };
     assert!(crate::project_device_modulation_target_supported(
         editor.project(),
@@ -147,7 +147,7 @@ fn eq8_gain_modulation_matches_the_sample_targets_and_provider_smoother() {
             source,
             output: ModulationOutputId::MAIN,
             destination: ModulationDestination::Device {
-                device_type: EQ8_TYPE_ID,
+                device_type: EQ_TYPE_ID,
                 target: DeviceAutomationTarget::Parameter(parameter::OUTPUT_GAIN),
                 vst3_class: None,
             },
@@ -173,20 +173,17 @@ fn eq8_gain_modulation_matches_the_sample_targets_and_provider_smoother() {
         let depth_db = f64::from(DEPTH) * (18.0 + 20.0 * 16.0_f64.log10()) / 0.75;
         let [high, low] =
             [depth_db, -depth_db].map(|db| f64::from(10.0_f64.powf(db / 20.0) as f32));
-        let mut gain = 1.0_f64;
         for (index, frame) in pcm.iter().enumerate() {
-            // The target alternates after every two samples, restarting the
-            // 256-frame smoother from its current gain on each change.
-            let target = if index % 4 < 2 { high } else { low };
-            gain += (target - gain) / if index % 2 == 0 { 256.0 } else { 255.0 };
+            // The square wave turns after every two samples.
+            let gain = if index % 4 < 2 { high } else { low };
             assert_eq!(*frame, dry.map(|sample| (f64::from(sample) * gain) as f32));
         }
     });
 }
 
 #[test]
-fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
-    use hex_devices::eq8::{EQ8_TYPE_ID, Eq8Definition};
+fn eq_band_modulation_matches_independent_per_frame_filter_targets() {
+    use hex_devices::eq::{EQ_TYPE_ID, EqDefinition};
     use hex_devices::modulation::lfo::{Rate, Settings, Waveform};
     use hex_lattice::{
         EMPTY_DEVICE_RESOURCES, NativeParameterAutomation, PreparedOwnedProcessorRuntime,
@@ -224,8 +221,8 @@ fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
         .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
-            name: "eq eight".into(),
-            path: "eq-eight-band.wav".into(),
+            name: "eq".into(),
+            path: "eq-band.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
         }))
@@ -233,7 +230,7 @@ fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
     else {
         panic!("audio fixture")
     };
-    let mut state = EQ8_DEFINITION.default_state().unwrap();
+    let mut state = hex_devices::eq::test_support::banded_state();
     for (id, value) in [
         (parameter::enabled(0, 0), ParameterValue::Bool(true)),
         (IDS[0], ParameterValue::Float(1_000.0)),
@@ -242,9 +239,9 @@ fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
         (parameter::enabled(0, 1), ParameterValue::Bool(true)),
         (parameter::gain(0, 1), ParameterValue::Float(-8.0)),
     ] {
-        state = EQ8_DEFINITION.patch_parameter(&state, id, value).unwrap();
+        state = EQ_DEFINITION.patch_parameter(&state, id, value).unwrap();
     }
-    let cut = EQ8_DEFINITION
+    let cut = EQ_DEFINITION
         .patch_parameter(&state, parameter::kind(0, 0), ParameterValue::Choice(3))
         .unwrap();
     let Created::Device(device) = editor
@@ -255,7 +252,7 @@ fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
         }))
         .unwrap()
     else {
-        panic!("eq8 fixture")
+        panic!("eq fixture")
     };
     assert!(!crate::project_device_modulation_target_supported(
         editor.project(),
@@ -305,7 +302,7 @@ fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
                 source,
                 output: ModulationOutputId::MAIN,
                 destination: ModulationDestination::Device {
-                    device_type: EQ8_TYPE_ID,
+                    device_type: EQ_TYPE_ID,
                     target: DeviceAutomationTarget::Parameter(parameter),
                     vst3_class: None,
                 },
@@ -328,7 +325,7 @@ fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
     });
     let audio = Audio::new(RATE, dry.to_vec()).unwrap();
     let mut expected = dry;
-    let mut expected_rt = Eq8Definition::prepare_owned(&state, RATE, &IDS)
+    let mut expected_rt = EqDefinition::prepare_owned(&state, RATE, &IDS)
         .unwrap()
         .create_runtime()
         .unwrap();
@@ -353,8 +350,8 @@ fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
 }
 
 #[test]
-fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() {
-    use hex_devices::eq8::{EQ8_TYPE_ID, Eq8Definition};
+fn eq_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() {
+    use hex_devices::eq::{EQ_TYPE_ID, EqDefinition};
     use hex_devices::modulation::lfo::{Rate, Settings, Waveform};
     use hex_lattice::{
         EMPTY_DEVICE_RESOURCES, NativeParameterAutomation, PreparedOwnedProcessorRuntime,
@@ -367,9 +364,9 @@ fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() 
     const RATE: u32 = 48_000;
     const FRAMES: usize = 607;
     const IDS: [ParameterId; 3] = [
+        parameter::MODE,
         parameter::enabled(0, 0),
         parameter::kind(0, 0),
-        parameter::MODE,
     ];
     struct DiscreteFrames;
     impl NativeParameterAutomation for DiscreteFrames {
@@ -379,7 +376,7 @@ fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() 
         fn value_at(&self, id: ParameterId, frame: usize) -> Option<ParameterValue> {
             let positive = (frame * 3 % 512) < 256;
             match IDS.iter().position(|&parameter| parameter == id)? {
-                0 => Some(ParameterValue::Bool(positive)),
+                1 => Some(ParameterValue::Bool(positive)),
                 _ => Some(ParameterValue::Choice(u32::from(positive))),
             }
         }
@@ -388,8 +385,8 @@ fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
         .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
-            name: "eq eight".into(),
-            path: "eq-eight-discrete.wav".into(),
+            name: "eq".into(),
+            path: "eq-discrete.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
         }))
@@ -397,7 +394,7 @@ fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() 
     else {
         panic!("audio fixture")
     };
-    let mut state = EQ8_DEFINITION.default_state().unwrap();
+    let mut state = hex_devices::eq::test_support::banded_state();
     for (id, value) in [
         (parameter::frequency(0, 0), ParameterValue::Float(1_000.0)),
         (parameter::gain(0, 0), ParameterValue::Float(12.0)),
@@ -406,7 +403,7 @@ fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() 
         (parameter::enabled(2, 1), ParameterValue::Bool(true)),
         (parameter::gain(2, 1), ParameterValue::Float(10.0)),
     ] {
-        state = EQ8_DEFINITION.patch_parameter(&state, id, value).unwrap();
+        state = EQ_DEFINITION.patch_parameter(&state, id, value).unwrap();
     }
     let Created::Device(device) = editor
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
@@ -416,7 +413,7 @@ fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() 
         }))
         .unwrap()
     else {
-        panic!("eq8 fixture")
+        panic!("eq fixture")
     };
     for id in IDS {
         assert!(crate::project_device_modulation_target_supported(
@@ -441,14 +438,14 @@ fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() 
             .unwrap(),
         }],
         IDS.into_iter()
-            .zip([1.0, 0.2, 0.6])
+            .zip([0.6, 1.0, 0.2])
             .enumerate()
             .map(|(index, (parameter, amount))| DeviceModulationRoute {
                 id: ModulationRouteId::new(identity + 1 + index as u64).unwrap(),
                 source,
                 output: ModulationOutputId::MAIN,
                 destination: ModulationDestination::Device {
-                    device_type: EQ8_TYPE_ID,
+                    device_type: EQ_TYPE_ID,
                     target: DeviceAutomationTarget::Parameter(parameter),
                     vst3_class: None,
                 },
@@ -471,7 +468,7 @@ fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() 
     });
     let audio = Audio::new(RATE, dry.to_vec()).unwrap();
     let mut expected = dry;
-    let mut expected_rt = Eq8Definition::prepare_owned(&state, RATE, &IDS)
+    let mut expected_rt = EqDefinition::prepare_owned(&state, RATE, &IDS)
         .unwrap()
         .create_runtime()
         .unwrap();

@@ -179,7 +179,6 @@ fn matching_panel(
 ) -> Option<(DeviceTypeId, DeviceTypeId)> {
     let builtin = DeviceTypeId::from_static(match id.as_str().ok()? {
         "hex.pkg.eq.full" if definition.editor_type() == crate::eq::EQ_TYPE_ID => "hex.eq",
-        "hex.pkg.eq8.full" => "hex.eq8",
         "hex.pkg.filter.full" => "hex.filter",
         "hex.pkg.gate.full" => "hex.gate",
         "hex.pkg.compressor.full" => "hex.compressor",

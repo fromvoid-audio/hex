@@ -571,7 +571,7 @@ fn check_held_checkpoint_mute(with_pair: bool, conflict: bool) {
             .submit(Request::AddNativeDevice {
                 track,
                 class: hex_engine::NativeDeviceClass::Effect,
-                type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static("hex.eq8")),
+                type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static("hex.eq")),
                 before: None,
             })
             .unwrap();
@@ -2892,7 +2892,7 @@ fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_a
     use hex_lattice_contract::ParameterId;
 
     let (mut service, observed, dev_event) =
-        resident_eq_drag(hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"));
+        resident_eq_drag(hex_lattice_contract::DeviceTypeId::from_static("hex.eq"));
     let next = || {
         service
             .events

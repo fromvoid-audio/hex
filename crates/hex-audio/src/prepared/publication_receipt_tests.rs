@@ -436,7 +436,7 @@ fn fault_invalidates_prepared_playing_runtime_fence() {
     control.publish(graph().0).unwrap();
     callback.begin_block();
     let fence = control.capture_fresh_runtime_fence().unwrap();
-    let (mut prepared, _) = fresh_spectrum_eq8_graph();
+    let (mut prepared, _) = fresh_spectrum_eq_graph();
     prepared.apply(PlaybackCommand::Play);
     let revision = control
         .publish_with_policy(
@@ -464,7 +464,7 @@ fn latched_fault_refuses_prepared_runtime_even_after_epoch_exhaustion() {
         .last_output_fault_epoch
         .store(u64::MAX, Release);
     let fence = control.capture_fresh_runtime_fence().unwrap();
-    let (mut prepared, _) = fresh_spectrum_eq8_graph();
+    let (mut prepared, _) = fresh_spectrum_eq_graph();
     prepared.apply(PlaybackCommand::Play);
     let revision = control
         .publish_with_policy(

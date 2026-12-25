@@ -55,13 +55,10 @@ fn inventory_shape(
         hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
     )
     .unwrap();
-    let equalizer = crate::default_native_device_state(
-        hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
-    )
-    .unwrap();
+    let equalizer = hex_devices::eq::test_support::banded_state();
     let equalizer = crate::patch_native_device_parameter(
         &equalizer,
-        hex_devices::eq8::parameter::enabled(0, 0),
+        hex_devices::eq::test_support::enabled(0, 0),
         hex_lattice_contract::ParameterValue::Bool(true),
     )
     .unwrap();

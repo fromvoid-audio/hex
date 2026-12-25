@@ -34,7 +34,11 @@ impl Grant {
             .map(|&id| {
                 if id == OUTPUT_GAIN || id == MODE {
                     return Ok(Self {
-                        descriptor: DESCRIPTORS[if id == MODE { 200 } else { 201 }],
+                        descriptor: if id == MODE {
+                            MODE_DESCRIPTOR
+                        } else {
+                            OUTPUT_GAIN_DESCRIPTOR
+                        },
                         node: None,
                     });
                 }
@@ -66,7 +70,7 @@ fn resolve_live_transient_grant_for_nodes(
 ) -> Result<Grant, DeviceContractError> {
     if id == OUTPUT_GAIN {
         return Ok(Grant {
-            descriptor: DESCRIPTORS[201],
+            descriptor: OUTPUT_GAIN_DESCRIPTOR,
             node: None,
         });
     }
@@ -181,7 +185,7 @@ impl Nodes {
     }
 }
 impl PreparedEq {
-    pub(in crate::eq8::flexible) fn automated(
+    pub(in crate::eq) fn automated(
         settings: EqState,
         rate: u32,
         parameters: &[ParameterId],
@@ -761,7 +765,7 @@ mod tests {
         assert!(f.supports_parameter_automation(OUTPUT_GAIN));
         assert_eq!(
             f.parameter_automation_descriptor(OUTPUT_GAIN),
-            Some(DESCRIPTORS[201])
+            Some(OUTPUT_GAIN_DESCRIPTOR)
         );
         assert!(
             f.create_runtime()
@@ -1452,21 +1456,13 @@ mod live_transient_batch_tests {
             .parameter(NodeParameter::Gain)
             .unwrap();
 
-        for id in [freq_id, gain_id, q_id, OUTPUT_GAIN] {
+        for id in [freq_id, gain_id, q_id, OUTPUT_GAIN, MODE] {
             let sem = EQ_DEFINITION
                 .parameter_semantics_for_state(&encoded, id)
                 .unwrap()
                 .expect("semantics");
             assert_eq!(sem.modulation, ParameterModulation::SampleRate);
         }
-        assert_eq!(
-            EQ_DEFINITION
-                .parameter_semantics_for_state(&encoded, MODE)
-                .unwrap()
-                .unwrap()
-                .modulation,
-            ParameterModulation::Unsupported
-        );
         assert_eq!(
             EQ_DEFINITION
                 .parameter_semantics_for_state(&encoded, legacy_gain_id)

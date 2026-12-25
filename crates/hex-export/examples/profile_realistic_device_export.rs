@@ -1,7 +1,7 @@
 //! Realistic multi-track, multi-device 120-second sustained offline export profile (Pulse #2389).
 //!
 //! Workload: 8 resident audio tracks + 2 shared Return buses + Main bus at 48 kHz stereo (120 s =
-//! 5,760,000 frames), populated with native EQ8, Compressor v4, Gate v2, Saturator, Filter, Delay,
+//! 5,760,000 frames), populated with native EQ, Compressor v4, Gate v2, Saturator, Filter, Delay,
 //! AutoPan, Overdrive, Reverb, and Main Limiter (True Peak mode).
 //!
 //! Measures:
@@ -96,8 +96,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         },
     ))?;
 
-    // Main bus: EQ8 + Compressor + Limiter.
-    for dev in ["hex.eq8", "hex.compressor", "hex.limiter"] {
+    // Main bus: EQ + Compressor + Limiter.
+    for dev in ["hex.eq", "hex.compressor", "hex.limiter"] {
         editor.execute(Command::from(
             hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
@@ -108,14 +108,14 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // 8 tracks with distinct native effect chains, sends, and deterministic audio buffers.
     let track_chains: [&[&str]; 8] = [
-        &["hex.gate", "hex.eq8", "hex.compressor"],
-        &["hex.eq8", "hex.saturator", "hex.compressor"],
+        &["hex.gate", "hex.eq", "hex.compressor"],
+        &["hex.eq", "hex.saturator", "hex.compressor"],
         &["hex.filter", "hex.overdrive", "hex.utility"],
-        &["hex.eq8", "hex.auto-pan", "hex.delay"],
+        &["hex.eq", "hex.auto-pan", "hex.delay"],
         &["hex.gate", "hex.compressor", "hex.utility"],
-        &["hex.eq8", "hex.filter", "hex.saturator"],
+        &["hex.eq", "hex.filter", "hex.saturator"],
         &["hex.compressor", "hex.delay", "hex.utility"],
-        &["hex.eq8", "hex.compressor", "hex.auto-pan"],
+        &["hex.eq", "hex.compressor", "hex.auto-pan"],
     ];
 
     let mut media = BTreeMap::new();

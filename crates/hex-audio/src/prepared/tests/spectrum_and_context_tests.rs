@@ -2,19 +2,19 @@ use super::*;
 
 #[test]
 fn playback_audition_routes_to_arrangement_session_runtime_and_return_owner() {
-    let (mut playback, _) = spectrum_eq8_graph();
+    let (mut playback, _) = spectrum_eq_graph();
     let selection = hex_engine::ProcessorAuditionSelection { index: 0, lane: 0 };
     let return_identity = PostNodeIdentity::new(
         hex_engine::ProcessorChainOwner::Return(3),
         12,
-        hex_engine::DeviceTypeId::from_static("hex.eq8"),
+        hex_engine::DeviceTypeId::from_static("hex.eq"),
     );
     assert!(playback.select_processor_audition(return_identity, Some(selection)));
     assert!(playback.processor_audition_is_active(return_identity, selection));
     let wrong_owner = PostNodeIdentity::new(
         hex_engine::ProcessorChainOwner::Track(3),
         12,
-        hex_engine::DeviceTypeId::from_static("hex.eq8"),
+        hex_engine::DeviceTypeId::from_static("hex.eq"),
     );
     assert!(!playback.select_processor_audition(wrong_owner, Some(selection)));
     playback.cancel_all_processor_auditions();
@@ -66,8 +66,8 @@ fn spectrum_stage_requires_independent_exact_phase_coverage() {
 #[test]
 fn prepared_eq_captures_actual_input_and_processed_output_without_changing_pcm() {
     let (mut control, mut callback, mut reader, reaper) = spectrum_test_channel();
-    let (playback, identity) = spectrum_eq8_graph_with_params(true, 0, 12.0, 1.0);
-    let (mut oracle, _) = spectrum_eq8_graph_with_params(true, 0, 12.0, 1.0);
+    let (playback, identity) = spectrum_eq_graph_with_params(true, 0, 12.0, 1.0);
+    let (mut oracle, _) = spectrum_eq_graph_with_params(true, 0, 12.0, 1.0);
     let revision = control.publish(playback).unwrap();
     control
         .spectrum_target
@@ -311,7 +311,7 @@ fn analyzer_waits_for_exact_publication_generation_and_activation_floor() {
     let (mut control, mut callback, _reader, reaper) = spectrum_test_channel();
     let generation_a = 41;
     let generation_b = 42;
-    let (playback_a, identity) = spectrum_eq8_graph();
+    let (playback_a, identity) = spectrum_eq_graph();
     let revision_a = control
         .publish_with_policy_and_context_generation(
             playback_a,
@@ -348,7 +348,7 @@ fn analyzer_waits_for_exact_publication_generation_and_activation_floor() {
             .complete()
     );
 
-    let (playback_b, identity_b) = spectrum_eq8_graph();
+    let (playback_b, identity_b) = spectrum_eq_graph();
     assert_eq!(identity_b, identity);
     let revision_b = control
         .publish_with_policy_and_context_generation(
@@ -395,7 +395,7 @@ fn analyzer_waits_for_exact_publication_generation_and_activation_floor() {
         Some(crate::spectrum_worker::CaptureOutcome::Skipped { sequence: 1 })
     );
 
-    let (playback_c, identity_c) = spectrum_eq8_graph();
+    let (playback_c, identity_c) = spectrum_eq_graph();
     assert_eq!(identity_c, identity);
     let revision_c = control
         .publish_with_policy_and_context_generation(
@@ -425,7 +425,7 @@ fn analyzer_waits_for_exact_publication_generation_and_activation_floor() {
     // selected token and its original lower-bound activation revision.
     let revision_d = control
         .publish_with_policy_and_context_generation(
-            spectrum_eq8_graph().0,
+            spectrum_eq_graph().0,
             PublicationPolicy::InheritRuntime,
             generation_b,
         )
@@ -463,7 +463,7 @@ fn generation_context_survives_full_queue_retry_and_deferred_handoff() {
     let (mut control, mut callback, _reader, reaper) = spectrum_test_channel();
     let generation_a = 71;
     let generation_b = 72;
-    let (playback_a, identity) = spectrum_eq8_graph();
+    let (playback_a, identity) = spectrum_eq_graph();
     let revision_a = control
         .publish_with_policy_and_context_generation(
             playback_a,
@@ -473,7 +473,7 @@ fn generation_context_survives_full_queue_retry_and_deferred_handoff() {
         .unwrap();
     let rejected = control
         .publish_with_policy_and_context_generation(
-            spectrum_eq8_graph().0,
+            spectrum_eq_graph().0,
             PublicationPolicy::InstallFreshRuntime,
             generation_b,
         )
@@ -567,7 +567,7 @@ fn generation_context_survives_full_queue_retry_and_deferred_handoff() {
 #[test]
 fn selected_target_is_rejected_when_project_switches_at_block_boundary() {
     let (mut control, mut callback, _reader, reaper) = spectrum_test_channel();
-    let (playback_a, identity) = spectrum_eq8_graph();
+    let (playback_a, identity) = spectrum_eq_graph();
     control
         .publish_with_policy_and_context_generation(
             playback_a,
@@ -589,7 +589,7 @@ fn selected_target_is_rejected_when_project_switches_at_block_boundary() {
     std::thread::scope(|scope| {
         let callback_thread = scope.spawn(|| callback.begin_block());
         after_target_selection.wait();
-        let (playback_b, identity_b) = spectrum_eq8_graph();
+        let (playback_b, identity_b) = spectrum_eq_graph();
         assert_eq!(identity_b, identity);
         let revision_b = control
             .publish_with_policy_and_context_generation(
