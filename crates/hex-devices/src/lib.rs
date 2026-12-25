@@ -61,7 +61,6 @@ pub mod midi_scale;
 pub mod midi_velocity;
 pub mod modulation;
 pub mod multiband_dynamics;
-pub mod multisample;
 pub mod operator_envelope;
 pub mod operator_state;
 pub mod operator_waveform;
@@ -137,10 +136,9 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = 
     &kiln::KILN_DEFINITION,
     &container::DEFINITION,
 ];
-static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 9] = [
+static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 8] = [
     &SINE_INSTRUMENT,
     &sampler::catalog::DEFINITION,
-    &multisample::MULTISAMPLE_DEFINITION,
     &wavetable::WAVETABLE_DEFINITION,
     &fm4::device::FM4_DEFINITION,
     &operator_state::OPERATOR_METADATA,
@@ -154,7 +152,7 @@ static BUILTIN_LEAF_INSTRUMENT_REGISTRY: OnceLock<hex_lattice::NativeInstrumentR
     OnceLock::new();
 static BUILTIN_DRUM_RACK_DEFINITION: OnceLock<hex_lattice::drum_rack::DrumRackDefinition<'static>> =
     OnceLock::new();
-static BUILTIN_NATIVE_INSTRUMENTS: OnceLock<[&'static dyn NativeInstrumentDefinition; 10]> =
+static BUILTIN_NATIVE_INSTRUMENTS: OnceLock<Vec<&'static dyn NativeInstrumentDefinition>> =
     OnceLock::new();
 static BUILTIN_NATIVE_INSTRUMENT_REGISTRY: OnceLock<
     hex_lattice::NativeInstrumentRegistry<'static>,
@@ -245,18 +243,11 @@ pub fn native_instrument_registry()
             .ok_or(DeviceContractError::InvalidDescriptor)?
     };
     let all = BUILTIN_NATIVE_INSTRUMENTS.get_or_init(|| {
-        [
-            BUILTIN_LEAF_INSTRUMENTS[0],
-            BUILTIN_LEAF_INSTRUMENTS[1],
-            BUILTIN_LEAF_INSTRUMENTS[2],
-            BUILTIN_LEAF_INSTRUMENTS[3],
-            BUILTIN_LEAF_INSTRUMENTS[4],
-            BUILTIN_LEAF_INSTRUMENTS[5],
-            BUILTIN_LEAF_INSTRUMENTS[6],
-            BUILTIN_LEAF_INSTRUMENTS[7],
-            BUILTIN_LEAF_INSTRUMENTS[8],
-            drum_def,
-        ]
+        BUILTIN_LEAF_INSTRUMENTS
+            .iter()
+            .copied()
+            .chain([drum_def as &dyn NativeInstrumentDefinition])
+            .collect()
     });
     let created = hex_lattice::NativeInstrumentRegistry::new(all)?;
     let _ = BUILTIN_NATIVE_INSTRUMENT_REGISTRY.set(created);

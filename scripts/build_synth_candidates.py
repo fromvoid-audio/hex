@@ -1,4 +1,4 @@
-"""Sign independent Sine, FM4, Operator, Wavetable, Classic Sampler, Multisample and subtractive voice comparisons for a local host."""
+"""Sign independent Sine, FM4, Operator, Wavetable, Classic Sampler and subtractive voice comparisons for a local host."""
 import argparse
 import os
 from pathlib import Path
@@ -28,11 +28,10 @@ def main():
         for name, release_ms in (
             ("fm4", 120_000), ("subtractive", 10_000), ("sine", 50),
             ("operator", 600_000), ("wavetable", 10_000), ("sampler", 60_000),
-            ("multisample", 10_000),
         ):
             analytic = name == "sine"
             prepare = not analytic
-            wide = name in ("operator", "multisample", "wavetable")
+            wide = name in ("operator", "wavetable")
             expressive = name not in ("sine", "operator", "fm4")
             capabilities = 2 | 8 | 16 | (1 << 24) | (1 << 26) | (1 << 28) | (1 << 33) | (1 << 32) | (1 << 31) | (1 << 16) | (0 if analytic else 4 | 128 | 1024)
             modulation = name == "fm4"
@@ -48,7 +47,7 @@ def main():
                 capabilities |= 1 << 6
             if prepare:
                 capabilities |= (1 << 17) | (1 << 18)
-            borrowed = name in ("wavetable", "sampler", "multisample")
+            borrowed = name in ("wavetable", "sampler")
             if borrowed:
                 capabilities |= (1 << 8) | (1 << 19)
             if wide:
@@ -65,7 +64,6 @@ def main():
             source.write_text(f'#define SOURCE_ID "hex.instrument.{name}"\n'
                               f'#define PACKAGE_ID "{package}"\n'
                               f'#define PACKAGE_PATCH {patch}\n'
-                              f'#define MULTI {int(name == "multisample")}\n'
                               f'#define BORROWED {int(borrowed)}\n'
                               f'#define STATEFUL {int(stateful)}\n'
                               f'#define RESOURCE_TAIL {int(resource_tail)}\n'

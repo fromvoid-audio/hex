@@ -1338,11 +1338,6 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
             .default_state()
             .unwrap()
     ));
-    assert!(super::instrument_modulation_supported(
-        &hex_devices::multisample::MULTISAMPLE_DEFINITION
-            .default_state()
-            .unwrap()
-    ));
     let drum_state = hex_devices::native_instrument_registry()
         .unwrap()
         .default_state(hex_lattice::drum_rack::DRUM_RACK_TYPE_ID)

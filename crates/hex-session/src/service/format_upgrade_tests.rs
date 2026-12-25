@@ -1093,3 +1093,50 @@ fn an_older_project_with_eq8_opens_with_eq_and_keeps_its_file() {
             .any(|device| device.state().type_id() == hex_devices::eq::EQ_TYPE_ID)
     );
 }
+
+/// A song as an older Hex saved it, with a device that Hex no longer has.
+#[test]
+fn an_older_project_with_a_removed_device_opens_without_it_and_keeps_its_file() {
+    use hex_project::{Command, Created, DeviceCommand, Editor, Project, TrackCommand};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(TrackCommand::AddTrack {
+            name: "keys".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.multisample"),
+        1,
+        vec![1, 2, 3],
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(DeviceCommand::InsertInstrument {
+            track,
+            state,
+        }))
+        .unwrap();
+    let files = Files::new();
+    let path = files.0.join("older.hex");
+    let original = hex_storage::encode(editor.project()).unwrap();
+    fs::write(&path, &original).unwrap();
+    let service = Service::new(48_000, 32, 0).unwrap();
+    next(&service);
+
+    let opened = request(&service, Request::Open(path.clone()));
+    assert!(opened.error.is_none(), "{:?}", opened.error);
+    assert_eq!(
+        opened.status.as_deref(),
+        Some("project opened · multisample removed from keys · no longer part of hex")
+    );
+    let row = opened.state.project.track(track).unwrap();
+    assert!(row.instrument().is_none());
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    let tracks = crate::service::saved_track::saved_project_tracks(path.clone()).unwrap();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(fs::read(&path).unwrap(), original);
+}
