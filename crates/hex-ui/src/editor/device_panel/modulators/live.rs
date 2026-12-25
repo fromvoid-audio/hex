@@ -42,6 +42,23 @@ impl Signal {
         Some(position.clamp(0.0, 1.0))
     }
 
+    /// [`Self::sample`] with routes from other devices added to a target.
+    fn sample_with(
+        self,
+        view: &EditorView,
+        device: DeviceId,
+        external: &[(DeviceId, DeviceModulationRoute)],
+    ) -> Option<f32> {
+        let signal = match self {
+            Self::Target(target, base, added) => {
+                let base = f64::from(base) + external_contribution(view, external)?;
+                Self::Target(target, base as f32, added)
+            }
+            signal => signal,
+        };
+        signal.sample(view, device)
+    }
+
     fn sample(self, view: &EditorView, device: DeviceId) -> Option<f32> {
         let status = view.audio_status()?;
         if status.render_fault.load(Relaxed)
@@ -68,6 +85,52 @@ impl Signal {
             |id, output| meter.modulation_sample(id, output),
         )
     }
+}
+
+/// Routes that reach a target from outside its own device, with their owners.
+pub(super) type ExternalRoutes = Vec<(DeviceId, DeviceModulationRoute)>;
+
+/// What `routes` add to their target right now. The engine runs these in its
+/// own project-wide program, so read the samples it applied, not a device's.
+fn external_contribution(
+    view: &EditorView,
+    routes: &[(DeviceId, DeviceModulationRoute)],
+) -> Option<f64> {
+    if routes.is_empty() {
+        return Some(0.0);
+    }
+    let status = view.audio_status()?;
+    if !status.playing.load(Acquire)
+        || status.render_fault.load(Relaxed)
+        || status.device_fault.load(Relaxed)
+        || status.shutdown_complete.load(Acquire)
+    {
+        return None;
+    }
+    let audible = view
+        .audio_pub
+        .audible_playback
+        .as_ref()
+        .filter(|candidate| candidate.project_generation == view.project_generation)?;
+    let meter = match &audible.observation {
+        Some(observation) => observation.daw_modulation()?,
+        None => {
+            let revision = audible.prepared_revision.as_ref()?;
+            revision.arrangement().daw_modulation()?.meter()
+        }
+    };
+    let project = &view.state.as_ref()?.project;
+    let mut sum = 0.0;
+    for (owner, route) in routes {
+        let heard = audible.state.project.device(*owner)?.modulation();
+        if project.device(*owner)?.modulation() != heard {
+            return None;
+        }
+        let sample = meter.sample(route.source, route.output)?;
+        let route = display_route(*route, target_drag::preview(view, *owner));
+        sum += f64::from(route_contribution(sample, &route));
+    }
+    Some(sum)
 }
 
 /// A device state as modulation currently shapes it, for displays that draw a
@@ -108,25 +171,39 @@ pub(in crate::editor::device_panel) fn modulated_state(
     theme: theme::ActiveTheme,
 ) -> Option<ModulatedState> {
     let bank = view.state.as_ref()?.project.device(device)?.modulation();
-    if bank.is_empty() {
+    let peers = external_routes(view, |destination| {
+        matches!(
+            destination,
+            ModulationDestination::PeerDevice { device: peer, .. } if *peer == device
+        )
+    });
+    if bank.is_empty() && peers.is_empty() {
         return None;
     }
+    let own = bank
+        .routes()
+        .iter()
+        .filter(|route| route.enabled)
+        .filter_map(|route| {
+            let source = bank
+                .sources()
+                .iter()
+                .find(|source| source.enabled && source.id == route.source)?;
+            Some((source, route.destination))
+        });
     let (_, _, metadata) = view.device_panel.views.get(&device)?;
     let metadata = metadata.as_ref().ok()?;
     let mut state = displayed.clone();
     let mut colors: Vec<(ParameterId, u32)> = Vec::new();
-    for route in bank.routes().iter().filter(|route| route.enabled) {
-        let ModulationDestination::Device {
+    for (source, destination) in own.chain(peers.iter().map(|e| (e.source, e.route.destination))) {
+        let (ModulationDestination::Device {
             target: target @ DeviceAutomationTarget::Parameter(id),
             ..
-        } = route.destination
-        else {
-            continue;
-        };
-        let Some(source) = bank
-            .sources()
-            .iter()
-            .find(|source| source.enabled && source.id == route.source)
+        }
+        | ModulationDestination::PeerDevice {
+            target: target @ DeviceAutomationTarget::Parameter(id),
+            ..
+        }) = destination
         else {
             continue;
         };
@@ -143,7 +220,17 @@ pub(in crate::editor::device_panel) fn modulated_state(
         };
         let base = hex_engine::native_device_parameter_for_class(class, displayed, id).ok()?;
         let base = law.normalize(descriptor, base).ok()?;
-        let position = Signal::Target(target, base, None).sample(view, device)?;
+        let external: ExternalRoutes = peers
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.route.destination,
+                    ModulationDestination::PeerDevice { target: t, .. } if t == target
+                )
+            })
+            .map(|e| (e.owner, e.route))
+            .collect();
+        let position = Signal::Target(target, base, None).sample_with(view, device, &external)?;
         let value = law.denormalize(descriptor, position).ok()?;
         state =
             hex_engine::patch_native_device_parameter_for_class(class, &state, id, value).ok()?;
@@ -320,7 +407,8 @@ pub(super) fn indicator(
     signal: Signal,
     color: u32,
 ) -> AnyElement {
-    let indicator = subscribe(view, cx, device, signal, color, None, |value, _| value);
+    let sample = move |view: &EditorView| signal.sample(view, device);
+    let indicator = subscribe(view, cx, sample, color, None, |value, _| value);
     div()
         .absolute()
         .bottom_0()
@@ -336,6 +424,7 @@ pub(super) fn target_indicator(
     cx: &mut Context<EditorView>,
     device: DeviceId,
     signal: Signal,
+    external: ExternalRoutes,
     range: Reach,
     parameter: Option<&NativeDeviceParameterView>,
 ) -> AnyElement {
@@ -385,36 +474,61 @@ pub(super) fn target_indicator(
         dial,
         vertical,
     };
-    subscribe(
-        view,
-        cx,
-        device,
-        signal,
-        range.color,
-        Some(display),
-        project,
-    )
+    let sample = move |view: &EditorView| signal.sample_with(view, device, &external);
+    subscribe(view, cx, sample, range.color, Some(display), project)
+}
+
+/// Live movement of a mixer control that shows `value`.
+pub(super) fn mixer_indicator(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+    target: MixerModulationTarget,
+    routes: ExternalRoutes,
+    range: Reach,
+    control: &Entity<hex_widgets::NumericControl>,
+    value: f32,
+) -> AnyElement {
+    let base = hex_engine::mixer_modulation_position(target, value);
+    let dial = control.read(cx).device_dial();
+    let vertical = control.read(cx).is_vertical();
+    let control = control.clone();
+    let project = move |position: f32, cx: &gpui::App| {
+        let value = hex_engine::mixer_modulation_value(target, position);
+        control
+            .read(cx)
+            .display_position(f64::from(value))
+            .unwrap_or(position)
+    };
+    let display = TargetDisplay {
+        low: project(base + range.low, cx),
+        high: project(base + range.high, cx),
+        base: project(base, cx),
+        dial,
+        vertical,
+    };
+    let sample = move |view: &EditorView| {
+        let position = f64::from(base) + external_contribution(view, &routes)?;
+        Some(position.clamp(0.0, 1.0) as f32)
+    };
+    subscribe(view, cx, sample, range.color, Some(display), project)
 }
 
 fn subscribe(
     view: &EditorView,
     cx: &mut Context<EditorView>,
-    device: DeviceId,
-    signal: Signal,
+    sample: impl Fn(&EditorView) -> Option<f32> + 'static,
     color: u32,
     target: Option<TargetDisplay>,
     project: impl Fn(f32, &gpui::App) -> f32 + 'static,
 ) -> AnyElement {
     let editor = cx.entity();
-    let position = signal.sample(view, device).map(|p| project(p, cx));
+    let position = sample(view).map(|p| project(p, cx));
     let indicator = cx.new(|cx: &mut Context<Indicator>| Indicator {
         position,
         target,
         color,
         _tick: cx.subscribe(&editor, move |this, editor, _: &Tick, cx| {
-            let next = signal
-                .sample(editor.read(cx), device)
-                .map(|p| project(p, cx));
+            let next = sample(editor.read(cx)).map(|p| project(p, cx));
             if this.position != next {
                 this.position = next;
                 cx.notify();

@@ -17,7 +17,8 @@ mod native_effect_storage;
 mod serial_effect_power;
 mod source_effect_stage;
 pub use daw_modulation::{
-    DAW_MODULATION_CHUNK_FRAMES, DawModulationRuntime, PreparedDawModulation,
+    DAW_MODULATION_CHUNK_FRAMES, DawModulationMeter, DawModulationRuntime, PreparedDawModulation,
+    mixer_modulation_position, mixer_modulation_value,
 };
 pub(crate) use hex_devices::SineTable;
 pub use hex_lattice::ProcessorAuditionSelection;

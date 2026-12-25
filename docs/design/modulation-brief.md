@@ -18,7 +18,8 @@ listed gap update this page.
 
 ## How
 
-- One control: `modulators::target_overlay`.
+- One control: `modulators::target_overlay`, or `mixer_target_overlay` for the
+  mixer. Both include modulators on other devices.
 - A display drawn from a whole device: `modulators::live::modulated_state`
   returns the device state as modulated right now. Build the display's live
   layer from it on each meter tick and update only that display's own view.
@@ -32,13 +33,13 @@ Follow modulation:
 - VST3 parameter controls
 - Curve and nodes of both EQ devices
 
-Gaps for modulated controls:
+- Mixer controls: track gain and pan, sends, return gain and main gain
+- Any of these controls when the modulator is on another device
 
-- Mixer controls: track gain and pan, sends, return gain and main gain. They
-  mark a selected modulator's targets but do not move.
-- Any control modulated from another device
-- Host input and output trim
-- Drum pad sampler fields, if a pad can be modulated
+Not shown on a control of their own: host input and output trim. Their movement
+is drawn on the assignment row in the modulator panel.
+
+Not checked: drum pad sampler fields, if a pad can be modulated at all.
 
 Gaps for displays, each drawn from the user's settings only:
 

@@ -30,6 +30,7 @@ use hex_project::{
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// Maximum frames evaluated in a single DAW-wide modulation chunk.
 pub const DAW_MODULATION_CHUNK_FRAMES: usize = 256;
@@ -107,6 +108,18 @@ enum MixerValueScale {
 }
 
 impl MixerValueScale {
+    fn of(target: MixerModulationTarget) -> Self {
+        match target {
+            MixerModulationTarget::TrackGain(_)
+            | MixerModulationTarget::ReturnGain(_)
+            | MixerModulationTarget::MainGain => Self::Linear0To2,
+            MixerModulationTarget::TrackSend { .. } => Self::Linear0To1,
+            MixerModulationTarget::TrackPan(_) | MixerModulationTarget::ReturnPan(_) => {
+                Self::BipolarMinus1To1
+            }
+        }
+    }
+
     #[inline]
     fn to_normalized(self, value: f32) -> f64 {
         match self {
@@ -148,6 +161,51 @@ impl PreparedMixerTarget {
     }
 }
 
+/// Latest applied sample of each DAW-wide modulator output, for display.
+/// The render thread stores it once per committed block and never waits; each
+/// value stands on its own. It keeps its last value after playback stops.
+#[derive(Debug)]
+pub struct DawModulationMeter {
+    keys: Box<[(ModulationSourceId, ModulationOutputId)]>,
+    samples: Box<[AtomicU32]>,
+}
+
+impl DawModulationMeter {
+    fn new(keys: &[(ModulationSourceId, ModulationOutputId)]) -> Self {
+        Self {
+            keys: keys.into(),
+            samples: keys
+                .iter()
+                .map(|_| AtomicU32::new(f32::NAN.to_bits()))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn storage_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + 2 * std::mem::size_of::<usize>()
+            + std::mem::size_of_val(&*self.keys)
+            + std::mem::size_of_val(&*self.samples)
+    }
+
+    /// `None` until the output has been rendered.
+    pub fn sample(&self, source: ModulationSourceId, output: ModulationOutputId) -> Option<f32> {
+        let index = self.keys.binary_search(&(source, output)).ok()?;
+        let sample = f32::from_bits(self.samples.get(index)?.load(Relaxed));
+        sample.is_finite().then_some(sample)
+    }
+}
+
+/// `value` of a mixer control in the space where modulation routes add up.
+pub fn mixer_modulation_position(target: MixerModulationTarget, value: f32) -> f32 {
+    MixerValueScale::of(target).to_normalized(value) as f32
+}
+
+/// The mixer value at a position from [`mixer_modulation_position`].
+pub fn mixer_modulation_value(target: MixerModulationTarget, position: f32) -> f32 {
+    MixerValueScale::of(target).denormalize(f64::from(position))
+}
+
 /// Control-prepared immutable DAW-wide modulation plan attached to a compiled
 /// [`crate::Project`].
 #[derive(Clone, Debug)]
@@ -157,6 +215,7 @@ pub struct PreparedDawModulation {
     peer_devices: Vec<PreparedPeerDevice>,
     mixer_targets: Vec<PreparedMixerTarget>,
     external_targets: Vec<crate::NativeParameterInputTarget>,
+    meter: Arc<DawModulationMeter>,
 }
 
 impl PreparedDawModulation {
@@ -563,7 +622,8 @@ impl PreparedDawModulation {
 
         let mut mixer_targets = Vec::with_capacity(mixer_route_map.len());
         for (target, routes) in mixer_route_map {
-            let (base, scale) = resolve_mixer_base(project, target)?;
+            let base = resolve_mixer_base(project, target)?;
+            let scale = MixerValueScale::of(target);
             mixer_targets.push(PreparedMixerTarget {
                 target,
                 base_normalized: scale.to_normalized(base),
@@ -577,12 +637,17 @@ impl PreparedDawModulation {
         }
 
         Ok(Some(Self {
+            meter: Arc::new(DawModulationMeter::new(&source_keys)),
             sources: prepared_sources,
             source_keys,
             peer_devices,
             mixer_targets,
             external_targets,
         }))
+    }
+
+    pub fn meter(&self) -> &Arc<DawModulationMeter> {
+        &self.meter
     }
 
     pub(crate) fn external_targets(&self) -> &[crate::NativeParameterInputTarget] {
@@ -705,22 +770,19 @@ fn device_has_unbound_source(project: &Project, device_id: DeviceId) -> bool {
     })
 }
 
-fn resolve_mixer_base(
-    project: &Project,
-    target: MixerModulationTarget,
-) -> Result<(f32, MixerValueScale), Invalid> {
+fn resolve_mixer_base(project: &Project, target: MixerModulationTarget) -> Result<f32, Invalid> {
     match target {
         MixerModulationTarget::TrackGain(track_id) => {
             let track = project
                 .track(track_id)
                 .ok_or(Invalid("mixer modulation track no longer exists"))?;
-            Ok((track.gain(), MixerValueScale::Linear0To2))
+            Ok(track.gain())
         }
         MixerModulationTarget::TrackPan(track_id) => {
             let track = project
                 .track(track_id)
                 .ok_or(Invalid("mixer modulation track no longer exists"))?;
-            Ok((track.balance(), MixerValueScale::BipolarMinus1To1))
+            Ok(track.balance())
         }
         MixerModulationTarget::TrackSend {
             track: track_id,
@@ -741,7 +803,7 @@ fn resolve_mixer_base(
                 .iter()
                 .find(|send| send.return_track() == return_track)
                 .map_or(0.0, |send| send.gain());
-            Ok((base, MixerValueScale::Linear0To1))
+            Ok(base)
         }
         MixerModulationTarget::ReturnGain(return_id) => {
             let bus = project
@@ -750,7 +812,7 @@ fn resolve_mixer_base(
                 .find(|bus| bus.id() == return_id)
                 .ok_or(Invalid("mixer modulation return track no longer exists"))?;
             let gain = bus.gain().clamp(0.0, RETURN_GAIN_MAX as f32);
-            Ok((gain, MixerValueScale::Linear0To2))
+            Ok(gain)
         }
         MixerModulationTarget::ReturnPan(return_id) => {
             if !project
@@ -760,9 +822,9 @@ fn resolve_mixer_base(
             {
                 return Err(Invalid("mixer modulation return track no longer exists"));
             }
-            Ok((0.0, MixerValueScale::BipolarMinus1To1))
+            Ok(0.0)
         }
-        MixerModulationTarget::MainGain => Ok((project.master_gain(), MixerValueScale::Linear0To2)),
+        MixerModulationTarget::MainGain => Ok(project.master_gain()),
     }
 }
 
@@ -964,6 +1026,15 @@ impl DawModulationRuntime {
 
     pub fn commit_block(&mut self) {
         if self.active {
+            if self.chunk_frames > 0 {
+                let meter = &self.prepared.meter;
+                for (&(source, output), slot) in meter.keys.iter().zip(meter.samples.iter()) {
+                    let samples = self.sources.samples_for_output(source, output);
+                    if let Some(sample) = samples.and_then(|samples| samples.last()) {
+                        slot.store(sample.to_bits(), Relaxed);
+                    }
+                }
+            }
             let _ = self.sources.commit();
             self.active = false;
             self.chunk_frames = 0;
@@ -1399,6 +1470,23 @@ mod tests {
             }))
             .unwrap();
         let ducked = render_project(editor.project(), &assets, frames);
+        // The meter reports the sample that was applied to the last frame.
+        let revision = Arc::new(
+            PreparedRevision::prepare(editor.project(), &assets, Arc::new(SineTable::new()), None)
+                .unwrap(),
+        );
+        let plan = revision.arrangement().daw_modulation().unwrap();
+        let meter = Arc::clone(plan.meter());
+        let mut playback = SessionPlayback::new(revision).unwrap();
+        assert_eq!(meter.sample(source, ModulationOutputId::MAIN), None);
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut out = vec![[0.0; 2]; 129];
+        playback.render(&mut out).unwrap();
+        let sample = meter.sample(source, ModulationOutputId::MAIN).unwrap();
+        let target = MixerModulationTarget::TrackGain(track);
+        let base = mixer_modulation_position(target, 1.0);
+        let gain = mixer_modulation_value(target, base + sample * 0.5);
+        assert!((out[128][0] - baseline[128][0] * gain).abs() < 1e-4);
         assert!(ducked[128][0].abs() < baseline[128][0].abs() * 0.5);
         assert!(baseline[15000][0].abs() > 0.1);
         assert!((ducked[15000][0] - baseline[15000][0]).abs() < 1e-5);

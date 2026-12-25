@@ -316,6 +316,8 @@ fn return_send_control_with_presentation(
             track,
             return_track,
         },
+        &control.entity,
+        active.map_or(gain, |active| active as f32),
     );
     if presentation == NumericControlPresentation::MicroDial {
         container

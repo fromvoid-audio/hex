@@ -33,6 +33,7 @@ impl NumericControl {
             NumericControlAppearance::MicroDial | NumericControlAppearance::WideMicroDial => {
                 (MICRO_LEFT, MICRO_TOP, crate::MICRO_DIAL_DIAMETER)
             }
+            NumericControlAppearance::MixerDial => (12.0, 0.0, 24.0),
             _ => return None,
         };
         Some((
