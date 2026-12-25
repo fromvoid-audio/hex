@@ -130,13 +130,6 @@ pub enum DeviceClipboardAction {
     },
 }
 
-/// Direction for an adjacent, source-owned Utility move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SourceUtilityMove {
-    Earlier,
-    Later,
-}
-
 /// The terminal of one submitted device insert. An installed terminal is
 /// emitted alongside the newly committed canonical project and Undo step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -162,8 +162,6 @@ impl Render for EditorView {
             "hex_silence_preview"
         } else if device_confirmation_active {
             "hex_device_confirmation"
-        } else if super::device_panel::source_naming(self) {
-            "hex_source_name hex_text_editing"
         } else if super::device_panel::picker_is_open(self) {
             "hex_device_picker_root"
         } else if self.settings.missing_media.is_some() {
@@ -326,7 +324,7 @@ impl Render for EditorView {
         let root = root
             .children([self.surfaces.transport.clone()])
             .child(workspace)
-            .child(self.status_bar(window, cx))
+            .child(self.status_bar(cx))
             .children(self.transition_control(cx))
             .children(self.comparison_control(cx))
             .children(self.import_progress_panel(cx))
@@ -359,7 +357,6 @@ impl Render for EditorView {
                 );
                 picker
             })
-            .children(super::device_panel::source_name_overlay(self, cx))
             .children(super::device_panel::curve_overlay(self, window, cx))
             .children(self.project_search_overlay(cx))
             .children(self.command_palette_overlay(cx))

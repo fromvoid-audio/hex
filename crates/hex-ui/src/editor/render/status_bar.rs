@@ -2,7 +2,7 @@
 
 use super::super::EditorView;
 use crate::theme;
-use gpui::{Context, Window, div, prelude::*, px, relative, rgb};
+use gpui::{Context, div, prelude::*, px, relative, rgb};
 use std::sync::atomic::Ordering::Relaxed;
 
 /// Status-bar disk-overload slot; fits the four-character `disk` label.
@@ -51,11 +51,7 @@ impl EditorView {
         None
     }
 
-    pub(super) fn status_bar(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn status_bar(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let active_theme = theme::ActiveTheme::get(cx);
         let unsaved = self.state.as_ref().is_some_and(|state| state.unsaved);
         let mut unsaved_slot = div()
@@ -468,7 +464,7 @@ impl EditorView {
             .child(status_divider(active_theme))
             .child(self.status_output_meter_element(cx))
             .child(status_divider(active_theme));
-        bar.child(super::super::device_panel::bottom_bar(self, window, cx))
+        bar.child(super::super::device_panel::bottom_bar(self, cx))
     }
 }
 

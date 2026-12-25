@@ -318,14 +318,11 @@ impl WorkerLoop {
                 | Request::ReparentTracks { .. }
                 | Request::TrackClipboard { .. }) => clip_ops::handle(&mut ctx, req),
                 req @ (Request::AddNativeDevice { .. }
-                | Request::AppendSourceUtility { .. }
                 | Request::ArmNativeParameterRecording { .. }
                 | Request::FlushAutomationPass { .. }
                 | Request::FlushOwnerAutomation { .. }
                 | Request::CommitAutomationPass { .. }
                 | Request::AssignSampler { .. }
-                | Request::BindUnassignedNativeSource { .. }
-                | Request::ChooseNativeSourceReceiver { .. }
                 | Request::CompareDevice { .. }
                 | Request::ContinueDeviceInsert
                 | Request::ContinuePluginEditor
@@ -336,8 +333,6 @@ impl WorkerLoop {
                 | Request::ContinuePluginStateRestore
                 | Request::ContinueRetiringEditorReplay
                 | Request::ContinueSamplerEdit
-                | Request::CreateRetainedNativeSource { .. }
-                | Request::DeleteRetainedSource { .. }
                 | Request::DeviceAutomation { .. }
                 | Request::DeviceAutomationControl { .. }
                 | Request::DeviceAutomationTake { .. }
@@ -356,17 +351,13 @@ impl WorkerLoop {
                 | Request::LoadDevicePreset { .. }
                 | Request::LoadFirstSampler { .. }
                 | Request::LoadTrackCatalogDevice { .. }
-                | Request::MoveSourceUtility { .. }
                 | Request::MoveTrackDevices { .. }
                 | Request::PreparePluginEditorClose { .. }
                 | Request::QueryDeviceAutomationCloseSafety { .. }
                 | Request::QueryFailedPluginAutomation { .. }
                 | Request::QueryPluginParameterConversion(..)
                 | Request::QueryPluginParameters(..)
-                | Request::RebindNativeSource { .. }
                 | Request::RecoverDeviceAutomationTake { .. }
-                | Request::RemoveSourceUtility { .. }
-                | Request::RenameRetainedSource { .. }
                 | Request::ReorderDevices { .. }
                 | Request::ReorderDevicesInSection { .. }
                 | Request::ReplaceDeviceModulation { .. }

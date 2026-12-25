@@ -183,10 +183,9 @@ impl EditorView {
     }
 
     /// True when any inline free-text rename draft (track, clip, section,
-    /// locator, or source) is open and owns printable keys.
+    /// or locator) is open and owns printable keys.
     pub(in crate::editor) fn is_free_text_naming(&self) -> bool {
-        super::super::device_panel::source_naming(self)
-            || self.tracks.name.is_editing()
+        self.tracks.name.is_editing()
             || self.interaction.clip_name_edit.is_some()
             || self.timeline_nav.sections.naming()
             || self.timeline_nav.locators.naming()

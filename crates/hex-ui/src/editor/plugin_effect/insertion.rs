@@ -511,7 +511,7 @@ impl EditorView {
             Some(device_panel::DevicePanelOwner::Track(id)) => PluginEffectDestination::Track(id),
             Some(device_panel::DevicePanelOwner::Return(id)) => PluginEffectDestination::Return(id),
             Some(device_panel::DevicePanelOwner::Main) => PluginEffectDestination::Main,
-            None | Some(device_panel::DevicePanelOwner::Source(_)) => {
+            None => {
                 self.error =
                     Some("select a track, return or main before inserting an effect".into());
                 return None;

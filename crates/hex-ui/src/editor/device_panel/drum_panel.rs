@@ -164,9 +164,6 @@ impl Target {
             DevicePanelOwner::Track(id) if view.selected_track == Some(id) => {
                 state.project.track(id)?.instrument()?
             }
-            DevicePanelOwner::Source(id) if super::source_owner_current(view, id) => {
-                state.project.native_source(id)?.instrument()
-            }
             _ => return None,
         };
         (state.revision == self.revision

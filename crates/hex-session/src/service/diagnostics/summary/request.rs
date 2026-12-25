@@ -11,86 +11,6 @@ use crate::service::Request;
 
 pub(in super::super) fn request(value: &Request) -> Description {
     match value {
-        Request::CreateRetainedNativeSource {
-            project_generation,
-            revision,
-            type_id,
-            name,
-        } => {
-            describe!("create_retained_native_source"; ["project_generation" => project_generation, "revision" => revision, "type_id" => type_id.as_str(), "name_redacted_bytes" => name.len()]; omitted="source name")
-        }
-        Request::RenameRetainedSource {
-            project_generation,
-            revision,
-            source,
-            name,
-        } => {
-            describe!("rename_retained_source"; ["project_generation" => project_generation, "revision" => revision, "source" => source.value(), "name_redacted_bytes" => name.len()]; omitted="source name")
-        }
-        Request::DeleteRetainedSource {
-            project_generation,
-            revision,
-            source,
-        } => {
-            describe!("delete_retained_source"; ["project_generation" => project_generation, "revision" => revision, "source" => source.value()]; omitted="")
-        }
-        Request::ChooseNativeSourceReceiver {
-            project_generation,
-            revision,
-            source,
-            expected_receiver,
-            track,
-        } => {
-            describe!("choose_native_source_receiver"; ["project_generation" => project_generation, "revision" => revision, "source" => source.value(), "expected_receiver" => expected_receiver.map(|id| id.value()), "track" => track.value()]; omitted="")
-        }
-        Request::MoveSourceUtility {
-            project_generation,
-            revision,
-            track,
-            source,
-            instrument,
-            effect,
-            neighbor,
-            direction,
-        } => {
-            describe!("move_source_utility"; ["project_generation" => project_generation, "revision" => revision, "track" => track.value(), "source" => source.value(), "instrument" => instrument.value(), "effect" => effect.value(), "neighbor" => neighbor.value(), "direction" => format!("{direction:?}")]; omitted="")
-        }
-        Request::RemoveSourceUtility {
-            project_generation,
-            revision,
-            track,
-            source,
-            instrument,
-            effect,
-        } => {
-            describe!("remove_source_utility"; ["project_generation" => project_generation, "revision" => revision, "track" => track.value(), "source" => source.value(), "instrument" => instrument.value(), "effect" => effect.value()]; omitted="")
-        }
-        Request::AppendSourceUtility {
-            project_generation,
-            revision,
-            track,
-            source,
-            instrument,
-        } => {
-            describe!("append_source_utility"; ["project_generation" => project_generation, "revision" => revision, "track" => track.value(), "source" => source.value(), "instrument" => instrument.value()]; omitted="")
-        }
-        Request::RebindNativeSource {
-            project_generation,
-            revision,
-            track,
-            expected_source,
-            source,
-        } => {
-            describe!("rebind_native_source"; ["project_generation" => project_generation, "revision" => revision, "track" => track.value(), "expected_source" => expected_source.map(|id| id.value()), "source" => source.map(|id| id.value())]; omitted="")
-        }
-        Request::BindUnassignedNativeSource {
-            project_generation,
-            revision,
-            track,
-            source,
-        } => {
-            describe!("bind_unassigned_native_source"; ["project_generation" => project_generation, "revision" => revision, "track" => track.value(), "source" => source.value()]; omitted="")
-        }
         Request::ReplaceDeviceModulation {
             project_generation,
             revision,
@@ -614,9 +534,6 @@ pub(in super::super) fn request(value: &Request) -> Description {
                         crate::service::SamplerParameterOwner::Track(track) => {
                             description.field("track", format_args!("{}", track.value()))
                         }
-                        crate::service::SamplerParameterOwner::Source(source) => {
-                            description.field("source", format_args!("{}", source.value()))
-                        }
                     }
                     description.field("device", format_args!("{}", e.device.value()));
                     description.field("parameter", format_args!("{:?}", e.parameter));
@@ -628,9 +545,6 @@ pub(in super::super) fn request(value: &Request) -> Description {
                     match e.owner {
                         crate::service::SamplerParameterOwner::Track(track) => {
                             description.field("track", format_args!("{}", track.value()))
-                        }
-                        crate::service::SamplerParameterOwner::Source(source) => {
-                            description.field("source", format_args!("{}", source.value()))
                         }
                     }
                     description.field("device", format_args!("{}", e.device.value()));

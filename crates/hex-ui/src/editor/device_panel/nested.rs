@@ -469,11 +469,7 @@ impl EditorView {
                 {
                     return Err("device edit is still applying · drag again");
                 }
-                let owner = self
-                    .device_panel
-                    .owner
-                    .and_then(project_owner)
-                    .ok_or(stale)?;
+                let owner = self.device_panel.owner.map(project_owner).ok_or(stale)?;
                 let source = project.device_in_chain(owner, device).ok_or(stale)?;
                 let target = project.device_in_chain(owner, parent).ok_or(stale)?;
                 if source.class != DeviceUnitClass::Effect

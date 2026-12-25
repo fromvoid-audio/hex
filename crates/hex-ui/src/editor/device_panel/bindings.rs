@@ -72,11 +72,6 @@ fn current_device_package_sha256(
 impl CapturedBinding {
     fn accepts_event(self, view: &EditorView, require_enabled: bool) -> bool {
         self.current(view, require_enabled)
-            && (!matches!(self.owner, Some(DevicePanelOwner::Source(_)))
-                || view
-                    .state
-                    .as_ref()
-                    .is_some_and(|state| super::selected_owner(view, state) == self.owner))
     }
     pub(super) fn current(self, view: &EditorView, require_enabled: bool) -> bool {
         if self.generation != view.project_generation || self.owner != view.device_panel.owner {

@@ -308,16 +308,6 @@ fn shared_source_utility_matrix_with_filter(
         track: contributor,
         source: Some(source),
     }));
-    let other = edit(Command::from(
-        hex_project::DeviceCommand::CreateNativeSource {
-            name: "other source".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        },
-    ));
-    let Some(Created::NativeSource(other)) = other.created else {
-        panic!("other source")
-    };
     let bound = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: contributor,
         before: None,
@@ -374,30 +364,6 @@ fn shared_source_utility_matrix_with_filter(
     let inactive_selector =
         Box::leak(format!("device-{}-parameter-{inactive}-value", device.value()).into_boxed_str());
     assert!(visual.debug_bounds(inactive_selector).is_none());
-    let picker = visual.debug_bounds("device-source-picker").unwrap();
-    visual.simulate_click(picker.center(), Modifiers::default());
-    visual.run_until_parked();
-    let choice = editor.read_with(&visual, |view, _| {
-        let item = view
-            .interaction
-            .context_menu
-            .as_ref()
-            .unwrap()
-            .items
-            .iter()
-            .find(|item| {
-                theme::text(crate::editor::context_menu::context_item_label(item))
-                    .contains("other source")
-            })
-            .unwrap();
-        let crate::editor::context_menu::EditorContextAction::SourcePicker(choice) = &item.action
-        else {
-            panic!("source choice")
-        };
-        choice.clone()
-    });
-    visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
     enter_typed_value(&mut visual, device, gain, typed);
     editor.update(cx, |view, cx| {
         assert!(super::super::finalize_controls(view, cx))
@@ -412,11 +378,6 @@ fn shared_source_utility_matrix_with_filter(
         .ok()
     };
     // The Service is deliberately not polled while the terminal is pending.
-    visual.update(|window, cx| {
-        editor.update(cx, |view, cx| {
-            choice.clone().perform(view, window, cx);
-        })
-    });
     for _ in 0..3 {
         editor.update(&mut visual, |_, cx| cx.notify());
         visual.run_until_parked();
@@ -441,7 +402,6 @@ fn shared_source_utility_matrix_with_filter(
                     .source_id(),
                 Some(source)
             );
-            assert_ne!(source, other);
         });
     }
     pump_until(
@@ -461,21 +421,6 @@ fn shared_source_utility_matrix_with_filter(
             project.track(contributor).unwrap().source_id(),
             Some(source)
         );
-    });
-    visual.update(|window, cx| {
-        editor.update(cx, |view, cx| {
-            choice.perform(view, window, cx);
-            assert_eq!(
-                view.state
-                    .as_ref()
-                    .unwrap()
-                    .project
-                    .track(contributor)
-                    .unwrap()
-                    .source_id(),
-                Some(source)
-            );
-        })
     });
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
     pump_until(
@@ -862,16 +807,6 @@ fn shared_source_mode_inner(
         track: contributor,
         source: Some(source),
     }));
-    let other = edit(Command::from(
-        hex_project::DeviceCommand::CreateNativeSource {
-            name: "other source".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        },
-    ));
-    let Some(Created::NativeSource(other)) = other.created else {
-        panic!("other source")
-    };
     let bound = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: contributor,
         before: None,
@@ -904,30 +839,6 @@ fn shared_source_mode_inner(
     let (handle, editor) = actor_editor_window(cx, service, bound.state, contributor);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1200.0), px(700.0)));
-    visual.run_until_parked();
-    let picker = visual.debug_bounds("device-source-picker").unwrap();
-    visual.simulate_click(picker.center(), Modifiers::default());
-    visual.run_until_parked();
-    let choice = editor.read_with(&visual, |view, _| {
-        let item = view
-            .interaction
-            .context_menu
-            .as_ref()
-            .unwrap()
-            .items
-            .iter()
-            .find(|item| {
-                theme::text(crate::editor::context_menu::context_item_label(item))
-                    .contains("other source")
-            })
-            .unwrap();
-        let crate::editor::context_menu::EditorContextAction::SourcePicker(choice) = &item.action
-        else {
-            panic!("choice")
-        };
-        choice.clone()
-    });
-    visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     let mode = parameter;
     let button =
@@ -1015,9 +926,6 @@ fn shared_source_mode_inner(
         device,
         parameter: mode,
     };
-    visual.update(|window, cx| {
-        editor.update(cx, |view, cx| choice.clone().perform(view, window, cx))
-    });
     for _ in 0..3 {
         editor.update(&mut visual, |_, cx| cx.notify());
         visual.run_until_parked();
@@ -1043,7 +951,6 @@ fn shared_source_mode_inner(
                     .source_id(),
                 Some(source)
             );
-            assert_ne!(source, other);
         });
         if mode == hex_devices::utility::parameter::MID_SIDE_ENABLED {
             let selected = if initial { 3 } else { 10 };

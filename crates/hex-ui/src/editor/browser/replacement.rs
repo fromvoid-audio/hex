@@ -110,11 +110,6 @@ impl EditorView {
             {
                 state.project.track(track)?.instrument()?
             }
-            SamplerParameterOwner::Source(source)
-                if device_panel::source_owner_current(self, source) =>
-            {
-                state.project.native_source(source)?.instrument()
-            }
             _ => return None,
         };
         (self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
@@ -259,7 +254,6 @@ impl EditorView {
         };
         let owner = match owner {
             SamplerParameterOwner::Track(id) => hex_project::InstrumentAssetOwner::Track(id),
-            SamplerParameterOwner::Source(id) => hex_project::InstrumentAssetOwner::Source(id),
         };
         Some(SamplerFileAudition {
             context,

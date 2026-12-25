@@ -165,15 +165,6 @@ impl EditorView {
         let independent_edit = matches!(
             request,
             Request::Edit(_)
-                | Request::BindUnassignedNativeSource { .. }
-                | Request::RebindNativeSource { .. }
-                | Request::ChooseNativeSourceReceiver { .. }
-                | Request::AppendSourceUtility { .. }
-                | Request::RemoveSourceUtility { .. }
-                | Request::MoveSourceUtility { .. }
-                | Request::DeleteRetainedSource { .. }
-                | Request::CreateRetainedNativeSource { .. }
-                | Request::RenameRetainedSource { .. }
                 | Request::ChangeProjectSampleRate { .. }
                 | Request::InsertProjectSample { .. }
                 | Request::Import(_)
@@ -647,15 +638,6 @@ impl EditorView {
         if matches!(
             &request,
             Request::DeviceGesture(_)
-                | Request::BindUnassignedNativeSource { .. }
-                | Request::RebindNativeSource { .. }
-                | Request::ChooseNativeSourceReceiver { .. }
-                | Request::AppendSourceUtility { .. }
-                | Request::RemoveSourceUtility { .. }
-                | Request::MoveSourceUtility { .. }
-                | Request::DeleteRetainedSource { .. }
-                | Request::CreateRetainedNativeSource { .. }
-                | Request::RenameRetainedSource { .. }
                 | Request::DropNativeDevice { .. }
                 | Request::MoveTrackDevices { .. }
                 | Request::ReorderDevices { .. }

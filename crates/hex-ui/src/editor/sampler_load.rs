@@ -77,9 +77,6 @@ impl EditorView {
             })
     }
     pub(super) fn first_sampler_target(&self, path: PathBuf) -> Result<Target, &'static str> {
-        if let Some(device_panel::DevicePanelOwner::Source(source)) = self.device_panel.owner {
-            return self.sampler_target_on_source(source, path);
-        }
         let track = self
             .selected_track
             .ok_or("select a midi track before loading a sampler")?;
@@ -119,42 +116,6 @@ impl EditorView {
             owner: hex_project::InstrumentAssetOwner::Track(track.id()),
             path,
             slot,
-        })
-    }
-    fn sampler_target_on_source(
-        &self,
-        source: hex_project::SourceId,
-        path: PathBuf,
-    ) -> Result<Target, &'static str> {
-        if self.edit_pending() || self.device_panel.sampler_parameter.numeric_draft_active() {
-            return Err("wait for the pending edit before loading a sampler");
-        }
-        if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident {
-            return Err("sampler loading requires a resident project");
-        }
-        if !device_panel::source_owner_current(self, source) {
-            return Err("sampler source view changed");
-        }
-        let state = self.state.as_ref().ok_or("project is still loading")?;
-        let device = state
-            .project
-            .native_source(source)
-            .ok_or("sampler source is unavailable")?
-            .instrument();
-        hex_engine::validate_sampler_replacement_on_control(device.state())
-            .map_err(|error| error.0)?;
-        if device.bypassed() {
-            return Err("sampler source is unavailable");
-        }
-        Ok(Target {
-            generation: self.project_generation,
-            revision: state.revision,
-            owner: hex_project::InstrumentAssetOwner::Source(source),
-            path,
-            slot: SamplerLoadSlot::Existing {
-                device: device.id(),
-                expected_state: device.state().clone(),
-            },
         })
     }
     pub(super) fn first_sampler_target_current(&self, target: &Target) -> bool {
@@ -204,14 +165,7 @@ impl EditorView {
                                 && !current.bypassed()
                         }),
                 }),
-            hex_project::InstrumentAssetOwner::Source(source) => {
-                device_panel::source_owner_current(self, source)
-                    && matches!(&target.slot, SamplerLoadSlot::Existing { device, expected_state }
-                    if state.project.native_source(source).is_some_and(|source| {
-                        let current = source.instrument();
-                        current.id() == *device && current.state() == expected_state && !current.bypassed()
-                    }))
-            }
+            hex_project::InstrumentAssetOwner::Source(_) => false,
         }
     }
     pub(super) fn open_first_sampler_menu(
@@ -431,24 +385,6 @@ impl EditorView {
         self.finish_browser_sampler_drop(drag, target, cx);
     }
 
-    pub(super) fn drop_browser_sample_on_source(
-        &mut self,
-        drag: &drag::BrowserAudioDrag,
-        source: hex_project::SourceId,
-        cx: &mut Context<Self>,
-    ) {
-        let target = if !self.browser_sampler_drag_current(drag) {
-            Err("sample drop canceled · project or browser changed")
-        } else if self.device_panel.sampler_load.pending.is_some()
-            || self.sampler_replacement_pending_id().is_some()
-        {
-            Err("sampler load is already pending")
-        } else {
-            self.sampler_target_on_source(source, drag.path.clone())
-        };
-        self.finish_browser_sampler_drop(drag, target, cx);
-    }
-
     /// Drop one Finder/OS external audio file directly onto a standalone Sampler.
     pub(super) fn drop_external_paths_on_sampler(
         &mut self,
@@ -532,9 +468,6 @@ impl EditorView {
         let target = match owner {
             hex_session::service::SamplerParameterOwner::Track(track) => {
                 self.sampler_target_on_track(track, path)
-            }
-            hex_session::service::SamplerParameterOwner::Source(source) => {
-                self.sampler_target_on_source(source, path)
             }
         }
         .and_then(|target| {

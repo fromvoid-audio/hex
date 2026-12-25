@@ -20,8 +20,6 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
     hex_widgets::bind_bar_editor_keys(cx);
     device_panel::bind_operator_keys(cx);
     device_panel::bind_picker_keys(cx);
-    device_panel::bind_source_picker_keys(cx);
-    device_panel::bind_source_manager_keys(cx);
     device_panel::bind_keyboard_keys(cx);
     plugin_effect::bind_keys(cx);
     section_launch::bind_keys(cx);
@@ -538,7 +536,6 @@ mod tests {
             &["hex_browser_inline_edit hex_text_editing"],
             &["hex_track_name hex_text_editing"],
             &["hex_clip_name hex_text_editing"],
-            &["hex_source_name hex_text_editing"],
             &["hex_tuning_name hex_text_editing"],
             &["hex_device_picker hex_text_editing"],
             &["hex_update_preparing"],
@@ -593,7 +590,6 @@ mod tests {
             &["hex_browser_inline_edit hex_text_editing"],
             &["hex_track_name hex_text_editing"],
             &["hex_clip_name hex_text_editing"],
-            &["hex_source_name hex_text_editing"],
             &["hex_tuning_name hex_text_editing"],
             &["hex_device_picker hex_text_editing"],
             &[

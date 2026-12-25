@@ -100,7 +100,6 @@ impl EditorView {
             return;
         }
         if self.update_blocks_close()
-            || super::super::device_panel::source_naming(self)
             || self.recording.gain.blocks_edits()
             || self.recording.gain.has_deferred_takes()
             || self.midi_editor.recorder.blocks_edits()

@@ -92,7 +92,6 @@ impl Trace {
         let owner = match lane.owner {
             DevicePanelOwner::Track(id) => ProcessorChainOwner::Track(id.value()),
             DevicePanelOwner::Return(id) => ProcessorChainOwner::Return(id.value()),
-            DevicePanelOwner::Source(id) => ProcessorChainOwner::Source(id.value()),
             DevicePanelOwner::Main => ProcessorChainOwner::Main,
         };
         self.target.identity().owner() == owner

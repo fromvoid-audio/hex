@@ -16,18 +16,6 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             ctx.outcome.error = Some("device reorder was not resolved".into());
         }
 
-        Request::AppendSourceUtility { .. }
-        | Request::MoveSourceUtility { .. }
-        | Request::RemoveSourceUtility { .. }
-        | Request::BindUnassignedNativeSource { .. }
-        | Request::RebindNativeSource { .. }
-        | Request::ChooseNativeSourceReceiver { .. }
-        | Request::RenameRetainedSource { .. }
-        | Request::DeleteRetainedSource { .. }
-        | Request::CreateRetainedNativeSource { .. } => {
-            ctx.outcome.error = Some("source assignment was not resolved".into());
-        }
-
         Request::InsertBrowserInstrumentTrack { .. } => {
             ctx.outcome.error =
                 Some("instrument insertion request was not prepared; select it again".into());

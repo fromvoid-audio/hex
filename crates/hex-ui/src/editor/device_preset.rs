@@ -453,13 +453,10 @@ impl EditorView {
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("hexchain"))
         {
-            let Some(track) = self.selected_track.filter(|_| {
-                self.session_grid.focused_return.is_none()
-                    && !matches!(
-                        self.device_panel.owner,
-                        Some(super::device_panel::DevicePanelOwner::Source(_))
-                    )
-            }) else {
+            let Some(track) = self
+                .selected_track
+                .filter(|_| self.session_grid.focused_return.is_none())
+            else {
                 self.error = Some("select a destination track for the chain".into());
                 return;
             };

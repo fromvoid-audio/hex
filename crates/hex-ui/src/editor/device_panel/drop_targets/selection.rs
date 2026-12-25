@@ -36,7 +36,6 @@ pub(in crate::editor) fn chain_ids(
                     .collect()
             })
             .unwrap_or_default(),
-        DevicePanelOwner::Source(_) => Vec::new(),
     }
 }
 
@@ -95,18 +94,14 @@ pub(in crate::editor) fn section_chain_ids(
                 .collect()
             })
             .unwrap_or_default(),
-        DevicePanelOwner::Source(_) => Vec::new(),
     }
 }
 
-pub(in crate::editor) fn project_owner(
-    owner: DevicePanelOwner,
-) -> Option<hex_project::DeviceChainOwner> {
+pub(in crate::editor) fn project_owner(owner: DevicePanelOwner) -> hex_project::DeviceChainOwner {
     match owner {
-        DevicePanelOwner::Track(id) => Some(hex_project::DeviceChainOwner::Track(id)),
-        DevicePanelOwner::Main => Some(hex_project::DeviceChainOwner::Main),
-        DevicePanelOwner::Return(id) => Some(hex_project::DeviceChainOwner::Return(id)),
-        DevicePanelOwner::Source(_) => None,
+        DevicePanelOwner::Track(id) => hex_project::DeviceChainOwner::Track(id),
+        DevicePanelOwner::Main => hex_project::DeviceChainOwner::Main,
+        DevicePanelOwner::Return(id) => hex_project::DeviceChainOwner::Return(id),
     }
 }
 
@@ -215,7 +210,7 @@ pub(in crate::editor) fn duplicate_device_action_in_section(
             "destination cannot accept another instrument"
         });
     }
-    let source = project_owner(owner).ok_or("source view does not support device copying")?;
+    let source = project_owner(owner);
     Ok(if section == hex_project::DeviceChainSection::Out {
         hex_session::service::DeviceClipboardAction::DuplicateInSection {
             source,
@@ -295,7 +290,7 @@ impl EditorView {
         }
         let selected = selected.clone();
         self.clear_native_device_drag(drag);
-        let project_owner = project_owner(owner)?;
+        let project_owner = project_owner(owner);
         let request = if section == hex_project::DeviceChainSection::Out
             || self.state.as_ref().is_some_and(|state| {
                 selected

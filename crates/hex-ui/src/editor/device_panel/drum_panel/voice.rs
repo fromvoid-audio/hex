@@ -319,9 +319,6 @@ pub(super) fn body(
     let panel = if slot != 0 {
         let owner = match view.device_panel.owner {
             Some(DevicePanelOwner::Track(id)) => hex_engine::ProcessorChainOwner::Track(id.value()),
-            Some(DevicePanelOwner::Source(id)) => {
-                hex_engine::ProcessorChainOwner::Source(id.value())
-            }
             _ => return div(),
         };
         chain_render::effect_body(view, None, cx, &model, metadata, owner)
@@ -421,7 +418,6 @@ pub(in crate::editor::device_panel) fn visible_filters(
             }
             let owner = match panel.owner? {
                 DevicePanelOwner::Track(id) => hex_engine::ProcessorChainOwner::Track(id.value()),
-                DevicePanelOwner::Source(id) => hex_engine::ProcessorChainOwner::Source(id.value()),
                 _ => return None,
             };
             Some(hex_engine::PostNodeIdentity::new(

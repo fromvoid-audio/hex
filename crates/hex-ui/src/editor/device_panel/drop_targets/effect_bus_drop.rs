@@ -74,9 +74,7 @@ impl EditorView {
         if window.modifiers().alt
             && matches!(drag.source, drag::NativeDeviceDragSource::Existing { .. })
         {
-            let Some(destination) = project_owner(panel_owner) else {
-                return false;
-            };
+            let destination = project_owner(panel_owner);
             let request = self.duplicate_device_drag_request(drag, destination, section, before);
             self.clear_native_device_drag(drag);
             let admitted = match request {
@@ -157,11 +155,7 @@ impl EditorView {
                 return admitted;
             }
             drag::NativeDeviceDragSource::Existing { device, .. } => {
-                let Some(project_chain_owner) = project_owner(panel_owner) else {
-                    self.clear_native_device_drag(drag);
-                    cx.notify();
-                    return false;
-                };
+                let project_chain_owner = project_owner(panel_owner);
                 let devices = self
                     .state
                     .as_ref()

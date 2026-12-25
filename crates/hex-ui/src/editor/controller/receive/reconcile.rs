@@ -131,7 +131,6 @@ impl EditorView {
                 }
             }
             self.device_panel.gesture.reset();
-            self.device_panel.clear_source_name();
             self.device_panel.close_add_menu();
             self.refuse_device_gesture_barriers("device load canceled · project replaced");
             self.interaction.edit_cursor = None;
@@ -227,8 +226,6 @@ impl EditorView {
             {
                 self.session_grid.send_menu_track = None;
             }
-            self.device_panel
-                .reconcile_source_name(self.project_generation, &state);
             self.device_panel
                 .reconcile_add_menu(self.project_generation, &state);
             if self.selected_track.is_some() || self.session_grid.focused_return.is_some() {

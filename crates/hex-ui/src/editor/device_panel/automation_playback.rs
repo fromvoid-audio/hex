@@ -49,14 +49,6 @@ impl Frame {
             DevicePanelOwner::Track(id) => hex_project::AutomationModeOwner::Track(id),
             DevicePanelOwner::Return(id) => hex_project::AutomationModeOwner::Return(id),
             DevicePanelOwner::Main => hex_project::AutomationModeOwner::Main,
-            DevicePanelOwner::Source(source) => self
-                .project
-                .tracks()
-                .iter()
-                .find(|t| t.source_id() == Some(source))
-                .map_or(hex_project::AutomationModeOwner::Main, |t| {
-                    hex_project::AutomationModeOwner::Track(t.id())
-                }),
         };
         self.project
             .automation_mode(mode_owner)

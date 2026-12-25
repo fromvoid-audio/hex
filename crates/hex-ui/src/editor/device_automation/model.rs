@@ -94,9 +94,7 @@ fn source_prefix_devices(source: &hex_project::NativeSource) -> &[Device] {
     }
 }
 
-/// Arrangement lane row owner for a panel owner: a bound `Owner::Source(id)`
-/// resolves to its receiving `Owner::Track(receiver)`; an unassigned source
-/// has no Arrangement lane row.
+/// Arrangement lane row owner for a panel owner that still exists.
 pub(super) fn lane_owner(project: &Project, owner: Owner) -> Option<Owner> {
     match owner {
         Owner::Main => Some(Owner::Main),
@@ -106,10 +104,6 @@ pub(super) fn lane_owner(project: &Project, owner: Owner) -> Option<Owner> {
             .iter()
             .any(|track| track.id() == id)
             .then_some(Owner::Return(id)),
-        Owner::Source(id) => project
-            .native_source(id)
-            .and_then(hex_project::NativeSource::receiver)
-            .map(Owner::Track),
     }
 }
 
@@ -196,26 +190,6 @@ fn own_devices(project: &Project, owner: Owner) -> Vec<(&Device, NativeDeviceCla
                     .collect()
             })
             .unwrap_or_default(),
-        Owner::Source(id) => project
-            .native_source(id)
-            .filter(|source| source.receiver().is_some())
-            .map(|source| {
-                source_prefix_devices(source)
-                    .iter()
-                    .map(|device| (device, NativeDeviceClass::MidiProcessor))
-                    .chain(std::iter::once((
-                        source.instrument(),
-                        NativeDeviceClass::Instrument,
-                    )))
-                    .chain(
-                        source
-                            .post_instrument_effects()
-                            .iter()
-                            .map(|device| (device, NativeDeviceClass::Effect)),
-                    )
-                    .collect()
-            })
-            .unwrap_or_default(),
     }
 }
 
@@ -289,27 +263,6 @@ impl Target {
                     .find(|device| device.id() == self.device)?,
                 NativeDeviceClass::Effect,
             ),
-            Owner::Source(id) => {
-                let source = project
-                    .native_source(id)
-                    .filter(|source| source.receiver().is_some())?;
-                if source.instrument().id() == self.device {
-                    (source.instrument(), NativeDeviceClass::Instrument)
-                } else if let Some(device) = source_prefix_devices(source)
-                    .iter()
-                    .find(|device| device.id() == self.device)
-                {
-                    (device, NativeDeviceClass::MidiProcessor)
-                } else {
-                    (
-                        source
-                            .post_instrument_effects()
-                            .iter()
-                            .find(|device| device.id() == self.device)?,
-                        NativeDeviceClass::Effect,
-                    )
-                }
-            }
         };
         (class == self.class
             && self

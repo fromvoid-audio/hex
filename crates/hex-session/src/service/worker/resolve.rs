@@ -4,7 +4,6 @@ use super::*;
 mod automation;
 mod clips;
 mod devices_and_tracks;
-mod native_sources;
 
 impl WorkerLoop {
     pub(super) fn resolve_source_bound_edit(
@@ -18,8 +17,7 @@ impl WorkerLoop {
         exec.outcome.canonical.failed_plugin_publication_confirmed = false;
 
         let resolved_edit = self
-            .resolve_native_source_edit(&request)
-            .or_else(|| self.resolve_automation_edit(&request, exec))
+            .resolve_automation_edit(&request, exec)
             .or_else(|| self.resolve_device_and_track_edit(&request, exec))
             .or_else(|| self.resolve_clip_edit(&request, exec));
 

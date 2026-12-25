@@ -1536,7 +1536,6 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | adjust a dial in fine steps | `shift`-drag |
 | previous / next item in the device picker | `up` / `down` |
 | insert the chosen device / close the picker | `return` / `escape` |
-| open the focused source picker or source manager | `return` |
 | start or finish mapping a focused modulator | `return` |
 | leave modulation mapping | `escape` |
 | raise / lower a focused macro | `up` or `right` / `down` or `left` |

@@ -215,10 +215,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_blocking_overlay()
-            || device_panel::source_sampler_edit_active(self)
-            || !device_panel::finalize_controls(self, cx)
-        {
+        if self.has_blocking_overlay() || !device_panel::finalize_controls(self, cx) {
             return;
         }
         let Some(state) = &self.state else { return };
@@ -323,7 +320,6 @@ impl EditorView {
                 self.focus_return_details(id, w, cx);
             }
             Owner::Main => device_panel::select_main(self, w, cx),
-            Owner::Source(_) => {}
         }
     }
     fn search_jump(&mut self, target: Target, w: &mut Window, cx: &mut Context<Self>) {

@@ -8,42 +8,6 @@ mod default_tests {
     use super::*;
 
     #[test]
-    fn retained_source_rename_redacts_the_name() {
-        let mut editor =
-            hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
-        let hex_project::Created::NativeSource(source) = editor
-            .execute(Command::from(
-                hex_project::DeviceCommand::CreateNativeSource {
-                    name: "source".into(),
-                    devices: vec![hex_project::default_instrument_state().unwrap()],
-                    instrument_index: 0,
-                },
-            ))
-            .unwrap()
-        else {
-            panic!("source")
-        };
-        let description = request(&Request::RenameRetainedSource {
-            project_generation: 0,
-            revision: 1,
-            source,
-            name: "private source name".into(),
-        });
-        assert_eq!(description.name, "rename_retained_source");
-        assert!(description.details.text.contains("name_redacted_bytes=19"));
-        assert!(!description.details.text.contains("private source name"));
-        let description = request(&Request::CreateRetainedNativeSource {
-            project_generation: 0,
-            revision: 1,
-            type_id: Box::new(hex_project::default_instrument_state().unwrap().type_id()),
-            name: "private source name".into(),
-        });
-        assert_eq!(description.name, "create_retained_native_source");
-        assert!(description.details.text.contains("name_redacted_bytes=19"));
-        assert!(!description.details.text.contains("private source name"));
-    }
-
-    #[test]
     fn source_reorder_projection_keeps_source_device_and_anchor_identities() {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();

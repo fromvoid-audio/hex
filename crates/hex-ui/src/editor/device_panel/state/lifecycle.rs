@@ -25,16 +25,6 @@ fn finalize_controls_with_excluded_graph(
     cx: &mut Context<EditorView>,
     excluded_graph: Option<gpui::EntityId>,
 ) -> bool {
-    if source_sampler_edit_active(view) {
-        view.error = Some("finish the sampler edit before changing the source view".into());
-        cx.notify();
-        return false;
-    }
-    if source_manager::naming(view) {
-        view.error = Some("finish or cancel the source name before continuing".into());
-        cx.notify();
-        return false;
-    }
     finalize_controls_except(view, cx, &[], excluded_graph)
 }
 
@@ -478,42 +468,12 @@ pub(in crate::editor) fn owner_exists(state: &ViewState, owner: DevicePanelOwner
             .return_tracks()
             .iter()
             .any(|candidate| candidate.id() == return_track),
-        DevicePanelOwner::Source(source) => state.project.native_source(source).is_some(),
     }
 }
 
 /// Applied display custody can lag selection while a control is finalized.
 pub(in crate::editor) fn displayed_owner(view: &EditorView) -> Option<DevicePanelOwner> {
     view.device_panel.owner
-}
-
-pub(in crate::editor) fn source_owner_current(
-    view: &EditorView,
-    source: hex_project::SourceId,
-) -> bool {
-    if !view.audio_detail.clip_view_open
-        || !view.device_panel.active
-        || view.device_panel.owner != Some(DevicePanelOwner::Source(source))
-    {
-        return false;
-    }
-    let Some(state) = view.state.as_ref() else {
-        return false;
-    };
-    view.device_panel
-        .source_manager
-        .source_view
-        .is_some_and(|(generation, selected, anchor)| {
-            generation == view.project_generation
-                && selected == source
-                && anchor == effect_bus::selected_track_owner(view, state)
-        })
-        && state.project.native_source(source).is_some()
-        && !state
-            .project
-            .tracks()
-            .iter()
-            .any(|track| track.source_id() == Some(source))
 }
 
 pub(in crate::editor) fn cancel_all_controls(view: &mut EditorView, cx: &mut Context<EditorView>) {
