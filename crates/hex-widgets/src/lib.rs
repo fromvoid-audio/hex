@@ -44,7 +44,7 @@ mod device_housing;
 pub use device_housing::{
     DEVICE_HOST_PANEL_HEIGHT, DEVICE_NESTED_SLOT_WIDTH, HostSlotGridLayout, HostSlotItem,
     HostSlotModulationRing, HostSlotPanelConfig, HostSlotPreview, HostSlotWaveform,
-    host_slot_panel,
+    InitialHousingPanels, host_slot_panel,
 };
 mod device_meters;
 mod device_parts;

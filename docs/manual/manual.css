@@ -1,0 +1,130 @@
+@font-face { font-family: "Hex Mono"; src: url("ioskeley-mono-regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Hex Mono"; src: url("ioskeley-mono-medium.ttf") format("truetype"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Hex Mono"; src: url("ioskeley-mono-bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+  --red: #f5160c;
+  --page: #101010;
+  --panel: #181818;
+  --text: #e8e8e8;
+  --line: #3c3c3c;
+  --frame: #b4b4b4;
+  --gutter: max(20px, 3.2vw);
+  --rail: 300px;
+}
+
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 24px; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 400 16px/1.6 "Hex Mono", ui-monospace, Menlo, monospace;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-underline-offset: 4px; }
+a:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+
+/* Header */
+.top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px var(--gutter);
+  background: var(--red);
+  color: #000;
+  font-weight: 500;
+}
+.top a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+.top a:hover { text-decoration: underline; }
+.top nav { display: flex; gap: 28px; }
+.brand { gap: 18px; font-size: 17px; }
+.brand img { height: 28px; width: auto; }
+
+/* Contents page */
+.contents { font-weight: 500; }
+.contents main { padding: clamp(24px, 6vh, 72px) var(--gutter) 80px; }
+.contents h1 { margin: 0; font-size: clamp(38px, 7.4vw, 116px); line-height: 1; letter-spacing: -.045em; font-weight: 700; }
+.contents .version { margin: 20px 0 clamp(40px, 8vh, 88px); }
+.index ul { list-style: none; margin: 0; padding: 0; }
+.index > ul { columns: 3 300px; column-gap: 48px; }
+.index > ul > li { break-inside: avoid; margin-bottom: 26px; padding-top: 8px; border-top: 3px solid var(--red); }
+.index a { display: block; padding: 2px 0; text-decoration: none; }
+.index a:hover { text-decoration: underline; }
+.index > ul > li > a { font-size: 19px; font-weight: 700; }
+.index li li { font-size: 14px; }
+.index .toc-section-number { color: var(--red); }
+.index li li .toc-section-number { display: none; }
+
+/* Chapter pages */
+.chapter { display: grid; grid-template: auto 1fr / var(--rail) minmax(0, 1fr); min-height: 100vh; }
+.chapter .top { grid-column: 1 / -1; }
+.chapters { background: var(--panel); font-size: 14px; font-weight: 500; line-height: 1.4; }
+.chapters > ul { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) var(--panel); padding: 16px 20px 32px var(--gutter); }
+.chapters ul { list-style: none; margin: 0; }
+.chapters a { display: block; padding: 5px 0; text-decoration: none; }
+.chapters a:hover { text-decoration: underline; }
+.chapters a > span { display: inline-block; width: 2.4em; }
+.chapters a[aria-current] { color: #fff; font-weight: 700; }
+.chapters a[aria-current] > span { color: var(--red); }
+.chapters ul ul { margin: 2px 0 10px 2.4em; padding: 0 0 0 12px; border-left: 3px solid var(--red); }
+.chapters ul ul a { padding: 3px 0; font-size: 13px; }
+
+.chapter main { width: 100%; max-width: 980px; padding: clamp(28px, 5vw, 64px) clamp(20px, 5vw, 72px) 48px; }
+.chapter h1 { margin: 0 0 32px; font-size: clamp(32px, 4.6vw, 60px); line-height: 1.04; letter-spacing: -.035em; }
+.chapter h2 { margin: 56px 0 14px; padding-top: 12px; border-top: 3px solid var(--line); font-size: 24px; line-height: 1.25; letter-spacing: -.015em; }
+.chapter h3 { margin: 32px 0 8px; font-size: 17px; }
+.header-section-number { margin-right: .5em; color: var(--red); }
+h1 .header-section-number { display: block; margin: 0; }
+p, li { max-width: 76ch; }
+p, ul, ol { margin: 0 0 16px; }
+li { margin-bottom: 6px; }
+main ul, main ol { padding-left: 1.6em; }
+li::marker { color: var(--red); }
+strong { font-weight: 700; }
+code {
+  font: inherit;
+  font-weight: 500;
+  padding: 1px 6px;
+  border: 1px solid #6a6a6a;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+main p img { display: block; max-width: 100%; height: auto; margin: 20px 0 24px; border: 1px solid var(--frame); border-radius: 8px; }
+main p:has(> img) { max-width: none; }
+
+table { width: 100%; margin: 0 0 24px; border-collapse: collapse; font-size: 15px; }
+th, td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+strong, th, h1, h2, h3 { color: #fff; }
+th { border-bottom-width: 3px; font-weight: 700; }
+td:last-child, th:last-child { padding-right: 0; }
+
+.turn { display: flex; gap: 24px; margin-top: 72px; padding-top: 14px; border-top: 3px solid var(--line); font-weight: 700; }
+.turn a { flex: 0 1 50%; text-decoration: none; }
+.turn a:hover { color: var(--red); }
+.turn a[rel="next"] { margin-left: auto; text-align: right; }
+.turn small { display: block; font-size: 13px; font-weight: 400; }
+
+@media (max-width: 960px) {
+  .chapter { display: block; }
+  .chapters { display: none; }
+}
+@media (max-width: 560px) {
+  body { font-size: 15px; }
+  code { white-space: normal; }
+  th, td { padding-right: 10px; }
+  /* Shortcut tables: the action above, one column of keys per platform below. */
+  table:has(th:nth-child(3)), table:has(th:nth-child(3)) :is(thead, tbody) { display: block; }
+  tr:has(> :nth-child(3)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px 0; border-bottom: 1px solid var(--line); }
+  tr > :is(th, td):is(:nth-child(1):nth-last-child(3), :nth-child(2):nth-last-child(2), :nth-child(3)) { padding: 2px 8px 2px 0; border: 0; }
+  tr:has(> :nth-child(3)) code { padding: 1px 4px; font-size: 13px; overflow-wrap: anywhere; }
+  tr > :nth-child(1):nth-last-child(3) { grid-column: 1 / -1; }
+}
+@media print {
+  :root { color-scheme: light; --page: #fff; --text: #000; --line: #000; }
+  strong, th, h1, h2, h3 { color: #000; }
+  .top, .chapters, .turn { display: none; }
+  .chapter { display: block; }
+}

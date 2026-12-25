@@ -614,9 +614,21 @@ struct Panels {
     visible: [bool; 2],
     focus: [FocusHandle; 2],
 }
+/// Side panels a newly shown housing opens with. Absent, both start closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InitialHousingPanels {
+    pub macros: bool,
+    pub modulators: bool,
+}
+impl gpui::Global for InitialHousingPanels {}
+
 fn state(window: &mut Window, cx: &mut App) -> Entity<Panels> {
+    let initial = cx
+        .try_global::<InitialHousingPanels>()
+        .copied()
+        .unwrap_or_default();
     window.use_keyed_state("device-housing-panels", cx, |_, cx| Panels {
-        visible: [false; 2],
+        visible: [initial.macros, initial.modulators],
         focus: [
             cx.focus_handle().tab_stop(true).tab_index(0),
             cx.focus_handle().tab_stop(true).tab_index(0),

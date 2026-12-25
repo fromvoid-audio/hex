@@ -18,49 +18,58 @@ sync_manual = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sync_manual)
 
 
-SAMPLE_MANUAL = """# welcome to hex
+SAMPLE_MANUAL = """# first steps
 
-hex is a native music application. see [standout features](#standout-features-how-hex-differs-from-other-daws).
+open hex and create a project. see [tracks](#tracks).
 
-# what's new in hex
+# tracks
 
-release history for hex.
-
-## what's new in 0.1.0
-
-### highlights
-
-- initial alpha release of hex on macos apple silicon.
-
-# standout features: how hex differs from other daws
-
-hex combines hybrid tracks and first-class arrangement sections.
-
-# first steps
-
-open hex and create a project.
+press `t` to add a track.
 
 # arrangement view
 
 arrange clips along the timeline.
 
-# browser and tagging
+# instruments
 
-> [early / underdeveloped] browser tagging currently applies to samples only.
+## sine
 
-# instruments and effects
+a plain sine wave.
 
-built-in instruments and audio effects.
+# audio effects
 
-# keyboard shortcut reference
+## gate
+
+silences quiet sound.
+
+# midi effects
+
+# modulators
+
+# keyboard shortcuts
 
 | action | shortcut |
 | --- | --- |
 | play or stop | `space` |
 
-# development maturity, known limitations and roadmap gaps
+# what's new in hex
 
-- **modulators** `[early / underdeveloped]`: device-local only.
+## what's new in 0.1.1
+
+### highlights
+
+- second release with arrangement sections.
+"""
+
+SAMPLE_HISTORY = """# what's new in hex
+
+older notes.
+
+## what's new in 0.1.0
+
+### highlights
+
+- initial alpha release of hex.
 """
 
 
@@ -70,6 +79,7 @@ def init_git_repo(root: Path) -> str:
     subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True)
     (root / "docs/manual").mkdir(parents=True, exist_ok=True)
     (root / "docs/manual/manual.md").write_text(SAMPLE_MANUAL, encoding="utf-8")
+    (root / "docs/release-notes.md").write_text(SAMPLE_HISTORY, encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=root, check=True)
     subprocess.run(["git", "commit", "-qm", "initial manual"], cwd=root, check=True)
     return sync_manual.git_output(root, "rev-parse", "HEAD")
@@ -77,7 +87,7 @@ def init_git_repo(root: Path) -> str:
 
 class SyncManualTests(unittest.TestCase):
     def test_verify_manual_accepts_valid_and_catches_regressions(self):
-        self.assertEqual(sync_manual.verify_manual_content(SAMPLE_MANUAL, version="0.1.0"), [])
+        self.assertEqual(sync_manual.verify_manual_content(SAMPLE_MANUAL, version="0.1.1"), [])
 
         # Missing version in what's new.
         errs = sync_manual.verify_manual_content(SAMPLE_MANUAL, version="0.1.2")
@@ -85,55 +95,63 @@ class SyncManualTests(unittest.TestCase):
 
         # Uppercase heading outside code spans must fail.
         bad_case = SAMPLE_MANUAL.replace("# arrangement view", "# Arrangement View")
-        errs = sync_manual.verify_manual_content(bad_case, version="0.1.0")
+        errs = sync_manual.verify_manual_content(bad_case, version="0.1.1")
         self.assertTrue(any("lowercase" in e for e in errs))
 
         # Code span inside heading is allowed to retain exact case.
         code_heading = SAMPLE_MANUAL.replace("# arrangement view", "# arrangement view (`TrackId`)")
-        self.assertEqual(sync_manual.verify_manual_content(code_heading, version="0.1.0"), [])
+        self.assertEqual(sync_manual.verify_manual_content(code_heading, version="0.1.1"), [])
 
         # Broken internal anchor link must fail.
         broken_link = SAMPLE_MANUAL + "\nsee [missing](#nonexistent-anchor).\n"
-        errs = sync_manual.verify_manual_content(broken_link, version="0.1.0")
+        errs = sync_manual.verify_manual_content(broken_link, version="0.1.1")
         self.assertTrue(any("broken internal anchor" in e for e in errs))
 
-        # Removing all [early / underdeveloped] markers must fail.
-        no_marker = SAMPLE_MANUAL.replace("[early / underdeveloped]", "partial")
-        errs = sync_manual.verify_manual_content(no_marker, version="0.1.0")
-        self.assertTrue(any("[early / underdeveloped]" in e for e in errs))
+        # A dropped chapter must fail.
+        errs = sync_manual.verify_manual_content(SAMPLE_MANUAL.replace("# modulators\n", ""), version="0.1.1")
+        self.assertTrue(any("modulators" in e for e in errs))
+
+        # Only the latest release belongs in the manual.
+        errs = sync_manual.verify_manual_content(
+            SAMPLE_MANUAL + "\n## what's new in 0.1.0\n\n- the first release of hex.\n", version="0.1.1")
+        self.assertTrue(any("latest release" in e for e in errs))
 
         # Naming commercial DAWs must fail.
         brand_leak = SAMPLE_MANUAL + "\nhex replaces ableton live.\n"
-        errs = sync_manual.verify_manual_content(brand_leak, version="0.1.0")
+        errs = sync_manual.verify_manual_content(brand_leak, version="0.1.1")
         self.assertTrue(any("commercial daws" in e for e in errs))
 
-    def test_upsert_whats_new_preserves_older_versions_newest_first(self):
-        updated = sync_manual.upsert_whats_new(
-            SAMPLE_MANUAL,
-            "0.1.1",
-            "### highlights\n\n- added focal points and new native effects.",
-        )
-        idx_011 = updated.index("## what's new in 0.1.1")
-        idx_010 = updated.index("## what's new in 0.1.0")
-        self.assertLess(idx_011, idx_010)
-        self.assertIn("initial alpha release of hex", updated)
-        self.assertEqual(sync_manual.verify_manual_content(updated, version="0.1.1"), [])
+    def test_new_release_replaces_notes_and_archives_older_ones_verbatim(self):
+        manual, retired = sync_manual.replace_whats_new(
+            SAMPLE_MANUAL, "0.1.2", "### highlights\n\n- added focal points and new native effects.")
+        self.assertNotIn("what's new in 0.1.1", manual)
+        self.assertEqual(sync_manual.verify_manual_content(manual, version="0.1.2"), [])
+        history = sync_manual.archive_whats_new(SAMPLE_HISTORY, retired)
+        self.assertIn("## what's new in 0.1.1\n\n### highlights\n\n- second release with arrangement sections.\n", history)
+        self.assertLess(history.index("in 0.1.1"), history.index("in 0.1.0"))
 
-        # Re-upserting 0.1.1 replaces only 0.1.1 and keeps 0.1.0 intact.
-        replaced = sync_manual.upsert_whats_new(
-            updated,
-            "0.1.1",
-            "### highlights\n\n- updated 0.1.1 summary with bounce and tuning.",
-        )
-        self.assertEqual(replaced.count("## what's new in 0.1.1"), 1)
-        self.assertIn("updated 0.1.1 summary", replaced)
-        self.assertIn("## what's new in 0.1.0", replaced)
+        # Rewriting the same release archives nothing.
+        manual, retired = sync_manual.replace_whats_new(
+            manual, "0.1.2", "### highlights\n\n- a tidier summary of the release.")
+        self.assertEqual(retired, "")
+        self.assertEqual(manual.count("## what's new in"), 1)
+        self.assertEqual(sync_manual.archive_whats_new(history, retired), history)
+
+        # A release is never archived twice.
+        with self.assertRaisesRegex(sync_manual.SyncError, "already contains"):
+            sync_manual.archive_whats_new(history, "## what's new in 0.1.1\n\n- again.")
+
+    def test_prompt_reviews_the_complete_manual(self):
+        changes = {"base": None, "head": "a" * 40, "commit_count": 0, "commits": [], "diff_stat": ""}
+        prompt = sync_manual.build_prompt("0.1.2", "0.1.1", None, changes, SAMPLE_MANUAL)
+        self.assertIn(SAMPLE_MANUAL, prompt)
+        self.assertIn("new devices need a section", prompt)
 
     def test_apply_section_updates_replace_append_and_insert(self):
         updates = [
             {
                 "action": "append_section",
-                "target_heading": "keyboard shortcut reference",
+                "target_heading": "keyboard shortcuts",
                 "content": "| zoom fit toggle | `z` |",
             },
             {
@@ -145,7 +163,12 @@ class SyncManualTests(unittest.TestCase):
         result = sync_manual.apply_section_updates(SAMPLE_MANUAL, updates)
         self.assertIn("| zoom fit toggle | `z` |", result)
         self.assertIn("## track focal points", result)
-        self.assertEqual(sync_manual.verify_manual_content(result, version="0.1.0"), [])
+        self.assertEqual(sync_manual.verify_manual_content(result, version="0.1.1"), [])
+
+        result = sync_manual.apply_section_updates(
+            SAMPLE_MANUAL, [{"action": "remove_section", "target_heading": "gate", "content": ""}])
+        self.assertNotIn("silences quiet sound", result)
+        self.assertIn("# midi effects", result)
 
         with self.assertRaisesRegex(sync_manual.SyncError, "heading not found"):
             sync_manual.apply_section_updates(
@@ -188,7 +211,7 @@ class SyncManualTests(unittest.TestCase):
 
             # Without manual-state.json, verify must fail.
             with self.assertRaisesRegex(sync_manual.SyncError, "missing docs/manual/manual-state.json"):
-                sync_manual.verify_repo_docs(root, version="0.1.0", require_synced=True)
+                sync_manual.verify_repo_docs(root, version="0.1.1", require_synced=True)
 
             # Bad AI output (uppercase heading) must fail and preserve original manual untouched.
             bad_ai_payload = {
@@ -197,7 +220,7 @@ class SyncManualTests(unittest.TestCase):
                 "summary": "bad",
             }
             args = sync_manual.build_parser().parse_args(
-                ["update", "--version", "0.1.1", "--previous-version", "0.1.0"]
+                ["update", "--version", "0.1.2", "--previous-version", "0.1.1"]
             )
             with patch.object(sync_manual, "detect_provider", return_value=("codex", "/bin/codex")), \
                     patch.object(sync_manual, "invoke_ai", return_value=bad_ai_payload):
@@ -212,11 +235,11 @@ class SyncManualTests(unittest.TestCase):
                 "section_updates": [
                     {
                         "action": "append_section",
-                        "target_heading": "keyboard shortcut reference",
+                        "target_heading": "keyboard shortcuts",
                         "content": "| quantized paste in place | `v` |",
                     }
                 ],
-                "summary": "added 0.1.1 release highlights and shortcut.",
+                "summary": "added 0.1.2 release highlights and shortcut.",
             }
             with patch.object(sync_manual, "detect_provider", return_value=("codex", "/bin/codex")), \
                     patch.object(sync_manual, "invoke_ai", return_value=good_ai_payload) as mock_ai:
@@ -229,7 +252,10 @@ class SyncManualTests(unittest.TestCase):
                 self.assertEqual(res2["status"], "up_to_date")
                 self.assertEqual(mock_ai.call_count, 1)
 
-            verified = sync_manual.verify_repo_docs(root, version="0.1.1", head=head1, require_synced=True)
+            history = (root / "docs/release-notes.md").read_text(encoding="utf-8")
+            self.assertIn("## what's new in 0.1.1", history)
+
+            verified = sync_manual.verify_repo_docs(root, version="0.1.2", head=head1, require_synced=True)
             self.assertEqual(verified["status"], "ok")
 
             # After a new commit lands, --require-synced must flag documentation as out of date.

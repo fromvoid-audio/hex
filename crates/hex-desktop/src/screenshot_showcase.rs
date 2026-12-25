@@ -66,6 +66,7 @@ pub(crate) fn parse_args(
     let mut output_rgba = None;
     let mut meta_file = None;
     let mut view = ScreenshotShowcaseView::Arrangement;
+    let mut device = None;
     let mut width = None;
     let mut height = None;
     let mut timeout_secs = None;
@@ -82,6 +83,7 @@ pub(crate) fn parse_args(
                 let value = next_string(flag, &mut arguments)?;
                 view = ScreenshotShowcaseView::parse(&value)?;
             }
+            "--device" => device = Some(next_string(flag, &mut arguments)?),
             "--width" => {
                 let value = next_string(flag, &mut arguments)?;
                 let parsed = value
@@ -113,6 +115,7 @@ pub(crate) fn parse_args(
         meta_file.ok_or("missing required --meta-file")?,
     );
     config.view = view;
+    config.device = device;
     if let Some(width) = width {
         config.width = width;
     }

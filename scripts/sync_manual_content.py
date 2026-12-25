@@ -1,9 +1,9 @@
 """AI-assisted documentation sync and release verification for the hex user guide.
 
-Maintains docs/manual/manual.md in Ableton Live reference manual format with:
-- versioned "what's new" sections for every release
-- standout features comparing hex against other daws
-- explicit [early / underdeveloped] maturity callouts
+Maintains docs/manual/manual.md as a short reference manual:
+- how to use hex, chapter by chapter
+- every native device and modulator, and every keyboard shortcut
+- what's new in the latest version only; older notes move to docs/release-notes.md
 - deterministic verification run as a mandatory gate by `ship`
 
 Release documentation is generated with GPT through Codex CLI.
@@ -23,6 +23,7 @@ import sys
 import tempfile
 
 MANUAL_REL = Path("docs/manual/manual.md")
+HISTORY_REL = Path("docs/release-notes.md")
 STATE_REL = Path("docs/manual/manual-state.json")
 STATE_SCHEMA = 1
 
@@ -34,14 +35,15 @@ INTERNAL_LINK_RE = re.compile(r"\[[^\]]+\]\(#([a-z0-9_-]+)\)")
 
 # Required top-level chapter keywords (lowercase substrings matched against H1 titles).
 REQUIRED_CHAPTER_PREFIXES = (
-    "welcome to hex",
+    "first steps",
+    "tracks",
+    "instruments",
+    "audio effects",
+    "midi effects",
+    "modulators",
+    "keyboard shortcuts",
     "what's new in hex",
-    "standout features",
-    "keyboard shortcut reference",
-    "development maturity",
 )
-
-UNDERDEVELOPED_MARKER = "[early / underdeveloped]"
 
 # Existing DAW product names must never appear anywhere in the shipped Hex user guide.
 FORBIDDEN_DAW_BRAND_RE = re.compile(
@@ -68,9 +70,9 @@ RESPONSE_SCHEMA = {
         "section_updates": {
             "type": "array",
             "description": (
-                "Targeted updates to existing manual sections when user-visible behavior, "
-                "devices, shortcuts, standout features, or maturity status changed. "
-                "Return an empty array if only the what's new section needs updating."
+                "Corrections to existing manual sections found while reviewing the whole manual: "
+                "changed behavior, devices or shortcuts, outdated statements, repetition and "
+                "wording that can be shorter. Return an empty array if every section is right."
             ),
             "items": {
                 "type": "object",
@@ -79,7 +81,7 @@ RESPONSE_SCHEMA = {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["replace_section", "append_section", "insert_subsection"],
+                        "enum": ["replace_section", "append_section", "insert_subsection", "remove_section"],
                     },
                     "target_heading": {
                         "type": "string",
@@ -91,13 +93,12 @@ RESPONSE_SCHEMA = {
                     },
                     "content": {
                         "type": "string",
-                        "minLength": 1,
                         "description": (
                             "Lowercase Markdown content. For `replace_section`, provide the new "
                             "body below the heading (without repeating the heading line). For "
                             "`append_section`, provide paragraphs/bullets/rows to append at the "
                             "end of the section. For `insert_subsection`, include the new `##` "
-                            "or `###` heading line and its body."
+                            "or `###` heading line and its body. For `remove_section`, use an empty string."
                         ),
                     },
                 },
@@ -260,10 +261,11 @@ def has_whats_new_version(markdown: str, version: str) -> bool:
     return False
 
 
-def upsert_whats_new(markdown: str, version: str, body_markdown: str) -> str:
-    """Insert or replace `## what's new in <version>` at the top of `# what's new in hex`.
+def replace_whats_new(markdown: str, version: str, body_markdown: str) -> tuple[str, str]:
+    """Make `version` the only release in `# what's new in hex`.
 
-    Preserves all previous version subsections untouched below the new entry.
+    Returns the updated manual and the verbatim sections of any other version, which
+    belong in the release history.
     """
     clean_body = body_markdown.strip()
     heading_line = f"## what's new in {version}"
@@ -274,27 +276,38 @@ def upsert_whats_new(markdown: str, version: str, body_markdown: str) -> str:
 
     lines = markdown.splitlines()
     headings = parse_headings(markdown)
-    wn_start, wn_end, _ = find_section_bounds(lines, headings, "what's new in hex", level=1)
+    start, end, _ = find_section_bounds(lines, headings, "what's new in hex", level=1)
+    releases = [item for item in headings if start < item["line"] < end and item["level"] == 2]
+    bounds = [item["line"] for item in releases] + [end]
 
-    target_title = f"what's new in {version}".lower()
-    existing_h2 = [
-        item for item in headings if wn_start < item["line"] < wn_end and item["level"] == 2
+    retired = [
+        "\n".join(lines[bounds[idx] : bounds[idx + 1]]).strip()
+        for idx, item in enumerate(releases)
+        if item["title"].strip().lower() != f"what's new in {version}".lower()
     ]
+    updated = lines[: bounds[0]]
+    if updated and updated[-1].strip():
+        updated.append("")
+    updated += [heading_line, "", *clean_body.splitlines(), "", *lines[end:]]
+    return "\n".join(updated).rstrip() + "\n", "\n\n".join(retired)
 
-    new_block = [heading_line, "", *clean_body.splitlines(), ""]
 
-    for item in existing_h2:
-        if item["title"].strip().lower() == target_title:
-            sub_start, sub_end, _ = find_section_bounds(lines, headings, item["title"], level=2)
-            updated = lines[:sub_start] + new_block + lines[sub_end:]
-            return "\n".join(updated).rstrip() + "\n"
-
-    # Insert right before the first existing H2 (newest version first), or at end of chapter.
-    insert_at = existing_h2[0]["line"] if existing_h2 else wn_end
-    prefix = lines[:insert_at]
-    if prefix and prefix[-1].strip() != "":
-        prefix.append("")
-    updated = prefix + new_block + lines[insert_at:]
+def archive_whats_new(history: str, retired: str) -> str:
+    """Put retired release sections, newest first, at the top of the release history."""
+    if not retired:
+        return history
+    lines = history.splitlines()
+    headings = parse_headings(history)
+    start, end, _ = find_section_bounds(lines, headings, "what's new in hex", level=1)
+    known = {item["title"].strip().lower() for item in headings if item["level"] == 2}
+    for item in parse_headings(retired):
+        if item["level"] == 2 and item["title"].strip().lower() in known:
+            raise SyncError(f"{HISTORY_REL} already contains {item['title']!r}")
+    first = next((h["line"] for h in headings if start < h["line"] < end and h["level"] == 2), end)
+    updated = lines[:first]
+    if updated and updated[-1].strip():
+        updated.append("")
+    updated += [*retired.splitlines(), "", *lines[first:]]
     return "\n".join(updated).rstrip() + "\n"
 
 
@@ -307,7 +320,7 @@ def apply_section_updates(markdown: str, updates: list[dict]) -> str:
         action = item.get("action")
         target = str(item.get("target_heading", "")).strip()
         content = str(item.get("content", "")).strip()
-        if not target or not content:
+        if not target or (not content and action != "remove_section"):
             raise SyncError(f"section_updates[{idx}] requires non-empty target_heading and content")
 
         lines = current.splitlines()
@@ -337,6 +350,8 @@ def apply_section_updates(markdown: str, updates: list[dict]) -> str:
             if prefix and prefix[-1].strip() != "":
                 prefix.append("")
             lines = prefix + content_lines + [""] + lines[end:]
+        elif action == "remove_section":
+            lines = lines[:start] + lines[end:]
         else:
             raise SyncError(f"unsupported section_updates[{idx}] action: {action!r}")
 
@@ -355,7 +370,7 @@ def verify_manual_content(markdown: str, version: str | None = None) -> list[str
     h1_titles = [h["title"].lower() for h in headings if h["level"] == 1]
     if len(h1_titles) < 8:
         errors.append(
-            f"manual should have full Ableton-style chapter structure (>= 8 H1 chapters, found {len(h1_titles)})"
+            f"manual should have full chapter structure (>= 8 H1 chapters, found {len(h1_titles)})"
         )
     for required in REQUIRED_CHAPTER_PREFIXES:
         if not any(required in title for title in h1_titles):
@@ -369,17 +384,16 @@ def verify_manual_content(markdown: str, version: str | None = None) -> list[str
                 f"line {heading['line'] + 1}: heading violates lowercase convention: {heading['title']!r}"
             )
 
-    if UNDERDEVELOPED_MARKER not in markdown.lower():
-        errors.append(
-            f"manual must explicitly mark underdeveloped components with {UNDERDEVELOPED_MARKER!r}"
-        )
+    releases = [h for h in headings if h["level"] == 2 and h["title"].lower().startswith("what's new in ")]
+    if len(releases) > 1:
+        errors.append(f"manual must only describe the latest release; move older notes to {HISTORY_REL}")
 
     for line_no, line in enumerate(markdown.splitlines(), start=1):
         match = FORBIDDEN_DAW_BRAND_RE.search(line)
         if match:
             errors.append(
                 f"line {line_no}: manual must not name commercial daws ({match.group(0)!r}); "
-                "describe hex's workflows and contrast with traditional daws generically"
+                "describe hex on its own terms"
             )
 
     if version:

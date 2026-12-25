@@ -42,13 +42,13 @@ without retry. `--generation-timeout` sets the per-input deadline (1–600 secon
 [native builds](test-builds.md). Without it, merged PR/head identities are derived
 from the selected first-parent range. A default finite native checklist is
 included; supply a checklist with more specific actions when handing off a feature.
-The versioned offline HTML/PDF manual is rendered from `docs/manual/` before
+The versioned manual is rendered as a PDF and as an online edition from `docs/manual/` before
 candidate checks, using the same pinned Pandoc 3.12 and Typst 0.15.1 versions as
 SIFT. Missing native tools are downloaded into ignored `artifacts/documentation-tools`
 and verified against pinned archive hashes. Documentation generation never depends
 on the SIFT or Plugin Release source checkout. The manual's manifest records input,
-font, tool and output hashes; both documents are sealed into the app and included
-beside it in the ZIP. To preview/check documentation independently:
+font, tool and output hashes; the PDF is sealed into the app and included beside it
+in the ZIP. To preview/check documentation independently:
 
 ```sh
 python3 scripts/manual.py build --version 0.1.0-beta.1 --source FULL_SHA \
@@ -58,15 +58,23 @@ python3 scripts/manual.py verify --output artifacts/manual-preview
 
 For `ship` releases configured in `release.toml`, the `[docs]` stage is
 mandatory (and cannot be bypassed with `--skip-tests`). Before checks, version
-bumping, and packaging, `ship` runs `scripts/sync-manual.py update` to sync
-`docs/manual/manual.md` with `HEAD`. This includes versioned `what's new` entries,
-standout features, and `[early / underdeveloped]` notices. Next it runs
+bumping, and packaging, `ship` runs `scripts/sync-manual.py update`. It gives the
+complete manual and the changes since the last release to an editor model, which
+corrects outdated text, documents new devices and shortcuts, removes repetition and
+writes `what's new` for this version. The manual only describes the latest version;
+earlier notes move to `docs/release-notes.md`. Next it runs
 `scripts/sync-changelog.py update` to generate the embedded in-app changelog
-(`changelog/generated.json`) from the manual.
+(`changelog/generated.json`) from both files.
 It verifies both via `scripts/sync-manual.py verify`, `scripts/sync-changelog.py verify`,
-and `scripts/changelog.py validate --if-present`, renders offline HTML and PDF
-manuals into `target/ship-manual` for sealing into `hex.app` and uploading
-alongside the release archive, and commits `docs/manual`, `docs/screenshots`,
+and `scripts/changelog.py validate --if-present`, and refuses a manual that omits a
+native device or modulator. It then photographs every device from the current source
+into `docs/manual/devices` and renders two manuals into `target/ship-manual`:
+
+- `hex-manual.pdf` is sealed into `hex.app` and uploaded with the release.
+- `hex-manual-web.tar.gz` holds one page per chapter. It is uploaded with the
+  release, and `fromvoid.dev/hex/manual/` picks it up from the latest one.
+
+`ship` commits `docs/manual`, `docs/release-notes.md`, `docs/screenshots`,
 `changelog/generated.json`, and `Cargo.lock` with the release. During `[build]`,
 `ship` also runs `scripts/capture-screenshots.py` against the freshly built
 `hex-desktop` binary in isolated `--screenshot-showcase` mode to refresh
@@ -76,7 +84,7 @@ project). You can also run these steps independently:
 ```sh
 ship docs                # run AI manual sync, in-app changelog sync + strict verification
 ship docs check          # verify manual + in-app changelog structure and HEAD sync without calling AI
-ship docs build          # render offline HTML and PDF manual into target/ship-manual
+ship docs build          # photograph devices and render the PDF and online manual
 python3 scripts/sync-manual.py status
 python3 scripts/sync-changelog.py verify
 python3 scripts/capture-screenshots.py

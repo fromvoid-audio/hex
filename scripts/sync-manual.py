@@ -22,6 +22,7 @@ from sync_manual_content import (  # noqa: E402, F401
     CODE_SPAN_RE,
     FORBIDDEN_DAW_BRAND_RE,
     HEADING_RE,
+    HISTORY_REL,
     INTERNAL_LINK_RE,
     MANUAL_REL,
     REQUIRED_CHAPTER_PREFIXES,
@@ -31,8 +32,8 @@ from sync_manual_content import (  # noqa: E402, F401
     STATE_REL,
     STATE_SCHEMA,
     SyncError,
-    UNDERDEVELOPED_MARKER,
     apply_section_updates,
+    archive_whats_new,
     atomic_write_bytes,
     encode_json,
     find_section_bounds,
@@ -42,8 +43,8 @@ from sync_manual_content import (  # noqa: E402, F401
     load_state,
     pandoc_slug,
     parse_headings,
+    replace_whats_new,
     resolve_head,
-    upsert_whats_new,
     verify_manual_content,
     verify_repo_docs,
 )
@@ -76,7 +77,7 @@ def invoke_ai(
     prompt_text: str,
     workdir: Path,
     model: str | None = None,
-    timeout: int = 300,
+    timeout: int = 1800,
 ) -> dict:
     """Invoke the configured AI CLI in headless structured-JSON mode and return parsed JSON."""
     with tempfile.TemporaryDirectory(prefix="hex-doc-sync-") as tmp:
@@ -213,31 +214,10 @@ def build_prompt(
     manual_markdown: str,
 ) -> str:
     """Construct the structured prompt instructing the AI how to update the Hex user guide."""
-    headings = parse_headings(manual_markdown)
-    toc_lines = [f"{'  ' * (h['level'] - 1)}- {'#' * h['level']} {h['title']}" for h in headings]
-
-    # Include Chapter 2 (what's new), Chapter 3 (standout), and Chapter 27 (maturity) excerpts
-    # plus full TOC so the AI can make surgical, context-accurate updates.
-    lines = manual_markdown.splitlines()
-    excerpt_chunks: list[str] = []
-    for chapter_name in (
-        "what's new in hex",
-        "standout features",
-        "development maturity, known limitations and roadmap gaps",
-    ):
-        try:
-            start, end, _ = find_section_bounds(lines, headings, chapter_name, level=1)
-            chunk = "\n".join(lines[start:end])
-            if len(chunk) > 8000:
-                chunk = chunk[:8000] + "\n... (truncated)"
-            excerpt_chunks.append(chunk)
-        except SyncError:
-            pass
-
     commit_lines = [f"- {c['sha']} ({c['date']}): {c['subject']}" for c in changes["commits"]]
     commit_block = "\n".join(commit_lines) if commit_lines else "(no new commits since last sync)"
 
-    return f"""you are maintaining the official user guide (`docs/manual/manual.md`) for the **hex** native digital audio workstation, organized as a structured numbered reference manual.
+    return f"""you are the editor of the user manual (`docs/manual/manual.md`) for **hex**, a native digital audio workstation. every release goes through you: leave the whole manual correct, current and a little better than you found it.
 
 target release:
 - version: {version}
@@ -247,26 +227,30 @@ target release:
 - git head: {changes['head']}
 - commit count in range: {changes['commit_count']}
 
-strict rules (must follow all):
-1. all app-owned prose and every markdown heading MUST be strictly **lowercase** (exact file paths, urls, and inline `code` tokens keep their exact case).
-2. be 100% factual and grounded strictly in the commits and existing manual below. never invent unimplemented features, never exaggerate alpha/beta maturity, and never copy third-party manual prose.
-3. NEVER mention any existing daw product names anywhere in the document. present hex clearly as its own workstation with its own features and interpretation of what a daw can be (drawing inspiration from many daws without naming commercial/external daws).
-4. write a clear, user-facing `whats_new_markdown` body for `## what's new in {version}` (do NOT include the `## what's new in {version}` heading line itself; use `###` subheadings like `### highlights`, `### instruments and effects`, `### arrangement, editing and mixing`, `### fixes and stability`). keep each bullet concise (ideally under 280 characters) and focused on user-visible workflows, shortcuts, devices, routing, browser, and reliability improvements because these bullets also populate hex's in-app changelog; skip purely internal refactors unless they improve observable performance or reliability.
-5. if any commit adds/changes user-visible features, shortcuts, devices, standout differentiators, or matures/adds an underdeveloped component, emit surgical `section_updates` targeting exact existing headings from the table of contents below. keep `[early / underdeveloped]` markers accurate.
-6. return valid json conforming strictly to the provided json schema.
+what to do:
+1. read the complete manual below and check it against the changes in this release. you are in the repository and can read the source; use it to confirm behavior, control names and shortcuts instead of guessing.
+2. write `whats_new_markdown` for version {version}, without its `##` heading line. the manual only describes the latest release, so older notes are moved out for you. use `###` subheadings such as `### highlights`, `### instruments and effects`, `### arrangement, editing and mixing` and `### fixes and stability`. one change per bullet, ideally under 280 characters, about what the user can now do; these bullets also fill the in-app changelog. leave out internal work the user cannot notice.
+3. return `section_updates` for everything in the manual that is missing, outdated, wrong, repeated or longer than it needs to be. each targets an exact existing heading. `replace_section` also replaces the subsections below a heading, so prefer the smallest section that covers the change.
+4. every native instrument, audio effect, midi effect and modulator has its own `##` section in its chapter: a picture, one or two sentences, then its main controls. new devices need a section with the picture line `![the <name> device.](devices/<type id>.png){{.device}}`; the release tool takes the picture. type ids are in `crates/hex-devices/src`.
+5. the keyboard shortcuts chapter lists every shortcut. compare it with `crates/hex-ui/src/editor/keybindings.rs`. write mac shortcuts in two-column `| action | shortcut |` tables; the build adds the windows and linux column. mark an action that exists only on windows with `(windows only)`.
 
-current manual table of contents:
-{chr(10).join(toc_lines)}
+style:
+- short, plain and practical: what it is, then how to use it. no marketing, no comparisons, no roadmap, no lists of limitations.
+- all prose and every heading in **lowercase**. file paths, urls and inline `code` keep their case.
+- only describe what exists. mention a limit where it affects the reader, in that section.
+- never name other daws and never copy text from other manuals.
 
-relevant existing manual sections:
-{chr(10).join(excerpt_chunks)}
+return valid json that follows the provided schema.
 
-commits since last sync ({changes['base'] or 'initial'}..{changes['head'][:10]}):
+commits since the last sync ({changes['base'] or 'initial'}..{changes['head'][:10]}):
 {commit_block}
 
 diff stat summary:
 {changes['diff_stat'] or '(none)'}
-"""
+
+the complete manual:
+
+{manual_markdown}"""
 
 
 def find_default_base(root: Path, state: dict | None, previous_version: str | None, head_sha: str) -> str | None:
@@ -309,6 +293,8 @@ def run_update(root: Path, args: argparse.Namespace) -> dict:
     if not manual_path.is_file():
         raise SyncError(f"manual not found: {manual_path}")
     original_markdown = manual_path.read_text(encoding="utf-8")
+    history_path = root / HISTORY_REL
+    original_history = history_path.read_text(encoding="utf-8")
     head_sha = resolve_head(root, args.head)
     state = load_state(root)
 
@@ -372,7 +358,8 @@ def run_update(root: Path, args: argparse.Namespace) -> dict:
     if not isinstance(section_updates, list):
         raise SyncError("AI response section_updates must be a list")
 
-    updated_markdown = upsert_whats_new(original_markdown, version, whats_new)
+    updated_markdown, retired = replace_whats_new(original_markdown, version, whats_new)
+    updated_history = archive_whats_new(original_history, retired)
     if section_updates:
         updated_markdown = apply_section_updates(updated_markdown, section_updates)
 
@@ -396,6 +383,8 @@ def run_update(root: Path, args: argparse.Namespace) -> dict:
         "synced_at": datetime.now(timezone.utc).isoformat(),
     }
 
+    # The history goes first: an interruption can repeat a release note, never lose one.
+    atomic_write_bytes(history_path, updated_history.encode("utf-8"))
     atomic_write_bytes(manual_path, updated_markdown.encode("utf-8"))
     atomic_write_bytes(root / STATE_REL, encode_json(new_state))
 
@@ -449,7 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_update.add_argument("--ai-cmd", help="Custom AI command template when --provider=custom.")
     p_update.add_argument("--model", help="Optional model override passed to the AI CLI.")
-    p_update.add_argument("--timeout", type=int, default=300, help="AI CLI timeout in seconds.")
+    p_update.add_argument("--timeout", type=int, default=1800, help="AI CLI timeout in seconds.")
     p_update.add_argument("--max-commits", type=int, default=200, help="Maximum commits sent in prompt.")
     p_update.add_argument("--dry-run", action="store_true", help="Inspect prompt size & changes without calling AI.")
     p_update.add_argument("--force", action="store_true", help="Re-run AI even if already synced to HEAD.")
