@@ -1424,7 +1424,7 @@ mod native {
             Arc::default(),
         );
         let mut visual = VisualTestContext::from_window(handle, cx);
-        visual.simulate_resize(size(px(1400.0), px(760.0)));
+        visual.simulate_resize(size(px(2600.0), px(760.0)));
         visual.update(|window, cx| {
             entity.update(cx, |view, cx| {
                 view.select_track(receiver, window);
