@@ -39,7 +39,7 @@ impl hex_lattice::NativeParameterAutomation for Step {
 #[ignore = "requires locally built synth modules via scripts/build_synth_candidates.py --verify"]
 fn signed_synths_match_native_voices() {
     let modules = std::env::var("HEX_SYNTH_MODULES").unwrap();
-    assert_eq!(modules.lines().count(), 7);
+    assert_eq!(modules.lines().count(), 6);
     let mut hz = *TuningTable::neutral().frequencies();
     for (pitch, frequency) in hz.iter_mut().enumerate() {
         *frequency *= 1.0 + ((pitch % 11) as f64 + 1.) * 0.001;

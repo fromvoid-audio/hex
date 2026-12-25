@@ -140,8 +140,12 @@ pub fn project_without_removed(
                     comparison: stored.or_else(|| device.comparison().cloned()),
                 });
             }
-        } else {
-            commands.extend(removals(project, device));
+        } else if project
+            .native_sources()
+            .iter()
+            .all(|source| source.instrument().id() != device.id())
+        {
+            commands.push(DeviceCommand::RemoveDevice(device.id()));
         }
         for name in names {
             report.add(name, owner_name(project, device.id()));
@@ -178,37 +182,28 @@ pub fn project_without_removed(
     for command in commands {
         editor.execute(Command::from(command))?;
     }
-    // Emptying an instrument slot can retain its source for relinking.
-    while let Some(source) = editor
-        .project()
-        .native_sources()
-        .iter()
-        .find(|source| removed_name(source.instrument().state().type_id()).is_some())
-        .map(hex_project::NativeSource::id)
-    {
-        editor.execute(Command::from(DeviceCommand::RemoveNativeSource(source)))?;
+    while let Some(command) = next_instrument_removal(editor.project()) {
+        editor.execute(Command::from(command))?;
     }
     Ok(Some((Arc::unwrap_or_clone(editor.project_arc()), report)))
 }
 
-/// An instrument leaves every track that plays it. One that no track plays
-/// goes with its source.
-fn removals(project: &Project, device: &Device) -> Vec<DeviceCommand> {
-    let holds =
-        |instrument: Option<&Device>| instrument.is_some_and(|found| found.id() == device.id());
-    if project
-        .native_sources()
+/// Take the next removed instrument out of a track, or a source that no track
+/// plays any more. Emptying a group also empties the tracks inside it.
+fn next_instrument_removal(project: &Project) -> Option<DeviceCommand> {
+    let is_removed = |device: &Device| removed_name(device.state().type_id()).is_some();
+    project
+        .tracks()
         .iter()
-        .any(|source| holds(Some(source.instrument())))
-    {
-        return project
-            .tracks()
-            .iter()
-            .filter(|track| holds(track.instrument()))
-            .map(|track| DeviceCommand::RemoveInstrument { track: track.id() })
-            .collect();
-    }
-    vec![DeviceCommand::RemoveDevice(device.id())]
+        .find(|track| track.instrument().is_some_and(is_removed))
+        .map(|track| DeviceCommand::RemoveInstrument { track: track.id() })
+        .or_else(|| {
+            project
+                .native_sources()
+                .iter()
+                .find(|source| is_removed(source.instrument()))
+                .map(|source| DeviceCommand::RemoveNativeSource(source.id()))
+        })
 }
 
 /// The track that shows a device.
