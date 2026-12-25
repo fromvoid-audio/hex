@@ -1022,7 +1022,7 @@ fn cold_main_selection_reuses_clip_scene_with_current_geometry(cx: &mut TestAppC
         .debug_bounds(trim_selector)
         .expect("cold trim handle");
     assert!((f32::from(handle_bounds.right() - clip_bounds.right())).abs() <= 1.0);
-    let lane = visual.debug_bounds("main-track-lane").expect("main lane");
+    let lane = visual.debug_bounds("bottom-beat-row").expect("beat ruler");
     let at = |fraction| point(lane.origin.x + lane.size.width * fraction, lane.center().y);
     visual.update(|window, cx| {
         window.dispatch_input(

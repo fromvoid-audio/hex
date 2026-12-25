@@ -34,12 +34,16 @@ fn frames(view: &EditorView, start: u64, end: u64) -> (u64, u64) {
     (frame(start), frame(end))
 }
 
+/// Changes the project through the worker itself, outside the editor's own requests.
 fn submit(editor: &Entity<EditorView>, visual: &mut VisualTestContext, request: Request) {
     editor.update(visual, |view, cx| {
-        assert!(view.enqueue(request));
-        let event = next(&view.service);
-        assert!(event.error.is_none(), "{:?}", event.error);
-        view.receive(event);
+        let before = view.state.as_ref().unwrap().revision;
+        view.service.submit(request).unwrap();
+        while view.state.as_ref().unwrap().revision == before {
+            let event = next(&view.service);
+            assert!(event.error.is_none(), "{:?}", event.error);
+            view.receive(event);
+        }
         cx.notify();
     });
     visual.run_until_parked();

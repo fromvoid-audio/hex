@@ -1298,7 +1298,7 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
 }
 
 #[gpui::test]
-fn section_lower_body_paints_all_tracks_without_section_edit_even_when_focused(
+fn section_lower_body_selects_scene_time_without_section_edit_even_when_focused(
     cx: &mut TestAppContext,
 ) {
     for focused in [false, true] {
@@ -1367,27 +1367,16 @@ fn section_lower_body_paints_all_tracks_without_section_edit_even_when_focused(
         visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
-            let range = view
-                .normalized_time_selection()
-                .expect("completed main range");
             let map = before.tempo_map();
             assert_eq!(
-                (range.start(), range.end()),
-                (
+                view.scene_time_range(),
+                Some((
                     map.beat_to_frame(BeatTime::ONE).unwrap(),
                     map.beat_to_frame(BeatTime::from_quarters(3).unwrap())
                         .unwrap()
-                )
+                ))
             );
-            assert_eq!(
-                range.tracks(),
-                before
-                    .tracks()
-                    .iter()
-                    .map(|track| track.id())
-                    .collect::<Vec<_>>()
-            );
-            assert!(view.interaction.time_selection_project_scope);
+            assert!(view.normalized_time_selection().is_none());
             assert!(view.timeline_nav.sections.pending.is_none());
             assert!(view.test_probes.last_enqueued_edit.is_none());
             assert_eq!(view.state.as_ref().unwrap().project, before);
@@ -1397,7 +1386,7 @@ fn section_lower_body_paints_all_tracks_without_section_edit_even_when_focused(
             );
             assert!(
                 !focused || view.timeline_nav.sections.selected == Some(ids[0]),
-                "focus retains its section driver while range scope includes hidden tracks"
+                "focus retains its section driver while the range selects scenes"
             );
         });
         assert!(
@@ -1406,7 +1395,7 @@ fn section_lower_body_paints_all_tracks_without_section_edit_even_when_focused(
         );
         visual.simulate_keystrokes("cmd-c");
         editor.read_with(cx, |view, _| {
-            assert_eq!(view.test_probes.last_time_request, Some(("copy", None)))
+            assert_eq!(view.test_probes.last_time_request, None)
         });
     }
 }

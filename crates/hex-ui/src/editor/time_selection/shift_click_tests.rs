@@ -12,7 +12,7 @@ fn shift_click_extends_from_cursor_forward_backward_and_plain_click_resets(
 ) {
     for main in [false, true] {
         for off in [false, true] {
-            let (project, source, target, _) = audio_project();
+            let (project, _, target, _) = audio_project();
             let before = project.snapshot();
             let (handle, editor) = editor_window(cx, project, Arc::default());
             let mut visual = VisualTestContext::from_window(handle, cx);
@@ -73,21 +73,18 @@ fn shift_click_extends_from_cursor_forward_backward_and_plain_click_resets(
                 );
                 visual.run_until_parked();
                 editor.read_with(&visual, |view, _| {
-                    let range = view
-                        .normalized_time_selection()
-                        .expect("Shift-click extends a range");
                     assert_eq!(
-                        (range.start(), range.end()),
-                        (anchor.min(expected), anchor.max(expected))
+                        view.selected_time_span(),
+                        Some((anchor.min(expected), anchor.max(expected))),
+                        "Shift-click extends a range"
                     );
-                    let tracks = if main {
-                        vec![source, target]
-                    } else {
-                        vec![target]
-                    };
-                    assert_eq!(range.tracks(), tracks);
+                    assert_eq!(
+                        view.normalized_time_selection()
+                            .map(|range| range.tracks().to_vec()),
+                        (!main).then(|| vec![target])
+                    );
                     assert_eq!(view.interaction.edit_cursor.unwrap().frame, anchor);
-                    assert_eq!(view.interaction.time_selection_project_scope, main);
+                    assert!(!view.interaction.time_selection_project_scope);
                     assert!(
                         view.interaction.time_selection_gesture.is_none()
                             && view.interaction.time_range_move_gesture.is_none()

@@ -12,6 +12,9 @@ use gpui::{
 pub(in crate::editor) const ARRANGEMENT_RULER_HEIGHT: f32 = 19.0;
 pub(in crate::editor) const ARRANGEMENT_RULER_CONTROL_HEIGHT: f32 = 16.0;
 pub(in crate::editor) const ELAPSED_ROW_HEIGHT: f32 = 7.0;
+/// The ruler below Main has the beats of the top ruler without its seconds.
+pub(in crate::editor) const BOTTOM_RULER_HEIGHT: f32 =
+    ARRANGEMENT_RULER_HEIGHT - ELAPSED_ROW_HEIGHT;
 const ELAPSED_FONT_SIZE: f32 = 6.0;
 
 // Keep the grid mark at its frame, but never show a partial time or bar number.
@@ -217,7 +220,7 @@ impl EditorView {
                 active_theme,
             ));
         crate::editor::timeline_strip::ruler_surface(active_theme)
-            .h(px(ARRANGEMENT_RULER_HEIGHT - ELAPSED_ROW_HEIGHT))
+            .h(px(BOTTOM_RULER_HEIGHT))
             .debug_selector(|| "arrangement-bottom-ruler".into())
             .flex()
             .child(cells)

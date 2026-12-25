@@ -686,6 +686,8 @@ impl EditorView {
             moved: anchor.is_some(),
             tail_press: None,
             locator_strip_press: false,
+            ruler_press: false,
+            scenes: false,
             main_lane_click_beat: None,
             pointer_x: x,
             pointer_y: y,
