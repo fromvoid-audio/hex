@@ -236,11 +236,10 @@ pub(super) fn clip_grid_layer_impl(
                     } else {
                         theme::color_in(theme, theme::PaletteRole::Grid)
                     }))
-                    .opacity(if line.meter_marker || line.bar_start {
-                        0.42
-                    } else {
-                        0.24
-                    }),
+                    .opacity(theme::clip_grid_line_opacity(
+                        line.emphasis,
+                        line.meter_marker,
+                    )),
             )
         })
         .collect::<Vec<_>>();

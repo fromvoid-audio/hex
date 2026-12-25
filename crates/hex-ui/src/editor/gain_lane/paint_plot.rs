@@ -125,15 +125,21 @@ pub(super) fn plot(
                     if rect[2] <= 0.0 || rect[3] <= 0.0 {
                         return;
                     }
-                    let border = rgb(theme::color_in(active_theme, theme::PaletteRole::Border));
+                    let scale = window.scale_factor();
                     for line in grid.iter() {
                         if let Some(x) = viewport.fraction(line.frame) {
+                            let style = theme::grid_line_style(
+                                active_theme,
+                                line.emphasis,
+                                line.meter_marker,
+                                scale,
+                            );
                             window.paint_quad(fill(
                                 Bounds::new(
                                     gpui_point(px(rect[0] + rect[2] * x), px(rect[1])),
-                                    size(px(1.0), px(rect[3])),
+                                    size(px(style.width), px(rect[3])),
                                 ),
-                                border,
+                                style.color,
                             ));
                         }
                     }
