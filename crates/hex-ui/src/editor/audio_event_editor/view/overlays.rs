@@ -147,7 +147,7 @@ pub(super) fn add_foreground_overlays(
                 .bottom(px(3.0))
                 .left(relative(x))
                 .w(px(if line.bar_start { 1.5 } else { 1.0 }))
-                .bg(rgb(active_theme.color(theme::PaletteRole::Grid)))
+                .bg(rgb(theme::clip_grid_line_color(active_theme)))
                 .opacity(theme::clip_grid_line_opacity(line.emphasis, false)),
         );
     }

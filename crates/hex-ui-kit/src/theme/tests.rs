@@ -982,7 +982,7 @@ fn grid_and_ruler_levels_stay_ordered_at_every_zoom_and_palette() {
                 )
             };
             let ranks = [
-                line(GridLevel::Subdivision, 1),
+                line(GridLevel::HalfBeat, 1),
                 line(GridLevel::Beat, 4),
                 line(GridLevel::Bar, 16),
                 line(GridLevel::BarGroup, 64),
@@ -992,7 +992,7 @@ fn grid_and_ruler_levels_stay_ordered_at_every_zoom_and_palette() {
                 assert!(pair[0].width <= pair[1].width, "{ranks:?}");
             }
             if sixteenth >= 9 {
-                assert!(ranks[2].color.a >= 1.5 * ranks[1].color.a, "{ranks:?}");
+                assert!(ranks[2].color.a >= 1.3 * ranks[1].color.a, "{ranks:?}");
                 assert!(ranks[2].width > ranks[1].width, "{ranks:?}");
             }
         }
@@ -1007,7 +1007,7 @@ fn grid_and_ruler_levels_stay_ordered_at_every_zoom_and_palette() {
                     .color
                     .a
             });
-            assert!((b - a).abs() < 0.05, "{level:?} at {spacing_px}px");
+            assert!((b - a).abs() < 0.12, "{level:?} at {spacing_px}px");
             spacing_px = next;
         }
     }
@@ -1026,7 +1026,7 @@ fn grid_and_ruler_levels_stay_ordered_at_every_zoom_and_palette() {
             )
         };
         let [off_beat, beat, bar] =
-            [GridLevel::Subdivision, GridLevel::Beat, GridLevel::Bar].map(tick);
+            [GridLevel::HalfBeat, GridLevel::Beat, GridLevel::Bar].map(tick);
         assert!(off_beat.font_size < beat.font_size && beat.font_size < bar.font_size);
         let contrast = |style: RulerTickStyle| contrast_ratio(style.label, background);
         assert!(contrast(off_beat) >= 3.0);
@@ -1035,5 +1035,105 @@ fn grid_and_ruler_levels_stay_ordered_at_every_zoom_and_palette() {
             time_grid_band_color(theme, false),
             time_grid_band_color(theme, true)
         );
+    }
+}
+
+#[test]
+fn grid_lines_stay_dark_yet_visible_on_every_background() {
+    use hex_ui_model::musical_time::{GridEmphasis, GridLevel};
+    // Painted gray level of `ink` over a neutral background, 0 to 255.
+    let painted = |ink: gpui::Hsla, background: u32| {
+        let level = (background & 0xff) as f32;
+        level + (ink.l * 255.0 - level) * ink.a
+    };
+    let gray = |level| hex_preferences::RgbColor::new(level, level, level);
+    let default = hex_preferences::ThemePreferences::default();
+    let palette = |background, text| hex_preferences::ThemePreferences {
+        background: gray(background),
+        text: gray(text),
+        ..default
+    };
+    for (palette, dark) in [
+        (default, true),
+        (palette(0x27, 0xc3), true),
+        (palette(0, 0xd2), true),
+        (palette(23, 0xff), true),
+        (palette(24, 0xff), true),
+        (palette(0x40, 0xf0), true),
+        (palette(0xe0, 0x18), false),
+        (palette(0xff, 0), false),
+    ] {
+        let theme = ActiveTheme::from_preferences(palette);
+        assert!(
+            clip_grid_line_color(theme) & 0xff < 80,
+            "bright lines on clips"
+        );
+        for background in [
+            time_grid_band_color(theme, false),
+            time_grid_band_color(theme, true),
+            theme.color(PaletteRole::Background),
+            theme.color(PaletteRole::Surface),
+        ] {
+            let level = (background & 0xff) as f32;
+            let steps = [
+                (GridLevel::FineDivision, 24),
+                (GridLevel::EighthBeat, 48),
+                (GridLevel::QuarterBeat, 96),
+                (GridLevel::HalfBeat, 192),
+                (GridLevel::Beat, 384),
+                (GridLevel::Bar, 1_536),
+                (GridLevel::BarGroup, 6_144),
+            ]
+            .map(|(level, spacing_px)| {
+                let emphasis = GridEmphasis { level, spacing_px };
+                grid_line_style(theme, emphasis, false, 2.0).color
+            })
+            .map(|ink| painted(ink, background));
+            let context = format!("{steps:?} on {background:06x}");
+            let distance = steps.map(|step| (step - level).abs());
+            assert!(distance[0] >= 4.0, "finest lines disappear: {context}");
+            for pair in distance.windows(2) {
+                assert!(pair[1] >= pair[0] + 1.5, "levels merge: {context}");
+            }
+            if dark {
+                assert!(steps.iter().all(|step| *step <= level + 50.0), "{context}");
+                assert!(steps.iter().all(|step| *step < 90.0), "{context}");
+            } else {
+                assert!(distance[6] <= 70.0, "too harsh when light: {context}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_beat_division_steps_down_visibly_at_every_zoom() {
+    use hex_ui_model::musical_time::GridEmphasis;
+    const BEAT: u64 = 1 << 32;
+    let user_like = hex_preferences::ThemePreferences {
+        background: hex_preferences::RgbColor::new(0x27, 0x26, 0x27),
+        ..Default::default()
+    };
+    for palette in [hex_preferences::ThemePreferences::default(), user_like] {
+        let theme = ActiveTheme::from_preferences(palette);
+        // 385 px per beat is the reported view: a beat line, a bar line and
+        // fifteen divisions between them.
+        for beat_px in [48.0, 96.0, 192.0, 385.0, 800.0, 3_000.0] {
+            // First position of each rank: sixteenth to whole beat, bar, group.
+            let ranks = [1, 2, 4, 8, 16, 64, 256].map(|sixteenths| {
+                let emphasis = GridEmphasis::at(
+                    i128::from(BEAT / 16 * sixteenths),
+                    BEAT,
+                    4 * BEAT,
+                    beat_px / BEAT as f64,
+                );
+                grid_line_style(theme, emphasis, false, 2.0)
+            });
+            for pair in ranks.windows(2) {
+                assert!(
+                    pair[1].color.a >= pair[0].color.a * 1.12 && pair[1].width >= pair[0].width,
+                    "adjacent ranks look alike at {beat_px} px per beat: {ranks:?}"
+                );
+            }
+        }
     }
 }

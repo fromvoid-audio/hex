@@ -460,8 +460,7 @@ impl TrackLaneCanvas {
         let any_detail_or_loop = wide_clips.iter().any(|c| c.shows_detail || c.looping);
         if any_detail_or_loop {
             with_lane_layer(bounds, window, |window| {
-                let grid_color =
-                    Hsla::from(rgb(theme::color_in(active_theme, theme::PaletteRole::Grid)));
+                let grid_color = Hsla::from(rgb(theme::clip_grid_line_color(active_theme)));
                 let meter_color = Hsla::from(rgb(theme::color_in(
                     active_theme,
                     theme::PaletteRole::Primary,
