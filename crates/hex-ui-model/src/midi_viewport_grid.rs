@@ -2,9 +2,20 @@
 //! A blank prefix must preserve fine snapping, four-quarter source-grid accents,
 //! sampled piano lines and ruler ticks at the captured viewport. This source grid
 //! is independent of the project's meter/transport clock; it authors no saved time.
+use crate::musical_time::GridEmphasis;
 use hex_project::BeatTime;
 
 pub const ACCENT_PERIOD: u64 = 4 * BeatTime::ONE.raw();
+
+/// Level of a source-grid position: four-quarter accents act as bars.
+pub fn emphasis(raw: i128, span: u64, width: f32) -> GridEmphasis {
+    GridEmphasis::at(
+        raw,
+        BeatTime::ONE.raw(),
+        ACCENT_PERIOD,
+        f64::from(width) / span.max(1) as f64,
+    )
+}
 
 pub struct Ticks {
     pub first: i128,

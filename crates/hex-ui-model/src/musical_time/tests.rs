@@ -429,6 +429,7 @@ fn ruler_keeps_only_visible_landmarks_across_section_end() {
                 .frame_to_beat(viewport.end().unwrap() - 1)
                 .unwrap(),
             8,
+            640.0,
             LandmarkDensity::Meter,
         )
         .ticks;
@@ -537,6 +538,7 @@ fn huge_fractional_meter_viewport_keeps_tick_attempts_and_markers_bounded() {
         start_beat,
         last_beat,
         13,
+        640.0,
         LandmarkDensity::Meter,
     );
     assert!(candidates.landmark_attempts <= 13);
@@ -619,6 +621,7 @@ fn cropped_ruler_keeps_all_rounded_edge_markers_without_visiting_the_whole_map()
         tempo.frame_to_beat(viewport.start).unwrap(),
         tempo.frame_to_beat(end - 1).unwrap(),
         64,
+        640.0,
         LandmarkDensity::Meter,
     );
     let actual: Vec<_> = candidates
@@ -720,6 +723,7 @@ fn full_meter_map_keeps_marker_priority_spacing_and_tick_cap() {
         start_beat,
         last_beat,
         MAX_RULER_TICKS,
+        640.0,
         LandmarkDensity::Meter,
     );
     assert_eq!(candidates.marker_attempts, MAX_METER_MAP_POINTS);
@@ -819,7 +823,7 @@ fn adaptive_background_bands_are_bounded_and_pan_anchored() {
 }
 
 #[test]
-fn zebra_bands_hold_musical_levels_across_zoom_with_a_one_beat_minimum() {
+fn zebra_bands_hold_bar_levels_across_zoom_with_a_one_bar_minimum() {
     // 120 bpm at 48 kHz: one quarter-note beat is 24 000 frames.
     let project = Project::new(48_000).expect("project");
     let beat = 24_000;
@@ -828,14 +832,14 @@ fn zebra_bands_hold_musical_levels_across_zoom_with_a_one_beat_minimum() {
         assert_eq!(bands.first().map(|band| band.start_frame), Some(0));
         bands[0].end_frame - bands[0].start_frame
     };
-    assert_eq!(width(100), beat, "extreme zoom keeps a one-beat minimum");
-    assert_eq!(width(beat / 4), beat);
+    assert_eq!(width(100), 4 * beat, "extreme zoom keeps a one-bar minimum");
+    assert_eq!(width(beat / 4), 4 * beat);
     let widths: Vec<_> = (0..12).map(|doubling| width(12_000 << doubling)).collect();
     let mut changes = 0;
     for pair in widths.windows(2) {
         assert!(
             pair[1] == pair[0] || pair[1] == pair[0] * 4,
-            "levels step beat, bar, 4 bars, 16 bars…: {widths:?}"
+            "levels step bar, 4 bars, 16 bars…: {widths:?}"
         );
         changes += usize::from(pair[1] != pair[0]);
     }
@@ -843,7 +847,107 @@ fn zebra_bands_hold_musical_levels_across_zoom_with_a_one_beat_minimum() {
         (1..=6).contains(&changes),
         "eleven zoom doublings change the zebra at most every other step: {widths:?}"
     );
-    assert!(widths.iter().all(|w| *w == beat || *w % (4 * beat) == 0));
+    assert!(widths.iter().all(|w| *w % (4 * beat) == 0));
+}
+
+#[test]
+fn landmark_levels_and_zebra_edges_follow_bars_across_meter_changes() {
+    use super::GridLevel;
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    // Two 4/4 bars, four 3/4 bars, then 7/8.
+    for (beat, numerator, denominator) in [(8, 3, 4), (20, 7, 8)] {
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
+                beat: BeatTime::from_quarters(beat).unwrap(),
+                meter: Meter::new(numerator, denominator).unwrap(),
+            }))
+            .unwrap();
+    }
+    let project = editor.project();
+    for length in [384_000, 768_000, 1_536_000] {
+        let viewport = Viewport { start: 0, length };
+        let lines = grid_lines(project, viewport, 1_200.0, SnapGrid::Adaptive);
+        for line in &lines {
+            assert_eq!(line.bar_start, line.emphasis.level >= GridLevel::Bar);
+        }
+        let ticks = ruler_ticks(project, viewport, 1_200.0);
+        for tick in &ticks {
+            assert_eq!(tick.bar_start, tick.emphasis.level >= GridLevel::Bar);
+            // A bar label can fall between coarse grid lines in odd meters;
+            // the Arrangement then paints a line for the label itself.
+            if let Some(line) = lines.iter().find(|line| line.frame == tick.frame) {
+                assert_eq!(line.emphasis, tick.emphasis);
+            }
+        }
+        let tempo = project.tempo_map();
+        for band in adaptive_grid_bands(project, viewport, 1_200.0) {
+            let position = project
+                .meter_map()
+                .position(tempo.frame_to_beat(band.start_frame).unwrap())
+                .unwrap();
+            assert_eq!((position.beat(), position.beat_fraction().raw()), (1, 0));
+        }
+    }
+    // Time signature changes restart the four-bar groups.
+    let lines = grid_lines(project, Viewport::fit(768_000), 1_200.0, SnapGrid::Adaptive);
+    let level = |quarter: u64| {
+        let frame = quarter * 24_000;
+        lines
+            .iter()
+            .find(|line| line.frame == frame)
+            .unwrap()
+            .emphasis
+            .level
+    };
+    assert_eq!(level(4), GridLevel::Bar);
+    assert_eq!(level(8), GridLevel::BarGroup);
+    assert_eq!(level(11), GridLevel::Bar);
+    assert_eq!(level(12), GridLevel::Beat);
+    assert_eq!(level(20), GridLevel::BarGroup);
+}
+
+#[test]
+fn ruler_never_labels_beats_while_skipping_a_bar_number_in_odd_meters() {
+    for (numerator, denominator) in [(3, 4), (5, 4), (6, 8), (7, 8)] {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
+                beat: BeatTime::ZERO,
+                meter: Meter::new(numerator, denominator).unwrap(),
+            }))
+            .unwrap();
+        for doubling in 0..8 {
+            let viewport = Viewport::fit(96_000 << doubling);
+            for width in [600.0, 1_140.0, 1_900.0] {
+                let ticks = ruler_ticks(editor.project(), viewport, width);
+                assert!(!ticks.is_empty());
+                if ticks.iter().all(|tick| tick.bar_start) {
+                    continue;
+                }
+                let bars: Vec<u64> = ticks
+                    .iter()
+                    .filter(|tick| tick.bar_start)
+                    .map(|tick| tick.label.parse().unwrap())
+                    .collect();
+                let last = ticks.last().unwrap().label.split('.').next().unwrap();
+                let expected: Vec<u64> = (1..=last.parse().unwrap()).collect();
+                assert_eq!(bars, expected, "{numerator}/{denominator} {viewport:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_landmarks_keep_their_level_while_zooming() {
+    let project = Project::new(48_000).unwrap();
+    let mut known = std::collections::HashMap::new();
+    for doubling in 0..10 {
+        let viewport = Viewport::fit(48_000 << doubling);
+        for line in grid_lines(&project, viewport, 1_200.0, SnapGrid::Adaptive) {
+            let level = known.entry(line.frame).or_insert(line.emphasis.level);
+            assert_eq!(*level, line.emphasis.level, "frame {}", line.frame);
+        }
+    }
 }
 
 #[test]

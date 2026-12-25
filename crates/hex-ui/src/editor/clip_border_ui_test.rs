@@ -1167,8 +1167,8 @@ fn arrangement_grid_extends_ruler_lines_with_bar_beat_subdivision_hierarchy(
         bar_w > beat_w && beat_w > minor_w,
         "expected bar ({bar_w}) > ruler beat ({beat_w}) > subdivision ({minor_w}) at scale {scale}"
     );
-    // 2. Multi-bar zoom (~36 px/bar): grid shows every bar while ruler marks every 2nd bar,
-    // so ruler bar lines extend thicker than intermediate bar lines.
+    // 2. Multi-bar zoom (~36 px/bar): the bar starting each group of four stays
+    // thicker than the crowded bars between.
     visual.simulate_resize(gpui::size(gpui::px(800.0), gpui::px(600.0)));
     editor.update(&mut visual, |v, cx| {
         v.viewport = Some(Viewport {
@@ -1178,47 +1178,13 @@ fn arrangement_grid_extends_ruler_lines_with_bar_beat_subdivision_hierarchy(
         cx.notify();
     });
     visual.run_until_parked();
-    let grid_width = f32::from(visual.debug_bounds("arrangement-grid").unwrap().size.width);
-    let lines = editor.read_with(&visual, |v, _| {
-        let state = v.state.as_ref().unwrap();
-        let viewport = v.visible_viewport(state.timeline_frames);
-        crate::editor::musical_time::grid_lines(
-            &state.project,
-            viewport,
-            grid_width,
-            v.timeline_nav.snap_grid,
-        )
-    });
-    let ruler_bar = lines
-        .iter()
-        .find(|line| {
-            line.frame > 0
-                && line.bar_start
-                && visual
-                    .debug_bounds(Box::leak(
-                        format!("ruler-tick-{}", line.frame).into_boxed_str(),
-                    ))
-                    .is_some()
-        })
-        .expect("visible rendered ruler bar")
-        .frame;
-    let inner_bar = lines
-        .iter()
-        .find(|line| {
-            line.frame > 0
-                && line.bar_start
-                && visual
-                    .debug_bounds(Box::leak(
-                        format!("ruler-tick-{}", line.frame).into_boxed_str(),
-                    ))
-                    .is_none()
-        })
-        .expect("visible intermediate bar without a ruler tick")
-        .frame;
-    assert!(
-        width_of(&mut visual, ruler_bar) > width_of(&mut visual, inner_bar),
-        "ruler bar tick ({ruler_bar}) must extend thicker than intermediate bar ({inner_bar})"
-    );
+    let group = width_of(&mut visual, 4 * 96_000);
+    for bar in [1, 2, 3, 5] {
+        assert!(
+            group > width_of(&mut visual, bar * 96_000),
+            "bar group must extend thicker than bar {bar}"
+        );
+    }
 }
 
 #[gpui::test]

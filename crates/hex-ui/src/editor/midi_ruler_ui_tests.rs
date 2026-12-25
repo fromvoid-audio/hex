@@ -675,22 +675,25 @@ fn midi_play_start_keeps_roll_grid_and_snapping_through_delayed_ack_and_history(
     let roll_grid = |visual: &mut VisualTestContext| -> Vec<(f32, bool)> {
         let roll = visual.debug_bounds("midi-note-roll").unwrap();
         let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-        let grid_color: gpui::Background =
-            rgb(theme::color_in(&*visual, theme::PaletteRole::Grid)).into();
-        let accent_color: gpui::Background =
-            rgb(theme::color_in(&*visual, theme::PaletteRole::Border)).into();
-        let mut lines: Vec<(f32, bool)> = visual
+        let quads: Vec<_> = visual
             .rendered_filled_quads("midi-note-roll")
             .into_iter()
-            .filter(|(b, c)| {
-                (*c == grid_color || *c == accent_color)
-                    && (b.size.width / scale - 1.0).abs() < 0.01
+            .map(|(b, _)| b)
+            .filter(|b| {
+                b.size.width / scale <= 2.0
                     && (b.size.height / scale - (f32::from(roll.size.height) - 2.0)).abs() < 0.01
             })
-            .map(|(b, c)| {
+            .collect();
+        let widest = quads
+            .iter()
+            .map(|b| f64::from(b.size.width))
+            .fold(0.0, f64::max);
+        let mut lines: Vec<(f32, bool)> = quads
+            .iter()
+            .map(|b| {
                 (
                     b.origin.x / scale - (f32::from(roll.origin.x) + 1.0),
-                    c == accent_color,
+                    f64::from(b.size.width) == widest,
                 )
             })
             .collect();

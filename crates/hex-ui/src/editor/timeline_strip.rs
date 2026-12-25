@@ -26,17 +26,13 @@ pub(super) fn ruler_surface(theme: impl theme::ThemeSource) -> Div {
 }
 
 pub(super) fn ruler_tick(
-    theme: impl theme::ThemeSource,
     position: f32,
     label: impl AsRef<str>,
-    bar_start: bool,
-    meter_marker: bool,
-    fragmentary_bar: bool,
+    style: theme::RulerTickStyle,
 ) -> Option<Div> {
     if !position.is_finite() || !(0.0..=1.0).contains(&position) {
         return None;
     }
-    let active_theme = theme.active_theme();
     Some(
         div()
             .absolute()
@@ -46,11 +42,7 @@ pub(super) fn ruler_tick(
             .flex()
             .items_center()
             .border_l_1()
-            .border_color(rgb(theme::ruler_tick_color(
-                active_theme,
-                bar_start,
-                meter_marker || fragmentary_bar,
-            )))
+            .border_color(rgb(style.tick))
             .pl_1()
             .when(position == 1.0, |tick| {
                 tick.left_auto()
@@ -61,15 +53,8 @@ pub(super) fn ruler_tick(
                     .pr_1()
             })
             .pb(px(hex_widgets::TIME_POSITION_MARKER_HEIGHT))
-            .text_size(px(10.0))
-            .text_color(rgb(theme::color_in(
-                active_theme,
-                if meter_marker {
-                    theme::PaletteRole::Text
-                } else {
-                    theme::PaletteRole::Muted
-                },
-            )))
+            .text_size(px(style.font_size))
+            .text_color(rgb(style.label))
             .child(theme::text(label)),
     )
 }

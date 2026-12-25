@@ -425,6 +425,8 @@ impl EditorView {
                 })
                 .into()
             });
+        // Only the label fade depends on this width, so the workspace estimate suffices.
+        let ruler_width = (self.workspace_body_width(window) - key_width).max(1.0);
         let step = super::midi_viewport_grid::ruler_step(
             span,
             self.midi_editor
@@ -451,12 +453,14 @@ impl EditorView {
             let beats = raw as f64 / hex_project::BeatTime::ONE.raw() as f64;
             let beats = if beats == 0.0 { 0.0 } else { beats };
             ruler = ruler.children(super::timeline_strip::ruler_tick(
-                active_theme,
                 fraction,
                 format!("{beats:.2}b"),
-                raw.rem_euclid(i128::from(super::midi_viewport_grid::ACCENT_PERIOD)) == 0,
-                false,
-                false,
+                theme::ruler_tick_style(
+                    active_theme,
+                    super::midi_viewport_grid::emphasis(raw, span, ruler_width),
+                    false,
+                    false,
+                ),
             ));
         }
         ruler = ruler.child(

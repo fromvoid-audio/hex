@@ -213,6 +213,7 @@ pub(super) fn paint_roll_content(
         );
     }
     let raw_span = beat_span.raw();
+    let scale = window.scale_factor();
     let step = grid.step_raw().unwrap_or(BeatTime::ONE.raw()).max(1);
     if let Some(ticks) = crate::editor::midi_viewport_grid::ticks(beat_start, raw_span, step, 256) {
         let grid_step = i128::from(step);
@@ -223,19 +224,15 @@ pub(super) fn paint_roll_content(
             }
             let raw = beat.saturating_mul(grid_step);
             let x = (raw.saturating_sub(beat_start) as f64 / raw_span as f64) as f32 * width;
-            quad(
-                window,
-                x,
-                0.0,
-                1.0,
-                height,
-                if raw.rem_euclid(i128::from(crate::editor::midi_viewport_grid::ACCENT_PERIOD)) == 0
-                {
-                    active_theme.color(theme::PaletteRole::Border)
-                } else {
-                    active_theme.color(theme::PaletteRole::Grid)
-                },
+            let style = theme::grid_line_style(
+                active_theme,
+                crate::editor::midi_viewport_grid::emphasis(raw, raw_span, width),
+                false,
+                scale,
             );
+            if let Some(line) = quad_bounds(x, 0.0, style.width, height) {
+                window.paint_quad(fill(line, style.color));
+            }
         }
     }
     let note_band = |normalized_top: f32| {
