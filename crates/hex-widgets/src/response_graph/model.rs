@@ -233,6 +233,36 @@ pub struct ResponseGraphModel {
     pub nodes: Vec<ResponseGraphNode>,
 }
 
+/// Where live modulation currently puts the response. Drawn over the model,
+/// which keeps the user's own settings: those stay on screen as the curve and
+/// node outlines to grab.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResponseGraphLive {
+    pub primary: Vec<[f32; 2]>,
+    /// Only nodes that are away from their own setting.
+    pub nodes: Vec<ResponseGraphLiveNode>,
+    pub color: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResponseGraphLiveNode {
+    pub id: u32,
+    pub position: [f32; 2],
+    pub color: u32,
+}
+
+impl ResponseGraphLive {
+    pub(super) fn valid(&self) -> bool {
+        (2..=MAX_CURVE_POINTS).contains(&self.primary.len())
+            && valid_curve(&self.primary)
+            && self.nodes.len() <= MAX_NODES
+            && self.color <= 0xff_ffff
+            && self.nodes.iter().all(|node| {
+                node.color <= 0xff_ffff && node.position.iter().all(|v| (0.0..=1.0).contains(v))
+            })
+    }
+}
+
 impl ResponseGraphModel {
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.primary.len() < 2

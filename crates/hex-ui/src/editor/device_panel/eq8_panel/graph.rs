@@ -63,7 +63,15 @@ pub(super) fn graph_entity(
     };
     graph.owner = owner;
     let graph_entity = graph.entity.clone();
+    let affected = super::super::modulators::affected_parameters(view, device);
+    let bank = selected_bank(view, device);
+    let highlighted = (0..BAND_COUNT)
+        .filter(|&band| (0..5).any(|field| affected.contains(&band_id(bank, band, field))))
+        .map(|band| band as u32)
+        .collect();
+    let highlight = super::super::modulators::affected_color(active_theme);
     graph_entity.update(cx, |graph, cx| {
+        graph.set_highlighted_nodes(highlighted, highlight, cx);
         let _ = graph.set_model(
             model,
             theme::device_style(active_theme, theme::DeviceStyleRole::Display),
@@ -525,7 +533,6 @@ pub(super) fn graph_model(
             ]
         })
         .collect();
-    let sample_rate_max = (sample_rate as f32 * 0.49).min(MAX_HZ);
     let accents: [_; BAND_COUNT] = {
         let canonical =
             super::super::automation_tint::native_device(view, device, NativeDeviceClass::Effect);
@@ -540,30 +547,16 @@ pub(super) fn graph_model(
     };
     let nodes = (0..BAND_COUNT)
         .map(|band| {
-            let frequency = value(view, device, device_view, band_id(bank, band, 2))
-                .and_then(float)
-                .unwrap_or(MIN_HZ);
-            let gain = value(view, device, device_view, band_id(bank, band, 3))
-                .and_then(float)
-                .unwrap_or(0.0);
             let enabled = value(view, device, device_view, band_id(bank, band, 0))
                 .and_then(boolean)
                 .unwrap_or(false);
-            let kind = value(view, device, device_view, band_id(bank, band, 1))
-                .and_then(choice)
-                .unwrap_or(0);
-            let y = if kind >= 3 {
-                value(view, device, device_view, band_id(bank, band, 4))
-                    .and_then(float)
-                    .map(|q| log_position(q, MIN_Q, MAX_Q))
-                    .unwrap_or(0.5)
-            } else {
-                ((gain - MIN_GAIN_DB) / (MAX_GAIN_DB - MIN_GAIN_DB)).clamp(0.0, 1.0)
-            };
+            let position = band_position(bank, band, sample_rate, |id| {
+                value(view, device, device_view, id)
+            });
             ResponseGraphNode {
                 accent: accents[band],
                 id: band as u32,
-                position: [log_position(frequency, MIN_HZ, sample_rate_max), y],
+                position,
                 enabled,
                 selected: view.device_panel.eq8_panels.get(&device).map_or_else(
                     || band == selected_band,
@@ -589,6 +582,125 @@ pub(super) fn graph_model(
         input_analyzer: None,
         analyzer_peak,
         nodes,
+    })
+}
+
+fn band_position(
+    bank: usize,
+    band: usize,
+    sample_rate: u32,
+    mut read: impl FnMut(ParameterId) -> Option<ParameterValue>,
+) -> [f32; 2] {
+    let mut field = |field| read(band_id(bank, band, field));
+    let frequency = field(2).and_then(float).unwrap_or(MIN_HZ);
+    let kind = field(1).and_then(choice).unwrap_or(0);
+    let y = if kind >= 3 {
+        field(4)
+            .and_then(float)
+            .map_or(0.5, |q| log_position(q, MIN_Q, MAX_Q))
+    } else {
+        let gain = field(3).and_then(float).unwrap_or(0.0);
+        ((gain - MIN_GAIN_DB) / (MAX_GAIN_DB - MIN_GAIN_DB)).clamp(0.0, 1.0)
+    };
+    let upper = (sample_rate as f32 * 0.49).min(MAX_HZ);
+    [log_position(frequency, MIN_HZ, upper), y]
+}
+
+/// Move the curve and nodes with live modulation, without redrawing the panel.
+pub(in crate::editor::device_panel) fn push_live_modulation(
+    view: &EditorView,
+    device: DeviceId,
+    control: &super::GraphControl,
+    cx: &mut Context<EditorView>,
+) {
+    let live = live_response(view, device, theme::ActiveTheme::get(cx));
+    let _ = control
+        .entity
+        .update(cx, |graph, cx| graph.set_live(live, cx));
+}
+
+/// The band bank the panel shows, from its channel mode and selected lane.
+fn selected_bank(view: &EditorView, device: DeviceId) -> usize {
+    let mode = view
+        .device_panel
+        .eq8_responses
+        .get(&device)
+        .and_then(|cached| {
+            hex_engine::native_device_parameter_for_class(
+                NativeDeviceClass::Effect,
+                &cached.state,
+                id(201),
+            )
+            .ok()
+        })
+        .and_then(choice)
+        .unwrap_or(0)
+        .min(2);
+    let lane = view
+        .device_panel
+        .eq8_panels
+        .get(&device)
+        .map_or(0, |panel| panel.selected_lane)
+        .min(usize::from(mode != 0));
+    match mode {
+        1 => 1 + lane,
+        2 => 3 + lane,
+        _ => 0,
+    }
+}
+
+fn live_response(
+    view: &EditorView,
+    device: DeviceId,
+    theme: theme::ActiveTheme,
+) -> Option<ResponseGraphLive> {
+    let ResponseCache {
+        state: displayed,
+        sample_rate,
+        ..
+    } = view.device_panel.eq8_responses.get(&device)?;
+    let class = NativeDeviceClass::Effect;
+    let modulated =
+        super::super::modulators::live::modulated_state(view, device, class, displayed, theme)?;
+    let read = |state: &NativeDeviceState, id| {
+        hex_engine::native_device_parameter_for_class(class, state, id).ok()
+    };
+    let bank = selected_bank(view, device);
+    let lane = usize::from(bank == 2 || bank == 4);
+    let frequencies = logarithmic_frequencies(
+        MIN_HZ,
+        MAX_HZ.min(*sample_rate as f32 * 0.49),
+        RESPONSE_POINTS,
+    )?;
+    let preview = hex_devices::device_previews::effect_preview_state(&modulated.state).ok()?;
+    let lanes = hex_engine::native_effect_frequency_response(&preview, *sample_rate, &frequencies)
+        .ok()??;
+    let primary = lanes
+        .iter()
+        .enumerate()
+        .map(|(index, lanes_at)| {
+            [
+                index as f32 / (lanes.len() - 1) as f32,
+                magnitude_to_y(lanes_at[lane]),
+            ]
+        })
+        .collect();
+    let nodes = (0..BAND_COUNT)
+        .filter_map(|band| {
+            let color = modulated.color((0..5).map(|field| band_id(bank, band, field)))?;
+            let position = |state| band_position(bank, band, *sample_rate, |id| read(state, id));
+            let live = position(&modulated.state);
+            (live != position(displayed)).then_some(ResponseGraphLiveNode {
+                id: band as u32,
+                position: live,
+                color,
+            })
+        })
+        .collect();
+    Some(ResponseGraphLive {
+        primary,
+        nodes,
+        color: modulated.first_color()?,
     })
 }
 
