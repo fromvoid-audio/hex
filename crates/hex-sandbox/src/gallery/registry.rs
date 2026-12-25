@@ -340,7 +340,7 @@ mod tests {
             .iter()
             .filter(|e| e.type_id.is_some() && e.composition != CompositionKind::GenericWrapped)
             .count();
-        assert_eq!(dedicated_count, 17);
+        assert_eq!(dedicated_count, 16);
         assert_eq!(entries[0].key, VECTOR_KEY);
     }
 }

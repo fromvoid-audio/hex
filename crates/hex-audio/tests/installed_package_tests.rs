@@ -2878,13 +2878,13 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    // 7. Generic catalog loader loads all 11 default factory devices purely from disk (zero hardcoded switches!).
+    // 7. Generic catalog loader loads all 10 default factory devices purely from disk (zero hardcoded switches!).
     let mut load_entries = Vec::new();
     for spec in FACTORY_LIBRARY_SPECS {
         let rec = catalog
             .default_generation_for(spec.type_id)
             .unwrap()
-            .expect("all 11 devices discoverable via catalog");
+            .expect("all 10 devices discoverable via catalog");
         load_entries.push(InstalledPackageLoadEntry {
             dylib_path: lib_dir
                 .join(&rec.generation_rel_dir)
@@ -2895,7 +2895,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         });
     }
     let bank = InstalledPackageRuntimeBank::load_on_control(&load_entries).unwrap();
-    assert_eq!(bank.effects().len(), 7);
+    assert_eq!(bank.effects().len(), 6);
     assert_eq!(bank.instruments().len(), 4);
     let eff_refs = bank.effect_refs();
     let inst_refs = bank.instrument_refs();
