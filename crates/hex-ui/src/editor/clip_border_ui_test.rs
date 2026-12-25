@@ -1126,7 +1126,7 @@ fn arrangement_grid_extends_ruler_lines_with_bar_beat_subdivision_hierarchy(
             grid_width,
             v.timeline_nav.snap_grid,
         );
-        [GridLevel::Bar, GridLevel::Beat, GridLevel::Subdivision].map(|level| {
+        [GridLevel::Bar, GridLevel::Beat, GridLevel::HalfBeat].map(|level| {
             lines
                 .iter()
                 .find(|line| line.emphasis.level == level)
