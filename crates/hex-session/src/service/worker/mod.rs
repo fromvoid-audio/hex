@@ -95,6 +95,8 @@ pub(super) struct CanonicalOutcome {
         Option<Option<hex_engine::native_device_resources::ControlSamplerSources>>,
     pub(super) installed_verified_source: Option<Arc<CanonicalAudioSourceSnapshot>>,
     pub(super) comparison_changed: bool,
+    /// A saved project preference changed without an edit, revision or audio work.
+    pub(super) preference_changed: bool,
     pub(super) project_replaced: bool,
     pub(super) created: Option<Created>,
     pub(super) cut_clipboard: Option<Arc<hex_project::TrackClipboard>>,
