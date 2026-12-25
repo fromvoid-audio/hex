@@ -169,6 +169,8 @@ The test needs an output device but opens no stream.
 
 `platform::process_page_ins` reads the process's `TASK_EVENTS_INFO` on control,
 so a late callback can be told apart from one that waited for swapped memory.
+`platform::thread_cpu_time_ns` reads the calling thread's CPU clock, so time spent
+waiting for a core is not mistaken for work.
 
 ## Auxiliary macOS worker semaphore
 

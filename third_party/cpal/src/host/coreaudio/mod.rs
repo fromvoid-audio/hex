@@ -24,7 +24,7 @@ pub use self::ios::{
 };
 #[cfg(target_os = "macos")]
 pub use self::macos::{
-    process_page_ins, Host, OutputRouteListener, OutputTiming, OutputTimingReceipt, Stream,
+    process_page_ins, thread_cpu_time_ns, Host, OutputRouteListener, OutputTiming, OutputTimingReceipt, Stream,
     WorkerSemaphore, WorkerTimeConstraint, WorkerWorkgroup, WorkerWorkgroupMembership,
 };
 

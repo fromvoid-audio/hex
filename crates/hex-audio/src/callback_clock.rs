@@ -122,15 +122,9 @@ impl CallbackClock {
 /// Wall time minus CPU time is the time the thread was not running.
 #[inline]
 pub(crate) fn thread_cpu_ns() -> Option<u64> {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        let time = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
-        u64::try_from(time.tv_sec)
-            .ok()?
-            .checked_mul(1_000_000_000)?
-            .checked_add(u64::try_from(time.tv_nsec).ok()?)
-    }
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(target_os = "macos")]
+    return cpal::platform::thread_cpu_time_ns();
+    #[cfg(not(target_os = "macos"))]
     None
 }
 
@@ -199,10 +193,7 @@ mod tests {
                 let start = monotonic.try_now_ns();
                 let elapsed = monotonic.try_elapsed_ns(start);
                 assert!(elapsed.is_some());
-                assert_eq!(
-                    thread_cpu_ns().is_some(),
-                    cfg!(all(target_os = "macos", target_arch = "aarch64"))
-                );
+                assert_eq!(thread_cpu_ns().is_some(), cfg!(target_os = "macos"));
                 assert!(unavailable.try_now_ns().is_none());
                 assert!(unavailable.try_elapsed_ns(start).is_none());
             }

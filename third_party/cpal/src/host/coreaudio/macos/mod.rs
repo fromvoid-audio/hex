@@ -905,6 +905,20 @@ pub fn process_page_ins() -> Option<u32> {
     (status == mach2::kern_return::KERN_SUCCESS && count >= 2).then_some(info.pageins as u32)
 }
 
+/// CPU time the calling thread has used, in nanoseconds.
+/// Bounded and free of allocation, but enters the kernel.
+pub fn thread_cpu_time_ns() -> Option<u64> {
+    extern "C" {
+        fn clock_gettime_nsec_np(clock: u32) -> u64;
+    }
+    /// `CLOCK_THREAD_CPUTIME_ID` in `<time.h>`.
+    const THREAD_CPU_TIME: u32 = 16;
+    // SAFETY: the call takes a clock ID by value and touches no caller memory.
+    let time = unsafe { clock_gettime_nsec_np(THREAD_CPU_TIME) };
+    // Zero is the documented error result.
+    (time != 0).then_some(time)
+}
+
 /// The scheduling group of a device's I/O thread.
 ///
 /// Worker threads that finish work for one device cycle join it, so macOS
@@ -1094,6 +1108,18 @@ mod worker_time_constraint_regression {
     fn page_ins_never_go_back() {
         let before = super::process_page_ins().unwrap();
         assert!(super::process_page_ins().unwrap() >= before);
+    }
+
+    #[test]
+    fn thread_cpu_time_counts_work_and_not_sleep() {
+        let elapsed = |from: u64| super::thread_cpu_time_ns().unwrap() - from;
+        let start = super::thread_cpu_time_ns().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(elapsed(start) < 10_000_000);
+        let start = super::thread_cpu_time_ns().unwrap();
+        let wall = std::time::Instant::now();
+        while elapsed(start) < 2_000_000 {}
+        assert!(wall.elapsed().as_nanos() >= 1_900_000);
     }
 
     /// Needs an output device but opens no stream.

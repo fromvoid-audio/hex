@@ -2175,7 +2175,7 @@ index 94028d7..8723f95 100644
 +    }
 +}
 diff --git a/src/host/coreaudio/macos/mod.rs b/src/host/coreaudio/macos/mod.rs
-index eef318e..b8c8ccf 100644
+index eef318e..3bc6f20 100644
 --- a/src/host/coreaudio/macos/mod.rs
 +++ b/src/host/coreaudio/macos/mod.rs
 @@ -1,5 +1,5 @@
@@ -2452,7 +2452,7 @@ index eef318e..b8c8ccf 100644
              self.audio_unit
                  .stop()
                  .context("Failed to stop audio unit")?;
-@@ -557,3 +646,486 @@ mod test {
+@@ -557,3 +646,512 @@ mod test {
          }
      }
  }
@@ -2715,6 +2715,20 @@ index eef318e..b8c8ccf 100644
 +    (status == mach2::kern_return::KERN_SUCCESS && count >= 2).then_some(info.pageins as u32)
 +}
 +
++/// CPU time the calling thread has used, in nanoseconds.
++/// Bounded and free of allocation, but enters the kernel.
++pub fn thread_cpu_time_ns() -> Option<u64> {
++    extern "C" {
++        fn clock_gettime_nsec_np(clock: u32) -> u64;
++    }
++    /// `CLOCK_THREAD_CPUTIME_ID` in `<time.h>`.
++    const THREAD_CPU_TIME: u32 = 16;
++    // SAFETY: the call takes a clock ID by value and touches no caller memory.
++    let time = unsafe { clock_gettime_nsec_np(THREAD_CPU_TIME) };
++    // Zero is the documented error result.
++    (time != 0).then_some(time)
++}
++
 +/// The scheduling group of a device's I/O thread.
 +///
 +/// Worker threads that finish work for one device cycle join it, so macOS
@@ -2906,6 +2920,18 @@ index eef318e..b8c8ccf 100644
 +        assert!(super::process_page_ins().unwrap() >= before);
 +    }
 +
++    #[test]
++    fn thread_cpu_time_counts_work_and_not_sleep() {
++        let elapsed = |from: u64| super::thread_cpu_time_ns().unwrap() - from;
++        let start = super::thread_cpu_time_ns().unwrap();
++        std::thread::sleep(std::time::Duration::from_millis(20));
++        assert!(elapsed(start) < 10_000_000);
++        let start = super::thread_cpu_time_ns().unwrap();
++        let wall = std::time::Instant::now();
++        while elapsed(start) < 2_000_000 {}
++        assert!(wall.elapsed().as_nanos() >= 1_900_000);
++    }
++
 +    /// Needs an output device but opens no stream.
 +    #[test]
 +    #[ignore]
@@ -2940,7 +2966,7 @@ index eef318e..b8c8ccf 100644
 +    }
 +}
 diff --git a/src/host/coreaudio/mod.rs b/src/host/coreaudio/mod.rs
-index 82c0b50..a161122 100644
+index 82c0b50..8a5d717 100644
 --- a/src/host/coreaudio/mod.rs
 +++ b/src/host/coreaudio/mod.rs
 @@ -23,7 +23,10 @@ pub use self::ios::{
@@ -2949,7 +2975,7 @@ index 82c0b50..a161122 100644
  #[cfg(target_os = "macos")]
 -pub use self::macos::{Host, Stream};
 +pub use self::macos::{
-+    process_page_ins, Host, OutputRouteListener, OutputTiming, OutputTimingReceipt, Stream,
++    process_page_ins, thread_cpu_time_ns, Host, OutputRouteListener, OutputTiming, OutputTimingReceipt, Stream,
 +    WorkerSemaphore, WorkerTimeConstraint, WorkerWorkgroup, WorkerWorkgroupMembership,
 +};
  
@@ -3108,7 +3134,7 @@ index effd77e..70a2ccb 100644
      feature = "audioworklet",
  ))]
 diff --git a/src/platform/mod.rs b/src/platform/mod.rs
-index eb6a482..57e7c68 100644
+index eb6a482..47b1e16 100644
 --- a/src/platform/mod.rs
 +++ b/src/platform/mod.rs
 @@ -854,6 +854,15 @@ mod platform_impl {
@@ -3117,7 +3143,7 @@ index eb6a482..57e7c68 100644
      use crate::host::coreaudio::Host as CoreAudioHost;
 +    #[cfg(target_os = "macos")]
 +    pub use crate::host::coreaudio::{
-+        process_page_ins, OutputRouteListener as CoreAudioOutputRouteListener, OutputTiming as CoreAudioOutputTiming,
++        process_page_ins, thread_cpu_time_ns, OutputRouteListener as CoreAudioOutputRouteListener, OutputTiming as CoreAudioOutputTiming,
 +        OutputTimingReceipt as CoreAudioOutputTimingReceipt,
 +        WorkerSemaphore as CoreAudioWorkerSemaphore,
 +        WorkerTimeConstraint as CoreAudioWorkerTimeConstraint,
