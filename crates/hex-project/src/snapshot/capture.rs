@@ -596,6 +596,7 @@ impl Project {
                 .collect(),
             master_gain: self.master_gain,
             target_gain_db: self.target_gain_db,
+            automation_write_style: self.automation_write_style,
             tempo_points: self.tempo_map.points().to_vec(),
             meter_points: self.meter_map.points().to_vec(),
         }

@@ -46,7 +46,7 @@ pub use midi::{
 mod automation_mode;
 pub use automation_mode::{
     AutomationMode, AutomationModeOwner, AutomationModeOwnerSnapshot, AutomationModeSnapshot,
-    MAX_AUTOMATION_MODE_ENTRIES,
+    AutomationWriteStyle, MAX_AUTOMATION_MODE_ENTRIES,
 };
 mod device_output_routing;
 pub use device_output_routing::{

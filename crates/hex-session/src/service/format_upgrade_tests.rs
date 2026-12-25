@@ -964,3 +964,64 @@ fn sample_rate_apply_preserves_document_history_and_refuses_failed_media_prepara
     assert_eq!(reopened.state.project, applied.state.project);
     assert_eq!(fs::read(media).unwrap(), original_media);
 }
+
+#[test]
+fn each_project_keeps_its_own_automation_write_style_without_touching_history() {
+    use hex_project::AutomationWriteStyle::{Latch, Touch};
+
+    let files = Files::new();
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    next(&service);
+    let mut generation = 0;
+    let set = |generation, style| Request::SetAutomationWriteStyle {
+        project_generation: generation,
+        style,
+    };
+    let added = request(
+        &service,
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "drums".into(),
+            },
+        )),
+    );
+    let undone = request(&service, Request::Undo);
+    assert!(added.error.is_none() && undone.error.is_none());
+
+    let latched = request(&service, set(generation, Latch));
+    assert!(latched.error.is_none(), "{:?}", latched.error);
+    assert!(latched.state.unsaved);
+    assert_eq!(latched.state.revision, undone.state.revision);
+    assert!(!latched.state.can_undo && latched.state.can_redo);
+    let redone = request(&service, Request::Redo);
+    assert!(redone.error.is_none(), "{:?}", redone.error);
+    assert_eq!(redone.state.project.tracks().len(), 1);
+    assert_eq!(redone.state.project.automation_write_style(), Latch);
+
+    let latch_path = files.0.join("latch.hex");
+    let saved = request(&service, Request::SaveNew(latch_path.clone()));
+    assert!(saved.error.is_none(), "{:?}", saved.error);
+    assert!(!saved.state.unsaved);
+    let same = request(&service, set(generation, Latch));
+    assert!(
+        !same.state.unsaved,
+        "an unchanged style dirtied the project"
+    );
+
+    let touched = request(&service, set(generation, Touch));
+    assert!(touched.state.unsaved);
+    let touch_path = files.0.join("touch.hex");
+    let saved = request(&service, Request::SaveNew(touch_path.clone()));
+    assert!(saved.error.is_none(), "{:?}", saved.error);
+
+    for (path, style) in [(latch_path, Latch), (touch_path, Touch)] {
+        let opened = request(&service, Request::Open(path));
+        assert!(opened.error.is_none(), "{:?}", opened.error);
+        assert_eq!(opened.state.project.automation_write_style(), style);
+        generation += 1;
+    }
+    // A click that raced a project change belongs to the project it was made in.
+    let stale = request(&service, set(generation - 1, Latch));
+    assert!(stale.error.is_some());
+    assert_eq!(stale.state.project.automation_write_style(), Touch);
+}

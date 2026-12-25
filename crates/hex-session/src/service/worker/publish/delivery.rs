@@ -50,6 +50,7 @@ impl WorkerLoop {
                     replacement_sources: _,
                     installed_verified_source: _,
                     comparison_changed: _,
+                    preference_changed,
                     project_replaced,
                     created,
                     cut_clipboard: _,
@@ -179,7 +180,7 @@ impl WorkerLoop {
                         });
                     }
                 }
-            } else if revision != revision_before_request {
+            } else if revision != revision_before_request || preference_changed {
                 let scheduled = match metric {
                     Some(field) => {
                         events.measure_recovery(field, || recovery_tracker.schedule_async(ctx))

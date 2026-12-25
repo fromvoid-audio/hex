@@ -91,6 +91,7 @@ impl Project {
             loop_region,
             master_gain,
             target_gain_db,
+            automation_write_style,
             main_devices,
             main_out_device_count,
             main_processing_bypassed,
@@ -126,6 +127,7 @@ impl Project {
             || loop_region != &target.loop_region
             || master_gain != &target.master_gain
             || target_gain_db != &target.target_gain_db
+            || automation_write_style != &target.automation_write_style
             || main_devices != &target.main_devices
             || main_out_device_count != &target.main_out_device_count
             || main_processing_bypassed != &target.main_processing_bypassed

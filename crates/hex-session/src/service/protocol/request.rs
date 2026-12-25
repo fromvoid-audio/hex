@@ -796,6 +796,12 @@ pub enum Request {
         project_generation: u64,
         path: PathBuf,
     },
+    /// Save how released automation moves end with the project. A preference:
+    /// it marks the project unsaved but adds no Undo step and no audio work.
+    SetAutomationWriteStyle {
+        project_generation: u64,
+        style: hex_project::AutomationWriteStyle,
+    },
     /// Save the current project as Hex's default template without rebinding the
     /// active document path or clearing its unsaved state.
     SaveDefaultTemplate,

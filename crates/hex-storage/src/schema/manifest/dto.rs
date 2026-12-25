@@ -100,6 +100,30 @@ fn read_meter_points<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<MeterPointDt
     bounded(d, MAX_METER_POINTS)
 }
 
+/// Every non-default [`hex_project::AutomationWriteStyle`]; touch is omitted.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AutomationWriteStyleDto {
+    Latch,
+}
+
+impl AutomationWriteStyleDto {
+    pub(super) fn saved(style: hex_project::AutomationWriteStyle) -> Option<Self> {
+        match style {
+            hex_project::AutomationWriteStyle::Touch => None,
+            hex_project::AutomationWriteStyle::Latch => Some(Self::Latch),
+        }
+    }
+}
+
+impl From<AutomationWriteStyleDto> for hex_project::AutomationWriteStyle {
+    fn from(style: AutomationWriteStyleDto) -> Self {
+        match style {
+            AutomationWriteStyleDto::Latch => Self::Latch,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct ProjectSer<'a> {
     pub(super) sample_rate: u32,
@@ -108,6 +132,8 @@ pub(super) struct ProjectSer<'a> {
     pub(super) master_gain: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) target_gain_db: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) automation_write_style: Option<AutomationWriteStyleDto>,
     pub(super) loop_region: Option<LoopRegionDto>,
     pub(super) tempo_points: SliceSeq<'a, TempoPoint, TempoPointDto>,
     pub(super) meter_points: SliceSeq<'a, MeterPoint, MeterPointDto>,
@@ -486,6 +512,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) master_gain: f32,
     #[serde(default)]
     pub(super) target_gain_db: Option<f32>,
+    #[serde(default)]
+    pub(super) automation_write_style: Option<AutomationWriteStyleDto>,
     #[serde(deserialize_with = "required_option")]
     pub(super) loop_region: Option<LoopRegionDto>,
     #[serde(deserialize_with = "read_tempo_points")]

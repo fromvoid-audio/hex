@@ -161,6 +161,12 @@ pub(crate) fn contains_device_bypass_automation(project: &Project) -> bool {
     })
 }
 
+/// True when `project` holds released automation until Stop, requiring schema 178
+/// (`automation_write_style`).
+pub(crate) fn contains_automation_write_style(project: &Project) -> bool {
+    project.automation_write_style() != hex_project::AutomationWriteStyle::default()
+}
+
 /// True when `project` carries a project-wide meter target gain (`target_gain_db`),
 /// requiring schema 141 (`project_target_gain`).
 pub(crate) fn contains_project_target_gain(project: &Project) -> bool {
