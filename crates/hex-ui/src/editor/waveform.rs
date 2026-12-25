@@ -59,6 +59,19 @@ pub(super) fn preview_waveform_view_cached(
         .map(|body| clip_waveform_activity(body, request.preview.active()))
 }
 
+/// Place a canvas drawn for `part` inside a body that spans `visible`.
+pub(super) fn waveform_part(visible: &Range<u64>, part: &Range<u64>, canvas: Div) -> Div {
+    let width = (visible.end - visible.start) as f32;
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(gpui::relative((part.start - visible.start) as f32 / width))
+        .right(gpui::relative((visible.end - part.end) as f32 / width))
+        .overflow_hidden()
+        .child(canvas)
+}
+
 /// A canonical silent prefix translates the accepted frame output unchanged.
 /// Prove the exact model operation before borrowing peaks; a different root
 /// cannot use this path. Work is bounded by one clip's event/point limits.
@@ -296,23 +309,49 @@ fn preview_waveform_view_cached_inner(
                         .checked_sub(original.start())?,
                 )
             } else {
-                // Outward extension has no accepted peaks outside this range.
-                // Keep the known finite PCM visible at its existing position.
                 (original.start(), 0)
             };
-            return Some(timeline_waveform_view_cached(
-                Arc::clone(&prepared.waveform),
-                WaveformMapping::Prepared {
-                    timeline_origin,
-                    root_offset,
-                    gain: preview.gain(),
-                },
-                visible_start,
-                visible_end,
-                cache,
-                grid,
-                ink,
-            ));
+            // The accepted waveform ends at the clip's edges. Audio revealed by
+            // dragging one outward comes from the clip's processing root.
+            let accepted_end = original.start().checked_add(original.duration())?;
+            let visible = visible_start..visible_end;
+            let kept = visible_start.max(original.start())..visible_end.min(accepted_end);
+            let mut body = div().absolute().inset_0();
+            if !kept.is_empty() {
+                let canvas = timeline_waveform_view_cached(
+                    Arc::clone(&prepared.waveform),
+                    WaveformMapping::Prepared {
+                        timeline_origin,
+                        root_offset,
+                        gain: preview.gain(),
+                    },
+                    kept.start,
+                    kept.end,
+                    Rc::clone(&cache),
+                    grid,
+                    ink,
+                );
+                if kept == visible {
+                    return Some(canvas);
+                }
+                body = body.child(waveform_part(&visible, &kept, canvas));
+            }
+            for revealed in [
+                visible_start..visible_end.min(original.start()),
+                visible_start.max(accepted_end)..visible_end,
+            ] {
+                if !revealed.is_empty()
+                    && let Some(canvas) = super::waveform_loop::directed_root_waveform_view(
+                        request,
+                        revealed.clone(),
+                        Rc::clone(&cache),
+                        grid,
+                    )
+                {
+                    body = body.child(waveform_part(&visible, &revealed, canvas));
+                }
+            }
+            return Some(body);
         }
         if old.content_view.is_some() || edit.content_view.is_some() {
             return None;
@@ -606,6 +645,10 @@ mod tests {
 #[cfg(all(test, feature = "ui-test-support"))]
 #[path = "waveform_resize_ui_test.rs"]
 mod resize_tests;
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[path = "waveform_resize_coverage_ui_test.rs"]
+mod resize_coverage_tests;
 
 #[cfg(all(test, feature = "ui-test-support"))]
 #[path = "waveform_header_ui_test.rs"]

@@ -1,5 +1,5 @@
 //! Select accepted audio roots for directed waveform loop previews.
-use hex_project::{Clip, TempoMap};
+use hex_project::{AudioClipEdit, AudioClipFadeClock, Clip, TempoMap};
 use hex_session::{CachedWaveform, service::AudioClipWaveform};
 use std::sync::Arc;
 
@@ -18,6 +18,11 @@ pub(super) struct AcceptedLoopSource {
     pub(super) prepared: bool,
 }
 
+/// Whether the accepted processing root's peaks already carry the clip's fade.
+fn bakes_fade(edit: &AudioClipEdit) -> bool {
+    edit.domain.fade_clock == AudioClipFadeClock::LegacyRoot && !edit.domain.fade.is_neutral()
+}
+
 /// A directed outer waveform already contains reflection. Loop gestures must
 /// sample its explicitly accepted forward processing root instead of mapping
 /// those finite output peaks as if they were untouched source content.
@@ -26,13 +31,10 @@ pub(super) fn accepted_loop_source(
 ) -> Option<AcceptedLoopSource> {
     let (waveform, origin, prepared) = if let Some(old) = request.original.audio_edit() {
         let preview = request.preview.audio_edit()?;
-        // Accepted root peaks already include the forward container fade.
-        // Reflecting them would move that fade to the wrong side. Until a
-        // destination-fade-aware preview exists, keep real resize geometry
-        // and wait for the admitted candidate's waveform instead.
-        if preview.content_view.is_some()
-            && (!old.domain.fade.is_neutral() || !preview.domain.fade.is_neutral())
-        {
+        // A legacy fade is baked into the accepted root peaks. Reflecting them
+        // would move that fade to the wrong side, so wait for the admitted
+        // waveform instead. Outer fades, which splits add, are not in the root.
+        if preview.content_view.is_some() && (bakes_fade(old) || bakes_fade(preview)) {
             return None;
         }
         if old.is_direct_frame_view() {

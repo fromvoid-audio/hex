@@ -392,19 +392,56 @@ impl EditorView {
             if start == visible.start && end == visible.end {
                 return Some(canvas);
             }
-            let width = (visible.end - visible.start) as f32;
-            body = body.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(relative((start - visible.start) as f32 / width))
-                    .right(relative((visible.end - end) as f32 / width))
-                    .overflow_hidden()
-                    .child(canvas),
-            );
+            body = body.child(crate::editor::waveform::waveform_part(
+                visible,
+                &(start..end),
+                canvas,
+            ));
         }
         Some(body)
+    }
+
+    /// Keep a clip's accepted waveform on screen while an edge is dragged and no
+    /// preview can project the new shape. A trim never moves audio in time, so
+    /// every part the clip still covers is right; a revealed part stays empty
+    /// until the edit is accepted.
+    pub(in crate::editor::tracks) fn trimmed_accepted_waveform(
+        &self,
+        state: &ViewState,
+        original: &Clip,
+        preview: AudioClipBodySpec<'_>,
+    ) -> Option<Div> {
+        let visible = preview.visible;
+        let start = visible.start.max(original.start());
+        let end = visible
+            .end
+            .min(original.start().checked_add(original.duration())?);
+        if start >= end {
+            return None;
+        }
+        let (waveform, mapping) =
+            self.resolve_audio_waveform_source(state, original, start, end)?;
+        let canvas = crate::editor::waveform::timeline_waveform_view_cached(
+            waveform,
+            mapping,
+            start,
+            end,
+            std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
+            preview.grid,
+            preview.ink,
+        );
+        let body = div()
+            .absolute()
+            .inset_0()
+            .child(crate::editor::waveform::waveform_part(
+                &visible,
+                &(start..end),
+                canvas,
+            ));
+        Some(crate::editor::waveform::clip_waveform_activity(
+            body,
+            preview.clip.active(),
+        ))
     }
 
     pub(in crate::editor::tracks) fn audio_clip_body(
