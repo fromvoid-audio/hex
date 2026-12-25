@@ -701,3 +701,77 @@ fn compact_time_range_copy_projects_named_audio_and_midi_fragments_without_mutat
 
 #[path = "track_header_name_ui_tests.rs"]
 mod header_name_tests;
+
+/// The painted header keeps its height at every track zoom, so the area that
+/// moves a clip must too. Everything below it selects time.
+#[gpui::test]
+fn only_the_painted_header_moves_a_clip_at_any_track_height(cx: &mut TestAppContext) {
+    let mut f = fixture(cx);
+    // Both tall tracks must stay on screen.
+    f.visual.simulate_resize(size(px(1280.0), px(1200.0)));
+    f.visual.run_until_parked();
+    for growth in [0.0, 150.0] {
+        if growth > 0.0 {
+            resize_all(&mut f, growth);
+        }
+        for (clip, prefix) in [
+            (f.clips[0], "clip-visual"),
+            (f.clips[1], "midi-clip-visual"),
+        ] {
+            let body = bounds(&mut f.visual, prefix, clip.value());
+            let header = bounds(&mut f.visual, "clip-name", clip.value());
+            let surface = bounds(&mut f.visual, "clip-drag-surface", clip.value());
+            assert!(body.size.height > header.size.height * 3.0 || growth == 0.0);
+            assert!(
+                (surface.bottom() - header.bottom()).abs() <= px(1.0),
+                "drag surface {surface:?} must end with the header {header:?}"
+            );
+
+            let x = body.center().x;
+            let in_header = point(x, header.bottom() - px(3.0));
+            let below = point(x, header.bottom() + px(2.0));
+            for (at, cursor) in [
+                (in_header, gpui::CursorStyle::OpenHand),
+                (below, gpui::CursorStyle::Arrow),
+            ] {
+                f.visual.simulate_mouse_move(at, None, Modifiers::default());
+                f.visual.run_until_parked();
+                assert_eq!(
+                    f.visual.rendered_cursor_style(),
+                    Some(cursor),
+                    "{prefix} at {at:?}, growth {growth}"
+                );
+            }
+
+            for (from, selects_time) in [(below, true), (in_header, false)] {
+                f.visual
+                    .simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+                f.visual.simulate_mouse_move(
+                    from + point(px(30.0), px(0.0)),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
+                f.visual.run_until_parked();
+                f.editor.read_with(&f.visual, |view, _| {
+                    assert_eq!(
+                        view.interaction.time_selection_gesture.is_some(),
+                        selects_time,
+                        "{prefix} from {from:?}, growth {growth}"
+                    );
+                });
+                f.visual.simulate_keystrokes("escape");
+                f.visual.simulate_mouse_up(
+                    from + point(px(30.0), px(0.0)),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
+                f.visual.run_until_parked();
+                f.editor.update(&mut f.visual, |view, cx| {
+                    view.interaction.time_selection = None;
+                    cx.notify();
+                });
+                f.visual.run_until_parked();
+            }
+        }
+    }
+}

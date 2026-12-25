@@ -234,10 +234,7 @@ impl EditorView {
         ) else {
             return false;
         };
-        if !matches!(
-            hit.zone,
-            LaneHitZone::Header | LaneHitZone::MoveSurface | LaneHitZone::Body
-        ) {
+        if !matches!(hit.zone, LaneHitZone::Header | LaneHitZone::Body) {
             return false;
         }
         let press = Press {

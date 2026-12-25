@@ -20,9 +20,15 @@ pub(super) fn is_extent_selection_click(modifiers: gpui::Modifiers) -> bool {
     modifiers.shift && !modifiers.platform && !modifiers.alt && !modifiers.control
 }
 
-/// A compact row keeps the complete title usable; larger rows retain their
-/// existing proportional move rail. Rendered affordances and hit tests agree.
+/// Height of the area that moves a clip or a selected range: the painted clip
+/// header, which keeps its height at every track zoom. The rest is body.
 pub(super) fn header_hit_height(row_height: f32) -> f32 {
+    super::clip_name::CLIP_NAME_HEIGHT.min(row_height).max(0.0)
+}
+
+/// Main sections and group overview blocks paint a bar that grows with the
+/// row, but never gets shorter than a clip header. Their hit tests match it.
+pub(super) fn block_bar_height(row_height: f32) -> f32 {
     RangeSelectionZones::new(row_height, super::clip_name::CLIP_NAME_HEIGHT)
         .map_or(0.0, RangeSelectionZones::handle_height)
 }

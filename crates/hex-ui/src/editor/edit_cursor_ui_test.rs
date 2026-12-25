@@ -831,7 +831,7 @@ fn main_cursor_keeps_track_overlays_but_section_lane_gap_refuses_e(cx: &mut Test
     let header = point(
         click.x,
         main_lane.top()
-            + px(super::time_selection::header_hit_height(f32::from(main_lane.size.height)) * 0.5),
+            + px(super::time_selection::block_bar_height(f32::from(main_lane.size.height)) * 0.5),
     );
     visual.simulate_mouse_down(header, MouseButton::Left, unsnapped);
     visual.simulate_mouse_up(header, MouseButton::Left, unsnapped);

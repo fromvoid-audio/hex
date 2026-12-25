@@ -138,7 +138,7 @@ pub(in crate::editor) fn position(view: &EditorView, quarters: u64) -> gpui::Poi
     point(
         px(left + (frame - viewport.start) as f32 / viewport.length as f32 * width),
         px(top
-            + super::super::time_selection::header_hit_height(
+            + super::super::time_selection::block_bar_height(
                 super::super::tracks::TRACK_ROW_HEIGHT,
             ) * 0.5),
     )
