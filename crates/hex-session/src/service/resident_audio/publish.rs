@@ -718,7 +718,7 @@ pub(in crate::service) fn execute_command_timed(
 /// into the prospective publication. Refusal retains it for the next bounded control poll.
 pub(in crate::service) fn poll_pending<'audio>(
     session: &Session,
-    current: Option<&Snapshot>,
+    current: Option<&mut Snapshot>,
     audio: Option<&mut (dyn WorkerAudioSink + 'audio)>,
     admission: sampler_export::Admission<'_>,
 ) {
@@ -728,6 +728,7 @@ pub(in crate::service) fn poll_pending<'audio>(
     if !audio.resident_publication_enabled() {
         return;
     }
+    current.release_installed_predecessor(audio);
     let inputs = session.resident_seek_inputs(admission, None, None);
     let runtime = audio.native_sampler_hold().construction_bytes;
     audio.poll_resident_pending(&mut |views| {

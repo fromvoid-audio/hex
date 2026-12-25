@@ -1915,8 +1915,10 @@ fn section_seek_publication_uses_actual_loop_metadata_allowance() {
                 source_origin: current.source_origin,
                 prepared_context: current.prepared_context,
                 submission: None,
+                first_submission: None,
                 file_sources: current.file_sources.clone(),
                 prepared: Arc::clone(&current.prepared),
+                continues: None,
                 resources: current.resources.capture_on_control(bytes).unwrap(),
                 inputs: current.inputs.clone(),
             };

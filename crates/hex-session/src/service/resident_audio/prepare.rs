@@ -393,7 +393,7 @@ impl Inputs<'_> {
                 context,
             },
         )?;
-        let prepared = self.apply_revision_continuations(
+        let (prepared, continues) = self.apply_revision_continuations(
             prepared,
             project,
             sink,
@@ -404,8 +404,15 @@ impl Inputs<'_> {
                 context,
             },
         )?;
-        self.finalize_snapshot(resources, file_sources, prepared, sink, held, context)
-            .map(|snapshot| (snapshot, false))
+        let snapshot =
+            self.finalize_snapshot(resources, file_sources, prepared, sink, held, context)?;
+        Ok((
+            Snapshot {
+                continues,
+                ..snapshot
+            },
+            false,
+        ))
     }
 
     fn check_cancelled(&self) -> Result<(), SessionError> {
@@ -450,7 +457,7 @@ impl Inputs<'_> {
         project: &Project,
         sink: &mut dyn WorkerAudioSink,
         continuations: RevisionContinuations<'_>,
-    ) -> Result<PreparedRevision, SessionError> {
+    ) -> Result<(PreparedRevision, Option<Arc<PreparedRevision>>), SessionError> {
         let RevisionContinuations {
             tuning_source,
             gain_recording,
@@ -480,28 +487,40 @@ impl Inputs<'_> {
                 .filter(|preview| preview.follows(current))
                 .map_or(current, |preview| &preview.snapshot)
         });
+        // A refused graph never reached the worker, so its programs are not
+        // part of the history. Continue the graph that still plays.
+        let readiness = predecessor.map(|_| sink.resident_publication_readiness());
+        let playing = predecessor
+            .zip(readiness)
+            .map(|(previous, readiness)| previous.playing_graph(readiness));
         if self.stopped_history
             && let Some(previous) = predecessor
+            && let Some(playing) = playing
             && let Some(submission) = previous.submission
-            && prepared.needs_foreign_history_pruning_from(&previous.prepared)
-            && submission.matches_stopped_history_predecessor(sink.resident_publication_readiness())
+            && prepared.needs_foreign_history_pruning_from(playing)
+            && readiness
+                .is_some_and(|readiness| submission.matches_stopped_history_predecessor(readiness))
         {
             sink.begin_stopped_foreign_history(submission, context)
                 .map_err(SessionError::NativeAudio)?;
         }
-        let prepared = match predecessor {
-            Some(previous) => prepared
-                .with_foreign_program_history_from(&previous.prepared, |binding| {
-                    sink.received_foreign_program_on_control(binding)
-                })?,
+        let prepared = match playing {
+            Some(playing) => prepared.with_foreign_program_history_from(playing, |binding| {
+                sink.received_foreign_program_on_control(binding)
+            })?,
             None => prepared,
         };
-        match gain_recording {
-            Some(track) => prepared
-                .arm_gain_recording(project, track)
-                .map_err(Into::into),
-            None => Ok(prepared),
-        }
+        let continues = playing
+            .filter(|playing| {
+                prepared.has_arrangement_foreign_programs()
+                    || playing.has_arrangement_foreign_programs()
+            })
+            .cloned();
+        let prepared = match gain_recording {
+            Some(track) => prepared.arm_gain_recording(project, track)?,
+            None => prepared,
+        };
+        Ok((prepared, continues))
     }
 
     fn finalize_snapshot(
@@ -517,9 +536,11 @@ impl Inputs<'_> {
             source_origin: ResidentSourceOrigin::Unknown,
             prepared_context: context,
             submission: None,
+            first_submission: None,
             file_sources,
             resources,
             prepared: Arc::new(prepared),
+            continues: None,
             inputs: if self.predecessor.is_some() {
                 RuntimeInputs::default()
             } else {

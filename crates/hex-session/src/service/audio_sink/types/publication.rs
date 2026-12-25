@@ -224,6 +224,17 @@ impl ResidentGraphSubmission {
         } if self.matches_runtime_loop(submission))
     }
 
+    /// Whether the callback settled without ever reaching this submission.
+    /// Audio revisions of one output only increase.
+    pub(in crate::service) fn was_refused(self, readiness: ResidentPublicationReadiness) -> bool {
+        matches!(readiness, ResidentPublicationReadiness::Refused {
+            submission,
+            applied_revision,
+            publication_in_flight: false,
+        } if submission.output_identity == self.output_identity
+            && applied_revision < self.audio_revision)
+    }
+
     /// Compare with the sink's latest publication observation to see whether
     /// `self` is installed (including after a later candidate was refused) or
     /// still in flight awaiting installation. The sink must still verify exact

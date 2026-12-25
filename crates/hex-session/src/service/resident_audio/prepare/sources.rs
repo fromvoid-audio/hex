@@ -43,6 +43,15 @@ impl Inputs<'_> {
             .preview
             .filter(|preview| preview.follows(current))
             .map_or(current, |preview| &preview.snapshot);
+        if predecessor.continues.is_some()
+            && !Arc::ptr_eq(
+                predecessor.playing_graph(sink.resident_publication_readiness()),
+                &predecessor.prepared,
+            )
+        {
+            // The refused graph cannot be extended in place.
+            return Ok(None);
+        }
         crate::device_comparison::validate_project_target_delta(source, project)?;
         let Some(prepared) =
             PreparedRevision::try_prepare_resident_incremental(source, project, &current.prepared)?
@@ -117,6 +126,9 @@ impl Inputs<'_> {
             // chain still owned by the playing graph.
             return Ok(None);
         };
+        let continues = (prepared.has_arrangement_foreign_programs()
+            || predecessor.prepared.has_arrangement_foreign_programs())
+        .then(|| Arc::clone(&predecessor.prepared));
         let prepared = match gain_recording {
             Some(track) => prepared.arm_gain_recording(project, track)?,
             None => prepared,
@@ -124,15 +136,18 @@ impl Inputs<'_> {
         let resources = current
             .resources
             .capture_on_control(self.limits.storage.max_retained_bytes)?;
-        self.finalize_snapshot(
+        let snapshot = self.finalize_snapshot(
             resources,
             current.file_sources.clone(),
             prepared,
             sink,
             held,
             context,
-        )
-        .map(Some)
+        )?;
+        Ok(Some(Snapshot {
+            continues,
+            ..snapshot
+        }))
     }
 
     pub(super) fn prepare_file_sources(
