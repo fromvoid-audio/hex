@@ -56,6 +56,21 @@ impl Queued {
         }
     }
 
+    /// Reverse a started mute fade so it can be planned again. Bounded, so a
+    /// source that never catches up ends in a refusal.
+    pub(crate) fn restart_mute_fade(&mut self, previous: &mut Active) -> bool {
+        const MAX_RESTARTS: u8 = 16;
+        if self.receipt().is_some()
+            || !self.native_removal_started()
+            || self.mute_fade_restarts >= MAX_RESTARTS
+        {
+            return false;
+        }
+        self.mute_fade_restarts += 1;
+        self.restore_native_removal(previous);
+        true
+    }
+
     pub(crate) fn tempo_cut(&self) -> Option<&crate::prepared::FencedTempoCut> {
         self.receipt().and_then(|receipt| receipt.tempo_cut())
     }

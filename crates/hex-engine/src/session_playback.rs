@@ -728,9 +728,6 @@ mod midi_processor_tests;
 mod instrument_rack_tests;
 
 #[cfg(test)]
-mod multisample_tests;
-
-#[cfg(test)]
 mod wavetable_tests;
 
 #[cfg(test)]

@@ -1883,3 +1883,28 @@ fn presets_and_default_tracks_with_eq8_load_with_eq() {
     assert!(types.contains(&hex_devices::eq::EQ_TYPE_ID));
     assert!(!types.contains(&hex_devices::eq::eq8::EQ8_TYPE_ID));
 }
+
+#[test]
+fn a_preset_with_a_removed_device_is_refused_by_name() {
+    let directory = Directory::new();
+    let path = directory.0.join("old.hex-device-preset.json");
+    let state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.multisample"),
+        1,
+        vec![1, 2, 3],
+    )
+    .unwrap();
+    hex_storage::preset::save_new(
+        &path,
+        &Preset {
+            class: DeviceClass::Instrument,
+            state,
+            comparison: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        super::read_contents(&path).err().as_deref(),
+        Some("this preset needs multisample, which hex no longer includes")
+    );
+}

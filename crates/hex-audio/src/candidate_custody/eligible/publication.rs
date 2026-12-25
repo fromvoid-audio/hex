@@ -238,6 +238,7 @@ struct State {
 pub(crate) struct Queued {
     state: Box<State>,
     pub(crate) insert_cut: Option<u64>,
+    mute_fade_restarts: u8,
 }
 pub(crate) struct Returned {
     state: Option<Box<State>>,

@@ -25,8 +25,6 @@ mod midi_processor;
 mod multi_output;
 #[path = "callback_allocations/multi_output_routing.rs"]
 mod multi_output_routing;
-#[path = "callback_allocations/multisample_zones.rs"]
-mod multisample_zones;
 #[path = "callback_allocations/output_capture.rs"]
 mod output_capture;
 #[path = "callback_allocations/overdrive.rs"]

@@ -211,7 +211,7 @@ void hex_device_abi_v1_instrument_clock(void *instance, const HexAbiInstrumentCl
 static int32_t process_resources(void *instance, const HexAbiProcessContext *ctx, const float *input, float *output,
                        const HexAbiParamEvent *params, const HexAbiNoteEvent *notes,
                        const HexAbiResourceView *views, uint32_t count) {
-    if (count > (MULTI ? 64 : 1) || (count && !views)) return HEX_ABI_INVALID_ARG;
+    if (count > 1 || (count && !views)) return HEX_ABI_INVALID_ARG;
     (void)input;
     Instance *s = instance;
     if (!s || !ctx || !output || !ctx->frames || ctx->frames > 512 ||

@@ -1,8 +1,6 @@
 //! Stock voice engines linked independently into signed comparison modules.
 //! The external package borrows a resource view only during its C entry call.
-mod multisample;
 mod sampler;
-use hex_devices::multisample::instrument::MULTISAMPLE_TYPE_ID;
 mod table;
 use hex_devices::operator_state::OPERATOR_TYPE_ID;
 use hex_devices::sampler::state::TYPE_ID as SAMPLER;
@@ -37,9 +35,6 @@ fn metadata(name: &[u8; 128]) -> Option<&'static Metadata> {
     CACHE
         .get_or_init(|| {
             let d = definition(name)?;
-            if d.type_id() == MULTISAMPLE_TYPE_ID {
-                return multisample::metadata();
-            }
             if d.type_id() == SAMPLER {
                 return sampler::metadata();
             }
@@ -143,7 +138,6 @@ pub enum Synth {
     Analytic(sine::Bank),
     Unbound(WavetableState, u32, &'static [ParameterId]),
     Sampler(sampler::Settings),
-    Multisample(multisample::Settings),
     Mutable(Voices),
 }
 #[unsafe(no_mangle)]
@@ -154,8 +148,7 @@ pub extern "C" fn synth_compatible(next: &Synth, old: &Synth) -> bool {
         }
         (Synth::Analytic(_), Synth::Analytic(_))
         | (Synth::Unbound(..), Synth::Unbound(..))
-        | (Synth::Sampler(_), Synth::Sampler(_))
-        | (Synth::Multisample(_), Synth::Multisample(_)) => true,
+        | (Synth::Sampler(_), Synth::Sampler(_)) => true,
         _ => false,
     }
 }
@@ -263,9 +256,6 @@ fn prepare(
 ) -> Option<Box<Synth>> {
     let d = definition(name)?;
     let meta = metadata(name)?;
-    if d.type_id() == MULTISAMPLE_TYPE_ID {
-        return multisample::prepare(meta, sample_rate, values, tail);
-    }
     if d.type_id() == SAMPLER {
         return sampler::prepare(meta, sample_rate, values, tail);
     }
@@ -685,17 +675,13 @@ pub extern "C" fn synth_render(
         if flags == PROCESS_PREPARE_RESOURCES {
             block.fill([0.; 2]);
             if resources.is_empty() {
-                return matches!(
-                    s,
-                    Synth::Sampler(_) | Synth::Multisample(_) | Synth::Unbound(..)
-                );
+                return matches!(s, Synth::Sampler(_) | Synth::Unbound(..));
             }
             let Ok(tuning) = TuningTable::new(*hz) else {
                 return false;
             };
             let next = match s {
                 Synth::Sampler(settings) => settings.bind(resources, tail, &tuning),
-                Synth::Multisample(settings) => settings.bind(resources, &tuning),
                 Synth::Unbound(authored, rate, live) => {
                     table::bind(authored, *rate, live, resources, &tuning)
                 }
@@ -706,7 +692,7 @@ pub extern "C" fn synth_render(
             return true;
         }
         match s {
-            Synth::Unbound(..) | Synth::Sampler(_) | Synth::Multisample(_) => {
+            Synth::Unbound(..) | Synth::Sampler(_) => {
                 block.fill([0.; 2]);
                 (flags == 0 || flags == PROCESS_RESET) && resources.is_empty()
             }
@@ -743,6 +729,6 @@ pub extern "C" fn synth_render(
         [Some(src)] => src
             .view()
             .is_some_and(|view| render(&BorrowedDeviceResources(&[view]))),
-        _ => multisample::with_sources(sources, render).unwrap_or(false),
+        _ => false,
     }
 }

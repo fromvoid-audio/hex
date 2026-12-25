@@ -265,9 +265,6 @@ fn activate(
                     Ok("hex.pkg.wavetable.full") => {
                         device.with_static_modulation(&hex_devices::wavetable::WAVETABLE_DEFINITION)
                     }
-                    Ok("hex.pkg.multisample.full") => device.with_static_modulation(
-                        &hex_devices::multisample::instrument::MULTISAMPLE_DEFINITION,
-                    ),
                     _ => Ok(device),
                 }
                 .map_err(|_| "instrument package control bank is incompatible".to_string())?

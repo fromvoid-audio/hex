@@ -1800,13 +1800,6 @@ fn mpe_pitch_support_follows_the_selected_instrument(cx: &mut gpui::TestAppConte
             true,
         ),
         (
-            "multisample",
-            hex_devices::multisample::MULTISAMPLE_DEFINITION
-                .default_state()
-                .unwrap(),
-            true,
-        ),
-        (
             "sampler",
             hex_devices::sampler::state::empty_state().unwrap(),
             true,

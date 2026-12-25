@@ -1,17 +1,15 @@
 //! Compare controls reserved for live use against scalar delivery of the same
 //! values. Include preflight and history across edits in the comparison.
 use hex_devices::{
-    clipper, declick, drum_bus, fm4::device, multisample, subtractive, transient_shaper, wavetable,
+    clipper, declick, drum_bus, fm4::device, subtractive, transient_shaper, wavetable,
 };
 use hex_lattice::{
-    BorrowedDeviceResources, DevicePreparationContext, DeviceResourceIdentity, DeviceResourcePcm,
-    DeviceResourceView, DeviceResources, EMPTY_DEVICE_RESOURCES, NativeInstrumentDefinition,
+    DevicePreparationContext, DeviceResources, EMPTY_DEVICE_RESOURCES, NativeInstrumentDefinition,
     NativeInstrumentEvent, NativeInstrumentRegistry, NativeParameterAutomation,
     PreparedNativeProcessor, StereoFrame, TuningTable, drum_rack,
 };
 use hex_lattice_contract::{
-    DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, DeviceContractError,
-    NativeDeviceMetadata, NativeDeviceState, ParameterId, ParameterValue,
+    DeviceContractError, NativeDeviceMetadata, NativeDeviceState, ParameterId, ParameterValue,
 };
 use std::cell::Cell;
 
@@ -202,48 +200,6 @@ fn steady_automation_drum_rack() {
         &spec.encode_state().unwrap(),
         &EMPTY_DEVICE_RESOURCES,
         &[drum_rack::PARAM_DRUM_RACK_GAIN],
-    );
-}
-
-#[test]
-fn steady_automation_multisample() {
-    let slot = DeviceAssetSlot::new(1).unwrap();
-    let asset = DeviceAssetKey::new(1).unwrap();
-    let state = multisample::MultisampleState {
-        gain: 0.9,
-        zones: vec![multisample::KeyZoneSpec {
-            slot,
-            low_key: 60,
-            high_key: 60,
-            low_velocity: 1,
-            high_velocity: 127,
-            root_key: 60,
-            detune_cents: 0.,
-            gain: 0.7,
-            release_seconds: 0.01,
-        }],
-        ..multisample::MultisampleState::empty()
-    }
-    .to_native()
-    .unwrap()
-    .with_asset_references(vec![DeviceAssetReference { slot, asset }])
-    .unwrap();
-    let views = [DeviceResourceView {
-        slot,
-        identity: DeviceResourceIdentity {
-            asset,
-            content: [1; 32],
-            derivation_version: 1,
-            derivation: [2; 32],
-        },
-        sample_rate: 44100,
-        pcm: DeviceResourcePcm::Mono(&[0.4; 640]),
-    }];
-    instrument(
-        &multisample::MULTISAMPLE_DEFINITION,
-        &state,
-        &BorrowedDeviceResources(&views),
-        &[multisample::GAIN],
     );
 }
 

@@ -6,6 +6,21 @@ impl Callback {
         self.custody.return_requested_domain_pages();
     }
 
+    /// An ordinary edit met a cold page partway through its mute fade. Fade the
+    /// current sound back in and keep the edit queued; its next attempt plans a
+    /// new fade. Confirmed edits carry a receipt and are refused instead.
+    fn restart_pending_mute_fade(&mut self) -> bool {
+        let Some(mut next) = self.take_deferred_eligible() else {
+            return false;
+        };
+        let restarted = match self.custody.active_mut() {
+            Some(ActivePublication::Eligible(active)) => next.restart_mute_fade(active),
+            _ => false,
+        };
+        self.set_deferred_eligible(next);
+        restarted
+    }
+
     pub(in crate::prepared) fn advance_eligible_publication(&mut self, frames: Option<usize>) {
         let Some(next) = self.deferred_eligible() else {
             return;
@@ -108,7 +123,7 @@ impl Callback {
                             self.reject_pending_eligible_successor(
                                 PlaybackHandoffRejection::TempoCutMissed,
                             );
-                        } else if local_removal_started {
+                        } else if local_removal_started && !self.restart_pending_mute_fade() {
                             self.reject_pending_eligible_successor(
                                 PlaybackHandoffRejection::StreamedPagesNotReady,
                             );
@@ -230,6 +245,7 @@ impl Callback {
         } else if local_removal_started
             && let InstallDecision::Retry(reason) = decision
             && reason != PublicationWaitReason::NativeRemovalFade
+            && !self.restart_pending_mute_fade()
         {
             // Do not leave a partially attenuated stage waiting on cold pages
             // or a changed handoff. Return the candidate and restore its donor.
