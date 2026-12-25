@@ -286,6 +286,18 @@ impl EditorView {
                 std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
                 self.waveform_grid(track_id, viewport, scale_factor),
             )
+            .or_else(|| {
+                self.trimmed_accepted_waveform(
+                    state,
+                    &original_clip,
+                    crate::editor::tracks::clip_paint::AudioClipBodySpec {
+                        clip: &preview_clip,
+                        visible: visible_start..visible_end,
+                        grid: self.waveform_grid(track_id, viewport, scale_factor),
+                        ink: theme::waveform_ink_for_fill(fill),
+                    },
+                )
+            })
         {
             preview = preview.child(clip_waveform_body(waveform));
         }

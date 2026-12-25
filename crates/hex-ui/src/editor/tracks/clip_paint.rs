@@ -6,7 +6,7 @@ mod clip_view;
 mod fallback_lane;
 mod lane_overlays;
 
-pub(super) use audio_clip::ClipDragContentSpec;
+pub(super) use audio_clip::{AudioClipBodySpec, ClipDragContentSpec};
 
 pub(super) fn midi_note_body(
     clip: hex_project::ClipId,
