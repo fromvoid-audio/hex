@@ -151,6 +151,22 @@ impl Node {
         node.validate()?;
         Ok(node)
     }
+    /// Replace the historical S law of an imported shelf by the Q law, which can
+    /// be automated and modulated. The response is unchanged at this gain.
+    /// Returns false when the node has no historical law.
+    pub fn use_q_shelf(&mut self) -> bool {
+        if !std::mem::take(&mut self.legacy_shelf) {
+            return false;
+        }
+        let a = 10.0_f64.powf(f64::from(self.gain_db) / 40.0);
+        let radicand = (a + 1.0 / a) * (1.0 / f64::from(self.q) - 1.0) + 2.0;
+        self.q = if radicand > 0.0 {
+            (radicand.sqrt().recip() as f32).clamp(MIN_Q, MAX_Q)
+        } else {
+            MAX_Q
+        };
+        true
+    }
     fn validate(self) -> Result<(), DeviceContractError> {
         for field in NodeParameter::ALL {
             descriptor(self.id, field)?.validate(self.value(field))?;

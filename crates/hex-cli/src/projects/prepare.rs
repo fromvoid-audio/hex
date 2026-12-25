@@ -52,6 +52,8 @@ pub(super) fn load_and_prepare_project(
         return Err(Box::new(hex_export::ExportError::Cancelled));
     }
     let project = hex_storage::load(input)?;
+    let project = hex_engine::eq8_conversion::project_with_eq(&project)?
+        .map_or(project, |(converted, _)| converted);
     let project_dir = project_base_dir(input);
 
     // 1. Collect timeline audio assets and note which ones require resident

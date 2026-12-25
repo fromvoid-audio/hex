@@ -10,6 +10,7 @@ pub(in crate::service) struct OpenChanges {
     /// The project holds work that its file does not.
     pub(in crate::service) dirty: bool,
     pub(in crate::service) shared_sources: hex_project::SharedSourceConversion,
+    pub(in crate::service) eq8: hex_engine::eq8_conversion::Eq8Conversion,
 }
 
 impl OpenChanges {
@@ -26,6 +27,15 @@ impl OpenChanges {
             status.push_str(&format!(
                 " · could not move the instrument shared by {} onto a group",
                 tracks.join(", ")
+            ));
+        }
+        if self.eq8.converted > 0 {
+            status.push_str(" · eq8 opened as eq");
+        }
+        if !self.eq8.changed_sound.is_empty() {
+            status.push_str(&format!(
+                " · check the eq sound on {}",
+                self.eq8.changed_sound.join(", ")
             ));
         }
         status
@@ -151,6 +161,15 @@ pub(in crate::service) fn open_source_with_file_backing(
     let (mut project, project_dir, document) = read_source(source)?;
     let (converted, shared_sources) = project.with_shared_sources_on_groups();
     project = converted;
+    let eq8 = match hex_engine::eq8_conversion::project_with_eq(&project)
+        .map_err(|error| format!("could not open eq8 as eq · {error}"))?
+    {
+        Some((converted, report)) => {
+            project = converted;
+            report
+        }
+        None => Default::default(),
+    };
     let dirty = (!matches!(source, ProjectSource::Template(_)) && document.is_none())
         || !relinks.is_empty();
     if !relinks.is_empty() {
@@ -194,6 +213,7 @@ pub(in crate::service) fn open_source_with_file_backing(
         OpenChanges {
             dirty,
             shared_sources,
+            eq8,
         },
     ))
 }
@@ -356,6 +376,18 @@ mod changes_tests {
         assert_eq!(
             changes.status(),
             "project opened · could not move the instrument shared by keys, pad onto a group"
+        );
+    }
+
+    #[test]
+    fn the_status_names_tracks_whose_eq_can_sound_different() {
+        let mut changes = OpenChanges::default();
+        changes.eq8.converted = 2;
+        assert_eq!(changes.status(), "project opened · eq8 opened as eq");
+        changes.eq8.changed_sound = vec!["bass".into(), "main".into()];
+        assert_eq!(
+            changes.status(),
+            "project opened · eq8 opened as eq · check the eq sound on bass, main"
         );
     }
 }

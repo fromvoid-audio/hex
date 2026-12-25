@@ -100,6 +100,7 @@ pub use session_structure_preparation::SessionStructureCapacity;
 pub use session_tempo_preparation::SessionTempoCapacity;
 pub mod audio_transform;
 mod effect_clock;
+pub mod eq8_conversion;
 mod main_chain;
 mod mixer_envelope;
 mod native_device_view;
