@@ -342,10 +342,11 @@ fn exercise_midi_recording_terminal(cx: &mut gpui::TestAppContext, case: u8) {
                 let before = view.state.as_ref().unwrap().project.snapshot();
                 let revision = view.state.as_ref().unwrap().revision;
                 assert!(view.tick_midi_recording());
-                assert!(view.midi_editor.recorder.mode == Mode::Interrupted);
-                assert!(view.midi_editor.recorder.blocks_edits());
-                assert!(view.midi_editor.recorder.pending_commit.is_none());
-                assert!(view.error.as_ref().unwrap().contains("cancelled"));
+                // The notes delivered before the disconnect are committed.
+                assert!(view.midi_editor.recorder.mode == Mode::Committing);
+                assert!(view.midi_editor.recorder.pending_commit.is_some());
+                let error = view.error.as_ref().unwrap();
+                assert!(error.contains("cancelled") && error.contains("kept"));
                 assert_eq!(view.state.as_ref().unwrap().revision, revision);
                 assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
             } else {
@@ -360,8 +361,12 @@ fn exercise_midi_recording_terminal(cx: &mut gpui::TestAppContext, case: u8) {
                     .midi_receipt()
                     .is_none()
             );
+            let recorder = &view.midi_editor.recorder;
             assert_eq!(
-                view.midi_editor.recorder.take.as_ref().unwrap().notes(),
+                recorder
+                    .notes
+                    .as_deref()
+                    .unwrap_or_else(|| { recorder.take.as_ref().unwrap().notes() }),
                 captured
             );
             assert!(
@@ -374,12 +379,7 @@ fn exercise_midi_recording_terminal(cx: &mut gpui::TestAppContext, case: u8) {
                     .notes()
                     .is_empty()
             );
-            if case == 1 {
-                view.discard_midi_take();
-                assert!(!view.midi_editor.recorder.blocks_edits());
-            } else {
-                view.midi_editor.recorder.clear();
-            }
+            view.midi_editor.recorder.clear();
             view.audio.as_mut().unwrap().control.close();
             view.audio = None;
         });
@@ -395,13 +395,12 @@ fn exercise_midi_recording_terminal(cx: &mut gpui::TestAppContext, case: u8) {
         view.audio = Some(audio(replacement_client));
         assert!(view.audio.as_ref().unwrap().status().is_some());
         assert!(view.tick_midi_recording());
-        assert!(view.midi_editor.recorder.mode == Mode::Interrupted);
+        assert!(view.midi_editor.recorder.mode == Mode::Committing);
         assert_eq!(
-            view.midi_editor.recorder.take.as_ref().unwrap().notes(),
+            view.midi_editor.recorder.notes.as_deref().unwrap(),
             captured
         );
-        view.discard_midi_take();
-        assert!(!view.midi_editor.recorder.blocks_edits());
+        view.midi_editor.recorder.clear();
         view.audio.as_mut().unwrap().control.close();
         view.audio = None;
     });
@@ -409,12 +408,12 @@ fn exercise_midi_recording_terminal(cx: &mut gpui::TestAppContext, case: u8) {
 }
 
 #[gpui::test]
-fn midi_recording_retains_take_on_same_tick_output_replacement(cx: &mut gpui::TestAppContext) {
+fn midi_recording_keeps_notes_on_same_tick_output_replacement(cx: &mut gpui::TestAppContext) {
     exercise_midi_recording_terminal(cx, 0);
 }
 
 #[gpui::test]
-fn midi_recording_retains_take_when_input_disconnect_races_stop(cx: &mut gpui::TestAppContext) {
+fn midi_recording_keeps_notes_when_input_disconnect_races_stop(cx: &mut gpui::TestAppContext) {
     exercise_midi_recording_terminal(cx, 1);
 }
 

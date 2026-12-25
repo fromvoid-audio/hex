@@ -409,8 +409,7 @@ impl ComputerKeyboardRuntime {
                     }
                     continue;
                 }
-                let capacity = self.voice_capacity();
-                if self.scratch.iter().flatten().count() >= capacity || len >= event_capacity {
+                if len >= event_capacity || !self.reserve_voice() {
                     if shared_audition {
                         self.scratch_audition_gate.finish();
                         break;

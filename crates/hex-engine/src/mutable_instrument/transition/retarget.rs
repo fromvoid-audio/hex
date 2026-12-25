@@ -61,7 +61,10 @@ impl MutableInstrumentTrackRuntime {
         }
         let total_authored = previous.primary.len();
         let held_authored = previous.primary.iter().filter(|p| !p.note_off_sent).count();
-        let live_total = previous.transition_live_count(false);
+        let live_total = previous
+            .live
+            .as_ref()
+            .map_or(0, |live| live.primary.iter().flatten().count());
         let live_held = previous.live.as_ref().map_or(0, |live| {
             live.primary
                 .iter()
