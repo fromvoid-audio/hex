@@ -1480,13 +1480,17 @@ mod tests {
         let mut playback = SessionPlayback::new(revision).unwrap();
         assert_eq!(meter.sample(source, ModulationOutputId::MAIN), None);
         playback.apply(SessionPlaybackCommand::Play).unwrap();
-        let mut out = vec![[0.0; 2]; 129];
+        // Late enough for the duck to have partly recovered.
+        let mut out = vec![[0.0; 2]; 8_001];
         playback.render(&mut out).unwrap();
         let sample = meter.sample(source, ModulationOutputId::MAIN).unwrap();
         let target = MixerModulationTarget::TrackGain(track);
         let base = mixer_modulation_position(target, 1.0);
-        let gain = mixer_modulation_value(target, base + sample * 0.5);
-        assert!((out[128][0] - baseline[128][0] * gain).abs() < 1e-4);
+        // The route has full amount and range, so the sample adds unscaled.
+        let gain = mixer_modulation_value(target, base + sample);
+        assert!(gain > 0.05 && gain < 1.0, "{gain}");
+        let heard = out[8_000][0] / baseline[8_000][0];
+        assert!((heard - gain).abs() < 1e-3, "heard {heard}, meter {gain}");
         assert!(ducked[128][0].abs() < baseline[128][0].abs() * 0.5);
         assert!(baseline[15000][0].abs() > 0.1);
         assert!((ducked[15000][0] - baseline[15000][0]).abs() < 1e-5);
