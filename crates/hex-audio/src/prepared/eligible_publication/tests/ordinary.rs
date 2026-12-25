@@ -3129,6 +3129,17 @@ fn assert_stream_seek_ramp_in(output: &[Frame; 256], source: f32) {
 }
 
 #[cfg(feature = "stream-test-support")]
+fn assert_replacement_ramp_in(output: &[Frame; 256], source: f32) {
+    for (i, frame) in output.iter().enumerate() {
+        let expected = source * (i + 1).min(240) as f32 / 240.0;
+        assert!(
+            frame.iter().all(|sample| (sample - expected).abs() < 1e-6),
+            "frame {i}: {frame:?}, expected {expected}"
+        );
+    }
+}
+
+#[cfg(feature = "stream-test-support")]
 #[test]
 fn seek_then_source_replacement_does_not_render_late_old_generation() {
     let _serial = serial();
@@ -3329,7 +3340,9 @@ fn seek_then_source_replacement_does_not_render_late_old_generation() {
             |_| Ok::<_, ()>(()),
         )
         .unwrap_or_else(|_| panic!("new source publication"));
+    let mut outgoing = output;
     while control.status.applied_revision.load(Acquire) != replacement {
+        outgoing = output;
         measured_render(&mut data, &mut output);
         assert!(
             std::time::Instant::now() < deadline,
@@ -3337,6 +3350,11 @@ fn seek_then_source_replacement_does_not_render_late_old_generation() {
         );
         std::thread::yield_now();
     }
+    // The old source fades to silence over 5 ms before the new one fades in,
+    // so changed audio never jumps at the cut.
+    assert!(outgoing[255][0].abs() < 0.25 / 240.0, "{:?}", outgoing[255]);
+    assert_replacement_ramp_in(&output, 0.75);
+    measured_render(&mut data, &mut output);
     assert_eq!(output, [[0.75; 2]; 256]);
     let replacement_destination = hex_engine::STREAM_PAGE_FRAMES as u64;
     let previous_position = control.status.position.load(Acquire);

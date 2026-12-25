@@ -600,7 +600,8 @@ fn device_preset_valid_native_state_can_fail_live_admission_without_mutation() {
         .prepared_revision()
         .unwrap()
         .clone();
-    // Maximum release tails overlap all 65 notes: valid state, refused density.
+    // Without global polyphony every release tail keeps its own voice, so
+    // maximum tails overlap all 65 notes: valid state, refused density.
     let mut state = before.state.project.device(device).unwrap().state().clone();
     for release in [38, 44, 50, 56] {
         // Operator 1-4 release, at its 60 s maximum.
@@ -612,6 +613,13 @@ fn device_preset_valid_native_state_can_fail_live_admission_without_mutation() {
         )
         .unwrap();
     }
+    state = hex_engine::patch_native_device_parameter_for_class(
+        NativeDeviceClass::Instrument,
+        &state,
+        ParameterId::from_static(608),
+        ParameterValue::Choice(0),
+    )
+    .unwrap();
     hex_engine::native_device_view_for_class(NativeDeviceClass::Instrument, &state)
         .expect("valid native metadata; admission is stricter");
     hex_storage::preset::save_new(

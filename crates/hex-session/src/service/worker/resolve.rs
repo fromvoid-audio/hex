@@ -33,7 +33,9 @@ impl WorkerLoop {
         match project.resolve_clip_edit_length(command) {
             Ok(None) => (request, None),
             Ok(Some(command)) => (Request::Edit(command), None),
-            Err(error) => (request, Some(error.to_string())),
+            // Keep the text a refused commit has. The editor recognizes it,
+            // for example to consolidate when a time range cannot be grouped.
+            Err(error) => (request, Some(SessionError::from(error).to_string())),
         }
     }
 }

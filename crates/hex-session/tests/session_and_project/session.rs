@@ -1177,27 +1177,16 @@ fn clip_loop_resize_preserves_audio_cycle_through_render_export_reopen_and_histo
         .unwrap();
     let resized = session.project().clone();
     let graph = session.compile().unwrap();
-    let summaries = session.audio_clip_waveforms().unwrap();
-    let accepted = &summaries[&clip];
-    assert_eq!(
-        accepted.waveform.source_frames(),
-        24,
-        "playback peaks cover the outer placement"
-    );
-    let root = accepted
-        .preview_root
-        .as_ref()
-        .expect("retained preview root");
-    assert_eq!(
-        root.waveform.source_frames(),
-        6,
-        "cycle resizing keeps the full captured root"
-    );
-    let hidden = root.waveform.peaks_for_frames(4, 6).unwrap();
+    // A raw cycle plays and draws the imported source directly, so there is no
+    // rendered copy to summarize and nothing outside the cycle is lost.
+    assert!(!session.audio_clip_waveforms().unwrap().contains_key(&clip));
+    let source = session.waveform(asset).expect("imported source peaks");
+    assert_eq!(source.source_frames(), 8);
+    let hidden = source.peaks_for_frames(6, 8).unwrap();
     assert_eq!(
         hidden[0].max,
         8000.0 / 32768.0,
-        "hidden root samples survive a shorter cycle"
+        "source samples hidden by a shorter cycle survive"
     );
     let expected: Vec<_> = (0..26)
         .map(|frame| {

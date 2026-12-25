@@ -1043,12 +1043,12 @@ fn rejected_subframe_loop_preserves_committed_graph_revision_dirty_state_and_red
                 loop_start: hex_project::BeatTime::ZERO,
                 loop_end: hex_project::BeatTime::from_raw(1),
                 looping: false,
-                length: hex_project::BeatTime::from_raw(65_538),
+                length: hex_project::MIN_CLIP_LENGTH,
             },
         )))
         .expect("set hidden one-shot source");
     let source_state = next_event(&service);
-    assert!(source_state.error.is_none());
+    assert_eq!(source_state.error, None);
 
     service
         .submit(Request::Edit(Command::from(
@@ -1097,7 +1097,7 @@ fn rejected_subframe_loop_preserves_committed_graph_revision_dirty_state_and_red
                 loop_start: hex_project::BeatTime::ZERO,
                 loop_end: hex_project::BeatTime::from_raw(1),
                 looping: true,
-                length: hex_project::BeatTime::from_raw(65_538),
+                length: hex_project::MIN_CLIP_LENGTH,
             },
         )))
         .expect("submit subframe local loop");
@@ -1106,7 +1106,9 @@ fn rejected_subframe_loop_preserves_committed_graph_revision_dirty_state_and_red
         refused
             .error
             .as_deref()
-            .is_some_and(|error| error.ends_with("midi note duration quantizes to zero frames"))
+            .is_some_and(|error| error.ends_with("midi note duration quantizes to zero frames")),
+        "{:?}",
+        refused.error
     );
     assert_eq!(refused.state.revision, saved_revision);
     assert_eq!(refused.state.project.as_ref(), &saved_project);

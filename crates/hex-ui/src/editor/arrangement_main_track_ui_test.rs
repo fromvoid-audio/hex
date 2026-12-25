@@ -739,7 +739,11 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
     };
     use hex_project::BeatTime;
     use hex_session::service::Request;
-    for (offset, tail) in [(0, 480), (137, 480), (0, 48), (137, 48)] {
+    // Both tails exceed the shortest clip of 750 frames. The narrow one is
+    // shown zoomed out, where it is about one pixel wide.
+    const WIDE: u64 = 960;
+    const NARROW: u64 = 800;
+    for (offset, tail) in [(0, WIDE), (137, WIDE), (0, NARROW), (137, NARROW)] {
         let cx = &mut cx.new_app();
         let (handle, editor, audio, midi, _files) = fixture(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -943,6 +947,14 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
                 },
             ),
         ] {
+            let viewport = Viewport {
+                length: if tail == NARROW {
+                    640_000
+                } else {
+                    viewport.length
+                },
+                ..viewport
+            };
             visual.simulate_resize(size(px(width), px(800.0)));
             editor.update(&mut visual, |v, cx| {
                 v.viewport = Some(viewport);
@@ -978,7 +990,7 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
                 assert_eq!(endpoint, grid.left());
                 assert_eq!(section_edge.left(), grid.left());
             }
-            if tail == 48 {
+            if tail == NARROW {
                 let inks = editor.read_with(&visual, |view, cx| {
                     let project = &view.state.as_ref().unwrap().project;
                     let a = project.clip(audio).unwrap();
@@ -1057,7 +1069,7 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
                                         < 0.1),
                             "actual shaped section: {bounds:?}, offset={offset}, tail={tail}"
                         );
-                    } else if tail != 48 {
+                    } else if tail != NARROW {
                         assert!(
                             visual.rendered_surface_geometry(selector).is_some(),
                             "actual painted surface: {selector}, bounds={bounds:?}, offset={offset}, tail={tail}"
@@ -1088,7 +1100,7 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
                 visual.debug_bounds("arrangement-section-0").unwrap().left()
             );
             assert!((audio_bounds.left() - projected_start).abs() <= px(0.25));
-            if tail == 480 {
+            if tail == WIDE {
                 let header = visual
                     .debug_bounds(Box::leak(
                         format!("clip-name-{}", audio.value()).into_boxed_str(),

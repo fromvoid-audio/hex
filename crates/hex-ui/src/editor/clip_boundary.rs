@@ -144,6 +144,10 @@ pub(super) struct BoundaryShell {
     pub bottom_inset: f32,
 }
 
+/// Lane fraction that outweighs the rounding noise of adding two `f32` layout
+/// lengths. It stays far below a thousandth of a pixel on any window.
+const ENDPOINT_TIE_BIAS: f32 = 2.0 * f32::EPSILON;
+
 /// Keep the time interval's layout and input bounds unchanged while painting
 /// its trailing stroke on the same physical column as the next interval.
 pub(super) fn clip_boundary_shell<T: gpui::IntoElement + gpui::Styled>(
@@ -170,12 +174,16 @@ fn boundary_shell<T: gpui::IntoElement + gpui::Styled>(
         native_leading,
         bottom_inset,
     } = shell;
+    // Layout finds the fill's right side as left plus width, and the edge from
+    // one fraction. An endpoint exactly between two device pixels rounds up,
+    // but noise in that sum can drop the fill a pixel short of its edge.
+    let fill_width = width + ENDPOINT_TIE_BIAS;
     // A sub-pixel interval may round to an empty child. Keep its paint edges
     // anchored in the lane, without giving the clip a minimum hit width.
     let (outer_left, outer_width, leading, trailing) = if native_leading {
-        (left, width, 0.0, 1.0)
+        (left, fill_width, 0.0, 1.0)
     } else {
-        body = body.left(relative(left)).w(relative(width));
+        body = body.left(relative(left)).w(relative(fill_width));
         (0.0, 1.0, left, left + width)
     };
     let hoverable = native_leading && hover != color;
