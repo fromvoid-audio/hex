@@ -278,7 +278,7 @@ fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_
     // 2. Native instruments (FM4, Vector/Operator, Sampler, Wavetable,
     //    Drum Rack gain).
     for instrument_id in [
-        "hex.instrument.fm4",
+        "hex.instrument.operator",
         "hex.instrument.operator",
         "hex.instrument.sampler",
         "hex.instrument.wavetable",

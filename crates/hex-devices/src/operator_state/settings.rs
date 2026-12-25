@@ -16,7 +16,7 @@ use super::{
     modulation, osc_env_shape, parameter, performance, pitch_env, pitch_perf, tlv_codec, tuning,
 };
 use crate::{
-    fm4::{OPERATORS, Oscillator, PreparedOperatorConfiguration, PreparedOperatorFm4, Routing},
+    fm::{OPERATORS, Oscillator, PreparedOperatorConfiguration, PreparedOperatorFm, Routing},
     operator_envelope::OperatorEnvelope,
     operator_waveform::OperatorWaveform,
 };
@@ -584,7 +584,7 @@ impl OperatorSettings {
         sample_rate: u32,
         pitch: u8,
         velocity: u8,
-    ) -> Result<PreparedOperatorFm4, DeviceContractError> {
+    ) -> Result<PreparedOperatorFm, DeviceContractError> {
         if !self.companion.standalone_supported() {
             return Err(DeviceContractError::UnsupportedProcessingClass);
         }

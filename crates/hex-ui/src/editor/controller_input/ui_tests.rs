@@ -525,7 +525,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
             .id();
         let fm4 = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
-            hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+            hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
         )
         .unwrap();
         assert!(view.enqueue(hex_session::service::Request::Edit(
@@ -1008,7 +1008,7 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
             .id();
         let fm4 = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
-            hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+            hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
         )
         .unwrap();
         assert!(view.enqueue(hex_session::service::Request::Edit(
@@ -1078,7 +1078,7 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
         let track = view.selected_track.unwrap();
         let fm4 = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
-            hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+            hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
         )
         .unwrap();
         assert!(view.enqueue(hex_session::service::Request::Edit(
@@ -1780,7 +1780,7 @@ fn mpe_pitch_support_follows_the_selected_instrument(cx: &mut gpui::TestAppConte
         ),
         (
             "fm4",
-            hex_devices::fm4::device::FM4_DEFINITION
+            hex_devices::operator_state::OPERATOR_METADATA
                 .default_state()
                 .unwrap(),
             true,

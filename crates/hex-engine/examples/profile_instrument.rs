@@ -1,9 +1,5 @@
 //! Release CPU benchmark for shared original MIDI instrument rendering.
 //! This measures the offline renderer, not an audio device, UI, or audible acceptance.
-#[cfg(feature = "instrument-test-support")]
-#[path = "profile_instrument/fm4_backend.rs"]
-mod fm4_backend;
-
 use hex_engine::{
     PreparedRevision, compile,
     playback::{Playback, PlaybackCommand},
@@ -25,9 +21,7 @@ const MEASURED_BLOCKS: usize = 3_000;
 #[derive(Clone, Copy)]
 struct Workload {
     instrument_position: usize,
-    fm4: bool,
     operator: bool,
-    four_stage_fm4: bool,
     dense_sustain: bool,
     one_note: bool,
 }
@@ -137,28 +131,6 @@ fn fixture(workload: Workload) -> Result<Project, Box<dyn Error>> {
                         hex_engine::NativeDeviceClass::Instrument,
                         DeviceTypeId::from_static("hex.instrument.operator"),
                     )?
-                } else if workload.fm4 {
-                    let mut state = hex_engine::default_native_device_state_for_class(
-                        hex_engine::NativeDeviceClass::Instrument,
-                        DeviceTypeId::from_static("hex.instrument.fm4"),
-                    )?;
-                    if workload.four_stage_fm4 {
-                        for (parameter, value) in [
-                            (14, 1.0), // operator 1 modulates operator 2
-                            (19, 1.0), // operator 2 modulates operator 3
-                            (24, 1.0), // operator 3 modulates operator 4
-                            (29, 0.0), // carrier 1 is silent
-                            (32, 1.0), // operator 4 is the audible carrier
-                        ] {
-                            state = hex_engine::patch_native_device_parameter_for_class(
-                                hex_engine::NativeDeviceClass::Instrument,
-                                &state,
-                                ParameterId::from_static(parameter),
-                                ParameterValue::Float(value),
-                            )?;
-                        }
-                    }
-                    state
                 } else {
                     hex_project::default_instrument_state()?
                 },
@@ -330,26 +302,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let forced_session_runtime = arguments
         .iter()
         .any(|argument| argument == "--session-runtime");
-    let backend = arguments
-        .iter()
-        .find_map(|argument| argument.strip_prefix("--fm4-backend="));
-    if backend.is_some_and(|backend| !matches!(backend, "inline" | "mutable")) {
-        return Err("--fm4-backend requires inline or mutable".into());
-    }
-    if backend.is_some()
-        && !(prepared_runtime
-            && forced_session_runtime
-            && arguments.iter().any(|argument| argument == "--fm4"))
-    {
-        return Err("--fm4-backend requires --fm4 --prepared-runtime --session-runtime".into());
-    }
-    #[cfg(not(feature = "instrument-test-support"))]
-    if backend.is_some() {
-        return Err("--fm4-backend requires instrument-test-support".into());
-    }
-    if let Some(backend) = backend {
-        println!("fm4_backend={backend}");
-    }
     let instrument_position = if arguments.iter().any(|argument| argument == "--gap-end") {
         2
     } else if arguments.iter().any(|argument| argument == "--ordered-gap") {
@@ -359,22 +311,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let workload = Workload {
         instrument_position,
-        fm4: arguments.iter().any(|argument| argument == "--fm4"),
         operator: arguments.iter().any(|argument| argument == "--operator"),
-        four_stage_fm4: arguments
-            .iter()
-            .any(|argument| argument == "--four-stage-fm4"),
         dense_sustain: arguments
             .iter()
             .any(|argument| argument == "--dense-sustain"),
         one_note: arguments.iter().any(|argument| argument == "--one-note"),
     };
-    if workload.four_stage_fm4 && !workload.fm4 {
-        return Err("--four-stage-fm4 requires --fm4".into());
-    }
-    if workload.operator && workload.fm4 {
-        return Err("--operator cannot be combined with --fm4 or --four-stage-fm4".into());
-    }
     let short_profile = arguments.iter().any(|argument| argument == "--short");
     let warmup_blocks = parse_profile_count(
         &arguments,
@@ -388,15 +330,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
     println!("instrument position: {instrument_position}");
     println!(
-        "instrument={} four_stage_fm4={} notes_per_track={} dense_sustain={} warmup_blocks={} measured_blocks={}",
-        if workload.operator {
-            "vector"
-        } else if workload.fm4 {
-            "fm4"
-        } else {
-            "sine"
-        },
-        workload.four_stage_fm4,
+        "instrument={} notes_per_track={} dense_sustain={} warmup_blocks={} measured_blocks={}",
+        if workload.operator { "vector" } else { "sine" },
         if workload.one_note {
             1
         } else {
@@ -411,12 +346,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let prepare_started = Instant::now();
     let prepared = prepared_runtime
         .then(|| {
-            #[cfg(feature = "instrument-test-support")]
-            if let Some(backend) = backend {
-                return fm4_backend::prepare(&editable, backend == "mutable")
-                    .map(Arc::new)
-                    .map_err(|error| error.to_string());
-            }
             PreparedRevision::prepare(
                 &editable,
                 &BTreeMap::new(),

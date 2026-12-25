@@ -75,13 +75,7 @@ fn native_mapping_overlay(
                 )
             }
     });
-    if assigned.is_none()
-        && (bank.routes().len() >= hex_project::MAX_MODULATION_ROUTES_PER_DEVICE
-            || (!is_peer
-                && is_pressure_source(bank.sources(), source.source)
-                && (!hex_engine::fm4_note_pressure_parameter_supported(parameter)
-                    || bank.routes().iter().any(|route| source.owns(route)))))
-    {
+    if assigned.is_none() && bank.routes().len() >= hex_project::MAX_MODULATION_ROUTES_PER_DEVICE {
         return None;
     }
     let accent_color = source_accent_color(&*cx, bank, source.source);
@@ -225,9 +219,7 @@ fn vst3_mapping_overlay(
     let mapping = vst3_parameters::mapping_target(view, device, row)?;
     let state = view.state.as_ref()?;
     let bank = state.project.device(device)?.modulation();
-    if !bank.sources().iter().any(|slot| source.valid_for(slot))
-        || is_pressure_source(bank.sources(), source.source)
-    {
+    if !bank.sources().iter().any(|slot| source.valid_for(slot)) {
         return None;
     }
     let assigned = bank.routes().iter().find(|route| {
@@ -736,12 +728,6 @@ pub(in crate::editor) fn vst3_route_destination(
         target,
         vst3_class: Some(class),
     })
-}
-
-pub(in crate::editor) fn is_pressure_source(sources: &[Modulator], id: ModulationSourceId) -> bool {
-    sources
-        .iter()
-        .any(|source| source.id == id && source.state.type_id() == pressure::TYPE_ID)
 }
 
 pub(in crate::editor) fn is_button_source(sources: &[Modulator], id: ModulationSourceId) -> bool {

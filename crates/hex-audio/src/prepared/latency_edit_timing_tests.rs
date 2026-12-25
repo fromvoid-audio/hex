@@ -1028,7 +1028,7 @@ fn assert_approved_cut_preserves_held_native_note(session: bool, edit: Instrumen
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_devices::fm4::device::FM4_DEFINITION
+                state: hex_devices::operator_state::OPERATOR_METADATA
                     .default_state()
                     .unwrap(),
             },

@@ -542,14 +542,6 @@ ownership_shape_case!(
     Instrument::Sine
 );
 ownership_shape_case!(
-    ownership_instrument_fm4,
-    "hex.eq",
-    0,
-    0,
-    None,
-    Instrument::Fm4
-);
-ownership_shape_case!(
     ownership_mutable_lfo,
     "hex.eq",
     TRACKS,

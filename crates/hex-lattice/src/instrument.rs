@@ -9,13 +9,13 @@
 //! sandbox or host resource lease.
 use super::{MAX_NATIVE_DEVICE_TYPES, PreparedMutableInstrumentRuntime, StereoFrame};
 use hex_lattice_contract::{
-    DeviceContractError, DeviceTypeId, ModulationSourceId, NativeDeviceMetadata, NativeDeviceState,
+    DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
 };
 use std::fmt;
 
 /// Maximum storage carried by one immutable analytic note sampler. The sampler
 /// plus its release count, sampler and continuation descriptor occupies 352 bytes on 64-bit
-/// targets. The fixed payload can hold the validated standalone FM4 kernel.
+/// targets. The fixed payload can hold a validated four-operator FM note.
 pub const ANALYTIC_NOTE_PAYLOAD_WORDS: usize = 41;
 
 /// Shared analytic instruments prepare a compact note payload against one
@@ -282,16 +282,6 @@ pub trait PreparedNativeInstrument: Send + Sync {
     ) -> Result<Option<Box<dyn PreparedMutableInstrumentRuntime>>, DeviceContractError> {
         Ok(None)
     }
-    /// Prepare the same mutable provider with one occurrence-pressure input.
-    /// A slot can collect pressure before any route is assigned. Unsupported
-    /// providers must refuse instead of silently falling back to stock playback.
-    fn prepare_mutable_note_pressure(
-        &self,
-        _source: ModulationSourceId,
-        _route: Option<crate::PreparedPressureRoute>,
-    ) -> Result<Box<dyn PreparedMutableInstrumentRuntime>, DeviceContractError> {
-        Err(DeviceContractError::UnsupportedProcessingClass)
-    }
     /// Once opted in, the control compiler keeps this device's continuation
     /// runtime across subsequent revisions, including Undo to an analytic state.
     /// New opens and never-authored devices retain ordinary capability selection.
@@ -338,12 +328,6 @@ pub trait NativeInstrumentDefinition: NativeDeviceMetadata {
     /// Control-side eligibility for a modulation bank. Receiver binding and
     /// individual destination grants are checked separately by the host.
     fn supports_modulation_bank(&self, _state: &NativeDeviceState) -> bool {
-        false
-    }
-
-    /// A dedicated per-occurrence pressure source can be prepared for
-    /// carrier mapping. Independent of ordinary MIDI expression support.
-    fn supports_pressure_mapping(&self) -> bool {
         false
     }
 

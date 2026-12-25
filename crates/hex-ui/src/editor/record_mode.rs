@@ -786,7 +786,7 @@ mod tests {
         };
         let fm4 = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
-            hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+            hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
         )
         .unwrap();
         editor
@@ -1124,7 +1124,7 @@ mod tests {
         editor.update(cx, |view, _| {
             let fm4 = hex_engine::default_native_device_state_for_class(
                 hex_engine::NativeDeviceClass::Instrument,
-                hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+                hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
             )
             .unwrap();
             assert!(
@@ -1565,7 +1565,7 @@ mod tests {
         editor.update(cx, |view, _| {
             let fm4 = hex_engine::default_native_device_state_for_class(
                 hex_engine::NativeDeviceClass::Instrument,
-                hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+                hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
             )
             .unwrap();
             assert!(

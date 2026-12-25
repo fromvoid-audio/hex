@@ -129,7 +129,7 @@ fn browser_instrument_enter_reveals_the_session_append_on_a_full_page(cx: &mut T
         );
     });
     let source = visual
-        .debug_bounds("browser-device-instrument-hex.instrument.fm4")
+        .debug_bounds("browser-device-instrument-hex.instrument.operator")
         .unwrap()
         .center();
     visual.simulate_click(source, gpui::Modifiers::default());
@@ -173,7 +173,7 @@ fn browser_instrument_enter_uses_selected_registered_state_and_single_worker_und
     .unwrap();
     let (handle, editor, original) = instrument_enter_worker_window(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    for kind in ["hex.instrument.fm4", "hex.instrument.sine"] {
+    for kind in ["hex.instrument.operator", "hex.instrument.sine"] {
         visual.run_until_parked();
         let selector = Box::leak(format!("browser-device-instrument-{kind}").into_boxed_str());
         let bounds = visual

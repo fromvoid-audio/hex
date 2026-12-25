@@ -207,7 +207,7 @@ fn native_picker_replacement_keeps_the_instrument_until_its_terminal(cx: &mut Te
     let card = Box::leak(format!("device-drop-card-{}", device.value()).into_boxed_str());
 
     open_add_picker(&editor, &mut visual);
-    visual.simulate_input("hex.instrument.fm4");
+    visual.simulate_input("hex.instrument.operator");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     let proposal = visual.debug_bounds("device-chain-loading-slot").unwrap();
@@ -226,7 +226,7 @@ fn native_picker_replacement_keeps_the_instrument_until_its_terminal(cx: &mut Te
         assert_eq!(instrument.id(), device);
         assert_eq!(
             instrument.state().type_id().as_str().unwrap(),
-            "hex.instrument.fm4"
+            "hex.instrument.operator"
         );
         assert_eq!(after.devices(), original.track(track).unwrap().devices());
     });
@@ -620,7 +620,7 @@ fn device_picker_shows_ten_global_recent_devices_filters_by_owner_and_persists(
     visual.run_until_parked();
 
     // Insert 3 devices through the `+` modal (effect, effect, instrument).
-    for query in ["hex.delay", "hex.eq", "hex.instrument.fm4"] {
+    for query in ["hex.delay", "hex.eq", "hex.instrument.operator"] {
         open_add_picker(&editor, &mut visual);
         visual.simulate_input(query);
         visual.run_until_parked();
@@ -631,7 +631,7 @@ fn device_picker_shows_ten_global_recent_devices_filters_by_owner_and_persists(
 
     let expected_first_three = [
         hex_preferences::RecentDevice::Native {
-            type_id: "hex.instrument.fm4".into(),
+            type_id: "hex.instrument.operator".into(),
         },
         hex_preferences::RecentDevice::Native {
             type_id: "hex.eq".into(),

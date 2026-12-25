@@ -1,6 +1,6 @@
 //! Sequential standalone Operator self-feedback voices.
 use super::{PreparedOperatorConfiguration, PreparedOperatorNote};
-use crate::{Invalid, SineTable, fm4::OPERATORS};
+use crate::{Invalid, SineTable, fm::OPERATORS};
 
 /// One stateful note. Process with the immutable configuration that prepared it.
 /// This compact value owns note phase data, gate age and four feedback memories.
@@ -178,7 +178,7 @@ mod tests {
     use crate::operator_waveform::{OperatorWaveform, harmonic_cap_index, prepared_bank};
     use crate::{
         PHASE_SCALE,
-        fm4::{OperatorTuning, Oscillator, Routing},
+        fm::{OperatorTuning, Oscillator, Routing},
         operator_envelope::OperatorEnvelope,
     };
 

@@ -442,7 +442,7 @@ fn generic_fm4_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAp
             track,
             class: NativeDeviceClass::Instrument,
             type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
-                "hex.instrument.fm4",
+                "hex.instrument.operator",
             )),
             before: None,
         })

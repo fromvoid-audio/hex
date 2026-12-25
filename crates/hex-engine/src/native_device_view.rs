@@ -512,10 +512,6 @@ mod tests {
             .iter()
             .find(|entry| entry.name == "sine")
             .expect("original sine instrument remains registered");
-        let fm4 = instruments
-            .iter()
-            .find(|entry| entry.name == "fm4")
-            .expect("FM4 instrument is registered");
         let operator = instruments
             .iter()
             .find(|entry| entry.name == "vector")
@@ -554,23 +550,6 @@ mod tests {
             state, before,
             "wrong-class access preserves the source bytes"
         );
-
-        let fm4_state = crate::default_native_device_state_for_class(
-            NativeDeviceClass::Instrument,
-            fm4.type_id,
-        )
-        .unwrap();
-        let fm4_view =
-            native_device_view_for_class(NativeDeviceClass::Instrument, &fm4_state).unwrap();
-        assert_eq!(fm4_view.name, "fm4");
-        assert_eq!(fm4_view.parameters.len(), 32);
-        assert_eq!(fm4_view.parameters[0].value, ParameterValue::Float(1.0));
-        assert_eq!(
-            native_device_descriptors_for_class(NativeDeviceClass::Instrument, fm4.type_id)
-                .unwrap(),
-            fm4.parameters
-        );
-        assert!(native_device_view_for_class(NativeDeviceClass::Effect, &fm4_state).is_err());
 
         let operator_state = crate::default_native_device_state_for_class(
             NativeDeviceClass::Instrument,

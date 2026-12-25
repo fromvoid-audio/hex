@@ -3078,7 +3078,7 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
         .and_then(|track| track.instrument())
         .ok_or("default instrument slot missing")?
         .id();
-    let fm4_type = DeviceTypeId::from_static("hex.instrument.fm4");
+    let fm4_type = DeviceTypeId::from_static("hex.instrument.operator");
     let fm4_default = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
         fm4_type,

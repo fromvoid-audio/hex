@@ -1,6 +1,6 @@
 //! Public parameter IDs and field enumerations for Operator.
 pub use super::automation::{FILTER_FREQUENCY, FILTER_MORPH, FILTER_RESONANCE};
-pub use crate::fm4::device::parameter::{
+pub use super::core_parameters::{
     carrier, modulation, oscillator_level, oscillator_phase, oscillator_ratio,
 };
 use hex_lattice_contract::ParameterId;

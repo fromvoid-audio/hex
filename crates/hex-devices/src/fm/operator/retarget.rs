@@ -1,6 +1,6 @@
 //! Control-prepared shared ramps for supported mutable Operator parameters.
 use super::{PreparedOperatorConfiguration, PreparedOperatorFeedbackVoice};
-use crate::{Invalid, fm4::OPERATORS};
+use crate::{Invalid, fm::OPERATORS};
 
 pub const MAX_OPERATOR_RETARGET_FRAMES: u32 = 4_096;
 

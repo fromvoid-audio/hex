@@ -20,7 +20,7 @@ PROFILES = "03 Racks hardware and modulation"
 SDK = "Hex-Device-SDK-v1-macOS-arm64"
 MODULATORS = (
     "adsr", "ahd_release", "audio_rate", "button", "buttons", "envelope_follower",
-    "lfo", "macro_four", "macro", "math", "mix", "note_counter", "note_pressure",
+    "lfo", "macro_four", "macro", "math", "mix", "note_counter",
     "note_snapshots", "ramp", "random_hold", "steps",
 )
 
@@ -54,7 +54,7 @@ def assemble(work, key, openssl):
     signing = ["--key", key, "--openssl", openssl]
     for builder, batch, count in (
         ("build_utility_candidate", AUDIO, 1), ("build_effect_candidates", AUDIO, 25),
-        ("build_synth_candidates", NOTES, 5), ("build_midi_candidates", NOTES, 8),
+        ("build_synth_candidates", NOTES, 4), ("build_midi_candidates", NOTES, 8),
     ):
         directory = work / builder
         subprocess.run([sys.executable, ROOT / "scripts" / f"{builder}.py", directory,
@@ -76,7 +76,7 @@ def assemble(work, key, openssl):
     result = subprocess.run([sdk / CHECKER, "--probe-local-kit", work / "library", *files],
                             check=True, stdout=subprocess.PIPE, text=True)
     lines = result.stdout.splitlines()
-    if len(files) != 60 or len(lines) != len(files):
+    if len(files) != 58 or len(lines) != len(files):
         raise ValueError("incomplete kit inventory")
     inventory = kit / "Publisher fingerprints.txt"
     inventory.write_text("".join(

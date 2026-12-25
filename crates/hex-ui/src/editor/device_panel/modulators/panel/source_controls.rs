@@ -40,7 +40,6 @@ pub(super) struct PanelRowCtx<'a> {
     pub(super) bank: &'a DeviceModulation,
     pub(super) selected: Option<MappingOutput>,
     pub(super) blocked_targets: &'a [ModulationSourceId],
-    pub(super) pressure_selected: bool,
     pub(super) is_effect: bool,
     pub(super) multiple: MultipleSourceFlags,
 }
@@ -106,9 +105,7 @@ impl PanelRowCtx<'_> {
             mapping,
             destination,
         } = spec;
-        let source = self
-            .selected
-            .filter(|_| !self.pressure_selected && !self.blocked_targets.is_empty())?;
+        let source = self.selected.filter(|_| !self.blocked_targets.is_empty())?;
         let route = self
             .bank
             .routes()
@@ -211,16 +208,14 @@ pub(super) fn source_row(
             .then(|| ctx.map_control(cx, source_key("map"), MappingOutput::main(source_id))),
         )
         .children(
-            (!matches!(kind, SourceKind::NotePressure)
-                && ctx.bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE)
-                .then(|| {
-                    ctx.button(
-                        cx,
-                        source_key("duplicate"),
-                        theme::text("duplicate"),
-                        Edit::DuplicateSource(source_id),
-                    )
-                }),
+            (ctx.bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE).then(|| {
+                ctx.button(
+                    cx,
+                    source_key("duplicate"),
+                    theme::text("duplicate"),
+                    Edit::DuplicateSource(source_id),
+                )
+            }),
         )
         .child(ctx.button(
             cx,
@@ -250,9 +245,6 @@ pub(super) fn source_row(
     row = append_button_and_counter_controls(ctx, cx, row, source, kind, &source_key);
     row = append_note_snapshots_controls(ctx, view, cx, row, source, kind, &source_key);
     row = append_envelope_and_step_controls(ctx, cx, row, source, kind, &source_key);
-    if matches!(kind, SourceKind::NotePressure) {
-        row = row.child(theme::text("one carrier"));
-    }
     row = append_lfo_and_follower_controls(ctx, view, cx, row, source, kind, &source_key);
     row = append_macro_and_composition_controls(ctx, view, cx, row, source, kind, &source_key);
     append_random_controls(ctx, cx, row, source, kind, &source_key)

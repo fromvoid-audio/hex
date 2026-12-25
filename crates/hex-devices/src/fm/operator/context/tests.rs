@@ -88,15 +88,9 @@ fn compact_notes_match_standalone_pcm_across_routes_gates_and_query_order() {
                 .expect("context");
             for (pitch, velocity) in [(0, 1), (60, 100), (69, 127)] {
                 let compact = context.prepare_note(pitch, velocity).expect("note");
-                let standalone = PreparedOperatorFm4::new(
-                    rate,
-                    pitch,
-                    velocity,
-                    oscillators,
-                    routing,
-                    envelopes,
-                )
-                .expect("standalone");
+                let standalone =
+                    PreparedOperatorFm::new(rate, pitch, velocity, oscillators, routing, envelopes)
+                        .expect("standalone");
                 assert_eq!(context.release_frames(), standalone.release_frames());
                 for gate in [0, 1, 16, 64, 1000, u64::MAX / 2] {
                     let mut ages: Vec<u64> = (0..256).collect();

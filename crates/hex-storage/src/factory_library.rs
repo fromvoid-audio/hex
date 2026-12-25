@@ -2,7 +2,7 @@
 //! restore/reinstall through the ordinary `.hexdevice` installer (`#3004`).
 //!
 //! # Purpose
-//! Provision all ten factory native devices (6 effects + 4 instruments)
+//! Provision all nine factory native devices (6 effects + 3 instruments)
 //! from bundled offline `.hexdevice` archives through the exact same
 //! [`DevicePackageCatalog`] atomic staging, validation, and admission pipeline
 //! used for user-dropped packages — with zero network access and zero static
@@ -36,8 +36,8 @@ use hex_lattice_contract::package_abi::{DEVICE_KIND_AUDIO_EFFECT, DEVICE_KIND_IN
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Total number of bundled factory native devices (7 audio effects + 4 instruments).
-pub const FACTORY_LIBRARY_DEVICE_COUNT: usize = 10;
+/// Total number of bundled factory native devices (6 audio effects + 3 instruments).
+pub const FACTORY_LIBRARY_DEVICE_COUNT: usize = 9;
 
 /// Static package inventory metadata describing one offline factory `.hexdevice`
 /// artifact. Carries identifiers/filenames only — never DSP code or UI state.
@@ -98,12 +98,6 @@ pub const FACTORY_LIBRARY_SPECS: [FactoryPackageSpec; FACTORY_LIBRARY_DEVICE_COU
         type_id: "hex.pkg.operator",
         display_name: "vector",
         filename: "hex.pkg.operator.hexdevice",
-        device_kind: DEVICE_KIND_INSTRUMENT,
-    },
-    FactoryPackageSpec {
-        type_id: "hex.pkg.fm4",
-        display_name: "fm4",
-        filename: "hex.pkg.fm4.hexdevice",
         device_kind: DEVICE_KIND_INSTRUMENT,
     },
     FactoryPackageSpec {

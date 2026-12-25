@@ -831,7 +831,7 @@ fn in_place_bounce_and_history_succeed_with_live_midi_input_and_audition() {
         // Operator bank on every history step. Sine would drop expression.
         let instrument_state = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
-            hex_devices::fm4::device::FM4_TYPE_ID,
+            hex_devices::operator_state::OPERATOR_TYPE_ID,
         )
         .unwrap();
 

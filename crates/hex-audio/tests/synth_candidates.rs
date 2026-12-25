@@ -75,7 +75,7 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
             package.with_static_modulation(stock).unwrap()
         } else if name == "fm4" {
             package
-                .with_control_model(&hex_devices::fm4::device::FM4_DEFINITION)
+                .with_control_model(&hex_devices::operator_state::OPERATOR_METADATA)
                 .unwrap()
         } else {
             package
@@ -284,7 +284,7 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
                 .id,
         );
         if name == "fm4" {
-            use hex_devices::fm4::device::parameter::{carrier, modulation};
+            use hex_devices::operator_state::parameter::{carrier, modulation};
             let id = carrier(1);
             compare_fm4_pressure(stock, &package, &ctx);
             let routed = package
@@ -426,7 +426,7 @@ fn compare_fm4_pressure(
     package: &InstalledPackageInstrument,
     ctx: &DevicePreparationContext<'_>,
 ) {
-    let id = hex_devices::fm4::device::parameter::carrier(1);
+    let id = hex_devices::operator_state::parameter::carrier(1);
     let native = stock.default_state().unwrap();
     let d = *stock.descriptors().iter().find(|d| d.id == id).unwrap();
     let semantics = stock
@@ -541,7 +541,7 @@ fn compare_drum_pad(modules: &str) {
     assert!(!is_supported_pad_instrument(DRUM_RACK_TYPE_ID));
     let rack = default_drum_rack_with_empty_pads(NonZeroU64::MIN, 36, 1).unwrap();
     let pad = |ty| build_pad_instrument_state(&rack, NonZeroU64::MIN, ty, None).unwrap();
-    let stock = pad(DeviceTypeId::new("hex.instrument.fm4").unwrap());
+    let stock = pad(DeviceTypeId::new("hex.instrument.operator").unwrap());
     let installed = pad(id);
     assert!(before.migrate_state(&installed).is_err());
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();

@@ -402,7 +402,7 @@ fn duplicate_native_track_keeps_foreign_processor_without_allocation() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_devices::fm4::device::Fm4Definition
+                state: hex_devices::operator_state::OPERATOR_METADATA
                     .default_state()
                     .unwrap(),
             },

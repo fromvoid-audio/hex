@@ -44,10 +44,10 @@ fn wavetable_state() -> NativeDeviceState {
     .unwrap()
 }
 
-fn fm4_state() -> NativeDeviceState {
+fn vector_state() -> NativeDeviceState {
     crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Instrument,
-        hex_devices::fm4::device::FM4_TYPE_ID,
+        hex_devices::operator_state::OPERATOR_TYPE_ID,
     )
     .unwrap()
 }
@@ -178,7 +178,7 @@ fn build_shared_source_project(
 #[test]
 fn two_branch_shared_source_rack_matches_exact_summed_pcm_bypass_removal_history_and_snapshot() {
     let sub = wavetable_state();
-    let fm4 = fm4_state();
+    let vector = vector_state();
 
     let rack_spec = InstrumentRackSpec {
         rack_id: id(10),
@@ -198,7 +198,7 @@ fn two_branch_shared_source_rack_matches_exact_summed_pcm_bypass_removal_history
                 gain: 0.4,
                 bypassed: false,
                 zone: hex_lattice::instrument_rack::InstrumentRackZone::default(),
-                state: Some(fm4.clone()),
+                state: Some(vector.clone()),
             },
         ],
     };
@@ -206,34 +206,34 @@ fn two_branch_shared_source_rack_matches_exact_summed_pcm_bypass_removal_history
 
     // Independent single-branch references sharing the exact same two contributors.
     let (sub_only_editor, _, _, _) = build_shared_source_project(sub.clone());
-    let (fm4_only_editor, _, _, _) = build_shared_source_project(fm4.clone());
+    let (vector_only_editor, _, _, _) = build_shared_source_project(vector.clone());
     let (mut rack_editor, source_id, _, _) = build_shared_source_project(rack_state.clone());
 
     let sub_rev = prepare_with_rack(sub_only_editor.project()).unwrap();
-    let fm4_rev = prepare_with_rack(fm4_only_editor.project()).unwrap();
+    let vector_rev = prepare_with_rack(vector_only_editor.project()).unwrap();
     let rack_rev = prepare_with_rack(rack_editor.project()).unwrap();
 
     let total_frames = 2_048_usize;
     let mut sub_out = vec![[0.0_f32; 2]; total_frames];
-    let mut fm4_out = vec![[0.0_f32; 2]; total_frames];
+    let mut vector_out = vec![[0.0_f32; 2]; total_frames];
     let mut rack_out = vec![[0.0_f32; 2]; total_frames];
 
     let mut sub_pb = SessionPlayback::new(sub_rev).unwrap();
     sub_pb.apply(SessionPlaybackCommand::Play).unwrap();
     sub_pb.render(&mut sub_out).unwrap();
 
-    let mut fm4_pb = SessionPlayback::new(fm4_rev).unwrap();
-    fm4_pb.apply(SessionPlaybackCommand::Play).unwrap();
-    fm4_pb.render(&mut fm4_out).unwrap();
+    let mut vector_pb = SessionPlayback::new(vector_rev).unwrap();
+    vector_pb.apply(SessionPlaybackCommand::Play).unwrap();
+    vector_pb.render(&mut vector_out).unwrap();
 
     let expected_sum: Vec<[f32; 2]> = sub_out
         .iter()
-        .zip(&fm4_out)
+        .zip(&vector_out)
         .map(|(a, b)| [a[0] * 0.6 + b[0] * 0.4, a[1] * 0.6 + b[1] * 0.4])
         .collect();
     assert!(sub_out.iter().flatten().any(|s| s.abs() > 1e-3));
-    assert!(fm4_out.iter().flatten().any(|s| s.abs() > 1e-3));
-    assert_ne!(sub_out, fm4_out);
+    assert!(vector_out.iter().flatten().any(|s| s.abs() > 1e-3));
+    assert_ne!(sub_out, vector_out);
 
     // 1. Shared-source two-branch rack matches weighted sum of both independent instruments across irregular partitions.
     let mut rack_pb = SessionPlayback::new(Arc::clone(&rack_rev)).unwrap();
@@ -358,14 +358,14 @@ fn instrument_rack_key_velocity_zones_crossfade_overlap_live_edit_and_migration_
     };
 
     let sub = wavetable_state();
-    let fm4 = fm4_state();
+    let vector = vector_state();
 
     // Shared-source project has:
     //   Contributor A: pitch 60, vel 110 at beat 0
     //   Contributor B: pitch 67, vel 95 at beat 1/64
     // Split zones:
     //   Branch 0 (Wavetable): keys 0..=63 (captures ONLY pitch 60!)
-    //   Branch 1 (FM4):         keys 64..=127 (captures ONLY pitch 67!)
+    //   Branch 1 (Vector):         keys 64..=127 (captures ONLY pitch 67!)
     let split_spec = InstrumentRackSpec {
         rack_id: id(20),
         overlap_policy: InstrumentRackOverlapPolicy::Layer,
@@ -384,13 +384,13 @@ fn instrument_rack_key_velocity_zones_crossfade_overlap_live_edit_and_migration_
                 gain: 1.0,
                 bypassed: false,
                 zone: InstrumentRackZone::hard(64, 127, 1, 127),
-                state: Some(fm4.clone()),
+                state: Some(vector.clone()),
             },
         ],
     };
 
     // Independent single-instrument reference projects:
-    //   sub_only plays ONLY pitch 60; fm4_only plays ONLY pitch 67!
+    //   sub_only plays ONLY pitch 60; vector_only plays ONLY pitch 67!
     let make_single_note_project =
         |inst: NativeDeviceState, pitch: u8, start: BeatTime, vel: u8| {
             let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
@@ -431,13 +431,13 @@ fn instrument_rack_key_velocity_zones_crossfade_overlap_live_edit_and_migration_
         };
 
     let sub_ref_editor = make_single_note_project(sub.clone(), 60, BeatTime::ZERO, 110);
-    let fm4_ref_editor = make_single_note_project(fm4.clone(), 67, beat_frac(1, 64), 95);
+    let vector_ref_editor = make_single_note_project(vector.clone(), 67, beat_frac(1, 64), 95);
     let (mut rack_editor, source_id, _, _) =
         build_shared_source_project(split_spec.encode_state().unwrap());
 
     let total_frames = 2_048_usize;
     let mut sub_out = vec![[0.0_f32; 2]; total_frames];
-    let mut fm4_out = vec![[0.0_f32; 2]; total_frames];
+    let mut vector_out = vec![[0.0_f32; 2]; total_frames];
     let mut rack_out = vec![[0.0_f32; 2]; total_frames];
 
     let mut sub_pb =
@@ -445,14 +445,14 @@ fn instrument_rack_key_velocity_zones_crossfade_overlap_live_edit_and_migration_
     sub_pb.apply(SessionPlaybackCommand::Play).unwrap();
     sub_pb.render(&mut sub_out).unwrap();
 
-    let mut fm4_pb =
-        SessionPlayback::new(prepare_with_rack(fm4_ref_editor.project()).unwrap()).unwrap();
-    fm4_pb.apply(SessionPlaybackCommand::Play).unwrap();
-    fm4_pb.render(&mut fm4_out).unwrap();
+    let mut vector_pb =
+        SessionPlayback::new(prepare_with_rack(vector_ref_editor.project()).unwrap()).unwrap();
+    vector_pb.apply(SessionPlaybackCommand::Play).unwrap();
+    vector_pb.render(&mut vector_out).unwrap();
 
     let expected_split: Vec<[f32; 2]> = sub_out
         .iter()
-        .zip(&fm4_out)
+        .zip(&vector_out)
         .map(|(a, b)| [a[0] + b[0], a[1] + b[1]])
         .collect();
 
@@ -530,12 +530,12 @@ fn nested_two_level_shared_source_instrument_rack_matches_pcm_oracle_across_live
     };
 
     let sub = wavetable_state();
-    let fm4 = fm4_state();
+    let vector = vector_state();
 
     // Depth-2 nested Instrument Rack inside ONE shared NativeSource with two contributor tracks:
     //   Outer Branch 0 (gain 0.5) -> Inner Rack (id 200):
     //     Inner Branch 0 (gain 1.0, keys 0..=63):   Wavetable (captures pitch 60!)
-    //     Inner Branch 1 (gain 1.0, keys 64..=127): FM4         (captures pitch 67!)
+    //     Inner Branch 1 (gain 1.0, keys 64..=127): Vector         (captures pitch 67!)
     //   Outer Branch 1 (gain 0.25, full range):     Wavetable (plays BOTH 60 and 67!)
     let make_nested_spec = |inner_b1_zone: InstrumentRackZone| {
         let inner = InstrumentRackSpec {
@@ -556,7 +556,7 @@ fn nested_two_level_shared_source_instrument_rack_matches_pcm_oracle_across_live
                     gain: 1.0,
                     bypassed: false,
                     zone: inner_b1_zone,
-                    state: Some(fm4.clone()),
+                    state: Some(vector.clone()),
                 },
             ],
         };
@@ -589,7 +589,7 @@ fn nested_two_level_shared_source_instrument_rack_matches_pcm_oracle_across_live
         build_shared_source_project(full_spec.encode_state().unwrap());
     assert_eq!(rack_editor.project().native_sources().len(), 1);
 
-    // Independent PCM oracle: 0.5 * (Sub(60) + FM4(67)) + 0.25 * Sub(60, 67).
+    // Independent PCM oracle: 0.5 * (Sub(60) + Vector(67)) + 0.25 * Sub(60, 67).
     let make_single_note_project =
         |inst: NativeDeviceState, pitch: u8, start: BeatTime, vel: u8| {
             let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
@@ -644,7 +644,7 @@ fn nested_two_level_shared_source_instrument_rack_matches_pcm_oracle_across_live
 
     let mut pb2 = SessionPlayback::new(
         prepare_with_rack(
-            make_single_note_project(fm4.clone(), 67, beat_frac(1, 64), 95).project(),
+            make_single_note_project(vector.clone(), 67, beat_frac(1, 64), 95).project(),
         )
         .unwrap(),
     )
@@ -682,7 +682,7 @@ fn nested_two_level_shared_source_instrument_rack_matches_pcm_oracle_across_live
     }
 
     // Live inner-branch velocity-zone edit while pitch 60 is held (frame 256 < frame 375):
-    // excludes FM4 on pitch 67 (vel 95 < 100) while keeping held pitch 60 intact with zero stuck notes!
+    // excludes Vector on pitch 67 (vel 95 < 100) while keeping held pitch 60 intact with zero stuck notes!
     let edited_spec = make_nested_spec(InstrumentRackZone::hard(64, 127, 100, 127));
     let rack_dev_id = rack_editor
         .project()
@@ -709,7 +709,7 @@ fn nested_two_level_shared_source_instrument_rack_matches_pcm_oracle_across_live
     live_b.render(&mut live_out[256..]).unwrap();
     live_b.apply(SessionPlaybackCommand::Stop).unwrap();
 
-    let expected_no_fm4: Vec<[f32; 2]> = (0..total_frames)
+    let expected_no_vector: Vec<[f32; 2]> = (0..total_frames)
         .map(|i| {
             [
                 0.5 * sub60_out[i][0] + 0.25 * sub_both_out[i][0],
@@ -717,7 +717,7 @@ fn nested_two_level_shared_source_instrument_rack_matches_pcm_oracle_across_live
             ]
         })
         .collect();
-    for (idx, (actual, expected)) in live_out.iter().zip(&expected_no_fm4).enumerate() {
+    for (idx, (actual, expected)) in live_out.iter().zip(&expected_no_vector).enumerate() {
         assert!(
             (actual[0] - expected[0]).abs() < 1e-5 && (actual[1] - expected[1]).abs() < 1e-5,
             "live nested retarget mismatch at frame {idx}: actual={actual:?} expected={expected:?}"

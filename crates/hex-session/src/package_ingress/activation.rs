@@ -248,13 +248,6 @@ fn activate(
                     device
                 } else {
                     match id.as_str() {
-                        Ok("hex.pkg.fm4.full")
-                            if device.capabilities()
-                                & hex_lattice_contract::package_abi::CAP_INSTRUMENT_MODULATION
-                                != 0 =>
-                        {
-                            device.with_control_model(&hex_devices::fm4::device::FM4_DEFINITION)
-                        }
                         Ok("hex.pkg.operator.full") => device
                             .with_control_model(&hex_devices::operator_state::OPERATOR_METADATA),
                         Ok("hex.pkg.sampler.modes") => {

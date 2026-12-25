@@ -1138,25 +1138,25 @@ fn saved_buttons_route_two_latches_independently_after_live_handoff() {
 }
 
 #[test]
-fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_base() {
-    use hex_devices::fm4::device::{FM4_DEFINITION, FM4_TYPE_ID, parameter as fm4};
+fn note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_base() {
     use hex_devices::modulation::note_snapshots;
+    use hex_devices::operator_state::{OPERATOR_METADATA, OPERATOR_TYPE_ID, parameter};
     use hex_lattice::{NativeInstrumentEvent, NativeParameterAutomation};
     use hex_lattice_contract::ParameterValue;
     use hex_project::{Project, TrackDeviceSlot};
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-    let base = FM4_DEFINITION
+    let base = OPERATOR_METADATA
         .patch_parameter(
-            &FM4_DEFINITION.default_state().unwrap(),
-            fm4::carrier(1),
-            ParameterValue::Float(0.5),
+            &OPERATOR_METADATA.default_state().unwrap(),
+            parameter::oscillator_level(1),
+            ParameterValue::Float(2.0),
         )
         .unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "fm4".into(),
+                name: "vector".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
                 state: base.clone(),
@@ -1164,7 +1164,7 @@ fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_b
         ))
         .unwrap()
     else {
-        panic!("fm4 track");
+        panic!("vector track");
     };
     let device = editor
         .project()
@@ -1177,7 +1177,7 @@ fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_b
         glide_micros: 0,
         snapshots: Vec::new(),
     };
-    // C3 (+0.25 -> 0.75), E3 (-0.25 -> 0.25) relative to base 0.50.
+    // Offsets in normalized units, relative to the base.
     settings.set_offset(60, 0, 0.25).unwrap();
     settings.set_offset(64, 0, -0.25).unwrap();
 
@@ -1195,8 +1195,8 @@ fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_b
             source,
             output: ModulationOutputId::MAIN,
             destination: ModulationDestination::Device {
-                device_type: FM4_TYPE_ID,
-                target: DeviceAutomationTarget::Parameter(fm4::carrier(1)),
+                device_type: OPERATOR_TYPE_ID,
+                target: DeviceAutomationTarget::Parameter(parameter::oscillator_level(1)),
                 vst3_class: None,
             },
             amount: ModulationAmount::new(1.0).unwrap(),
@@ -1229,9 +1229,9 @@ fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_b
     let factory = prepared_factory
         .prepare_mutable_runtime()
         .unwrap()
-        .expect("fm4 mutable runtime");
+        .expect("vector mutable runtime");
     let prepared = plan
-        .prepare_instrument(instrument.state(), &FM4_DEFINITION, factory.as_ref())
+        .prepare_instrument(instrument.state(), &OPERATOR_METADATA, factory.as_ref())
         .unwrap();
     let mut runtime = prepared.prepare().unwrap();
     let events = [
@@ -1248,13 +1248,13 @@ fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_b
         NativeInstrumentEvent::NoteOn {
             frame_offset: 3,
             occurrence_id: 2,
-            pitch: 62, // unmapped: stays latched at C3 (0.75)
+            pitch: 62, // unmapped: stays latched at C3
             velocity: 100,
         },
         NativeInstrumentEvent::NoteOn {
             frame_offset: 4,
             occurrence_id: 3,
-            pitch: 64, // E3 -> 0.25 (relative to base 0.50, not accumulating on 0.75)
+            pitch: 64, // E3 is relative to the base, not accumulated on C3
             velocity: 100,
         },
     ];
@@ -1263,7 +1263,8 @@ fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_b
     runtime
         .render_instrument_chunk(6, None, None, &events, |block| {
             for (offset, slot) in observed.iter_mut().enumerate() {
-                let Some(ParameterValue::Float(value)) = block.value_at(fm4::carrier(1), offset)
+                let Some(ParameterValue::Float(value)) =
+                    block.value_at(parameter::oscillator_level(1), offset)
                 else {
                     panic!("expected float parameter value");
                 };
@@ -1273,9 +1274,9 @@ fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_b
         })
         .unwrap();
     runtime.commit().unwrap();
-    // fm4::carrier(1) spans 0.0..=2.0, so base 0.50 is normalized 0.25:
-    // C3 (+0.25 -> normalized 0.50 -> 1.00), E3 (-0.25 -> normalized 0.00 -> 0.00).
-    let expected = [0.5, 1.0, 1.0, 1.0, 0.0, 0.0];
+    // Oscillator level spans 0.0..=8.0, so base 2.0 is normalized 0.25:
+    // C3 (+0.25 -> normalized 0.50 -> 4.0), E3 (-0.25 -> normalized 0.00 -> 0.0).
+    let expected = [2.0, 4.0, 4.0, 4.0, 0.0, 0.0];
     for (actual, expect) in observed.iter().zip(expected) {
         assert!(
             (actual - expect).abs() < 1e-3,

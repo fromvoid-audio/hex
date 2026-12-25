@@ -19,8 +19,8 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         id: parameter(1),
         label: hex_lattice_contract::ParameterLabel::from_static(labels[0]),
         kind: ParameterKind::Float {
-            min: -crate::fm4::FINE_LIMIT_HZ,
-            max: crate::fm4::FINE_LIMIT_HZ,
+            min: -crate::fm::FINE_LIMIT_HZ,
+            max: crate::fm::FINE_LIMIT_HZ,
             unit: Some("hz"),
         },
         default: ParameterValue::Float(0.0),

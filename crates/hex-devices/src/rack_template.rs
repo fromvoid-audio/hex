@@ -91,7 +91,7 @@ mod tests {
             [
                 None,
                 Some(DrumPad {
-                    instrument: "hex.instrument.fm4",
+                    instrument: "hex.instrument.operator",
                     play_note: 48,
                     effects: &effects,
                 }),
@@ -116,7 +116,7 @@ mod tests {
         for (instrument, effect) in [
             ("hex.rack.drum", "hex.utility"),
             ("hex.external_instrument", "hex.utility"),
-            ("hex.instrument.fm4", "hex.external_audio_effect"),
+            ("hex.instrument.operator", "hex.external_audio_effect"),
         ] {
             assert!(
                 drum_rack(

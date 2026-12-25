@@ -27,11 +27,11 @@ fn browser_enter_worker_selected_defaults_created_track_and_one_undo_redo() {
     let service = Service::new(48_000, 32, 0).unwrap();
     let original = event(&service).state;
     for kind in [
-        "hex.instrument.fm4",
+        "hex.instrument.operator",
         "hex.instrument.sine",
         "hex.instrument.sampler",
     ] {
-        let before = if kind == "hex.instrument.fm4" {
+        let before = if kind == "hex.instrument.operator" {
             Arc::clone(&original)
         } else {
             service.submit(Request::Undo).unwrap();
@@ -157,7 +157,7 @@ fn browser_enter_worker_refusal_preserves_active_gesture_and_history() {
     for (revision, kind) in [
         (initial.revision + 1, "hex.instrument.sine"),
         (initial.revision, "missing.instrument"),
-        (initial.revision, "hex.instrument.fm4"),
+        (initial.revision, "hex.instrument.operator"),
     ] {
         service.submit(request(revision, kind)).unwrap();
         let refused = event(&service);
@@ -180,7 +180,7 @@ fn browser_enter_worker_refusal_preserves_active_gesture_and_history() {
     assert_eq!(cancelled.state.project, initial.project);
     assert_eq!(cancelled.state.revision, initial.revision);
     service
-        .submit(request(cancelled.state.revision, "hex.instrument.fm4"))
+        .submit(request(cancelled.state.revision, "hex.instrument.operator"))
         .unwrap();
     let inserted = event(&service);
     assert!(inserted.error.is_none());

@@ -248,25 +248,6 @@ impl ModulationBlock<'_> {
     }
 }
 impl NativeParameterAutomation for ModulationBlock<'_> {
-    fn normalized_before_clamp(&self, id: ParameterId, offset: usize) -> Option<f64> {
-        if offset >= self.frames {
-            return None;
-        }
-        let index = self.program.ids.binary_search(&id).ok()?;
-        let target = self.program.targets.get(index)?;
-        let routes = target.route_start..target.route_end;
-        if routes.is_empty() {
-            return None;
-        }
-        let base = self
-            .selected_normalized(target, offset)
-            .ok()?
-            .unwrap_or(target.normalized_base);
-        let sum = self.sum_routes(routes, offset).ok()?;
-        // Further per-occurrence modulation consumes the same travel domain.
-        Some(target.position(base) + sum)
-    }
-
     fn normalized_value_at(&self, id: ParameterId, offset: usize) -> Option<f32> {
         if offset >= self.frames {
             return None;

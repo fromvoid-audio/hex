@@ -44,53 +44,32 @@ fn cached_view_retains_declared_and_undeclared_controls() {
         assert!(parameter.semantics.is_some());
     }
 
-    // Ratios and acyclic routing edges support automation even at zero depth.
-    let fm4 = &hex_devices::fm4::device::FM4_DEFINITION;
-    let state = fm4.default_state().unwrap();
-    let edge = hex_devices::fm4::device::parameter::modulation(1, 2);
-    let ratio = hex_devices::fm4::device::parameter::oscillator_ratio(1);
+    // Vector automates ratios, while its fixed routing edges stay visible
+    // without advertising automation that the instrument would reject.
+    let vector = &hex_devices::operator_state::OPERATOR_METADATA;
+    let state = vector.default_state().unwrap();
+    let edge = hex_devices::operator_state::parameter::modulation(1, 2);
+    let ratio = hex_devices::operator_state::parameter::oscillator_ratio(1);
     let view = native_device_view_for_class(NativeDeviceClass::Instrument, &state).unwrap();
-    for id in [ratio, edge] {
-        let parameter = view
-            .parameters
+    let find = |id| {
+        view.parameters
             .iter()
             .find(|p| p.descriptor.id == id)
-            .unwrap();
-        assert_eq!(
-            parameter.semantics,
-            fm4.parameter_semantics_for_state(&state, id).unwrap()
-        );
-        assert_eq!(
-            parameter.semantics.unwrap().automation,
-            ParameterAutomation::DeviceArrangementEnvelope
-        );
-        assert!(parameter.enabled);
-    }
-    let state = fm4
-        .patch_parameter(&state, edge, ParameterValue::Float(0.2))
-        .unwrap();
-    let view = native_device_view_for_class(NativeDeviceClass::Instrument, &state).unwrap();
-    let parameter = view
-        .parameters
-        .iter()
-        .find(|p| p.descriptor.id == edge)
-        .unwrap();
-    // The reverse edge would now form a cycle. Keep the control visible
-    // without advertising automation that the instrument would reject.
-    let reverse = hex_devices::fm4::device::parameter::modulation(2, 1);
-    let reverse = view
-        .parameters
-        .iter()
-        .find(|p| p.descriptor.id == reverse)
-        .unwrap();
-    assert!(reverse.semantics.is_none());
-    assert_eq!(parameter.value, ParameterValue::Float(0.2));
+            .unwrap()
+    };
+    let parameter = find(ratio);
     assert_eq!(
         parameter.semantics,
-        fm4.parameter_semantics_for_state(&state, edge).unwrap()
+        vector.parameter_semantics_for_state(&state, ratio).unwrap()
     );
-    assert!(parameter.semantics.is_some());
+    assert_eq!(
+        parameter.semantics.unwrap().automation,
+        ParameterAutomation::DeviceArrangementEnvelope
+    );
     assert!(parameter.enabled);
+    assert!(find(edge).semantics.is_none_or(|semantics| {
+        semantics.automation != ParameterAutomation::DeviceArrangementEnvelope
+    }));
 }
 #[test]
 fn dynamic_cached_semantics_never_enable_an_ineffective_eq_control() {

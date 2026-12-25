@@ -87,7 +87,7 @@ pub(super) fn slot_preview_and_value(
             "steps".into(),
             0.5,
         ),
-        SourceKind::Follower | SourceKind::AudioRate | SourceKind::NotePressure => (
+        SourceKind::Follower | SourceKind::AudioRate => (
             hex_widgets::HostSlotPreview::Level(0.5),
             kind.label().to_owned(),
             0.5,

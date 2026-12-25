@@ -2087,7 +2087,7 @@ fn arrangement_catalog_drop_routes_all_destinations_and_is_one_undo() {
             };
             let type_id = DeviceTypeId::from_static(match class {
                 NativeDeviceClass::MidiProcessor => "hex.midi.pitch",
-                NativeDeviceClass::Instrument => "hex.instrument.fm4",
+                NativeDeviceClass::Instrument => "hex.instrument.operator",
                 NativeDeviceClass::Effect => "hex.utility",
             });
             service
@@ -2206,7 +2206,7 @@ fn arrangement_catalog_drop_refuses_stale_catalog_and_captured_targets_atomicall
                     } else if refusal == 3 {
                         "hex.utility"
                     } else {
-                        "hex.instrument.fm4"
+                        "hex.instrument.operator"
                     }),
                 },
                 destination: ArrangementDeviceDestination::ExistingTrack {

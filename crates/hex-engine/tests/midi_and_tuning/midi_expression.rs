@@ -49,8 +49,8 @@ fn max_diff(a: &[[f32; 2]], b: &[[f32; 2]]) -> f32 {
 }
 
 #[test]
-fn clip_cc_pitch_bend_and_per_note_mpe_reach_fm4_and_operator() {
-    for type_name in ["hex.instrument.fm4", "hex.instrument.operator"] {
+fn clip_cc_pitch_bend_and_per_note_mpe_reach_vector() {
+    for type_name in ["hex.instrument.operator", "hex.instrument.operator"] {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
             .execute(Command::from(

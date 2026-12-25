@@ -1,7 +1,7 @@
 //! Original standalone Operator comparison; no native callback/deadline claim.
 use hex_devices::{
     SineTable,
-    fm4::{Oscillator, PreparedOperatorConfiguration, PreparedOperatorFm4, Routing},
+    fm::{Oscillator, PreparedOperatorConfiguration, PreparedOperatorFm, Routing},
     operator_envelope::OperatorEnvelope,
 };
 use std::{error::Error, hint::black_box, time::Instant};
@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let envelopes = [OperatorEnvelope::new(0.0, 1.0, 0.5, 0.005, 0.1, 0.05)?; 4];
     let context = PreparedOperatorConfiguration::new(48000, oscillators, routing, envelopes)?;
     let full: Vec<_> = (0..100)
-        .map(|i| PreparedOperatorFm4::new(48000, 60 + i % 12, 100, oscillators, routing, envelopes))
+        .map(|i| PreparedOperatorFm::new(48000, 60 + i % 12, 100, oscillators, routing, envelopes))
         .collect::<Result<_, _>>()?;
     let compact: Vec<_> = (0..100)
         .map(|i| context.prepare_note(60 + i % 12, 100))
@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     println!(
         "full note={}B; shared context={}B, compact note={}B",
-        size_of::<PreparedOperatorFm4>(),
+        size_of::<PreparedOperatorFm>(),
         size_of::<PreparedOperatorConfiguration>(),
         size_of_val(&compact[0])
     );

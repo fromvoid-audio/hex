@@ -89,7 +89,6 @@ pub(super) fn state(profile: Profile) -> Result<NativeDeviceState, DeviceContrac
             bipolar,
         }
         .encode(),
-        Profile::NotePressure {} => note_pressure::default_state(),
         Profile::NoteSnapshots {
             glide_micros,
             snapshots,

@@ -86,7 +86,7 @@ pub use meter::{
 pub use modulation::{
     ForeignModulationRoute, ForeignTargetModulationRoute, HostGainModulationRoute,
     MAX_MODULATION_BLOCK_FRAMES, MAX_MODULATION_ROUTES, MAX_MODULATION_SOURCES, ModulationBlock,
-    ModulationRoute, ModulationTarget, PreparedModulation, PreparedPressureRoute,
+    ModulationRoute, ModulationTarget, PreparedModulation,
 };
 pub use modulation_note_snapshots::MAX_NOTE_SNAPSHOT_NOTES;
 pub use modulation_ramp::ModulationRampCurve;

@@ -1,7 +1,7 @@
 //! Shared original DSP configuration with compact, independently prepared notes.
 use super::retarget::OperatorFeedbackParameters;
 use super::*;
-use crate::fm4::PreparedFmConfiguration;
+use crate::fm::PreparedFmConfiguration;
 use crate::operator_waveform::{
     OperatorWaveform, OperatorWaveformBank, harmonic_cap_index, is_canonical_harmonic_cap,
     prepared_bank,
@@ -252,9 +252,9 @@ impl PreparedOperatorConfiguration {
         pitch: u8,
         velocity: u8,
         envelopes: [OperatorEnvelope; 4],
-    ) -> Result<PreparedOperatorFm4, Invalid> {
+    ) -> Result<PreparedOperatorFm, Invalid> {
         let note = self.prepare_note(pitch, velocity)?;
-        Ok(PreparedOperatorFm4 {
+        Ok(PreparedOperatorFm {
             core: PreparedFmCore {
                 configuration: self.configuration,
                 steps: note.steps,
@@ -388,7 +388,7 @@ impl PreparedOperatorConfiguration {
         let routed = if self.all_sine {
             // Preserve the previous arithmetic and lookup path bit-for-bit.
             self.configuration
-                .routed_output::<true>(table, age_frames, &note.steps, amplitudes)
+                .routed_output(table, age_frames, &note.steps, amplitudes)
         } else if let Some(bank) = self.waveform_bank {
             let harmonic_caps = unpack_caps(note.harmonic_caps);
             self.configuration.routed_output_with_waveforms(
@@ -481,8 +481,7 @@ impl PreparedOperatorConfiguration {
         }
         let feedback = std::array::from_fn(|i| feedback[i] * previous[i]);
         let (routed, signals) = if self.all_sine {
-            configuration
-                .routed_output_with_feedback::<true>(table, 1, &phases, amplitudes, feedback)
+            configuration.routed_output_with_feedback(table, 1, &phases, amplitudes, feedback)
         } else if let Some(bank) = self.waveform_bank {
             configuration.routed_output_with_waveforms_and_feedback(
                 table,

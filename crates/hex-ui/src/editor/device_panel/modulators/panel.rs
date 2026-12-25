@@ -81,8 +81,6 @@ pub(in crate::editor) fn panel_with_targets(
     let revision = state.revision;
     let maximum_hz = f64::from(state.project.sample_rate()) * 0.5;
     let generation = view.project_generation;
-    let can_add_note_pressure =
-        hex_engine::project_device_can_add_note_pressure(&state.project, id);
     let is_midi_processor = state
         .project
         .device_location(id)
@@ -132,7 +130,6 @@ pub(in crate::editor) fn panel_with_targets(
     let mut body = div().flex().flex_col().flex_shrink_0().gap(px(3.0));
     if let Some(source) = selected
         && host_gain_available
-        && !is_pressure_source(bank.sources(), source.source)
     {
         let targets = [HostGainTarget::Input, HostGainTarget::Output]
             .into_iter()
@@ -172,8 +169,6 @@ pub(in crate::editor) fn panel_with_targets(
         .into_iter()
         .flat_map(|source| bank.source_route_ancestors(source.source))
         .collect();
-    let pressure_selected =
-        selected.is_some_and(|output| is_pressure_source(bank.sources(), output.source));
     let row_ctx = PanelRowCtx {
         device_id: id,
         maximum_hz,
@@ -182,7 +177,6 @@ pub(in crate::editor) fn panel_with_targets(
         bank,
         selected,
         blocked_targets: &blocked_targets,
-        pressure_selected,
         is_effect,
         multiple: MultipleSourceFlags::from_bank(bank),
     };
@@ -249,7 +243,7 @@ pub(in crate::editor) fn panel_with_targets(
         });
     }
     if bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE
-        && (hex_engine::device_available_modulation_outputs(device) > 0 || can_add_note_pressure)
+        && hex_engine::device_available_modulation_outputs(device) > 0
     {
         let target = AddModulatorTarget {
             generation,

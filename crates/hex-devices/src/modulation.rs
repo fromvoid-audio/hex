@@ -13,7 +13,6 @@ pub mod macro_value;
 pub mod math;
 pub mod mix;
 pub mod note_counter;
-pub mod note_pressure;
 pub mod note_snapshots;
 pub mod ramp;
 pub mod random_hold;

@@ -541,7 +541,7 @@ mod tests {
         let kit = build_pad_instrument_state(
             &empty,
             id,
-            DeviceTypeId::from_static("hex.instrument.fm4"),
+            DeviceTypeId::from_static("hex.instrument.operator"),
             Some("bell"),
         )
         .unwrap();
@@ -560,7 +560,7 @@ mod tests {
         );
         assert_eq!(trimmed.asset_references(), kit.asset_references());
         assert_eq!(pad_editor(&trimmed, id).unwrap().child, initial.child);
-        let index = 1; // FM4 operator one level
+        let index = 1; // Vector's operator one level
         let key = initial.instrument.parameters[index].descriptor.id;
         let mut edited = kit.clone();
         for change in [

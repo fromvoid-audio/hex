@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline builder for the complete 10-device Hex factory `.hexdevice` library (#3004).
 
-Compiles and packages all ten native factory devices (6 audio effects + 4 instruments)
+Compiles and packages all nine native factory devices (6 audio effects + 3 instruments)
 using the exact same `scripts/build_device_package.py` pipeline and pinned C ABI v1 header
 as any third-party package, emitting deterministic `.hexdevice` archives, receipts, and a
 `factory-library-manifest.json` index with zero network access.
@@ -104,7 +104,7 @@ FACTORY_DEVICES: list[dict[str, Any]] = [
         "device_kind": 1,
         "capabilities": EFFECT_BASE_CAPS,
     },
-    # 4 stock instruments
+    # 3 stock instruments
     {
         "source": "sine_v1.c",
         "type_id": "hex.pkg.sine",
@@ -118,14 +118,6 @@ FACTORY_DEVICES: list[dict[str, Any]] = [
         "type_id": "hex.pkg.operator",
         "display_name": "vector",
         "filename": "hex.pkg.operator.hexdevice",
-        "device_kind": 2,
-        "capabilities": SYNTH_EXPR_CAPS,
-    },
-    {
-        "source": "fm4_v1.c",
-        "type_id": "hex.pkg.fm4",
-        "display_name": "fm4",
-        "filename": "hex.pkg.fm4.hexdevice",
         "device_kind": 2,
         "capabilities": SYNTH_EXPR_CAPS,
     },

@@ -435,7 +435,7 @@ fn streamed_session_one_shot_mixes_pages_and_keeps_cold_misses_local() {
 }
 
 #[test]
-fn streamed_arrangement_audio_mixes_with_builtin_fm4_midi() {
+fn streamed_arrangement_audio_mixes_with_builtin_sine_midi() {
     let project = project_with_arrangement_midi(0, 8_192);
     let stream_asset = project
         .assets()
@@ -462,7 +462,7 @@ fn streamed_arrangement_audio_mixes_with_builtin_fm4_midi() {
                 device: instrument,
                 state: hex_engine::default_native_device_state_for_class(
                     hex_engine::NativeDeviceClass::Instrument,
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.fm4"),
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine"),
                 )
                 .unwrap(),
             },
@@ -511,17 +511,14 @@ fn streamed_arrangement_audio_mixes_with_builtin_fm4_midi() {
         let frequency = 440.0 * 2.0_f64.powf((60.0 - 69.0) / 12.0);
         let step = (frequency / f64::from(RATE) * 18_446_744_073_709_551_616.0).round() as u64;
         let turns = step.wrapping_mul(age) as f64 / 18_446_744_073_709_551_616.0;
-        let envelope = if age < 240 {
-            age as f64 / 240.0
-        } else {
-            1.0 - (age - 240) as f64 / 4_800.0 * 0.3
-        };
-        let fm4 = (((turns * std::f64::consts::TAU).sin() as f32) as f64
+        let envelope = if age < 240 { age as f64 / 240.0 } else { 1.0 };
+        let sine = (((turns * std::f64::consts::TAU).sin() as f32) as f64
             * envelope
-            * (100.0 / 127.0)) as f32;
+            * (100.0 / 127.0)
+            * 0.1) as f32;
         let mut expected = sample(age);
-        expected[0] += fm4;
-        expected[1] += fm4;
+        expected[0] += sine;
+        expected[1] += sine;
         if age < 12 {
             let resident_bed = sample(age + 2);
             expected[0] += resident_bed[0];

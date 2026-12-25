@@ -390,8 +390,8 @@ fn per_operator_velocity_is_prepared_and_matches_independent_fm_oracle() {
     let neutral = legacy_settings();
     let modern = neutral.prepare_note(48_000, 60, 83).expect("neutral note");
     let (oscillators, routing, envelopes) = neutral.kernel_parts().expect("legacy fields");
-    let legacy = PreparedOperatorFm4::new_with_tuning(
-        crate::fm4::OperatorNoteSpec {
+    let legacy = PreparedOperatorFm::new_with_tuning(
+        crate::fm::OperatorNoteSpec {
             sample_rate: 48_000,
             pitch: 60,
             velocity: 83,
@@ -881,7 +881,7 @@ fn malformed_state_reserved_feedback_and_cycles_are_refused_atomically() {
     let original = legacy_state();
     for (type_id, version, payload) in [
         (
-            crate::fm4::device::FM4_TYPE_ID,
+            DeviceTypeId::from_static("hex.instrument.wavetable"),
             1,
             original.payload().to_vec(),
         ),

@@ -399,7 +399,7 @@ fn render_voice_sample<const QUALITY_SINE: bool>(
     for subframe in 0..subframes {
         let (mut sample, previous) = factory.configuration.sample_with_waveform_sampler(
             &voice.note,
-            crate::fm4::OperatorSampleFrame {
+            crate::fm::OperatorSampleFrame {
                 amplitudes,
                 phases: voice.phases,
                 previous: voice.previous,

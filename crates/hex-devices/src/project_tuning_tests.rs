@@ -9,11 +9,7 @@ fn review_extreme_custom_tuning_refuses_unrepresentable_phase_steps() {
     // Lowest keys of a valid 3-degree, 2400-cent scale rooted at key127/10Hz.
     let hz = 10.0 * 2.0_f64.powf(-84.0);
     let mut admitted = Vec::new();
-    for kind in [
-        SINE_INSTRUMENT_TYPE_ID,
-        fm4::device::FM4_TYPE_ID,
-        operator_state::OPERATOR_TYPE_ID,
-    ] {
+    for kind in [SINE_INSTRUMENT_TYPE_ID, operator_state::OPERATOR_TYPE_ID] {
         let provider = instrument(kind, &table(hz));
         let accepted = if provider.prefers_mutable_continuation() {
             provider.validate_event_note(0, 100).is_ok()
@@ -46,11 +42,7 @@ fn instrument(kind: DeviceTypeId, table: &TuningTable) -> Box<dyn PreparedNative
 #[test]
 fn neutral_preparation_preserves_all_builtin_pcm() {
     let registry = native_instrument_registry().unwrap();
-    for kind in [
-        SINE_INSTRUMENT_TYPE_ID,
-        fm4::device::FM4_TYPE_ID,
-        operator_state::OPERATOR_TYPE_ID,
-    ] {
+    for kind in [SINE_INSTRUMENT_TYPE_ID, operator_state::OPERATOR_TYPE_ID] {
         let state = registry.default_state(kind).unwrap();
         let old = registry
             .prepare_instrument(
@@ -173,46 +165,4 @@ fn sine_custom_pitch_and_rapid_held_or_released_edits_follow_independent_phase_o
         b.sample(913, 800, &hex_lattice::EMPTY_DEVICE_RESOURCES),
         c.sample(913, 800, &hex_lattice::EMPTY_DEVICE_RESOURCES)
     );
-}
-#[test]
-fn fm4_continuation_preserves_all_oscillator_phases_and_refuses_other_law_changes() {
-    let registry = native_instrument_registry().unwrap();
-    let state = registry.default_state(fm4::device::FM4_TYPE_ID).unwrap();
-    let prepare = |state: &NativeDeviceState, hz| {
-        registry
-            .prepare_instrument(
-                state,
-                &hex_lattice::DevicePreparationContext {
-                    sample_rate: 48000,
-                    tuning: &table(hz),
-                    resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                },
-            )
-            .unwrap()
-            .prepare_note(60, 100)
-            .unwrap()
-    };
-    let a = prepare(&state, 240.0);
-    let b = prepare(&state, 333.0);
-    let continued = b.continue_from(&a, 777).unwrap();
-    for gate in [700, 9000] {
-        assert_eq!(
-            a.sample(777, gate, &hex_lattice::EMPTY_DEVICE_RESOURCES),
-            continued.sample(777, gate, &hex_lattice::EMPTY_DEVICE_RESOURCES)
-        );
-    }
-    let changed = registry
-        .patch_parameter(
-            &state,
-            hex_lattice_contract::ParameterId::from_static(3),
-            hex_lattice_contract::ParameterValue::Float(0.25),
-        )
-        .unwrap();
-    assert!(prepare(&changed, 333.0).continue_from(&a, 777).is_err());
-    let mut source = [0; hex_lattice::ANALYTIC_NOTE_PAYLOAD_WORDS];
-    source[..4].fill(1);
-    source[32] = 0x03020100;
-    let mut target = source;
-    target[32] = 0x03020200;
-    assert!(fm4::continue_fm4_note(&source, &target, 1).is_err());
 }

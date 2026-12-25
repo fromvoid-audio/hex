@@ -1,7 +1,7 @@
 //! Translate a saved device bank into a bounded device-local render declaration.
 //! Control preparation resolves stable IDs and validates real factory bindings.
 //! Prepared declarations borrow no project data and never enter project history.
-use hex_devices::modulation::{note_pressure, note_snapshots};
+use hex_devices::modulation::note_snapshots;
 use hex_lattice::{
     ForeignTargetModulationRoute, HostGainModulationRoute, MAX_MODULATION_SOURCES, ModulationRoute,
     ModulationTarget, ModulatorPreparationContext, PreparedModulation, PreparedModulationSource,
@@ -43,15 +43,6 @@ fn effect_location_supported(project: &Project, location: DeviceLocation<'_>) ->
     true
 }
 
-fn fm4_modulation_supported(source: &hex_project::NativeSource) -> bool {
-    source.receiver().is_some()
-        && hex_devices::native_instrument_registry().is_ok_and(|registry| {
-            registry
-                .definition(source.instrument().state().type_id())
-                .is_some_and(|definition| definition.supports_pressure_mapping())
-        })
-}
-
 fn instrument_note_events_supported(source: &hex_project::NativeSource) -> bool {
     source.receiver().is_some() && instrument_modulation_supported(source.instrument().state())
 }
@@ -73,45 +64,16 @@ pub fn project_device_has_modulation_note_events(project: &Project, device: Devi
     }
 }
 
-/// Remaining device-local prepared signal buffers. Occurrence pressure is
-/// owned by the instrument and does not use a bank signal buffer.
+/// Remaining device-local prepared signal buffers.
 pub fn device_available_modulation_outputs(device: &Device) -> usize {
     let used = device
         .modulation()
         .sources()
         .iter()
-        .filter(|slot| slot.enabled && slot.state.type_id() != note_pressure::TYPE_ID)
+        .filter(|slot| slot.enabled)
         .map(|slot| source_output_count(slot.state.type_id()))
         .sum::<usize>();
     MAX_MODULATION_SOURCES.saturating_sub(used)
-}
-
-/// The native note-pressure slot belongs to the FM4 source receiver. A
-/// bank with a pressure slot already owns that source identity.
-pub fn project_device_can_add_note_pressure(project: &Project, device: DeviceId) -> bool {
-    let Some(location) = project.device_location(device) else {
-        return false;
-    };
-    let (DeviceUnitClass::Instrument, DeviceOwner::Source(source)) =
-        (location.class, location.owner)
-    else {
-        return false;
-    };
-    project
-        .native_source(source)
-        .is_some_and(fm4_modulation_supported)
-        && !location
-            .device
-            .modulation()
-            .sources()
-            .iter()
-            .any(|source| source.state.type_id() == note_pressure::TYPE_ID)
-}
-
-/// FM4's per-occurrence pressure grant is limited to carrier weights.
-pub fn fm4_note_pressure_parameter_supported(parameter: ParameterId) -> bool {
-    use hex_devices::fm4::device::parameter::carrier;
-    (carrier(1)..=carrier(4)).contains(&parameter)
 }
 
 /// Whether a bound source Utility permits a verified static matrix control edit.
@@ -327,7 +289,7 @@ pub fn instrument_modulation_supported(state: &NativeDeviceState) -> bool {
         })
 }
 
-/// A receiving FM4, loaded resident Sampler or Operator using global voice
+/// A receiving loaded resident Sampler or Operator using global voice
 /// settings can modulate its authored output trim after its voices mix.
 /// Source-owned effect recipes still require neutral authored trims.
 pub fn project_device_instrument_output_modulation_supported(
@@ -452,82 +414,6 @@ pub(super) fn validate_source_owners(project: &Project) -> Result<(), Invalid> {
         }
     }
     Ok(())
-}
-
-pub(super) struct VoicePressure {
-    pub source: hex_lattice_contract::ModulationSourceId,
-    pub route: Option<hex_lattice::PreparedPressureRoute>,
-}
-
-/// Resolve the authored source on control. The instrument's prepared provider
-/// independently admits the exact descriptor and owns the per-voice reading.
-pub(super) fn prepare_voice_pressure(
-    device: &Device,
-    registry: &hex_lattice::NativeInstrumentRegistry<'_>,
-) -> Result<Option<VoicePressure>, Invalid> {
-    let bank = device.modulation();
-    let mut slots = bank
-        .sources()
-        .iter()
-        .filter(|slot| slot.state.type_id() == note_pressure::TYPE_ID);
-    let Some(slot) = slots.next() else {
-        return Ok(None);
-    };
-    let definition = registry
-        .definition(device.state().type_id())
-        .filter(|definition| definition.supports_pressure_mapping())
-        .ok_or(Invalid("note pressure requires an fm4 receiver"))?;
-    if slots.next().is_some() {
-        return Err(Invalid(
-            "one note pressure source is supported on an fm4 receiver",
-        ));
-    }
-    note_pressure::validate(&slot.state).map_err(|_| Invalid("note pressure state is invalid"))?;
-    let mut routes = bank.routes().iter().filter(|route| route.source == slot.id);
-    let Some(route) = routes.next() else {
-        return Ok(Some(VoicePressure {
-            source: slot.id,
-            route: None,
-        }));
-    };
-    if routes.next().is_some() || route.output != ModulationOutputId::MAIN {
-        return Err(Invalid("note pressure supports one carrier assignment"));
-    }
-    let ModulationDestination::Device {
-        device_type,
-        target: DeviceAutomationTarget::Parameter(parameter),
-        vst3_class: None,
-    } = route.destination
-    else {
-        return Err(Invalid("note pressure requires a carrier assignment"));
-    };
-    let invalid_target = || Invalid("note pressure carrier is unsupported");
-    if device_type != device.state().type_id() || !fm4_note_pressure_parameter_supported(parameter)
-    {
-        return Err(invalid_target());
-    }
-    let descriptor = definition
-        .descriptors_for_state(device.state())
-        .map_err(|_| invalid_target())?
-        .iter()
-        .find(|descriptor| descriptor.id == parameter)
-        .copied()
-        .ok_or_else(invalid_target)?;
-    let semantics =
-        hex_lattice_contract::validated_parameter_semantics(definition, device.state(), parameter)
-            .map_err(|_| invalid_target())?
-            .ok_or_else(invalid_target)?;
-    let prepared = hex_lattice::PreparedPressureRoute::new(
-        descriptor,
-        semantics,
-        route.amount.get(),
-        [route.range.start.get(), route.range.end.get()],
-    )
-    .map_err(|_| invalid_target())?;
-    Ok(Some(VoicePressure {
-        source: slot.id,
-        route: (slot.enabled && route.enabled).then_some(prepared),
-    }))
 }
 
 /// Sorted continuous raw VST3 parameter IDs and their consistent VST3 class ID.

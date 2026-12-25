@@ -117,10 +117,9 @@ fn sampler(project: &Project) -> hex_lattice::PreparedAnalyticNote {
 }
 #[test]
 fn arrangement_session_and_reused_banks_follow_custom_pitch_and_carried_release_law() {
-    for kind in [
-        hex_devices::SINE_INSTRUMENT_TYPE_ID,
-        hex_devices::fm4::device::FM4_TYPE_ID,
-    ] {
+    // Vector's tuned pitch is measured in native_tuning_coverage.
+    {
+        let kind = hex_devices::SINE_INSTRUMENT_TYPE_ID;
         for short in [false, true] {
             for session in [false, true] {
                 let (p0, clip) = fixture(kind, short);

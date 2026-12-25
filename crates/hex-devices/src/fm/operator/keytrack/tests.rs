@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    fm4::{Oscillator, PreparedOperatorConfiguration, Routing, SineTable},
+    fm::{Oscillator, PreparedOperatorConfiguration, Routing, SineTable},
     operator_envelope::OperatorEnvelope,
 };
 

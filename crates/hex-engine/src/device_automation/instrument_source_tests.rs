@@ -1,4 +1,4 @@
-//! Metadata and ownership admission for FM4 source parameters.
+//! Metadata and ownership admission for instrument source parameters.
 use super::*;
 use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{
@@ -10,10 +10,10 @@ fn fixture() -> (Editor, hex_project::TrackId, hex_project::DeviceId) {
     let Created::Track(track) = editor
         .execute(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "fm4 source".into(),
+                name: "vector source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_devices::fm4::device::FM4_DEFINITION
+                state: hex_devices::operator_state::OPERATOR_METADATA
                     .default_state()
                     .unwrap(),
             },
@@ -33,7 +33,7 @@ fn fixture() -> (Editor, hex_project::TrackId, hex_project::DeviceId) {
         .execute(Command::from(
             hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device,
-                parameter: ParameterId::from_static(29),
+                parameter: ParameterId::from_static(2),
                 points: vec![point(BeatTime::ZERO, 0.75)],
             },
         ))
@@ -48,10 +48,10 @@ fn point(beat: BeatTime, value: f32) -> AutomationPoint {
     }
 }
 #[test]
-fn production_source_admission_allows_oscillator_levels_phases_and_carriers() {
+fn production_source_admission_allows_oscillator_ratios_and_levels() {
     let (mut editor, _, device) = fixture();
     crate::device_automation::validate_project(editor.project()).unwrap();
-    for id in [2, 3, 5, 6, 8, 9, 11, 12, 29, 30, 31, 32] {
+    for id in [1, 2, 4, 5, 7, 8, 10, 11] {
         assert!(crate::project_device_automation_target_supported(
             editor.project(),
             device,
@@ -63,17 +63,11 @@ fn production_source_admission_allows_oscillator_levels_phases_and_carriers() {
             ParameterId::from_static(id),
         ));
     }
-    for id in [1, 33, 36] {
-        assert!(crate::project_device_automation_target_supported(
-            editor.project(),
-            device,
-            hex_lattice_contract::DeviceAutomationTarget::Parameter(ParameterId::from_static(id))
-        ));
-    }
+    // The oscillator phase is authored state without an automation grant.
     assert!(!crate::project_device_automation_target_supported(
         editor.project(),
         device,
-        hex_lattice_contract::DeviceAutomationTarget::Parameter(ParameterId::from_static(28))
+        hex_lattice_contract::DeviceAutomationTarget::Parameter(ParameterId::from_static(3))
     ));
     for target in [
         hex_lattice_contract::DeviceAutomationTarget::HostInputGain,
@@ -89,7 +83,7 @@ fn production_source_admission_allows_oscillator_levels_phases_and_carriers() {
         .execute(Command::from(
             hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device,
-                parameter: ParameterId::from_static(28),
+                parameter: ParameterId::from_static(3),
                 points: vec![point(BeatTime::ZERO, 0.5)],
             },
         ))
@@ -98,10 +92,10 @@ fn production_source_admission_allows_oscillator_levels_phases_and_carriers() {
 }
 
 #[test]
-fn admitted_effects_preserve_fm4_lanes_and_unbinding_leaves_them_dormant() {
+fn admitted_effects_preserve_instrument_lanes_and_unbinding_leaves_them_dormant() {
     let (mut editor, track, instrument) = fixture();
     let source = editor.project().track(track).unwrap().source_id().unwrap();
-    let target = DeviceAutomationTarget::Parameter(ParameterId::from_static(29));
+    let target = DeviceAutomationTarget::Parameter(ParameterId::from_static(2));
     let original = editor
         .project()
         .device(instrument)
@@ -160,8 +154,8 @@ fn admitted_effects_preserve_fm4_lanes_and_unbinding_leaves_them_dormant() {
 }
 
 #[test]
-fn fm4_automation_does_not_admit_an_unsupported_source_chain() {
-    let fm4 = hex_devices::fm4::device::FM4_DEFINITION
+fn instrument_automation_does_not_admit_an_unsupported_source_chain() {
+    let vector = hex_devices::operator_state::OPERATOR_METADATA
         .default_state()
         .unwrap();
     let utility = hex_devices::utility::UTILITY_DEFINITION
@@ -170,9 +164,9 @@ fn fm4_automation_does_not_admit_an_unsupported_source_chain() {
     let limiter = hex_devices::limiter::DEFINITION.default_state().unwrap();
     let foreign = NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, vec![]).unwrap();
     for (devices, instrument_index) in [
-        (vec![utility, fm4.clone()], 1),
-        (vec![fm4.clone(), limiter], 0),
-        (vec![fm4.clone(), foreign], 0),
+        (vec![utility, vector.clone()], 1),
+        (vec![vector.clone(), limiter], 0),
+        (vec![vector.clone(), foreign], 0),
     ] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::NativeSource(source) = editor
@@ -215,7 +209,7 @@ fn fm4_automation_does_not_admit_an_unsupported_source_chain() {
             .unwrap()
             .instrument()
             .id();
-        let target = DeviceAutomationTarget::Parameter(ParameterId::from_static(29));
+        let target = DeviceAutomationTarget::Parameter(ParameterId::from_static(2));
         assert!(!crate::project_device_automation_target_supported(
             editor.project(),
             instrument,
@@ -231,21 +225,10 @@ fn fm4_automation_does_not_admit_an_unsupported_source_chain() {
 }
 
 #[test]
-fn capability_driven_instrument_automation_supports_operator_wavetable_drum_rack_and_fm4() {
+fn capability_driven_instrument_automation_supports_operator_wavetable_and_drum_rack() {
     use hex_lattice_contract::NativeDeviceMetadata;
 
     let instruments: Vec<(NativeDeviceState, Vec<ParameterId>)> = vec![
-        (
-            hex_devices::fm4::device::FM4_DEFINITION
-                .default_state()
-                .unwrap(),
-            vec![
-                hex_devices::fm4::device::parameter::oscillator_ratio(1),
-                hex_devices::fm4::device::parameter::modulation(1, 2),
-                hex_devices::fm4::device::parameter::ATTACK,
-                hex_devices::fm4::device::parameter::RELEASE,
-            ],
-        ),
         (
             hex_devices::operator_state::OPERATOR_METADATA
                 .default_state()

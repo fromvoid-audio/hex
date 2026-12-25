@@ -6743,7 +6743,7 @@ fn resident_picker_replacement_cancels_the_exact_queued_graph() {
         revision: seeded.state.revision,
         track,
         class,
-        type_id: DeviceTypeId::from_static("hex.instrument.fm4"),
+        type_id: DeviceTypeId::from_static("hex.instrument.operator"),
         placement: TrackCatalogPlacement::ReplaceInstrument(instrument),
         control: Arc::clone(&control),
     });

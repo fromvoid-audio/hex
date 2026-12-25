@@ -15,7 +15,6 @@ use hex_lattice_contract::{
 pub(crate) struct FrozenParameters {
     ids: Vec<ParameterId>,
     values: Vec<Option<ParameterValue>>,
-    unclamped_target: Option<(ParameterId, f64)>,
     ready: bool,
 }
 impl FrozenParameters {
@@ -83,9 +82,6 @@ impl FrozenParameters {
             .get_mut(..self.ids.len())
             .ok_or(MutableInstrumentRuntimeError::Budget)?;
         pair.copy_committed_parameter_targets(&self.ids, output)
-            .map_err(map_runtime_error)?;
-        pair.committed_unclamped_modulation_target()
-            .map(|_| ())
             .map_err(map_runtime_error)
     }
     fn capture(
@@ -95,28 +91,17 @@ impl FrozenParameters {
         if self.ids.is_empty() {
             return Ok(());
         }
-        let unclamped_target = pair
-            .committed_unclamped_modulation_target()
-            .map_err(map_runtime_error)?;
         pair.copy_committed_parameter_targets(&self.ids, &mut self.values)
             .map_err(map_runtime_error)?;
-        self.unclamped_target = unclamped_target;
         self.ready = true;
         Ok(())
     }
     pub(super) fn reset(&mut self) {
         self.values.fill(None);
-        self.unclamped_target = None;
         self.ready = false;
     }
 }
 impl NativeParameterAutomation for FrozenParameters {
-    fn normalized_before_clamp(&self, parameter: ParameterId, _: usize) -> Option<f64> {
-        self.unclamped_target
-            .filter(|(id, _)| *id == parameter)
-            .map(|(_, value)| value)
-    }
-
     fn parameter_ids(&self) -> &[ParameterId] {
         &self.ids
     }
@@ -291,7 +276,7 @@ mod tests {
         let instrument = registry
             .prepare_instrument(
                 &registry
-                    .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
+                    .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)
                     .unwrap(),
                 &hex_lattice::DevicePreparationContext {
                     sample_rate: 48000,
@@ -302,11 +287,12 @@ mod tests {
             .unwrap();
         let factory = instrument.prepare_mutable_runtime().unwrap().unwrap();
         let mut runtime = MutableInstrumentTrackRuntime::new(factory.as_ref(), 48000).unwrap();
-        // FM4 reserves only the four diagonal modulation routes for self-feedback.
-        let expected_ids: Vec<_> = (1..=36)
-            .filter(|id| !matches!(id, 13 | 18 | 23 | 28))
-            .map(ParameterId::from_static)
+        let expected_ids: Vec<_> = factory
+            .parameter_automation_descriptors()
+            .iter()
+            .map(|parameter| parameter.id)
             .collect();
+        assert!(!expected_ids.is_empty());
         let expected_bytes = FrozenParameters::quote(expected_ids.len()).unwrap();
         assert_eq!(runtime.frozen_parameters.ids, expected_ids);
         assert_eq!(

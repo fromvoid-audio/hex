@@ -252,14 +252,6 @@ impl NativeParameterAutomation for TransientBatchAutomation<'_> {
         &self.ids[..self.ids_len]
     }
 
-    fn normalized_before_clamp(&self, parameter: ParameterId, offset: usize) -> Option<f64> {
-        if self.override_for(parameter).is_some() {
-            return None;
-        }
-        self.upstream
-            .and_then(|u| u.normalized_before_clamp(parameter, offset))
-    }
-
     fn has_sample_rate_modulation(&self, parameter: ParameterId) -> bool {
         self.override_for(parameter).is_none()
             && self

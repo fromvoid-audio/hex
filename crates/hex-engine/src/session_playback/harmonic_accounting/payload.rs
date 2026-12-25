@@ -1,5 +1,5 @@
 use crate::mutable_instrument::MutableOccurrence;
-use hex_devices::{SineTable, fm4::PreparedOperatorConfiguration};
+use hex_devices::{SineTable, fm::PreparedOperatorConfiguration};
 use hex_lattice::{
     NativeInstrumentRuntimePair, NativeOwnedInstrumentRuntimePair,
     analytic::AnalyticContinuationFormat,

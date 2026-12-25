@@ -1,12 +1,11 @@
 //! Original Operator control state and registered shared-context instrument.
 //!
 //! Versioned state preserves every earlier prefix and appends fixed controls.
-//! The old FM4 device keeps its separate type, state layout and global ADSR.
 #[cfg(test)]
-use crate::fm4::PreparedOperatorFm4;
+use crate::fm::PreparedOperatorFm;
 use crate::{
     SineTable,
-    fm4::{OPERATORS, PreparedOperatorConfiguration, PreparedOperatorNote},
+    fm::{OPERATORS, PreparedOperatorConfiguration, PreparedOperatorNote},
     operator_envelope::OperatorEnvelope,
     operator_waveform::OperatorWaveform,
 };
@@ -46,6 +45,7 @@ const WAVEFORM_STATE_VERSION: u32 = 2;
 pub mod algorithms;
 mod automation;
 mod companion;
+mod core_parameters;
 mod descriptors;
 mod enable;
 mod enable_continuation;

@@ -932,7 +932,7 @@ fn fm4_browser_drop_admits_builtin_instrument_in_fixed_panel(cx: &mut TestAppCon
         .expect("fixed device panel");
     assert_eq!(panel_before.size.height, px(207.0));
     let source = visual
-        .debug_bounds("browser-device-instrument-hex.instrument.fm4")
+        .debug_bounds("browser-device-instrument-hex.instrument.operator")
         .expect("registered FM4 browser entry after sine");
     let down = point(
         source.origin.x + source.size.width / 2.0,
@@ -975,7 +975,7 @@ fn fm4_browser_drop_admits_builtin_instrument_in_fixed_panel(cx: &mut TestAppCon
             .and_then(|state| state.project.track(track))
             .and_then(|track| track.instrument())
             .is_some_and(|instrument| {
-                instrument.state().type_id().as_str() == Ok("hex.instrument.fm4")
+                instrument.state().type_id().as_str() == Ok("hex.instrument.operator")
             })
     });
     visual.run_until_parked();
@@ -991,7 +991,7 @@ fn fm4_browser_drop_admits_builtin_instrument_in_fixed_panel(cx: &mut TestAppCon
             .unwrap();
         assert_eq!(
             instrument.state().type_id().as_str(),
-            Ok("hex.instrument.fm4")
+            Ok("hex.instrument.operator")
         );
         instrument.id()
     });

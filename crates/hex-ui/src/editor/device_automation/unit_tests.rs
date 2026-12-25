@@ -115,7 +115,7 @@ fn receiving_fm4_exposes_granted_assignments_and_retires_unrouted_targets() {
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_engine::default_native_device_state_for_class(
                     NativeDeviceClass::Instrument,
-                    DeviceTypeId::from_static("hex.instrument.fm4"),
+                    DeviceTypeId::from_static("hex.instrument.operator"),
                 )
                 .unwrap(),
             },

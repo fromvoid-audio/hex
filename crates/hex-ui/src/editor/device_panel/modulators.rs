@@ -21,7 +21,6 @@ use hex_devices::modulation::macro_value as manual;
 use hex_devices::modulation::math;
 use hex_devices::modulation::mix;
 use hex_devices::modulation::note_counter;
-use hex_devices::modulation::note_pressure as pressure;
 use hex_devices::modulation::note_snapshots;
 use hex_devices::modulation::ramp;
 use hex_devices::modulation::random_hold as random;
@@ -43,7 +42,6 @@ enum SourceKind {
     MacroFour,
     Random,
     AudioRate,
-    NotePressure,
     Button,
     Math,
     Buttons,
@@ -58,14 +56,13 @@ enum SourceKind {
 }
 
 impl SourceKind {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 17] = [
         Self::Lfo,
         Self::Follower,
         Self::Macro,
         Self::MacroFour,
         Self::Random,
         Self::AudioRate,
-        Self::NotePressure,
         Self::Button,
         Self::Math,
         Self::Buttons,
@@ -87,7 +84,6 @@ impl SourceKind {
             macro_four::TYPE_ID => Some(SourceKind::MacroFour),
             random::TYPE_ID => Some(SourceKind::Random),
             audio_rate::TYPE_ID => Some(SourceKind::AudioRate),
-            pressure::TYPE_ID => Some(SourceKind::NotePressure),
             manual_button::TYPE_ID => Some(SourceKind::Button),
             math::TYPE_ID => Some(SourceKind::Math),
             buttons::TYPE_ID => Some(SourceKind::Buttons),
@@ -111,7 +107,6 @@ impl SourceKind {
             Self::MacroFour => "macro-4",
             Self::Random => "random",
             Self::AudioRate => "audio rate",
-            Self::NotePressure => "note pressure",
             Self::Button => "button",
             Self::Math => "math",
             Self::Buttons => "buttons",
@@ -128,7 +123,6 @@ impl SourceKind {
 
     fn required_outputs(self) -> usize {
         match self {
-            Self::NotePressure => 0,
             Self::MacroFour => macro_four::VALUE_PARAMETERS.len(),
             Self::Buttons => buttons::OUTPUT_COUNT,
             Self::NoteSnapshots => note_snapshots::OUTPUT_COUNT,
@@ -144,7 +138,6 @@ impl SourceKind {
             Self::Lfo => lfo::Settings::default().encode(),
             Self::Follower => follower::Settings::default().encode(),
             Self::AudioRate => audio_rate::default_state(),
-            Self::NotePressure => pressure::default_state(),
             Self::Button => manual_button::encode(false),
             Self::Math => math::Settings::default().encode(),
             Self::Buttons => buttons::Settings::default().encode(),
@@ -217,7 +210,6 @@ pub(super) fn source_supports_daw_wide_targets(slot: &Modulator) -> bool {
         slot.state.type_id(),
         follower::TYPE_ID
             | audio_rate::TYPE_ID
-            | pressure::TYPE_ID
             | note_counter::TYPE_ID
             | note_snapshots::TYPE_ID
             | ramp::TYPE_ID
@@ -508,9 +500,6 @@ fn open_add_menu(
         .or_else(|| window.focused(cx));
     let focus = cx.focus_handle();
     window.focus(&focus);
-    let allow_note_pressure = view.state.as_ref().is_some_and(|state| {
-        hex_engine::project_device_can_add_note_pressure(&state.project, target.device)
-    });
     let allow_note_events = view.state.as_ref().is_some_and(|state| {
         hex_engine::project_device_has_modulation_note_events(&state.project, target.device)
     });
@@ -533,7 +522,6 @@ fn open_add_menu(
         .filter(|(_, choice)| choice.kind.required_outputs() <= outputs_available)
         .filter(|(_, choice)| match choice.kind {
             SourceKind::Follower | SourceKind::AudioRate => allow_audio_input,
-            SourceKind::NotePressure => allow_note_pressure,
             SourceKind::NoteCounter
             | SourceKind::NoteSnapshots
             | SourceKind::Ramp

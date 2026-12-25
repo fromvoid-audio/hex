@@ -33,7 +33,7 @@ fn removing_a_held_vector_fades_its_original_pcm_and_keeps_the_bed() {
 fn removing_a_held_fm4_fades_its_original_pcm_and_keeps_the_bed() {
     let state = hex_engine::default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::fm4::device::FM4_TYPE_ID,
+        hex_devices::operator_state::OPERATOR_TYPE_ID,
     )
     .unwrap();
     assert_held_instrument_removal(|_| (state, ResidentDeviceAssets::default()));
@@ -262,7 +262,7 @@ fn removing_a_routed_instrument_with_effect_and_shared_return_fades_cleanly_with
     )]);
     let fm4_state = hex_engine::default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::fm4::device::FM4_TYPE_ID,
+        hex_devices::operator_state::OPERATOR_TYPE_ID,
     )
     .unwrap();
     let Created::Track(inst_track) = editor
@@ -418,7 +418,7 @@ fn removing_a_live_keyboard_instrument_fades_held_notes_and_keeps_the_bed_withou
     )]);
     let fm4_state = hex_engine::default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::fm4::device::FM4_TYPE_ID,
+        hex_devices::operator_state::OPERATOR_TYPE_ID,
     )
     .unwrap();
     let Created::Track(inst_track) = editor

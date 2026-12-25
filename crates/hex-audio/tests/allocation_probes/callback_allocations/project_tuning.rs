@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn builtin_fm4_and_operator_custom_tuning_handoff_and_release_allocate_nothing() {
     for kind in [
-        "hex.instrument.fm4",
+        "hex.instrument.operator",
         "hex.instrument.operator",
         "hex.instrument.dyadra",
     ] {

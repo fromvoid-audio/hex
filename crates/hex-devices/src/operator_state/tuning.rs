@@ -1,6 +1,6 @@
 //! Version-3 tuning suffix, independent of the legacy float/waveform prefix.
 use super::*;
-use crate::fm4::OperatorTuning;
+use crate::fm::OperatorTuning;
 
 pub(super) const BYTES: usize = OPERATORS * 12;
 const FIRST_ID: u32 = 62;
@@ -144,7 +144,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; OPERATORS * 3] {
         "op4 freq",
         "op4 multi",
     ];
-    let mut output = [crate::fm4::device::PARAMETERS[0]; OPERATORS * 3];
+    let mut output = [super::core_parameters::PARAMETERS[0]; OPERATORS * 3];
     let mut index = 0;
     while index < output.len() {
         let field = index % 3;

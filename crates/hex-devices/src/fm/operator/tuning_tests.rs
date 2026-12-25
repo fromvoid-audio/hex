@@ -108,7 +108,7 @@ fn mixed_ratio_and_fixed_notes_match_standalone_and_original_frequency_math() {
     let table = SineTable::new();
     for pitch in [57, 69, 81] {
         let note = context.prepare_note(pitch, 127).expect("note");
-        let standalone = PreparedOperatorFm4::new_with_tuning(
+        let standalone = PreparedOperatorFm::new_with_tuning(
             OperatorNoteSpec {
                 sample_rate: 48_000,
                 pitch,

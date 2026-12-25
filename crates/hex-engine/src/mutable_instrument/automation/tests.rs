@@ -4,10 +4,10 @@ use hex_lattice_contract::ParameterId;
 use hex_project::{Command, Created, Editor, Project};
 
 const IDS: [ParameterId; 4] = [
-    ParameterId::from_static(29),
-    ParameterId::from_static(30),
-    ParameterId::from_static(31),
-    ParameterId::from_static(32),
+    ParameterId::from_static(2),
+    ParameterId::from_static(5),
+    ParameterId::from_static(8),
+    ParameterId::from_static(11),
 ];
 struct Values;
 impl NativeParameterAutomation for Values {
@@ -16,7 +16,7 @@ impl NativeParameterAutomation for Values {
     }
     fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
         Some(ParameterValue::Float(
-            ((offset / 53 + id.value() as usize) % 3) as f32 * 0.4 - 0.4,
+            ((offset / 53 + id.value() as usize) % 3) as f32 * 0.4,
         ))
     }
 }
@@ -44,7 +44,7 @@ fn factory() -> Box<dyn PreparedMutableInstrumentRuntime> {
     registry
         .prepare_instrument(
             &registry
-                .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
+                .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)
                 .unwrap(),
             &hex_lattice::DevicePreparationContext {
                 sample_rate: 48000,
@@ -130,7 +130,7 @@ fn gain(id: u64) -> NativeInstrumentOccurrenceGain {
 }
 
 #[test]
-fn real_fm4_streams_follow_volume_subdivisions_partitions_and_base_restoration() {
+fn instrument_streams_follow_volume_subdivisions_partitions_and_base_restoration() {
     let factory = factory();
     let mut oracle =
         NativeInstrumentRuntimePair::new(factory.as_ref(), runtime_limits(48000).unwrap()).unwrap();

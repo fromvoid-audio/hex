@@ -1,5 +1,5 @@
 //! Exercise the real FM4 mutable pair with the same borrowed compositor used by effects.
-use hex_devices::fm4::device::{FM4_DEFINITION, parameter};
+use hex_devices::operator_state::{OPERATOR_METADATA, parameter};
 use hex_lattice::{
     DevicePreparationContext, EMPTY_DEVICE_RESOURCES, LfoWaveform, ModulationRoute,
     ModulationSourceId, ModulationTarget, NativeInstrumentDefinition, NativeInstrumentEvent,
@@ -72,11 +72,11 @@ fn exercise_fm4_sample_routes(targets: Fm4Targets) {
             (ids[1], ParameterValue::Float(weights[1])),
         ])
         .unwrap();
-        FM4_DEFINITION.patch_parameters(state, &snapshot).unwrap()
+        OPERATOR_METADATA.patch_parameters(state, &snapshot).unwrap()
     };
-    let mut original = FM4_DEFINITION.default_state().unwrap();
+    let mut original = OPERATOR_METADATA.default_state().unwrap();
     if !matches!(targets, Fm4Targets::Carriers) {
-        original = FM4_DEFINITION
+        original = OPERATOR_METADATA
             .patch_parameter(
                 &original,
                 parameter::modulation(2, 1),
@@ -90,12 +90,12 @@ fn exercise_fm4_sample_routes(targets: Fm4Targets) {
         [0.5; 2]
     };
     let state = patch(&original, base);
-    let factory = FM4_DEFINITION
+    let factory = OPERATOR_METADATA
         .prepare_carrier_runtime(&state, &context)
         .unwrap();
-    for descriptor in FM4_DEFINITION.descriptors() {
+    for descriptor in OPERATOR_METADATA.descriptors() {
         let metadata =
-            validated_parameter_semantics(&FM4_DEFINITION, &state, descriptor.id).unwrap();
+            validated_parameter_semantics(&OPERATOR_METADATA, &state, descriptor.id).unwrap();
         let prepared = factory.parameter_modulation_semantics(descriptor.id);
         let mapped = metadata.filter(|s| s.modulation == ParameterModulation::SampleRate);
         assert_eq!(prepared, mapped, "{:?}", descriptor.id);
@@ -120,7 +120,7 @@ fn exercise_fm4_sample_routes(targets: Fm4Targets) {
             .find(|d| d.id == id)
             .unwrap(),
         semantics: factory.parameter_modulation_semantics(id).unwrap(),
-        base: FM4_DEFINITION.read_parameter(&state, id).unwrap(),
+        base: OPERATOR_METADATA.read_parameter(&state, id).unwrap(),
     });
     let routes = std::array::from_fn::<_, 2, _>(|index| ModulationRoute {
         source: 0,
@@ -153,7 +153,7 @@ fn exercise_fm4_sample_routes(targets: Fm4Targets) {
     .unwrap();
     let note = |weights: [f32; 2]| {
         let authored = patch(&state, weights);
-        FM4_DEFINITION
+        OPERATOR_METADATA
             .prepare_instrument(&authored, &context)
             .unwrap()
             .prepare_note(60, 127)
@@ -232,7 +232,7 @@ fn exercise_fm4_sample_routes(targets: Fm4Targets) {
     );
     for (id, value) in ids.into_iter().zip(base) {
         assert_eq!(
-            FM4_DEFINITION.read_parameter(&state, id).unwrap(),
+            OPERATOR_METADATA.read_parameter(&state, id).unwrap(),
             ParameterValue::Float(value)
         );
     }
@@ -241,7 +241,7 @@ fn exercise_fm4_sample_routes(targets: Fm4Targets) {
 #[test]
 fn fm4_saved_bank_renders_and_hands_off_through_the_callback_without_allocation() {
     probe_saved_instrument_bank(
-        FM4_DEFINITION.default_state().unwrap(),
+        OPERATOR_METADATA.default_state().unwrap(),
         hex_project::DeviceAutomationTarget::Parameter(parameter::carrier(1)),
     );
 }
@@ -249,7 +249,7 @@ fn fm4_saved_bank_renders_and_hands_off_through_the_callback_without_allocation(
 #[test]
 fn fm4_output_trim_renders_handoffs_and_detaches_without_callback_allocations() {
     probe_saved_instrument_bank(
-        FM4_DEFINITION.default_state().unwrap(),
+        OPERATOR_METADATA.default_state().unwrap(),
         hex_project::DeviceAutomationTarget::HostOutputGain,
     );
 }
@@ -291,7 +291,7 @@ fn operator_output_trim_renders_handoffs_and_detaches_without_callback_allocatio
 #[test]
 fn fm4_non_unity_trim_composes_once_and_restores_the_authored_level() {
     probe_saved_instrument_bank(
-        FM4_DEFINITION
+        OPERATOR_METADATA
             .default_state()
             .unwrap()
             .with_output_gain_millidb(-6_000)
@@ -684,11 +684,11 @@ fn fm4_pressure_modulates_only_its_voice_and_preserves_release_and_retry() {
         resources: &EMPTY_DEVICE_RESOURCES,
     };
     let parameter = parameter::carrier(1);
-    let state = FM4_DEFINITION.default_state().unwrap();
-    let semantics = validated_parameter_semantics(&FM4_DEFINITION, &state, parameter)
+    let state = OPERATOR_METADATA.default_state().unwrap();
+    let semantics = validated_parameter_semantics(&OPERATOR_METADATA, &state, parameter)
         .unwrap()
         .unwrap();
-    let descriptor = *FM4_DEFINITION
+    let descriptor = *OPERATOR_METADATA
         .descriptors()
         .iter()
         .find(|d| d.id == parameter)
@@ -702,7 +702,7 @@ fn fm4_pressure_modulates_only_its_voice_and_preserves_release_and_retry() {
             .unwrap(),
         ParameterValue::Float(0.75)
     );
-    let factory = FM4_DEFINITION
+    let factory = OPERATOR_METADATA
         .prepare_pressure_runtime(&state, &context, route)
         .unwrap();
     let make = || {
@@ -720,10 +720,10 @@ fn fm4_pressure_modulates_only_its_voice_and_preserves_release_and_retry() {
     let mut pair = make();
     let mut successor = make();
     let note = |carrier, velocity| {
-        let state = FM4_DEFINITION
+        let state = OPERATOR_METADATA
             .patch_parameter(&state, parameter, ParameterValue::Float(carrier))
             .unwrap();
-        FM4_DEFINITION
+        OPERATOR_METADATA
             .prepare_instrument(&state, &context)
             .unwrap()
             .prepare_note(60, velocity)
@@ -885,7 +885,7 @@ fn saved_fm4_note_pressure_keeps_its_unclamped_source_value_during_detachment() 
     use hex_audio::prepared;
     use hex_devices::SineTable;
     use hex_devices::{
-        fm4::device::FM4_TYPE_ID,
+        operator_state::OPERATOR_TYPE_ID,
         modulation::{macro_value, note_pressure},
     };
     use hex_engine::{
@@ -907,7 +907,7 @@ fn saved_fm4_note_pressure_keeps_its_unclamped_source_value_during_detachment() 
         tuning: &TuningTable::default(),
         resources: &EMPTY_DEVICE_RESOURCES,
     };
-    let state = FM4_DEFINITION.default_state().unwrap();
+    let state = OPERATOR_METADATA.default_state().unwrap();
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
@@ -951,7 +951,7 @@ fn saved_fm4_note_pressure_keeps_its_unclamped_source_value_during_detachment() 
         source,
         output: ModulationOutputId::MAIN,
         destination: ModulationDestination::Device {
-            device_type: FM4_TYPE_ID,
+            device_type: OPERATOR_TYPE_ID,
             target: DeviceAutomationTarget::Parameter(target),
             vst3_class: None,
         },
@@ -987,7 +987,7 @@ fn saved_fm4_note_pressure_keeps_its_unclamped_source_value_during_detachment() 
     let authored = editor.project().clone();
     let mut invalid = routes;
     invalid[1].destination = ModulationDestination::Device {
-        device_type: FM4_TYPE_ID,
+        device_type: OPERATOR_TYPE_ID,
         target: DeviceAutomationTarget::Parameter(parameter::RELEASE),
         vst3_class: None,
     };
@@ -1040,10 +1040,10 @@ fn saved_fm4_note_pressure_keeps_its_unclamped_source_value_during_detachment() 
         (0, 0, 0, 0)
     );
     let note = |carrier, velocity| {
-        let state = FM4_DEFINITION
+        let state = OPERATOR_METADATA
             .patch_parameter(&state, target, ParameterValue::Float(carrier))
             .unwrap();
-        FM4_DEFINITION
+        OPERATOR_METADATA
             .prepare_instrument(&state, &context)
             .unwrap()
             .prepare_note(60, velocity)

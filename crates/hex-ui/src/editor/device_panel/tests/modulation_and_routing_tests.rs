@@ -1266,16 +1266,16 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
     cx: &mut TestAppContext,
 ) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    use hex_devices::fm4::device::{FM4_DEFINITION, parameter as fm4};
+    use hex_devices::operator_state::{OPERATOR_METADATA, parameter as fm4};
     use hex_devices::modulation::note_snapshots;
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
     use hex_project::{DeviceAutomationTarget, ModulationDestination, TrackDeviceSlot};
 
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
     receive_service_event(&service);
-    let base_state = FM4_DEFINITION
+    let base_state = OPERATOR_METADATA
         .patch_parameter(
-            &FM4_DEFINITION.default_state().unwrap(),
+            &OPERATOR_METADATA.default_state().unwrap(),
             fm4::carrier(1),
             ParameterValue::Float(0.5),
         )

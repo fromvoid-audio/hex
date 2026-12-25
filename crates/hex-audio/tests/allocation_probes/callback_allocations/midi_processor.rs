@@ -718,13 +718,13 @@ fn bounded_control_change_remapping_and_fm4_consumption_allocate_nothing_on_call
     }
     let base = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::fm4::device::FM4_TYPE_ID,
+        hex_devices::operator_state::OPERATOR_TYPE_ID,
     )
     .unwrap();
     let with_mod = patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &base,
-        hex_devices::fm4::device::parameter::modulation(2, 1),
+        hex_devices::operator_state::parameter::modulation(2, 1),
         ParameterValue::Float(0.6),
     )
     .unwrap();

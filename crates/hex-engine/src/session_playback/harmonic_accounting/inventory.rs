@@ -14,7 +14,6 @@ pub(super) enum Instrument {
     Lfo,
     Feedback,
     Sine,
-    Fm4,
 }
 pub(super) struct Shape {
     pub tracks: usize,
@@ -28,10 +27,9 @@ pub(super) struct Shape {
 fn operator(kind: Instrument) -> hex_lattice_contract::NativeDeviceState {
     let type_id = match kind {
         Instrument::Sine => hex_devices::SINE_INSTRUMENT_TYPE_ID,
-        Instrument::Fm4 => DeviceTypeId::from_static("hex.instrument.fm4"),
         _ => hex_devices::operator_state::OPERATOR_TYPE_ID,
     };
-    let state = if matches!(kind, Instrument::Sine | Instrument::Fm4) {
+    let state = if matches!(kind, Instrument::Sine) {
         crate::default_native_device_state_for_class(crate::NativeDeviceClass::Instrument, type_id)
             .unwrap()
     } else {

@@ -743,7 +743,7 @@ pub fn native_device_automation_target_supported(
     target_supported(&registry, state, target)
 }
 /// Actual-owner query for supported effects, instruments, MIDI processors,
-/// and host bypass lanes. A receiving FM4 can retain an admitted native effect
+/// and host bypass lanes. A receiving instrument can retain an admitted native effect
 /// suffix. The generator program runs before that suffix, which processes the
 /// shared sum once for all contributors. Unbinding the receiver leaves lanes
 /// dormant until a new receiver is bound. This metadata query grants no
@@ -1129,7 +1129,7 @@ mod result_tests;
 mod input_tests;
 
 #[cfg(test)]
-mod fm4_source_tests;
+mod instrument_source_tests;
 
 #[cfg(test)]
 #[path = "device_modulation_admission_tests.rs"]

@@ -1238,7 +1238,7 @@ fn mpe_sustain_reuse_stop_and_queue_overflow_make_zero_callback_allocations() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let fm4_state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+        hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
     let Created::Track(track) = editor
@@ -1409,7 +1409,7 @@ fn mpe_dual_note_member_and_master_pitch_bend_endpoints_make_zero_callback_alloc
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let fm4_state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+        hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
     let Created::Track(track) = editor
@@ -1847,7 +1847,7 @@ fn concurrent_midi_and_unarmed_mixer_plus_native_parameter_capture_make_zero_cal
     };
     let fm4 = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+        hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
     let Created::Device(instrument) = editor

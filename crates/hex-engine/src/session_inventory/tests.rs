@@ -416,7 +416,7 @@ fn inventory_preserves_sparse_cell_order_reuses_unchanged_templates_and_sums_tra
 fn indexed_program_query_checks_receiver_device_and_bounds() {
     use hex_lattice_contract::NativeDeviceMetadata;
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
-    let state = hex_devices::fm4::device::FM4_DEFINITION
+    let state = hex_devices::operator_state::OPERATOR_METADATA
         .default_state()
         .unwrap();
     let first = add_track(&mut editor, "first");
@@ -452,7 +452,7 @@ fn indexed_program_query_checks_receiver_device_and_bounds() {
         .execute(Command::from(
             hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device,
-                parameter: hex_devices::fm4::device::parameter::carrier(1),
+                parameter: hex_devices::operator_state::parameter::oscillator_level(1),
                 points: vec![hex_project::AutomationPoint {
                     beat: BeatTime::ZERO,
                     value: hex_project::AutomationValue::new(0.25).unwrap(),
@@ -463,7 +463,7 @@ fn indexed_program_query_checks_receiver_device_and_bounds() {
         .unwrap();
     let program = instrument_automation::prepare(
         editor.project().device(device).unwrap(),
-        &hex_devices::fm4::device::FM4_DEFINITION,
+        &hex_devices::operator_state::OPERATOR_METADATA,
         inventory.mutable_instruments[0].factory.as_ref(),
     )
     .unwrap();

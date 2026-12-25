@@ -1070,7 +1070,7 @@ enum Fm4MappingFixture {
 }
 
 fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFixture) {
-    exercise_fm4_provider(cx, fixture, hex_devices::fm4::device::FM4_TYPE_ID);
+    exercise_fm4_provider(cx, fixture, hex_devices::operator_state::OPERATOR_TYPE_ID);
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -1099,7 +1099,7 @@ fn exercise_fm4_provider(
     type_id: hex_lattice_contract::DeviceTypeId,
 ) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    use hex_devices::fm4::device::parameter;
+    use hex_devices::operator_state::parameter;
     use hex_project::{DeviceAutomationTarget, ModulationDestination};
 
     let pressure = matches!(fixture, Fm4MappingFixture::Pressure);

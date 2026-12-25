@@ -45,7 +45,7 @@ fn verify_native_fm4_take(with_source_effect: bool) {
         |frame: &[f32; 2]| *frame != [0.0; 2] && (frame[0] - dry[0]).abs() > 0.001;
     let state = hex_engine::default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+        hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
     let inserted = h.run(Request::Edit(Command::from(

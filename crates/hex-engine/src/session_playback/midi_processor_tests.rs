@@ -1307,13 +1307,13 @@ fn bounded_control_change_routing_preserves_same_offset_order_remapping_pcm_and_
         ]
     );
 
-    // 2. Real bounded consumer (FM4) + PreparedCcRemapMidiProcessor (CC20 -> CC74) matches
+    // 2. Real bounded consumer (Vector) + PreparedCcRemapMidiProcessor (CC20 -> CC74) matches
     //    direct CC74 PCM oracle bit-for-bit across authored CC lane transitions!
-    let build_fm4_cc_project = |cc_lane: Option<(u8, Vec<MidiLanePoint>)>| -> (Editor, TrackId) {
+    let build_vector_cc_project = |cc_lane: Option<(u8, Vec<MidiLanePoint>)>| -> (Editor, TrackId) {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
             .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
-                name: "fm4-cc-proc".into(),
+                name: "vector-cc-proc".into(),
             }))
             .unwrap()
         else {
@@ -1334,23 +1334,33 @@ fn bounded_control_change_routing_preserves_same_offset_order_remapping_pcm_and_
         }
         let base = crate::default_native_device_state_for_class(
             crate::NativeDeviceClass::Instrument,
-            hex_devices::fm4::device::FM4_TYPE_ID,
+            hex_devices::operator_state::OPERATOR_TYPE_ID,
         )
         .unwrap();
         let with_mod = crate::patch_native_device_parameter_for_class(
             crate::NativeDeviceClass::Instrument,
             &base,
-            hex_devices::fm4::device::parameter::modulation(2, 1),
+            hex_devices::operator_state::parameter::modulation(2, 1),
             hex_lattice_contract::ParameterValue::Float(0.6),
         )
         .unwrap();
-        let short_release = crate::patch_native_device_parameter_for_class(
+        let with_mod = crate::patch_native_device_parameter_for_class(
             crate::NativeDeviceClass::Instrument,
             &with_mod,
-            hex_devices::fm4::device::parameter::RELEASE,
-            hex_lattice_contract::ParameterValue::Float(0.005),
+            hex_devices::operator_state::parameter::oscillator_level(2),
+            hex_lattice_contract::ParameterValue::Float(1.0),
         )
         .unwrap();
+        let short_release = (1..=4).fold(with_mod, |state, operator| {
+            use hex_devices::operator_state::parameter::{EnvelopeField, envelope};
+            crate::patch_native_device_parameter_for_class(
+                crate::NativeDeviceClass::Instrument,
+                &state,
+                envelope(operator, EnvelopeField::Release),
+                hex_lattice_contract::ParameterValue::Float(0.005),
+            )
+            .unwrap()
+        });
         editor
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
@@ -1405,11 +1415,11 @@ fn bounded_control_change_routing_preserves_same_offset_order_remapping_pcm_and_
             value: 0,
         },
     ];
-    let (dry_editor, _) = build_fm4_cc_project(None);
-    let (oracle_editor, _) = build_fm4_cc_project(Some((74, cc_points.clone())));
-    let (remapped_editor, track) = build_fm4_cc_project(Some((20, cc_points)));
+    let (dry_editor, _) = build_vector_cc_project(None);
+    let (oracle_editor, _) = build_vector_cc_project(Some((74, cc_points.clone())));
+    let (remapped_editor, track) = build_vector_cc_project(Some((20, cc_points)));
 
-    let total_frames = 2_400_usize;
+    let total_frames = 9_600_usize;
     let mut dry_pb = SessionPlayback::new(prepare_revision(dry_editor.project())).unwrap();
     dry_pb.apply(SessionPlaybackCommand::Play).unwrap();
     let mut dry_pcm = vec![[0.0_f32; 2]; total_frames];
@@ -1421,7 +1431,7 @@ fn bounded_control_change_routing_preserves_same_offset_order_remapping_pcm_and_
     oracle_pb.render(&mut oracle_pcm).unwrap();
     assert_ne!(
         dry_pcm, oracle_pcm,
-        "CC74 must audibly change FM4 rendered PCM"
+        "CC74 must audibly change Vector rendered PCM"
     );
 
     let remap = PreparedCcRemapMidiProcessor::new(20, 74).unwrap();
@@ -1455,11 +1465,11 @@ fn bounded_control_change_routing_preserves_same_offset_order_remapping_pcm_and_
 }
 
 #[test]
-fn canonical_cc_control_device_matches_fm4_pcm_oracle_across_live_edits_override_and_bypass() {
+fn canonical_cc_control_device_matches_vector_pcm_oracle_across_live_edits_override_and_bypass() {
     use hex_devices::midi_cc_control::{CcConflictPolicy, CcControlSettings, CcLaneSettings};
     use hex_project::{MidiLaneKind, MidiLanePoint};
 
-    let build_fm4_track = |cc74_lane: Option<u8>| -> (Editor, TrackId) {
+    let build_vector_track = |cc74_lane: Option<u8>| -> (Editor, TrackId) {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
             .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
@@ -1484,23 +1494,33 @@ fn canonical_cc_control_device_matches_fm4_pcm_oracle_across_live_edits_override
         }
         let base = crate::default_native_device_state_for_class(
             crate::NativeDeviceClass::Instrument,
-            hex_devices::fm4::device::FM4_TYPE_ID,
+            hex_devices::operator_state::OPERATOR_TYPE_ID,
         )
         .unwrap();
         let with_mod = crate::patch_native_device_parameter_for_class(
             crate::NativeDeviceClass::Instrument,
             &base,
-            hex_devices::fm4::device::parameter::modulation(2, 1),
+            hex_devices::operator_state::parameter::modulation(2, 1),
             hex_lattice_contract::ParameterValue::Float(0.6),
         )
         .unwrap();
-        let short_release = crate::patch_native_device_parameter_for_class(
+        let with_mod = crate::patch_native_device_parameter_for_class(
             crate::NativeDeviceClass::Instrument,
             &with_mod,
-            hex_devices::fm4::device::parameter::RELEASE,
-            hex_lattice_contract::ParameterValue::Float(0.005),
+            hex_devices::operator_state::parameter::oscillator_level(2),
+            hex_lattice_contract::ParameterValue::Float(1.0),
         )
         .unwrap();
+        let short_release = (1..=4).fold(with_mod, |state, operator| {
+            use hex_devices::operator_state::parameter::{EnvelopeField, envelope};
+            crate::patch_native_device_parameter_for_class(
+                crate::NativeDeviceClass::Instrument,
+                &state,
+                envelope(operator, EnvelopeField::Release),
+                hex_lattice_contract::ParameterValue::Float(0.005),
+            )
+            .unwrap()
+        });
         editor
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
@@ -1548,10 +1568,10 @@ fn canonical_cc_control_device_matches_fm4_pcm_oracle_across_live_edits_override
     };
 
     // 1. Canonical hex.midi.cc_control emitting CC74=127 (while overriding conflicting upstream CC74=10)
-    //    matches direct CC74=127 FM4 PCM oracle bit-for-bit!
-    let (oracle_editor, _) = build_fm4_track(Some(127));
-    let (dry_editor, _) = build_fm4_track(Some(10));
-    let (mut editor, track) = build_fm4_track(Some(10));
+    //    matches direct CC74=127 Vector PCM oracle bit-for-bit!
+    let (oracle_editor, _) = build_vector_track(Some(127));
+    let (dry_editor, _) = build_vector_track(Some(10));
+    let (mut editor, track) = build_vector_track(Some(10));
 
     let cc_high = CcControlSettings {
         conflict: CcConflictPolicy::Override,
@@ -1579,7 +1599,7 @@ fn canonical_cc_control_device_matches_fm4_pcm_oracle_across_live_edits_override
         panic!("expected cc control processor id");
     };
 
-    let total_frames = 2_400_usize;
+    let total_frames = 9_600_usize;
     let mut oracle_pb = SessionPlayback::new(prepare_revision(oracle_editor.project())).unwrap();
     oracle_pb.apply(SessionPlaybackCommand::Play).unwrap();
     let mut expected_high = vec![[0.0_f32; 2]; total_frames];
@@ -1706,7 +1726,7 @@ fn timed_future_midi_events_match_pcm_oracle_across_partitions_tempo_change_loop
         .is_err()
     );
 
-    let total_frames = 2_400_usize;
+    let total_frames = 9_600_usize;
     let mut oracle = SessionPlayback::new(oracle_rev).unwrap();
     oracle.apply(SessionPlaybackCommand::Play).unwrap();
     let mut expected = vec![[0.0_f32; 2]; total_frames];

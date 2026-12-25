@@ -25,6 +25,7 @@ const REMOVED: &[(DeviceTypeId, &str)] = &[
         DeviceTypeId::from_static("hex.instrument.subtractive"),
         "subtractive",
     ),
+    (DeviceTypeId::from_static("hex.instrument.fm4"), "fm4"),
 ];
 
 /// What [`project_without_removed`] took out.

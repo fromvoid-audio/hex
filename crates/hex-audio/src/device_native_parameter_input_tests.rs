@@ -984,7 +984,7 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: registry
-                    .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
+                    .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)
                     .unwrap(),
             },
         ))
@@ -1025,7 +1025,7 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
             },
         ))
         .unwrap();
-    let id = hex_devices::fm4::device::parameter::carrier(1);
+    let id = hex_devices::operator_state::parameter::carrier(1);
     let revision = Arc::new(
         PreparedRevision::prepare_for_native_parameter_input(
             editor.project(),

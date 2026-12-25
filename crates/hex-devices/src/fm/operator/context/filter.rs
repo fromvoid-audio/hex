@@ -56,7 +56,7 @@ impl PreparedOperatorConfiguration {
             }
             let mut phase = phases[target].wrapping_add(config.phases[target]);
             if modulation != 0.0 {
-                phase = phase.wrapping_add(crate::fm4::phase_from_turns(modulation));
+                phase = phase.wrapping_add(crate::fm::phase_from_turns(modulation));
             }
             let oscillator = match self.waveforms[target] {
                 OperatorWaveform::Sine => table.sample_phase(phase),

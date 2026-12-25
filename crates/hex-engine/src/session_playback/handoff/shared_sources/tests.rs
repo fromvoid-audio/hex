@@ -2804,7 +2804,7 @@ fn source_owned_effects(
         .execute(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceState {
                 device: instrument,
-                state: hex_devices::fm4::device::FM4_DEFINITION
+                state: hex_devices::operator_state::OPERATOR_METADATA
                     .default_state()
                     .unwrap(),
             },

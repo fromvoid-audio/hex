@@ -2688,7 +2688,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         );
     }
 
-    // 1. Clean offline first launch installs all 11 factory packages (7 effects + 4 instruments).
+    // 1. Clean offline first launch installs all 9 factory packages (6 effects + 3 instruments).
     let lib_dir = tmp.path().join("library");
     let report1 = bootstrap_factory_library(
         &lib_dir,
@@ -3503,7 +3503,7 @@ fn approved_pad_effect_renders_after_reopen_and_rollback() {
     let dry = build_pad_instrument_state(
         &rack,
         pad,
-        DeviceTypeId::new("hex.instrument.fm4").unwrap(),
+        DeviceTypeId::new("hex.instrument.operator").unwrap(),
         None,
     )
     .unwrap();

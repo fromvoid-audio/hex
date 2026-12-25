@@ -10,10 +10,10 @@ fn fixture_at_rate(rate: u32) -> (Editor, hex_project::TrackId, hex_project::Dev
     let Created::Track(track) = editor
         .execute(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "frozen fm4".into(),
+                name: "frozen vector".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_devices::fm4::device::FM4_DEFINITION
+                state: hex_devices::operator_state::OPERATOR_METADATA
                     .default_state()
                     .unwrap(),
             },
@@ -53,7 +53,7 @@ fn fixture_at_rate(rate: u32) -> (Editor, hex_project::TrackId, hex_project::Dev
         .execute(Command::from(
             hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device,
-                parameter: ParameterId::from_static(29),
+                parameter: ParameterId::from_static(2),
                 points: vec![
                     point(BeatTime::ZERO, 0.75),
                     point(BeatTime::from_raw(BeatTime::ONE.raw() / 128), 0.9),
@@ -91,6 +91,7 @@ fn render(runtime: &mut SessionPlayback, count: usize, partition: usize) -> Vec<
     }
     output
 }
+#[track_caller]
 fn assert_signal_eq(actual: Vec<Frame>, expected: Vec<Frame>) {
     assert!(
         actual.iter().flatten().any(|sample| sample.abs() > 1e-6),
@@ -99,7 +100,7 @@ fn assert_signal_eq(actual: Vec<Frame>, expected: Vec<Frame>) {
     assert_eq!(actual, expected);
 }
 #[test]
-fn detached_fm4_freezes_latest_target_across_pause_bypass_removal_and_revision() {
+fn detached_vector_freezes_latest_target_across_pause_bypass_removal_and_revision() {
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
         .spawn(|| {
@@ -124,7 +125,7 @@ fn detached_fm4_freezes_latest_target_across_pause_bypass_removal_and_revision()
                         .execute(Command::from(
                             hex_project::AutomationCommand::ReplaceDeviceAutomation {
                                 device,
-                                parameter: ParameterId::from_static(29),
+                                parameter: ParameterId::from_static(2),
                                 points: vec![point(BeatTime::ZERO, 0.9)],
                             },
                         ))
@@ -226,24 +227,12 @@ fn detached_fm4_freezes_latest_target_across_pause_bypass_removal_and_revision()
 }
 
 #[test]
-fn detached_fm4_keeps_the_last_modulated_sample_for_its_release() {
-    exercise_modulated_fm4_release(false);
-}
-
-#[test]
-fn fm4_output_trim_is_sample_accurate_through_live_handoff_and_detached_release() {
-    exercise_modulated_fm4_release(true);
-}
-
-fn exercise_modulated_fm4_release(output_trim: bool) {
+fn vector_output_trim_is_sample_accurate_through_live_handoff_and_detached_release() {
     use hex_devices::{
-        fm4::device::{FM4_DEFINITION, FM4_TYPE_ID, parameter},
         modulation::lfo::{Rate, Settings, Waveform},
+        operator_state::OPERATOR_TYPE_ID,
     };
-    use hex_lattice::{
-        DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeInstrumentDefinition,
-    };
-    use hex_lattice_contract::{HostGain, ParameterValue};
+    use hex_lattice_contract::HostGain;
     use hex_project::{
         DeviceAutomationTarget, DeviceModulation, DeviceModulationRoute, ModulationAmount,
         ModulationDestination, ModulationOutputId, ModulationRange, ModulationRouteId,
@@ -251,21 +240,7 @@ fn exercise_modulated_fm4_release(output_trim: bool) {
     };
 
     let (mut editor, track, device) = fixture();
-    let carrier = parameter::carrier(1);
-    let target = if output_trim {
-        DeviceAutomationTarget::HostOutputGain
-    } else {
-        DeviceAutomationTarget::Parameter(carrier)
-    };
-    editor
-        .execute(Command::from(
-            hex_project::AutomationCommand::ReplaceDeviceAutomation {
-                device,
-                parameter: carrier,
-                points: vec![point(BeatTime::ZERO, 0.75)],
-            },
-        ))
-        .unwrap();
+    let mut plain = Editor::new(editor.project().clone(), 16).unwrap();
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     editor
@@ -290,12 +265,11 @@ fn exercise_modulated_fm4_release(output_trim: bool) {
                         source,
                         output: ModulationOutputId::MAIN,
                         destination: ModulationDestination::Device {
-                            device_type: FM4_TYPE_ID,
-                            target,
+                            device_type: OPERATOR_TYPE_ID,
+                            target: DeviceAutomationTarget::HostOutputGain,
                             vst3_class: None,
                         },
-                        amount: ModulationAmount::new(if output_trim { 6.0 / 84.0 } else { 0.125 })
-                            .unwrap(),
+                        amount: ModulationAmount::new(6.0 / 84.0).unwrap(),
                         range: ModulationRange::default(),
                         enabled: true,
                     }],
@@ -304,68 +278,45 @@ fn exercise_modulated_fm4_release(output_trim: bool) {
             },
         ))
         .unwrap();
-    let mut old = playback(&editor);
-    if output_trim {
+    const DETACH: usize = 53;
+    let run = |editor: &mut Editor| {
+        let mut old = playback(editor);
         old.apply(SessionPlaybackCommand::Seek(0)).unwrap();
-    }
-    old.apply(SessionPlaybackCommand::Play).unwrap();
-    const DETACH: u64 = 53;
-    let attached = if output_trim {
-        let mut first = render(&mut old, 13, 5);
-        let mut successor = playback(&editor);
+        old.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut attached = render(&mut old, 13, 5);
+        let mut successor = playback(editor);
         successor.try_inherit_state_live_from(&mut old).unwrap();
-        first.extend(render(&mut successor, DETACH as usize - 13, 11));
-        old = successor;
-        first
-    } else {
-        render(&mut old, DETACH as usize, 13)
+        attached.extend(render(&mut successor, DETACH - 13, 11));
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+            .unwrap();
+        let mut detached = playback(editor);
+        detached.try_inherit_state_from(&mut successor).unwrap();
+        (attached, render(&mut detached, 113, 11))
     };
-    editor
-        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
-        .unwrap();
-    let mut detached = playback(&editor);
-    detached.try_inherit_state_from(&mut old).unwrap();
-
-    // At 8 kHz the square is negative on frame 52, yielding a normalized
-    // target of 0.625 (canonical carrier weight 0.25) at the release boundary.
-    let state = FM4_DEFINITION
-        .patch_parameter(
-            &FM4_DEFINITION.default_state().unwrap(),
-            carrier,
-            ParameterValue::Float(if output_trim { 0.5 } else { 0.25 }),
-        )
-        .unwrap();
-    let note = FM4_DEFINITION
-        .prepare_instrument(
-            &state,
-            &DevicePreparationContext {
-                sample_rate: 8000,
-                tuning: &Default::default(),
-                resources: &EMPTY_DEVICE_RESOURCES,
-            },
-        )
-        .unwrap()
-        .prepare_note(60, 120)
-        .unwrap();
+    let (attached, detached) = run(&mut editor);
+    // The trim scales the signal, so the unmodulated run is the oracle.
+    let (plain_attached, plain_detached) = run(&mut plain);
+    let assert_scaled = |actual: Vec<Frame>, plain: Vec<Frame>, scale: &dyn Fn(usize) -> f32| {
+        assert!(plain.iter().flatten().any(|sample| sample.abs() > 1e-4));
+        for (age, (actual, plain)) in actual.into_iter().zip(plain).enumerate() {
+            for (actual, plain) in actual.into_iter().zip(plain) {
+                let expected = plain * scale(age);
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "frame {age}: {actual} != {expected}"
+                );
+            }
+        }
+    };
+    // At 8 kHz the square is high for four frames and low for the next four.
+    // It is low on frame 52, so the release keeps the low value.
     let gain = |millidb| HostGain::from_millidb(millidb).unwrap().linear();
-    if output_trim {
-        let expected = (0..DETACH)
-            .map(|age| {
-                let level = gain(if age % 8 < 4 { 6_000 } else { -6_000 });
-                note.sample(age, u64::MAX, &EMPTY_DEVICE_RESOURCES)
-                    .map(|sample| sample * level)
-            })
-            .collect();
-        assert_signal_eq(attached, expected);
-    }
-    let release_gain = if output_trim { gain(-6_000) } else { 1.0 };
-    let expected = (DETACH..DETACH + 113)
-        .map(|age| {
-            note.sample(age, DETACH, &EMPTY_DEVICE_RESOURCES)
-                .map(|sample| sample * release_gain)
-        })
-        .collect();
-    assert_signal_eq(render(&mut detached, 113, 11), expected);
+    let (high, low) = (gain(6_000), gain(-6_000));
+    assert_scaled(attached, plain_attached, &|age| {
+        if age % 8 < 4 { high } else { low }
+    });
+    assert_scaled(detached, plain_detached, &|_| low);
 }
 
 #[test]
@@ -432,7 +383,7 @@ fn second_capture_refusal_preserves_both_donor_voices_and_retry() {
 #[test]
 #[cfg(not(debug_assertions))]
 #[ignore = "release CPU measurement; run with --release --ignored --nocapture"]
-fn profile_four_carrier_playing_and_detached_release_cost() {
+fn profile_four_level_playing_and_detached_release_cost() {
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
         .spawn(|| {
@@ -508,7 +459,7 @@ fn profile_four_carrier_playing_and_detached_release_cost() {
                                     assert!(!tail.runtime.committed_is_quiescent());
                                 }
                                 eprintln!(
-                                    "fm4-carriers rate=48000 tracks=1 voices={} block={} repeat={} authored-streams={} phase={} frozen-targets={} release-seconds=2 \
+                                    "vector-carriers rate=48000 tracks=1 voices={} block={} repeat={} authored-streams={} phase={} frozen-targets={} release-seconds=2 \
                                      warmup-playing-blocks=8 measured-blocks=64 total-ns={} ns-per-frame={:.3}; \
                                      excludes construction/handoff; no physical deadline claim",
                                     voices, block, repeat, if curves { 4 } else { 0 },
@@ -525,7 +476,7 @@ fn profile_four_carrier_playing_and_detached_release_cost() {
 }
 
 #[test]
-fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() {
+fn four_level_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() {
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
         .spawn(|| {
@@ -574,7 +525,7 @@ fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() 
                     }))
                     .unwrap();
             }
-            for (id, value) in (29..=32).zip([0.75, 0.625, 0.375, 0.25]) {
+            for (id, value) in [2, 5, 8, 11].into_iter().zip([0.75, 0.625, 0.375, 0.25]) {
                 editor
                     .execute(Command::from(
                         hex_project::AutomationCommand::ReplaceDeviceAutomation {
@@ -593,7 +544,7 @@ fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() 
                 .unwrap()
                 .state()
                 .clone();
-            for (id, value) in (29..=32).zip([0.5, 0.25, -0.25, -0.5]) {
+            for (id, value) in [2, 5, 8, 11].into_iter().zip([6.0, 5.0, 3.0, 2.0]) {
                 state = crate::patch_native_device_parameter_for_class(
                     crate::NativeDeviceClass::Instrument,
                     &state,
@@ -644,7 +595,7 @@ fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() 
                 render(&mut actual, 4097, 31),
                 render(&mut expected, 4097, 4097),
             );
-            for id in 29..=32 {
+            for id in [2, 5, 8, 11] {
                 editor
                     .execute(Command::from(
                         hex_project::AutomationCommand::ReplaceDeviceAutomation {
@@ -668,8 +619,17 @@ fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() 
                 next.try_inherit_state_from(old).unwrap();
                 *old = next;
             };
+            // Clearing or restoring the lanes moves the held notes to exactly
+            // the levels a fresh run with those base levels has settled on.
+            let settled = |editor: &Editor, position: usize| {
+                let mut fresh = playback(editor);
+                fresh.apply(SessionPlaybackCommand::Play).unwrap();
+                render(&mut fresh, position, 257);
+                fresh
+            };
             adopt(&editor, &mut actual);
-            adopt(&oracle_editor, &mut expected);
+            render(&mut actual, 256, 17);
+            let mut expected = settled(&oracle_editor, 4353 + 256);
             assert_signal_eq(render(&mut actual, 257, 7), render(&mut expected, 257, 257));
             for _ in 0..4 {
                 assert!(editor.undo());
@@ -680,7 +640,8 @@ fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() 
                 ))
                 .unwrap();
             adopt(&editor, &mut actual);
-            adopt(&oracle_editor, &mut expected);
+            render(&mut actual, 256, 17);
+            let mut expected = settled(&oracle_editor, 4353 + 256 + 257 + 256);
             assert_signal_eq(render(&mut actual, 257, 7), render(&mut expected, 257, 257));
             for runtime in [&mut actual, &mut expected] {
                 runtime.apply(SessionPlaybackCommand::Pause).unwrap();

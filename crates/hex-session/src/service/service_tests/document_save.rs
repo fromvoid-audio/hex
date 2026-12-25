@@ -163,7 +163,7 @@ fn builtin_fm4_state_edits_save_reopen_undo_redo_and_reject_cycles_atomically() 
         .instrument()
         .expect("default sine slot");
     let device = instrument.id();
-    let fm4 = DeviceTypeId::from_static("hex.instrument.fm4");
+    let fm4 = DeviceTypeId::from_static("hex.instrument.operator");
 
     service
         .submit(Request::ReplaceNativeDevice {

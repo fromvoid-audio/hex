@@ -2840,7 +2840,7 @@ fn live_loop_toggle_preserves_compensated_audio_and_instrument_mix() {
             name: "held instrument".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_devices::fm4::device::FM4_DEFINITION
+            state: hex_devices::operator_state::OPERATOR_METADATA
                 .default_state()
                 .unwrap(),
         }))

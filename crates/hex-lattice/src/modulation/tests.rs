@@ -467,10 +467,4 @@ fn gain_travel_reaches_silence_and_both_decibel_knees() {
             "{actual} != {expected}"
         );
     }
-    let pressure =
-        PreparedPressureRoute::new(gain.descriptor, gain.semantics, 0.125, [-1.0, 1.0]).unwrap();
-    let value = pressure
-        .compose(gain.base, block.normalized_before_clamp(id, 3), 127)
-        .unwrap();
-    assert_eq!(Some(value), block.value_at(id, 4));
 }

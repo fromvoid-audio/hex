@@ -289,7 +289,7 @@ fn overlapping_note_expression_edit_uses_receipt_across_delayed_ack_and_produces
             hex_project::Editor::new(hex_project::Project::new(8_000).unwrap(), 8).unwrap();
         let fm4_state = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
-            hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+            hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
         )
         .unwrap();
         let Created::Track(t) = proj_ed

@@ -182,10 +182,6 @@ type VoiceStatusFn = unsafe extern "C" fn(
     *const c_void,
     *mut hex_lattice_contract::package_abi::AbiVoiceStatus,
 ) -> i32;
-type PressureFn = unsafe extern "C" fn(
-    *mut c_void,
-    *const hex_lattice_contract::package_abi::AbiPressureRoute,
-) -> i32;
 type TuningFn = unsafe extern "C" fn(*mut c_void, *const f64) -> i32;
 type AuditionFn = unsafe extern "C" fn(*mut c_void, u32, u32, u8) -> u64;
 type MeterFn = unsafe extern "C" fn(
@@ -209,7 +205,6 @@ struct LibraryLease {
     dense: Option<(EventLimitFn, DenseFn)>,
     gains: Option<GainsFn>,
     identities: Option<(IdsFn, VoiceStatusFn)>,
-    pressure: Option<PressureFn>,
     tuning: Option<TuningFn>,
     audition: Option<AuditionFn>,
     meter: Option<MeterFn>,
@@ -574,20 +569,6 @@ impl RawPackageModule {
         } else {
             None
         };
-        let pressure = if descriptor.capabilities
-            & hex_lattice_contract::package_abi::CAP_INSTRUMENT_PRESSURE
-            != 0
-        {
-            // SAFETY: Negotiation requires this signature. The module lease
-            // keeps the function loaded for the instance lifetime.
-            Some(unsafe {
-                *handle
-                    .get::<PressureFn>(b"hex_device_abi_v1_prepare_pressure\0")
-                    .map_err(|_| AbiStatus::UnsupportedAbi)?
-            })
-        } else {
-            None
-        };
         let tuning = if descriptor.capabilities
             & hex_lattice_contract::package_abi::CAP_INSTRUMENT_TUNING
             != 0
@@ -689,7 +670,6 @@ impl RawPackageModule {
                 dense,
                 gains,
                 identities,
-                pressure,
                 tuning,
                 audition,
                 meter,
@@ -867,28 +847,6 @@ impl RawPackageInstance {
         }
         status.active()?;
         Ok(status)
-    }
-
-    pub(crate) fn prepare_pressure(
-        &mut self,
-        route: &hex_lattice_contract::package_abi::AbiPressureRoute,
-    ) -> Result<(), AbiStatus> {
-        if crate::is_in_realtime_callback() {
-            return Err(AbiStatus::InvalidState);
-        }
-        let call = self.lease.pressure.ok_or(AbiStatus::UnsupportedAbi)?;
-        if route.source == 0
-            || !(-1.0..=1.0).contains(&route.amount)
-            || route.range.iter().any(|v| !(-1.0..=1.0).contains(v))
-        {
-            return Err(AbiStatus::InvalidArg);
-        }
-        // SAFETY: Exclusive live instance and initialized fixed-size route.
-        // Control lends the route just for this synchronous call.
-        match AbiStatus::from_i32(unsafe { call(self.ptr, route) }) {
-            AbiStatus::Ok => Ok(()),
-            error => Err(error),
-        }
     }
 
     pub(crate) fn prepare_tuning(&mut self, hz: &[f64; 128]) -> Result<(), AbiStatus> {
@@ -1511,7 +1469,6 @@ mod tests {
             dense: None,
             gains: None,
             identities: None,
-            pressure: None,
             tuning: None,
             audition: None,
             meter: None,
@@ -1612,7 +1569,6 @@ mod tests {
                 dense: None,
                 gains: None,
                 identities: None,
-                pressure: None,
                 tuning: None,
                 audition: None,
                 meter: None,
@@ -1724,7 +1680,6 @@ mod tests {
             dense: None,
             gains: None,
             identities: None,
-            pressure: None,
             tuning: Some(test_tuning),
             audition: None,
             meter: None,
