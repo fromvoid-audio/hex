@@ -37,11 +37,13 @@ fn adaptive_grid_spacing(pixel_width: f32, density: AdaptiveGridDensity) -> f32 
 
 mod bands;
 mod grid;
+mod level;
 mod ruler;
 mod snap;
 
 pub use bands::{GridBand, adaptive_grid_bands, adaptive_grid_bands_for_grid};
 pub use grid::{GridLine, grid_lines};
+pub use level::{BARS_PER_GROUP, GridEmphasis, GridLevel};
 pub use ruler::{RulerTick, ruler_ticks};
 pub use snap::SnapGrid;
 
@@ -50,6 +52,7 @@ use bands::bounded_band_indices;
 #[cfg(test)]
 use grid::GRID_LINE_BUILDS;
 use grid::{AdaptiveGridResolution, adaptive_base_step, grid_lines_resolved};
+pub(crate) use level::SectionScale;
 #[cfg(test)]
 use ruler::meter_label;
 use ruler::{LandmarkDensity, capped_fair_share, ruler_candidates, visible_meter_sections};

@@ -12,7 +12,6 @@ pub(in crate::editor) const ARRANGEMENT_RULER_HEIGHT: f32 = 19.0;
 pub(in crate::editor) const ARRANGEMENT_RULER_CONTROL_HEIGHT: f32 = 16.0;
 pub(in crate::editor) const ELAPSED_ROW_HEIGHT: f32 = 7.0;
 const ELAPSED_FONT_SIZE: f32 = 6.0;
-const BEAT_FONT_SIZE: f32 = 10.0;
 
 // Keep the grid mark at its frame, but never show a partial time or bar number.
 // Ioskeley Mono advances 0.6 em per glyph. The tick and inset take 1 + 4 px.
@@ -33,6 +32,10 @@ impl EditorView {
     ) -> Div {
         let active_theme = theme::ActiveTheme::get(cx);
         let viewport = self.visible_viewport(state.timeline_frames);
+        let elapsed_style = theme::RulerTickStyle {
+            font_size: ELAPSED_FONT_SIZE,
+            ..theme::plain_ruler_tick_style(active_theme)
+        };
         let elapsed = div()
             .debug_selector(|| "arrangement-elapsed-row".into())
             .relative()
@@ -54,22 +57,17 @@ impl EditorView {
                     let x = viewport.fraction(tick.frame)?;
                     let label =
                         fitting_label(&tick.label, (1.0 - x) * ruler_width, ELAPSED_FONT_SIZE);
-                    crate::editor::timeline_strip::ruler_tick(
-                        active_theme,
-                        x,
-                        label,
-                        false,
-                        false,
-                        false,
+                    crate::editor::timeline_strip::ruler_tick(x, label, elapsed_style).map(
+                        |tick_view| {
+                            tick_view
+                                .when(label.is_empty(), |tick| tick.pl_0())
+                                .pb_0()
+                                .line_height(px(ELAPSED_FONT_SIZE))
+                                .debug_selector(move || {
+                                    format!("elapsed-ruler-tick-{}", tick.frame)
+                                })
+                        },
                     )
-                    .map(|tick_view| {
-                        tick_view
-                            .when(label.is_empty(), |tick| tick.pl_0())
-                            .pb_0()
-                            .text_size(px(ELAPSED_FONT_SIZE))
-                            .line_height(px(ELAPSED_FONT_SIZE))
-                            .debug_selector(move || format!("elapsed-ruler-tick-{}", tick.frame))
-                    })
                 }),
             );
         let beats = div()
@@ -79,21 +77,18 @@ impl EditorView {
             .min_h_0()
             .children(ruler_ticks.iter().filter_map(|tick| {
                 let x = viewport.fraction(tick.frame)?;
-                let label = fitting_label(&tick.label, (1.0 - x) * ruler_width, BEAT_FONT_SIZE);
-                crate::editor::timeline_strip::ruler_tick(
+                let style = theme::ruler_tick_style(
                     active_theme,
-                    x,
-                    label,
-                    tick.bar_start,
+                    tick.emphasis,
                     tick.meter_marker,
                     tick.fragmentary_bar,
-                )
-                .map(|tick_view| {
+                );
+                let label = fitting_label(&tick.label, (1.0 - x) * ruler_width, style.font_size);
+                crate::editor::timeline_strip::ruler_tick(x, label, style).map(|tick_view| {
                     tick_view
                         .when(label.is_empty(), |tick| tick.pl_0())
                         .pb_0()
-                        .text_size(px(BEAT_FONT_SIZE))
-                        .line_height(px(BEAT_FONT_SIZE))
+                        .line_height(px(style.font_size))
                         .debug_selector(move || format!("ruler-tick-{}", tick.frame))
                 })
             }));
@@ -386,51 +381,6 @@ pub(super) fn loop_guides(
     layer
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GridLineTier {
-    Major,
-    Secondary,
-    Minor,
-}
-
-fn grid_line_tier(
-    bar_start: bool,
-    meter_marker: bool,
-    is_ruler_tick: bool,
-    has_sub_bar_lines: bool,
-    ruler_is_bars_only: bool,
-) -> GridLineTier {
-    if meter_marker || (bar_start && (is_ruler_tick || !ruler_is_bars_only)) {
-        GridLineTier::Major
-    } else if is_ruler_tick || (bar_start && has_sub_bar_lines) {
-        GridLineTier::Secondary
-    } else {
-        GridLineTier::Minor
-    }
-}
-
-fn grid_line_width(tier: GridLineTier, scale: f32) -> f32 {
-    let phys = scale.max(1.0);
-    let pixels = match tier {
-        GridLineTier::Major => {
-            if phys >= 2.0 {
-                3.0
-            } else {
-                2.0
-            }
-        }
-        GridLineTier::Secondary => {
-            if phys >= 2.0 {
-                2.0
-            } else {
-                1.0
-            }
-        }
-        GridLineTier::Minor => 1.0,
-    };
-    pixels / phys
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct ArrangementGridData<'a> {
     pub(super) bands: &'a [crate::editor::musical_time::GridBand],
@@ -520,62 +470,26 @@ fn paint_timeline_grid_canvas(
                         );
                     }
                 }
-                let primary = gpui::Hsla::from(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Primary,
-                )));
-                let border = gpui::Hsla::from(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Border,
-                )));
-                let has_sub_bar_lines = lines.iter().any(|line| !line.bar_start);
-                let ruler_is_bars_only =
-                    !ruler_ticks.is_empty() && ruler_ticks.iter().all(|tick| tick.bar_start);
-                let mut paint_line =
-                    |frame: u64, bar_start: bool, meter_marker: bool, is_ruler_tick: bool| {
-                        let Some(offset) = frame.checked_sub(viewport.start) else {
-                            return;
-                        };
-                        if offset > viewport.length {
-                            return;
-                        }
-                        let position = (offset as f64 / viewport.length as f64).clamp(0.0, 1.0);
-                        let x = snap(lane_left + position * lane_w);
-                        let tier = grid_line_tier(
-                            bar_start,
-                            meter_marker,
-                            is_ruler_tick,
-                            has_sub_bar_lines,
-                            ruler_is_bars_only,
-                        );
-                        let line_width = grid_line_width(tier, scale);
-                        let rect = gpui::Bounds::new(
-                            point(px(x), bounds.top()),
-                            gpui::size(px(line_width), bounds.size.height),
-                        );
-                        let color = if meter_marker {
-                            primary.opacity(0.55)
-                        } else {
-                            match tier {
-                                GridLineTier::Major => border,
-                                GridLineTier::Secondary => border.opacity(0.85),
-                                GridLineTier::Minor => border.opacity(0.55),
-                            }
-                        };
-                        window.paint_quad(gpui::fill(rect, color));
-                        #[cfg(feature = "ui-test-support")]
-                        window.record_debug_bounds(format!("arrangement-grid-line-{frame}"), rect);
+                let mut paint_line = |frame: u64, emphasis, meter_marker: bool| {
+                    let Some(offset) = frame.checked_sub(viewport.start) else {
+                        return;
                     };
+                    if offset > viewport.length {
+                        return;
+                    }
+                    let position = (offset as f64 / viewport.length as f64).clamp(0.0, 1.0);
+                    let x = snap(lane_left + position * lane_w);
+                    let style = theme::grid_line_style(active_theme, emphasis, meter_marker, scale);
+                    let rect = gpui::Bounds::new(
+                        point(px(x), bounds.top()),
+                        gpui::size(px(style.width), bounds.size.height),
+                    );
+                    window.paint_quad(gpui::fill(rect, style.color));
+                    #[cfg(feature = "ui-test-support")]
+                    window.record_debug_bounds(format!("arrangement-grid-line-{frame}"), rect);
+                };
                 for line in lines.iter() {
-                    let ruler_match = ruler_ticks
-                        .binary_search_by_key(&line.frame, |tick| tick.frame)
-                        .ok()
-                        .map(|index| &ruler_ticks[index]);
-                    let bar_start =
-                        line.bar_start || ruler_match.is_some_and(|tick| tick.bar_start);
-                    let meter_marker =
-                        line.meter_marker || ruler_match.is_some_and(|tick| tick.meter_marker);
-                    paint_line(line.frame, bar_start, meter_marker, ruler_match.is_some());
+                    paint_line(line.frame, line.emphasis, line.meter_marker);
                 }
                 if !lines.is_empty() {
                     for tick in ruler_ticks.iter() {
@@ -583,7 +497,7 @@ fn paint_timeline_grid_canvas(
                             .binary_search_by_key(&tick.frame, |line| line.frame)
                             .is_err()
                         {
-                            paint_line(tick.frame, tick.bar_start, tick.meter_marker, true);
+                            paint_line(tick.frame, tick.emphasis, tick.meter_marker);
                         }
                     }
                 }
@@ -644,72 +558,4 @@ pub(super) fn main_track_grid_layer(
         .absolute()
         .inset_0()
         .child(paint_timeline_grid_canvas(grid, &[], viewport, scale))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{GridLineTier, grid_line_tier, grid_line_width};
-
-    #[test]
-    fn grid_line_tier_distinguishes_bars_ruler_ticks_and_subdivisions() {
-        // Sub-bar zoom (16th grid with ruler ticks on bars & beats):
-        assert_eq!(
-            grid_line_tier(true, false, true, true, false),
-            GridLineTier::Major
-        );
-        assert_eq!(
-            grid_line_tier(true, false, false, true, false),
-            GridLineTier::Major
-        );
-        assert_eq!(
-            grid_line_tier(false, false, true, true, false),
-            GridLineTier::Secondary
-        );
-        assert_eq!(
-            grid_line_tier(false, false, false, true, false),
-            GridLineTier::Minor
-        );
-        // Zoomed-out with sub-bar grid (half-bars) and multi-bar ruler ticks:
-        assert_eq!(
-            grid_line_tier(true, false, true, true, true),
-            GridLineTier::Major
-        );
-        assert_eq!(
-            grid_line_tier(true, false, false, true, true),
-            GridLineTier::Secondary
-        );
-        assert_eq!(
-            grid_line_tier(false, false, false, true, true),
-            GridLineTier::Minor
-        );
-        // Far multi-bar zoom (all grid lines are bars; ruler marks every 4th bar):
-        assert_eq!(
-            grid_line_tier(true, false, true, false, true),
-            GridLineTier::Major
-        );
-        assert_eq!(
-            grid_line_tier(true, false, false, false, true),
-            GridLineTier::Minor
-        );
-        // Meter markers always use Major emphasis:
-        assert_eq!(
-            grid_line_tier(false, true, false, true, false),
-            GridLineTier::Major
-        );
-    }
-
-    #[test]
-    fn grid_line_widths_increase_monotonically_across_tiers() {
-        for scale in [1.0, 2.0] {
-            let minor = grid_line_width(GridLineTier::Minor, scale);
-            let secondary = grid_line_width(GridLineTier::Secondary, scale);
-            let major = grid_line_width(GridLineTier::Major, scale);
-            assert!(major > secondary || (scale < 2.0 && major > minor));
-            assert!(secondary >= minor);
-            assert!(major > minor);
-        }
-        assert_eq!(grid_line_width(GridLineTier::Minor, 2.0), 0.5);
-        assert_eq!(grid_line_width(GridLineTier::Secondary, 2.0), 1.0);
-        assert_eq!(grid_line_width(GridLineTier::Major, 2.0), 1.5);
-    }
 }

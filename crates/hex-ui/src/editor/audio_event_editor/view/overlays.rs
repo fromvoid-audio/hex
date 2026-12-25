@@ -18,6 +18,7 @@ pub(super) fn add_grid_and_ruler(
     view: &EditorView,
     frame: &RenderFrame<'_>,
     active_theme: theme::ActiveTheme,
+    scale: f32,
 ) -> Option<(Stateful<Div>, GridLines)> {
     let grid = musical_time::grid_lines(
         &frame.state.project,
@@ -34,26 +35,28 @@ pub(super) fn add_grid_and_ruler(
     );
     for line in &grid {
         let x = frame.project_window.fraction(i128::from(line.frame))? as f32;
+        let style = theme::grid_line_style(active_theme, line.emphasis, line.meter_marker, scale);
         body = body.child(
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .left(relative(x))
-                .w(px(1.0))
-                .bg(rgb(active_theme.color(theme::PaletteRole::Grid))),
+                .w(px(style.width))
+                .bg(style.color),
         );
     }
     for line in &negative_grid {
         let x = frame.project_window.fraction(line.frame)? as f32;
+        let style = theme::grid_line_style(active_theme, line.emphasis, false, scale);
         body = body.child(
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .left(relative(x))
-                .w(px(if line.bar_start { 1.5 } else { 1.0 }))
-                .bg(rgb(active_theme.color(theme::PaletteRole::Grid))),
+                .w(px(style.width))
+                .bg(style.color),
         );
     }
     let mut ruler = timeline_strip::ruler_surface(active_theme)
@@ -70,12 +73,14 @@ pub(super) fn add_grid_and_ruler(
     ) {
         let x = frame.project_window.fraction(i128::from(tick.frame))? as f32;
         ruler = ruler.children(timeline_strip::ruler_tick(
-            active_theme,
             x,
             tick.label,
-            tick.bar_start,
-            tick.meter_marker,
-            tick.fragmentary_bar,
+            theme::ruler_tick_style(
+                active_theme,
+                tick.emphasis,
+                tick.meter_marker,
+                tick.fragmentary_bar,
+            ),
         ));
     }
     for tick in musical_time::signed::negative_ruler_ticks(
@@ -85,12 +90,9 @@ pub(super) fn add_grid_and_ruler(
     ) {
         let x = frame.project_window.fraction(tick.frame)? as f32;
         ruler = ruler.children(timeline_strip::ruler_tick(
-            active_theme,
             x,
             tick.label,
-            tick.bar_start,
-            false,
-            false,
+            theme::ruler_tick_style(active_theme, tick.emphasis, false, false),
         ));
     }
     body = body.children([ruler]);
@@ -145,7 +147,8 @@ pub(super) fn add_foreground_overlays(
                 .bottom(px(3.0))
                 .left(relative(x))
                 .w(px(if line.bar_start { 1.5 } else { 1.0 }))
-                .bg(rgb(active_theme.color(theme::PaletteRole::Grid))),
+                .bg(rgb(active_theme.color(theme::PaletteRole::Grid)))
+                .opacity(theme::clip_grid_line_opacity(line.emphasis, false)),
         );
     }
     let bounds_content = content_bounds(frame.root);

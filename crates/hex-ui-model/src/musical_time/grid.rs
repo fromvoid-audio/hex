@@ -7,6 +7,7 @@ pub struct GridLine {
     pub frame: u64,
     pub bar_start: bool,
     pub meter_marker: bool,
+    pub emphasis: GridEmphasis,
 }
 
 #[cfg(test)]
@@ -58,10 +59,10 @@ pub(super) fn grid_lines_resolved(
     let mut candidates = ruler_candidates(
         project,
         viewport,
-        viewport_end,
         start_beat,
         last_beat,
         target_count,
+        pixel_width,
         grid.landmark_density(resolution),
     )
     .ticks;
@@ -71,6 +72,7 @@ pub(super) fn grid_lines_resolved(
             earlier.meter_marker |= later.meter_marker;
             earlier.fragmentary_bar |= later.fragmentary_bar;
             earlier.bar_start |= later.bar_start;
+            earlier.emphasis = earlier.emphasis.stronger(later.emphasis);
             true
         } else {
             false
@@ -93,6 +95,7 @@ pub(super) fn grid_lines_resolved(
             frame: tick.frame,
             bar_start: tick.bar_start,
             meter_marker: tick.meter_marker,
+            emphasis: tick.emphasis,
         })
         .collect()
 }

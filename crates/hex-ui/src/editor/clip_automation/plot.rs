@@ -347,11 +347,30 @@ fn paint_grid(plot: Plot, snap: Option<u64>, theme: theme::ActiveTheme, window: 
 
     let guide = rgb(theme.color(Border));
     let divisions = snap.filter(|s| plot.domain.length / s <= 128);
+    // Audio clips divide this plot by seconds, not by bars and beats.
+    let musical = divisions.is_some() && plot.domain.clock == Clock::Midi;
+    let scale = window.scale_factor();
     let step = divisions.unwrap_or_else(|| (plot.domain.length / 8).max(1));
     for n in 1..=plot.domain.length / step {
+        let time = n * step;
+        let (width, color) = if musical {
+            let style = theme::grid_line_style(
+                theme,
+                crate::editor::midi_viewport_grid::emphasis(
+                    i128::from(time),
+                    plot.span.end - plot.span.first,
+                    f32::from(area.size.width),
+                ),
+                false,
+                scale,
+            );
+            (style.width, style.color)
+        } else {
+            (1., guide.into())
+        };
         window.paint_quad(gpui::fill(
-            Bounds::new(plot.position(n * step, 4.), size(px(1.), area.size.height)),
-            guide,
+            Bounds::new(plot.position(time, 4.), size(px(width), area.size.height)),
+            color,
         ));
     }
     for gain in [0., 1., 2., 3., 4.] {

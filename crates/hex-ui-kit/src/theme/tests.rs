@@ -957,3 +957,83 @@ fn explicit_clip_colors_override_track_hues_and_keep_detail_visible() {
         }
     }
 }
+
+#[test]
+fn grid_and_ruler_levels_stay_ordered_at_every_zoom_and_palette() {
+    use hex_ui_model::musical_time::{GridEmphasis, GridLevel};
+    let light = hex_preferences::ThemePreferences {
+        background: hex_preferences::RgbColor::new(225, 229, 238),
+        text: hex_preferences::RgbColor::new(24, 28, 36),
+        ..Default::default()
+    };
+    let theme = ActiveTheme::default();
+    for scale in [1.0, 1.5, 2.0] {
+        // Pixel spacing of one sixteenth, from crowded to a single bar in view.
+        for sixteenth in [1_u32, 2, 4, 9, 18, 40, 120, 400] {
+            let line = |level, ratio| {
+                grid_line_style(
+                    theme,
+                    GridEmphasis {
+                        level,
+                        spacing_px: sixteenth * ratio,
+                    },
+                    false,
+                    scale,
+                )
+            };
+            let ranks = [
+                line(GridLevel::Subdivision, 1),
+                line(GridLevel::Beat, 4),
+                line(GridLevel::Bar, 16),
+                line(GridLevel::BarGroup, 64),
+            ];
+            for pair in ranks.windows(2) {
+                assert!(pair[0].color.a <= pair[1].color.a, "{ranks:?}");
+                assert!(pair[0].width <= pair[1].width, "{ranks:?}");
+            }
+            if sixteenth >= 9 {
+                assert!(ranks[2].color.a >= 1.5 * ranks[1].color.a, "{ranks:?}");
+                assert!(ranks[2].width > ranks[1].width, "{ranks:?}");
+            }
+        }
+    }
+    // Zooming never jumps a level's weight: a 10% wider spacing is a small step.
+    for level in [GridLevel::Beat, GridLevel::Bar, GridLevel::BarGroup] {
+        let mut spacing_px = 10;
+        while spacing_px < 1_000 {
+            let next = spacing_px * 11 / 10;
+            let [a, b] = [spacing_px, next].map(|spacing_px| {
+                grid_line_style(theme, GridEmphasis { level, spacing_px }, false, 2.0)
+                    .color
+                    .a
+            });
+            assert!((b - a).abs() < 0.05, "{level:?} at {spacing_px}px");
+            spacing_px = next;
+        }
+    }
+    for palette in [Default::default(), light] {
+        let theme = ActiveTheme::from_preferences(palette);
+        let background = theme.color(PaletteRole::Surface);
+        let tick = |level| {
+            ruler_tick_style(
+                theme,
+                GridEmphasis {
+                    level,
+                    spacing_px: 200,
+                },
+                false,
+                false,
+            )
+        };
+        let [off_beat, beat, bar] =
+            [GridLevel::Subdivision, GridLevel::Beat, GridLevel::Bar].map(tick);
+        assert!(off_beat.font_size < beat.font_size && beat.font_size < bar.font_size);
+        let contrast = |style: RulerTickStyle| contrast_ratio(style.label, background);
+        assert!(contrast(off_beat) >= 3.0);
+        assert!(contrast(beat) > contrast(off_beat) && contrast(bar) > 1.5 * contrast(beat));
+        assert_ne!(
+            time_grid_band_color(theme, false),
+            time_grid_band_color(theme, true)
+        );
+    }
+}

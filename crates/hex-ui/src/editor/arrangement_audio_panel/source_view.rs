@@ -445,12 +445,9 @@ fn time_ruler(
         let frame = viewport.start + i128::from(viewport.length) * i128::from(index) / 4;
         let x = index as f32 / 4.0;
         ruler = ruler.children(timeline_strip::ruler_tick(
-            active_theme,
             x,
             format_frame_time(frame, window.sample_rate),
-            index == 0,
-            false,
-            false,
+            theme::plain_ruler_tick_style(active_theme),
         ));
     }
     ruler
