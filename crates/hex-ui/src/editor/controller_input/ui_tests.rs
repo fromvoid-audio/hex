@@ -1918,7 +1918,7 @@ fn a_connected_keyboard_is_picked_up_without_a_restart(cx: &mut gpui::TestAppCon
         view.install_controller_selectors(vec![keyboard.clone()], cx);
         assert_eq!(
             view.recording.controller_input.active_ports(),
-            [keyboard.clone()]
+            std::slice::from_ref(&keyboard)
         );
 
         // A take keeps its connection; the new list is read once it ends.
