@@ -5,7 +5,11 @@
 //! starts cutting. The menu and command palette run the same split action with
 //! no key down, so only a real key press can start a hold.
 use super::{EditorMode, EditorView, clip_selection::ClipSelection, display_error::DisplayError};
-use gpui::{Context, MouseDownEvent, Task, Window};
+use crate::theme;
+use gpui::{
+    Bounds, Context, Div, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Task,
+    Window, canvas, div, fill, point, prelude::*, px, rgb, size,
+};
 use hex_project::{ClipId, SplitTarget, TrackId};
 use hex_session::service::Request;
 use std::time::Duration;
@@ -13,14 +17,14 @@ use std::time::Duration;
 /// Longer than a deliberate tap, short enough not to be waited for.
 const HOLD_DELAY: Duration = Duration::from_millis(250);
 
-/// How long Command's release waits for E to repeat.
-const REPEAT_WINDOW: Duration = Duration::from_millis(600);
-
 #[derive(Default)]
 pub(super) struct State {
     /// E went down and its split action has not run yet.
     key_pressed: bool,
     hold: Option<Hold>,
+    /// The cut line drawn by the last frame.
+    #[cfg(test)]
+    painted_line: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
 }
 
 struct Hold {
@@ -28,9 +32,6 @@ struct Hold {
     before: BeforeSplit,
     /// Generation and revision produced by this key press's split.
     split: Option<(u64, u64)>,
-    command_down: bool,
-    /// Ends the hold unless E proves to be down still.
-    release_check: Option<Task<()>>,
     _timer: Task<()>,
 }
 
@@ -63,9 +64,8 @@ impl EditorView {
 
     pub(super) fn split_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key_pressed = std::mem::take(&mut self.interaction.cut_tool.key_pressed);
-        if let Some(hold) = &mut self.interaction.cut_tool.hold {
+        if self.interaction.cut_tool.held() {
             // Key repeat. The first press already split.
-            hold.release_check = None;
             return;
         }
         if self.split_section_at_cursor(window) {
@@ -102,8 +102,6 @@ impl EditorView {
             cutting: false,
             before,
             split,
-            command_down: false,
-            release_check: None,
             _timer: timer,
         });
         self.arm_header_momentary_blur(window, cx);
@@ -188,18 +186,76 @@ impl EditorView {
         true
     }
 
-    /// macOS sends no key release while Command is down, so E may have come up
-    /// unseen during a Command-click. Only a key that is still down repeats.
-    pub(super) fn cut_command_changed(&mut self, down: bool, cx: &mut Context<Self>) {
-        let Some(hold) = &mut self.interaction.cut_tool.hold else {
-            return;
-        };
-        if std::mem::replace(&mut hold.command_down, down) && !down {
-            hold.release_check = Some(cx.spawn(async move |view, cx| {
-                cx.background_executor().timer(REPEAT_WINDOW).await;
-                let _ = view.update(cx, |view, cx| view.cut_key_up("e", cx));
-            }));
+    /// Where a click at `position` would cut, as a line across that lane.
+    fn cut_line(&self, position: Point<Pixels>, free: bool, scale: f32) -> Option<Bounds<Pixels>> {
+        let (x, y) = (f32::from(position.x), f32::from(position.y));
+        let (track, lane) = self.visible_lane_at(x, y)?;
+        let viewport = self.visible_viewport(self.state.as_ref()?.timeline_frames);
+        let hit = self.hit_test_lane_clip(track, position, viewport, scale, false)?;
+        let frame = self.cursor_frame_at(x, lane, free)?;
+        if frame <= hit.clip_start || frame >= hit.clip_end {
+            return None;
         }
+        let left = lane.left + viewport.fraction(frame)? * lane.width;
+        Some(Bounds::new(
+            point(px((left * scale).round() / scale), px(lane.top)),
+            size(px(1.0), px(lane.height)),
+        ))
+    }
+
+    /// Draw the line at the pointer's current place on every frame, so it also
+    /// follows scrolling and zooming. Only a move that shifts it repaints.
+    pub(super) fn cut_line_layer(&self, cx: &Context<Self>) -> Option<Div> {
+        if !self.interaction.cut_tool.cutting() {
+            return None;
+        }
+        let owner = cx.entity();
+        let theme = theme::ActiveTheme::get(cx);
+        #[cfg(test)]
+        let painted_line = std::rc::Rc::clone(&self.interaction.cut_tool.painted_line);
+        let line_at = move |view: &Self, position, window: &Window| {
+            view.cut_line(
+                position,
+                window.modifiers().secondary(),
+                window.scale_factor(),
+            )
+        };
+        let line = canvas(
+            |_, _, _| (),
+            move |_, _, window, cx| {
+                let line = line_at(owner.read(cx), window.mouse_position(), window)
+                    .filter(|_| window.is_window_hovered());
+                #[cfg(test)]
+                painted_line.set(line);
+                if let Some(line) = line {
+                    // A dark edge keeps the line readable on any clip color.
+                    let edge = Bounds::new(
+                        point(line.left() - px(1.0), line.top()),
+                        size(line.size.width + px(2.0), line.size.height),
+                    );
+                    let background = theme::color_in(theme, theme::PaletteRole::Background);
+                    let foreground = theme::time_position_marker_color(theme);
+                    window.paint_quad(fill(edge, rgb(background)));
+                    window.paint_quad(fill(line, rgb(foreground)));
+                }
+                window.on_mouse_event({
+                    let owner = owner.clone();
+                    move |event: &MouseMoveEvent, phase, window, cx| {
+                        if phase.capture()
+                            && line_at(owner.read(cx), event.position, window) != line
+                        {
+                            owner.update(cx, |_, cx| cx.notify());
+                        }
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                    if phase.capture() && line.is_some() {
+                        owner.update(cx, |_, cx| cx.notify());
+                    }
+                });
+            },
+        );
+        Some(div().absolute().inset_0().child(line.absolute().inset_0()))
     }
 
     pub(super) fn cut_key_up(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
@@ -386,10 +442,7 @@ mod tests {
         f.visual
             .simulate_mouse_move(body, None, Modifiers::default());
         f.visual.run_until_parked();
-        assert_eq!(
-            f.visual.rendered_cursor_style(),
-            Some(CursorStyle::Crosshair)
-        );
+        assert_eq!(f.visual.rendered_cursor_style(), Some(CursorStyle::Split));
 
         // Body, header, then two more without waiting for the first cuts.
         f.click(body);
@@ -406,10 +459,7 @@ mod tests {
         assert!(selection(&f) == selected);
         f.key(false);
         assert!(!f.cutting());
-        assert_ne!(
-            f.visual.rendered_cursor_style(),
-            Some(CursorStyle::Crosshair)
-        );
+        assert_ne!(f.visual.rendered_cursor_style(), Some(CursorStyle::Split));
     }
 
     #[gpui::test]
@@ -482,25 +532,75 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_release_hidden_by_command_ends_the_tool(cx: &mut TestAppContext) {
+    fn releasing_e_ends_the_tool_at_once_even_with_command_down(cx: &mut TestAppContext) {
         let mut f = Fixture::new(cx);
-        let command = |f: &mut Fixture, modifiers| {
-            f.visual.simulate_modifiers_change(modifiers);
-            f.visual.run_until_parked();
-        };
         f.key(true);
         f.wait(HOLD_DELAY);
-        // E still repeats, so it is still held.
-        command(&mut f, Modifiers::secondary_key());
-        command(&mut f, Modifiers::default());
-        f.wait(REPEAT_WINDOW / 2);
-        f.key(true);
-        f.wait(REPEAT_WINDOW * 2);
-        assert!(f.cutting());
-        // E came up unseen.
-        command(&mut f, Modifiers::secondary_key());
-        command(&mut f, Modifiers::default());
-        f.wait(REPEAT_WINDOW);
+        let at = f.at(48_000, 0.7);
+        for modifiers in [Modifiers::secondary_key(), Modifiers::default()] {
+            f.visual.simulate_modifiers_change(modifiers);
+            f.visual.simulate_mouse_move(at, None, modifiers);
+            f.visual.run_until_parked();
+            assert!(f.cutting(), "{modifiers:?}");
+        }
+        f.visual
+            .simulate_modifiers_change(Modifiers::secondary_key());
+        f.visual.simulate_event(KeyUpEvent {
+            keystroke: Keystroke {
+                modifiers: Modifiers::secondary_key(),
+                ..Keystroke::parse("e").unwrap()
+            },
+        });
+        f.visual.run_until_parked();
         assert!(!f.cutting());
+        assert_ne!(f.visual.rendered_cursor_style(), Some(CursorStyle::Split));
+    }
+
+    #[gpui::test]
+    fn the_cut_line_follows_the_pointer_and_marks_the_exact_cut(cx: &mut TestAppContext) {
+        let mut f = Fixture::new(cx);
+        f.visual.update(|window, _| window.activate_window());
+        let line = |f: &Fixture| {
+            f.editor
+                .read_with(&f.visual, |v, _| v.interaction.cut_tool.painted_line.get())
+        };
+        let hover = |f: &mut Fixture, at, modifiers| {
+            f.visual.simulate_modifiers_change(modifiers);
+            f.visual.simulate_mouse_move(at, None, modifiers);
+            f.visual.run_until_parked();
+        };
+        let free = Modifiers::secondary_key();
+        let near = |line: Option<Bounds<Pixels>>, x: Pixels| {
+            line.is_some_and(|line| (line.left() - x).abs() <= px(1.0))
+        };
+        let first = f.at(48_500, 0.7);
+        hover(&mut f, first, free);
+        assert_eq!(line(&f), None);
+
+        f.key(true);
+        f.wait(HOLD_DELAY);
+        f.settle();
+        hover(&mut f, first, free);
+        assert!(near(line(&f), first.x), "{:?} {first:?}", line(&f));
+        // Without moving, letting go of Command snaps it to the grid.
+        let snapped = f.at(48_000, 0.7);
+        f.visual.simulate_modifiers_change(Modifiers::default());
+        f.visual.run_until_parked();
+        assert!(near(line(&f), snapped.x), "{:?} {snapped:?}", line(&f));
+
+        // Header and body alike, and the click lands on the line.
+        let second = f.at(70_000, 0.05);
+        hover(&mut f, second, free);
+        let marked = line(&f).unwrap();
+        assert!(near(Some(marked), second.x));
+        f.click(second);
+        f.settle();
+        assert_eq!(f.cuts().len(), 1);
+        let cut = f.at(f.cuts()[0], 0.05);
+        assert!(near(Some(marked), cut.x), "{marked:?} {cut:?}");
+
+        let empty = f.at(110_000, 0.7);
+        hover(&mut f, empty, free);
+        assert_eq!(line(&f), None);
     }
 }
