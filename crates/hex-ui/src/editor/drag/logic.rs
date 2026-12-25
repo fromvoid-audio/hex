@@ -589,6 +589,44 @@ mod tests {
     }
 
     #[test]
+    fn zoomed_out_adaptive_drag_reaches_every_bar_in_three_four() {
+        let (mut editor, source, _, clip) = fixture();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
+                beat: BeatTime::ZERO,
+                meter: hex_project::Meter::new(3, 4).unwrap(),
+            }))
+            .unwrap();
+        let lane = LaneBounds {
+            left: 0.0,
+            width: 480.0,
+            top: 0.0,
+            height: 44.0,
+        };
+        // Sixteen bars of 72 000 frames, 30 px each: a beat is 10 px wide.
+        let bar = 72_000;
+        let mut payload = drag(source, clip);
+        payload.viewport_length = 16 * bar;
+        payload.grab_offset.set(Some(0));
+        payload.snap_grid = SnapGrid::Adaptive;
+        payload.snap_edge.set(Some(super::ClipSnapEdge::Leading));
+        for index in 1..16_u16 {
+            for offset in [-10.0, 10.0] {
+                let pointer = f32::from(index) * 30.0 + offset;
+                assert_eq!(
+                    candidate_position(editor.project(), &payload, pointer, lane),
+                    Some(ClipPosition::Audio {
+                        start: u64::from(index) * bar,
+                        duration: 100
+                    }),
+                    "bar {} from {offset} px",
+                    index + 1
+                );
+            }
+        }
+    }
+
+    #[test]
     fn origin_capture_refuses_overflowing_captured_extents() {
         let lane = LaneBounds {
             left: 0.0,

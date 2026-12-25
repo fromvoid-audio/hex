@@ -6,7 +6,7 @@ pub mod signed;
 pub use density::AdaptiveGridDensity;
 
 use crate::viewport::Viewport;
-use hex_project::{BeatTime, MeterPosition, Project};
+use hex_project::{BeatTime, Meter, MeterPoint, MeterPosition, Project};
 
 const MAX_RULER_TICKS: usize = 64;
 const MAX_METER_MAP_POINTS: usize = 1_024;
@@ -51,7 +51,7 @@ pub use snap::SnapGrid;
 use bands::bounded_band_indices;
 #[cfg(test)]
 use grid::GRID_LINE_BUILDS;
-use grid::{AdaptiveGridResolution, adaptive_base_step, grid_lines_resolved};
+use grid::{AdaptiveGridResolution, adaptive_base_step, bar_aligned_step, grid_lines_resolved};
 pub(crate) use level::SectionScale;
 #[cfg(test)]
 use ruler::meter_label;

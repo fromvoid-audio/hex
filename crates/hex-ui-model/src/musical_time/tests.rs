@@ -869,11 +869,8 @@ fn landmark_levels_and_zebra_edges_follow_bars_across_meter_changes() {
         let ticks = ruler_ticks(project, viewport, 1_200.0);
         for tick in &ticks {
             assert_eq!(tick.bar_start, tick.emphasis.level >= GridLevel::Bar);
-            // A bar label can fall between coarse grid lines in odd meters;
-            // the Arrangement then paints a line for the label itself.
-            if let Some(line) = lines.iter().find(|line| line.frame == tick.frame) {
-                assert_eq!(line.emphasis, tick.emphasis);
-            }
+            let line = lines.iter().find(|line| line.frame == tick.frame).unwrap();
+            assert_eq!(line.emphasis, tick.emphasis);
         }
         let tempo = project.tempo_map();
         for band in adaptive_grid_bands(project, viewport, 1_200.0) {
@@ -1072,5 +1069,200 @@ fn adaptive_snap_matches_painted_landmarks_across_tempo_meter_and_zoom_seams() {
             .snap_frame(project, candidate, viewport, 640.0)
             .expect("landmark around meter seam");
         assert!(lines.iter().any(|line| line.frame == snapped));
+    }
+}
+
+const ODD_METERS: [(u8, u8); 5] = [(3, 4), (5, 4), (6, 8), (7, 8), (12, 8)];
+const DENSITIES: [SnapGrid; 3] = [
+    SnapGrid::AdaptiveDensity(super::AdaptiveGridDensity::Fine),
+    SnapGrid::Adaptive,
+    SnapGrid::AdaptiveDensity(super::AdaptiveGridDensity::Coarse),
+];
+
+/// One time signature from project zero at 120 bpm, with its beat and bar
+/// lengths in frames.
+fn project_in(numerator: u8, denominator: u8) -> (Project, u64, u64) {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
+            beat: BeatTime::ZERO,
+            meter: Meter::new(numerator, denominator).unwrap(),
+        }))
+        .unwrap();
+    let beat = 96_000 / u64::from(denominator);
+    (editor.project().clone(), beat, beat * u64::from(numerator))
+}
+
+#[test]
+fn odd_meter_grids_coarser_than_a_beat_draw_and_snap_to_bars_only() {
+    for (numerator, denominator) in ODD_METERS {
+        let (project, beat, bar) = project_in(numerator, denominator);
+        for grid in DENSITIES {
+            let mut steps = Vec::new();
+            // Quarter-octave zoom steps from one bar to over a thousand.
+            for zoom in 0..40 {
+                let length = (bar as f64 * 2_f64.powf(f64::from(zoom) / 4.0)) as u64;
+                let viewport = Viewport::fit(length);
+                let lines = grid_lines(&project, viewport, 1_200.0, grid);
+                let step = lines[1].frame - lines[0].frame;
+                steps.push(step);
+                let context = format!("{numerator}/{denominator} {grid:?} length={length}");
+                assert!(
+                    lines
+                        .windows(2)
+                        .all(|pair| pair[1].frame - pair[0].frame == step),
+                    "{context}"
+                );
+                // Labels never ask the Arrangement for a line the grid lacks.
+                for tick in ruler_ticks(&project, viewport, 1_200.0) {
+                    assert!(
+                        lines.iter().any(|line| line.frame == tick.frame),
+                        "{context}: label {} has no snap line",
+                        tick.label
+                    );
+                }
+                if step <= beat {
+                    assert!(beat.is_multiple_of(step), "{context}");
+                    continue;
+                }
+                assert!((step / bar).is_power_of_two(), "{context}: step {step}");
+                assert!(lines.iter().all(|line| line.bar_start), "{context}");
+                let frozen = grid.freeze_input_grid(&project, viewport, 1_200.0).unwrap();
+                for pair in lines.windows(2) {
+                    let (left, right) = (pair[0].frame, pair[1].frame);
+                    // Pulled from either side, every painted bar attracts.
+                    for (candidate, expected) in
+                        [(left + step / 4, left), (right - step / 4, right)]
+                    {
+                        let snapped = grid.snap_frame(&project, candidate, viewport, 1_200.0);
+                        assert_eq!(snapped, Some(expected), "{context}");
+                        assert_eq!(
+                            frozen.snap_frame(project.tempo_map(), candidate).unwrap(),
+                            expected,
+                            "{context}"
+                        );
+                    }
+                    assert_eq!(
+                        grid.adjacent_frame(&project, left, viewport, 1_200.0, true),
+                        Some(right),
+                        "{context}"
+                    );
+                    assert_eq!(
+                        grid.adjacent_frame(&project, right, viewport, 1_200.0, false),
+                        Some(left),
+                        "{context}"
+                    );
+                }
+            }
+            assert!(steps.is_sorted(), "zooming out never refines: {steps:?}");
+            assert!(steps.contains(&beat) && steps.contains(&bar), "{steps:?}");
+        }
+    }
+}
+
+#[test]
+fn power_of_two_meters_keep_doubling_beats_through_half_bars() {
+    for (numerator, denominator) in [(2, 4), (4, 4), (8, 8)] {
+        let (project, beat, bar) = project_in(numerator, denominator);
+        for grid in DENSITIES {
+            let mut steps: Vec<_> = (0..11)
+                .map(|zoom| {
+                    let lines = grid_lines(&project, Viewport::fit(bar << zoom), 1_200.0, grid);
+                    lines[1].frame - lines[0].frame
+                })
+                .filter(|step| *step >= beat)
+                .collect();
+            steps.dedup();
+            assert!(steps.contains(&(beat * 2)), "{steps:?}");
+            assert!(
+                steps.windows(2).all(|pair| pair[1] == pair[0] * 2),
+                "{steps:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn coarse_grid_and_snapping_match_across_time_signature_changes() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    // 4/4, then 3/4, 6/8, 7/8 and back to 4/4, each cut on one of its bars.
+    for (quarter, numerator, denominator) in [(32, 3, 4), (80, 6, 8), (128, 7, 8), (184, 4, 4)] {
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
+                beat: BeatTime::from_quarters(quarter).unwrap(),
+                meter: Meter::new(numerator, denominator).unwrap(),
+            }))
+            .unwrap();
+    }
+    let project = editor.project();
+    let odd = 32 * 24_000..184 * 24_000;
+    for grid in DENSITIES {
+        // Even a quarter is under the finest preset's spacing at these widths.
+        for width in [300.0, 700.0, 1_200.0] {
+            let viewport = Viewport::fit(240 * 24_000);
+            let lines = grid_lines(project, viewport, width, grid);
+            for seam in [32, 80, 128, 184] {
+                assert!(
+                    lines
+                        .iter()
+                        .any(|line| line.frame == seam * 24_000 && line.meter_marker)
+                );
+            }
+            for line in lines.iter().filter(|line| odd.contains(&line.frame)) {
+                assert!(line.bar_start, "{grid:?} {width} {line:?}");
+            }
+            for pair in lines.windows(2) {
+                let (left, right) = (pair[0].frame, pair[1].frame);
+                for (candidate, expected) in [(left + 1, left), (right - 1, right)] {
+                    assert_eq!(
+                        grid.snap_frame(project, candidate, viewport, width),
+                        Some(expected),
+                        "{grid:?} {width}"
+                    );
+                }
+                assert_eq!(
+                    grid.adjacent_frame(project, left, viewport, width, true),
+                    Some(right)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn leading_space_before_zero_uses_the_same_bar_steps_in_odd_meters() {
+    use super::signed::{negative_grid_lines, negative_ruler_ticks};
+    use crate::signed_frame_viewport::SignedFrameViewport;
+    for (numerator, denominator) in ODD_METERS {
+        let (project, beat, bar) = project_in(numerator, denominator);
+        for grid in DENSITIES {
+            for zoom in 1..11 {
+                let window = SignedFrameViewport {
+                    start: -i128::from(bar << zoom),
+                    length: bar << zoom,
+                };
+                let lines = negative_grid_lines(&project, window, 1_200.0, grid);
+                let step = lines[1].frame - lines[0].frame;
+                for tick in negative_ruler_ticks(&project, window, 1_200.0) {
+                    assert!(lines.iter().any(|line| line.frame == tick.frame));
+                }
+                if step <= i128::from(beat) {
+                    continue;
+                }
+                assert!(lines.iter().all(|line| line.bar_start));
+                let positive = grid_lines(&project, Viewport::fit(bar << zoom), 1_200.0, grid);
+                assert_eq!(step, i128::from(positive[1].frame - positive[0].frame));
+                for line in &lines {
+                    assert_eq!(
+                        grid.snap_signed_frame(&project, line.frame + step / 4, window, 1_200.0),
+                        Some(line.frame)
+                    );
+                    assert_eq!(
+                        grid.adjacent_signed_frame(&project, line.frame, window, 1_200.0, true),
+                        Some(line.frame + step)
+                    );
+                }
+            }
+        }
     }
 }

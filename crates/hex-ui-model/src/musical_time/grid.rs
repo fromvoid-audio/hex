@@ -100,16 +100,37 @@ pub(super) fn grid_lines_resolved(
         .collect()
 }
 
+/// Raw length of one time signature beat.
+fn meter_beat_length(meter: Meter) -> u64 {
+    4 * BeatTime::ONE.raw() / u64::from(meter.denominator())
+}
+
+/// Widen a `step` coarser than one beat to a whole bar or doubled group of
+/// bars, so no bar start is left between two landmarks. Meters whose bar is a
+/// power of two beats, such as 4/4, reach the bar by doubling and keep `step`.
+pub(super) fn bar_aligned_step(step: u64, meter: Meter) -> u64 {
+    let beat = meter_beat_length(meter);
+    if meter.numerator().is_power_of_two() || step <= beat {
+        return step;
+    }
+    let mut aligned = beat.saturating_mul(u64::from(meter.numerator()));
+    while aligned < step {
+        aligned = aligned.saturating_mul(2);
+    }
+    aligned
+}
+
+/// Readable step for the meter section at `point`, before any landmark quota.
 pub(super) fn adaptive_base_step(
     project: &Project,
     viewport: Viewport,
-    beat: BeatTime,
-    meter_beat_length: u64,
+    point: MeterPoint,
     pixel_width: f32,
     target_spacing: f32,
 ) -> u64 {
     #[cfg(test)]
     record_grid_work(1);
+    let meter_beat_length = meter_beat_length(point.meter());
     if meter_beat_length == 0
         || viewport.length == 0
         || !pixel_width.is_finite()
@@ -118,7 +139,7 @@ pub(super) fn adaptive_base_step(
     {
         return meter_beat_length.max(1);
     }
-    let tempo = project.tempo_map().tempo_at(beat).micro_bpm();
+    let tempo = project.tempo_map().tempo_at(point.beat()).micro_bpm();
     let frames_per_quarter = f64::from(project.sample_rate()) * 60_000_000.0 / f64::from(tempo);
     let pixels_per_quarter = f64::from(pixel_width) * frames_per_quarter / viewport.length as f64;
     let mut step = meter_beat_length;
@@ -136,7 +157,7 @@ pub(super) fn adaptive_base_step(
         pixels *= 2.0;
         multiplier *= 2;
     }
-    step.max(1)
+    bar_aligned_step(step.max(1), point.meter())
 }
 
 // Ephemeral metadata for ONE paint/snap/nudge/band operation. Visible natural
@@ -243,16 +264,8 @@ impl<'a> AdaptiveGridResolution<'a> {
                 if start > end {
                     continue;
                 }
-                let meter_length =
-                    (4_u64 * BeatTime::ONE.raw()) / u64::from(point.meter().denominator());
-                let base = adaptive_base_step(
-                    project,
-                    viewport,
-                    point.beat(),
-                    meter_length,
-                    pixel_width,
-                    target_spacing,
-                );
+                let base =
+                    adaptive_base_step(project, viewport, *point, pixel_width, target_spacing);
                 *quota = ((u128::from(end - start) / u128::from(base) + 1)
                     .min((available + 1) as u128)) as u16;
             }
@@ -278,11 +291,11 @@ impl<'a> AdaptiveGridResolution<'a> {
     }
 
     /// Resolve the meter point at its index in this project's ordered meter map.
-    pub(super) fn step(&self, section: usize, point: hex_project::MeterPoint) -> u64 {
+    pub(super) fn step(&self, section: usize, point: MeterPoint) -> u64 {
         #[cfg(test)]
         record_grid_work(0);
         let beat = point.beat();
-        let meter_beat_length = 4 * BeatTime::ONE.raw() / u64::from(point.meter().denominator());
+        let meter_beat_length = meter_beat_length(point.meter());
         let Self {
             project,
             viewport,
@@ -298,14 +311,7 @@ impl<'a> AdaptiveGridResolution<'a> {
         {
             return meter_beat_length.max(1);
         }
-        let mut step = adaptive_base_step(
-            project,
-            viewport,
-            beat,
-            meter_beat_length,
-            pixel_width,
-            target_spacing,
-        );
+        let mut step = adaptive_base_step(project, viewport, point, pixel_width, target_spacing);
         if let Some(visible) = &self.visible {
             let points = project.meter_map().points();
             let quota = if visible.sections <= visible.available
@@ -334,7 +340,7 @@ impl<'a> AdaptiveGridResolution<'a> {
                     if count <= u128::from(quota) || step == u64::MAX {
                         break;
                     }
-                    step = step.saturating_mul(2);
+                    step = bar_aligned_step(step.saturating_mul(2), point.meter());
                 }
             }
         }
