@@ -185,14 +185,8 @@ impl Project {
                     .ok_or(Invalid("track hierarchy group is missing"))?
                     .end = index;
             }
-            if track.is_group()
-                && (!track.clips().is_empty()
-                    || !track.midi_clips().is_empty()
-                    || track.instrument().is_some())
-            {
-                return Err(Invalid(
-                    "group tracks accept audio effects, not clips or instruments",
-                ));
+            if track.is_group() && (!track.clips().is_empty() || !track.midi_clips().is_empty()) {
+                return Err(Invalid("group tracks cannot hold clips"));
             }
             let end = index
                 .checked_add(1)
@@ -561,6 +555,9 @@ impl Project {
         Ok(Created::None)
     }
     pub(crate) fn remove_track_rows(&mut self, ids: &[TrackId]) -> Result<(), Invalid> {
+        for id in ids {
+            self.release_group_instrument(*id);
+        }
         for receiver in self
             .tracks()
             .iter()

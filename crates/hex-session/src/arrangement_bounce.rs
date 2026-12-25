@@ -17,6 +17,7 @@ mod adopt;
 mod console;
 mod execute;
 mod freeze;
+mod group_instruments;
 mod isolate;
 mod media;
 mod merge_into;

@@ -428,6 +428,7 @@ fn insert_instrument(
     track: TrackId,
     state: NativeDeviceState,
 ) -> Result<DeviceId, Invalid> {
+    project.release_borrowed_instrument(track)?;
     let target = project
         .tracks
         .iter()

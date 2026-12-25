@@ -3783,6 +3783,8 @@ fn sidechained_track_bounces_with_ducking_zero_key_bleed_and_undo() {
 
 #[path = "tests/group_bounces.rs"]
 mod group_bounces;
+#[path = "tests/group_instruments.rs"]
+mod group_instruments;
 #[path = "tests/parallel.rs"]
 mod parallel;
 

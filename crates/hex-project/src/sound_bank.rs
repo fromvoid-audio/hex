@@ -66,8 +66,8 @@ impl Project {
         if self.track_sound(track, slot).is_some() != overwrite {
             return Err(Invalid("sound slot changed · reopen the menu"));
         }
-        let devices: Vec<_> = row
-            .ordered_device_chain()
+        let devices: Vec<_> = self
+            .own_device_chain(row)
             .map(|entry| match entry {
                 TrackDeviceRef::Instrument(d)
                 | TrackDeviceRef::MidiProcessor(d)
@@ -114,7 +114,7 @@ impl Project {
             .track_sound(track, slot)
             .ok_or(Invalid("capture this track sound first"))?;
         let mut roots = sound.unit.roots().iter();
-        let mut chain = row.ordered_device_chain();
+        let mut chain = self.own_device_chain(row);
         let stale = || Invalid("track devices changed · capture a new sound");
         for (&id, node) in sound.devices.iter().zip(sound.unit.nodes()) {
             use crate::DeviceUnitClass as C;
@@ -152,10 +152,9 @@ impl Project {
             return Err(Invalid("device is outside this track sound"));
         }
         let unit = sound.unit.clone();
+        let row = self.track(track).ok_or(Invalid("missing sound track"))?;
         let ids = self
-            .track(track)
-            .ok_or(Invalid("missing sound track"))?
-            .ordered_device_chain()
+            .own_device_chain(row)
             .map(|entry| match entry {
                 TrackDeviceRef::Instrument(d)
                 | TrackDeviceRef::MidiProcessor(d)

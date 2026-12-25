@@ -1,5 +1,5 @@
 //! Isolated project snapshot projection for offline Arrangement bounce.
-use super::console;
+use super::{console, group_instruments::InstrumentGroups};
 use crate::Project;
 use hex_project::{BounceTarget, BounceTrack, TrackContentSnapshot};
 
@@ -239,7 +239,31 @@ fn isolate_item(
     } else {
         None
     };
-    let key_only = if project.sidechains().is_empty() || target.is_clip_render() {
+    let hybrid_scene = if let BounceTarget::ConsoleScene { section, .. } = target {
+        let scene = project
+            .arrangement_section(*section)
+            .ok_or("missing scene")?;
+        project.track(item.track).is_some_and(|track| {
+            track.midi_clips().iter().any(|clip| {
+                clip.start() < scene.end()
+                    && clip.start().raw().saturating_add(clip.length().raw()) > scene.start().raw()
+            })
+        })
+    } else {
+        false
+    };
+    let printed: std::collections::BTreeSet<_> = if let Some(tracks) = &merged_tracks {
+        tracks.clone()
+    } else if let Some(members) = group_members {
+        members.iter().map(hex_project::Track::id).collect()
+    } else if target.is_clip_render() && !hybrid_scene {
+        // Clip processing alone is printed, never an instrument.
+        std::collections::BTreeSet::new()
+    } else {
+        std::collections::BTreeSet::from([item.track])
+    };
+    let instrument_groups = InstrumentGroups::outside(project, &printed);
+    let mut key_only = if project.sidechains().is_empty() || target.is_clip_render() {
         std::collections::BTreeMap::new()
     } else if let Some(tracks) = &merged_tracks {
         sidechain_key_dependencies(project, tracks)
@@ -251,9 +275,12 @@ fn isolate_item(
         let targets = std::collections::BTreeSet::from([item.track]);
         sidechain_key_dependencies(project, &targets)
     };
+    key_only.retain(|&track, _| !instrument_groups.keeps(track));
+    let key_only = key_only;
     // Single-track prints isolate the selected contributor. Group, merged,
     // sidechain-keyed, and peer-dependent in-place renders retain the wider graph.
     let single_track = key_only.is_empty()
+        && instrument_groups.is_empty()
         && match target {
             BounceTarget::Track(_) | BounceTarget::Tracks(_) => !group_bus,
             BounceTarget::Clips(_) | BounceTarget::Range(_) => !in_place && !group_bus,
@@ -294,9 +321,11 @@ fn isolate_item(
     if let Some(tracks) = merged_tracks {
         let selected: std::collections::BTreeSet<_> =
             tracks.into_iter().map(|id| id.value()).collect();
-        snapshot
-            .tracks
-            .retain(|track| selected.contains(&track.id) || key_only.contains_key(&track.id));
+        snapshot.tracks.retain(|track| {
+            selected.contains(&track.id)
+                || key_only.contains_key(&track.id)
+                || instrument_groups.keeps(track.id)
+        });
         for track in &mut snapshot.tracks {
             // The output has one unity mixer, so these tracks' own gain,
             // pan, automation and mutes are part of the printed mix.
@@ -306,9 +335,11 @@ fn isolate_item(
     } else if let Some(members) = group_members {
         let ids: std::collections::BTreeSet<_> =
             members.iter().map(|track| track.id().value()).collect();
-        snapshot
-            .tracks
-            .retain(|track| ids.contains(&track.id) || key_only.contains_key(&track.id));
+        snapshot.tracks.retain(|track| {
+            ids.contains(&track.id)
+                || key_only.contains_key(&track.id)
+                || instrument_groups.keeps(track.id)
+        });
         for track in &mut snapshot.tracks {
             track.sends.clear();
             if key_only.contains_key(&track.id) {
@@ -342,15 +373,7 @@ fn isolate_item(
         } else {
             None
         };
-        let hybrid = scene.is_some_and(|s| {
-            project.track(item.track).is_some_and(|track| {
-                track.midi_clips().iter().any(|clip| {
-                    clip.start() < s.end()
-                        && clip.start().raw().saturating_add(clip.length().raw()) > s.start().raw()
-                })
-            })
-        });
-        if !hybrid {
+        if !hybrid_scene {
             snapshot.track_midi_processors.clear();
         }
         snapshot.frozen_tracks.clear();
@@ -370,7 +393,7 @@ fn isolate_item(
                 Vec::new()
             };
             let midi_clips = if let Some(scene) = scene
-                && hybrid
+                && hybrid_scene
                 && track.id == selected_track_id
             {
                 let TrackContentSnapshot::Hybrid { midi_clips, .. } = &mut track.content else {
@@ -382,6 +405,8 @@ fn isolate_item(
                 });
                 track.instrument_position = track.instrument.as_ref().map(|_| 0);
                 std::mem::take(midi_clips)
+            } else if instrument_groups.keeps(track.id) {
+                Vec::new()
             } else {
                 track.instrument = None;
                 track.instrument_position = None;
@@ -430,7 +455,9 @@ fn isolate_item(
             .any(|clip| selected_midi.contains(&clip.value()));
         // For a range, earlier notes may still be sounding at its start. Keep
         // the selected track's MIDI for causal preroll, excluding its peers.
+        let plays_group_instrument = instrument_groups.is_player(selected_track_id);
         let render_contributor = !selected_is_receiver
+            && !plays_group_instrument
             && selected_source_instrument_id.is_some()
             && match target {
                 BounceTarget::Clips(_) => !in_place && has_selected_midi,
@@ -442,6 +469,7 @@ fn isolate_item(
             };
         if selected_source.is_some()
             && !selected_is_receiver
+            && !plays_group_instrument
             && !render_contributor
             && (item
                 .clips
@@ -469,6 +497,7 @@ fn isolate_item(
         snapshot.tracks.retain(|track| {
             track.id == selected_track_id
                 || key_only.contains_key(&track.id)
+                || instrument_groups.keeps(track.id)
                 || (retain_contributors
                     && track.instrument.as_ref().is_some_and(|instrument| {
                         Some(instrument.id) == selected_source_instrument_id
@@ -528,7 +557,7 @@ fn isolate_item(
                 }
                 track.soloed = false;
                 track.sends.clear();
-                if !selected_is_receiver && !render_contributor {
+                if !selected_is_receiver && !render_contributor && !plays_group_instrument {
                     let audio_clips =
                         std::mem::take(track.audio_clips_mut().map_err(|e| e.to_string())?);
                     track.instrument = None;
@@ -816,6 +845,7 @@ fn isolate_item(
             .sources
             .retain(|source| source.id != group.value());
     }
+    instrument_groups.neutralize(&mut snapshot);
     snapshot.retain_clip_aliases_after_projection();
     snapshot.retain_automatic_track_names_after_projection();
     snapshot.retain_device_chain_out_sections_after_projection();

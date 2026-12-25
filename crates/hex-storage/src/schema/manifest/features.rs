@@ -496,6 +496,20 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
             refusal: "schemas before 152 cannot carry drum rack v3",
         },
     ),
+    SchemaFeature::manifest(
+        "group_instrument",
+        crate::GROUP_INSTRUMENT_SCHEMA_VERSION,
+        "older schema cannot save a group instrument",
+        |project| {
+            project
+                .tracks()
+                .iter()
+                .any(|track| track.is_group() && track.instrument().is_some())
+        },
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 179 cannot carry a group instrument",
+        },
+    ),
     SchemaFeature::legacy(
         "group_output_mute",
         crate::GROUP_OUTPUT_MUTE_SCHEMA_VERSION,

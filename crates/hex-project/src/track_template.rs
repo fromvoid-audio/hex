@@ -32,7 +32,7 @@ impl Project {
             return Err(Invalid("choose an unfrozen regular track"));
         }
         let mut units = Vec::new();
-        for entry in row.ordered_device_chain() {
+        for entry in self.own_device_chain(row) {
             let device = match entry {
                 TrackDeviceRef::Instrument(d)
                 | TrackDeviceRef::MidiProcessor(d)
@@ -138,7 +138,7 @@ impl TrackTemplate {
         if row.is_group() || row.is_frozen() {
             return Err(Invalid("invalid template destination"));
         }
-        let replace_instrument = row.instrument().is_some();
+        let replace_instrument = project.has_own_instrument(row);
         let before_main = row.main_devices().first().map(crate::Device::id);
         let mut gap = None;
         let mut effects = 0;

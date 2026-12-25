@@ -64,6 +64,11 @@ impl Project {
             .filter(|track| ids.contains(&track.id()))
         {
             let mut copy = track.clone();
+            if self.group_instrument_owner(track.id()).is_some() {
+                // A copy plays the instrument of the group it lands in.
+                copy.instrument = None;
+                copy.instrument_position = None;
+            }
             if without_clips {
                 copy.content = Default::default();
                 copy.frozen = None;
@@ -359,6 +364,7 @@ pub(crate) fn paste(
                 device_ids.push((binding.id(), copied.id()));
             }
             track.instrument = Some(copied);
+            track.retained_source_path = track.is_group();
         }
         if !clipboard.outputs.is_empty() {
             for (original, copy) in device_ids {

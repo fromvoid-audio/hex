@@ -553,13 +553,20 @@ pub(super) fn move_track_device_in_section(
     if target_section == crate::DeviceChainSection::Out {
         return Err(Invalid("instruments cannot be placed in the out section"));
     }
+    let source_track = project.tracks[source_index].id;
+    if source_index != target_index {
+        if project.group_instrument_owner(source_track).is_some() {
+            return Err(Invalid("move the instrument from its group instead"));
+        }
+        project.release_group_instrument(source_track);
+        project.release_borrowed_instrument(target_track)?;
+    }
     if matches!(source, DeviceLocation::Instrument { .. })
         && source_index != target_index
         && project.tracks[target_index].instrument.is_some()
     {
         return Err(Invalid("target track already has an instrument"));
     }
-    let source_track = project.tracks[source_index].id;
     let receiver_transfer = project.tracks[source_index].source_id().filter(|source| {
         project
             .native_source(*source)
@@ -644,7 +651,7 @@ impl Project {
                 crate::TrackDeviceRef::Instrument(device)
                     if selected.ids().contains(&device.id()) =>
                 {
-                    if target.is_group() || target.instrument().is_some() {
+                    if self.has_own_instrument(target) {
                         return Err(Invalid("destination cannot accept another instrument"));
                     }
                     selected_found += 1;

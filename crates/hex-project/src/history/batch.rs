@@ -228,6 +228,7 @@ impl Editor {
         }
         candidate.sync_edited_scene_cells(&self.project)?;
         candidate.sync_auto_first_section()?;
+        candidate.sync_group_instruments()?;
         candidate.validate_serial_units()?;
         candidate.validate_source_bindings()?;
         candidate.validate_track_hierarchy()?;
