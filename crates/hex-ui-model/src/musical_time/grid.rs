@@ -59,7 +59,6 @@ pub(super) fn grid_lines_resolved(
     let mut candidates = ruler_candidates(
         project,
         viewport,
-        viewport_end,
         start_beat,
         last_beat,
         target_count,

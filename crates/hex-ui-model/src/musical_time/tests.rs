@@ -421,7 +421,6 @@ fn ruler_keeps_only_visible_landmarks_across_section_end() {
         let ticks = ruler_candidates(
             editor.project(),
             viewport,
-            viewport.end().unwrap(),
             editor.project().tempo_map().frame_to_beat(start).unwrap(),
             editor
                 .project()
@@ -534,7 +533,6 @@ fn huge_fractional_meter_viewport_keeps_tick_attempts_and_markers_bounded() {
     let candidates = ruler_candidates(
         editor.project(),
         viewport,
-        viewport_end,
         start_beat,
         last_beat,
         13,
@@ -617,7 +615,6 @@ fn cropped_ruler_keeps_all_rounded_edge_markers_without_visiting_the_whole_map()
     let candidates = ruler_candidates(
         project,
         viewport,
-        end,
         tempo.frame_to_beat(viewport.start).unwrap(),
         tempo.frame_to_beat(end - 1).unwrap(),
         64,
@@ -719,7 +716,6 @@ fn full_meter_map_keeps_marker_priority_spacing_and_tick_cap() {
     let candidates = ruler_candidates(
         editor.project(),
         viewport,
-        viewport_end,
         start_beat,
         last_beat,
         MAX_RULER_TICKS,

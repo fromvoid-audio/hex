@@ -37,7 +37,6 @@ pub fn ruler_ticks(project: &Project, viewport: Viewport, pixel_width: f32) -> V
     let ruler_candidates = ruler_candidates(
         project,
         viewport,
-        viewport_end,
         start_beat,
         last_beat,
         target_count,
@@ -207,13 +206,13 @@ fn visible_candidate_sections(
 pub(super) fn ruler_candidates(
     project: &Project,
     viewport: Viewport,
-    viewport_end: u64,
     start_beat: BeatTime,
     last_beat: BeatTime,
     target_count: usize,
     pixel_width: f32,
     target_grid: LandmarkDensity<'_>,
 ) -> RulerCandidates {
+    let viewport_end = viewport.start.saturating_add(viewport.length);
     let tempo = project.tempo_map();
     let meters = project.meter_map();
     let points = meters.points();
