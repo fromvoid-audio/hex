@@ -100,28 +100,28 @@ fn split_anchors_every_part_fade_to_its_corners_with_one_step_history() {
                 (0, part.duration(), 0, 0),
                 "split must anchor fade to part corners ({fade:?} cut {cut})"
             );
-            assert!(local.fade_in() + local.fade_out() <= part.duration());
             assert!(part.audio_edit().is_none());
             for frame in 0..part.duration() {
                 assert_eq!(gain(part, frame), local.gain_at(frame));
             }
         }
-        let (left_fade, right_fade) = (parts[0].retained_fade(), parts[1].retained_fade());
-        assert_eq!(left_fade.fade_in(), fade.fade_in().min(parts[0].duration()));
-        assert_eq!(left_fade.fade_out(), 0);
-        assert_eq!(
-            (left_fade.in_curve(), left_fade.in_position()),
-            (fade.in_curve(), fade.in_position())
-        );
-        assert_eq!(right_fade.fade_in(), 0);
-        assert_eq!(
-            right_fade.fade_out(),
-            fade.fade_out().min(parts[1].duration())
-        );
-        assert_eq!(
-            (right_fade.out_curve(), right_fade.out_position()),
-            (fade.out_curve(), fade.out_position())
-        );
+        // Legacy silent endpoints move to the corners first. Every other cut
+        // leaves both parts on the original curve, apart from the kink where
+        // two ramps that already overlapped are cut together.
+        if fade.in_start() == 0 {
+            let tolerance = if fade == overlapping { 0.06 } else { 0.001 };
+            for part in parts {
+                for frame in 0..part.duration() {
+                    let expected = fade.gain_at(part.start() + frame);
+                    let error = (gain(part, frame) - expected).abs();
+                    assert!(
+                        error <= tolerance,
+                        "cut {cut} at {}: {error}",
+                        part.start() + frame
+                    );
+                }
+            }
+        }
         assert!(editor.undo());
         assert_eq!(
             editor.project().tracks()[0].clips(),
@@ -148,9 +148,11 @@ fn repeated_cuts_on_faded_clips_stay_corner_anchored_without_inventing_inner_eve
     let left_clip = project.clip(left).unwrap();
     let middle_clip = project.clip(right).unwrap();
     let tail_clip = project.clip(right_tail).unwrap();
-    for (part, expected_in, expected_out) in
-        [(left_clip, 20, 0), (middle_clip, 0, 0), (tail_clip, 0, 15)]
-    {
+    for (part, expected_in, expected_out) in [
+        (left_clip, 20, 20),
+        (middle_clip, 20, 15),
+        (tail_clip, 15, 15),
+    ] {
         let fade = part.retained_fade();
         assert_eq!(
             (
@@ -203,7 +205,7 @@ fn looped_and_event_edited_clips_reanchor_fades_at_corners_on_split() {
             left_part.fade().fade_in(),
             left_part.fade().fade_out()
         ),
-        (0, 20, 20, 0)
+        (0, 20, 20, 20)
     );
     assert_eq!(
         (
@@ -212,7 +214,7 @@ fn looped_and_event_edited_clips_reanchor_fades_at_corners_on_split() {
             right_part.fade().fade_in(),
             right_part.fade().fade_out()
         ),
-        (0, 80, 0, 30)
+        (0, 80, 20, 30)
     );
 
     let (mut editor, clip) = imported(100, ClipFade::new(100, 0, 40, 30).unwrap());
@@ -244,7 +246,7 @@ fn looped_and_event_edited_clips_reanchor_fades_at_corners_on_split() {
             left_fade.fade_in(),
             left_fade.fade_out()
         ),
-        (0, 20, 0, 0, 20, 0)
+        (0, 20, 0, 0, 20, 20)
     );
     assert_eq!(
         (
@@ -255,7 +257,7 @@ fn looped_and_event_edited_clips_reanchor_fades_at_corners_on_split() {
             right_fade.fade_in(),
             right_fade.fade_out()
         ),
-        (0, 80, 0, 0, 0, 30)
+        (0, 80, 0, 0, 20, 30)
     );
 }
 
@@ -904,4 +906,281 @@ fn repeating_an_edited_one_shot_keeps_clip_fades_on_the_outside() {
     assert_eq!(editor.project().clip(clip), Some(&before));
     assert!(editor.redo());
     assert_eq!(editor.project().clip(clip), Some(&preview));
+}
+
+/// Audible gain of every arrangement clip compared with the uncut original.
+/// Returns the largest difference over the frames the victim still covers.
+fn worst_retained_gain(editor: &Editor, original: &ClipFade, placed: crate::ClipId) -> f32 {
+    let mut worst = 0.0_f32;
+    for part in editor.project().tracks()[0].clips() {
+        if part.id() == placed {
+            continue;
+        }
+        for frame in 0..part.duration() {
+            let expected = original.gain_at(part.start() + frame);
+            worst = worst.max((gain(part, frame) - expected).abs());
+        }
+    }
+    worst
+}
+
+/// Move a second clip of `length` frames onto `start` of the faded clip.
+fn overlap(fade: ClipFade, start: u64, length: u64) -> (Editor, crate::ClipId, crate::ClipId) {
+    let (mut editor, clip) = imported(fade.span(), fade);
+    let track = editor.project().tracks()[0].id();
+    let asset = editor.project().clip(clip).unwrap().asset();
+    let Created::Clip(placed) = editor
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
+            track,
+            asset,
+            start: fade.span() * 2,
+            duration: length,
+            source_offset: 0,
+            source_length: length,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("place")
+    };
+    editor
+        .execute(Command::from(crate::ClipCommand::MoveClip {
+            clip: placed,
+            track,
+            start,
+        }))
+        .unwrap();
+    (editor, clip, placed)
+}
+
+#[test]
+fn overlapping_a_fade_keeps_the_remaining_part_of_its_curve() {
+    let linear = |fade_in, fade_out| ClipFade::new(48_000, 0, fade_in, fade_out).unwrap();
+    let curved = |fade: ClipFade| fade.with_curve_laws([ClipFade::DEFAULT_S_CURVE; 2]);
+    let raised = |fade: ClipFade| fade.with_endpoint_floors(300, 400).unwrap();
+    let bent = |fade: ClipFade| fade.with_shape(0, 0, 400, -400).unwrap();
+    for (name, base, tolerance) in [
+        ("linear", linear(20_000, 20_000), 0.001),
+        ("bent", bent(linear(20_000, 20_000)), 0.002),
+        ("raised", raised(linear(20_000, 20_000)), 0.001),
+        ("s curve", curved(linear(20_000, 20_000)), 0.02),
+        (
+            "raised s curve",
+            raised(curved(linear(20_000, 20_000))),
+            0.02,
+        ),
+    ] {
+        // Over the end of the fade out, the start of the fade in, inside
+        // either ramp, and across the middle into both ramps.
+        for (start, length) in [
+            (38_000, 10_000),
+            (0, 10_000),
+            (34_000, 6_000),
+            (8_000, 6_000),
+            (10_000, 28_000),
+        ] {
+            let (mut editor, clip, placed) = overlap(base, start, length);
+            let worst = worst_retained_gain(&editor, &base, placed);
+            assert!(worst <= tolerance, "{name} {start}+{length}: {worst}");
+            for part in editor.project().tracks()[0].clips() {
+                let local = part.retained_fade();
+                assert_eq!((local.offset(), local.span()), (0, part.duration()));
+                assert_eq!((local.in_start(), local.out_end_offset()), (0, 0));
+            }
+            let after = editor.project().clone();
+            assert!(editor.undo());
+            assert_eq!(editor.project().clip(clip).unwrap().fade(), base);
+            assert_eq!(editor.project().tracks()[0].clips().len(), 2);
+            assert!(editor.redo());
+            assert_eq!(editor.project(), &after);
+        }
+    }
+}
+
+#[test]
+fn a_cut_fade_out_ends_on_its_raised_bottom_handle() {
+    let fade = ClipFade::new(48_000, 0, 0, 20_001).unwrap();
+    let (editor, clip, _) = overlap(fade, 38_000, 10_000);
+    let left = editor.project().clip(clip).unwrap().fade();
+    assert_eq!((left.fade_in(), left.fade_out()), (0, 10_001));
+    assert_eq!(left.endpoint_floors(), [0, 500]);
+    assert!(!left.ramp_is_curved(true));
+}
+
+#[test]
+fn overlaps_outside_a_ramp_leave_it_alone_and_a_covered_ramp_leaves_nothing() {
+    let fade = ClipFade::new(48_000, 0, 6_000, 8_000)
+        .unwrap()
+        .with_shape(0, 0, 300, -200)
+        .unwrap()
+        .with_curve_laws([ClipFade::DEFAULT_S_CURVE; 2]);
+    let (editor, clip, placed) = overlap(fade, 20_000, 6_000);
+    let left = editor.project().clip(clip).unwrap().fade();
+    let right = editor.project().tracks()[0]
+        .clips()
+        .iter()
+        .find(|part| part.id() != clip && part.id() != placed)
+        .unwrap()
+        .fade();
+    assert_eq!((left.fade_in(), left.in_curve()), (6_000, 300));
+    assert_eq!((left.fade_out(), left.endpoint_floors()), (0, [0, 0]));
+    assert_eq!((right.fade_out(), right.out_curve()), (8_000, -200));
+    assert_eq!((right.fade_in(), right.endpoint_floors()), (0, [0, 0]));
+    let (editor, clip, _) = overlap(fade, 40_000, 8_000);
+    let left = editor.project().clip(clip).unwrap().fade();
+    assert_eq!((left.fade_in(), left.fade_out()), (6_000, 0));
+    assert!(!left.has_endpoint_floors());
+}
+
+#[test]
+fn automatic_cut_fades_yield_to_a_cropped_fade_unless_it_is_shorter() {
+    let fade = ClipFade::new(48_000, 0, 0, 20_000).unwrap();
+    let auto_split = |frame| {
+        let (mut editor, clip) = imported(48_000, fade);
+        let Created::Clip(right) = editor
+            .execute(Command::from(crate::ClipCommand::SplitWithAutoFade {
+                target: crate::SplitTarget::Clip { clip, frame },
+                milliseconds: 5,
+            }))
+            .unwrap()
+        else {
+            panic!("split")
+        };
+        let project = editor.project();
+        (
+            project.clip(clip).unwrap().fade(),
+            project.clip(right).unwrap().fade(),
+        )
+    };
+    // Both parts already follow the authored curve up to the cut.
+    let (left, right) = auto_split(38_000);
+    assert_eq!((left.fade_out(), left.out_floor()), (10_000, 500));
+    assert_eq!((right.fade_in(), right.in_floor()), (10_000, 500));
+    // 100 frames into the ramp the level is still nearly full, so the 5 ms
+    // fade replaces a sliver that could not protect the cut.
+    let (left, _) = auto_split(28_100);
+    assert_eq!((left.fade_out(), left.out_floor()), (240, 0));
+}
+
+/// Gain at a timeline frame, through whichever clock the clip's fade uses.
+fn timeline_gain(clip: &Clip, tempo: &crate::TempoMap, frame: u64) -> f32 {
+    match clip.projected_outer_fade(tempo).unwrap() {
+        Some(outer) => outer.gain_at(frame).unwrap(),
+        None => clip.retained_fade().gain_at(frame - clip.start()),
+    }
+}
+
+#[test]
+fn overlapping_a_warped_clip_keeps_its_fade_after_a_tempo_change() {
+    // Unchanged, retimed throughout, and retimed between the two ramps.
+    for (retimed, beat) in [(false, 0), (true, 0), (true, 2)] {
+        let fade = ClipFade::new(96_000, 0, 40_000, 40_000)
+            .unwrap()
+            .with_shape(0, 0, 200, -200)
+            .unwrap();
+        let (mut editor, clip) = imported(96_000, ClipFade::neutral(96_000).unwrap());
+        for command in [
+            crate::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+            crate::ClipCommand::SetClipFadeEnvelope { clip, fade },
+        ] {
+            editor.execute(Command::from(command)).unwrap();
+        }
+        if retimed {
+            editor
+                .execute(Command::from(crate::TrackCommand::SetTempoPoint {
+                    beat: crate::BeatTime::from_quarters(beat).unwrap(),
+                    tempo: crate::Tempo::new(100_000_000).unwrap(),
+                }))
+                .unwrap();
+        }
+        let tempo = editor.project().tempo_map().clone();
+        let original = editor.project().clip(clip).unwrap().clone();
+        assert_eq!(original.duration() > 96_000, retimed);
+        let end = original.start() + original.duration();
+        for cut in [end / 5, end - end / 5] {
+            let (left, right) =
+                crate::clip_fade_split::split(&original, cut, crate::ClipId(90), &tempo).unwrap();
+            for part in [left, right] {
+                let last = part.start() + part.duration() - 1;
+                for frame in (part.start()..last).step_by(499).chain([last]) {
+                    let expected = timeline_gain(&original, &tempo, frame);
+                    let error = (timeline_gain(&part, &tempo, frame) - expected).abs();
+                    assert!(
+                        error <= 0.003,
+                        "retimed {retimed} from beat {beat} cut {cut} at {frame}: {error}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_way_of_placing_audio_over_a_fade_keeps_the_rest_of_it() {
+    let fade = ClipFade::new(48_000, 0, 20_000, 20_000)
+        .unwrap()
+        .with_curve_laws([ClipFade::DEFAULT_S_CURVE; 2]);
+    let (base, clip) = imported(48_000, fade);
+    let track = base.project().tracks()[0].id();
+    let asset = base.project().clip(clip).unwrap().asset();
+    let mut project = base.project().clone();
+    let Created::Clip(source) = project
+        .apply(Command::from(crate::ClipCommand::PlaceClip {
+            track,
+            asset,
+            start: 96_000,
+            duration: 12_000,
+            source_offset: 0,
+            source_length: 12_000,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("place")
+    };
+    let range = crate::TimeRange::new(vec![track], 96_000, 108_000).unwrap();
+    let clipboard = std::sync::Arc::new(project.capture_time_range(&range).unwrap());
+    for command in [
+        crate::ClipCommand::MoveClip {
+            clip: source,
+            track,
+            start: 38_000,
+        },
+        crate::ClipCommand::PlaceClip {
+            track,
+            asset,
+            start: 38_000,
+            duration: 12_000,
+            source_offset: 0,
+            source_length: 12_000,
+            looping: false,
+        },
+        crate::ClipCommand::MoveTimeRange {
+            range: range.clone(),
+            track,
+            frame: 38_000,
+        },
+        crate::ClipCommand::PasteTimeRange {
+            clipboard,
+            track,
+            frame: 38_000,
+        },
+        crate::ClipCommand::DeleteTimeRange {
+            range: crate::TimeRange::new(vec![track], 38_000, 50_000).unwrap(),
+        },
+    ] {
+        let name = format!("{command:?}");
+        let name = name.split([' ', '{']).next().unwrap();
+        let mut project = project.clone();
+        project.apply(Command::from(command)).unwrap();
+        let left = project.clip(clip).unwrap();
+        assert_eq!(left.duration(), 38_000, "{name}");
+        for frame in (0..38_000).step_by(131).chain([37_999]) {
+            let error = (gain(left, frame) - fade.gain_at(frame)).abs();
+            assert!(error <= 0.016, "{name} at {frame}: {error}");
+        }
+    }
 }

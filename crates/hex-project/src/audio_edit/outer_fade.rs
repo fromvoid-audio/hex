@@ -91,10 +91,18 @@ impl Clip {
             let Some(vis_end) = outer.domain_position_at_frame(end)? else {
                 return ClipFade::neutral(self.duration);
             };
-            let vis_start = outer
-                .domain_position_at_frame(self.start)?
-                .unwrap_or(fade.offset());
-            return fade.fit_visible_domain_to_corners(self.duration, vis_start, vis_end);
+            // A silent prefix precedes the envelope's own clock.
+            let Some(vis_start) = outer.domain_position_at_frame(self.start)? else {
+                return fade.fit_visible_domain_to_corners(self.duration, fade.offset(), vis_end);
+            };
+            return fade.fit_projected_domain_to_corners(
+                self.duration,
+                (vis_start, vis_end),
+                |position| {
+                    let frame = outer.frame_at_domain_position(position)?;
+                    Ok(frame.map(|frame| frame.saturating_sub(self.start)))
+                },
+            );
         }
         if let Some(edit) = self.audio_edit() {
             // Reversing a finite source changes the read direction, but its
