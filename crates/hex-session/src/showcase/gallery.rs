@@ -17,6 +17,7 @@ use hex_devices::{
     modulation::{adsr, ahd_release, note_counter, note_pressure, note_snapshots, ramp},
     sampler::state::SamplerState,
     utility::UTILITY_TYPE_ID,
+    wavetable::WAVETABLE_TYPE_ID,
 };
 use hex_engine::native_device_resources::original_pcm_facts_on_control;
 use hex_lattice_contract::{

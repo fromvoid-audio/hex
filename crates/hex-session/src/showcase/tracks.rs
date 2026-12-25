@@ -10,6 +10,7 @@ use hex_devices::{
     operator_state::OPERATOR_TYPE_ID,
     reverb::REVERB_TYPE_ID,
     saturator::SATURATOR_TYPE_ID,
+    wavetable::WAVETABLE_TYPE_ID,
 };
 use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
 use hex_project::{
