@@ -44,6 +44,10 @@ fn effect_loop_edits_reuse_a_worker_with_one_wrap_per_quantum() {
         (different_enabled, region(1500, 2500, true)),
         (later, different_enabled),
         (different_enabled, later),
+        (different_enabled, region(8192, 9216, false)),
+        (later, region(8192, 9216, false)),
+        (earlier, None),
+        (later, None),
         (same_short, short),
         (short, same_short),
     ] {
@@ -55,8 +59,8 @@ fn effect_loop_edits_reuse_a_worker_with_one_wrap_per_quantum() {
         (later, overlapping),
         (different_enabled, overlapping),
         (later_short, earlier),
-        (earlier, None),
-        (different_enabled, region(8192, 9216, false)),
+        (short, None),
+        (later, same_short),
     ] {
         assert!(!QuantumProfile::keeps_effect_epoch(
             Some(256),

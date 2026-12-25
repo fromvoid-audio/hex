@@ -751,13 +751,14 @@ fn moving_the_loop_while_playing_keeps_audio_updating_beside_another_plugin() {
             },
         ))
         .unwrap();
-    let loop_region = |start, end| {
+    let set_loop = |start, end, enabled| {
         Command::from(hex_project::TrackCommand::SetLoopRegion {
             start,
             end,
-            enabled: true,
+            enabled,
         })
     };
+    let loop_region = |start, end| set_loop(start, end, true);
     editor.execute(loop_region(1024, 2048)).unwrap();
     editor
         .execute(Command::from(hex_project::TrackCommand::ToggleLoopRegion))
@@ -829,10 +830,14 @@ fn moving_the_loop_while_playing_keeps_audio_updating_beside_another_plugin() {
         SessionPlaybackError::ForeignTailSourceBusy
     );
 
-    // Set the loop, move it while enabled, then solo the track.
+    // Set the loop, move it while enabled, set another range with the loop
+    // switched off, switch that loop on, then solo the track.
     let edits = [
         None,
         Some(loop_region(9000, 13_000)),
+        Some(set_loop(20_000, 24_000, false)),
+        Some(set_loop(30_000, 34_000, false)),
+        Some(Command::from(hex_project::TrackCommand::ToggleLoopRegion)),
         Some(Command::from(hex_project::TrackCommand::ToggleSolo {
             track,
             exclusive: true,

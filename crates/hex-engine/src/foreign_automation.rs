@@ -79,10 +79,12 @@ impl QuantumProfile {
     }
 
     /// The unchanged marker's wrap budget covers toggles in both directions.
-    /// An enabled range can also replace any other marker when both fill a
-    /// quantum and one quantum cannot contain a wrap of each. Delayed audio
-    /// can hold a wrap to the old start. From there the new end must be at
-    /// least a quantum ahead, or already passed so that it never wraps.
+    /// Another range can also replace any marker when both fill a quantum and
+    /// one quantum cannot contain a wrap of each. Delayed audio can hold a
+    /// wrap to the old start. From there the new end must be at least a
+    /// quantum ahead, or already passed so that it never wraps. A disabled
+    /// range meets the same bound, because enabling it keeps the worker.
+    /// Clearing the loop leaves at most the old marker's one held wrap.
     ///
     /// This compares two adjacent markers. Older markers matter only when
     /// several loop edits land within one quantum. The queue then still
@@ -99,25 +101,23 @@ impl QuantumProfile {
         if before == after {
             return true;
         }
-        let Some(after) = after else {
-            return false;
-        };
-        if before
-            .is_some_and(|before| before.start() == after.start() && before.end() == after.end())
-        {
+        if before.zip(after).is_some_and(|(before, after)| {
+            before.start() == after.start() && before.end() == after.end()
+        }) {
             return true;
         }
         let Some(frames) = frames.filter(|frames| *frames != 0).map(u64::from) else {
             return false;
         };
-        after.enabled()
-            && after.end() - after.start() >= frames
-            && before.is_none_or(|before| {
-                before.end() - before.start() >= frames
-                    && after
-                        .end()
-                        .checked_sub(before.start())
-                        .is_none_or(|distance| distance == 0 || distance >= frames)
+        let fills_quantum =
+            |region: hex_project::LoopRegion| region.end() - region.start() >= frames;
+        before.is_none_or(fills_quantum)
+            && after.is_none_or(fills_quantum)
+            && before.zip(after).is_none_or(|(before, after)| {
+                after
+                    .end()
+                    .checked_sub(before.start())
+                    .is_none_or(|distance| distance == 0 || distance >= frames)
             })
     }
 
