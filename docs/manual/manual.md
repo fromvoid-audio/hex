@@ -162,6 +162,7 @@ put an instrument on a group and every midi track inside plays it, so several tr
 - in a group within a group, tracks play the nearest instrument above them.
 - select a track inside to see which group it plays. click that label to open the group's devices.
 - bouncing a track inside prints its notes through the group's instrument. the group's effects stay live.
+- older projects in which several tracks shared one instrument open with that instrument on a group and those tracks inside. the file itself changes only when you save.
 - each track inside can automate the group's devices. see [automation inside a group](#automation-inside-a-group).
 
 ## return tracks

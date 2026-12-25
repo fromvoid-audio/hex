@@ -190,6 +190,8 @@ pub use device_automation::{
 };
 pub use track_template::TrackTemplate;
 mod freeze;
+mod shared_source_groups;
+pub use shared_source_groups::SharedSourceConversion;
 mod group_instruments;
 mod track_device_automation;
 pub use freeze::{FrozenTrackSnapshot, TrackFreezeState};

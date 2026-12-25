@@ -98,6 +98,7 @@ fn resident_sink_opens_and_publishes_audible_retained_receiver() {
     service.submit(Request::Open(path.clone())).unwrap();
     let opened = sampler_export::tests::event(&service);
     assert!(opened.error.is_none(), "{:?}", opened.error);
+    let (project, _) = project.with_shared_sources_on_groups();
     assert_eq!(opened.state.project.snapshot(), project.snapshot());
     assert_eq!(std::fs::read(path).unwrap(), original);
     assert!(

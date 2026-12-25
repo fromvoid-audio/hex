@@ -70,7 +70,7 @@ fn load_confirmed_upgrade(
 }
 
 #[test]
-fn retained_receiver_open_edit_and_reopen_preserves_source_and_original_bytes() {
+fn shared_source_opens_on_a_group_and_leaves_the_original_file_alone() {
     let files = Files::new();
     let path = files.0.join("retained.hex");
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
@@ -173,7 +173,18 @@ fn retained_receiver_open_edit_and_reopen_preserves_source_and_original_bytes() 
     fs::write(&path, &original).unwrap();
     let mut opened = request(&service, Request::Open(path.clone()));
     assert!(opened.error.is_none(), "{:?}", opened.error);
+    let (project, _) = project.with_shared_sources_on_groups();
+    assert!(project.track(track).unwrap().is_group());
+    assert_eq!(project.group_instrument_owner(peer), Some(track));
     assert_eq!(opened.state.project.snapshot(), project.snapshot());
+    assert!(
+        opened
+            .status
+            .as_deref()
+            .is_some_and(|status| status.contains("shared instruments moved onto groups")),
+        "{:?}",
+        opened.status
+    );
     assert_eq!(fs::read(&path).unwrap(), original);
     let mut playback = opened.playback.take().expect("opened playback");
     playback.apply(hex_engine::PlaybackCommand::Play);
@@ -213,41 +224,6 @@ fn retained_receiver_open_edit_and_reopen_preserves_source_and_original_bytes() 
     );
     assert!(renamed.error.is_none(), "{:?}", renamed.error);
     let changed = renamed.state.project.snapshot();
-    for (command, receiver) in [
-        (
-            hex_project::Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: None,
-            }),
-            None,
-        ),
-        (
-            hex_project::Command::from(hex_project::DeviceCommand::SetNativeSourceReceiver {
-                source,
-                track: Some(peer),
-            }),
-            Some(peer),
-        ),
-    ] {
-        let edited = request(&service, Request::Edit(command));
-        assert!(edited.error.is_none(), "{:?}", edited.error);
-        let current = &edited.state.project;
-        assert!(!current.track(track).unwrap().retained_source_path());
-        assert_eq!(current.native_source(source).unwrap().receiver(), receiver);
-        assert_eq!(current.track(peer).unwrap().source_id(), Some(source));
-        let restored = request(&service, Request::Undo);
-        assert!(restored.error.is_none(), "{:?}", restored.error);
-        assert_eq!(restored.state.project.snapshot(), changed);
-    }
-    // Deletion would strand the surviving peer on a retained source.
-    let refused = request(
-        &service,
-        Request::Edit(hex_project::Command::from(
-            hex_project::TrackCommand::RemoveTrack(track),
-        )),
-    );
-    assert!(refused.error.is_some());
-    assert_eq!(refused.state.project.snapshot(), changed);
     let undone = request(&service, Request::Undo);
     assert!(undone.error.is_none(), "{:?}", undone.error);
     assert_eq!(undone.state.project.snapshot(), project.snapshot());

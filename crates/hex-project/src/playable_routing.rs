@@ -86,6 +86,11 @@ pub struct AudioFeed {
     gain: f32,
 }
 impl AudioFeed {
+    pub(crate) fn redirect(&mut self, from: TrackId, to: TrackId) {
+        if self.destination == from {
+            self.destination = to;
+        }
+    }
     pub fn id(self) -> RouteId {
         self.id
     }
@@ -115,6 +120,14 @@ pub struct MidiRoute {
     destination: TrackId,
 }
 impl MidiRoute {
+    pub(crate) fn redirect(&mut self, from: TrackId, to: TrackId) {
+        if self.source == from {
+            self.source = to;
+        }
+        if self.destination == from {
+            self.destination = to;
+        }
+    }
     pub fn id(self) -> RouteId {
         self.id
     }

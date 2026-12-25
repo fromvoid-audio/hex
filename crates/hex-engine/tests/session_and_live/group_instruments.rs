@@ -393,3 +393,57 @@ fn offsets_on_the_tracks_inside_play_like_one_lane_holding_their_sum() {
         );
     });
 }
+
+#[test]
+fn a_shared_instrument_sounds_the_same_after_it_moves_onto_a_group() {
+    on_control(|| {
+        let mut song = Song::new();
+        let a = song.track(&[(0, 60), (1, 62)]);
+        let b = song.track(&[(0, 67)]);
+        let c = song.track(&[(1, 72)]);
+        song.operator(b);
+        let source = song.editor.project().track(b).unwrap().source_id();
+        for track in [a, c] {
+            song.run(DeviceCommand::BindTrackSource { track, source });
+        }
+        song.run(DeviceCommand::InsertDevice {
+            track: b,
+            before: None,
+            state: hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Effect,
+                hex_lattice_contract::DeviceTypeId::from_static("hex.overdrive"),
+            )
+            .unwrap(),
+        });
+        song.gain(b, 0.5);
+        // A player's fader never touched the shared instrument.
+        song.gain(a, 0.1);
+        let same = |song: &Song| {
+            let (project, report) = song
+                .editor
+                .project()
+                .clone()
+                .with_shared_sources_on_groups();
+            assert_eq!(report.groups, [b]);
+            let converted = Song {
+                editor: Editor::new(project, 8).unwrap(),
+            };
+            assert_same(&converted.render(), &song.render());
+        };
+        same(&song);
+        song.run(TrackCommand::ToggleSolo {
+            track: b,
+            exclusive: false,
+        });
+        same(&song);
+        song.run(TrackCommand::ToggleSolo {
+            track: b,
+            exclusive: false,
+        });
+        song.run(TrackCommand::Mute {
+            track: c,
+            muted: true,
+        });
+        same(&song);
+    });
+}
