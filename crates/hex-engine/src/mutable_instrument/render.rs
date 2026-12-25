@@ -283,7 +283,7 @@ impl MutableInstrumentTrackRuntime {
             tail_frames: self.max_release_tail_frames(),
             max_active: self.max_active_occurrences(),
             steals_releasing: self.steals_releasing_voices(),
-            live: self.source_live_count(),
+            live: self.occupied_live_scratch(),
             suppressions,
         };
         for expr_event in onsets.expression_iter() {

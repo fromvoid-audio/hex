@@ -798,6 +798,70 @@ mod tests {
             .unwrap();
     }
 
+    /// A trigger sampler reserves the slowest pitch's whole sample after every
+    /// release, so a short phrase outnumbers the voices before one expires.
+    #[test]
+    fn repeated_hardware_notes_reuse_releasing_voices_and_keep_the_input() {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let (revision, resources, _, _, canonical) = fixture(false, false, false);
+                let contributor = canonical.tracks()[1].id();
+                let input = Arc::new(
+                    crate::live_keyboard_runtime::ComputerKeyboardInput::default()
+                        .with_live_notes()
+                        .unwrap(),
+                );
+                let mut playback =
+                    SessionPlayback::new_with_device_resources(revision, &resources).unwrap();
+                let keyboard =
+                    crate::live_keyboard_runtime::ComputerKeyboardRuntime::prepare_source_input(
+                        &canonical,
+                        contributor,
+                        Arc::clone(&input),
+                        playback.source_runtime_on_control(0),
+                        None,
+                        62,
+                    )
+                    .unwrap();
+                playback.live_input.computer_keyboard = Some(Box::new(keyboard));
+                let live = input.live_notes().unwrap();
+                let activation = live.current_activation_on_control().unwrap();
+                playback.apply(SessionPlaybackCommand::Play).unwrap();
+                for index in 0..200_u8 {
+                    let pitch = 36 + index % 24;
+                    live.publish(
+                        activation,
+                        crate::live_keyboard_runtime::LiveNoteEvent::NoteOn {
+                            channel: 3,
+                            pitch,
+                            velocity: 127,
+                        },
+                    )
+                    .unwrap();
+                    playback.render(&mut [[0.0; 2]; 2]).unwrap();
+                    let source = playback.mutable_instruments[0].as_ref().unwrap();
+                    assert_eq!(source.held_live_count(), 1, "note {index} did not sound");
+                    live.publish(
+                        activation,
+                        crate::live_keyboard_runtime::LiveNoteEvent::NoteOff {
+                            channel: 3,
+                            pitch,
+                            velocity: 0,
+                        },
+                    )
+                    .unwrap();
+                    playback.render(&mut [[0.0; 2]; 1]).unwrap();
+                    assert!(live.same_current_activation(activation), "note {index}");
+                    let source = playback.mutable_instruments[0].as_ref().unwrap();
+                    assert_eq!(source.held_live_count(), 0, "note {index} kept sounding");
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     #[test]
     fn shared_live_overflow_releases_hardware_without_cutting_clips_or_physical_keys() {
         std::thread::Builder::new()

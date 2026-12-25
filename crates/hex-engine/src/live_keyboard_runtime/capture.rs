@@ -167,11 +167,12 @@ impl ComputerKeyboardRuntime {
             .flatten()
             .filter(|voice| voice.id > first_occurrence && voice.gate.is_none())
         {
-            if self
+            // A new note may already have taken a voice released in this span.
+            if !self
                 .scratch
                 .iter()
                 .flatten()
-                .any(|after| after.id == voice.id && after.gate.is_some())
+                .any(|after| after.id == voice.id && after.gate.is_none())
                 && let Some(source) = capture_source(binding, voice)
                 && capture
                     .push(AcceptedMidiNote {
@@ -744,7 +745,7 @@ mod tests {
         );
     }
     #[test]
-    fn pool_refusal_faults_capture_in_the_same_transaction_and_keeps_monitor_root() {
+    fn a_key_without_a_free_voice_is_skipped_and_the_take_continues() {
         let (project, track, clock, input, mut runtime) = setup(true);
         let live = input.live_notes().unwrap();
         let hardware = live.current_activation_on_control().unwrap();
@@ -766,13 +767,12 @@ mod tests {
             .unwrap();
         input.set_key(0, Some((60, 100, 1))).unwrap();
         runtime.render(&mut [[0.0; 2]; 8]).unwrap();
-        assert_eq!(
-            runtime.midi_capture_fault(1),
-            Some(MidiCaptureFault::Capacity)
-        );
-        assert!(runtime.midi_capture_render(1).is_err());
-        assert!(!input.is_cancelled());
-        assert!(!live.is_cancelled());
+        assert_eq!(runtime.midi_capture_fault(1), None);
+        let captured = runtime.midi_capture_render(1).unwrap().unwrap();
+        assert!(captured.events.is_empty());
+        assert!(!input.is_cancelled() && !input.rejected());
+        assert!(live.same_current_activation(hardware));
+        assert!(input.ordered_keys.as_ref().unwrap().active(keys));
     }
     #[test]
     fn pending_session_route_is_refused_before_arm_consumes_keys() {

@@ -12,7 +12,7 @@ use super::*;
 use hex_audio::midi_recording::{Receipt, Target};
 use hex_engine::midi_capture::MidiCaptureBinding;
 use hex_session::midi_recording::{
-    MidiTake, MidiTakeBinding, RecordedMidiNote, RecordedNoteExpression,
+    CompletedMidiTake, MidiTake, MidiTakeBinding, RecordedMidiNote, RecordedNoteExpression,
 };
 use std::sync::{Arc, atomic::Ordering::Acquire};
 
@@ -118,6 +118,13 @@ impl Recorder {
         if let Some((input, keys)) = self.input.as_ref().zip(self.keys) {
             let _ = input.seal_ordered_keys_on_control(keys);
         }
+    }
+    fn complete(&mut self, payload: CompletedMidiTake) {
+        self.stop_frame = Some(payload.stop_frame);
+        self.notes = Some(payload.notes.into());
+        self.author_order = payload.author_order.map(Arc::new);
+        self.expressions = Some(payload.expressions.into());
+        self.mode = Mode::Ready;
     }
     fn clear(&mut self) {
         self.seal();

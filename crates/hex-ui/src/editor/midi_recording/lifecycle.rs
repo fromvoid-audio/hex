@@ -364,6 +364,27 @@ impl EditorView {
             self.midi_editor.recorder.pending_commit = None;
         }
     }
+    /// Commit what a cut-short take delivered, so neither the notes nor the
+    /// ability to record and edit depends on discarding it by hand.
+    pub(super) fn keep_interrupted_midi_take(
+        &mut self,
+        clock: Option<hex_engine::midi_capture::MidiCaptureClock>,
+        reason: &str,
+    ) {
+        self.disarm_normal_record();
+        let recorder = &mut self.midi_editor.recorder;
+        recorder.seal();
+        self.status = "midi recording stopped early".into();
+        let outcome = if let Some(payload) = recorder.take.take().and_then(|t| t.salvage(clock)) {
+            recorder.complete(payload);
+            self.commit_midi_take();
+            "the notes played so far are kept"
+        } else {
+            recorder.clear();
+            "no notes were recorded"
+        };
+        self.error = Some(format!("midi recording stopped early · {reason} · {outcome}").into());
+    }
     pub(super) fn commit_midi_take(&mut self) {
         if self.midi_editor.recorder.mode != Mode::Ready {
             return;

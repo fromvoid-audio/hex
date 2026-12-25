@@ -55,7 +55,7 @@ impl ComputerKeyboardRuntime {
             }
             onsets += 1;
         }
-        let occupied = self.scratch.iter().flatten().count();
+        let occupied = self.occupied_voices();
         let releases = self
             .scratch
             .iter()

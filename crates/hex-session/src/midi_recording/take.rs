@@ -21,7 +21,7 @@ struct Held {
     expression_points: Vec<RecordedExpressionSample>,
 }
 /// Mutable assembly on control only. An error leaves the captured prefix owned
-/// here; it must be presented as incomplete rather than committed automatically.
+/// here; `salvage` turns that prefix into a take that ends early.
 pub struct MidiTake(Box<MidiTakeState>);
 
 struct MidiTakeState {
@@ -200,6 +200,19 @@ impl MidiTake {
             expressions,
         })
     }
+    /// Keep what an interrupted take delivered. The take ends at `clock`, the
+    /// last delivered boundary, or after its last event when that is unknown or
+    /// does not fit. Returns None when no note survives.
+    pub fn salvage(mut self, clock: Option<MidiCaptureClock>) -> Option<super::CompletedMidiTake> {
+        for clock in [clock, self.0.end_of_events()].into_iter().flatten() {
+            self.0.faulted = false;
+            match self.finish_for_commit(clock) {
+                Ok(completed) => return (!completed.notes.is_empty()).then_some(completed),
+                Err((take, _)) => self = take,
+            }
+        }
+        None
+    }
     pub fn complete(&self) -> bool {
         self.0.finished.is_some() && !self.0.faulted
     }
@@ -209,6 +222,21 @@ impl MidiTake {
 }
 
 impl MidiTakeState {
+    /// The raw delivery clock one frame after the last accepted event.
+    fn end_of_events(&self) -> Option<MidiCaptureClock> {
+        let performance_frame = self.previous?.2.checked_add(1)?;
+        let (content_frame, loop_pass) = advance_midi_capture_clock(
+            self.origin.content_frame,
+            self.origin.loop_pass,
+            performance_frame.checked_sub(self.origin.performance_frame)?,
+            self.loop_region,
+        )?;
+        Some(MidiCaptureClock {
+            content_frame,
+            performance_frame,
+            loop_pass,
+        })
+    }
     fn position_at(&self, performance_frame: u64) -> Result<(u64, u64), &'static str> {
         let elapsed = performance_frame
             .checked_sub(self.origin.performance_frame)
