@@ -24,8 +24,8 @@ pub use self::ios::{
 };
 #[cfg(target_os = "macos")]
 pub use self::macos::{
-    Host, OutputRouteListener, OutputTiming, OutputTimingReceipt, Stream, WorkerSemaphore,
-    WorkerTimeConstraint,
+    process_page_ins, thread_cpu_time_ns, Host, OutputRouteListener, OutputTiming, OutputTimingReceipt, Stream,
+    WorkerSemaphore, WorkerTimeConstraint, WorkerWorkgroup, WorkerWorkgroupMembership,
 };
 
 // Common helper methods used by both macOS and iOS
@@ -153,10 +153,7 @@ mod host_timebase_regression {
         let (same_callback, playback) = timebase.timestamps(1_000_000_000, 271).unwrap();
         assert_eq!(callback, same_callback);
         assert_eq!(
-            callback
-                .checked_duration_since(capture)
-                .unwrap()
-                .as_nanos(),
+            callback.checked_duration_since(capture).unwrap().as_nanos(),
             271
         );
         assert_eq!(

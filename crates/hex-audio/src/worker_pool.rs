@@ -16,7 +16,8 @@
 //! CoreAudio Mach time-constraint scheduling via
 //! `cpal::platform::CoreAudioWorkerTimeConstraint`, releasing it during
 //! sustained idle and re-entering off the synchronous `BeginWave` critical path
-//! after completing a wave.
+//! after completing a wave. While they hold it they also join the output
+//! device's workgroup, which ties them to the callback that waits for them.
 
 use crate::{audio_diagnostics::WorkerTiming, callback_clock::CallbackClock};
 use crossbeam_queue::ArrayQueue;
@@ -93,6 +94,7 @@ mod sync;
 mod tests;
 mod worker;
 
+pub(crate) use sync::{DeviceWorkgroup, device_workgroup_on_control};
 use sync::{
     ExitFlagGuard, WaveClockSpec, WorkerDeadline, WorkerEndpoint, WorkerQueue, WorkerReply,
     WorkerRequest, WorkerShared, WorkerWakeup,
@@ -188,6 +190,7 @@ impl AudioWorkerPool {
             worker_count,
             sample_rate,
             worker_period(sample_rate, sample_rate, None),
+            None,
         )
     }
 
@@ -195,6 +198,7 @@ impl AudioWorkerPool {
         worker_count: usize,
         sample_rate: u32,
         period: Duration,
+        workgroup: Option<&DeviceWorkgroup>,
     ) -> Result<Self, Invalid> {
         let clamped_workers = worker_count.min(MAX_WORKERS);
         let worker_queues = std::iter::repeat_with(WorkerQueue::new)
@@ -207,6 +211,7 @@ impl AudioWorkerPool {
             abort_wave_epoch: AtomicU64::new(0),
             shutdown: AtomicBool::new(false),
             worker_exited: AtomicBool::new(false),
+            longest_pause_ns: AtomicU64::new(0),
             #[cfg(test)]
             worker_tasks_executed: AtomicU64::new(0),
         });
@@ -231,6 +236,7 @@ impl AudioWorkerPool {
             let worker_wakeup = Arc::clone(&wakeup);
             let exited = Arc::new(AtomicBool::new(false));
             let worker_exit_flag = Arc::clone(&exited);
+            let workgroup = workgroup.cloned();
             let builder = thread::Builder::new().name(format!("hex-dsp-wave-{index}"));
             let handle = builder
                 .spawn(move || {
@@ -244,6 +250,7 @@ impl AudioWorkerPool {
                         tx: rep_tx,
                         done_tx,
                         period,
+                        workgroup,
                     })
                 })
                 .map_err(|_| {
@@ -314,13 +321,14 @@ impl AudioWorkerPool {
     /// at `MAX_WORKERS`). Returns `None` on single-core machines or if spawning fails,
     /// allowing graceful single-thread fallback.
     pub fn for_hardware(sample_rate: u32) -> Option<Self> {
-        Self::for_output(sample_rate, sample_rate, None)
+        Self::for_output(sample_rate, sample_rate, None, None)
     }
 
     pub(crate) fn for_output(
         sample_rate: u32,
         device_rate: u32,
         hardware_buffer: Option<u32>,
+        workgroup: Option<&DeviceWorkgroup>,
     ) -> Option<Self> {
         let cores = thread::available_parallelism()
             .map(usize::from)
@@ -330,7 +338,7 @@ impl AudioWorkerPool {
             return None;
         }
         let period = worker_period(sample_rate, device_rate, hardware_buffer);
-        let pool = Self::with_period(worker_count, sample_rate, period).ok()?;
+        let pool = Self::with_period(worker_count, sample_rate, period, workgroup).ok()?;
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let pool = {
             let mut pool = pool;
@@ -338,7 +346,7 @@ impl AudioWorkerPool {
             {
                 // Warmup is optional. Never hand a partially staged pool to the device.
                 drop(pool);
-                return Self::with_period(worker_count, sample_rate, period).ok();
+                return Self::with_period(worker_count, sample_rate, period, workgroup).ok();
             }
             // Keep the worker threads warm, but let the real tracks establish
             // their own costs and scheduling plan from the first callback.
@@ -356,6 +364,7 @@ impl AudioWorkerPool {
     }
 
     pub(crate) fn begin_callback_timing(&mut self, clock: Option<CallbackClock>) {
+        self.shared.longest_pause_ns.store(0, Relaxed);
         self.timing = clock.map(|clock| {
             (
                 clock,
@@ -363,13 +372,18 @@ impl AudioWorkerPool {
                     parallel_waves: 0,
                     inline_waves: 0,
                     join_ns: clock.is_available().then_some(0),
+                    worker_paused_ns: None,
                 },
             )
         });
     }
 
     pub(crate) fn callback_timing(&self) -> Option<WorkerTiming> {
-        self.timing.map(|(_, timing)| timing)
+        self.timing.map(|(_, timing)| WorkerTiming {
+            worker_paused_ns: cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                .then(|| self.shared.longest_pause_ns.load(Acquire)),
+            ..timing
+        })
     }
 
     fn execute_inline(&mut self) {

@@ -8,9 +8,19 @@ use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{Command, Created, Editor, Project, TrackSelectionIds};
 use std::collections::BTreeMap;
 
+#[cfg(target_os = "macos")]
+mod pressure;
+
 fn dense_revision(track_count: usize, with_groups_and_returns: bool) -> Arc<PreparedRevision> {
+    dense_revision_of(track_count, with_groups_and_returns, 4_096)
+}
+
+fn dense_revision_of(
+    track_count: usize,
+    with_groups_and_returns: bool,
+    source_frames: usize,
+) -> Arc<PreparedRevision> {
     const RATE: u32 = 48_000;
-    const FRAMES: usize = 4_096;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 128).unwrap();
     let mut media = BTreeMap::new();
     let mut tracks = Vec::with_capacity(track_count);
@@ -21,8 +31,8 @@ fn dense_revision(track_count: usize, with_groups_and_returns: bool) -> Arc<Prep
                     name: format!("track-{i}"),
                     path: format!("memory/track-{i}.wav").into(),
                     source_sample_rate: RATE,
-                    source_frames: FRAMES as u64,
-                    playback_frames: FRAMES as u64,
+                    source_frames: source_frames as u64,
+                    playback_frames: source_frames as u64,
                     conversion_version: hex_project::IDENTITY_CONVERSION,
                 },
             ))
@@ -30,7 +40,7 @@ fn dense_revision(track_count: usize, with_groups_and_returns: bool) -> Arc<Prep
         else {
             panic!("expected imported track");
         };
-        let frames: Vec<Frame> = (0..FRAMES)
+        let frames: Vec<Frame> = (0..source_frames)
             .map(|n| {
                 let phase = n as f32 * (0.011 + i as f32 * 0.0017);
                 [phase.sin() * 0.08, (phase * 1.07).cos() * 0.08]
@@ -126,7 +136,7 @@ fn dense_revision(track_count: usize, with_groups_and_returns: bool) -> Arc<Prep
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn output_pool_primes_play_before_first_callback_without_training_on_silence() {
-    let output = AudioWorkerPool::for_output(48_000, 48_000, Some(128));
+    let output = AudioWorkerPool::for_output(48_000, 48_000, Some(128), None);
     if thread::available_parallelism().map_or(1, usize::from) == 1 {
         assert!(output.is_none());
         return;
@@ -198,6 +208,10 @@ fn worker_pool_matches_serial_bit_for_bit_on_flat_and_grouped_graphs() {
         let totals = pool.callback_timing().unwrap();
         assert!(totals.parallel_waves > 0);
         assert!(totals.join_ns.is_some());
+        assert_eq!(
+            totals.worker_paused_ns.is_some(),
+            cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        );
         pool.begin_callback_timing(Some(CallbackClock::unavailable()));
         let reset = pool.callback_timing().unwrap();
         assert_eq!(
@@ -316,6 +330,7 @@ fn saturated_queue_runs_tasks_inline_without_skipping_or_wedging_clock() {
             wave_epoch: 0,
             clock: WaveClockSpec::general(Arc::new(WaveClockWindow::default())),
             sample_timing: false,
+            watch_pauses: false,
             worker_count: 2,
         })
         .unwrap();
@@ -438,6 +453,7 @@ fn worker_exited_reclaim_preserves_owner_index_without_overwriting_track_zero() 
 #[test]
 fn worker_shutdown_breaks_out_of_full_reply_queue_cleanly() {
     let shared = Arc::new(WorkerShared {
+        longest_pause_ns: AtomicU64::new(0),
         worker_queues: vec![WorkerQueue::new()].into_boxed_slice(),
         wave_epoch: AtomicU64::new(0),
         abort_wave_epoch: AtomicU64::new(0),
@@ -466,6 +482,7 @@ fn worker_shutdown_breaks_out_of_full_reply_queue_cleanly() {
         .name("hex-dsp-wave-shutdown-test".into())
         .spawn(move || {
             worker_loop(WorkerLoopArgs {
+                workgroup: None,
                 shared: worker_shared,
                 worker_index: 0,
                 parked: worker_parked,
@@ -490,6 +507,7 @@ fn worker_shutdown_breaks_out_of_full_reply_queue_cleanly() {
             wave_epoch: 1,
             clock: WaveClockSpec::general(clock),
             sample_timing: false,
+            watch_pauses: false,
             worker_count: 1,
         })
         .unwrap();

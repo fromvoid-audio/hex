@@ -54,6 +54,7 @@ pub(super) enum WorkerRequest {
         wave_epoch: u64,
         clock: WaveClockSpec,
         sample_timing: bool,
+        watch_pauses: bool,
         worker_count: usize,
     },
 }
@@ -231,6 +232,8 @@ pub(super) struct WorkerShared {
     pub(super) abort_wave_epoch: AtomicU64,
     pub(super) shutdown: AtomicBool,
     pub(super) worker_exited: AtomicBool,
+    /// Longest time a worker held a task without running since the last reset.
+    pub(super) longest_pause_ns: AtomicU64,
     #[cfg(test)]
     pub(super) worker_tasks_executed: AtomicU64,
 }
@@ -252,8 +255,28 @@ impl Drop for ExitFlagGuard<'_> {
     }
 }
 
+/// Scheduling group of the output device's callback thread. Workers join it
+/// so macOS schedules them together with the callback that waits for them.
+#[cfg(target_os = "macos")]
+pub(crate) type DeviceWorkgroup = cpal::platform::CoreAudioWorkerWorkgroup;
+#[cfg(not(target_os = "macos"))]
+pub(crate) type DeviceWorkgroup = std::convert::Infallible;
+
+/// The device's workgroup, if the platform and device have one.
+#[cfg(target_os = "macos")]
+pub(crate) fn device_workgroup_on_control(device: &cpal::Device) -> Option<DeviceWorkgroup> {
+    let cpal::platform::DeviceInner::CoreAudio(device) = device.as_inner();
+    device.worker_workgroup().ok()
+}
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn device_workgroup_on_control(_device: &cpal::Device) -> Option<DeviceWorkgroup> {
+    None
+}
+
 #[cfg(target_os = "macos")]
 pub(super) struct WorkerDeadline {
+    // Declared first: a thread leaves the group before it leaves real time.
+    membership: Option<cpal::platform::CoreAudioWorkerWorkgroupMembership>,
     policy: Option<cpal::platform::CoreAudioWorkerTimeConstraint>,
     active: bool,
     refused: bool,
@@ -261,7 +284,7 @@ pub(super) struct WorkerDeadline {
 
 #[cfg(target_os = "macos")]
 impl WorkerDeadline {
-    pub(super) fn for_current_thread(period: Duration) -> Self {
+    pub(super) fn for_current_thread(period: Duration, group: Option<DeviceWorkgroup>) -> Self {
         let constraint = period.mul_f64(0.8).min(Duration::from_millis(4));
         let computation = period
             .mul_f64(0.4)
@@ -274,6 +297,8 @@ impl WorkerDeadline {
         )
         .ok();
         Self {
+            membership: group
+                .map(cpal::platform::CoreAudioWorkerWorkgroupMembership::for_current_thread),
             policy,
             active: false,
             refused: false,
@@ -291,6 +316,10 @@ impl WorkerDeadline {
         {
             if policy.enter().is_ok() {
                 self.active = true;
+                // A removed device cancels its group. The deadline still holds.
+                if let Some(membership) = &mut self.membership {
+                    let _ = membership.join();
+                }
             } else {
                 self.refused = true;
             }
@@ -302,6 +331,9 @@ impl WorkerDeadline {
             && let Some(policy) = self.policy.as_mut()
         {
             self.active = false;
+            if let Some(membership) = &mut self.membership {
+                membership.leave();
+            }
             if policy.leave().is_err() {
                 self.refused = true;
             }
@@ -316,7 +348,7 @@ pub(super) struct WorkerDeadline {
 
 #[cfg(not(target_os = "macos"))]
 impl WorkerDeadline {
-    pub(super) fn for_current_thread(_period: Duration) -> Self {
+    pub(super) fn for_current_thread(_period: Duration, _group: Option<DeviceWorkgroup>) -> Self {
         Self { active: false }
     }
     pub(super) fn is_active(&self) -> bool {

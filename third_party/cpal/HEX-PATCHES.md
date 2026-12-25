@@ -150,6 +150,28 @@ replace an existing time constraint. Enter applies the bounded policy and leave
 restores ordinary scheduling. Drop retries restoration and deallocates the
 right. Device callback code and stream ownership are outside this API.
 
+## Auxiliary macOS worker workgroup
+
+`Device::worker_workgroup` reads `kAudioDevicePropertyIOThreadOSWorkgroup` on
+control and owns the returned reference. `platform::CoreAudioWorkerWorkgroupMembership`
+joins and leaves it on one dedicated worker thread, using direct bindings to
+`os_workgroup_join`, `os_workgroup_leave` and `os_release` (macOS 11 and later).
+A worker joins after it enters its time constraint and leaves before it gives it
+up. The boxed join token keeps one address while joined. macOS then schedules
+the worker together with the device's I/O thread. A removed device cancels its
+group: joining refuses, and leaving stays valid.
+
+```sh
+cargo test --manifest-path third_party/cpal/Cargo.toml --lib --offline -- --ignored constrained_workers_join_and_leave_the_device_workgroup
+```
+
+The test needs an output device but opens no stream.
+
+`platform::process_page_ins` reads the process's `TASK_EVENTS_INFO` on control,
+so a late callback can be told apart from one that waited for swapped memory.
+`platform::thread_cpu_time_ns` reads the calling thread's CPU clock, so time spent
+waiting for a core is not mistaken for work.
+
 ## Auxiliary macOS worker semaphore
 
 `platform::CoreAudioWorkerSemaphore` wraps Apple's `<mach/semaphore.h>` FIFO

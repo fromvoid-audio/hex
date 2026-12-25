@@ -856,10 +856,12 @@ mod platform_impl {
     use crate::host::coreaudio::Host as CoreAudioHost;
     #[cfg(target_os = "macos")]
     pub use crate::host::coreaudio::{
-        OutputRouteListener as CoreAudioOutputRouteListener, OutputTiming as CoreAudioOutputTiming,
+        process_page_ins, thread_cpu_time_ns, OutputRouteListener as CoreAudioOutputRouteListener, OutputTiming as CoreAudioOutputTiming,
         OutputTimingReceipt as CoreAudioOutputTimingReceipt,
         WorkerSemaphore as CoreAudioWorkerSemaphore,
         WorkerTimeConstraint as CoreAudioWorkerTimeConstraint,
+        WorkerWorkgroup as CoreAudioWorkerWorkgroup,
+        WorkerWorkgroupMembership as CoreAudioWorkerWorkgroupMembership,
     };
 
     impl_platform_host!(

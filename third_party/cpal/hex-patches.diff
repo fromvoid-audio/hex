@@ -1,3 +1,20 @@
+diff --git a/src/host/asio/device.rs b/src/host/asio/device.rs
+index e99dc6f..925755a 100644
+--- a/src/host/asio/device.rs
++++ b/src/host/asio/device.rs
+@@ -225,10 +225,8 @@ impl Iterator for Devices {
+                         current_callback_flag: Arc::new(AtomicU32::new(u32::MAX)),
+                     });
+                 }
+-                // A different driver is already loaded (e.g. an active Stream holds it). Stop
+-                // cleanly rather than spinning through the rest of the list.
+-                Err(sys::LoadDriverError::DriverAlreadyExists) => return None,
+-                // Driver failed to load for its own reasons; skip and try the next.
++                // An active stream can hold a driver later in the list. Each
++                // iteration consumes a name, so skip busy and failed drivers.
+                 Err(_) => continue,
+             }
+         }
 diff --git a/src/host/coreaudio/macos/device.rs b/src/host/coreaudio/macos/device.rs
 index 94028d7..8723f95 100644
 --- a/src/host/coreaudio/macos/device.rs
@@ -2158,7 +2175,7 @@ index 94028d7..8723f95 100644
 +    }
 +}
 diff --git a/src/host/coreaudio/macos/mod.rs b/src/host/coreaudio/macos/mod.rs
-index eef318e..a948613 100644
+index eef318e..3bc6f20 100644
 --- a/src/host/coreaudio/macos/mod.rs
 +++ b/src/host/coreaudio/macos/mod.rs
 @@ -1,5 +1,5 @@
@@ -2435,7 +2452,7 @@ index eef318e..a948613 100644
              self.audio_unit
                  .stop()
                  .context("Failed to stop audio unit")?;
-@@ -557,3 +646,292 @@ mod test {
+@@ -557,3 +646,512 @@ mod test {
          }
      }
  }
@@ -2680,9 +2697,178 @@ index eef318e..a948613 100644
 +    }
 +}
 +
++/// Pages this process has read back from disk or swap since it started.
++/// Call on control: the query takes a kernel lock.
++pub fn process_page_ins() -> Option<u32> {
++    use mach2::task_info::{task_events_info, TASK_EVENTS_INFO, TASK_EVENTS_INFO_COUNT};
++    let mut info = task_events_info::default();
++    let mut count = TASK_EVENTS_INFO_COUNT;
++    // SAFETY: the storage and count match the requested flavor.
++    let status = unsafe {
++        mach2::task::task_info(
++            mach2::traps::mach_task_self(),
++            TASK_EVENTS_INFO,
++            (&mut info as *mut task_events_info).cast(),
++            &mut count,
++        )
++    };
++    (status == mach2::kern_return::KERN_SUCCESS && count >= 2).then_some(info.pageins as u32)
++}
++
++/// CPU time the calling thread has used, in nanoseconds.
++/// Bounded and free of allocation, but enters the kernel.
++pub fn thread_cpu_time_ns() -> Option<u64> {
++    extern "C" {
++        fn clock_gettime_nsec_np(clock: u32) -> u64;
++    }
++    /// `CLOCK_THREAD_CPUTIME_ID` in `<time.h>`.
++    const THREAD_CPU_TIME: u32 = 16;
++    // SAFETY: the call takes a clock ID by value and touches no caller memory.
++    let time = unsafe { clock_gettime_nsec_np(THREAD_CPU_TIME) };
++    // Zero is the documented error result.
++    (time != 0).then_some(time)
++}
++
++/// The scheduling group of a device's I/O thread.
++///
++/// Worker threads that finish work for one device cycle join it, so macOS
++/// schedules them together with the callback that waits for them. Acquire on
++/// control and share it with the workers.
++#[derive(Clone)]
++pub struct WorkerWorkgroup(Arc<RetainedWorkgroup>);
++
++struct RetainedWorkgroup(std::ptr::NonNull<std::ffi::c_void>);
++
++// SAFETY: `os_workgroup_t` is a reference-counted system object. Apple
++// documents joining and leaving it from any number of threads.
++unsafe impl Send for RetainedWorkgroup {}
++unsafe impl Sync for RetainedWorkgroup {}
++
++impl Drop for RetainedWorkgroup {
++    fn drop(&mut self) {
++        // SAFETY: release exactly the reference returned by the device query.
++        unsafe { workgroup_ffi::os_release(self.0.as_ptr()) };
++    }
++}
++
++mod workgroup_ffi {
++    use std::ffi::{c_int, c_void};
++
++    /// Match `os_workgroup_join_token_opaque_s` in `<os/workgroup_base.h>`.
++    #[repr(C)]
++    pub(super) struct JoinToken {
++        pub(super) sig: u32,
++        pub(super) opaque: [u8; 36],
++    }
++
++    // Exported by libSystem since macOS 11.
++    extern "C" {
++        pub(super) fn os_workgroup_join(group: *mut c_void, token: *mut JoinToken) -> c_int;
++        pub(super) fn os_workgroup_leave(group: *mut c_void, token: *mut JoinToken);
++        pub(super) fn os_release(object: *mut c_void);
++    }
++}
++
++impl Device {
++    /// Scheduling group of this device's I/O thread. A device without one
++    /// refuses. Call on control.
++    pub fn worker_workgroup(&self) -> Result<WorkerWorkgroup, Error> {
++        use objc2_core_audio::{
++            kAudioDevicePropertyIOThreadOSWorkgroup, AudioObjectGetPropertyData,
++        };
++        let address = AudioObjectPropertyAddress {
++            mSelector: kAudioDevicePropertyIOThreadOSWorkgroup,
++            mScope: kAudioObjectPropertyScopeGlobal,
++            mElement: kAudioObjectPropertyElementMain,
++        };
++        let mut group: *mut std::ffi::c_void = std::ptr::null_mut();
++        let mut size = std::mem::size_of_val(&group) as u32;
++        // SAFETY: the property returns one retained object pointer, and the
++        // storage and size match it.
++        let status = unsafe {
++            AudioObjectGetPropertyData(
++                self.audio_device_id,
++                std::ptr::NonNull::from(&address),
++                0,
++                std::ptr::null(),
++                std::ptr::NonNull::from(&mut size),
++                std::ptr::NonNull::from(&mut group).cast(),
++            )
++        };
++        check_os_status(status)?;
++        std::ptr::NonNull::new(group)
++            .filter(|_| size as usize == std::mem::size_of_val(&group))
++            .map(|group| WorkerWorkgroup(Arc::new(RetainedWorkgroup(group))))
++            .ok_or_else(|| {
++                Error::with_message(ErrorKind::UnsupportedOperation, "device has no workgroup")
++            })
++    }
++}
++
++/// Current-thread membership in a [`WorkerWorkgroup`].
++///
++/// Join after entering a [`WorkerTimeConstraint`] and leave before giving it up.
++pub struct WorkerWorkgroupMembership {
++    group: WorkerWorkgroup,
++    token: Box<std::cell::UnsafeCell<workgroup_ffi::JoinToken>>,
++    joined: bool,
++    _current_thread_only: std::marker::PhantomData<*mut ()>,
++}
++
++impl WorkerWorkgroupMembership {
++    /// Prepare the current thread's membership without joining.
++    pub fn for_current_thread(group: WorkerWorkgroup) -> Self {
++        Self {
++            group,
++            token: Box::new(std::cell::UnsafeCell::new(workgroup_ffi::JoinToken {
++                sig: 0,
++                opaque: [0; 36],
++            })),
++            joined: false,
++            _current_thread_only: std::marker::PhantomData,
++        }
++    }
++
++    /// Join the group. A cancelled group, such as one of a removed device, refuses.
++    pub fn join(&mut self) -> Result<(), Error> {
++        if !self.joined {
++            // SAFETY: the group is retained and the boxed token stays at one
++            // address until this thread leaves.
++            let status = unsafe {
++                workgroup_ffi::os_workgroup_join((self.group.0).0.as_ptr(), self.token.get())
++            };
++            if status != 0 {
++                return Err(Error::with_message(
++                    ErrorKind::BackendError,
++                    format!("os_workgroup_join failed ({status})"),
++                ));
++            }
++            self.joined = true;
++        }
++        Ok(())
++    }
++
++    /// Leave the group.
++    pub fn leave(&mut self) {
++        if self.joined {
++            // SAFETY: this non-Send owner joined on this thread with this token.
++            unsafe {
++                workgroup_ffi::os_workgroup_leave((self.group.0).0.as_ptr(), self.token.get())
++            };
++            self.joined = false;
++        }
++    }
++}
++
++impl Drop for WorkerWorkgroupMembership {
++    fn drop(&mut self) {
++        self.leave();
++    }
++}
++
 +#[cfg(test)]
 +mod worker_time_constraint_regression {
-+    use super::{WorkerSemaphore, WorkerTimeConstraint};
++    use super::{WorkerSemaphore, WorkerTimeConstraint, WorkerWorkgroupMembership};
 +    use std::{
 +        sync::Arc,
 +        time::{Duration, Instant},
@@ -2727,9 +2913,60 @@ index eef318e..a948613 100644
 +            assert!(worker.is_ordinary().unwrap());
 +        }
 +    }
++
++    #[test]
++    fn page_ins_never_go_back() {
++        let before = super::process_page_ins().unwrap();
++        assert!(super::process_page_ins().unwrap() >= before);
++    }
++
++    #[test]
++    fn thread_cpu_time_counts_work_and_not_sleep() {
++        let elapsed = |from: u64| super::thread_cpu_time_ns().unwrap() - from;
++        let start = super::thread_cpu_time_ns().unwrap();
++        std::thread::sleep(std::time::Duration::from_millis(20));
++        assert!(elapsed(start) < 10_000_000);
++        let start = super::thread_cpu_time_ns().unwrap();
++        let wall = std::time::Instant::now();
++        while elapsed(start) < 2_000_000 {}
++        assert!(wall.elapsed().as_nanos() >= 1_900_000);
++    }
++
++    /// Needs an output device but opens no stream.
++    #[test]
++    #[ignore]
++    fn constrained_workers_join_and_leave_the_device_workgroup() {
++        let group = super::default_output_device()
++            .expect("output device")
++            .worker_workgroup()
++            .unwrap();
++        let workers = [(); 3].map(|()| {
++            let group = group.clone();
++            std::thread::spawn(move || {
++                let period = Duration::from_micros(2_900);
++                let mut constraint = WorkerTimeConstraint::for_current_thread(
++                    period,
++                    Duration::from_millis(1),
++                    Duration::from_millis(2),
++                )
++                .unwrap();
++                let mut membership = WorkerWorkgroupMembership::for_current_thread(group);
++                for _ in 0..3 {
++                    constraint.enter().unwrap();
++                    membership.join().unwrap();
++                    membership.join().unwrap();
++                    membership.leave();
++                    constraint.leave().unwrap();
++                }
++            })
++        });
++        for worker in workers {
++            worker.join().unwrap();
++        }
++    }
 +}
 diff --git a/src/host/coreaudio/mod.rs b/src/host/coreaudio/mod.rs
-index 82c0b50..3960784 100644
+index 82c0b50..8a5d717 100644
 --- a/src/host/coreaudio/mod.rs
 +++ b/src/host/coreaudio/mod.rs
 @@ -23,7 +23,10 @@ pub use self::ios::{
@@ -2738,8 +2975,8 @@ index 82c0b50..3960784 100644
  #[cfg(target_os = "macos")]
 -pub use self::macos::{Host, Stream};
 +pub use self::macos::{
-+    Host, OutputRouteListener, OutputTiming, OutputTimingReceipt, Stream, WorkerSemaphore,
-+    WorkerTimeConstraint,
++    process_page_ins, thread_cpu_time_ns, Host, OutputRouteListener, OutputTiming, OutputTimingReceipt, Stream,
++    WorkerSemaphore, WorkerTimeConstraint, WorkerWorkgroup, WorkerWorkgroupMembership,
 +};
  
  // Common helper methods used by both macOS and iOS
@@ -2764,7 +3001,7 @@ index 82c0b50..3960784 100644
      let nanos = m_host_time as u128 * info.numer as u128 / info.denom as u128;
      let secs = u64::try_from(nanos / 1_000_000_000)
          .map_err(|_| Error::with_message(ErrorKind::Other, "Timestamp conversion overflowed"))?;
-@@ -77,6 +86,121 @@ fn host_time_to_stream_instant(m_host_time: u64) -> Result<StreamInstant, Error>
+@@ -77,6 +86,118 @@ fn host_time_to_stream_instant(m_host_time: u64) -> Result<StreamInstant, Error>
      Ok(StreamInstant::new(secs, subsec_nanos))
  }
  
@@ -2835,10 +3072,7 @@ index 82c0b50..3960784 100644
 +        let (same_callback, playback) = timebase.timestamps(1_000_000_000, 271).unwrap();
 +        assert_eq!(callback, same_callback);
 +        assert_eq!(
-+            callback
-+                .checked_duration_since(capture)
-+                .unwrap()
-+                .as_nanos(),
++            callback.checked_duration_since(capture).unwrap().as_nanos(),
 +            271
 +        );
 +        assert_eq!(
@@ -2886,26 +3120,8 @@ index 82c0b50..3960784 100644
  impl From<coreaudio::Error> for Error {
      fn from(err: coreaudio::Error) -> Self {
          use coreaudio::error::{AudioCodecError, AudioError, AudioFormatError, AudioUnitError};
-diff --git a/src/platform/mod.rs b/src/platform/mod.rs
-index eb6a482..162679b 100644
---- a/src/platform/mod.rs
-+++ b/src/platform/mod.rs
-@@ -854,6 +854,13 @@ mod platform_impl {
-     #[cfg(all(feature = "jack", target_os = "macos"))]
-     use super::JackHost;
-     use crate::host::coreaudio::Host as CoreAudioHost;
-+    #[cfg(target_os = "macos")]
-+    pub use crate::host::coreaudio::{
-+        OutputRouteListener as CoreAudioOutputRouteListener, OutputTiming as CoreAudioOutputTiming,
-+        OutputTimingReceipt as CoreAudioOutputTimingReceipt,
-+        WorkerSemaphore as CoreAudioWorkerSemaphore,
-+        WorkerTimeConstraint as CoreAudioWorkerTimeConstraint,
-+    };
- 
-     impl_platform_host!(
-         CoreAudio => CoreAudioHost,
 diff --git a/src/host/mod.rs b/src/host/mod.rs
-index effd77eba..70a2ccb70 100644
+index effd77e..70a2ccb 100644
 --- a/src/host/mod.rs
 +++ b/src/host/mod.rs
 @@ -234,7 +234,7 @@ pub(crate) use error_emit::try_emit_error;
@@ -2917,20 +3133,23 @@ index effd77eba..70a2ccb70 100644
      target_vendor = "apple",
      feature = "audioworklet",
  ))]
-diff --git a/src/host/asio/device.rs b/src/host/asio/device.rs
-index e99dc6fc0..925755aec 100644
---- a/src/host/asio/device.rs
-+++ b/src/host/asio/device.rs
-@@ -225,10 +225,8 @@ impl Iterator for Devices {
-                         current_callback_flag: Arc::new(AtomicU32::new(u32::MAX)),
-                     });
-                 }
--                // A different driver is already loaded (e.g. an active Stream holds it). Stop
--                // cleanly rather than spinning through the rest of the list.
--                Err(sys::LoadDriverError::DriverAlreadyExists) => return None,
--                // Driver failed to load for its own reasons; skip and try the next.
-+                // An active stream can hold a driver later in the list. Each
-+                // iteration consumes a name, so skip busy and failed drivers.
-                 Err(_) => continue,
-             }
-         }
+diff --git a/src/platform/mod.rs b/src/platform/mod.rs
+index eb6a482..47b1e16 100644
+--- a/src/platform/mod.rs
++++ b/src/platform/mod.rs
+@@ -854,6 +854,15 @@ mod platform_impl {
+     #[cfg(all(feature = "jack", target_os = "macos"))]
+     use super::JackHost;
+     use crate::host::coreaudio::Host as CoreAudioHost;
++    #[cfg(target_os = "macos")]
++    pub use crate::host::coreaudio::{
++        process_page_ins, thread_cpu_time_ns, OutputRouteListener as CoreAudioOutputRouteListener, OutputTiming as CoreAudioOutputTiming,
++        OutputTimingReceipt as CoreAudioOutputTimingReceipt,
++        WorkerSemaphore as CoreAudioWorkerSemaphore,
++        WorkerTimeConstraint as CoreAudioWorkerTimeConstraint,
++        WorkerWorkgroup as CoreAudioWorkerWorkgroup,
++        WorkerWorkgroupMembership as CoreAudioWorkerWorkgroupMembership,
++    };
+ 
+     impl_platform_host!(
+         CoreAudio => CoreAudioHost,
