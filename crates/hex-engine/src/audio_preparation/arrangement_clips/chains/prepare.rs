@@ -51,12 +51,12 @@ impl ChainCustody {
             .iter()
             .map(|device| {
                 let provider = device
-                    .automation().iter()
+                    .playback_automation().iter()
                     .filter(|lane| !lane.target.is_host())
                     .count();
                 hex_lattice::PreparedParameterAutomation::quoted_construction_overlap_bytes_with_host(
                     provider,
-                    device.automation().len().checked_sub(provider)?,
+                    device.playback_automation().len().checked_sub(provider)?,
                     device
                         .reading_automation()
                         .try_fold(0usize, |sum, lane| sum.checked_add(lane.point_count()))?,
@@ -376,7 +376,7 @@ impl ChainCustody {
                                 hex_lattice_contract::VST3_DEVICE_TYPE_ID
                                     | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
                             )
-                            && device.automation().is_empty()
+                            && device.playback_automation().is_empty()
                             && device.modulation().sources().is_empty()
                             && device.modulation().routes().is_empty() =>
                     {

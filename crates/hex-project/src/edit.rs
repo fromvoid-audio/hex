@@ -219,6 +219,7 @@ impl Project {
                         | AutomationCommand::SetTrackMixerAutomation { .. }
                         | AutomationCommand::SpliceDeviceAutomationTouch { .. }
                         | AutomationCommand::ReplaceDeviceAutomationTarget { .. }
+                        | AutomationCommand::ReplaceGroupDeviceAutomation { .. }
                         | AutomationCommand::SetDeviceAutomationReadSelection { .. }
                 ),
                 Command::Device(_) | Command::Section(_) | Command::Routing(_) => false,

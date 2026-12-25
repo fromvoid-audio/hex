@@ -64,6 +64,14 @@ pub enum AutomationCommand {
         target: hex_lattice_contract::DeviceAutomationTarget,
         points: Vec<crate::AutomationPoint>,
     },
+    /// Replace or clear a lane that a track inside a group writes for one of the
+    /// group's devices. See [`crate::TrackDeviceAutomation`] for its values.
+    ReplaceGroupDeviceAutomation {
+        track: TrackId,
+        device: DeviceId,
+        target: hex_lattice_contract::DeviceAutomationTarget,
+        points: Vec<crate::AutomationPoint>,
+    },
     /// Provider-parameter convenience; host trims use the typed target command.
     ReplaceDeviceAutomation {
         device: DeviceId,

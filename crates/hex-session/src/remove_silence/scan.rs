@@ -443,6 +443,7 @@ pub(super) fn isolated_single_clip_project(
         automatic_track_names: Vec::new(),
         retained_source_paths: Vec::new(),
         mixer_automation: Vec::new(),
+        group_device_automation: Vec::new(),
         frozen_tracks: Vec::new(),
         track_io: Vec::new(),
         scene_follow_actions: Vec::new(),

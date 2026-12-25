@@ -80,12 +80,11 @@ impl Target {
             }
             Self::PlayStart(target) => target.edit.command(),
             Self::Gain(target) => target.edit.command(),
-            Self::Automation(lane) => Command::from(
-                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
-                    device: lane.device,
-                    target: lane.target,
-                    points: lane.points.to_vec(),
-                },
+            Self::Automation(lane) => crate::service::device_automation_control::replace_lane(
+                lane.track,
+                lane.device,
+                lane.target,
+                lane.points.to_vec(),
             ),
             Self::Move(target) => target.command(),
         })
@@ -107,7 +106,10 @@ impl Target {
                 a.gesture == b.gesture && a.anchor == b.anchor && a.clips == b.clips
             }
             (Self::Automation(a), Self::Automation(b)) => {
-                a.device == b.device && a.target == b.target && a.vst3_class == b.vst3_class
+                a.track == b.track
+                    && a.device == b.device
+                    && a.target == b.target
+                    && a.vst3_class == b.vst3_class
             }
             (Self::Gain(a), Self::Gain(b)) => a.edit.same_gesture(&b.edit),
             _ => false,
@@ -180,9 +182,10 @@ impl Target {
             return matches!(
                 request,
                 Request::DeviceAutomation {
-                    project_generation, revision, device, target, vst3_class, ..
+                    project_generation, revision, track, device, target, vst3_class, ..
                 } if *project_generation == lane.context.project_generation
                     && *revision == lane.context.editor_revision
+                    && *track == lane.track
                     && *device == lane.device
                     && *target == lane.target
                     && *vst3_class == lane.vst3_class

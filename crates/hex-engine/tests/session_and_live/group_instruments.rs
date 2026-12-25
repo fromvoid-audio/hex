@@ -326,3 +326,70 @@ fn a_stateful_synth_on_the_group_plays_notes_and_live_keys() {
         }
     });
 }
+
+#[test]
+fn offsets_on_the_tracks_inside_play_like_one_lane_holding_their_sum() {
+    use hex_lattice_contract::{AutomationScale, DeviceAutomationTarget};
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue,
+    };
+    let target = DeviceAutomationTarget::HostOutputGain;
+    let ramp = |from: f64, to: f64| {
+        [(0, from), (2, to)]
+            .map(|(quarter, value)| AutomationPoint {
+                beat: BeatTime::from_quarters(quarter).unwrap(),
+                value: AutomationValue::new(value as f32).unwrap(),
+                outgoing: AutomationInterpolation::Linear,
+            })
+            .to_vec()
+    };
+    let level = |position| AutomationScale::HOST_GAIN.normalized(position);
+    on_control(move || {
+        let playing = |own: Vec<AutomationPoint>, inside: [Option<Vec<AutomationPoint>>; 2]| {
+            let (mut song, a, b, group) = grouped();
+            let project = song.editor.project().clone();
+            let project = project
+                .with_parameter_reader(hex_engine::read_offset_parameter)
+                .unwrap();
+            song.editor = Editor::new(project, 64).unwrap();
+            let utility = hex_lattice_contract::DeviceTypeId::from_static("hex.utility");
+            let Created::Device(device) = song.run(DeviceCommand::InsertDevice {
+                track: group,
+                before: None,
+                state: hex_engine::default_native_device_state(utility).unwrap(),
+            }) else {
+                panic!("utility")
+            };
+            song.run(AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: own,
+            });
+            for (track, points) in [a, b].into_iter().zip(inside) {
+                if let Some(points) = points {
+                    song.run(AutomationCommand::ReplaceGroupDeviceAutomation {
+                        track,
+                        device,
+                        target,
+                        points,
+                    });
+                }
+            }
+            song.render()
+        };
+        // Two offsets of a tenth and a fifth of the travel, one of them moving.
+        let summed = playing(
+            ramp(level(0.4), level(0.5)),
+            [Some(ramp(0.55, 0.55)), Some(ramp(0.5, 0.4))],
+        );
+        let single = playing(ramp(level(0.5), level(0.4)), [None, None]);
+        let without = playing(ramp(level(0.4), level(0.5)), [None, None]);
+        assert_same(&summed, &single);
+        assert!(
+            summed
+                .iter()
+                .zip(&without)
+                .any(|(a, b)| (a[0] - b[0]).abs() > 1e-3)
+        );
+    });
+}

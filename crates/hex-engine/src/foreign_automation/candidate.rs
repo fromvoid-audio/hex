@@ -141,7 +141,7 @@ pub(crate) fn prepare_device(
     };
     let revision = source.revision;
     let program = Program::prepare_arrangement_source(
-        device.automation(),
+        device.playback_automation(),
         source,
         tempo,
         region,

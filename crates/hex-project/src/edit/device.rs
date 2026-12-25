@@ -130,6 +130,12 @@ impl Project {
                 target,
                 points,
             } => self.replace_device_automation_target(device, target, points),
+            AutomationCommand::ReplaceGroupDeviceAutomation {
+                track,
+                device,
+                target,
+                points,
+            } => self.replace_group_device_automation(track, device, target, points),
             AutomationCommand::ReplaceDeviceAutomation {
                 device,
                 parameter,

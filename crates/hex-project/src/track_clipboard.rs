@@ -285,6 +285,7 @@ pub(crate) fn paste(
     let mut used_names = project.track_name_keys(None);
     let mut sidechains = Vec::new();
     let mut outputs = Vec::new();
+    let mut device_copies = BTreeMap::new();
     let retime = project.tempo_map != clipboard.tempo;
     for (track, original) in copies.iter_mut().zip(&clipboard.tracks) {
         track.id = mapped(track.id);
@@ -354,12 +355,21 @@ pub(crate) fn paste(
             device.parent = parent;
         }
         for processor in &mut track.midi_processors {
-            processor.id = DeviceId(project.allocate_id()?);
+            let id = DeviceId(project.allocate_id()?);
+            device_copies.insert(processor.id, id);
+            processor.id = id;
         }
+        device_copies.extend(device_ids.iter().copied());
         if let Some(binding) = &track.instrument {
             // Duplicating a track is an explicit independent-copy operation;
             // it receives a new source and device identity, unlike linking.
             let copied = project.copy_source_binding(binding, track.id)?;
+            device_copies.extend(
+                binding
+                    .devices()
+                    .map(crate::Device::id)
+                    .zip(copied.devices().map(crate::Device::id)),
+            );
             if !clipboard.outputs.is_empty() {
                 device_ids.push((binding.id(), copied.id()));
             }
@@ -400,6 +410,11 @@ pub(crate) fn paste(
                 project.tempo_map(),
             )?;
         }
+    }
+    for track in &mut copies {
+        track.remap_group_device_automation(&device_copies, |device| {
+            clipboard.transfer.is_none() && project.device(device).is_some()
+        });
     }
     project
         .tracks

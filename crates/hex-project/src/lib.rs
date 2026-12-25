@@ -191,7 +191,12 @@ pub use device_automation::{
 pub use track_template::TrackTemplate;
 mod freeze;
 mod group_instruments;
+mod track_device_automation;
 pub use freeze::{FrozenTrackSnapshot, TrackFreezeState};
+pub use track_device_automation::{
+    EditedLane, ParameterReader, ParameterReading, TrackDeviceAutomation,
+    TrackDeviceAutomationSnapshot,
+};
 mod mixer_automation;
 pub use device_inventory::MAX_SERIAL_DEVICE_DEPTH;
 pub use device_unit_template::{

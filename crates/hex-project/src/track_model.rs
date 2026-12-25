@@ -81,6 +81,8 @@ pub struct TrackData {
     pub(crate) balance_lane: MixerAutomationLane,
     pub(crate) mute_lane: MixerAutomationLane,
     pub(crate) send_lanes: Vec<(ReturnId, MixerAutomationLane)>,
+    /// Lanes for devices of the group this track plays, ordered by device.
+    pub(crate) group_device_automation: Vec<crate::TrackDeviceAutomation>,
     pub(crate) frozen: Option<TrackFreezeState>,
     pub(crate) output_destination: TrackOutputDestination,
     pub(crate) input_monitoring: InputMonitoring,

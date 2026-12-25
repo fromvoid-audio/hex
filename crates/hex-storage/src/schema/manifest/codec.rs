@@ -89,6 +89,19 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .collect::<Result<_, _>>()?,
         review_markers: project.review_markers(),
         arrangement_locators: SliceSeq(project.arrangement_locators(), LocatorSer::from),
+        group_device_automation: {
+            let mut entries = Vec::new();
+            for track in project.tracks() {
+                for entry in track.group_device_automation() {
+                    entries.push(super::devices::GroupDeviceAutomationDto::from_model(
+                        track.id(),
+                        entry,
+                    )?);
+                }
+            }
+            entries.sort_by_key(|entry| (entry.track, entry.device));
+            entries
+        },
         mixer_automation: {
             let mut entries: Vec<_> = project
                 .tracks()
@@ -431,6 +444,11 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
         return_feeds: body.return_feeds.into_iter().map(Into::into).collect(),
         automatic_track_names: automatic_track_names.into_iter().collect(),
         retained_source_paths: retained_source_paths.into_iter().collect(),
+        group_device_automation: body
+            .group_device_automation
+            .into_iter()
+            .map(super::devices::GroupDeviceAutomationDto::into_snapshot)
+            .collect::<Result<Vec<_>, _>>()?,
         mixer_automation: body
             .mixer_automation
             .into_iter()

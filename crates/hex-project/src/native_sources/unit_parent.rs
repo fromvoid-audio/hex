@@ -118,6 +118,7 @@ impl Project {
             chain.insert(
                 end,
                 Device {
+                    combined_automation: None,
                     modulation: Default::default(),
                     id,
                     parent: Some(parent),

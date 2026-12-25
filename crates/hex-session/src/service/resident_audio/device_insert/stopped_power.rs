@@ -96,7 +96,7 @@ pub(super) fn running_return_power_on_target<'a>(
             fed_return = true;
         } else if !track.sends().is_empty()
             || track.devices().iter().any(|dev| {
-                !dev.automation().is_empty()
+                !dev.playback_automation().is_empty()
                     || !dev.modulation().sources().is_empty()
                     || !dev.modulation().routes().is_empty()
             })

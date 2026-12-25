@@ -70,6 +70,7 @@ fn lane_case_state(
         outgoing: AutomationInterpolation::Step,
     }];
     let request = |revision, generation, points| Request::DeviceAutomation {
+        track: None,
         project_generation: generation,
         revision,
         device,

@@ -942,6 +942,7 @@ fn audio_project(source_start: u64, source_end: u64, asset_id: u64) -> Project {
     legacy_project_from_snapshot(Snapshot {
         automatic_track_names: Vec::new(),
         mixer_automation: Vec::new(),
+        group_device_automation: Vec::new(),
         frozen_tracks: Vec::new(),
         track_io: Vec::new(),
         scene_follow_actions: Vec::new(),
@@ -1233,6 +1234,7 @@ fn project_at_tempo(gain: f32, note_start: u64, note_duration: u64, tempo: Tempo
     legacy_project_from_snapshot(Snapshot {
         automatic_track_names: Vec::new(),
         mixer_automation: Vec::new(),
+        group_device_automation: Vec::new(),
         frozen_tracks: Vec::new(),
         track_io: Vec::new(),
         scene_follow_actions: Vec::new(),

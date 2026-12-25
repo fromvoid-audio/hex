@@ -115,6 +115,28 @@ pub(super) fn command(
     }
 }
 
+/// Replace a device's own lane, or the lane of a `track` inside its group.
+pub(super) fn replace_lane(
+    track: Option<hex_project::TrackId>,
+    device: hex_project::DeviceId,
+    target: hex_lattice_contract::DeviceAutomationTarget,
+    points: Vec<hex_project::AutomationPoint>,
+) -> Command {
+    Command::from(match track {
+        Some(track) => hex_project::AutomationCommand::ReplaceGroupDeviceAutomation {
+            track,
+            device,
+            target,
+            points,
+        },
+        None => hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+            device,
+            target,
+            points,
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

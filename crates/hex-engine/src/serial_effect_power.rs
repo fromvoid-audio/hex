@@ -68,7 +68,7 @@ impl<'a> EffectPower<'a> {
     ) -> Result<Self, Invalid> {
         let mut power = Self::new(devices)?;
         let inst_lane = instrument
-            .automation_target(DeviceAutomationTarget::HostBypass)
+            .playback_automation_target(DeviceAutomationTarget::HostBypass)
             .filter(|lane| lane.is_reading());
         let inst_static = instrument.bypassed() && inst_lane.is_none();
         power.ancestors[0] = Some(AncestorPower {
@@ -130,7 +130,7 @@ impl<'a> EffectPower<'a> {
             return Some(Err(Invalid("effect unit exceeds its depth limit")));
         };
         let own_lane = device
-            .automation_target(DeviceAutomationTarget::HostBypass)
+            .playback_automation_target(DeviceAutomationTarget::HostBypass)
             .filter(|lane| lane.is_reading());
         let own_static = device.bypassed() && own_lane.is_none();
         let node_static = self.chain_bypassed || inherited_static || own_static;

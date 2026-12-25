@@ -1460,6 +1460,7 @@ fn check_held_automation(kind: &'static str, parameter: u32, frame_limit: u64) {
         }]
     };
     let request = |context: hex_engine::AudioSourceContext, value| Request::DeviceAutomation {
+        track: None,
         project_generation: context.project_generation,
         revision: context.editor_revision,
         device,
@@ -1505,6 +1506,7 @@ fn check_held_automation(kind: &'static str, parameter: u32, frame_limit: u64) {
     let hold = |h: &ResidentHarness, value| {
         h.service
             .audition_arrangement_automation(Some(ArrangementAutomationAudition {
+                track: None,
                 context: metadata.context,
                 device,
                 target,

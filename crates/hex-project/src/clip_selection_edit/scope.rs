@@ -47,6 +47,7 @@ impl Command {
                 | AutomationCommand::SpliceDeviceAutomationTouch { .. }
                 | AutomationCommand::SpliceVst3AutomationTouchGroup { .. }
                 | AutomationCommand::ReplaceDeviceAutomationTarget { .. }
+                | AutomationCommand::ReplaceGroupDeviceAutomation { .. }
                 | AutomationCommand::ReplaceDeviceAutomation { .. }
                 | AutomationCommand::SetDeviceAutomationReadSelection { .. }
                 | AutomationCommand::ReenableDeviceAutomation

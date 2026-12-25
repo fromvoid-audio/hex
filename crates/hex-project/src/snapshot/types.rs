@@ -23,6 +23,8 @@ pub struct Snapshot {
     pub retained_source_paths: Vec<u64>,
     /// Strictly ascending track IDs with canonical balance, mute, or send automation lanes.
     pub mixer_automation: Vec<crate::TrackMixerAutomationSnapshot>,
+    /// Lanes that tracks inside a group write for its devices, by track and device.
+    pub group_device_automation: Vec<crate::TrackDeviceAutomationSnapshot>,
     /// Strictly ascending ordinary track IDs carrying a persisted reversible freeze render.
     pub frozen_tracks: Vec<crate::FrozenTrackSnapshot>,
     /// Strictly ascending track IDs carrying non-default output routing or input monitoring.

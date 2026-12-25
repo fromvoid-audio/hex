@@ -4632,3 +4632,72 @@ fn schema179_group_instrument_round_trips_and_refuses_a_downgrade() {
         .retain(|capability| capability != "group_instrument");
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }
+
+#[test]
+fn schema180_group_device_automation_round_trips_and_refuses_a_downgrade() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "keys".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Track(group) = editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+            name: "layers".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let Created::Device(device) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: group,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("instrument")
+    };
+    assert!(
+        crate::schema_version_for(editor.project()) < crate::GROUP_DEVICE_AUTOMATION_SCHEMA_VERSION
+    );
+    let target = hex_lattice_contract::DeviceAutomationTarget::HostOutputGain;
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceGroupDeviceAutomation {
+                track,
+                device,
+                target,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.75).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                }],
+            },
+        ))
+        .unwrap();
+    let project = editor.project().clone();
+    let encoded = crate::encode(&project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(
+        json["version"],
+        crate::GROUP_DEVICE_AUTOMATION_SCHEMA_VERSION
+    );
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(decoded, project);
+    let lane = decoded.track(track).unwrap();
+    assert!(lane.group_device_lane(device, target).is_some());
+
+    json["version"] = (crate::GROUP_DEVICE_AUTOMATION_SCHEMA_VERSION - 1).into();
+    json["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|capability| capability != "group_device_automation");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}

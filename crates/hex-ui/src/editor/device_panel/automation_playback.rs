@@ -76,7 +76,7 @@ impl Frame {
 
     fn effective_bypassed(&self, device: &Device) -> bool {
         device
-            .automation_target(DeviceAutomationTarget::HostBypass)
+            .playback_automation_target(DeviceAutomationTarget::HostBypass)
             .filter(|lane| lane.is_reading())
             .and_then(|lane| lane.value_at(self.beat))
             .map_or(device.bypassed(), |value| value.get() >= 0.5)
@@ -136,7 +136,7 @@ pub(super) fn sample(
     };
     let mut automated_bypass = None;
     if let Some(lane) = device
-        .automation_target(DeviceAutomationTarget::HostBypass)
+        .playback_automation_target(DeviceAutomationTarget::HostBypass)
         .filter(|lane| lane.is_reading())
         && let Some(value) = lane.value_at(frame.beat)
     {
@@ -211,7 +211,7 @@ impl Values {
         }
         let device = frame.device(owner, key.device, identity.class, identity.type_id)?;
         let lane = device
-            .automation_target(target)
+            .playback_automation_target(target)
             .filter(|lane| lane.is_reading())?;
         let gain = HostGain::from_normalized(lane.value_at(frame.beat)?.get()).ok()?;
         Some(ParameterValue::Float(gain.db()))

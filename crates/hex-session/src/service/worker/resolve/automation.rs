@@ -545,6 +545,7 @@ impl WorkerLoop {
             Request::DeviceAutomation {
                 project_generation: _,
                 revision: _,
+                track,
                 device,
                 target,
                 vst3_class,
@@ -559,12 +560,11 @@ impl WorkerLoop {
             ) {
                 Err("automation edit refused · target no longer available".into())
             } else {
-                Ok(Command::from(
-                    hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
-                        device: *device,
-                        target: *target,
-                        points: points.clone(),
-                    },
+                Ok(device_automation_control::replace_lane(
+                    *track,
+                    *device,
+                    *target,
+                    points.clone(),
                 ))
             }),
             Request::DeviceAutomationControl { edit, .. } => Some(match automation_source_error {

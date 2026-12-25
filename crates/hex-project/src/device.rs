@@ -115,6 +115,8 @@ pub struct Device {
     pub(crate) modulation: crate::DeviceModulation,
     pub(crate) parent: Option<DeviceId>,
     pub(crate) automation: Vec<crate::DeviceAutomation>,
+    /// `automation` with the lanes of the tracks inside this group added. Derived.
+    pub(crate) combined_automation: Option<std::sync::Arc<Vec<crate::DeviceAutomation>>>,
     pub(crate) id: DeviceId,
     pub(crate) state: NativeDeviceState,
     pub(crate) bypassed: bool,
@@ -126,6 +128,7 @@ impl Device {
             modulation: Default::default(),
             parent: None,
             automation: Vec::new(),
+            combined_automation: None,
             id,
             state,
             bypassed: false,

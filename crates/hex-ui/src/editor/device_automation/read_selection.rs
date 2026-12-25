@@ -90,6 +90,10 @@ impl EditorView {
     ) -> Option<AutomationReadSelection> {
         let project = self.automation_read_project()?;
         target.current(project, self.project_generation)?;
+        // A track inside a group cannot switch the group's lane off.
+        if target.inside.is_some() {
+            return None;
+        }
         let lane = project
             .device(target.device)?
             .automation_target(target.kind)?;

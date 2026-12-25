@@ -512,6 +512,7 @@ pub(super) fn same_shell(
         reference_track,
         tempo_map,
         meter_map,
+        parameter_reader: _,
         offline_assets,
     } = a;
     if offline_assets != &b.offline_assets {
@@ -615,6 +616,7 @@ pub(super) fn same_shell(
             balance_lane,
             mute_lane,
             send_lanes,
+            group_device_automation,
             frozen,
             output_destination,
             input_monitoring,
@@ -675,6 +677,7 @@ pub(super) fn same_shell(
             && balance_lane == &b.balance_lane
             && mute_lane == &b.mute_lane
             && send_lanes == &b.send_lanes
+            && group_device_automation == &b.group_device_automation
             && frozen == &b.frozen
             && base == &b.gain_lane.base
             && spans == &b.gain_lane.spans

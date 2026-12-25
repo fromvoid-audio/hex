@@ -63,6 +63,50 @@ pub(super) fn reenable_lane_button(
         })
 }
 
+/// Names the bold line in a group's lane: what plays once the tracks inside
+/// have changed the control.
+fn final_curve_key(
+    theme: impl theme::ThemeSource,
+    tracks: usize,
+    target: Target,
+) -> gpui::Stateful<Div> {
+    let plural = if tracks == 1 { "" } else { "s" };
+    div()
+        .id(SharedString::from(format!(
+            "automation-final-{}-{}",
+            target.device.value(),
+            target.key()
+        )))
+        .debug_selector(move || {
+            format!("automation-final-{}-{}", target.device.value(), target.key())
+        })
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .ml(px(6.0))
+        .min_w_0()
+        .child(
+            div()
+                .w(px(12.0))
+                .h(px(2.5))
+                .flex_shrink_0()
+                .bg(rgb(theme::color_in(&theme, theme::PaletteRole::Secondary))),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_color(rgb(theme::color_in(&theme, theme::PaletteRole::Muted)))
+                .child(theme::text(format!("final · {tracks} track{plural}"))),
+        )
+        .tooltip(|_, cx| {
+            cx.new(|_| super::super::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::control("final curve"),
+                description: "bold: what plays · thin: this group's own curve · shade: what the tracks inside change".into(),
+            })
+            .into()
+        })
+}
+
 pub(in crate::editor) fn overlay(
     view: &mut EditorView,
     state: &ViewState,
@@ -208,6 +252,14 @@ pub(in crate::editor) fn rows(
             entry.format(value),
             if overridden { " · overridden" } else { "" }
         );
+        let tracks = if target.inside.is_none() {
+            state
+                .project
+                .tracks_automating(target.device, target.kind)
+                .count()
+        } else {
+            0
+        };
         let header = div()
             .w(px(view.track_header_width()))
             .flex_shrink_0()
@@ -278,7 +330,10 @@ pub(in crate::editor) fn rows(
                                 view.automation_menu_action(Action::Hide(target), window, cx)
                             },
                         )),
-                    ),
+                    )
+                    .when(tracks > 0, |buttons| {
+                        buttons.child(final_curve_key(active_theme, tracks, target))
+                    }),
             );
         body = body.child(
             div()
@@ -312,6 +367,6 @@ pub(super) fn recorded_spans(
 ) -> &[hex_project::DeviceAutomationTouchSpan] {
     target
         .identity_current(project, target.generation)
-        .and_then(|device| device.automation_target(target.kind))
+        .and_then(|_| target.lane(project))
         .map_or(&[], |lane| lane.touch.as_slice())
 }

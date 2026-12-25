@@ -111,11 +111,14 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return false;
         };
-        let Some(device) = target.current(&state.project, self.project_generation) else {
+        if target
+            .current(&state.project, self.project_generation)
+            .is_none()
+        {
             return false;
-        };
-        if device
-            .automation_target(target.kind)
+        }
+        if target
+            .lane(&state.project)
             .is_some_and(|lane| !lane.touch.is_empty())
         {
             self.error = Some("clear recorded automation before editing this lane".into());
@@ -483,9 +486,9 @@ impl EditorView {
             }
             let lanes = &self.tracks.automation_view.devices;
             let points = lanes.points_ref(&state.project, target);
+            target.identity_current(&state.project, self.project_generation)?;
             let accepted = target
-                .identity_current(&state.project, self.project_generation)?
-                .automation_target(target.kind)
+                .lane(&state.project)
                 .map_or(&[][..], |lane| lane.points.as_slice());
             if points == accepted
                 || points.len() > hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE
@@ -497,6 +500,7 @@ impl EditorView {
                     project_generation: target.generation,
                     editor_revision: state.revision,
                 },
+                track: target.inside,
                 device: target.device,
                 target: target.kind,
                 vst3_class: target.vst3_class,

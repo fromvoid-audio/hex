@@ -172,6 +172,7 @@ fn fourth_installed_instrument_lane_accepts_repeated_arrangement_edits() {
         outgoing: AutomationInterpolation::Linear,
     };
     let edit = |revision, parameter, vst3_class, points| Request::DeviceAutomation {
+        track: None,
         project_generation: metadata.context.project_generation,
         revision,
         device,
@@ -320,6 +321,7 @@ fn stopped_diva_history_case(interrupt: Option<bool>) {
     let event = edit_with_running_callback(
         &mut h,
         Request::DeviceAutomation {
+            track: None,
             project_generation: metadata.context.project_generation,
             revision: inserted.state.revision,
             device,
@@ -449,6 +451,7 @@ fn stopped_diva_history_case(interrupt: Option<bool>) {
         let terminal = edit_with_running_callback(
             &mut h,
             Request::DeviceAutomation {
+                track: None,
                 project_generation: metadata.context.project_generation,
                 revision: state.revision,
                 device,
@@ -611,6 +614,7 @@ fn distinct_instrument_parameters_commit_and_read_back_while_playing() {
     let authored = super::automation::edit_with_running_callback(
         &mut h,
         Request::DeviceAutomation {
+            track: None,
             project_generation: result.query.context.project_generation,
             revision: result.query.context.editor_revision,
             device,

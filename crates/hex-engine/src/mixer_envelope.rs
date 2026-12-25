@@ -188,7 +188,7 @@ impl PreparedBypassLane {
         sample_rate: u32,
     ) -> Result<Option<Self>, Invalid> {
         let Some(lane) = device
-            .automation_target(hex_lattice_contract::DeviceAutomationTarget::HostBypass)
+            .playback_automation_target(hex_lattice_contract::DeviceAutomationTarget::HostBypass)
             .filter(|lane| lane.is_reading())
         else {
             return Ok(None);

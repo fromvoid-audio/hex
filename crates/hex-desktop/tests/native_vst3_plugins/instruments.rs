@@ -3179,6 +3179,7 @@ fn verify_automated_arrangement_tempo_edit(
     let authored = super::automation::edit_with_running_callback(
         harness,
         Request::DeviceAutomation {
+            track: None,
             project_generation: context.project_generation,
             revision: context.editor_revision,
             device,
@@ -3553,6 +3554,7 @@ fn verify_paced_instrument_authoring(
                 Request::Redo
             } else {
                 Request::DeviceAutomation {
+                    track: None,
                     project_generation: context.project_generation,
                     revision,
                     device,
@@ -3739,6 +3741,7 @@ fn verify_shared_instrument_authoring(
     let authored = super::automation::edit_with_running_callback(
         harness,
         Request::DeviceAutomation {
+            track: None,
             project_generation: context.project_generation,
             revision: context.editor_revision,
             device,
@@ -4065,6 +4068,7 @@ fn verify_instrument_takeover(
         let event = super::automation::edit_with_running_callback(
             h,
             Request::DeviceAutomation {
+                track: None,
                 project_generation: context.project_generation,
                 revision,
                 device,
@@ -4114,6 +4118,7 @@ fn verify_instrument_takeover(
         for value in [0.5, 0.25] {
             h.service
                 .submit(Request::DeviceAutomation {
+                    track: None,
                     project_generation: context.project_generation,
                     revision,
                     device,

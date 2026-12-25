@@ -53,6 +53,7 @@ pub struct Project {
     /// How a released control ends an automation take. A project preference:
     /// see [`crate::Editor::set_automation_write_style`].
     pub(crate) automation_write_style: crate::AutomationWriteStyle,
+    pub(crate) parameter_reader: crate::track_device_automation::InstalledReader,
     pub(crate) main_devices: CowContent<Vec<Device>>,
     /// Number of trailing devices in `main_devices` assigned to the far-right `out` section.
     pub(crate) main_out_device_count: usize,
@@ -107,6 +108,7 @@ impl Project {
             master_gain: 1.0,
             target_gain_db: None,
             automation_write_style: Default::default(),
+            parameter_reader: Default::default(),
             main_devices: CowContent::default(),
             main_out_device_count: 0,
             main_processing_bypassed: false,
@@ -154,6 +156,7 @@ impl Project {
             master_gain,
             target_gain_db,
             automation_write_style,
+            parameter_reader: _,
             main_devices,
             main_out_device_count,
             main_processing_bypassed,

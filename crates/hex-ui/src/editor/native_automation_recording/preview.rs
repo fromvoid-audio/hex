@@ -287,7 +287,8 @@ impl EditorView {
     ) -> Option<(u64, f32)> {
         let discrete = entry.is_discrete();
         let lane = entry.target;
-        if lane.generation != self.project_generation {
+        // Recording writes the device's own lane, never one inside its group.
+        if lane.generation != self.project_generation || lane.inside.is_some() {
             return None;
         }
         if let Some(history) = self.graph_history(lane.device, lane.kind)

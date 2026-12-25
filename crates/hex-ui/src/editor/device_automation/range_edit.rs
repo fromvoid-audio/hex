@@ -147,14 +147,14 @@ impl EditorView {
             .state
             .as_ref()
             .ok_or("automation project unavailable")?;
-        let device = range
+        range
             .target
             .current(&state.project, self.project_generation)
             .ok_or("automation lane has changed")?;
         let entry = lanes
             .entry(range.target)
             .ok_or("automation lane is no longer visible")?;
-        let lane = device.automation_target(range.target.kind);
+        let lane = range.target.lane(&state.project);
         if lane.is_some_and(|lane| !lane.touch.is_empty()) {
             return Err("clear recorded automation before editing this lane");
         }

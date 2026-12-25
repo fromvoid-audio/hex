@@ -904,7 +904,7 @@ pub fn build_curve_preview(
     points: &[hex_project::AutomationPoint],
 ) -> Option<hex_lattice::CurvePreview> {
     let (effect, owner) = effect_device_owners(project).find(|(d, _)| d.id() == device)?;
-    let lane = effect.automation_target(target)?;
+    let lane = effect.playback_automation_target(target)?;
     if effect.bypassed()
         || !owner_reads_automation(project, owner)
         || !lane.is_reading()
@@ -1071,7 +1071,7 @@ pub(crate) fn validate_project_with_registry(
     crate::daw_modulation::PreparedDawModulation::validate(project)?;
     if project.native_sources().iter().any(|source| {
         source.devices().any(|device| {
-            device.automation().iter().any(|lane| {
+            device.playback_automation().iter().any(|lane| {
                 if lane.target == DeviceAutomationTarget::HostBypass {
                     return false;
                 }
@@ -1098,7 +1098,7 @@ pub(crate) fn validate_project_with_registry(
         for device in track.midi_processors() {
             crate::device_modulation::EffectModulation::validate_midi_processor(device, project)?;
             if device
-                .automation()
+                .playback_automation()
                 .iter()
                 .any(|lane| !midi_processor_target_supported(device.state(), lane.target))
             {
@@ -1108,7 +1108,7 @@ pub(crate) fn validate_project_with_registry(
     }
     for device in effect_devices(project) {
         crate::device_modulation::EffectModulation::validate(device, project)?;
-        if device.automation().iter().any(|lane| {
+        if device.playback_automation().iter().any(|lane| {
             // The Arrangement compiler verifies exact foreign capabilities
             // for both effect chains and instrument sources.
             !matches!(lane.target, DeviceAutomationTarget::Vst3 { .. })

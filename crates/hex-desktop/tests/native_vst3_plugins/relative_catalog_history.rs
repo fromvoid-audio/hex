@@ -96,6 +96,7 @@ fn relative_catalog_undo_prepares_a_fresh_worker_after_stopped_delete() {
     let authored = automation::edit_with_running_callback(
         &mut h,
         Request::DeviceAutomation {
+            track: None,
             project_generation: metadata.context.project_generation,
             revision: inserted.state.revision,
             device,

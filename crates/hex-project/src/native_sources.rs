@@ -558,6 +558,7 @@ impl Project {
     ) -> Result<(), Invalid> {
         self.edit_native_source(source, |definition| {
             definition.instrument = Device {
+                combined_automation: None,
                 modulation: Default::default(),
                 parent: None,
                 automation: Vec::new(),
@@ -600,6 +601,7 @@ pub(crate) fn apply(project: &mut Project, command: DeviceCommand) -> Result<Cre
                 .map(|(index, state)| {
                     // allocate_id_range proved this complete inclusive range fits.
                     Device {
+                        combined_automation: None,
                         modulation: Default::default(),
                         parent: None,
                         automation: Vec::new(),

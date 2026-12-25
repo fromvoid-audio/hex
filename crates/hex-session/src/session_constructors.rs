@@ -42,7 +42,9 @@ impl Session {
             shutdown,
             wake_signal: Arc::new(service::WakeSignal::default()),
             editor: Editor::new(
-                Project::new(sample_rate)?.with_auto_first_section()?,
+                Project::new(sample_rate)?
+                    .with_auto_first_section()?
+                    .with_parameter_reader(hex_engine::read_offset_parameter)?,
                 history_capacity,
             )?,
             sine_table: Arc::new(hex_devices::SineTable::new()),
@@ -358,7 +360,10 @@ impl Session {
         );
         let asset_count =
             project.assets().count() - project.offline_assets().count() - reference_only_count;
-        let editor = Editor::new(project, history_capacity)?;
+        let editor = Editor::new(
+            project.with_parameter_reader(hex_engine::read_offset_parameter)?,
+            history_capacity,
+        )?;
         if prepared_assets
             .len()
             .checked_add(native_count)

@@ -76,7 +76,7 @@ impl Session {
             devices.iter().all(|device| {
                 device.state().type_id() != vst3
                     && device.modulation().is_empty()
-                    && device.automation().is_empty()
+                    && device.playback_automation().is_empty()
             })
         };
         plain_native_chain(project.main_devices())

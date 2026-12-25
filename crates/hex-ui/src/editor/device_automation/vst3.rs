@@ -1,5 +1,6 @@
 //! Copied SDK rows become class-stamped lane entries on the canonical owner.
 //! Native admission and metadata refresh stay with Session and its audio sink.
+use super::model::inside_group;
 use super::*;
 
 impl Entry {
@@ -23,14 +24,15 @@ impl Entry {
                 .find_map(|(current, class)| (current.id() == device).then_some(class))?,
             provider: Some(hex_lattice_contract::VST3_DEVICE_TYPE_ID),
             vst3_class: Some(class),
+            inside: inside_group(project, owner, device),
         };
-        let source = target.current(project, generation)?;
+        target.current(project, generation)?;
         Some(Self {
             target,
             label: format!("vst3 · {}", hex_session::service::text::verbatim(&row.name)).into(),
             metadata: EntryMetadata::Vst3 { steps: row.steps },
             base: AutomationValue::new(row.normalized as f32).ok()?.get(),
-            end: source.automation_target(kind).and_then(automation_extent),
+            end: target.lane(project).and_then(automation_extent),
         })
     }
 }

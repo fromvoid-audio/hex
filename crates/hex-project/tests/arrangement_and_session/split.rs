@@ -158,6 +158,7 @@ fn invalid_split_positions_and_limits_leave_state_and_redo_untouched() {
     let full_project = Project::from_legacy_snapshot(Snapshot {
         automatic_track_names: Vec::new(),
         mixer_automation: Vec::new(),
+        group_device_automation: Vec::new(),
         frozen_tracks: Vec::new(),
         track_io: Vec::new(),
         scene_follow_actions: Vec::new(),
@@ -294,6 +295,7 @@ fn exhausted_id_space_refuses_split_without_state_or_history_changes() {
     let project = Project::from_legacy_snapshot(Snapshot {
         automatic_track_names: Vec::new(),
         mixer_automation: Vec::new(),
+        group_device_automation: Vec::new(),
         frozen_tracks: Vec::new(),
         track_io: Vec::new(),
         scene_follow_actions: Vec::new(),

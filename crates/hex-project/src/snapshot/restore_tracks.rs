@@ -17,6 +17,7 @@ pub(super) fn restore_tracks(
     let mut automatic_track_names = maps.automatic_track_names;
     let mut retained_source_paths = maps.retained_source_paths;
     let mut mixer_automation_map = maps.mixer_automation;
+    let mut group_device_automation = maps.group_device_automation;
     let mut frozen_tracks_map = maps.frozen_tracks;
     let mut track_io_map = maps.track_io;
     let mut track_midi_processor_map = maps.track_midi_processors;
@@ -67,6 +68,7 @@ pub(super) fn restore_tracks(
         for device in track.devices {
             insert_id(device.id, ids, max_id)?;
             devices.push(Device {
+                combined_automation: None,
                 modulation: device.modulation,
                 parent: device.parent.map(DeviceId),
                 automation: device.automation,
@@ -219,6 +221,7 @@ pub(super) fn restore_tracks(
                 }
                 insert_id(device.id, ids, max_id)?;
                 restored.push(Device {
+                    combined_automation: None,
                     modulation: device.modulation,
                     parent: None,
                     automation: device.automation,
@@ -255,6 +258,9 @@ pub(super) fn restore_tracks(
             balance_lane,
             mute_lane,
             send_lanes,
+            group_device_automation: group_device_automation
+                .remove(&track.id)
+                .unwrap_or_default(),
             frozen,
             output_destination,
             input_monitoring,
@@ -284,6 +290,9 @@ pub(super) fn restore_tracks(
     }
     if !retained_source_paths.is_empty() {
         return Err(Invalid("retained source path owner is missing"));
+    }
+    if !group_device_automation.is_empty() {
+        return Err(Invalid("group device automation track owner is missing"));
     }
     if !mixer_automation_map.is_empty() {
         return Err(Invalid("mixer automation track owner is missing"));

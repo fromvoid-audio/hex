@@ -375,6 +375,7 @@ impl Project {
             master_gain,
             target_gain_db,
             automation_write_style,
+            parameter_reader: _,
             main_devices,
             main_out_device_count,
             main_processing_bypassed,

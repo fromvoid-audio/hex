@@ -42,8 +42,8 @@ mod tracks;
 
 use automation::{DeviceAutomationDto, read_automation_lanes};
 pub(super) use automation::{
-    FrozenTrackDto, TrackIoDto, TrackMixerAutomationDto, read_frozen_tracks, read_mixer_automation,
-    read_track_io,
+    FrozenTrackDto, GroupDeviceAutomationDto, TrackIoDto, TrackMixerAutomationDto,
+    read_frozen_tracks, read_group_device_automation, read_mixer_automation, read_track_io,
 };
 pub(super) use modulation::{DeviceDe, DeviceSer, NativeSourceDe, NativeSourceSer};
 pub(super) use project_meta::{
