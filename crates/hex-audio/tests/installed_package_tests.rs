@@ -2766,7 +2766,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
     assert_eq!(custom_sine_rec.origin, PackageOrigin::User);
 
     // 4. App upgrade to v1.1.0:
-    // - installs 10 new factory v1.1.0 generations
+    // - installs 9 new factory v1.1.0 generations
     // - preserves the conflicting user-origin `hex.pkg.sine 1.1.0` without overwriting!
     // - preserves the user-pinned default on `hex.pkg.utility 1.0.0`!
     let report_upgrade = bootstrap_factory_library(
@@ -2776,7 +2776,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         FactoryBootstrapMode::StartupOrUpgrade,
         None,
     );
-    assert_eq!(report_upgrade.installed_count(), 10);
+    assert_eq!(report_upgrade.installed_count(), 9);
     assert_eq!(report_upgrade.preserved_user_conflicts(), 1);
     assert_eq!(
         catalog

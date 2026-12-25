@@ -474,6 +474,8 @@ fn mode_change_invalidates_the_old_audition_epoch_and_needs_a_fresh_press() {
     assert_eq!(callback.capture.processor_audition_lease(), None);
     assert_eq!(callback.capture.processor_audition_rejected_epoch(), epoch);
 
+    // Left/right has its own bands; the ninth node is the first one on the left.
+    let selection = hex_engine::ProcessorAuditionSelection { index: 9, lane: 0 };
     control
         .processor_audition
         .select(identity, 2, second_revision, 48_000, selection)

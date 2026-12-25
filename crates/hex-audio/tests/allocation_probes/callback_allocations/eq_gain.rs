@@ -252,7 +252,8 @@ fn eq_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
     // By this block both fades have ended and the source has ended too.
     measured_block(&mut callback, &mut output);
     assert!(output.iter().flatten().all(|v| v.is_finite()));
-    assert!(output.iter().flatten().all(|v| *v == 0.0));
+    // The EQ filters ring out far below anything audible instead of to zero.
+    assert!(output.iter().flatten().all(|v| v.abs() < 1.0e-12));
     control.request_shutdown();
     measured_shutdown(&mut callback, &mut output);
     control.reclaim();

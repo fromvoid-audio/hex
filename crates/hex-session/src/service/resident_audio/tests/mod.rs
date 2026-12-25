@@ -486,7 +486,7 @@ fn paired_preview_preserves_switch_audio_and_ordered_recovery() {
 
 fn check_held_checkpoint_mute(with_pair: bool, conflict: bool) {
     use crate::device_gesture::{
-        GestureKey, GestureRequest, GestureTarget, ParameterId, ParameterPairValue, ParameterValue,
+        GestureKey, GestureRequest, GestureTarget, ParameterPairValue, ParameterValue,
     };
     use std::time::Instant;
     let files = sampler_export::tests::Files::new(false);
@@ -2892,7 +2892,6 @@ fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_a
     use crate::device_gesture::{
         GestureClient, GestureRequest, ParameterPairValue, ParameterValue,
     };
-    use hex_lattice_contract::ParameterId;
 
     let (mut service, observed, dev_event) =
         resident_eq_drag(hex_devices::eq::test_support::banded_state());

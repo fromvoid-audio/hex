@@ -288,7 +288,7 @@ mod tests {
 
         assert_eq!(
             gallery_effects, expected_effects,
-            "every built-in audio effect (including legacy hex.eq8) must appear in gallery"
+            "every built-in audio effect must appear in gallery"
         );
         assert_eq!(
             gallery_instruments, expected_instruments,
@@ -299,11 +299,7 @@ mod tests {
             "every built-in MIDI processor (including midi rack) must appear in gallery"
         );
 
-        // Every cataloged device type_id across all 3 classes + legacy hex.eq8 is present.
-        let present_ids: HashSet<&str> = entries
-            .iter()
-            .filter_map(|e| e.type_id.as_deref())
-            .collect();
+        // Every cataloged device type_id across all 3 classes is present.
         for (class, expected_category) in [
             (NativeDeviceClass::Instrument, EntryCategory::Instrument),
             (
@@ -321,10 +317,6 @@ mod tests {
                 assert_eq!(entry.category, expected_category, "{id}");
             }
         }
-        assert!(
-            present_ids.contains(hex_devices::eq8::EQ8_TYPE_ID.as_str().unwrap()),
-            "legacy hex.eq8 must remain covered in gallery"
-        );
 
         // Unique keys, unique type_ids, lowercase non-empty labels, positive finite widths.
         let mut keys = HashSet::new();

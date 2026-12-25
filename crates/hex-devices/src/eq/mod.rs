@@ -1,12 +1,10 @@
 //! Sparse, bounded parametric EQ with stable authored node identities.
 //! Editing and the codec run on control; the runtime owns bounded, control-allocated DSP histories.
+#[cfg(test)]
+use hex_lattice::PreparedOwnedProcessorRuntime;
 use hex_lattice::{
     NativeDeviceDefinition, OutputTail, OwnedProcessorRuntime, ProcessorAuditionSelection,
     StereoFrame, StereoMatrix,
-};
-#[cfg(test)]
-use hex_lattice::{
-    NativeProcessorAudition, PreparedOwnedProcessorRuntime, PreparedProcessorFactory,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE,

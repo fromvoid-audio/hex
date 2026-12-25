@@ -537,7 +537,7 @@ fn registered_eq_effect_callback_allocates_and_deallocates_nothing() -> Result<(
     let mut editor = Editor::new(Project::new(48_000)?, 16)?;
     let Created::Track(track) = editor.execute(Command::from(
         hex_project::TrackCommand::InsertTrackWithDevice {
-            name: "eq eight allocation".into(),
+            name: "eq allocation".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state()?,
@@ -691,9 +691,9 @@ fn registered_eq_effect_callback_allocates_and_deallocates_nothing() -> Result<(
     // project editing, preparation, oracle work and graph reclamation stay on
     // the control side.
     for (parameter, value) in [
-        (4, ParameterValue::Float(10.0)),
-        (5, ParameterValue::Float(2.4)),
-        (4, ParameterValue::Float(5.0)),
+        (eq_id::gain(0, 0), ParameterValue::Float(10.0)),
+        (eq_id::q(0, 0), ParameterValue::Float(2.4)),
+        (eq_id::gain(0, 0), ParameterValue::Float(5.0)),
     ] {
         let track_snapshot = editor.project().track(track).ok_or("track missing")?;
         let current = track_snapshot
@@ -702,12 +702,8 @@ fn registered_eq_effect_callback_allocates_and_deallocates_nothing() -> Result<(
             .find(|device| device.id() == eq_device)
             .ok_or("eq missing")?
             .state();
-        let state = hex_engine::patch_native_device_parameter_for_class(
-            class,
-            current,
-            ParameterId::from_static(parameter),
-            value,
-        )?;
+        let state =
+            hex_engine::patch_native_device_parameter_for_class(class, current, parameter, value)?;
         editor.execute(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceState {
                 device: eq_device,
