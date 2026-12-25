@@ -319,7 +319,7 @@ fn begin(
     if !f32::from(event.position.x).is_finite()
         || !f32::from(event.position.y).is_finite()
         || !origin.current(view)
-        || view.edit_pending()
+        || view.device_control_pending()
         || view.device_panel.modulation_target_drag.gesture.is_some()
         || view.device_panel.modulation_target_drag.pending.is_some()
     {

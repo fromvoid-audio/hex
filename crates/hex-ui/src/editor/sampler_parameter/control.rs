@@ -185,7 +185,7 @@ impl EditorView {
             .unwrap_or(false)
             && self.tracks.gain_lane.draft.is_none()
             && !self.tracks.gain_lane.numeric_draft_active();
-        let busy = self.edit_pending();
+        let busy = self.device_control_pending();
         let root = div()
             .id((parameter.control_id(), device.id().value()))
             .debug_selector(move || format!("sampler-{}-control", parameter.key()))
@@ -212,7 +212,7 @@ impl EditorView {
                     cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
                         window.prevent_default();
-                        if enabled && target.current(view) && !view.edit_pending() {
+                        if enabled && target.current(view) && !view.device_control_pending() {
                             view.focus.focus(window);
                             view.submit_sampler_parameter(target, next_value);
                             cx.notify();
@@ -369,8 +369,8 @@ impl EditorView {
                         }
                         NumericEventPhase::Change => {
                             let captured = control.gesture;
-                            if let Some(target) =
-                                captured.filter(|t| t.current(view) && !view.edit_pending())
+                            if let Some(target) = captured
+                                .filter(|t| t.current(view) && !view.device_control_pending())
                             {
                                 view.audition_sampler_drag(
                                     target.device,
@@ -431,7 +431,7 @@ impl EditorView {
                             .state
                             .as_ref()
                             .is_some_and(|state| state.revision == revision)
-                        && !view.edit_pending()
+                        && !view.device_control_pending()
                         && !view.sampler_parameter_pending()
                         && target.current(view)
                 })

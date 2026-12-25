@@ -8,6 +8,14 @@ impl ComputerKeyboardRuntime {
             .as_ref()
             .is_some_and(|capture| capture.is_active())
     }
+    /// Held notes and note identities must continue too, or a note pressed
+    /// before the handoff could never be closed in the take.
+    pub(crate) fn can_carry_capture_from(&self, previous: &Self) -> bool {
+        self.capture.is_some()
+            && previous.midi_capture_active()
+            && self.requests_preservation_from(previous)
+            && self.can_preserve_from(previous)
+    }
     pub(crate) fn validate_capture_input(
         &self,
         binding: MidiCaptureBinding,
@@ -795,15 +803,81 @@ mod tests {
         assert!(!input.is_cancelled());
     }
     #[test]
-    fn graph_handoff_refuses_an_active_take_without_consuming_its_input() {
+    fn a_take_continues_on_a_replacement_graph_with_its_held_note() {
+        let (project, track, clock, input, mut runtime) = setup(false);
+        let keys = input.begin_ordered_keys_on_control().unwrap();
+        let start = runtime
+            .arm_midi_capture(binding(&project, track, &input, keys), &clock)
+            .unwrap();
+        runtime.begin_midi_capture_quantum();
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        runtime.render(&mut [[0.0; 2]; 8]).unwrap();
+
+        // The handoff lands inside one host quantum, before its notes are read.
+        let mut candidate = playback(&project, track, &input);
+        candidate
+            .try_inherit_runtime_in_control_context(&mut runtime, Some(1), Some(1))
+            .unwrap();
+        assert!(!input.is_cancelled());
+        assert!(!runtime.midi_capture_carries(1) && candidate.midi_capture_carries(1));
+        input.set_key(0, None).unwrap();
+        candidate.render(&mut [[0.0; 2]; 8]).unwrap();
+        let captured = candidate.midi_capture_render(1).unwrap().unwrap();
+        assert_eq!((captured.clock, captured.frames), (start, 16));
+        let events: Vec<_> = captured
+            .events
+            .iter()
+            .map(|note| {
+                (
+                    note.occurrence_id,
+                    note.performance_frame - start.performance_frame,
+                    note.event,
+                )
+            })
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (
+                    events[0].0,
+                    0,
+                    MidiCaptureEvent::On {
+                        pitch: 60,
+                        velocity: 100
+                    }
+                ),
+                (events[0].0, 8, MidiCaptureEvent::Off),
+            ]
+        );
+        assert!(candidate.finish_midi_capture(1).is_ok());
+    }
+    #[test]
+    fn a_take_stays_with_its_graph_when_the_replacement_cannot_continue_it() {
         let (project, track, clock, input, mut runtime) = setup(false);
         let keys = input.begin_ordered_keys_on_control().unwrap();
         runtime
             .arm_midi_capture(binding(&project, track, &input, keys), &clock)
             .unwrap();
         input.set_key(0, Some((60, 100, 1))).unwrap();
-        let mut candidate = playback(&project, track, &input);
-        assert!(candidate.try_inherit_runtime_from(&mut runtime).is_err());
+        // Another physical input, and no input at all.
+        let other = Arc::new(
+            ComputerKeyboardInput::with_output_activation(Arc::clone(&clock))
+                .unwrap()
+                .with_recording_support()
+                .unwrap(),
+        );
+        for mut candidate in [
+            playback(&project, track, &other),
+            crate::playback::Playback::from_prepared(
+                crate::live_keyboard_runtime::tests::prepared(&project),
+            ),
+        ] {
+            assert!(
+                candidate
+                    .try_inherit_runtime_in_control_context(&mut runtime, Some(1), Some(1))
+                    .is_err()
+            );
+        }
         runtime.render(&mut [[0.0; 2]; 8]).unwrap();
         assert_eq!(
             runtime

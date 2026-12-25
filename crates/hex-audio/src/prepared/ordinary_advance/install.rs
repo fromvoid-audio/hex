@@ -223,6 +223,7 @@ impl Callback {
         let previous = self
             .custody
             .replace_active(ActivePublication::Ordinary(next));
+        self.follow_carried_midi_take();
         if reset_audible {
             self.transport.audible_clock_mut().clear();
         }

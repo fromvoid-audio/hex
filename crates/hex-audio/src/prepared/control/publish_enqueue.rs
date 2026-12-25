@@ -224,7 +224,12 @@ impl PublicationControl {
                     && !self.candidate_root.ordinary_streams_configured()))
         {
             Some("constructor publication does not adopt legacy playback")
-        } else if self.status.publication_pending.recording_active() {
+        } else if self
+            .status
+            .publication_pending
+            .recording_blocks_publication()
+            || (self.status.publication_pending.recording_active() && !policy.may_carry_midi_take())
+        {
             Some("finish recording before replacing playback")
         } else if self.status.closing.load(Acquire) {
             Some("playback is shutting down")
