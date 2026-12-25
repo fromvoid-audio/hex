@@ -20,8 +20,8 @@ use hex_session::device_gesture::{
     EqNodeCreationSnapshot, GestureKey, GesturePhase, GestureTarget, ParameterPairValue,
 };
 use hex_widgets::{
-    ResponseGraph, ResponseGraphEvent, ResponseGraphMarqueeEvent, ResponseGraphModel,
-    ResponseGraphNode, ResponseGraphPhase,
+    ResponseGraph, ResponseGraphEvent, ResponseGraphLive, ResponseGraphLiveNode,
+    ResponseGraphMarqueeEvent, ResponseGraphModel, ResponseGraphNode, ResponseGraphPhase,
 };
 
 mod axes;
@@ -61,7 +61,7 @@ use interaction::{
 #[cfg(all(test, not(feature = "ui-test-support")))]
 use model::spectrum_layers;
 use model::{ResponseModelInput, current, edit, ready_with_excluded_graph, response_model};
-pub(super) use model::{push_live_spectrum, upgrade};
+pub(super) use model::{push_live_modulation, push_live_spectrum, upgrade};
 pub(super) use render_body::render_body;
 use render_body::text_segment_button;
 
@@ -100,6 +100,11 @@ pub(super) struct Panel {
 impl Panel {
     pub(super) fn entity_id(&self) -> gpui::EntityId {
         self.entity.entity_id()
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn graph(&self) -> Entity<ResponseGraph> {
+        self.entity.clone()
     }
 
     pub(in crate::editor) fn entity_focus_handle(&self, cx: &gpui::App) -> gpui::FocusHandle {

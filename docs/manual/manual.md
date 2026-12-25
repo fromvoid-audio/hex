@@ -518,9 +518,10 @@ press `d` to duplicate an arrangement time selection. the duplicate appears imme
 - during playback, listen as you drag a fade handle in the arrangement or audio event editor. release to keep the change in one undo step. press `escape` to cancel.
 - drag upper corner squares to adjust fade length, drag the curve diamond to reshape (double-click to straighten an s-curve), `option`-drag fade endpoints to adjust floor gain, hold `shift` for fine drag, and double-click an endpoint to reset fades.
 - **fades from a time selection** — press `option+f` across a clip’s start or end to fit a fade-in or fade-out to the selected audio. span the join between two adjacent audio clips to create a crossfade in one undo step. both clips need enough source audio to cover the range. `command+option+f` still works for time selections.
+- **cutting through a fade** — when you drop a clip over part of a fade, or split a clip inside one, the rest of the fade keeps its shape. its lower handle rises to the level the fade had at the cut. a piece from the middle of a fade uses both fades, with both lower handles raised.
 - select multiple audio clips before editing a fade to apply the edit across the selected clip instances.
 - **default edge fades (`option+f`)**: select arrangement audio clips without a time selection to add default-length fades to clips with neutral fades. clips with existing authored fades are left unchanged.
-- in settings, choose **auto fade on split** and a **default fade length** from 1 to 100 ms. automatic split fades are off by default; the initial default length is 5 ms. split fades apply at newly cut edges while preserving exterior fades. dragging a time selection also fades the cut edges of the moved or copied audio and any clip fragments left behind or cut by the drop.
+- in settings, choose **auto fade on split** and a **default fade length** from 1 to 100 ms. automatic split fades are off by default; the initial default length is 5 ms. split fades apply at newly cut edges while preserving exterior fades. a cut inside an existing fade keeps that fade instead. dragging a time selection also fades the cut edges of the moved or copied audio and any clip fragments left behind or cut by the drop.
 
 ## arrangement locators and review markers
 

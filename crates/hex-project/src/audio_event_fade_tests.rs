@@ -195,8 +195,23 @@ fn splitting_inside_fades_always_ends_ramps_at_event_bottom_corners() {
         }
     };
 
-    // Splitting inside a fade-out leaves the left cut edge neutral and clamps
-    // the right part's fade-out so it ends cleanly at the right bottom corner.
+    // Each part of a cut ramp keeps following the original curve.
+    let assert_follows = |events: &AudioEvents, original: AudioEventFade| {
+        for event in &events.events {
+            for frame in 0..event.length() {
+                let gain = event.fade.map_or(1.0, |fade| fade.shape().gain_at(frame));
+                let expected = original.shape().gain_at(event.start + frame);
+                assert!(
+                    (gain - expected).abs() <= 0.02,
+                    "frame {}",
+                    event.start + frame
+                );
+            }
+        }
+    };
+
+    // Splitting inside a fade-out raises the left part's bottom handle to the
+    // level at the cut. The right part starts there and ends in its corner.
     let fade_out_only = AudioEventFade::new(
         0,
         ClipFade::new(128, 0, 0, 64)
@@ -219,31 +234,29 @@ fn splitting_inside_fades_always_ends_ramps_at_event_bottom_corners() {
         .unwrap();
     let split = base.edited(AudioEventEdit::Split { at: 96 }, 128).unwrap();
     assert_corner_anchored(&split);
-    assert_eq!(split.events[0].fade, None);
+    assert_follows(&split, fade_out_only);
+    let left = split.events[0].fade.unwrap().shape();
+    assert_eq!((left.fade_in(), left.fade_out()), (0, 32));
+    assert!(left.out_floor() > 0);
     let right = split.events[1].fade.unwrap();
     assert_eq!(right.source_start(), 96);
     assert_eq!(right.shape().span(), 32);
-    assert_eq!((right.shape().fade_in(), right.shape().fade_out()), (0, 32));
-    assert_eq!(right.shape().out_curve(), -250);
-    assert_eq!(right.shape().out_position(), 650);
     assert_eq!(
-        right.shape().curve_laws(),
-        [crate::FadeCurveLaw::Linear, crate::FadeCurveLaw::SmoothStep]
+        (right.shape().fade_in(), right.shape().fade_out()),
+        (32, 32)
     );
-    assert_eq!(right.shape().gain_at(0), 1.0);
     assert_eq!(right.shape().gain_at(31), 0.0);
 
-    // Repeated splits inside the clamped fade-out keep every part corner-anchored.
+    // Repeated splits inside the cropped fade-out keep every part corner-anchored.
     let split_again = split
         .edited(AudioEventEdit::Split { at: 112 }, 128)
         .unwrap();
     assert_corner_anchored(&split_again);
-    assert_eq!(split_again.events[0].fade, None);
-    assert_eq!(split_again.events[1].fade, None);
+    assert_follows(&split_again, fade_out_only);
+    assert_eq!(split_again.events[0], split.events[0]);
     assert_eq!(split_again.events[2].fade.unwrap().shape().fade_out(), 16);
 
-    // Splitting inside a fade-in clamps the left part to its bottom-left corner
-    // and leaves the right cut edge neutral.
+    // Splitting inside a fade-in mirrors that on the opposite side.
     let fade_in_only = AudioEventFade::new(
         0,
         ClipFade::new(128, 0, 64, 0)
@@ -268,10 +281,10 @@ fn splitting_inside_fades_always_ends_ramps_at_event_bottom_corners() {
     let left = split_in.events[0].fade.unwrap();
     assert_eq!(left.source_start(), 0);
     assert_eq!(left.shape().span(), 24);
-    assert_eq!((left.shape().fade_in(), left.shape().fade_out()), (24, 0));
     assert_eq!(left.shape().gain_at(0), 0.0);
-    assert_eq!(left.shape().gain_at(23), 1.0);
-    assert_eq!(split_in.events[1].fade, None);
+    assert_follows(&split_in, fade_in_only);
+    let right = split_in.events[1].fade.unwrap().shape();
+    assert_eq!((right.fade_in(), right.fade_out()), (40, 0));
 
     // SplitRange, SetRangeActive, Delete (carve), and overlapping fades stay corner-anchored.
     let overlapping = AudioEventFade::new(
@@ -294,20 +307,14 @@ fn splitting_inside_fades_always_ends_ramps_at_event_bottom_corners() {
         .edited(AudioEventEdit::SplitRange { start: 30, end: 98 }, 128)
         .unwrap();
     assert_corner_anchored(&ranged);
-    assert_eq!(ranged.events[0].fade.unwrap().shape().fade_in(), 30);
-    assert_eq!(ranged.events[0].fade.unwrap().shape().fade_out(), 0);
-    assert_eq!(ranged.events[1].fade, None);
-    assert_eq!(ranged.events[2].fade.unwrap().shape().fade_in(), 0);
-    assert_eq!(ranged.events[2].fade.unwrap().shape().fade_out(), 30);
+    assert_follows(&ranged, overlapping);
 
     let carved = both
         .edited(AudioEventEdit::Delete { start: 30, end: 98 }, 128)
         .unwrap();
     assert_corner_anchored(&carved);
-    assert_eq!(carved.events[0].fade.unwrap().shape().fade_in(), 30);
-    assert_eq!(carved.events[0].fade.unwrap().shape().fade_out(), 0);
-    assert_eq!(carved.events[1].fade.unwrap().shape().fade_in(), 0);
-    assert_eq!(carved.events[1].fade.unwrap().shape().fade_out(), 30);
+    assert_eq!(carved.events.len(), 2);
+    assert_follows(&carved, overlapping);
 
     let toggled = both
         .edited(
@@ -320,7 +327,7 @@ fn splitting_inside_fades_always_ends_ramps_at_event_bottom_corners() {
         )
         .unwrap();
     assert_corner_anchored(&toggled);
-    assert_eq!(toggled.events[1].fade, None);
+    assert_follows(&toggled, overlapping);
 
     // Splitting a legacy unanchored fade whose ramps lie outside the event must
     // not invent phantom floors or carry out-of-window ramps.

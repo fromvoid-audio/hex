@@ -39,8 +39,9 @@ pub use axes::ResponseGraphAxes;
 pub use creation_hint::ResponseGraphCreationHint;
 pub use model::{
     ResponseGraphAnalyzerStyle, ResponseGraphAxisConstraint, ResponseGraphCreationTrigger,
-    ResponseGraphEvent, ResponseGraphMarqueeEvent, ResponseGraphMarqueePhase, ResponseGraphModel,
-    ResponseGraphNode, ResponseGraphNodePolicy, ResponseGraphPhase, ResponseGraphReference,
+    ResponseGraphEvent, ResponseGraphLive, ResponseGraphLiveNode, ResponseGraphMarqueeEvent,
+    ResponseGraphMarqueePhase, ResponseGraphModel, ResponseGraphNode, ResponseGraphNodePolicy,
+    ResponseGraphPhase, ResponseGraphReference,
 };
 pub use scroll::{ResponseGraphScrollEvent, ResponseGraphScrollPhase};
 pub use spectrum_grab::ResponseGraphSpectrumLabelFormatter;
@@ -64,6 +65,9 @@ use paint::circular_node_quad;
 pub struct ResponseGraph {
     id: SharedString,
     model: ResponseGraphModel,
+    live: Option<ResponseGraphLive>,
+    /// Nodes to ring, sorted, and the ring color.
+    highlights: (Vec<u32>, u32),
     node_policies: Option<Vec<ResponseGraphNodePolicy>>,
     references: std::sync::Arc<[ResponseGraphReference]>,
     style: ControlStyle,
