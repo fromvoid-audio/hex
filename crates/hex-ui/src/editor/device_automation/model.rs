@@ -375,6 +375,15 @@ impl Entry {
             return None;
         }
         let inside = inside_group(project, owner, device);
+        // Number a group's device by its place on the group.
+        let index = inside
+            .and_then(|track| project.group_instrument_owner(track))
+            .and_then(|group| {
+                own_devices(project, Owner::Track(group))
+                    .iter()
+                    .position(|(entry, _)| entry.id() == device)
+            })
+            .unwrap_or(index);
         if kind == DeviceAutomationTarget::HostBypass {
             let name = device_display_name(*class, source);
             let target = Target {

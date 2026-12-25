@@ -83,6 +83,7 @@ fn final_curve_key(
         .flex()
         .items_center()
         .gap(px(4.0))
+        .ml(px(6.0))
         .min_w_0()
         .child(
             div()

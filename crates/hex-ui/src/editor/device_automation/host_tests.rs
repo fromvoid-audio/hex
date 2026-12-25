@@ -4151,6 +4151,7 @@ fn a_track_inside_a_group_adds_its_own_offset_lane_to_the_groups_device(cx: &mut
         )
         .unwrap();
         assert!(matches!(entry.metadata, EntryMetadata::Offset));
+        assert_eq!(entry.label.to_string(), format!("{} offset", own.label));
         assert_eq!(entry.format(entry.base), "0%");
         assert_eq!(entry.format(0.6), "+20.0%");
         assert_ne!(entry.target.key().to_string(), own.target.key().to_string());

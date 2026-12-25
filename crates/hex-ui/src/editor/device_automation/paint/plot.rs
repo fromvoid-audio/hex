@@ -226,7 +226,7 @@ pub(super) fn plot(
                                 super::super::plot_geometry::CurvePlotContext {
                                     vis_left: rect[0],
                                     vis_right: rect[0] + rect[2],
-                                    scale: scale,
+                                    scale,
                                 },
                             )
                         }
@@ -275,7 +275,7 @@ pub(super) fn plot(
                             }
                             shade.close();
                             if let Ok(shade) = shade.build() {
-                                window.paint_path(shade, accent.opacity(0.16));
+                                window.paint_path(shade, accent.opacity(0.24));
                             }
                         }
                         if let Ok(path) = stroke(&heard, 2.5) {

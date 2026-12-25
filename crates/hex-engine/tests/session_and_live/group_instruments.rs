@@ -351,8 +351,15 @@ fn offsets_on_the_tracks_inside_play_like_one_lane_holding_their_sum() {
             let project = project
                 .with_parameter_reader(hex_engine::read_offset_parameter)
                 .unwrap();
-            let device = project.track(group).unwrap().instrument().unwrap().id();
             song.editor = Editor::new(project, 64).unwrap();
+            let utility = hex_lattice_contract::DeviceTypeId::from_static("hex.utility");
+            let Created::Device(device) = song.run(DeviceCommand::InsertDevice {
+                track: group,
+                before: None,
+                state: hex_engine::default_native_device_state(utility).unwrap(),
+            }) else {
+                panic!("utility")
+            };
             song.run(AutomationCommand::ReplaceDeviceAutomationTarget {
                 device,
                 target,
