@@ -5,8 +5,8 @@ use crate::{device_composition, theme::PaletteRole};
 use gpui::{PathBuilder, canvas, point, relative};
 use hex_devices::wavetable as wt;
 use hex_lattice_contract::ParameterId;
-use numeric_display::NumericDisplayCodec as Codec;
 use modulators::live_shape;
+use numeric_display::NumericDisplayCodec as Codec;
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,9 +131,8 @@ pub(super) fn render_body(
     let linked = value(wt::LINK) == 1.;
     let cutoff_b = if linked { wt::F1_CUTOFF } else { wt::F2_CUTOFF };
     let inline_filters = expanded && page == Page::Oscillators;
-    let responses = (filters || inline_filters).then(|| {
-        [false, true].map(|second| read_response(second, rate, &mut value))
-    });
+    let responses = (filters || inline_filters)
+        .then(|| [false, true].map(|second| read_response(second, rate, &mut value)));
     let lfo_views = [0, 1].map(|i| read_lfo(i, &mut value));
     let synced = wt::LFOS.map(|[_, _, sync, _, _]| value(sync) != 0.);
     let voicing = (page == Page::Voices).then(|| {
@@ -710,14 +709,7 @@ pub(super) fn render_body(
             (sample_b, "wavetable-sample-b")
         };
         if sample {
-            graph = graph.child(sample_graph(
-                view,
-                device,
-                frame_size,
-                position,
-                tag,
-                live,
-            ));
+            graph = graph.child(sample_graph(view, device, frame_size, position, tag, live));
         } else if imported || matches!(source, Ok(wt::WavetableSource::BasicShapes)) {
             graph = graph
                 .child(
@@ -1178,8 +1170,9 @@ fn stack_point(bank: &[f32], warp: wt::Warp, position: f32, i: usize) -> [f32; 2
         bank[a] + mix * (bank[a + FRAME] - bank[a])
     };
     let from = morph(at);
-    let sample =
-        warp.shape(f64::from(from + (morph(at + 1) - from) * phase.fract() as f32)) as f32;
+    let sample = warp.shape(f64::from(
+        from + (morph(at + 1) - from) * phase.fract() as f32,
+    )) as f32;
     let [x, y] = scan_point(position);
     [x + 0.78 * i as f32 / FRAME as f32, y + 0.20 * sample]
 }
@@ -1288,32 +1281,38 @@ fn paint_response(
 }
 
 fn contour(env: wt::Envelope, color: u32, tag: &'static str) -> Div {
-    div().size_full().relative().debug_selector(move || tag.into()).child(
-        canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let mut path = PathBuilder::stroke(px(1.7));
-                let inset = ENVELOPE_INSET;
-                for (i, [x, y]) in envelope_points(env).enumerate() {
-                    let at = point(
-                        bounds.origin.x + inset.width + (bounds.size.width - inset.width * 2.) * x,
-                        bounds.origin.y
-                            + inset.height
-                            + (bounds.size.height - inset.height * 2.) * (1. - y),
-                    );
-                    if i == 0 {
-                        path.move_to(at)
-                    } else {
-                        path.line_to(at)
+    div()
+        .size_full()
+        .relative()
+        .debug_selector(move || tag.into())
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let mut path = PathBuilder::stroke(px(1.7));
+                    let inset = ENVELOPE_INSET;
+                    for (i, [x, y]) in envelope_points(env).enumerate() {
+                        let at = point(
+                            bounds.origin.x
+                                + inset.width
+                                + (bounds.size.width - inset.width * 2.) * x,
+                            bounds.origin.y
+                                + inset.height
+                                + (bounds.size.height - inset.height * 2.) * (1. - y),
+                        );
+                        if i == 0 {
+                            path.move_to(at)
+                        } else {
+                            path.line_to(at)
+                        }
                     }
-                }
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, rgb(color));
-                }
-            },
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgb(color));
+                    }
+                },
+            )
+            .size_full(),
         )
-        .size_full(),
-    )
 }
 
 /// The scan window's share of the imported sample.
@@ -1365,17 +1364,26 @@ fn sample_graph(
                 .child(theme::text(name.as_ref())),
         )
         .child(
-            div().relative().flex_1().min_h_0().w_full().flex().child(overview_waveform::render(
-                overview_waveform::Source::Sampler {
-                    table: state.source_overviews.clone(),
-                    asset: asset.id(),
-                },
-                view.timeline_caches.overview_waveform_cache.clone(),
-                Some((start, start + width)),
-            )
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .debug_selector(move || tag.into())).children(live),
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .child(
+                    overview_waveform::render(
+                        overview_waveform::Source::Sampler {
+                            table: state.source_overviews.clone(),
+                            asset: asset.id(),
+                        },
+                        view.timeline_caches.overview_waveform_cache.clone(),
+                        Some((start, start + width)),
+                    )
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .debug_selector(move || tag.into()),
+                )
+                .children(live),
         )
 }

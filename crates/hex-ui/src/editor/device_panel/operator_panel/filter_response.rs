@@ -1,5 +1,6 @@
 //! Authored carrier-filter response curve and draggable frequency/resonance handle.
 use super::super::finalize_controls_except_graph;
+use super::super::modulators::live_shape;
 use super::*;
 use gpui::{Entity, Subscription};
 use hex_lattice_contract::NativeDeviceState;
@@ -420,10 +421,10 @@ pub(super) fn graph(
             .as_ref()
             .map_or(48_000, |state| state.project.sample_rate());
         let style = super::display_style(active_theme);
-        let follower = super::super::modulators::live_shape::follow_graph(
+        let follower = live_shape::follow_graph(
             view,
             cx,
-            super::super::modulators::live_shape::Subject::instrument(device, parameters),
+            live_shape::Subject::instrument(device, parameters),
             &graph,
             move |state| {
                 let input = Input {

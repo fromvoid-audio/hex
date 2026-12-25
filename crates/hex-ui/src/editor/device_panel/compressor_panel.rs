@@ -1,4 +1,5 @@
 //! Compact Compressor composition using the shared Lattice controls and plot.
+use super::modulators::live_shape;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     effect_preview, effective_parameter_value, finalize_controls_except_graph,
@@ -239,7 +240,7 @@ pub(super) fn render_body(
     let graph = display::render(
         view,
         cx,
-        super::modulators::live_shape::Subject::effect(device, &device_view.parameters),
+        live_shape::Subject::effect(device, &device_view.parameters),
         mode,
         reading,
         threshold_db,

@@ -1076,7 +1076,7 @@ modulators move controls for you. every device has a strip of slots for them.
 3. click **map**, then drag up or down on the control you want to move. this sets the depth.
 4. click **done**.
 
-selecting a modulator marks everything it moves in one color. while it plays, the knobs and the eq curve follow it.
+selecting a modulator marks everything it moves in one color. while it plays, the knobs, curves and envelopes follow it, while your own setting stays visible.
 
 one modulator can move several controls, and it can move other modulators. sources that need neither notes nor sound, such as lfos and macros, can also reach other devices and the mixer. each route has its own **depth** and can be switched off.
 

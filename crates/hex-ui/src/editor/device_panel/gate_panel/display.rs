@@ -253,7 +253,13 @@ pub(super) fn live_views(
 ) -> [Option<gpui::AnyView>; 2] {
     let value = |state: &_, id| live_shape::float(state, NativeDeviceClass::Effect, id);
     let activity = live_shape::live_view(view, cx, subject, move |state| {
-        let level = |id| Some(db_to_fraction(value(state, id)?, ACTIVITY_MIN_DB, ACTIVITY_MAX_DB));
+        let level = |id| {
+            Some(db_to_fraction(
+                value(state, id)?,
+                ACTIVITY_MIN_DB,
+                ACTIVITY_MAX_DB,
+            ))
+        };
         Some(Shape::Levels(vec![
             level(super::THRESHOLD)?,
             level(super::RETURN)?,

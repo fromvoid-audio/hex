@@ -1,5 +1,6 @@
 //! Native reference-workflow composition. Every control uses canonical bindings;
 //! graphs are cached provider queries, never audio processing in paint.
+use super::modulators::live_shape;
 use super::{
     ControlPresentation as P, ControlText, DeviceControlIdentity, EditorView, ParameterControl,
     ParameterKey, effective_parameter_value, numeric_display::NumericDisplayCodec,
@@ -223,21 +224,16 @@ pub(super) fn render_body(
         .state
         .as_ref()
         .map_or(48_000, |state| state.project.sample_rate());
-    let [live_input, live_decay] = [false, true].map(|decay| {
-        super::modulators::live_shape::overlay(
-            view,
-            cx,
-            super::modulators::live_shape::Subject::effect(device, &metadata.parameters),
-            move |state| {
-                let preview = hex_devices::device_previews::native_reverb_preview(state, rate).ok()?;
-                Some(super::modulators::live_shape::Shape::curve(if decay {
-                    preview.decay
-                } else {
-                    preview.input
-                }))
-            },
-        )
-    });
+    // Freeze is the only modulated setting that shapes a plot.
+    let live_decay = live_shape::overlay(
+        view,
+        cx,
+        live_shape::Subject::effect(device, &metadata.parameters),
+        move |state| {
+            let preview = hex_devices::device_previews::native_reverb_preview(state, rate).ok()?;
+            Some(live_shape::Shape::curve(preview.decay))
+        },
+    );
     let mut field =
         |id, label, presentation| control(view, cx, device, metadata, id, label, presentation);
     let input_controls = device_composition::rail_column()
@@ -253,7 +249,7 @@ pub(super) fn render_body(
             "input",
             preview.as_ref().map(|p| p.input),
             34.0,
-            live_input,
+            None,
         ))
         .child(
             row()

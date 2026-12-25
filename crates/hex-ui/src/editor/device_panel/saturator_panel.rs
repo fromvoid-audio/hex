@@ -1,4 +1,5 @@
 //! Saturator panel with Live 12–equivalent shaping, Color EQ, and Waveshaper sections.
+use super::modulators::live_shape;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, effect_preview,
     numeric_display::NumericDisplayCodec, parameter_control_with_presentation,
@@ -110,13 +111,14 @@ pub(super) fn render_body(
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let curve = preview(view, device, state, device_view);
-    let live = super::modulators::live_shape::overlay(
+    let live = live_shape::overlay(
         view,
         cx,
-        super::modulators::live_shape::Subject::effect(device, &device_view.parameters),
+        live_shape::Subject::effect(device, &device_view.parameters),
         |state| {
-            let curve = hex_devices::device_previews::native_saturator_transfer_curve(state).ok()?;
-            Some(super::modulators::live_shape::Shape::curve(curve.points))
+            let curve =
+                hex_devices::device_previews::native_saturator_transfer_curve(state).ok()?;
+            Some(live_shape::Shape::curve(curve.points))
         },
     );
     let identity = DeviceControlIdentity {

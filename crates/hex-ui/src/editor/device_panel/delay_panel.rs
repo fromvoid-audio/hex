@@ -186,14 +186,6 @@ fn channel(
         .child(timing)
         .child(offset)
 }
-/// A disabled filter shows a flat line instead of its response.
-fn displayed_points(preview: &hex_devices::delay::DelayFilterPreview) -> Vec<[f32; 2]> {
-    if preview.enabled {
-        preview.points.to_vec()
-    } else {
-        preview.points.iter().map(|p| [p[0], 0.8]).collect()
-    }
-}
 pub(super) fn render_body(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -273,7 +265,11 @@ pub(super) fn render_body(
         && let Ok(state) = hex_devices::device_previews::effect_preview_state(&draft)
         && let Ok(preview) = filter_preview(&state, rate)
     {
-        let points = displayed_points(&preview);
+        let points = if preview.enabled {
+            preview.points.to_vec()
+        } else {
+            preview.points.iter().map(|p| [p[0], 0.8]).collect()
+        };
         let model = ResponseGraphModel {
             primary: points.clone(),
             secondary: points,
@@ -302,16 +298,6 @@ pub(super) fn render_body(
     }
     let graph = panel.graph.clone();
     let expanded = panel.expanded;
-    let follower = super::modulators::live_shape::follow_graph(
-        view,
-        cx,
-        super::modulators::live_shape::Subject::effect(device, &metadata.parameters),
-        &graph,
-        move |state| {
-            let preview = filter_preview(state, rate).ok()?;
-            Some((displayed_points(&preview), vec![(1, preview.position)]))
-        },
-    );
     let left = channel(view, cx, device, metadata, false);
     let right = channel(view, cx, device, metadata, true);
     let link = control(
@@ -475,12 +461,7 @@ pub(super) fn render_body(
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .child(
-            plot(active_theme, graph)
-                .min_h(px(60.0))
-                .relative()
-                .children(follower),
-        )
+        .child(plot(active_theme, graph).min_h(px(60.0)))
         .child(filter_row)
         .child(modulation);
     if expanded {

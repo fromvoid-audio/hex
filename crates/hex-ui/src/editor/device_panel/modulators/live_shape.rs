@@ -280,9 +280,10 @@ fn live_shape(
     })?;
     let editor = cx.entity();
     let live = follow.sample(view, Some(subject.parameters), cx);
-    let device = subject.device;
     #[cfg(all(test, feature = "ui-test-support"))]
-    tests::record(device, live.as_ref());
+    let (device, own) = (subject.device, follow.own.clone());
+    #[cfg(all(test, feature = "ui-test-support"))]
+    tests::record(device, &own, live.as_ref());
     Some(cx.new(|cx: &mut Context<LiveShape>| LiveShape {
         own: follow.own.clone(),
         live,
@@ -290,7 +291,7 @@ fn live_shape(
             let next = follow.sample(editor.read(cx), None, cx);
             if this.live != next {
                 #[cfg(all(test, feature = "ui-test-support"))]
-                tests::record(device, next.as_ref());
+                tests::record(device, &own, next.as_ref());
                 this.live = next;
                 cx.notify();
             }
@@ -384,12 +385,10 @@ pub(in crate::editor::device_panel) fn follow_graph(
     push(follow.sample(view, Some(subject.parameters), cx), cx);
     let editor = cx.entity();
     let follower = cx.new(|cx: &mut Context<GraphFollower>| {
-        GraphFollower(
-            cx.subscribe(&editor, move |_, editor, _: &live::Tick, cx| {
-                let live = follow.sample(editor.read(cx), None, cx);
-                push(live, cx);
-            }),
-        )
+        GraphFollower(cx.subscribe(&editor, move |_, editor, _: &live::Tick, cx| {
+            let live = follow.sample(editor.read(cx), None, cx);
+            push(live, cx);
+        }))
     });
     Some(
         div()

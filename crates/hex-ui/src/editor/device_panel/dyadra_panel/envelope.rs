@@ -1,5 +1,6 @@
 //! Draw the two contours over a shared time axis. Each handle delegates to
 //! its mounted numeric field, including pointer capture and cancellation.
+use super::super::modulators::live_shape;
 use super::*;
 use gpui::{PathBuilder, canvas, point};
 
@@ -168,15 +169,15 @@ pub(super) fn plots(
                 )
                 .size_full(),
             );
-        let live = super::super::modulators::live_shape::placed(
+        let live = live_shape::placed(
             view,
             cx,
-            super::super::modulators::live_shape::Subject::instrument(id, &model.parameters),
+            live_shape::Subject::instrument(id, &model.parameters),
             div().absolute().inset_0(),
             move |state| {
                 // On the scale of the settings, so the contour visibly moves.
                 let heard = Contour::new(b, modulation, |parameter| {
-                    super::super::modulators::live_shape::float(state, NativeDeviceClass::Instrument, parameter)
+                    live_shape::float(state, NativeDeviceClass::Instrument, parameter)
                         .unwrap_or_default()
                 });
                 let points: Vec<_> = heard
@@ -184,7 +185,7 @@ pub(super) fn plots(
                     .into_iter()
                     .map(|(x, v)| [(x + 4.) / 208., 1. - y(v) / 52.])
                     .collect();
-                Some(super::super::modulators::live_shape::Shape::curve(points))
+                Some(live_shape::Shape::curve(points))
             },
         );
         graph = graph.overflow_hidden().children(live);

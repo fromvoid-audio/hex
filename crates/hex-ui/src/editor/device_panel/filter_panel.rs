@@ -2,6 +2,7 @@
 
 mod drag;
 mod graph;
+use super::modulators::live_shape;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     effective_parameter_value, parameter_control_with_presentation,
@@ -143,19 +144,19 @@ pub(super) fn render_body(
         .as_ref()
         .map_or(48_000, |state| state.project.sample_rate());
     let preview = response(view, device, metadata, sample_rate, owner, cx);
-    let live = super::modulators::live_shape::overlay(
+    let live = live_shape::overlay(
         view,
         cx,
-        super::modulators::live_shape::Subject::effect(id, &metadata.parameters),
+        live_shape::Subject::effect(id, &metadata.parameters),
         move |state| {
             let points =
                 hex_devices::device_previews::native_filter_response(state, sample_rate).ok()?;
-            let cutoff = super::modulators::live_shape::float(
+            let cutoff = live_shape::float(
                 state,
                 NativeDeviceClass::Effect,
                 hex_devices::filter::parameter::CUTOFF,
             )?;
-            Some(super::modulators::live_shape::Shape::Curve {
+            Some(live_shape::Shape::Curve {
                 node: Some(graph::on_curve(&points, cutoff, sample_rate)),
                 points: points.to_vec(),
             })

@@ -1,4 +1,5 @@
 //! Three matching stages with a shared routing strip and output strip.
+use super::modulators::live_shape;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     effective_parameter_value, parameter_control_with_presentation,
@@ -28,13 +29,13 @@ pub(super) fn render_body(
         type_id: device_view.type_id,
     };
     let lives = [13, 23, 33].map(|n| {
-        super::modulators::live_shape::overlay(
+        live_shape::overlay(
             view,
             cx,
-            super::modulators::live_shape::Subject::effect(device, &device_view.parameters),
+            live_shape::Subject::effect(device, &device_view.parameters),
             move |state| {
                 let value = |id| {
-                    super::modulators::live_shape::float(
+                    live_shape::float(
                         state,
                         NativeDeviceClass::Effect,
                         ParameterId::from_static(id),
@@ -42,7 +43,7 @@ pub(super) fn render_body(
                 };
                 let drive = value(3)? + value(n + 3)?;
                 hex_devices::kiln::transfer_curve(value(n)? as u32, drive, value(n + 4)?)
-                    .map(super::modulators::live_shape::Shape::curve)
+                    .map(live_shape::Shape::curve)
             },
         )
     });

@@ -1,4 +1,5 @@
 //! Compact Auto Pan-Tremolo composition using shared controls and provider-owned preview.
+use super::modulators::live_shape;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     effective_parameter_value, numeric_display::NumericDisplayCodec,
@@ -146,13 +147,14 @@ pub(super) fn render_body(
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let live = [false, true].map(|right| {
-        super::modulators::live_shape::overlay(
+        live_shape::overlay(
             view,
             cx,
-            super::modulators::live_shape::Subject::effect(device, &device_view.parameters),
+            live_shape::Subject::effect(device, &device_view.parameters),
             move |state| {
-                let curve = hex_devices::device_previews::native_auto_pan_waveform_preview(state).ok()?;
-                Some(super::modulators::live_shape::Shape::curve(if right {
+                let curve =
+                    hex_devices::device_previews::native_auto_pan_waveform_preview(state).ok()?;
+                Some(live_shape::Shape::curve(if right {
                     curve.right
                 } else {
                     curve.left

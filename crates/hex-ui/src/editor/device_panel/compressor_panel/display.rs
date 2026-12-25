@@ -1741,6 +1741,7 @@ mod tests {
                 target: None,
                 display_style: style,
                 text_color,
+                live: [None, None],
             },
         );
         // Idle when stopped with no reading.
@@ -1791,6 +1792,7 @@ mod tests {
             target: None,
             display_style: style,
             text_color,
+            live: [None, None],
         }));
         assert!(view.sync_live(
             start + SAMPLE_INTERVAL * 5,

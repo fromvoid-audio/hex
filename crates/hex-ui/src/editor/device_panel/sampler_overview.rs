@@ -335,8 +335,7 @@ fn live_layers(
         slices,
         reverse,
     } = layout;
-    let value =
-        |state: &_, p| hex_engine::sampler_parameter_value_on_control(p, state).ok();
+    let value = |state: &_, p| hex_engine::sampler_parameter_value_on_control(p, state).ok();
     let frames = source.frames.max(1) as f64;
     let edges = live_shape::placed(
         view,
@@ -351,7 +350,9 @@ fn live_layers(
         move |state| {
             // A mode without a loop keeps those two lines out of sight.
             let edge = |p| {
-                value(state, p).map_or(-1., |frame| view_range.source_to_view(frame / frames) as f32)
+                value(state, p).map_or(-1., |frame| {
+                    view_range.source_to_view(frame / frames) as f32
+                })
             };
             Some(live_shape::Shape::Marks(
                 [StartFrame, EndFrame, LoopStartFrame, LoopEndFrame]
