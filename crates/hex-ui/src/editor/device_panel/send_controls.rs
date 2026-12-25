@@ -277,7 +277,7 @@ fn return_send_control_with_presentation(
         }
         let live_auto = view.can_record_unarmed_mixer_control(track, target);
         numeric.set_enabled(
-            (live_auto || !view.any_recording_blocks_edits())
+            (live_auto || !view.recording_blocks_device_controls())
                 && !view.persistence.opening_project
                 && !view.persistence.close_prompt_open,
             cx,

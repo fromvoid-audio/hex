@@ -188,8 +188,8 @@ impl SessionPlayback {
         previous: &mut Self,
         confirmed_insert: bool,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
-        if self.midi_capture_active()
-            || previous.midi_capture_active()
+        if (confirmed_insert && previous.midi_capture_active())
+            || self.midi_capture_blocks_inheritance(previous)
             || self.handoff_policy.linear_arrangement_export
             || previous.handoff_policy.linear_arrangement_export
             || self.handoff_policy.current_sampler_console
@@ -211,8 +211,7 @@ impl SessionPlayback {
         previous: &mut Self,
         continuation: &hex_lattice::ForeignConfigurationContinuation<'_>,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
-        if self.midi_capture_active()
-            || previous.midi_capture_active()
+        if self.midi_capture_blocks_inheritance(previous)
             || self.handoff_policy.linear_arrangement_export
             || previous.handoff_policy.linear_arrangement_export
             || self.handoff_policy.current_sampler_console

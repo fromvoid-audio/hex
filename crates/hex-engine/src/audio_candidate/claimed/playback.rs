@@ -489,6 +489,11 @@ impl ClaimedAudioCandidateRuntime {
     ) -> Option<crate::midi_capture::MidiCaptureFault> {
         self.current_playback()?.midi_capture_finish_fault(take_id)
     }
+    /// Whether this graph holds the running take `take_id`.
+    pub fn midi_capture_carries(&self, take_id: u64) -> bool {
+        self.current_playback()
+            .is_some_and(|playback| playback.midi_capture_carries(take_id))
+    }
     pub fn midi_capture_fault(
         &self,
         take_id: u64,

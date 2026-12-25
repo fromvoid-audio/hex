@@ -75,7 +75,7 @@ pub(super) fn reset_parameter(
     parameter: SamplerParameter,
     cx: &mut Context<EditorView>,
 ) {
-    if view.edit_pending() || !source.current(view) {
+    if view.device_control_pending() || !source.current(view) {
         return;
     }
     let Some(state) = view.state.as_ref() else {
@@ -197,7 +197,9 @@ pub(super) fn reconcile(view: &mut EditorView) {
         .sampler_cursor
         .boundary
         .as_ref()
-        .is_some_and(|g| !g.source.current(view) || !g.target.current(view) || view.edit_pending())
+        .is_some_and(|g| {
+            !g.source.current(view) || !g.target.current(view) || view.device_control_pending()
+        })
     {
         cancel(view);
     }
@@ -421,7 +423,7 @@ pub(super) fn begin(
 ) -> bool {
     let position = event.position;
     let click_count = event.click_count;
-    if view.edit_pending()
+    if view.device_control_pending()
         || !source.current(view)
         || ![
             bounds.left(),
@@ -727,7 +729,7 @@ pub(super) fn begin_envelope(
     window: &mut Window,
     cx: &mut Context<EditorView>,
 ) {
-    if view.edit_pending()
+    if view.device_control_pending()
         || !source.current(view)
         || view.tracks.gain_lane.draft.is_some()
         || view.tracks.gain_lane.numeric_draft_active()
@@ -855,7 +857,7 @@ pub(super) fn renew(
         && g.bounds == bounds
         && g.source.current(view)
         && g.target.current(view)
-        && !view.edit_pending()
+        && !view.device_control_pending()
     {
         window.renew_pointer_capture(owner, g.draft.cursor());
     }
@@ -873,7 +875,7 @@ fn update(
     if gesture.bounds != bounds
         || !gesture.source.current(view)
         || !gesture.target.current(view)
-        || view.edit_pending()
+        || view.device_control_pending()
     {
         view.error = Some("sampler boundary changed · drag canceled".into());
         return true;
@@ -1248,7 +1250,7 @@ pub(super) fn cursor_action(
         cx.listener(move |view, _, window, cx| {
             window.prevent_default();
             cx.stop_propagation();
-            if !enabled || view.edit_pending() {
+            if !enabled || view.device_control_pending() {
                 return;
             }
             if enabled
@@ -1289,7 +1291,7 @@ pub(super) fn chop_action(
             "replace slice markers with detected transients in the trimmed region",
         )
     };
-    let enabled = pending.is_some() || !view.edit_pending();
+    let enabled = pending.is_some() || !view.device_control_pending();
     Some(
         hex_widgets::action(theme::text(label), theme::action_style(cx))
             .id(selector)
@@ -1367,7 +1369,7 @@ pub(super) fn slice_add_action(
     let enabled = direct.is_some()
         && candidate.is_some()
         && starts.len() < hex_devices::sampler::MAX_SLICES
-        && !view.edit_pending();
+        && !view.device_control_pending();
     hex_widgets::action(theme::text("+slice"), theme::action_style(cx))
         .id("sampler-slice-add")
         .debug_selector(|| "sampler-slice-add".into())
@@ -1419,7 +1421,7 @@ pub(super) fn slice_remove_action(
         .filter(|(target, index)| *target == source && *index > 0 && *index < starts_len)
         .map(|(_, index)| index)
         .or_else(|| (starts_len > 1).then_some(starts_len - 1));
-    let enabled = direct.is_some() && selected.is_some() && !view.edit_pending();
+    let enabled = direct.is_some() && selected.is_some() && !view.device_control_pending();
     hex_widgets::action(theme::text("-slice"), theme::action_style(cx))
         .id("sampler-slice-remove")
         .debug_selector(|| "sampler-slice-remove".into())

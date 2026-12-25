@@ -313,6 +313,12 @@ impl RuntimeRef<'_> {
             Self::Eligible(p) => p.midi_capture_finish_fault(take_id),
         }
     }
+    pub(super) fn midi_capture_carries(&self, take_id: u64) -> bool {
+        match self {
+            Self::Ordinary(p) => p.midi_capture_carries(take_id),
+            Self::Eligible(p) => p.midi_capture_carries(take_id),
+        }
+    }
     pub(super) fn midi_capture_fault(
         &self,
         take_id: u64,
