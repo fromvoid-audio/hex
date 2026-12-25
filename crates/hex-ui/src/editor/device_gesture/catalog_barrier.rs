@@ -96,7 +96,7 @@ fn chain_contains(
 ) -> bool {
     match owner {
         hex_project::DeviceChainOwner::Track(id) => project.track(id).is_some_and(|track| {
-            track.ordered_device_chain().any(|node| match node {
+            project.own_device_chain(track).any(|node| match node {
                 hex_project::TrackDeviceRef::MidiProcessor(candidate)
                 | hex_project::TrackDeviceRef::Instrument(candidate)
                 | hex_project::TrackDeviceRef::Effect(candidate) => candidate.id() == device,
@@ -129,7 +129,7 @@ fn valid_intent(project: &hex_project::Project, request: &Request) -> bool {
         } => {
             project
                 .track(*track)
-                .is_some_and(|track| placement.matches_track(*class, track))
+                .is_some_and(|track| placement.matches_track(*class, project, track))
                 && registered(*class, *type_id)
         }
         Request::InsertEffectBusDevice {
@@ -188,9 +188,11 @@ fn valid_intent(project: &hex_project::Project, request: &Request) -> bool {
                 hex_session::service::ArrangementDeviceDestination::ExistingTrack {
                     track,
                     instrument,
-                } => project.track(*track).is_some_and(|target| {
-                    target.instrument().map(hex_project::Device::id) == *instrument
-                }),
+                } => {
+                    project.track(*track).is_some()
+                        && project.own_instrument(*track).map(hex_project::Device::id)
+                            == *instrument
+                }
             }
         }
         Request::DropNativeDevice {
@@ -200,9 +202,9 @@ fn valid_intent(project: &hex_project::Project, request: &Request) -> bool {
             replace,
             ..
         } => {
-            let Some(target) = project.track(*track) else {
+            if project.track(*track).is_none() {
                 return false;
-            };
+            }
             let source_valid = match source {
                 hex_session::service::NativeDeviceDropSource::Browser { class, type_id } => {
                     registered(*class, *type_id)
@@ -219,7 +221,7 @@ fn valid_intent(project: &hex_project::Project, request: &Request) -> bool {
                 )
             });
             let replace_valid = replace.is_none_or(|instrument| {
-                target.instrument().map(hex_project::Device::id) == Some(instrument)
+                project.own_instrument(*track).map(hex_project::Device::id) == Some(instrument)
             });
             source_valid && before_valid && replace_valid
         }

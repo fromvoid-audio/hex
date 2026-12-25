@@ -57,11 +57,15 @@ pub(in crate::editor) fn trace_vst3_track_panel(view: &EditorView, snapshot: &mu
     let Some(DevicePanelOwner::Track(id)) = displayed_owner(view) else {
         return;
     };
-    let Some(track) = view.state.as_ref().and_then(|s| s.project.track(id)) else {
+    let Some((project, track)) = view
+        .state
+        .as_ref()
+        .and_then(|s| Some((&s.project, s.project.track(id)?)))
+    else {
         return;
     };
     let devices = || {
-        track.ordered_device_chain().filter_map(|node| {
+        project.own_device_chain(track).filter_map(|node| {
             let device = match node {
                 hex_project::TrackDeviceRef::MidiProcessor(device)
                 | hex_project::TrackDeviceRef::Instrument(device)

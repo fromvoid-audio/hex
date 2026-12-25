@@ -127,7 +127,10 @@ pub(in crate::service) fn validate_sampler_load_target(
         .ok_or(SessionError::Invalid("sampler track no longer exists"))?;
     let slot_current = match slot {
         SamplerLoadSlot::New(placement) => {
-            track.instrument().map(hex_project::Device::id) == placement.replacement()
+            project
+                .own_instrument(track.id())
+                .map(hex_project::Device::id)
+                == placement.replacement()
         }
         SamplerLoadSlot::DrumPad {
             device,
@@ -151,9 +154,13 @@ pub(in crate::service) fn validate_sampler_load_target(
                     || SamplerLoadSlot::device_sample_slot(expected_state).is_some())
         }),
     };
+    // An existing instrument is edited where it lives: on its group, if borrowed.
     if !slot_current
-        || track.is_group()
-        || (track.instrument().is_some() && !track.receives_source_audio())
+        || (project.own_instrument(track.id()).is_some() && !track.receives_source_audio())
+        || (matches!(
+            slot,
+            SamplerLoadSlot::DrumPad { .. } | SamplerLoadSlot::Existing { .. }
+        ) && !track.receives_source_audio())
     {
         return Err(SessionError::Invalid(
             "sampler load target changed or is ineligible",

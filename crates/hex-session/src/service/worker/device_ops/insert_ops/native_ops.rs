@@ -45,8 +45,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                     .project()
                     .track(track_id)
                     .ok_or(hex_engine::Invalid("track no longer exists"))
-                    .and_then(|track| {
-                        if track.instrument().is_some() {
+                    .and_then(|_| {
+                        if ctx
+                            .worker
+                            .doc
+                            .session
+                            .project()
+                            .own_instrument(track_id)
+                            .is_some()
+                        {
                             return Err(hex_engine::Invalid("instrument slot is already occupied"));
                         }
                         let device_name = native_device_name(class, *type_id)

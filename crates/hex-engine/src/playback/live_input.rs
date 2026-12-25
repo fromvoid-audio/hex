@@ -158,7 +158,8 @@ impl Playback {
             .iter()
             .find(|candidate| candidate.id() == track)
             .ok_or(Invalid("computer keyboard track is unavailable"))?;
-        if owner.retained_source_path() {
+        // A group has no notes of its own, but its instrument can be played live.
+        if owner.retained_source_path() && !owner.is_group() {
             return Err(Invalid(
                 "computer keyboard cannot target a retained source path",
             ));

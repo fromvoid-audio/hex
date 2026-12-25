@@ -101,7 +101,7 @@ impl EditorView {
             .project
             .track(track)
             .ok_or("select a midi track before loading a sampler")?;
-        let slot = if let Some(device) = track.instrument() {
+        let slot = if let Some(device) = state.project.own_instrument(track.id()) {
             if SamplerLoadSlot::device_sample_slot(device.state()).is_none() {
                 hex_engine::validate_sampler_replacement_on_control(device.state())
                     .map_err(|error| error.0)?;
@@ -174,25 +174,35 @@ impl EditorView {
                 .track(track)
                 .is_some_and(|track| match &target.slot {
                     SamplerLoadSlot::New(placement) => {
-                        track.instrument().map(hex_project::Device::id) == placement.replacement()
+                        state
+                            .project
+                            .own_instrument(track.id())
+                            .map(hex_project::Device::id)
+                            == placement.replacement()
                     }
                     SamplerLoadSlot::DrumPad {
                         device,
                         expected_state,
                         ..
-                    } => track.instrument().is_some_and(|current| {
-                        current.id() == *device
-                            && current.state() == expected_state.as_ref()
-                            && !current.bypassed()
-                    }),
+                    } => state
+                        .project
+                        .own_instrument(track.id())
+                        .is_some_and(|current| {
+                            current.id() == *device
+                                && current.state() == expected_state.as_ref()
+                                && !current.bypassed()
+                        }),
                     SamplerLoadSlot::Existing {
                         device,
                         expected_state,
-                    } => track.instrument().is_some_and(|current| {
-                        current.id() == *device
-                            && current.state() == expected_state
-                            && !current.bypassed()
-                    }),
+                    } => state
+                        .project
+                        .own_instrument(track.id())
+                        .is_some_and(|current| {
+                            current.id() == *device
+                                && current.state() == expected_state
+                                && !current.bypassed()
+                        }),
                 }),
             hex_project::InstrumentAssetOwner::Source(source) => {
                 device_panel::source_owner_current(self, source)
@@ -347,9 +357,9 @@ impl EditorView {
             .state
             .as_ref()
             .and_then(|state| state.project.track(track?))
-            .ok_or("drop the sample on an ordinary track")?;
-        if target.is_group() || (target.instrument().is_some() && !target.receives_source_audio()) {
-            return Err("drop the sample on an ordinary receiving track");
+            .ok_or("drop the sample on a track")?;
+        if self.own_instrument(target.id()).is_some() && !target.receives_source_audio() {
+            return Err("drop the sample on the track that owns the instrument");
         }
         Ok(target)
     }
@@ -370,9 +380,10 @@ impl EditorView {
                 revision: drag.revision,
                 owner: hex_project::InstrumentAssetOwner::Track(track.id()),
                 path: drag.path.clone(),
-                slot: SamplerLoadSlot::New(track.instrument().map_or(placement, |device| {
-                    InstrumentLoadPlacement::Replace(device.id())
-                })),
+                slot: SamplerLoadSlot::New(
+                    self.own_instrument(track.id())
+                        .map_or(placement, InstrumentLoadPlacement::Replace),
+                ),
             });
         self.finish_browser_sampler_drop(drag, target, cx);
     }

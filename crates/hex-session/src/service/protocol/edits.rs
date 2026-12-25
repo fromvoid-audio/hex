@@ -198,6 +198,7 @@ impl TrackCatalogPlacement {
     pub fn matches_track(
         self,
         class: hex_engine::NativeDeviceClass,
+        project: &hex_project::Project,
         track: &hex_project::Track,
     ) -> bool {
         use hex_engine::NativeDeviceClass::{Effect, Instrument, MidiProcessor};
@@ -218,10 +219,12 @@ impl TrackCatalogPlacement {
                     .iter()
                     .any(|device| device.id() == anchor)
             }),
-            (Self::Insert { before: None }, Instrument) => track.instrument().is_none(),
-            (Self::ReplaceInstrument(id), Instrument) => {
-                track.instrument().is_some_and(|device| device.id() == id)
+            (Self::Insert { before: None }, Instrument) => {
+                project.own_instrument(track.id()).is_none()
             }
+            (Self::ReplaceInstrument(id), Instrument) => project
+                .own_instrument(track.id())
+                .is_some_and(|device| device.id() == id),
             (Self::Insert { before: None }, MidiProcessor) => {
                 !track.is_group()
                     && track.midi_processors().len() < hex_project::MAX_MIDI_PROCESSORS_PER_TRACK

@@ -78,10 +78,10 @@ pub(crate) fn arrangement_device_command(
             ))
         }
         ArrangementDeviceDestination::ExistingTrack { track, instrument } => {
-            let target = project
+            project
                 .track(track)
                 .ok_or("device drop track no longer exists")?;
-            if target.instrument().map(hex_project::Device::id) != instrument {
+            if project.own_instrument(track).map(hex_project::Device::id) != instrument {
                 return Err("instrument replacement target changed".into());
             }
             Ok(match class {

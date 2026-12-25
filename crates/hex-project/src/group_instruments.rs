@@ -23,8 +23,17 @@ impl Project {
         track.instrument().is_some() && self.group_instrument_owner(track.id()).is_none()
     }
 
+    /// The instrument in the track's own slot. A slot that only plays a group's
+    /// instrument is free.
+    pub fn own_instrument(&self, track: TrackId) -> Option<&crate::Device> {
+        let track = self.track(track)?;
+        track
+            .instrument()
+            .filter(|_| self.has_own_instrument(track))
+    }
+
     /// The track's device order without an instrument borrowed from a group.
-    pub(crate) fn own_device_chain<'a>(
+    pub fn own_device_chain<'a>(
         &self,
         track: &'a Track,
     ) -> impl Iterator<Item = crate::TrackDeviceRef<'a>> + use<'a> {

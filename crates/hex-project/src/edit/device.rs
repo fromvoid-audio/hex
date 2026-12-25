@@ -235,10 +235,7 @@ impl Project {
                         .track(track)
                         .ok_or(Invalid("instrument track no longer exists"))?;
                     let replacing = placement.replacement();
-                    let own = target
-                        .instrument()
-                        .filter(|_| self.has_own_instrument(target))
-                        .map(crate::Device::id);
+                    let own = self.own_instrument(track).map(crate::Device::id);
                     if own != replacing || (replacing.is_some() && !target.receives_source_audio())
                     {
                         return Err(Invalid(

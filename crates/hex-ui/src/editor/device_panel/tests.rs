@@ -54,6 +54,8 @@ mod fold_tests;
 
 mod gate_ui_tests;
 
+mod group_instrument_tests;
+
 mod header_actions_tests;
 
 mod header_drop_tests;

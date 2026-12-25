@@ -476,12 +476,10 @@ pub fn insert_discovered_package(
             })
         }
         PackageCategory::Instrument => {
-            if track.is_group() {
-                return Err(
-                    "package insert refused · group tracks cannot host instruments".to_owned(),
-                );
-            }
-            match (track.instrument(), destination.replace_instrument) {
+            match (
+                editor.project().own_instrument(track.id()),
+                destination.replace_instrument,
+            ) {
                 (None, None) => Command::from(hex_project::DeviceCommand::InsertInstrument {
                     track: destination.track,
                     state: default_state,

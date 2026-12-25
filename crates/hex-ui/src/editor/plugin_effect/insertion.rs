@@ -534,12 +534,10 @@ impl EditorView {
                 let Some(target) = project.track(track) else {
                     return Err("select a track for the vst3 instrument");
                 };
-                if target.is_group() {
-                    return Err("select an ordinary receiving track for the vst3 instrument");
-                }
-                if let Some(instrument) = target.instrument().map(hex_project::Device::id) {
+                if let Some(instrument) = project.own_instrument(track).map(hex_project::Device::id)
+                {
                     if !target.receives_source_audio() {
-                        return Err("select an ordinary receiving track for the vst3 instrument");
+                        return Err("select the track that owns the instrument");
                     }
                     Ok((
                         PluginEffectDestination::ReplaceInstrument { track, instrument },

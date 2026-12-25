@@ -152,6 +152,16 @@ if a track makes no sound, right-click its header and choose **why is this track
 
 select several tracks and press `g` to group them. a group has its own devices, fader and sends. click the bar on a group's lane to select its contents, or drag below the bar to select a time range across all its tracks.
 
+put an instrument on a group and every midi track inside plays it, so several tracks can share one sound:
+
+- drop the instrument on the group's header, or select the group and add it in the device panel.
+- write or record notes on the tracks inside. mute and solo still work on each track.
+- a track inside with its own instrument keeps it. a track with only audio clips stays an audio track.
+- the notes meet in one instrument, so the group's fader, effects and sends shape them. the faders of the tracks inside only change their own audio.
+- in a group within a group, tracks play the nearest instrument above them.
+- select a track inside to see which group it plays. click that label to open the group's devices.
+- bouncing a track inside prints its notes through the group's instrument. the group's effects stay live.
+
 ## return tracks
 
 right-click a track header and choose **insert return track** to add a shared effect. each track gets a send knob for every return. see [mixing and routing](#mixing-and-routing).

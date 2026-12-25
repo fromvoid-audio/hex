@@ -3,6 +3,7 @@
 use hex_devices::SineTable;
 use hex_engine::{Frame, LaunchQuantization, PreparedRevision};
 use hex_engine::{SessionPlayback, SessionPlaybackCommand};
+use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{
     BeatTime, Command, Created, DeviceCommand, Editor, MidiCommand, Project, TrackCommand, TrackId,
     TrackSelectionIds,
@@ -52,10 +53,15 @@ impl Song {
         track
     }
     fn instrument(&mut self, track: TrackId) {
-        self.run(DeviceCommand::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        });
+        let state = hex_project::default_instrument_state().unwrap();
+        self.run(DeviceCommand::InsertInstrument { track, state });
+    }
+    /// A synth that keeps running state, unlike the default instrument.
+    fn operator(&mut self, track: TrackId) {
+        let state = hex_devices::operator_state::OPERATOR_METADATA
+            .default_state()
+            .unwrap();
+        self.run(DeviceCommand::InsertInstrument { track, state });
     }
     fn group(&mut self, tracks: &[TrackId]) -> TrackId {
         let Created::Track(group) = self.run(TrackCommand::GroupTracks {
@@ -247,5 +253,76 @@ fn console_clips_inside_the_group_play_its_instrument() {
             .unwrap();
         playback.apply(SessionPlaybackCommand::Play).unwrap();
         assert_same(&render(&mut playback), &reference(&[(0, 60), (0, 67)], 1.0));
+    });
+}
+
+/// A key held on `track` while stopped or playing, with nothing else sounding.
+fn live(song: &Song, track: TrackId, playing: bool) -> Vec<Frame> {
+    use hex_engine::playback::{Playback, PlaybackCommand};
+    let revision = PreparedRevision::prepare(
+        song.editor.project(),
+        &BTreeMap::new(),
+        Arc::new(SineTable::new()),
+        None,
+    )
+    .unwrap();
+    let mut playback = Playback::try_from_prepared_with_session(Arc::new(revision)).unwrap();
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
+    playback
+        .prepare_computer_keyboard(song.editor.project(), track, Arc::clone(&input))
+        .unwrap();
+    if playing {
+        playback.apply(PlaybackCommand::Play);
+    }
+    input.set_key(0, Some((64, 100, 1))).unwrap();
+    let mut output = vec![[0.0; 2]; FRAMES];
+    for chunk in output.chunks_mut(64) {
+        playback.render(chunk).unwrap();
+    }
+    output
+}
+
+#[test]
+fn live_keys_play_the_group_instrument_from_a_track_inside_and_from_the_group() {
+    on_control(|| {
+        let mut single = Song::new();
+        let alone = single.track(&[]);
+        single.instrument(alone);
+        single.gain(alone, 0.5);
+
+        let mut song = Song::new();
+        let a = song.track(&[]);
+        let b = song.track(&[]);
+        let group = song.group(&[a, b]);
+        song.instrument(group);
+        song.gain(group, 0.5);
+
+        for playing in [false, true] {
+            let expected = live(&single, alone, playing);
+            assert_same(&live(&song, a, playing), &expected);
+            assert_same(&live(&song, group, playing), &expected);
+        }
+    });
+}
+
+#[test]
+fn a_stateful_synth_on_the_group_plays_notes_and_live_keys() {
+    on_control(|| {
+        let mut single = Song::new();
+        let alone = single.track(&[(0, 60), (0, 67)]);
+        single.operator(alone);
+
+        let mut song = Song::new();
+        let a = song.track(&[(0, 60)]);
+        let b = song.track(&[(0, 67)]);
+        let group = song.group(&[a, b]);
+        song.operator(group);
+
+        assert_same(&song.render(), &single.render());
+        for playing in [false, true] {
+            let expected = live(&single, alone, playing);
+            assert_same(&live(&song, a, playing), &expected);
+            assert_same(&live(&song, group, playing), &expected);
+        }
     });
 }

@@ -196,7 +196,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                     )
                                 })?;
                                 if let Some(replacement) = replace {
-                                    let Some(instrument) = target.instrument() else {
+                                    let Some(instrument) = ctx
+                                        .worker
+                                        .doc
+                                        .session
+                                        .project()
+                                        .own_instrument(target.id())
+                                    else {
                                         return Err(
                                             "instrument replacement target no longer exists".into(),
                                         );
@@ -204,7 +210,14 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                     if instrument.id() != replacement {
                                         return Err("instrument replacement target changed".into());
                                     }
-                                } else if target.instrument().is_some() {
+                                } else if ctx
+                                    .worker
+                                    .doc
+                                    .session
+                                    .project()
+                                    .own_instrument(target.id())
+                                    .is_some()
+                                {
                                     return Err("instrument slot is already occupied".into());
                                 }
                                 Ok(Command::from(hex_project::DeviceCommand::LoadInstrument {

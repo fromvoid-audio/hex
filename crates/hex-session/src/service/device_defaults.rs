@@ -19,7 +19,7 @@ pub(super) fn track_picker_command(
     if !session
         .project()
         .track(track)
-        .is_some_and(|track| placement.matches_track(class, track))
+        .is_some_and(|track| placement.matches_track(class, session.project(), track))
     {
         return Err("device picker target changed".into());
     }
