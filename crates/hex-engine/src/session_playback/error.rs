@@ -70,6 +70,16 @@ pub enum SessionPlaybackError {
 }
 
 impl SessionPlaybackError {
+    /// Why a processor chain that ran on a wave executor came back with an error.
+    pub(crate) fn from_wave_task(error: hex_lattice_contract::DeviceContractError) -> Self {
+        Self::Arrangement(match error {
+            hex_lattice_contract::DeviceContractError::ProcessingStalled => {
+                "audio processing stalled · restart audio"
+            }
+            _ => "native effect processing failed",
+        })
+    }
+
     /// Static render cause: safe to propagate without formatting or allocating
     /// in the audio callback. Detailed numeric timing formatting stays on control.
     pub(crate) fn diagnostic_message(self) -> &'static str {
@@ -225,6 +235,25 @@ mod render_diagnostic_tests {
         assert_eq!(
             SessionPlaybackError::ReleaseBankFull.diagnostic_message(),
             "session playback outgoing release bank is full"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_lattice_contract::DeviceContractError;
+
+    #[test]
+    fn a_lost_worker_is_not_reported_as_a_failed_effect() {
+        let message = |error| SessionPlaybackError::from_wave_task(error).diagnostic_message();
+        assert_eq!(
+            message(DeviceContractError::ProcessingStalled),
+            "audio processing stalled · restart audio"
+        );
+        assert_eq!(
+            message(DeviceContractError::ForeignProcessingFailed),
+            "native effect processing failed"
         );
     }
 }

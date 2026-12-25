@@ -680,7 +680,7 @@ impl WaveExecutor for AudioWorkerPool {
             (
                 owner_index,
                 NativeRuntimeChain::empty(),
-                Some(DeviceContractError::InvalidDescriptor),
+                Some(DeviceContractError::ProcessingStalled),
             )
         }
     }
@@ -698,7 +698,7 @@ impl WaveExecutor for AudioWorkerPool {
             (
                 owner_index,
                 NativeRuntimeChain::empty(),
-                Some(DeviceContractError::InvalidDescriptor),
+                Some(DeviceContractError::ProcessingStalled),
             )
         }
     }
