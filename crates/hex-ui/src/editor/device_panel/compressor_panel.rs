@@ -239,7 +239,7 @@ pub(super) fn render_body(
     let graph = display::render(
         view,
         cx,
-        device,
+        super::modulators::live_shape::Subject::effect(device, &device_view.parameters),
         mode,
         reading,
         threshold_db,

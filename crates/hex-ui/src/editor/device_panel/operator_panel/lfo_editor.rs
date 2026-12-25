@@ -215,6 +215,18 @@ pub(super) fn render(
         hex_widgets::CurvePlotGrid::Horizontal,
     )
     .unwrap_or_else(div);
+    let live = super::super::modulators::live_shape::overlay(
+        view,
+        cx,
+        super::super::modulators::live_shape::Subject::instrument(device, parameters),
+        |state| {
+            let value = |parameter| {
+                super::super::modulators::live_shape::float(state, NativeDeviceClass::Instrument, id(parameter))
+            };
+            let points = waveform_points(value(83)? as u32, value(87)?.max(25.0));
+            Some(super::super::modulators::live_shape::Shape::curve(points))
+        },
+    );
     let waveform_box = div()
         .id(ElementId::Name(
             format!("operator-lfo-waveform-{}", device.value()).into(),
@@ -223,7 +235,9 @@ pub(super) fn render(
         .w(px(108.0))
         .h(px(80.0))
         .flex_shrink_0()
-        .child(plot);
+        .relative()
+        .child(plot)
+        .children(live);
 
     let upper = div()
         .w_full()

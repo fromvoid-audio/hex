@@ -143,6 +143,24 @@ pub(super) fn render_body(
         .as_ref()
         .map_or(48_000, |state| state.project.sample_rate());
     let preview = response(view, device, metadata, sample_rate, owner, cx);
+    let live = super::modulators::live_shape::overlay(
+        view,
+        cx,
+        super::modulators::live_shape::Subject::effect(id, &metadata.parameters),
+        move |state| {
+            let points =
+                hex_devices::device_previews::native_filter_response(state, sample_rate).ok()?;
+            let cutoff = super::modulators::live_shape::float(
+                state,
+                NativeDeviceClass::Effect,
+                hex_devices::filter::parameter::CUTOFF,
+            )?;
+            Some(super::modulators::live_shape::Shape::Curve {
+                node: Some(graph::on_curve(&points, cutoff, sample_rate)),
+                points: points.to_vec(),
+            })
+        },
+    );
     let uses_morph = metadata
         .parameters
         .iter()
@@ -294,7 +312,8 @@ pub(super) fn render_body(
         .min_h_0()
         .w_full()
         .relative()
-        .children(preview);
+        .children(preview)
+        .children(live);
     let upper_khz = 20.0_f32.min(sample_rate as f32 * 0.00045);
     let main = device_composition::rail_column()
         .flex_1()

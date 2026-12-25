@@ -199,6 +199,25 @@ pub(super) fn graph(
             control.reference_input = Some(reference_input);
         }
     }
+    let follower = super::super::modulators::live_shape::follow_graph(
+        view,
+        cx,
+        super::super::modulators::live_shape::Subject::instrument(device, parameters),
+        &graph_entity,
+        move |state| {
+            let mut values = [0.0; 6];
+            for (field, value) in values.iter_mut().enumerate() {
+                *value = super::super::modulators::live_shape::float(
+                    state,
+                    NativeDeviceClass::Instrument,
+                    id(33 + operator as u32 * 6 + field as u32),
+                )?;
+            }
+            let model = graph_model(values, 0);
+            let nodes = model.nodes.iter().map(|node| (node.id, node.position));
+            Some((model.primary, nodes.collect()))
+        },
+    );
     div()
         .id(ElementId::Name(
             format!("operator-envelope-graph-{}-{operator}", device.value()).into(),
@@ -208,6 +227,7 @@ pub(super) fn graph(
         .w_full()
         .h(px(86.0))
         .child(graph_entity)
+        .children(follower)
 }
 
 // Fixed stage fractions, independent of all other parameters. The 1ms pivot

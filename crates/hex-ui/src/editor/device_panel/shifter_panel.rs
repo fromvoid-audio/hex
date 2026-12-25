@@ -269,6 +269,21 @@ pub(super) fn render_body(
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
+    let live = [false, true].map(|right| {
+        super::modulators::live_shape::overlay(
+            view,
+            cx,
+            super::modulators::live_shape::Subject::effect(device, &device_view.parameters),
+            move |state| {
+                let curve = hex_devices::device_previews::native_shifter_lfo_preview(state).ok()?;
+                Some(super::modulators::live_shape::Shape::curve(if right {
+                    curve.right
+                } else {
+                    curve.left
+                }))
+            },
+        )
+    });
     let curve = preview(view, device, device_view);
     let pitch_mode =
         effective_value(view, device, device_view, MODE) == Some(ParameterValue::Choice(0));
@@ -430,13 +445,20 @@ pub(super) fn render_body(
         .flex_col();
     match curve {
         Ok(curve) => {
-            for points in [curve.left, curve.right] {
+            for (points, live) in [curve.left, curve.right].into_iter().zip(live) {
                 if let Some(plot) = hex_widgets::curve_plot(
                     points,
                     theme::device_style(active_theme, theme::DeviceStyleRole::Display),
                     hex_widgets::CurvePlotGrid::Horizontal,
                 ) {
-                    graph = graph.child(div().flex_1().min_h_0().child(plot));
+                    graph = graph.child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .child(plot)
+                            .children(live),
+                    );
                 }
             }
         }

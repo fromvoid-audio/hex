@@ -349,7 +349,24 @@ fn graph_entity(
     entity.update(cx, |graph, cx| {
         let _ = graph.set_model(model, style, cx);
     });
-    container = container.child(entity);
+    let rate = view
+        .state
+        .as_ref()
+        .map_or(48_000, |state| state.project.sample_rate());
+    let follower = super::modulators::live_shape::follow_graph(
+        view,
+        cx,
+        super::modulators::live_shape::Subject::effect(device, &device_view.parameters),
+        &entity,
+        move |state| {
+            let response =
+                hex_devices::device_previews::native_overdrive_filter_response(state, rate).ok()?;
+            let value = |id| super::modulators::live_shape::float(state, NativeDeviceClass::Effect, id);
+            let node = [freq_to_x(value(FREQUENCY)?), bw_to_y(value(BANDWIDTH)?)];
+            Some((response.points.to_vec(), vec![(1, node)]))
+        },
+    );
+    container = container.relative().child(entity).children(follower);
     container
 }
 

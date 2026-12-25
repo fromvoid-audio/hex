@@ -146,8 +146,27 @@ pub(super) fn render_body(
             ControlText::default(),
         ));
     }
+    let clipper = panel.as_str() == Ok("hex.clipper");
+    let ids = [0, 1].map(|index| metadata.parameters.get(index).map(|p| p.descriptor.id));
+    let live = super::modulators::live_shape::overlay(
+        view,
+        cx,
+        super::modulators::live_shape::Subject::effect(device, &metadata.parameters),
+        move |state| {
+            let [Some(a), Some(b)] = ids.map(|id| {
+                super::modulators::live_shape::float(state, NativeDeviceClass::Effect, id?)
+            }) else {
+                return None;
+            };
+            Some(if clipper {
+                super::modulators::live_shape::Shape::curve(transfer(a, b))
+            } else {
+                super::modulators::live_shape::Shape::curve(hex_devices::transient_shaper::reference_hit(a, b))
+            })
+        },
+    );
     let [a, b] = values;
-    let (label, detail, plot) = if panel.as_str() == Ok("hex.clipper") {
+    let (label, detail, plot) = if clipper {
         (
             "clip transfer",
             format!("knee {:+.1} dbfs", b - a),
@@ -185,7 +204,9 @@ pub(super) fn render_body(
                 .debug_selector(move || format!("device-{}-characteristic", device.value()))
                 .w_full()
                 .h(px(78.))
-                .children(plot),
+                .relative()
+                .children(plot)
+                .children(live),
         )
         .children(device_meter::scope_view(view, device, cx));
     crate::device_composition::body(active)

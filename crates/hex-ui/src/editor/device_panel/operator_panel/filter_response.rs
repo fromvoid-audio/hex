@@ -415,7 +415,28 @@ pub(super) fn graph(
         .min_h_0()
         .w_full();
     if let Some(graph) = result {
-        content = content.child(graph);
+        let rate = view
+            .state
+            .as_ref()
+            .map_or(48_000, |state| state.project.sample_rate());
+        let style = super::display_style(active_theme);
+        let follower = super::super::modulators::live_shape::follow_graph(
+            view,
+            cx,
+            super::super::modulators::live_shape::Subject::instrument(device, parameters),
+            &graph,
+            move |state| {
+                let input = Input {
+                    state: state.clone(),
+                    rate,
+                    style,
+                };
+                let (model, _) = model(&input)?;
+                let nodes = model.nodes.iter().map(|node| (node.id, node.position));
+                Some((model.primary, nodes.collect()))
+            },
+        );
+        content = content.relative().child(graph).children(follower);
     } else {
         hide(view, device);
         content = content.child(theme::text("filter response unavailable"));

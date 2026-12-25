@@ -224,7 +224,15 @@ pub(super) fn panel(
             authored.root_note
         );
         (
-            sampler_overview::render(view, owner, device, &name, authored.reverse, cx),
+            sampler_overview::render(
+                view,
+                owner,
+                device,
+                modulation_view,
+                &name,
+                authored.reverse,
+                cx,
+            ),
             voice_info,
             status,
         )

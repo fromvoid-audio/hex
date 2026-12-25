@@ -113,6 +113,15 @@ pub(super) fn render_body(
             [DRIVE],
         )
         .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::WarmAccent));
+        let live = super::modulators::live_shape::overlay(
+            view,
+            cx,
+            super::modulators::live_shape::Subject::effect(id, &device_view.parameters),
+            |state| {
+                let drive = super::modulators::live_shape::float(state, NativeDeviceClass::Effect, DRIVE)?;
+                Some(super::modulators::live_shape::Shape::Diamonds(radii(drive)?.to_vec()))
+            },
+        );
         let display = div()
             .debug_selector(move || format!("rattle-diamonds-{}", id.value()))
             .w_full()
@@ -146,7 +155,8 @@ pub(super) fn render_body(
                 )
                 .absolute()
                 .inset_0(),
-            );
+            )
+            .children(live);
         let drive = parameter_control_with_presentation(
             view,
             cx,

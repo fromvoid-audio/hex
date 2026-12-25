@@ -134,6 +134,40 @@ fn snapshot(
         (partial(operator, i), ParameterValue::Float(values[i]))
     }))
 }
+impl CanonicalOverviewInput {
+    /// These values as they are, without a drag or automation in progress.
+    fn heard(self) -> Option<OverviewInput> {
+        let mut amplitudes = [0.0; 64];
+        for (amplitude, value) in amplitudes.iter_mut().zip(self.amplitudes) {
+            let ParameterValue::Float(value) = value else {
+                return None;
+            };
+            *amplitude = value;
+        }
+        let ParameterValue::Choice(count @ 0..=2) = self.count else {
+            return None;
+        };
+        let ParameterValue::Choice(repeat) = self.repeat else {
+            return None;
+        };
+        Some(OverviewInput {
+            amplitudes,
+            count: 16 << count,
+            repeat: repeat_divisor(repeat),
+            waveform: match self.waveform {
+                ParameterValue::Choice(choice) => Some(choice),
+                _ => None,
+            },
+            preview_owned: false,
+        })
+    }
+}
+fn repeat_divisor(choice: u32) -> usize {
+    match choice {
+        1..=3 => 1 << choice,
+        _ => 1,
+    }
+}
 fn read_overview_input(
     parameters: &[NativeDeviceParameterView],
     operator: usize,
@@ -224,10 +258,7 @@ fn effective_overview_input(
     ) else {
         return None;
     };
-    let repeat = match repeat {
-        1..=3 => 1 << repeat,
-        _ => 1,
-    };
+    let repeat = repeat_divisor(repeat);
     let waveform = match super::effective_parameter_value(
         view,
         super::ParameterKey {
@@ -341,7 +372,23 @@ pub(super) fn graph(
         let count = input.count;
         let _ = entity.update(cx, |editor, cx| editor.set_values(values, count, cx));
     }
-    let overview = input.map_or_else(div, |input| overview(active_theme, view, key, input));
+    let live = super::super::modulators::live_shape::placed(
+        view,
+        cx,
+        super::super::modulators::live_shape::Subject::instrument(device, parameters),
+        div().absolute().inset_0(),
+        move |state| {
+            let metadata =
+                hex_engine::native_device_view_for_class(NativeDeviceClass::Instrument, state)
+                    .ok()?;
+            let input = read_overview_input(&metadata.parameters, operator)?.heard()?;
+            let points = overview_points(input).ok()?.points;
+            Some(super::super::modulators::live_shape::Shape::curve(points))
+        },
+    );
+    let overview = input
+        .map_or_else(div, |input| overview(active_theme, view, key, input))
+        .children(live);
     let painter = div()
         .w_full()
         .h_full()

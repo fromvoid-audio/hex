@@ -27,6 +27,25 @@ pub(super) fn render_body(
         class: NativeDeviceClass::Effect,
         type_id: device_view.type_id,
     };
+    let lives = [13, 23, 33].map(|n| {
+        super::modulators::live_shape::overlay(
+            view,
+            cx,
+            super::modulators::live_shape::Subject::effect(device, &device_view.parameters),
+            move |state| {
+                let value = |id| {
+                    super::modulators::live_shape::float(
+                        state,
+                        NativeDeviceClass::Effect,
+                        ParameterId::from_static(id),
+                    )
+                };
+                let drive = value(3)? + value(n + 3)?;
+                hex_devices::kiln::transfer_curve(value(n)? as u32, drive, value(n + 4)?)
+                    .map(super::modulators::live_shape::Shape::curve)
+            },
+        )
+    });
     let mut value = |id: u32| {
         let parameter = ParameterId::from_static(id);
         device_view
@@ -121,7 +140,7 @@ pub(super) fn render_body(
         .gap(px(4.))
         .py(px(3.))
         .child(dense_rail(active, input).w(px(STRIP)).flex_shrink_0());
-    for (i, (title, curve)) in titles.into_iter().zip(curves).enumerate() {
+    for (i, ((title, curve), live)) in titles.into_iter().zip(curves).zip(lives).enumerate() {
         let n = 13 + i as u32 * 10;
         let stage = column(title)
             .child(
@@ -160,7 +179,9 @@ pub(super) fn render_body(
                             .w(px(70.))
                             .h(px(74.))
                             .debug_selector(move || format!("kiln-curve-{}-{i}", device.value()))
-                            .children(curve),
+                            .relative()
+                            .children(curve)
+                            .children(live),
                     ),
             );
         panel = panel.child(dense_rail(active, stage).w(px(STAGE)).flex_shrink_0());

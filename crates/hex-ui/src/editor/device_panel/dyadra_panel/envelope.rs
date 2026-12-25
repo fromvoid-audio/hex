@@ -11,16 +11,14 @@ struct Contour {
     handles: [u32; 10],
 }
 impl Contour {
-    fn new(
+    fn displayed(
         view: &mut EditorView,
         id: DeviceId,
         model: &NativeDeviceView,
         b: bool,
         modulation: bool,
     ) -> Self {
-        let ids = detail(Page::Envelopes, b);
-        let mut read = |index: usize| {
-            let parameter = ParameterId::from_static(ids[index]);
+        Self::new(b, modulation, |parameter| {
             let Some(p) = model
                 .parameters
                 .iter()
@@ -40,7 +38,11 @@ impl Contour {
                 ParameterValue::Choice(v) => v as f32,
                 _ => 0.,
             }
-        };
+        })
+    }
+    fn new(b: bool, modulation: bool, mut value: impl FnMut(ParameterId) -> f32) -> Self {
+        let ids = detail(Page::Envelopes, b);
+        let mut read = |index: usize| value(ParameterId::from_static(ids[index]));
         let start = if modulation { 9 } else { 0 };
         let [a, d, s, r, ac, dc, rc, mode] = std::array::from_fn(|i| read(start + i));
         let [initial, peak, end] = if modulation {
@@ -89,25 +91,38 @@ impl Contour {
         let b = self.levels[i + 1];
         a + (b - a) * x.powf((4. * self.curves[i]).exp2())
     }
+    /// The drawn line as time in pixels and level.
+    fn line(self, scale: f32) -> Vec<(f32, f32)> {
+        let xs = self.points(scale);
+        let mut line = vec![(0., self.levels[0])];
+        for (i, (from, to)) in [(0, 1), (1, 2), (3, 4)].into_iter().enumerate() {
+            line.push((xs[from], self.levels[i]));
+            line.extend((1..=24).map(|n| {
+                let t = n as f32 / 24.;
+                (xs[from] + (xs[to] - xs[from]) * t, self.y(i, t))
+            }));
+        }
+        line
+    }
+    /// Shared by both envelopes of a plot, so their times compare.
+    fn scale(self, other: Self) -> f32 {
+        let total = |contour: Self| contour.times.iter().sum::<f32>();
+        179. / total(self).max(total(other))
+    }
 }
 pub(super) fn plots(
     view: &mut EditorView,
     id: DeviceId,
     model: &NativeDeviceView,
     b: bool,
-    cx: &App,
+    cx: &mut Context<EditorView>,
 ) -> Div {
     let theme = theme::ActiveTheme::get(cx);
     let mut group = row();
     for modulation in [false, true] {
-        let active = Contour::new(view, id, model, b, modulation);
-        let other = Contour::new(view, id, model, !b, modulation);
-        let width = 179.
-            / active
-                .times
-                .iter()
-                .sum::<f32>()
-                .max(other.times.iter().sum());
+        let active = Contour::displayed(view, id, model, b, modulation);
+        let other = Contour::displayed(view, id, model, !b, modulation);
+        let width = active.scale(other);
         let y = move |v: f32| {
             if modulation {
                 26. - v * 21.
@@ -135,20 +150,14 @@ pub(super) fn plots(
                     move |bounds, _, window, _| {
                         for (curve, color) in [(other, faint), (active, accent)] {
                             let mut line = PathBuilder::stroke(px(1.3));
-                            let xs = curve.points(width);
                             let pos = |x: f32, v: f32| {
                                 point(bounds.origin.x + px(x + 4.), bounds.origin.y + px(y(v)))
                             };
-                            line.move_to(pos(0., curve.levels[0]));
-                            for (i, (from, to)) in [(0, 1), (1, 2), (3, 4)].into_iter().enumerate()
-                            {
-                                line.line_to(pos(xs[from], curve.levels[i]));
-                                for n in 1..=24 {
-                                    let t = n as f32 / 24.;
-                                    line.line_to(pos(
-                                        xs[from] + (xs[to] - xs[from]) * t,
-                                        curve.y(i, t),
-                                    ));
+                            for (n, (x, v)) in curve.line(width).into_iter().enumerate() {
+                                if n == 0 {
+                                    line.move_to(pos(x, v));
+                                } else {
+                                    line.line_to(pos(x, v));
                                 }
                             }
                             if let Ok(path) = line.build() {
@@ -159,6 +168,26 @@ pub(super) fn plots(
                 )
                 .size_full(),
             );
+        let live = super::super::modulators::live_shape::placed(
+            view,
+            cx,
+            super::super::modulators::live_shape::Subject::instrument(id, &model.parameters),
+            div().absolute().inset_0(),
+            move |state| {
+                // On the scale of the settings, so the contour visibly moves.
+                let heard = Contour::new(b, modulation, |parameter| {
+                    super::super::modulators::live_shape::float(state, NativeDeviceClass::Instrument, parameter)
+                        .unwrap_or_default()
+                });
+                let points: Vec<_> = heard
+                    .line(width)
+                    .into_iter()
+                    .map(|(x, v)| [(x + 4.) / 208., 1. - y(v) / 52.])
+                    .collect();
+                Some(super::super::modulators::live_shape::Shape::curve(points))
+            },
+        );
+        graph = graph.overflow_hidden().children(live);
         let [_, a, d, s, r] = active.points(width);
         let [initial, peak, sustain, end] = active.levels;
         for (i, (x, v)) in [
