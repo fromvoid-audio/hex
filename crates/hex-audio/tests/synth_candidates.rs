@@ -1289,6 +1289,14 @@ fn compare_sampled(
                         }
                     }
                 }
+                // New samplers start as one-shots. Compare held notes too.
+                installed = package
+                    .patch_parameter(
+                        &installed,
+                        ParameterId::new(53).unwrap(),
+                        ParameterValue::Choice(0),
+                    )
+                    .unwrap();
                 let defaults = package
                     .prepare_instrument(&installed, &ctx)
                     .unwrap()
