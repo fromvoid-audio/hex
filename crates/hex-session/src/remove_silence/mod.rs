@@ -375,7 +375,7 @@ impl Session {
                     .keep_frame_fragment(start, end, clip.duration())?
                 {
                     return Err(SessionError::Invalid(
-                        "remove silence would make a clip shorter than 1/64",
+                        "remove silence would make a clip shorter than 1/128",
                     ));
                 }
             }
@@ -1267,7 +1267,7 @@ mod tests {
         let error = session
             .plan_remove_clip_silence(&[clip], None, config, || false)
             .unwrap_err();
-        assert!(error.to_string().contains("1/64"), "{error}");
+        assert!(error.to_string().contains("1/128"), "{error}");
         assert_eq!(session.project().clip(clip).unwrap().duration(), 12_000);
     }
 

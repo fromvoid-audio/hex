@@ -5,83 +5,6 @@ use gpui::{Context, Window};
 use hex_project::{BeatTime, ClipCommand, ClipId, Command, SplitTarget, Track, TrackId};
 use hex_session::service::Request;
 
-pub(in crate::editor) const SHORT_SPLIT: &str = "split would make a clip shorter than 1/64";
-
-// Check only pieces created by cuts inside a clip. A range can cut both
-// edges of one clip, so its middle must also fit. Never discard split audio.
-fn short_piece(start: u64, end: u64, cuts: [u64; 2], short: impl Fn(u64, u64) -> bool) -> bool {
-    let mut previous = start;
-    for cut in cuts {
-        if previous < cut && cut < end {
-            if short(previous, cut) {
-                return true;
-            }
-            previous = cut;
-        }
-    }
-    previous != start && short(previous, end)
-}
-
-pub(in crate::editor) fn split_too_short(
-    cx: &gpui::App,
-    project: &hex_project::Project,
-    tracks: &[TrackId],
-    only: Option<ClipId>,
-    cuts: [u64; 2],
-) -> bool {
-    let tempo = project.tempo_map();
-    let [Ok(left), Ok(right)] = cuts.map(|frame| tempo.frame_to_beat(frame)) else {
-        return true;
-    };
-    // A cut is addressed in whole frames. A legal 1/64 can round down by
-    // part of a frame when converted back to beats. Compare at cursor resolution.
-    let short = |clip: ClipId, start: BeatTime, end: u64| {
-        let Ok(limit) = tempo.minimum_clip_end_frame(start) else {
-            return true;
-        };
-        if end >= limit {
-            return false;
-        }
-        if let Ok(frame) = tempo.beat_to_frame(start) {
-            crate::diagnostics::record_short_split(cx, clip, cuts, frame, end, limit);
-        }
-        true
-    };
-    tracks
-        .iter()
-        .filter_map(|id| project.track(*id))
-        .any(|track| {
-            track.clips().iter().any(|clip| {
-                only.is_none_or(|id| id == clip.id())
-                    && short_piece(
-                        clip.start(),
-                        clip.start().saturating_add(clip.duration()),
-                        cuts,
-                        |a, b| {
-                            tempo
-                                .frame_to_beat(a)
-                                .map_or(true, |start| short(clip.id(), start, b))
-                        },
-                    )
-            }) || track.midi_clips().iter().any(|clip| {
-                only.is_none_or(|id| id == clip.id())
-                    && short_piece(
-                        clip.start().raw(),
-                        clip.start().raw().saturating_add(clip.length().raw()),
-                        [left.raw(), right.raw()],
-                        |a, b| {
-                            b - a < hex_project::MIN_CLIP_LENGTH.raw()
-                                && tempo
-                                    .beat_to_frame(BeatTime::from_raw(b))
-                                    .map_or(true, |end| {
-                                        short(clip.id(), BeatTime::from_raw(a), end)
-                                    })
-                        },
-                    )
-            })
-        })
-}
-
 fn track_has_crossing_clip(track: &Track, frame: u64, beat: Option<BeatTime>) -> bool {
     track.clips().iter().any(|clip| {
         frame > clip.start()
@@ -149,17 +72,6 @@ impl EditorView {
                 self.error = Some("time selection is no longer available".into());
                 return;
             };
-            let Some(state) = &self.state else { return };
-            if split_too_short(
-                cx,
-                &state.project,
-                range.tracks(),
-                None,
-                [range.start(), range.end()],
-            ) {
-                self.error = Some(SHORT_SPLIT.into());
-                return;
-            }
             self.cancel_duplicate_chain();
             self.enqueue(Request::Edit(
                 self.arrangement_split_command(SplitTarget::Range(range)),
@@ -215,10 +127,6 @@ impl EditorView {
                 .any(|track| track_has_crossing_clip(track, cursor.frame, beat));
             if !has_crossing_clip {
                 self.error = Some("edit cursor must be inside a clip to split".into());
-                return;
-            }
-            if split_too_short(cx, &state.project, &tracks, None, [cursor.frame; 2]) {
-                self.error = Some(SHORT_SPLIT.into());
                 return;
             }
             self.cancel_duplicate_chain();
@@ -289,16 +197,6 @@ impl EditorView {
             return;
         }
         let (clip, command) = commands.swap_remove(selected);
-        if split_too_short(
-            cx,
-            &state.project,
-            &[cursor_track],
-            Some(clip),
-            [cursor.frame; 2],
-        ) {
-            self.error = Some(SHORT_SPLIT.into());
-            return;
-        }
         self.cancel_duplicate_chain();
         if self.enqueue(Request::Edit(command)) {
             self.selected_clip = Some(clip);

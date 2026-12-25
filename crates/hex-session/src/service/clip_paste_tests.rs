@@ -531,7 +531,7 @@ fn check_live_range_cut(path: &std::path::Path) {
     playing.apply(hex_engine::playback::PlaybackCommand::Play);
     let mut block = [[0.0; 2]; 16];
     playing.render(&mut block).unwrap();
-    // Leave at least 1/64 on each side of both the cut and overwrite.
+    // Leave at least 1/128 on each side of both the cut and overwrite.
     let range = hex_project::TimeRange::new(vec![track], 1_500, 3_000).unwrap();
     let cut = run(&service, Request::CutTimeRange(range));
     assert_eq!(cut.state.project.tracks()[0].clips().len(), 2);

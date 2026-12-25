@@ -681,9 +681,9 @@ fn beats_batch_failure_and_cancel_preserve_the_complete_previous_state() {
 #[test]
 fn queued_legacy_off_import_keeps_overwrite_intent_after_an_unrelated_edit() {
     let files = Files::new();
-    // A 1/64 note at 48 kHz and 120 bpm is 1,500 frames. Both cut
+    // A 1/128 note at 48 kHz and 120 bpm is 750 frames. Both cut
     // remnants must be at least that long. The short import stays whole.
-    const SIDE: usize = 1_500;
+    const SIDE: usize = 750;
     const FRAMES: usize = 2 * SIDE + 8;
     let original = files.wav("original.wav", 48_000, &[8192; FRAMES]);
     let replacement = files.wav("replacement.wav", 48_000, &[-4096; 8]);

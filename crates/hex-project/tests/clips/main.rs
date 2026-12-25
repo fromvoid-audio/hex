@@ -14,4 +14,5 @@ mod clip_paint;
 mod clip_paint_capacity;
 mod clip_selection_edit;
 mod clip_trim;
+mod short_splits;
 mod warp_projection;

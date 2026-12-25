@@ -224,7 +224,7 @@ pub(super) fn trim_drag(track: TrackId, clip: Clip, asset_playback_frames: u64) 
 }
 
 #[test]
-fn trim_stops_at_a_sixty_fourth_note_at_any_zoom_without_growing_short_clips() {
+fn trim_stops_at_the_minimum_length_at_any_zoom_without_growing_short_clips() {
     let (mut editor, track, id) = super::geometry::clip_fixture(48_000);
     let project = editor.project();
     let mut drag = trim_drag(track, project.clip(id).unwrap().clone(), 48_000);

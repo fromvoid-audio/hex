@@ -2621,8 +2621,8 @@ fn duplicate_preserves_touching_musical_clips_with_rounded_beat_overlap() {
 
 #[test]
 fn section_copy_discards_new_slivers_and_keeps_exact_minimum_and_whole_samples() {
-    // At 8 kHz and 120 bpm, one sixty-fourth is exactly 250 frames.
-    for tail in [1, 249, 250] {
+    // At 8 kHz and 120 bpm, the 1/128 minimum is exactly 125 frames.
+    for tail in [1, 124, 125] {
         let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
         for frames in [4_000 + tail, 8] {
             editor
@@ -2652,7 +2652,7 @@ fn section_copy_discards_new_slivers_and_keeps_exact_minimum_and_whole_samples()
         let id = section(&mut editor, "intro", 0, 1);
         let next = section(&mut editor, "tail", 1, 2);
         let before = editor.project().clone();
-        let count = if tail == 250 { 2 } else { 1 };
+        let count = if tail == 125 { 2 } else { 1 };
         for edit in [
             hex_project::SectionCommand::ReorderSectionBefore {
                 section: next,

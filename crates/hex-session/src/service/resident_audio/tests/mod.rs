@@ -1038,7 +1038,7 @@ fn range_copy_reports_source_refusal_only_before_commit() {
             .len(),
         1
     );
-    // Both trims must pass the 1/64 edit floor to exercise sink refusal.
+    // Both trims must pass the 1/128 edit floor to exercise sink refusal.
     let directory = crate::service::service_tests::TestDir::new();
     let path = directory.0.join("trim.wav");
     std::fs::write(

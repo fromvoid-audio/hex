@@ -2273,8 +2273,8 @@ fn clips_to_new_tracks_refuses_bad_anchor_gain_ids_and_track_limit_atomically() 
 }
 
 #[test]
-fn overwrite_removes_only_sub_sixty_fourth_remnants_in_one_history_step() {
-    for offset in [1_499, 1_500] {
+fn overwrite_removes_only_remnants_below_the_minimum_in_one_history_step() {
+    for offset in [749, 750] {
         for direction in [-1, 1] {
             for midi in [false, true] {
                 let mut f = fixture();
@@ -2304,7 +2304,7 @@ fn overwrite_removes_only_sub_sixty_fourth_remnants_in_one_history_step() {
                     .unwrap();
                 assert_eq!(
                     track.clips().len() + track.midi_clips().len(),
-                    if offset == 1_500 { 2 } else { 1 },
+                    if offset == 750 { 2 } else { 1 },
                     "midi {midi} shift {shift}"
                 );
                 assert!(f.editor.undo());

@@ -1094,8 +1094,8 @@ fn check_partial_clamped_pan(cx: &mut TestAppContext, midi: bool, inward: bool) 
     };
     let before_edge = editor.read_with(&visual, |v, _| preview_edge(v));
     let before_view = editor.read_with(&visual, |v, _| v.viewport.unwrap());
-    // At 120 bpm and 48 kHz the editor minimum is 1/16 beat (1,500 frames).
-    let boundary = if inward { 96_000 + 1_500 } else { 192_000 };
+    // At 120 bpm and 48 kHz the editor minimum is 1/32 beat (750 frames).
+    let boundary = if inward { 96_000 + 750 } else { 192_000 };
     let remaining = before_edge.abs_diff(boundary);
     let requested = (before_view.length as f64 * 1.5 * 0.05).round() as u64;
     assert!(
@@ -1124,7 +1124,7 @@ fn check_partial_clamped_pan(cx: &mut TestAppContext, midi: bool, inward: bool) 
         editor.read_with(&visual, |v, _| {
             let drag = v.midi_editor.active_trim_drag.as_ref().unwrap();
             let preview = drag.preview.borrow().unwrap();
-            assert_eq!(preview.length().raw(), BeatTime::ONE.raw() / 16);
+            assert_eq!(preview.length().raw(), hex_project::MIN_CLIP_LENGTH.raw());
             assert_eq!(
                 v.state
                     .as_ref()
@@ -1159,7 +1159,7 @@ fn check_partial_clamped_pan(cx: &mut TestAppContext, midi: bool, inward: bool) 
         if midi {
             assert_eq!(
                 project.midi_clip(clip).unwrap().length().raw(),
-                BeatTime::ONE.raw() / 16
+                hex_project::MIN_CLIP_LENGTH.raw()
             );
         } else {
             let clip = project.clip(clip).unwrap();

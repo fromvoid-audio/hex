@@ -235,7 +235,7 @@ fn direct_arrangement_edits_enforce_the_same_minimum_before_commit() {
     for midi in [false, true] {
         let (editor, track, clip) = fixture(midi);
         let before = editor.project();
-        for frames in [1_499, 1_500] {
+        for frames in [749, 750] {
             let length = BeatTime::from_ratio(frames, 24_000).unwrap();
             let beat = BeatTime::from_raw(beat(2).raw() + length.raw());
             let frame = 48_000 + frames;
@@ -279,10 +279,10 @@ fn direct_arrangement_edits_enforce_the_same_minimum_before_commit() {
                     .with_auto_group_color(true);
                 for request in [command, wrapped] {
                     let result = before.validate_clip_edit_length(&request);
-                    if frames == 1_499 {
+                    if frames == 749 {
                         assert_eq!(
                             result,
-                            Err(Invalid("clip would be shorter than 1/64")),
+                            Err(Invalid("clip would be shorter than 1/128")),
                             "{request:?}"
                         );
                     } else {
@@ -323,7 +323,7 @@ fn edit_admission_keeps_a_whole_short_sample_but_refuses_a_slice() {
     project.validate_clip_edit_length(&placement(128)).unwrap();
     assert_eq!(
         project.validate_clip_edit_length(&placement(127)),
-        Err(Invalid("clip would be shorter than 1/64"))
+        Err(Invalid("clip would be shorter than 1/128"))
     );
 }
 
@@ -332,7 +332,7 @@ fn indirect_cuts_cannot_isolate_a_short_sound() {
     use hex_project::{ClipCommand, ClipSilencePlan, TimeRange};
     let (editor, track, clip) = fixture(false);
     let project = editor.project();
-    for end in [49_499, 49_500] {
+    for end in [48_749, 48_750] {
         let mute = ClipCommand::SetTimeRangeActive {
             range: TimeRange::new(vec![track], 48_000, end).unwrap(),
             active: false,
@@ -346,8 +346,8 @@ fn indirect_cuts_cannot_isolate_a_short_sound() {
         };
         for edit in [mute, remove] {
             let result = project.validate_clip_edit_length(&Command::from(edit));
-            if end == 49_499 {
-                assert_eq!(result, Err(Invalid("clip would be shorter than 1/64")));
+            if end == 48_749 {
+                assert_eq!(result, Err(Invalid("clip would be shorter than 1/128")));
             } else {
                 result.unwrap();
             }

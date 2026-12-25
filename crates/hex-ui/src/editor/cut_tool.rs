@@ -4,7 +4,6 @@
 //! hold. Holding, or clicking while E is down, takes that first split back and
 //! starts cutting. The menu and command palette run the same split action with
 //! no key down, so only a real key press can start a hold.
-use super::edit_cursor::{SHORT_SPLIT, split_too_short};
 use super::{EditorMode, EditorView, clip_selection::ClipSelection, display_error::DisplayError};
 use gpui::{Context, MouseDownEvent, Task, Window};
 use hex_project::{ClipId, SplitTarget, TrackId};
@@ -172,18 +171,10 @@ impl EditorView {
         };
         // Earlier cuts may still be on their way. The worker checks this one
         // against their result, so only judge what is already settled.
-        if !self.edit_pending() {
-            let refused = if frame <= hit.clip_start || frame >= hit.clip_end {
-                Some("no grid line inside the clip here to cut at")
-            } else {
-                split_too_short(cx, &state.project, &[track], Some(hit.clip_id), [frame; 2])
-                    .then_some(SHORT_SPLIT)
-            };
-            if let Some(reason) = refused {
-                self.error = Some(reason.into());
-                cx.notify();
-                return true;
-            }
+        if !self.edit_pending() && (frame <= hit.clip_start || frame >= hit.clip_end) {
+            self.error = Some("no grid line inside the clip here to cut at".into());
+            cx.notify();
+            return true;
         }
         self.cancel_duplicate_chain();
         // Address the track, not the clip: the clip under the pointer may be a
@@ -434,7 +425,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn empty_space_and_short_pieces_are_left_alone(cx: &mut TestAppContext) {
+    fn empty_space_is_left_alone_and_a_short_piece_is_removed(cx: &mut TestAppContext) {
         let mut f = Fixture::new(cx);
         let before = f.history();
         f.key(true);
@@ -443,15 +434,18 @@ mod tests {
         let empty = f.at(110_000, 0.7);
         f.click(empty);
         f.settle();
+        assert_eq!(f.history(), before);
         let edge = f.at(95_500, 0.7);
         f.click(edge);
-        assert!(
-            f.editor
-                .update(&mut f.visual, |v, _| v.error.take())
-                .is_some()
-        );
+        f.settle();
         assert!(f.cuts().is_empty());
-        assert_eq!(f.history(), before);
+        let end = f.editor.read_with(&f.visual, |v, _| {
+            let project = &v.state.as_ref().unwrap().project;
+            let clip = &project.track(f.track).unwrap().clips()[0];
+            clip.start() + clip.duration()
+        });
+        assert!((95_300..95_700).contains(&end), "{end}");
+        assert_eq!(f.history(), (before.0 + 1, 0));
     }
 
     #[gpui::test]

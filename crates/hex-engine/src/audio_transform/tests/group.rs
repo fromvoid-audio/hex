@@ -2356,7 +2356,7 @@ fn grouping_across_silent_repeat_gaps_preserves_every_frame() {
     assert!(expected[1000..1800].iter().any(|sample| *sample != [0.; 2]));
     let track = editor.project().tracks()[0].id();
     let before = editor.project().tracks().to_vec();
-    // Leave more than the 1/64 minimum after the first range.
+    // Leave more than the 1/128 minimum after the first range.
     for end in [2850, 3800] {
         let range = TimeRange::new(vec![track], 900, end).unwrap();
         editor.project().capture_time_range(&range).unwrap();

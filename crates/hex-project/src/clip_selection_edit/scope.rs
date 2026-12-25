@@ -129,6 +129,7 @@ impl Command {
                 | ClipCommand::TrimClipEndBy { clip, .. } => {
                     ClipCommandScope::Geometry { clip: *clip }
                 }
+                ClipCommand::SplitWithoutShortPieces(split) => split.clip_scope(),
                 ClipCommand::DuplicateClip(clip) | ClipCommand::ConvertAudioClipToMidi(clip) => {
                     ClipCommandScope::Geometry { clip: *clip }
                 }

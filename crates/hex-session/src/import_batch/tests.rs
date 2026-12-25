@@ -343,7 +343,7 @@ fn lane_concatenation_uses_converted_lengths_and_existing_overwrite() {
         .flat_map(|t| t.clips())
         .map(|c| (c.start(), c.duration()))
         .collect();
-    // Whole short samples survive. Both generated remnants must meet the 1/64 minimum.
+    // Whole short samples survive. Both generated remnants must meet the 1/128 minimum.
     assert!(intervals.contains(&(1_500, 8)));
     assert!(intervals.contains(&(1_508, 5)));
     assert!(intervals.contains(&(0, 1_500)));
@@ -638,7 +638,7 @@ fn exact_overwrite_fragment_limit_refuses_without_media_or_history_commit() {
         vec![media(48_000, 2, 2)],
         AudioBatchDestination::Track {
             track: id,
-            // Leave two 1/64 remnants, so this edit exceeds the clip limit.
+            // Leave two remnants above the minimum, so this edit exceeds the clip limit.
             start: 1_500,
         },
         &before,

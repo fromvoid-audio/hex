@@ -61,6 +61,7 @@ impl Action {
                 Clip::SplitClip { .. }
                 | Clip::SplitWithAutoFade { .. }
                 | Clip::SplitTracksAtFrame { .. }
+                | Clip::SplitWithoutShortPieces(_)
                 | Clip::SplitTimeRange { .. } => SPLIT_CLIP,
                 Clip::SetAudioClipGain { .. } => "change clip gain",
                 Clip::SetAudioClipPitch { .. } => "change clip pitch",

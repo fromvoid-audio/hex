@@ -5234,7 +5234,7 @@ fn vertical_cursor_drag_skips_hidden_tracks_inside_collapsed_group(cx: &mut Test
 }
 
 #[gpui::test]
-fn split_guards_both_outer_pieces_and_the_selected_middle(cx: &mut TestAppContext) {
+fn splits_near_either_edge_or_with_a_short_middle_are_sent(cx: &mut TestAppContext) {
     cx.update(super::bind_editor_keys);
     for (project, source, _, _) in [audio_project(), midi_project()] {
         let start = if project.track(source).unwrap().clips().is_empty() {
@@ -5242,15 +5242,10 @@ fn split_guards_both_outer_pieces_and_the_selected_middle(cx: &mut TestAppContex
         } else {
             0
         };
-        let (handle, editor) = editor_window(cx, project, Arc::default());
-        let mut visual = VisualTestContext::from_window(handle, cx);
-        visual.run_until_parked();
-        for (from, to) in [
-            (1_499, 1_499),
-            (94_501, 94_501),
-            (24_000, 25_499),
-            (1_500, 1_500),
-        ] {
+        for (from, to) in [(100, 100), (95_900, 95_900), (24_000, 24_100)] {
+            let (handle, editor) = editor_window(cx, project.clone(), Arc::default());
+            let mut visual = VisualTestContext::from_window(handle, cx);
+            visual.run_until_parked();
             editor.update(cx, |view, cx| {
                 view.interaction.edit_cursor = Some(super::edit_cursor::EditCursor::new(
                     Some(source),
@@ -5268,64 +5263,11 @@ fn split_guards_both_outer_pieces_and_the_selected_middle(cx: &mut TestAppContex
             });
             crate::editor::cut_tool::tap_e(&mut visual);
             editor.read_with(cx, |view, _| {
-                assert_eq!(
+                assert!(
                     view.test_probes.last_enqueued_edit.is_some(),
-                    from == 1_500,
                     "cut {from}..{to} on clip starting at {start}"
                 );
             });
         }
     }
-}
-
-#[gpui::test]
-fn midi_split_accepts_rounded_sixty_fourth_and_logs_one_frame_short(cx: &mut TestAppContext) {
-    cx.update(super::bind_editor_keys);
-    let (project, source, _, _) = midi_project();
-    let mut model = Editor::new(project, 8).unwrap();
-    model
-        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
-            beat: BeatTime::from_raw(0),
-            tempo: hex_project::Tempo::new(128_000_000).unwrap(),
-        }))
-        .unwrap();
-    let dir = crate::test_temp::TestTempDir::uncreated("hex-split-diagnostics");
-    let mut log = hex_diagnostics::SessionLog::start(dir.path().to_path_buf()).unwrap();
-    cx.update(|cx| {
-        crate::diagnostics::install_session_log(cx, Ok(log.handle()));
-        crate::diagnostics::install_action_diagnostics(cx, true);
-    });
-    let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
-    let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.run_until_parked();
-    // At 48 kHz and 128 bpm this MIDI clip starts at 22500. A 1/64
-    // spans 1406.25 frames, so its nearest representable cut is 23906.
-    for frame in [23905, 23906] {
-        editor.update(cx, |view, cx| {
-            view.interaction.edit_cursor = Some(super::edit_cursor::EditCursor::new(
-                Some(source),
-                frame,
-                view.project_generation,
-            ));
-            cx.notify();
-        });
-        crate::editor::cut_tool::tap_e(&mut visual);
-        editor.read_with(cx, |view, _| {
-            assert_eq!(
-                view.test_probes.last_enqueued_edit.is_some(),
-                frame == 23906,
-                "frame {frame}"
-            );
-        });
-    }
-    log.shutdown().unwrap();
-    let text = std::fs::read_to_string(log.path()).unwrap();
-    let refusal = text
-        .lines()
-        .find(|line| line.contains("stage=split_refused"))
-        .unwrap();
-    assert!(
-        refusal.contains("start_frame=22500 end_frame=23905 minimum_end_frame=23906"),
-        "{refusal}"
-    );
 }
