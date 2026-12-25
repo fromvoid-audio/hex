@@ -242,13 +242,28 @@ pub(in crate::editor) fn mapped_target_overlay(
         depth_selector,
     } = spec;
     let display = target_drag::displayed_depth(view, target, assigned);
+    let affected = affected_color(&*cx);
     let control = div()
         .id(ElementId::Name(selector.clone().into()))
         .debug_selector(move || selector.clone())
         .absolute()
         .inset_0()
-        .border_1()
-        .border_color(rgb(accent_color))
+        .map(|control| {
+            if display.is_some() {
+                let selector = format!("{depth_selector}-affected");
+                control.border_2().border_color(rgb(affected)).child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .debug_selector(move || selector.clone())
+                        .bg(gpui::Hsla::from(rgb(affected)).opacity(0.18)),
+                )
+            } else {
+                control
+                    .border_1()
+                    .border_color(gpui::Hsla::from(rgb(accent_color)).opacity(0.35))
+            }
+        })
         .children(display.map(|depth| {
             let label = depth_text(depth);
             let selector = format!("{depth_selector}-{label}");
@@ -259,11 +274,48 @@ pub(in crate::editor) fn mapped_target_overlay(
                 .px(px(2.0))
                 .text_size(px(9.0))
                 .bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Background)))
-                .text_color(rgb(accent_color))
+                .text_color(rgb(affected))
                 .debug_selector(move || selector.clone())
                 .child(theme::text(label))
         }));
     target_drag::attach(view, cx, control, target, assigned, revision).into_any_element()
+}
+
+/// Marks what the selected modulator affects, distinct from every other accent
+/// on a device. Targets it could reach but does not only get a faint outline.
+pub(in crate::editor::device_panel) fn affected_color(theme: impl theme::ThemeSource) -> u32 {
+    theme::color_in(theme.active_theme(), theme::PaletteRole::WarmAccent)
+}
+
+/// The parameters of `device` that the selected modulator affects.
+pub(in crate::editor::device_panel) fn affected_parameters(
+    view: &EditorView,
+    device: DeviceId,
+) -> Vec<ParameterId> {
+    let selected = || {
+        let (owner, source) = view.device_panel.mapping_source?;
+        let bank = view.state.as_ref()?.project.device(owner)?.modulation();
+        Some((owner, source, bank))
+    };
+    let Some((owner, source, bank)) = selected() else {
+        return Vec::new();
+    };
+    bank.routes()
+        .iter()
+        .filter(|route| source.owns(route))
+        .filter_map(|route| match route.destination {
+            ModulationDestination::Device {
+                target: DeviceAutomationTarget::Parameter(id),
+                ..
+            } if owner == device => Some(id),
+            ModulationDestination::PeerDevice {
+                device: peer,
+                target: DeviceAutomationTarget::Parameter(id),
+                ..
+            } if peer == device => Some(id),
+            _ => None,
+        })
+        .collect()
 }
 
 pub(super) fn source_accent_color(
