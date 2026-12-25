@@ -284,3 +284,95 @@ fn restart_on_a_device_at_another_rate_reports_a_typed_recoverable_mismatch() {
     drop(backend);
     sink.close();
 }
+
+/// Pulse #16959: a failed edit closed the output silently, so the client kept
+/// the dead endpoint and every restart timed out.
+#[test]
+fn an_output_that_stops_confirming_edits_is_reported_and_restarts() {
+    let _native = native_fixture();
+    let open = || {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            match hex_audio::worker_fixture::open_with_reliable_action_outcomes(48_000) {
+                Ok(opened) => return opened,
+                Err(error) if error == "audio output is open or still shutting down" => {
+                    assert!(Instant::now() < deadline, "prior output did not retire");
+                    std::thread::yield_now();
+                }
+                Err(error) => panic!("{error}"),
+            }
+        }
+    };
+    let service = Service::new(48_000, 16, max_resident_frames()).unwrap();
+    let source = next_source(&service);
+    let context = source.context();
+    let (events, receiver) = mpsc::sync_channel(4);
+    let mut sink = NativeAudioSink::new(events);
+    sink.hooks.lifecycle_status = Some(|| None);
+    let (output, backend) = open();
+    let mut output = Some(output);
+    sink.hooks.output_factory = Some(Box::new(move |_| Ok(output.take())));
+    sink.canonical_changed(source);
+    sink.request_open(Some(48_000), None);
+    sink.poll_open();
+    sink.deliver_open();
+    sink.flush_events();
+    let Ok(EditorAudioEvent::Opened { audio, .. }) = receiver.try_recv() else {
+        panic!("first output");
+    };
+    let first = audio.control.output_identity().unwrap();
+
+    audio
+        .control
+        .status()
+        .unwrap()
+        .device_fault
+        .store(true, std::sync::atomic::Ordering::Release);
+    let error = sink
+        .confirm_resident_edit_publication(
+            context,
+            hex_session::service::ResidentPublicationAcceptance::Submitted {
+                output_identity: first,
+                audio_revision: 7,
+            },
+            "source edit",
+        )
+        .unwrap_err();
+    assert_eq!(error, "source edit lost audio confirmation · restart audio");
+    assert!(audio.control.status().unwrap().output_closing());
+    sink.flush_events();
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(EditorAudioEvent::OutputLost { output_identity }) if output_identity == first
+    ));
+
+    // The client answers with a restart and lets go of the old endpoint only
+    // when it is told to.
+    WorkerAudioSink::restart_audio(&mut sink, context.project_generation, 1).unwrap();
+    sink.flush_events();
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(EditorAudioEvent::OutputReleased { old_output_identity, .. })
+            if old_output_identity == first
+    ));
+    drop(audio);
+    drop(backend);
+    let (output, backend) = open();
+    let mut output = Some(output);
+    sink.hooks.output_factory = Some(Box::new(move |_| Ok(output.take())));
+    sink.poll_open();
+    sink.deliver_open();
+    sink.flush_events();
+    let Ok(EditorAudioEvent::Opened {
+        audio,
+        restart_request: Some(1),
+        ..
+    }) = receiver.try_recv()
+    else {
+        panic!("replacement output");
+    };
+    assert_ne!(audio.control.output_identity(), Some(first));
+    drop(audio);
+    drop(backend);
+    sink.close();
+}

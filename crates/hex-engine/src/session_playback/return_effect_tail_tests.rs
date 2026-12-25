@@ -8,6 +8,9 @@ use hex_lattice_contract::{DeviceTypeId, NativeDeviceMetadata, NativeDeviceState
 use hex_project::{DeviceSnapshot, ReturnId, ReturnTrackSnapshot};
 use std::any::Any;
 
+#[path = "return_effect_tail_tests/group_cut.rs"]
+mod group_cut;
+
 struct HoldDefinition;
 
 #[derive(Clone)]
@@ -1882,7 +1885,7 @@ fn feed_capture_includes_retired_return_tail_once_without_refeeding_it() {
 }
 
 #[test]
-fn detached_track_tail_reaches_group_once_and_unsafe_reparent_refuses() {
+fn detached_track_tail_reaches_group_once() {
     let mut snapshot = prepared_return_project(true, 1.0).snapshot();
     snapshot.tracks[0].content = hex_project::TrackContentSnapshot::Audio(Vec::new());
     snapshot.session = hex_project::SessionSnapshot::default();
@@ -1917,15 +1920,9 @@ fn detached_track_tail_reaches_group_once_and_unsafe_reparent_refuses() {
     }
     let flat = Project::from_snapshot(snapshot).unwrap();
     let table = Arc::new(hex_devices::SineTable::new());
-    let prepare = |grouped_graph: bool| {
-        let mut revision =
-            PreparedRevision::prepare(&flat, &BTreeMap::new(), Arc::clone(&table), None).unwrap();
-        if grouped_graph {
-            revision.test_install_group_graph(grouped);
-        }
-        Arc::new(revision)
-    };
-    let revision = prepare(true);
+    let mut revision = PreparedRevision::prepare(&flat, &BTreeMap::new(), table, None).unwrap();
+    revision.test_install_group_graph(grouped);
+    let revision = Arc::new(revision);
     let mut old = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     old.apply(SessionPlaybackCommand::Play).unwrap();
     old.render(&mut [[0.0; 2]; 1]).unwrap();
@@ -1940,42 +1937,6 @@ fn detached_track_tail_reaches_group_once_and_unsafe_reparent_refuses() {
     old.tails.suffix_starts[0] = 0;
     old.tails.output_active[0] = true;
     old.refresh_detached_tail_group_limit();
-    let mut refused = SessionPlayback::new(prepare(false)).unwrap();
-    assert!(matches!(
-        refused.preview_stream_handoff_with_report(&mut old, 1, None, &mut |_| Ok(())),
-        Err(SessionPlaybackError::GroupTailRoutingBusy)
-    ));
-    assert!(matches!(
-        refused.try_inherit_state_from(&mut old),
-        Err(SessionPlaybackError::GroupTailRoutingBusy)
-    ));
-    assert!(old.tails.groups[0].is_some());
-    let mut changed = Editor::new(grouped.clone(), 8).unwrap();
-    changed
-        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
-            track: group,
-            before: None,
-            state: hex_devices::utility::UTILITY_DEFINITION
-                .default_state()
-                .unwrap(),
-        }))
-        .unwrap();
-    let mut changed_snapshot = changed.project().snapshot();
-    for row in &mut changed_snapshot.tracks {
-        row.kind = hex_project::TrackKind::Ordinary;
-        row.parent_group = None;
-    }
-    let changed_flat = Project::from_snapshot(changed_snapshot).unwrap();
-    let mut changed_revision =
-        PreparedRevision::prepare(&changed_flat, &BTreeMap::new(), Arc::clone(&table), None)
-            .unwrap();
-    changed_revision.test_install_group_graph(changed.project());
-    let mut changed_candidate = SessionPlayback::new(Arc::new(changed_revision)).unwrap();
-    assert!(matches!(
-        changed_candidate.try_inherit_state_from(&mut old),
-        Err(SessionPlaybackError::GroupTailRoutingBusy)
-    ));
-    assert!(old.tails.groups[0].is_some());
     let mut next = SessionPlayback::new(revision).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
     let plan = next

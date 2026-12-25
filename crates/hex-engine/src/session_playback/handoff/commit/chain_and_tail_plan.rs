@@ -140,6 +140,7 @@ impl SessionPlayback {
                 continuous_insert,
                 main_pass_cut,
                 tail_policy,
+                cut_tails: scratch.cut_tails,
                 first_compensation,
                 relocate,
                 hosted_effect_move,

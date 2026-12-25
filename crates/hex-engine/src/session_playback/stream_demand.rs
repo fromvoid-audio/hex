@@ -400,6 +400,7 @@ impl SessionPlayback {
                 cancelled_pending_len: 0,
                 running_audio_restart: false,
                 restarted_midi_chase: false,
+                tail_cuts: TailCuts::default(),
             },
         ))
     }

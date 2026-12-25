@@ -120,7 +120,7 @@ impl NativeAudioSink {
             {
                 // A queued candidate must not install after the editor refuses
                 // its revision. Retire this output before reporting loss.
-                self.relinquish_output();
+                self.lose_output();
                 return Err(format!(
                     "{operation} lost audio confirmation · restart audio"
                 ));
@@ -228,7 +228,7 @@ impl NativeAudioSink {
                     receipt.cancel();
                 }
                 TempoCutStep::RetireStalled(reason) => {
-                    self.relinquish_output();
+                    self.lose_output();
                     return Err(reason.into());
                 }
                 TempoCutStep::Fail(reason) => return Err(reason),

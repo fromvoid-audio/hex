@@ -17,6 +17,7 @@ use chain_and_tail_plan::ChainPlanInput;
 use compensation_plan::CompensationInput;
 use preflight::PreflightInput;
 
+#[derive(Clone, Copy)]
 pub(super) struct PlannedHandoffOptions<'a> {
     pub(super) live: bool,
     pub(super) restart: Restart,
@@ -29,8 +30,8 @@ impl SessionPlayback {
     pub(super) fn inherit_state_planned_once(
         &mut self,
         previous: &mut Self,
-        groups: Option<crate::audio_candidate::groups::Transfer<'_>>,
-        demand: Option<&mut super::stream_demand::HandoffDemand<'_>>,
+        mut groups: Option<crate::audio_candidate::groups::Transfer<'_>>,
+        mut demand: Option<&mut super::stream_demand::HandoffDemand<'_>>,
         options: PlannedHandoffOptions<'_>,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
         let mut scratch = self
@@ -38,13 +39,29 @@ impl SessionPlayback {
             .handoff_scratch
             .take()
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
-        let result = self.inherit_state_planned_with_scratch(
+        scratch.cut_tails = false;
+        let mut result = self.inherit_state_planned_with_scratch(
             previous,
             &mut scratch,
-            groups,
-            demand,
+            groups
+                .as_mut()
+                .map(crate::audio_candidate::groups::Transfer::reborrow),
+            demand.as_deref_mut(),
             options,
         );
+        // A ringing tail must never hold up an edit: reverbs outlast the
+        // publication deadline. This refusal comes before any commit or group
+        // journaling, so plan again without the tails. The owner smooths the
+        // audible join. A further refusal can still restart the graph.
+        if result == Err(SessionPlaybackError::GroupTailRoutingBusy) {
+            scratch.cut_tails = true;
+            result = self
+                .inherit_state_planned_with_scratch(previous, &mut scratch, groups, demand, options)
+                .map(|report| SessionHandoffReport {
+                    tail_cuts: scratch.tails.tail_cuts,
+                    ..report
+                });
+        }
         self.handoff_policy.handoff_scratch = Some(scratch);
         result
     }
@@ -65,7 +82,7 @@ impl SessionPlayback {
             continuation,
             anchor,
         } = options;
-        let preflight = self.preflight_handoff(
+        let mut preflight = self.preflight_handoff(
             previous,
             PreflightInput {
                 has_groups: groups.is_some(),
@@ -77,6 +94,9 @@ impl SessionPlayback {
             },
             &mut scratch.foreign_handoff,
         )?;
+        if scratch.cut_tails && preflight.tail_policy == DeviceEditTailPolicy::Preserve {
+            preflight.tail_policy = DeviceEditTailPolicy::Cut;
+        }
         let comp = self.plan_compensation(
             previous,
             &preflight,

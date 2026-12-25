@@ -25,6 +25,7 @@ impl SessionPlayback {
         let TailBudgetInput {
             hosted_reorder,
             source_transfer,
+            cut_tails,
             ..
         } = input;
         let TailBudgetCounters {
@@ -92,6 +93,11 @@ impl SessionPlayback {
             else {
                 continue;
             };
+            if cut_tails {
+                out.tail_cuts
+                    .add(previous.frames_to_output(Some(old_route.id)));
+                continue;
+            }
             let old_track = previous
                 .revision
                 .arrangement()

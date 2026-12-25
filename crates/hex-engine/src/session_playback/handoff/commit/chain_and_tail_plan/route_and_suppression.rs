@@ -42,6 +42,7 @@ impl RouteAndSuppressionPlan {
                 cancelled_pending: [None; MAX_TRACKS],
                 cancelled_pending_len: 0,
                 restarted_midi_chase: false,
+                tail_cuts: TailCuts::default(),
                 running_audio_restart: false,
             },
             source_changed: false,

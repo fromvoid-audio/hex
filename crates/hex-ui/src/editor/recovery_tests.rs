@@ -1373,6 +1373,55 @@ fn restart_keeps_vst3_capture_open_until_worker_releases_the_output(cx: &mut gpu
     output.publication.close();
 }
 
+/// Pulse #16959: the worker closed the output, and the project could neither
+/// play nor save until Hex was killed.
+#[gpui::test]
+fn a_lost_output_restarts_audio_and_drops_its_pending_restore(cx: &mut gpui::TestAppContext) {
+    let _output_serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    let client = output.take_client().unwrap();
+    let identity = client.output_identity().unwrap();
+    let (_, editor) = super::super::clip_drag_ui_test::editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    editor.update(cx, |view, cx| {
+        view.audio = Some(EditorAudio {
+            control: client,
+            sample_rate: 48_000,
+            label: "lost fixture".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        view.audio_pub.audio_events = receiver;
+        assert!(!view.audio_output_closed());
+        output.publication.close();
+        assert!(view.audio_output_closed());
+        // Neither the seek nor the restore can complete on a closed output.
+        view.audio_pub.pending_seek_ticket = Some(7);
+        assert!(view.seek_pending());
+        view.audio_pub.stopped_playback_restore =
+            Some(crate::editor::audio_admission::StoppedPlaybackRestore::Published(9));
+        sender
+            .send(EditorAudioEvent::OutputLost {
+                output_identity: identity,
+            })
+            .unwrap();
+        assert!(view.poll_editor_audio_events(cx));
+        assert!(view.follow_output_route());
+        assert!(view.audio_pub.pending_restart_request.is_some());
+        assert_eq!(
+            view.status.to_string(),
+            "audio stopped responding · reopening"
+        );
+        assert!(view.audio_pub.stopped_playback_restore.is_none());
+    });
+    drop(backend);
+}
+
 #[gpui::test]
 fn a_changed_output_route_restarts_audio_once_its_guards_allow(cx: &mut gpui::TestAppContext) {
     let _output_serial = hex_audio::worker_fixture::serial_output();

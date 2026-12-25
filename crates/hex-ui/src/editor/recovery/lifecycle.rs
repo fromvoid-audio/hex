@@ -55,7 +55,10 @@ impl EditorView {
             self.error = Some("project is still loading".into());
             return;
         };
-        if self.seek_pending() && self.audio_pub.recovery.generation().is_none() {
+        if self.seek_pending()
+            && !self.audio_output_closed()
+            && self.audio_pub.recovery.generation().is_none()
+        {
             self.error =
                 Some("seek pending · wait for audio or press stop before restarting".into());
             return;
@@ -95,11 +98,18 @@ impl EditorView {
         }
     }
 
-    /// Moves a changed default output route (#4131) through the same recovery
-    /// as restart audio: the cursor is kept and the graph restored, and
-    /// playback stays stopped. Waits without an error while a dialog, load,
-    /// pending seek, restart or recovery is active; drops the request when
-    /// the named output is no longer current.
+    /// The worker closed the output this client still holds. It confirms
+    /// nothing more, so no request may wait for it.
+    pub(in crate::editor) fn audio_output_closed(&self) -> bool {
+        self.audio_status()
+            .is_some_and(hex_audio::prepared::Status::output_closing)
+    }
+
+    /// Moves a lost output or a changed default output route (#4131) through
+    /// the same recovery as restart audio: the cursor is kept and the graph
+    /// restored, and playback stays stopped. Waits without an error while a
+    /// dialog, load, restart, recovery or a seek that can still finish is
+    /// active; drops the request when the named output is no longer current.
     pub(in crate::editor) fn follow_output_route(&mut self) -> bool {
         let Some(identity) = self.audio_pub.route_follow else {
             return false;
@@ -118,16 +128,22 @@ impl EditorView {
             || self.persistence.save_dialog_open
             || self.persistence.export_dialog_open
             || self.state.is_none()
-            || self.seek_pending()
+            || (self.seek_pending() && !self.audio_output_closed())
             || self.audio_pub.recovery.generation().is_some()
             || self.audio_pub.pending_restart_request.is_some()
         {
             return false;
         }
         self.audio_pub.route_follow = None;
+        let lost = self.audio_output_closed();
         self.recover_audio();
         if self.audio_pub.pending_recovery_generation.is_some() {
-            self.status = "audio output changed · reopening".into();
+            self.status = if lost {
+                "audio stopped responding · reopening"
+            } else {
+                "audio output changed · reopening"
+            }
+            .into();
         }
         true
     }
