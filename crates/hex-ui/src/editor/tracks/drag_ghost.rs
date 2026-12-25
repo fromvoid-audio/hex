@@ -316,6 +316,26 @@ pub(super) fn clip_drag_ghost(
     )
 }
 
+/// Shade over the part of a landing preview that replaces existing clips.
+pub(super) fn drop_overlap_shade(
+    theme: impl theme::ThemeSource,
+    viewport: Viewport,
+    (start, end): (u64, u64),
+) -> Div {
+    let length = viewport.length as f64;
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(relative(((start - viewport.start) as f64 / length) as f32))
+        .w(relative(((end - start) as f64 / length) as f32))
+        .bg(rgb(theme::color_in(
+            theme.active_theme(),
+            theme::PaletteRole::Secondary,
+        )))
+        .opacity(0.72)
+}
+
 /// Visible occupied spans under a landing preview. Merge overlapping victims so
 /// the translucent accent has the same intensity everywhere.
 pub(super) fn drop_overlap_spans(

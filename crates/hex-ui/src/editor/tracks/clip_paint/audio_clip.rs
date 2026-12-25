@@ -68,36 +68,13 @@ impl EditorView {
         }
         match source {
             ClipPaintSource::Audio(clip) => {
-                content = content.child(clip_waveform_body(self.audio_clip_body(
+                content = content.children(self.passive_audio_layers(
                     active_theme,
                     state,
-                    AudioClipBodySpec {
-                        clip,
-                        visible: start..end,
-                        grid: None,
-                        ink: theme::waveform_ink_for_fill(fill),
-                    },
-                )));
-                let fade = if clip.audio_edit().is_some() {
-                    crate::editor::waveform::projected_fade_envelope_samples(
-                        clip,
-                        state.project.tempo_map(),
-                        start,
-                        end,
-                        None,
-                    )
-                    .unwrap_or_default()
-                } else {
-                    fade_envelope_samples(clip.retained_fade(), clip.start(), start, end)
-                };
-                if !clip.retained_fade().is_neutral() && fade.len() >= 2 {
-                    content = content.child(clip_fade_layer(
-                        clip.id(),
-                        fade,
-                        self.fade_curve_active(clip.id()),
-                        clip.active(),
-                    ));
-                }
+                    clip,
+                    start..end,
+                    fill,
+                ));
             }
             ClipPaintSource::Midi(clip) => {
                 // A group member is a projected copy; its notes are drawn
@@ -127,6 +104,114 @@ impl EditorView {
             on_backdrop,
             active_theme,
         )))
+    }
+
+    /// The waveform and fade of `clip` for `visible`, in its own timeline frames.
+    /// Shared by every preview that shows a clip, or a part of it, elsewhere.
+    pub(in crate::editor::tracks) fn passive_audio_layers(
+        &self,
+        theme: impl theme::ThemeSource,
+        state: &ViewState,
+        clip: &Clip,
+        visible: std::ops::Range<u64>,
+        fill: u32,
+    ) -> Vec<gpui::AnyElement> {
+        let (start, end) = (visible.start, visible.end);
+        let body = clip_waveform_body(self.audio_clip_body(
+            theme,
+            state,
+            AudioClipBodySpec {
+                clip,
+                visible,
+                grid: None,
+                ink: theme::waveform_ink_for_fill(fill),
+            },
+        ));
+        let mut layers = vec![body.into_any_element()];
+        if clip.retained_fade().is_neutral() {
+            return layers;
+        }
+        let fade = if clip.audio_edit().is_some() {
+            crate::editor::waveform::projected_fade_envelope_samples(
+                clip,
+                state.project.tempo_map(),
+                start,
+                end,
+                None,
+            )
+            .unwrap_or_default()
+        } else {
+            fade_envelope_samples(clip.retained_fade(), clip.start(), start, end)
+        };
+        if fade.len() >= 2 {
+            layers.push(
+                clip_fade_layer(
+                    clip.id(),
+                    fade,
+                    self.fade_curve_active(clip.id()),
+                    clip.active(),
+                )
+                .into_any_element(),
+            );
+        }
+        layers
+    }
+
+    /// The parts of `clip` that stay behind while `moved` is dragged away.
+    pub(in crate::editor::tracks) fn audio_move_residuals(
+        &self,
+        theme: impl theme::ThemeSource,
+        state: &ViewState,
+        track: &Track,
+        clip: &Clip,
+        moved: (u64, u64),
+        timeline: ClipViewTimeline<'_>,
+    ) -> Vec<Div> {
+        let theme = theme.active_theme();
+        let (Some(end), Some(viewport_end)) = (
+            clip.start().checked_add(clip.duration()),
+            timeline.viewport.end(),
+        ) else {
+            return Vec::new();
+        };
+        let track_id = track.id();
+        let active = self.displayed_clip_active(clip.id(), clip.active());
+        let fill = theme::clip_activity_fill(theme, track.color(), clip.flavor(), false, active);
+        time_fragments_outside(clip.start(), end, moved)
+            .into_iter()
+            .flatten()
+            .filter_map(|interval| {
+                passive_audio_fragment(
+                    PassiveFragmentLane {
+                        lane_width: self
+                            .timeline_caches
+                            .drag_lanes
+                            .get(&track_id)
+                            .map_or(0.0, |lane| lane.width),
+                        scale: timeline.scale_factor,
+                        fill,
+                        viewport: timeline.viewport,
+                        viewport_end,
+                        grid: timeline.grid,
+                        header_only: self.track_body_height(track_id)
+                            <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                    },
+                    PassiveAudioClip {
+                        name: clip.name(),
+                        active,
+                        source_interval: interval,
+                        timeline_interval: interval,
+                    },
+                    |visible| self.passive_audio_layers(theme, state, clip, visible, fill),
+                    format!(
+                        "time-move-audio-residual-{}-{}",
+                        track_id.value(),
+                        interval.0
+                    ),
+                    theme,
+                )
+            })
+            .collect()
     }
 
     pub(in crate::editor) fn resolve_audio_waveform_source(

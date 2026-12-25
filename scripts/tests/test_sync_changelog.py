@@ -97,12 +97,22 @@ def _git(root: Path, *args: str) -> str:
     ).strip()
 
 
+def write_notes(root: Path, notes: str) -> None:
+    """Split release notes as `ship` does: the latest in the manual, older ones in the history."""
+    first = notes.index("## what's new in")
+    second = notes.find("## what's new in", first + 1)
+    end = notes.index("# standout features")
+    older = notes[second:end] if second != -1 else ""
+    (root / "docs/release-notes.md").write_text("# what's new in hex\n\n" + older, encoding="utf-8")
+    (root / "docs/manual/manual.md").write_text(notes.replace(older, "") if older else notes, encoding="utf-8")
+
+
 def _init_repo(root: Path, manual_text: str) -> str:
     _git(root, "init", "-q")
     _git(root, "config", "user.name", "Test User")
     _git(root, "config", "user.email", "test@example.invalid")
     (root / "docs/manual").mkdir(parents=True, exist_ok=True)
-    (root / "docs/manual/manual.md").write_text(manual_text, encoding="utf-8")
+    write_notes(root, manual_text)
     _git(root, "add", ".")
     _git(root, "commit", "-qm", "initial release 0.1.0")
     return _git(root, "rev-parse", "HEAD")
@@ -168,7 +178,7 @@ class SyncChangelogTests(unittest.TestCase):
             _git(root, "add", "feature.txt")
             _git(root, "commit", "-qm", "feat: add focal points")
             head_011 = _git(root, "rev-parse", "HEAD")
-            (root / "docs/manual/manual.md").write_text(SAMPLE_MANUAL_V2, encoding="utf-8")
+            write_notes(root, SAMPLE_MANUAL_V2)
 
             update_args = sync_changelog.build_parser().parse_args(
                 ["update", "--version", "0.1.1", "--head", head_011]
@@ -198,12 +208,12 @@ class SyncChangelogTests(unittest.TestCase):
                 "fixed clip boundary de-click fades",
                 "fixed clip boundary de-click fades and transport reset",
             )
-            (root / "docs/manual/manual.md").write_text(drifted, encoding="utf-8")
+            write_notes(root, drifted)
             with self.assertRaisesRegex(sync_changelog.SyncError, "out of date"):
                 sync_changelog.verify_changelog(root, version="0.1.1", head=head_011, require_synced=True)
 
             # Restore manual, commit another change, and verify --require-synced catches stale HEAD.
-            (root / "docs/manual/manual.md").write_text(SAMPLE_MANUAL_V2, encoding="utf-8")
+            write_notes(root, SAMPLE_MANUAL_V2)
             (root / "later.txt").write_text("later\n", encoding="utf-8")
             _git(root, "add", "later.txt")
             _git(root, "commit", "-qm", "later change")

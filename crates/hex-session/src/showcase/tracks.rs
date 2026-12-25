@@ -79,7 +79,7 @@ fn default_instrument(type_id: DeviceTypeId) -> Result<NativeDeviceState, String
     })
 }
 
-fn sculpted_lead_eq() -> Result<NativeDeviceState, String> {
+pub(super) fn sculpted_lead_eq() -> Result<NativeDeviceState, String> {
     let mut settings = EqState::default();
     let nodes = [
         (1, NodeKind::LowCut, 85.0_f32, 0.0_f32, 0.72_f32, 1_u8),
@@ -175,7 +175,7 @@ fn gain_point(bar: u64, gain: f32, outgoing: GainInterpolation) -> Result<GainPo
     })
 }
 
-fn base_track(
+pub(super) fn base_track(
     id: u64,
     name: &str,
     kind: TrackKind,

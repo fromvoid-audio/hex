@@ -237,11 +237,15 @@ class ReleaseTests(unittest.TestCase):
         patch.object(release.notes, "snapshot", side_effect=lambda *a, **k: self.snapshot).start()
         def documentation(root, destination, version, source):
             destination.mkdir()
-            (destination / "hex-manual.html").write_text("<html>" + version + "</html>")
+            site = destination.with_name(destination.name + "-site")
+            site.mkdir()
+            (site / "index.html").write_text(version)
+            release.manual.pack_web(site, destination / release.manual.WEB)
+            release.shutil.rmtree(site)
             (destination / "hex-manual.pdf").write_bytes(b"%PDF-1.7\n/BaseFont /AAAAAA+Ioskeley-Mono\n%%EOF\n")
             manifest = {"schema": 1, "version": version, "source": source,
                         "outputs": {name: release.delivery.sha(destination / name)
-                                    for name in ("hex-manual.html", "hex-manual.pdf")}}
+                                    for name in release.manual.OUTPUTS}}
             (destination / "documentation.json").write_bytes(release.encode(manifest))
             return manifest
         patch.object(release.manual, "build", side_effect=documentation).start()
@@ -678,9 +682,9 @@ class DistributionReceiptTests(unittest.TestCase):
             (resources / name).write_bytes(b"fixture")
             self.receipt[key] = release.delivery.sha(resources / name)
         documents = {"schema": 1, "version": self.receipt["version"], "source": self.receipt["source"], "outputs": {}}
-        for name in ("hex-manual.html", "hex-manual.pdf"):
-            (resources / "manual" / name).write_bytes(b"fixture document")
-            documents["outputs"][name] = release.delivery.sha(resources / "manual" / name)
+        (resources / "manual/hex-manual.pdf").write_bytes(b"fixture document")
+        documents["outputs"] = {"hex-manual.pdf": release.delivery.sha(resources / "manual/hex-manual.pdf"),
+                                "hex-manual-web.tar.gz": "0" * 64}
         (resources / "manual/documentation.json").write_bytes(release.encode(documents))
         self.receipt["documentation_sha256"] = release.delivery.sha(resources / "manual/documentation.json")
         (resources / "release-build.json").write_bytes(release.encode(self.receipt))

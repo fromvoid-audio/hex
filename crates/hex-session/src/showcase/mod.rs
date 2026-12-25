@@ -6,9 +6,14 @@
 //! native devices, gain automation, focal marks, and session scenes. All names
 //! follow hex's lowercase UI convention.
 
+mod gallery;
 mod media;
 mod tracks;
 
+pub use gallery::{
+    GalleryArtifacts, GallerySample, build_gallery_project, gallery_native_reservation,
+    write_gallery_project,
+};
 use hex_devices::{
     limiter::TYPE_ID as LIMITER_TYPE_ID, multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID,
     reverb::REVERB_TYPE_ID,

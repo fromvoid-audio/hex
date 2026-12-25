@@ -14,9 +14,8 @@ mod midi_trim_unit_tests;
 use super::clip_boundary::{BoundaryShell, clip_boundary_shell};
 use super::drag::{self, ClipDrag, ClipPosition, LaneBounds};
 use super::time_move_preview::{
-    PassiveFragmentLane, PassiveMidiClip, clip_fragments_outside, clip_intersection,
-    clip_intersects_exclusions, move_exclusions, passive_audio_fragment, passive_midi_fragment,
-    time_fragments_outside,
+    PassiveAudioClip, PassiveFragmentLane, PassiveMidiClip, clip_intersection, moved_source,
+    passive_audio_fragment, passive_midi_fragment, time_fragments_outside,
 };
 use super::trim::{TrimDrag, loop_handles};
 use super::viewport::Viewport;
@@ -49,7 +48,8 @@ pub(super) use clip_paint::{
 };
 pub(super) use drag_ghost::{ClipDragGhost, alias_drag_badge, clip_waveform_body};
 use drag_ghost::{
-    ClipDragSource, ClipDragSurfaceLayout, drop_overlap_spans, observe_clip_drag_span,
+    ClipDragSource, ClipDragSurfaceLayout, drop_overlap_shade, drop_overlap_spans,
+    observe_clip_drag_span,
 };
 
 pub(super) const TRACK_ROW_HEIGHT: f32 = 2.0 * super::track_layout::HEADER_ONLY_HEIGHT;
@@ -60,6 +60,7 @@ pub(super) const TRACK_HEADER_WIDTH: f32 = TRACK_CONTROLS_WIDTH + 162.0;
 const TRACK_CONTROLS_WIDTH: f32 = 146.0;
 pub(super) const DEFAULT_TRACK_HEADER_WIDTH: f32 = TRACK_HEADER_WIDTH;
 
+#[derive(Clone, Copy)]
 pub(super) struct ClipViewTimeline<'a> {
     pub(super) viewport: Viewport,
     pub(super) grid: &'a std::rc::Rc<[super::musical_time::GridLine]>,

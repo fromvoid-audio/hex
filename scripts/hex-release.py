@@ -385,7 +385,7 @@ def check_payload(directory, plan):
     for name in ("RELEASE-NOTES.md", "TESTING.md"):
         if (directory / "archive-payload" / name).read_bytes() != (app / "Contents/Resources" / name).read_bytes():
             raise Refusal("archive companion notes/checklist differ from sealed app")
-    for name in ("hex-manual.html", "hex-manual.pdf", "documentation.json"):
+    for name in (manual.PDF, "documentation.json"):
         if (directory / "archive-payload" / name).read_bytes() != (app / "Contents/Resources/manual" / name).read_bytes():
             raise Refusal("archive manual differs from sealed app")
     return app
@@ -524,7 +524,9 @@ def package(candidate, *, adopt_release_target=False, reservation=None):
                     shutil.copy2(ROOT / filename, resources / "licenses" / name)
                 for name in ("notes.json", "snapshot.json", "RELEASE-NOTES.md", "TESTING.md"):
                     shutil.copy2(candidate / name, resources / name)
-                shutil.copytree(candidate / "manual", resources / "manual")
+                (resources / "manual").mkdir()
+                for name in (manual.PDF, "documentation.json"):
+                    shutil.copy2(candidate / "manual" / name, resources / "manual" / name)
                 shutil.copy2(ci_report, resources / "local-ci-summary.json")
                 info = {"CFBundleExecutable": "hex", "CFBundleIdentifier": delivery.IDENTITY,
                         "CFBundleName": "hex", "CFBundleDisplayName": "hex", "CFBundlePackageType": "APPL",
@@ -559,7 +561,7 @@ def package(candidate, *, adopt_release_target=False, reservation=None):
         command(["ditto", str(app), str(payload / "hex.app")], candidate / "archive-copy.log")
         for name in ("RELEASE-NOTES.md", "TESTING.md"):
             shutil.copy2(candidate / name, payload / name)
-        for name in ("hex-manual.html", "hex-manual.pdf", "documentation.json"):
+        for name in (manual.PDF, "documentation.json"):
             shutil.copy2(candidate / "manual" / name, payload / name)
         command(["ditto", "-c", "-k", "--keepParent", str(payload), str(pending)], candidate / "archive.log")
         shutil.rmtree(payload)

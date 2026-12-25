@@ -6,7 +6,7 @@ pub(super) struct FallbackClipLane<'a> {
     pub track_id: hex_project::TrackId,
     pub timeline: ClipViewTimeline<'a>,
     pub viewport_end: u64,
-    pub exclusions: [Option<(u64, u64)>; 2],
+    pub moved: Option<(u64, u64)>,
     pub is_committed_edit_view: bool,
 }
 
@@ -23,7 +23,7 @@ impl EditorView {
             track_id,
             timeline,
             viewport_end,
-            exclusions,
+            moved,
             is_committed_edit_view,
         } = lane;
         let ClipViewTimeline {
@@ -65,45 +65,15 @@ impl EditorView {
                 continue;
             }
             let selected_clip = self.clip_is_selected(clip.id());
-            if clip_intersects_exclusions(clip, exclusions) {
-                for fragment in clip_fragments_outside(clip, exclusions, state.project.tempo_map())
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Some(fragment_view) = passive_audio_fragment(
-                        PassiveFragmentLane {
-                            lane_width: self
-                                .timeline_caches
-                                .drag_lanes
-                                .get(&track_id)
-                                .map_or(0.0, |lane| lane.width),
-                            scale: scale_factor,
-                            fill: theme::clip_activity_fill(
-                                active_theme,
-                                track.color(),
-                                fragment.flavor(),
-                                false,
-                                fragment.active(),
-                            ),
-                            viewport,
-                            viewport_end,
-                            grid,
-                            header_only: self.track_body_height(track_id)
-                                <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
-                        },
-                        &fragment,
-                        state.waveforms.get(&fragment.asset()),
-                        std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
-                        format!(
-                            "time-move-audio-residual-{}-{}",
-                            track_id.value(),
-                            fragment.start()
-                        ),
-                        active_theme,
-                    ) {
-                        clip_area = clip_area.children([fragment_view]);
-                    }
-                }
+            if let Some(moved) = moved.filter(|moved| clip_intersection(clip, *moved).is_some()) {
+                clip_area = clip_area.children(self.audio_move_residuals(
+                    active_theme,
+                    state,
+                    track,
+                    clip,
+                    moved,
+                    timeline,
+                ));
                 continue;
             }
             let (body, foreground, notch) = self.clip_view(
@@ -182,18 +152,12 @@ impl EditorView {
             if start >= viewport_end || end <= viewport.start {
                 continue;
             }
-            if exclusions
-                .into_iter()
-                .flatten()
-                .any(|(exclude_start, exclude_end)| exclude_start < end && exclude_end > start)
-            {
-                for (fragment_index, interval) in time_fragments_outside(start, end, exclusions)
+            if let Some(moved) = moved.filter(|(from, to)| *from < end && *to > start) {
+                for (fragment_index, interval) in time_fragments_outside(start, end, moved)
                     .into_iter()
+                    .flatten()
                     .enumerate()
                 {
-                    let Some(interval) = interval else {
-                        continue;
-                    };
                     let fragment = passive_midi_fragment(
                         PassiveFragmentLane {
                             lane_width: self

@@ -10,7 +10,7 @@ use super::{EditorMode, EditorView};
 use gpui::{App, AppContext};
 use hex_session::{
     service::{Request, Service, ViewState},
-    showcase::{ShowcaseArtifacts, write_showcase_project},
+    showcase::{gallery_native_reservation, write_gallery_project, write_showcase_project},
 };
 use std::{
     fs,
@@ -37,6 +37,8 @@ pub enum ScreenshotShowcaseView {
     #[default]
     Arrangement,
     Console,
+    /// One built-in device or modulator from the gallery project.
+    Device,
 }
 
 impl ScreenshotShowcaseView {
@@ -44,8 +46,9 @@ impl ScreenshotShowcaseView {
         match value {
             "arrangement" => Ok(Self::Arrangement),
             "console" => Ok(Self::Console),
+            "device" => Ok(Self::Device),
             _ => Err(format!(
-                "unknown screenshot view '{value}' (expected 'arrangement' or 'console')"
+                "unknown screenshot view '{value}' (expected 'arrangement', 'console' or 'device')"
             )),
         }
     }
@@ -54,6 +57,7 @@ impl ScreenshotShowcaseView {
         match self {
             Self::Arrangement => "arrangement",
             Self::Console => "console",
+            Self::Device => "device",
         }
     }
 }
@@ -65,6 +69,8 @@ pub struct ScreenshotShowcaseConfig {
     pub output_rgba: PathBuf,
     pub meta_file: PathBuf,
     pub view: ScreenshotShowcaseView,
+    /// Gallery type ID pictured by [`ScreenshotShowcaseView::Device`].
+    pub device: Option<String>,
     pub width: f32,
     pub height: f32,
     pub timeout_secs: u64,
@@ -77,6 +83,7 @@ impl ScreenshotShowcaseConfig {
             output_rgba,
             meta_file,
             view: ScreenshotShowcaseView::Arrangement,
+            device: None,
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
             timeout_secs: DEFAULT_TIMEOUT_SECS,
@@ -92,6 +99,9 @@ impl ScreenshotShowcaseConfig {
         }
         if !self.meta_file.is_absolute() {
             return Err("screenshot metadata path must be an absolute path".into());
+        }
+        if (self.view == ScreenshotShowcaseView::Device) != self.device.is_some() {
+            return Err("screenshot device view requires exactly one device type id".into());
         }
         if !self.width.is_finite() || !(MIN_WIDTH..=MAX_WIDTH).contains(&self.width) {
             return Err(format!(
@@ -112,11 +122,42 @@ impl ScreenshotShowcaseConfig {
     }
 }
 
+/// The generated project and the track selected for the picture.
+struct Subject {
+    project_path: PathBuf,
+    selected_track_name: String,
+    total_frames: u64,
+}
+
+impl Subject {
+    fn write(config: &ScreenshotShowcaseConfig, directory: &Path) -> Result<Self, String> {
+        let Some(device) = &config.device else {
+            let artifacts = write_showcase_project(directory)?;
+            return Ok(Self {
+                project_path: artifacts.project_path,
+                selected_track_name: artifacts.selected_track_name.to_owned(),
+                total_frames: artifacts.total_frames,
+            });
+        };
+        let artifacts = write_gallery_project(directory)?;
+        if !artifacts.entries.contains(device) {
+            return Err(format!("unknown gallery device '{device}'"));
+        }
+        Ok(Self {
+            project_path: artifacts.project_path,
+            selected_track_name: device.clone(),
+            total_frames: 1,
+        })
+    }
+}
+
 fn state_has_all_waveforms(state: &ViewState) -> bool {
     state.document_path.is_some()
         && state
             .project
             .assets()
+            // Device-owned samples carry their own overview instead of a clip waveform.
+            .filter(|asset| asset.original_source().is_none())
             .all(|asset| state.waveforms.contains_key(&asset.id()))
 }
 
@@ -135,10 +176,12 @@ pub fn open(
     let settings_dir = config.work_dir.join("settings");
     fs::create_dir_all(&settings_dir)
         .map_err(|error| format!("create isolated screenshot settings: {error}"))?;
-    let artifacts = write_showcase_project(&project_dir)?;
-    let service = Service::new(48_000, 8, 8_000_000).map_err(|error| error.to_string())?;
+    let subject = Subject::write(&config, &project_dir)?;
+    let service =
+        Service::with_native_reservation(48_000, 8, 8_000_000, gallery_native_reservation())
+            .map_err(|error| error.to_string())?;
     service
-        .submit(Request::Open(artifacts.project_path.clone()))
+        .submit(Request::Open(subject.project_path.clone()))
         .map_err(|error| format!("submit showcase project open: {error:?}"))?;
 
     let started = Instant::now();
@@ -170,7 +213,7 @@ pub fn open(
             }
             if let Some(state) = loaded_state.take() {
                 let outcome = cx.update(|cx| {
-                    capture_populated_window(cx, &config, &settings_dir, &artifacts, service, state)
+                    capture_populated_window(cx, &config, &settings_dir, &subject, service, state)
                 });
                 let final_outcome = match outcome {
                     Ok(inner) => inner,
@@ -201,7 +244,7 @@ fn capture_populated_window(
     cx: &mut App,
     config: &ScreenshotShowcaseConfig,
     settings_dir: &Path,
-    artifacts: &ShowcaseArtifacts,
+    subject: &Subject,
     service: Service,
     preloaded_state: Arc<ViewState>,
 ) -> Result<(), String> {
@@ -209,9 +252,12 @@ fn capture_populated_window(
         super::window_lifecycle::editor_window_options_with_size(cx, config.width, config.height);
     let view_mode = config.view;
     let settings_dir = settings_dir.to_path_buf();
-    let selected_track_name = artifacts.selected_track_name;
-    let total_frames = artifacts.total_frames;
+    let selected_track_name = subject.selected_track_name.clone();
+    let total_frames = subject.total_frames;
 
+    if let Some(device) = &config.device {
+        cx.set_global(housing_panels(device));
+    }
     let handle = cx
         .open_window(options, move |window, cx| {
             cx.new(|cx| {
@@ -228,7 +274,9 @@ fn capture_populated_window(
                 view.error = None;
                 view.status = "ready".into();
                 view.mode = match view_mode {
-                    ScreenshotShowcaseView::Arrangement => EditorMode::Arrangement,
+                    ScreenshotShowcaseView::Arrangement | ScreenshotShowcaseView::Device => {
+                        EditorMode::Arrangement
+                    }
                     ScreenshotShowcaseView::Console => EditorMode::Session,
                 };
                 let track_id = view.state.as_ref().and_then(|state| {
@@ -276,6 +324,24 @@ fn capture_populated_window(
     Ok(())
 }
 
+/// Open the side panels that show the pictured modulator. Macros keep their slot
+/// in one panel and their controls in the other.
+fn housing_panels(device: &str) -> hex_widgets::InitialHousingPanels {
+    use hex_devices::modulation::{button, buttons, macro_four, macro_value};
+    let macros = [
+        macro_value::TYPE_ID,
+        macro_four::TYPE_ID,
+        button::TYPE_ID,
+        buttons::TYPE_ID,
+    ]
+    .iter()
+    .any(|type_id| type_id.as_str() == Ok(device));
+    hex_widgets::InitialHousingPanels {
+        macros,
+        modulators: device.starts_with("hex.modulator."),
+    }
+}
+
 fn write_atomic(destination: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = destination
         .parent()
@@ -309,6 +375,18 @@ mod tests {
             Ok(ScreenshotShowcaseView::Console)
         );
         assert!(ScreenshotShowcaseView::parse("mixer").is_err());
+    }
+
+    #[test]
+    fn only_modulator_pictures_open_side_panels() {
+        let panels = |device| {
+            let panels = housing_panels(device);
+            (panels.macros, panels.modulators)
+        };
+        assert_eq!(panels("hex.eq"), (false, false));
+        assert_eq!(panels("hex.modulator.lfo"), (false, true));
+        let macro_id = hex_devices::modulation::macro_value::TYPE_ID;
+        assert_eq!(panels(macro_id.as_str().unwrap()), (true, true));
     }
 
     #[test]
