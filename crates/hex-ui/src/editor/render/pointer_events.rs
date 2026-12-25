@@ -432,7 +432,10 @@ impl EditorView {
                 if !event.modifiers.shift {
                     view.release_loop_shift();
                 }
-                view.cut_command_changed(event.modifiers.platform, cx);
+                if view.interaction.cut_tool.cutting() {
+                    // The grid override moves the cut line.
+                    cx.notify();
+                }
                 view.update_external_audio_target(window, cx);
                 let marker_only =
                     crate::section_input::EditModifiers::from(event.modifiers).marker_only;

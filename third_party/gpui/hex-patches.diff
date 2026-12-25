@@ -3526,19 +3526,20 @@ index d00fbdc..0e5df4b 100644
              dimension: gpu::ViewDimension::D2,
              subresources: &Default::default(),
 diff --git a/src/platform/linux/platform.rs b/src/platform/linux/platform.rs
-index 322f5d7..ba74f97 100644
+index 322f5d7..bdad1ab 100644
 --- a/src/platform/linux/platform.rs
 +++ b/src/platform/linux/platform.rs
-@@ -702,7 +702,7 @@ impl CursorStyle {
+@@ -702,15 +702,17 @@ impl CursorStyle {
          // Based on cursor names from chromium:
          // https://github.com/chromium/chromium/blob/d3069cf9c973dc3627fa75f64085c6a86c8f41bf/ui/base/cursor/cursor_factory.cc#L113
          match self {
 -            CursorStyle::Arrow => &[DEFAULT_CURSOR_ICON_NAME],
 +            CursorStyle::Hidden | CursorStyle::Arrow => &[DEFAULT_CURSOR_ICON_NAME],
              CursorStyle::IBeam => &["text", "xterm"],
-             CursorStyle::Crosshair => &["crosshair", "cross"],
+-            CursorStyle::Crosshair => &["crosshair", "cross"],
++            CursorStyle::Crosshair | CursorStyle::Split => &["crosshair", "cross"],
              CursorStyle::ClosedHand => &["closedhand", "grabbing", "hand2"],
-@@ -710,7 +710,9 @@ impl CursorStyle {
+             CursorStyle::OpenHand => &["openhand", "grab", "hand1"],
              CursorStyle::PointingHand => &["pointer", "hand", "hand2"],
              CursorStyle::ResizeLeft => &["w-resize", "left_side"],
              CursorStyle::ResizeRight => &["e-resize", "right_side"],
@@ -4275,19 +4276,20 @@ index 1ebdda3..9bf8b27 100644
 +    }
 +}
 diff --git a/src/platform/linux/wayland.rs b/src/platform/linux/wayland.rs
-index 487bc9f..504c60c 100644
+index 487bc9f..9de4741 100644
 --- a/src/platform/linux/wayland.rs
 +++ b/src/platform/linux/wayland.rs
-@@ -14,7 +14,7 @@ use crate::CursorStyle;
+@@ -14,15 +14,17 @@ use crate::CursorStyle;
  impl CursorStyle {
      pub(super) fn to_shape(self) -> Shape {
          match self {
 -            CursorStyle::Arrow => Shape::Default,
 +            CursorStyle::Hidden | CursorStyle::Arrow => Shape::Default,
              CursorStyle::IBeam => Shape::Text,
-             CursorStyle::Crosshair => Shape::Crosshair,
+-            CursorStyle::Crosshair => Shape::Crosshair,
++            CursorStyle::Crosshair | CursorStyle::Split => Shape::Crosshair,
              CursorStyle::ClosedHand => Shape::Grabbing,
-@@ -22,7 +22,9 @@ impl CursorStyle {
+             CursorStyle::OpenHand => Shape::Grab,
              CursorStyle::PointingHand => Shape::Pointer,
              CursorStyle::ResizeLeft => Shape::WResize,
              CursorStyle::ResizeRight => Shape::EResize,
@@ -5395,7 +5397,7 @@ index 938db4b..d4db4a6 100644
                              px(native_event.locationInWindow().x as f32),
                              window_height - px(native_event.locationInWindow().y as f32),
 diff --git a/src/platform/mac/platform.rs b/src/platform/mac/platform.rs
-index ee393fbce..2cff5508c 100644
+index ee393fb..5ea954a 100644
 --- a/src/platform/mac/platform.rs
 +++ b/src/platform/mac/platform.rs
 @@ -19,12 +19,12 @@ use cocoa::{
@@ -5453,7 +5455,7 @@ index ee393fbce..2cff5508c 100644
  #[allow(non_upper_case_globals)]
  const NSUTF8StringEncoding: NSUInteger = 4;
  
-@@ -69,6 +78,68 @@ const MAC_PLATFORM_IVAR: &str = "platform";
+@@ -69,12 +78,98 @@ const MAC_PLATFORM_IVAR: &str = "platform";
  static mut APP_CLASS: *const Class = ptr::null();
  static mut APP_DELEGATE_CLASS: *const Class = ptr::null();
  
@@ -5485,6 +5487,7 @@ index ee393fbce..2cff5508c 100644
 +const RIGHT_BRACKET_SVG: &[u8] =
 +    include_bytes!("../../../../../assets/cursors/resize-right-bracket.svg");
 +const LOOP_SVG: &[u8] = include_bytes!("../../../../../assets/cursors/loop.svg");
++const SPLIT_SVG: &[u8] = include_bytes!("../../../../../assets/cursors/split.svg");
 +
 +/// Rasterize the 24-point cursor at 2x, then let NSImage scale it to logical points.
 +fn make_vector_cursor(svg: &[u8]) -> Option<StrongPtr> {
@@ -5519,10 +5522,39 @@ index ee393fbce..2cff5508c 100644
 +    }
 +}
 +
++/// NSApplication drops key releases while Command is down, so a held key would
++/// look pressed forever. Hand those to their window directly.
++extern "C" fn send_event(this: &Object, _: Sel, event: id) {
++    // Compare raw values: AppKit sends event types that NSEventType lacks.
++    const KEY_UP: NSUInteger = 11;
++    unsafe {
++        let kind: NSUInteger = msg_send![event, type];
++        if kind == KEY_UP {
++            let flags: NSUInteger = msg_send![event, modifierFlags];
++            let window: id = msg_send![event, window];
++            if flags & NSEventModifierFlags::NSCommandKeyMask.bits() != 0 && window != nil {
++                let _: () = msg_send![window, sendEvent: event];
++                return;
++            }
++        }
++        let _: () = msg_send![super(this, class!(NSApplication)), sendEvent: event];
++    }
++}
++
  #[ctor]
  unsafe fn build_classes() {
      unsafe {
-@@ -94,6 +165,10 @@ unsafe fn build_classes() {
+         APP_CLASS = {
+             let mut decl = ClassDecl::new("GPUIApplication", class!(NSApplication)).unwrap();
+             decl.add_ivar::<*mut c_void>(MAC_PLATFORM_IVAR);
++            decl.add_method(
++                sel!(sendEvent:),
++                send_event as extern "C" fn(&Object, Sel, id),
++            );
+             decl.register()
+         }
+     };
+@@ -94,6 +189,10 @@ unsafe fn build_classes() {
                  sel!(applicationShouldHandleReopen:hasVisibleWindows:),
                  should_handle_reopen as extern "C" fn(&mut Object, Sel, id, bool),
              );
@@ -5533,7 +5565,7 @@ index ee393fbce..2cff5508c 100644
              decl.add_method(
                  sel!(applicationWillTerminate:),
                  will_terminate as extern "C" fn(&mut Object, Sel, id),
-@@ -168,6 +243,8 @@ pub(crate) struct MacPlatformState {
+@@ -168,6 +267,8 @@ pub(crate) struct MacPlatformState {
      reopen: Option<Box<dyn FnMut()>>,
      on_keyboard_layout_change: Option<Box<dyn FnMut()>>,
      quit: Option<Box<dyn FnMut()>>,
@@ -5542,7 +5574,7 @@ index ee393fbce..2cff5508c 100644
      menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
      validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
      will_open_menu: Option<Box<dyn FnMut()>>,
-@@ -177,6 +254,10 @@ pub(crate) struct MacPlatformState {
+@@ -177,6 +278,11 @@ pub(crate) struct MacPlatformState {
      dock_menu: Option<id>,
      menus: Option<Vec<OwnedMenu>>,
      keyboard_mapper: Rc<MacKeyboardMapper>,
@@ -5550,10 +5582,11 @@ index ee393fbce..2cff5508c 100644
 +    resize_left_bracket_cursor: Option<StrongPtr>,
 +    resize_right_bracket_cursor: Option<StrongPtr>,
 +    loop_cursor: Option<StrongPtr>,
++    split_cursor: Option<StrongPtr>,
  }
  
  impl Default for MacPlatform {
-@@ -186,6 +267,16 @@ impl Default for MacPlatform {
+@@ -186,6 +292,16 @@ impl Default for MacPlatform {
  }
  
  impl MacPlatform {
@@ -5570,7 +5603,7 @@ index ee393fbce..2cff5508c 100644
      pub(crate) fn new(headless: bool) -> Self {
          let dispatcher = Arc::new(MacDispatcher);
  
-@@ -197,6 +288,11 @@ impl MacPlatform {
+@@ -197,6 +313,11 @@ impl MacPlatform {
  
          let keyboard_layout = MacKeyboardLayout::new();
          let keyboard_mapper = Rc::new(MacKeyboardMapper::new(keyboard_layout.id()));
@@ -5582,7 +5615,7 @@ index ee393fbce..2cff5508c 100644
  
          Self(Mutex::new(MacPlatformState {
              headless,
-@@ -209,6 +305,8 @@ impl MacPlatform {
+@@ -209,6 +330,8 @@ impl MacPlatform {
              metadata_pasteboard_type: unsafe { ns_string("zed-metadata") },
              reopen: None,
              quit: None,
@@ -5591,7 +5624,7 @@ index ee393fbce..2cff5508c 100644
              menu_command: None,
              validate_menu_command: None,
              will_open_menu: None,
-@@ -219,6 +317,10 @@ impl MacPlatform {
+@@ -219,6 +342,11 @@ impl MacPlatform {
              on_keyboard_layout_change: None,
              menus: None,
              keyboard_mapper,
@@ -5599,10 +5632,11 @@ index ee393fbce..2cff5508c 100644
 +            resize_left_bracket_cursor,
 +            resize_right_bracket_cursor,
 +            loop_cursor: if headless { None } else { make_vector_cursor(LOOP_SVG) },
++            split_cursor: if headless { None } else { make_vector_cursor(SPLIT_SVG) },
          }))
      }
  
-@@ -711,11 +813,29 @@ impl Platform for MacPlatform {
+@@ -711,11 +839,29 @@ impl Platform for MacPlatform {
          &self,
          options: PathPromptOptions,
      ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
@@ -5632,7 +5666,7 @@ index ee393fbce..2cff5508c 100644
                      panel.setCanChooseDirectories_(options.directories.to_objc());
                      panel.setCanChooseFiles_(options.files.to_objc());
                      panel.setAllowsMultipleSelection_(options.multiple.to_objc());
-@@ -765,13 +885,31 @@ impl Platform for MacPlatform {
+@@ -765,13 +911,31 @@ impl Platform for MacPlatform {
          let directory = directory.to_owned();
          let suggested_name = suggested_name.map(|s| s.to_owned());
          let (done_tx, done_rx) = oneshot::channel();
@@ -5667,7 +5701,7 @@ index ee393fbce..2cff5508c 100644
  
                      if let Some(suggested_name) = suggested_name {
                          let name_string = ns_string(&suggested_name);
-@@ -821,7 +959,11 @@ impl Platform for MacPlatform {
+@@ -821,7 +985,11 @@ impl Platform for MacPlatform {
                          }
                      });
                      let block = block.copy();
@@ -5680,7 +5714,7 @@ index ee393fbce..2cff5508c 100644
                  }
              })
              .detach();
-@@ -875,6 +1017,39 @@ impl Platform for MacPlatform {
+@@ -875,6 +1043,39 @@ impl Platform for MacPlatform {
          self.0.lock().quit = Some(callback);
      }
  
@@ -5720,7 +5754,7 @@ index ee393fbce..2cff5508c 100644
      fn on_reopen(&self, callback: Box<dyn FnMut()>) {
          self.0.lock().reopen = Some(callback);
      }
-@@ -970,17 +1145,35 @@ impl Platform for MacPlatform {
+@@ -970,17 +1171,36 @@ impl Platform for MacPlatform {
                  return;
              }
  
@@ -5730,6 +5764,7 @@ index ee393fbce..2cff5508c 100644
 +                let state = self.0.lock();
 +                match style {
 +                    CursorStyle::Loop => state.loop_cursor.as_ref().map(|cursor| **cursor),
++                    CursorStyle::Split => state.split_cursor.as_ref().map(|cursor| **cursor),
 +                    CursorStyle::Hidden => state.hidden_cursor.as_ref().map(|cursor| **cursor),
 +                    CursorStyle::ResizeLeftBracket => state
 +                        .resize_left_bracket_cursor
@@ -5745,7 +5780,8 @@ index ee393fbce..2cff5508c 100644
 +            let new_cursor: id = bracket_cursor.unwrap_or_else(|| match style {
 +                CursorStyle::Hidden | CursorStyle::Arrow => msg_send![class!(NSCursor), arrowCursor],
                  CursorStyle::IBeam => msg_send![class!(NSCursor), IBeamCursor],
-                 CursorStyle::Crosshair => msg_send![class!(NSCursor), crosshairCursor],
+-                CursorStyle::Crosshair => msg_send![class!(NSCursor), crosshairCursor],
++                CursorStyle::Crosshair | CursorStyle::Split => msg_send![class!(NSCursor), crosshairCursor],
                  CursorStyle::ClosedHand => msg_send![class!(NSCursor), closedHandCursor],
                  CursorStyle::OpenHand => msg_send![class!(NSCursor), openHandCursor],
                  CursorStyle::PointingHand => msg_send![class!(NSCursor), pointingHandCursor],
@@ -5759,7 +5795,7 @@ index ee393fbce..2cff5508c 100644
                  CursorStyle::ResizeColumn => msg_send![class!(NSCursor), resizeLeftRightCursor],
                  CursorStyle::ResizeRow => msg_send![class!(NSCursor), resizeUpDownCursor],
                  CursorStyle::ResizeUp => msg_send![class!(NSCursor), resizeUpCursor],
-@@ -1005,7 +1198,7 @@ impl Platform for MacPlatform {
+@@ -1005,7 +1225,7 @@ impl Platform for MacPlatform {
                  CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
                  CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
                  CursorStyle::None => unreachable!(),
@@ -5768,7 +5804,7 @@ index ee393fbce..2cff5508c 100644
  
              let old_cursor: id = msg_send![class!(NSCursor), currentCursor];
              if new_cursor != old_cursor {
-@@ -1418,6 +1611,36 @@ extern "C" fn should_handle_reopen(this: &mut Object, _: Sel, _: id, has_open_wi
+@@ -1418,6 +1638,36 @@ extern "C" fn should_handle_reopen(this: &mut Object, _: Sel, _: id, has_open_wi
      }
  }
  
@@ -5805,7 +5841,7 @@ index ee393fbce..2cff5508c 100644
  extern "C" fn will_terminate(this: &mut Object, _: Sel, _: id) {
      let platform = unsafe { get_mac_platform(this) };
      let mut lock = platform.0.lock();
-@@ -1536,6 +1759,18 @@ unsafe fn ns_string(string: &str) -> id {
+@@ -1536,6 +1786,18 @@ unsafe fn ns_string(string: &str) -> id {
      unsafe { NSString::alloc(nil).init_str(string).autorelease() }
  }
  
@@ -6449,10 +6485,15 @@ index 9c10dce..57a344a 100644
              touch_phase: TouchPhase::Moved,
          });
 diff --git a/src/platform/windows/util.rs b/src/platform/windows/util.rs
-index af71dfe..c741c0d 100644
+index af71dfe..a2ea336 100644
 --- a/src/platform/windows/util.rs
 +++ b/src/platform/windows/util.rs
-@@ -124,7 +124,10 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
+@@ -120,11 +120,14 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
+     static NO: OnceLock<SafeCursor> = OnceLock::new();
+     let (lock, name) = match style {
+         CursorStyle::IBeam | CursorStyle::IBeamCursorForVerticalLayout => (&IBEAM, IDC_IBEAM),
+-        CursorStyle::Crosshair => (&CROSS, IDC_CROSS),
++        CursorStyle::Crosshair | CursorStyle::Split => (&CROSS, IDC_CROSS),
          CursorStyle::PointingHand | CursorStyle::DragLink => (&HAND, IDC_HAND),
          CursorStyle::ResizeLeft
          | CursorStyle::ResizeRight
@@ -6464,7 +6505,7 @@ index af71dfe..c741c0d 100644
          CursorStyle::ResizeUp
          | CursorStyle::ResizeDown
 diff --git a/src/platform.rs b/src/platform.rs
-index 047a005..8445326 100644
+index 047a005..b30e018 100644
 --- a/src/platform.rs
 +++ b/src/platform.rs
 @@ -1,3 +1,5 @@
@@ -6584,7 +6625,7 @@ index 047a005..8445326 100644
      /// A text input cursor
      /// corresponds to the CSS cursor value `text`
      IBeam,
-@@ -1437,10 +1484,20 @@ pub enum CursorStyle {
+@@ -1437,10 +1484,24 @@ pub enum CursorStyle {
      /// corresponds to the CSS cursor value `e-resize`
      ResizeRight,
  
@@ -6601,6 +6642,10 @@ index 047a005..8445326 100644
 +    /// Repeat/loop editing cursor. macOS caches original circular-arrow artwork;
 +    /// other platforms retain a horizontal resize fallback.
 +    Loop,
++
++    /// Split tool cursor. macOS caches original scissors artwork; other
++    /// platforms use the crosshair.
++    Split,
 +
      /// A resize up cursor
      /// corresponds to the CSS cursor value `n-resize`
