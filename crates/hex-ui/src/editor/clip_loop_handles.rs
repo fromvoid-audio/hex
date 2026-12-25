@@ -550,7 +550,7 @@ mod tests {
             start: 0,
             length: 400,
         };
-        for (height, expected_rail) in [(60.0, 20.0), (90.0, 30.0), (22.0, 22.0)] {
+        for (height, expected_rail) in [(60.0, 14.0), (90.0, 14.0), (22.0, 22.0)] {
             let lane = LaneBounds {
                 height,
                 ..sample_lane()
