@@ -27,8 +27,7 @@ fn negative_step(
     if window.length == 0 || !width.is_finite() || width <= 0.0 {
         return None;
     }
-    let point = project.meter_map().points().first()?;
-    let beat_length = 4 * BeatTime::ONE.raw() / u64::from(point.meter().denominator());
+    let point = *project.meter_map().points().first()?;
     let spacing = if ruler {
         RULER_LABEL_SPACING_PX
     } else {
@@ -41,8 +40,7 @@ fn negative_step(
                 start: 0,
                 length: window.length,
             },
-            BeatTime::ZERO,
-            beat_length,
+            point,
             width,
             spacing,
         )
@@ -68,7 +66,7 @@ fn negative_step(
         MAX_GRID_LINES
     };
     while span / u128::from(step) + 2 > maximum as u128 {
-        step = step.checked_mul(2)?;
+        step = bar_aligned_step(step.checked_mul(2)?, point.meter());
     }
     Some(step)
 }
