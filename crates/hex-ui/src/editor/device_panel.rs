@@ -101,8 +101,9 @@ pub(in crate::editor) fn tick_hovered_meter_isolated(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
 ) -> bool {
+    // Mixer controls follow modulation with the device panel closed too.
+    cx.emit(modulators::live::Tick);
     if view.audio_detail.clip_view_open && view.device_panel.active {
-        cx.emit(modulators::live::Tick);
         for (&device, panel) in &view.device_panel.eq_panels {
             eq_panel::push_live_modulation(view, device, panel, cx);
         }

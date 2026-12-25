@@ -141,3 +141,139 @@ fn eq8_nodes_move_with_modulated_frequency(cx: &mut gpui::TestAppContext) {
     assert_ne!(live[0][0], live[1][0]);
     assert_eq!([live[0][1], live[1][1]], [own[1]; 2]);
 }
+
+/// Map an LFO to `target` of a two-device track, play and stop. The marker
+/// must move while playing, vanish on stop and never create an edit.
+fn assert_marker_follows(
+    cx: &mut gpui::TestAppContext,
+    target: impl Fn(&hex_project::Project) -> MappingTarget,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let utility =
+        || hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
+    let insert = Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
+        name: "modulated".into(),
+        before_track: None,
+        slot: hex_project::TrackDeviceSlot::Effect,
+        state: utility(),
+    });
+    let mut fixture =
+        crate::editor::worker_ui_fixture::open_with_section_support(cx, vec![insert], false, true);
+    let editor = fixture.editor.clone();
+    let project = |view: &EditorView| view.state.as_ref().unwrap().project.clone();
+    let (track, host) = editor.read_with(cx, |view, _| {
+        let project = project(view);
+        let track = &project.tracks()[0];
+        (track.id(), track.devices()[0].id())
+    });
+    let mut settle = |cx: &mut gpui::TestAppContext, revision: u64| {
+        let deadline = crate::test_wait::hang_deadline();
+        while !editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            view.applied_project_revision()
+                .is_some_and(|applied| applied > revision)
+        }) {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            assert!(std::time::Instant::now() < deadline);
+        }
+    };
+    let revision = |view: &EditorView| view.state.as_ref().unwrap().revision;
+    let before = editor.update(cx, |view, _| {
+        let before = revision(view);
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: utility(),
+            },
+        ))));
+        before
+    });
+    settle(cx, before);
+    let mut edit = |cx: &mut gpui::TestAppContext, change| {
+        let before = editor.update(cx, |view, _| {
+            let before = revision(view);
+            submit(view, view.project_generation, before, host, change);
+            before
+        });
+        settle(cx, before);
+    };
+    edit(cx, Edit::Add(SourceChoice::builtin(SourceKind::Lfo)));
+    let (source, target) = editor.read_with(cx, |view, _| {
+        let project = project(view);
+        let source = project.device(host).unwrap().modulation().sources()[0].id;
+        (source, target(&project))
+    });
+    edit(cx, Edit::Map(MappingOutput::main(source), target, 0.5));
+    let mut visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
+    // The app's window keeps live overlays mounted between editor redraws.
+    visual.update(|window, cx| {
+        let editor = editor.clone();
+        window.replace_root(cx, move |_, cx| {
+            crate::editor::playback_subviews::EditorWindowRoot::new(editor, cx)
+        });
+    });
+    let mapped = editor.update(cx, |view, cx| {
+        view.selected_track = Some(track);
+        view.device_panel.active = true;
+        view.audio_detail.clip_view_open = true;
+        view.toggle_play();
+        cx.notify();
+        revision(view)
+    });
+    let mut run = |playing: bool| {
+        let deadline = crate::test_wait::hang_deadline();
+        while fixture.backend.status().unwrap().playing.load(Acquire) != playing {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            editor.update(&mut visual, |view, cx| view.tick(cx));
+            assert!(std::time::Instant::now() < deadline);
+        }
+        for _ in 0..4 {
+            fixture.backend.render(&mut [[0.0; 2]; 512]).unwrap();
+        }
+        editor.update(&mut visual, |view, cx| {
+            super::super::super::tick_hovered_meter_isolated(view, cx);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear());
+        visual.debug_bounds("modulation-live-marker")
+    };
+    let first = run(true).expect("marker while playing");
+    assert_ne!(first, run(true).expect("marker while playing"));
+    editor.update(cx, |view, _| {
+        view.toggle_play();
+    });
+    assert_eq!(run(false), None);
+    assert_eq!(editor.read_with(cx, |view, _| revision(view)), mapped);
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn track_gain_follows_modulation(cx: &mut gpui::TestAppContext) {
+    assert_marker_follows(cx, |project| {
+        MappingTarget::Mixer(MixerModulationTarget::TrackGain(project.tracks()[0].id()))
+    });
+}
+
+#[gpui::test]
+fn track_pan_follows_modulation(cx: &mut gpui::TestAppContext) {
+    assert_marker_follows(cx, |project| {
+        MappingTarget::Mixer(MixerModulationTarget::TrackPan(project.tracks()[0].id()))
+    });
+}
+
+#[gpui::test]
+fn main_gain_follows_modulation(cx: &mut gpui::TestAppContext) {
+    assert_marker_follows(cx, |_| {
+        MappingTarget::Mixer(MixerModulationTarget::MainGain)
+    });
+}
+
+#[gpui::test]
+fn a_control_follows_a_modulator_on_another_device(cx: &mut gpui::TestAppContext) {
+    assert_marker_follows(cx, |project| {
+        let peer = project.tracks()[0].devices()[1].id();
+        MappingTarget::PeerDevice(peer, hex_devices::utility::parameter::GAIN)
+    });
+}
