@@ -28,6 +28,13 @@ fn resident_grouping_publishes_exact_pcm_with_atomic_refusal_history_and_reopen(
     let mut h = ResidentHarness::with_frame_limit(32_768);
     assert!(h.next().error.is_none());
     let (mut applied, _) = h.applied(0);
+    // A fast tempo keeps the shortest allowed clip, 1/128, below these frame counts.
+    h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetProjectTempo {
+            tempo: hex_project::Tempo::new(1_000_000_000).unwrap(),
+        },
+    )));
+    (applied, _) = h.applied(applied);
     let first_path = files.0.join("first.wav");
     fs::rename(files.wav(48_000, 64), &first_path).unwrap();
     let first = h.run(Request::Import(first_path));

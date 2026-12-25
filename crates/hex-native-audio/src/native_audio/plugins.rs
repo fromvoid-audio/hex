@@ -425,7 +425,16 @@ impl Plugins {
                     host
                 });
             }
-            Err(error) => self.unavailable = Some(error),
+            Err(error) => {
+                if let Some(log) = &self.diagnostics {
+                    let _ = log.record_typed(
+                        hex_diagnostics::Level::Warn,
+                        hex_diagnostics::Category::Audio,
+                        &format!("vst3_hosting v=1 stage=unavailable reason={error}"),
+                    );
+                }
+                self.unavailable = Some(error);
+            }
         }
     }
     pub fn wants_profile(&self) -> bool {

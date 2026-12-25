@@ -12,6 +12,8 @@ mod limiter_bypass;
 mod manual_host_gain;
 #[cfg(feature = "allocation-probe")]
 mod midi_output_probe;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod missing_plugin_helpers;
 mod recovery;
 mod release_custody;
 mod resident_authoring;

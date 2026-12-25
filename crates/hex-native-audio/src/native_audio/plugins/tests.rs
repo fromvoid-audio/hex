@@ -23,6 +23,26 @@ mod idle_tests {
     }
 
     #[test]
+    fn missing_plugin_helpers_are_named_in_the_log() {
+        let home = std::env::temp_dir().join(format!("hex-missing-helpers-{}", std::process::id()));
+        let mut log = hex_diagnostics::SessionLog::start(home.join("logs")).unwrap();
+        let mut plugins = Plugins::default();
+        plugins.set_diagnostics(Some(log.handle()));
+        // A test program has no helper packages, like a bare source launch.
+        plugins.initialize_for_home(Some(&home));
+        let reason = plugins.unavailable.clone().expect("no helper packages");
+        log.shutdown().unwrap();
+        let written = std::fs::read_to_string(log.path()).unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(
+            written.contains(&format!(
+                "vst3_hosting v=1 stage=unavailable reason={reason}"
+            )),
+            "{written}"
+        );
+    }
+
+    #[test]
     fn absolute_catalog_configuration_keeps_the_browser_path() {
         let home = std::path::Path::new("/temporary/hex-catalog-fixture");
         let browser =

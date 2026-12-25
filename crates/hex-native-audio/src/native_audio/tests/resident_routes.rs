@@ -310,11 +310,13 @@ fn loaded_resident_library_import_comparison_and_direct_source_requests_are_atom
         sequence: 1,
         value: ParameterValue::Float(0.5),
     }));
-    (applied, _) = h.applied(applied);
-    // Let the 5 ms track-gain transition finish before comparing two
-    // subsequent blocks across the refused request.
-    for _ in 0..4 {
-        h.render();
+    // The gain moves on the playing graph. Let its 5 ms transition finish
+    // before comparing two subsequent blocks across the refused request.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while (h.render()[63][0] - 0.3125 * 0.5 * 0.5).abs() > 1e-3 {
+        assert!(Instant::now() < deadline, "track gain preview not heard");
+        h.pump();
+        std::thread::yield_now();
     }
     let before_pcm = h.render();
     h.refuse.store(true, std::sync::atomic::Ordering::Release);
@@ -324,10 +326,8 @@ fn loaded_resident_library_import_comparison_and_direct_source_requests_are_atom
     assert_eq!(refused.state.project, undo.state.project);
     assert_eq!(refused.state.revision, undo.state.revision);
     assert_eq!(refused.active_device_gesture, preview.active_device_gesture);
-    assert_eq!(
-        refused.device_preview.as_ref().unwrap().identity,
-        preview.device_preview.as_ref().unwrap().identity
-    );
+    // The preview lives on the playing graph, not in a replacement graph.
+    assert!(preview.device_preview.is_none() && refused.device_preview.is_none());
     assert_eq!(
         h.audio
             .as_ref()
@@ -341,7 +341,6 @@ fn loaded_resident_library_import_comparison_and_direct_source_requests_are_atom
     assert_eq!(h.render(), before_pcm);
     h.refuse.store(false, std::sync::atomic::Ordering::Release);
     h.run(Request::device_gesture(GestureRequest::Cancel { key }));
-    (applied, _) = h.applied(applied);
     let extra = h.run(Request::ImportDeviceAsset {
         path,
         cancel: Arc::new(AtomicBool::new(false)),
