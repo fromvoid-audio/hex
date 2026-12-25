@@ -1355,13 +1355,9 @@ fn audio_time_move_preview_masks_overlaps_and_restores_when_cancelled(cx: &mut T
     visual.run_until_parked();
     let source_tail = visual
         .debug_bounds(Box::leak(
-            format!(
-                "time-move-audio-residual-{}-{destination_end}",
-                source.value()
-            )
-            .into_boxed_str(),
+            format!("time-move-audio-residual-{}-48000", source.value()).into_boxed_str(),
         ))
-        .expect("the clip tail after the union of source and destination remains visible");
+        .expect("the part of the clip outside the selection stays drawn under the move");
     let destination = visual
         .debug_bounds(Box::leak(
             format!(
@@ -1374,6 +1370,12 @@ fn audio_time_move_preview_masks_overlaps_and_restores_when_cancelled(cx: &mut T
         .expect("the selected waveform fragment appears at its destination");
     assert!(destination.origin.x > lane.origin.x);
     assert!(source_tail.origin.x > destination.origin.x);
+    let overlap = visual
+        .debug_bounds("time-move-overlap-0")
+        .expect("the covered part of the remaining clip is shaded");
+    assert!((overlap.left() - source_tail.left()).abs() < px(1.0));
+    assert!((overlap.right() - destination.right()).abs() < px(1.0));
+    assert!(visual.debug_bounds("time-move-overlap-1").is_none());
 
     editor.update(cx, |view, cx| {
         assert!(view.update_time_range_move_gesture(target_x, -100.0, true));
@@ -1390,6 +1392,101 @@ fn audio_time_move_preview_masks_overlaps_and_restores_when_cancelled(cx: &mut T
         cx.notify();
     });
     visual.run_until_parked();
+}
+
+#[gpui::test]
+fn a_moved_time_selection_draws_fades_and_keeps_the_clip_under_it(cx: &mut TestAppContext) {
+    let (project, target, _, covered) = audio_project();
+    let mut model = hex_project::Editor::new(project, 8).expect("editor");
+    let hex_project::Created::Imported {
+        track: source,
+        clip: moved,
+        ..
+    } = model
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "moved".into(),
+            path: "moved-missing.wav".into(),
+            sample_rate: 48_000,
+            frames: 96_000,
+        }))
+        .expect("second import")
+    else {
+        panic!("expected an imported track");
+    };
+    for clip in [covered, moved] {
+        let length = model.project().clip(clip).expect("clip").duration();
+        model
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope {
+                    clip,
+                    fade: hex_project::ClipFade::new(length, 0, 20_000, 0).expect("fade"),
+                },
+            ))
+            .expect("fade in");
+    }
+    let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let lanes = [source, target].map(|track| {
+        visual
+            .debug_bounds(Box::leak(
+                format!("arrangement-lane-{}", track.value()).into_boxed_str(),
+            ))
+            .expect("lane")
+    });
+    editor.update(cx, |view, cx| {
+        view.interaction.time_selection = Some(super::time_selection::TimeSelection {
+            anchor_track: Some(source),
+            end_track: Some(source),
+            anchor_frame: 0,
+            end_frame: 48_000,
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.update(cx, |view, cx| {
+        let x = f32::from(lanes[0].left() + lanes[0].size.width * 0.025);
+        let y = |lane: gpui::Bounds<gpui::Pixels>| f32::from(lane.top() + lane.size.height * 0.2);
+        assert!(view.begin_time_range_move_gesture(x, y(lanes[0])));
+        assert!(view.update_time_range_move_gesture(x, y(lanes[1]), false));
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let fragment = visual
+        .debug_bounds(Box::leak(
+            format!(
+                "time-move-audio-fragment-{}-{}",
+                target.value(),
+                moved.value()
+            )
+            .into_boxed_str(),
+        ))
+        .expect("moved part");
+    let fade = visual
+        .debug_bounds(Box::leak(
+            format!("clip-fade-shade-{}", moved.value()).into_boxed_str(),
+        ))
+        .expect("the moved part shows its fade");
+    let header = px(super::clip_name::CLIP_NAME_HEIGHT);
+    let below_header = fade.top() - (fragment.top() + header);
+    assert!(
+        below_header >= px(0.0) && below_header <= px(1.0),
+        "the fade starts under the name and border: {below_header:?}"
+    );
+    let overlap = visual
+        .debug_bounds("time-move-overlap-0")
+        .expect("the covered clip is shaded");
+    assert!((overlap.right() - fragment.right()).abs() < px(1.0));
+    for start in [0, 48_000] {
+        let part = format!("time-move-audio-residual-{}-{start}", target.value());
+        assert!(
+            visual
+                .debug_bounds(Box::leak(part.into_boxed_str()))
+                .is_none(),
+            "the clip under the move is drawn whole, not cut into parts"
+        );
+    }
 }
 
 #[gpui::test]

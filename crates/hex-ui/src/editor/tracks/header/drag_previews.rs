@@ -439,19 +439,8 @@ impl EditorView {
                         .enumerate()
                 {
                     out.push(
-                        div()
+                        drop_overlap_shade(theme, viewport, (start, end))
                             .debug_selector(move || format!("clip-drop-overlap-{index}"))
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(relative(
-                                ((start - viewport.start) as f64 / viewport.length as f64) as f32,
-                            ))
-                            .w(relative(
-                                ((end - start) as f64 / viewport.length as f64) as f32,
-                            ))
-                            .bg(rgb(theme::color_in(theme, theme::PaletteRole::Secondary)))
-                            .opacity(0.72)
                             .into_any_element(),
                     );
                 }

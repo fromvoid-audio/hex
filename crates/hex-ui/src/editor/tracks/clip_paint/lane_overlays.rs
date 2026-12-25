@@ -28,7 +28,7 @@ impl EditorView {
         let move_display = self
             .time_range_move_display()
             .filter(|_| self.time_range_copy_view().is_none());
-        let exclusions = move_exclusions(move_display.as_ref(), track_id, track_index);
+        let moved = moved_source(move_display.as_ref(), track_id);
         let group_owner = self
             .displayed_clip_drag()
             .filter(|d| !d.copy_modifier.get());
@@ -67,7 +67,7 @@ impl EditorView {
                 .borrow_mut()
                 .ensure_current(self.project_generation, &snapshot);
 
-            let has_potential_overlays = exclusions.iter().any(Option::is_some)
+            let has_potential_overlays = moved.is_some()
                 || group.is_some()
                 || self.interaction.clip_name_edit.is_some()
                 || self.interaction.pending_trim.is_some()
@@ -146,7 +146,8 @@ impl EditorView {
                         let has_trim = self
                             .audio_trim_display(track_id, Some(clip.id()))
                             .is_some_and(|(orig, _)| orig.id() == clip.id());
-                        let has_exclusions = clip_intersects_exclusions(clip, exclusions);
+                        let moved_part =
+                            moved.filter(|moved| clip_intersection(clip, *moved).is_some());
                         let has_rename = self.clip_name_is_editing(clip.id());
                         let clip_active = self.displayed_clip_active(clip.id(), clip.active());
                         let has_fade_overlay = clip_active
@@ -165,7 +166,7 @@ impl EditorView {
 
                         if !(has_scope
                             || has_trim
-                            || has_exclusions
+                            || moved_part.is_some()
                             || has_rename
                             || has_fade_overlay
                             || has_gain_overlay)
@@ -173,48 +174,19 @@ impl EditorView {
                             continue;
                         }
                         excluded.push(clip.id());
-                        if has_exclusions {
-                            for fragment in
-                                clip_fragments_outside(clip, exclusions, state.project.tempo_map())
-                                    .into_iter()
-                                    .flatten()
-                            {
-                                if let Some(fragment_view) = passive_audio_fragment(
-                                    PassiveFragmentLane {
-                                        lane_width: self
-                                            .timeline_caches
-                                            .drag_lanes
-                                            .get(&track_id)
-                                            .map_or(0.0, |lane| lane.width),
-                                        scale: scale_factor,
-                                        fill: theme::clip_activity_fill(
-                                            active_theme,
-                                            track.color(),
-                                            fragment.flavor(),
-                                            false,
-                                            fragment.active(),
-                                        ),
-                                        viewport,
-                                        viewport_end,
-                                        grid,
-                                        header_only: self.track_body_height(track_id)
-                                            <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
-                                    },
-                                    &fragment,
-                                    state.waveforms.get(&fragment.asset()),
-                                    std::rc::Rc::clone(
-                                        &self.timeline_caches.waveform_geometry_cache,
-                                    ),
-                                    format!(
-                                        "time-move-audio-residual-{}-{}",
-                                        track_id.value(),
-                                        fragment.start()
-                                    ),
+                        if let Some(moved) = moved_part {
+                            overlays.extend(
+                                self.audio_move_residuals(
                                     active_theme,
-                                ) {
-                                    overlays.push(fragment_view.into_any_element());
-                                }
-                            }
+                                    state,
+                                    track,
+                                    clip,
+                                    moved,
+                                    timeline,
+                                )
+                                .into_iter()
+                                .map(IntoElement::into_any_element),
+                            );
                             continue;
                         }
                         let selected_clip = self.clip_is_selected(clip.id());
@@ -282,25 +254,21 @@ impl EditorView {
                         let has_trim = self
                             .midi_trim_display(track_id, Some(clip.id()))
                             .is_some_and(|(orig, _)| orig.id() == clip.id());
-                        let has_exclusions = exclusions
-                            .into_iter()
-                            .flatten()
-                            .any(|(es, ee)| es < entry.end && ee > entry.start);
+                        let moved_part =
+                            moved.filter(|(from, to)| *from < entry.end && *to > entry.start);
                         let has_rename = self.clip_name_is_editing(clip.id());
-                        if !(has_scope || has_trim || has_exclusions || has_rename) {
+                        if !(has_scope || has_trim || moved_part.is_some() || has_rename) {
                             continue;
                         }
                         excluded.push(clip.id());
-                        if has_exclusions {
+                        if let Some(moved) = moved_part {
                             let active = self.displayed_clip_active(clip.id(), clip.active());
                             for (fragment_index, interval) in
-                                time_fragments_outside(entry.start, entry.end, exclusions)
+                                time_fragments_outside(entry.start, entry.end, moved)
                                     .into_iter()
+                                    .flatten()
                                     .enumerate()
                             {
-                                let Some(interval) = interval else {
-                                    continue;
-                                };
                                 if let Some(fragment) = passive_midi_fragment(
                                     PassiveFragmentLane {
                                         lane_width: self
@@ -498,7 +466,7 @@ impl EditorView {
                 track_id,
                 timeline,
                 viewport_end,
-                exclusions,
+                moved,
                 is_committed_edit_view,
             },
             hides_group_member,
