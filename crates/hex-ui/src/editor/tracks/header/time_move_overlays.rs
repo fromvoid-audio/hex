@@ -104,27 +104,22 @@ impl EditorView {
                         let Some(clip) = source_track.clips().get(i) else {
                             continue;
                         };
-                        let Ok(fragment) = hex_project::preview_clip_fragment_with_tempo(
-                            clip,
-                            selected_start,
-                            selected_end,
-                            destination_start,
-                            state.project.tempo_map(),
-                        ) else {
-                            continue;
-                        };
-
+                        let fill = theme::clip_activity_fill(
+                            theme,
+                            track.color(),
+                            clip.flavor(),
+                            false,
+                            clip.active(),
+                        );
                         passive_audio_fragment(
-                            lane(theme::clip_activity_fill(
-                                theme,
-                                track.color(),
-                                fragment.flavor(),
-                                false,
-                                fragment.active(),
-                            )),
-                            &fragment,
-                            state.waveforms.get(&fragment.asset()),
-                            std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
+                            lane(fill),
+                            PassiveAudioClip {
+                                name: clip.name(),
+                                active: clip.active(),
+                                source_interval: (selected_start, selected_end),
+                                timeline_interval: (destination_start, destination_end),
+                            },
+                            |visible| self.passive_audio_layers(theme, state, clip, visible, fill),
                             format!(
                                 "time-move-audio-fragment-{}-{}",
                                 track_id.value(),
@@ -164,6 +159,28 @@ impl EditorView {
                     out.push(fragment);
                 }
             }
+        }
+        drop(index);
+        if let Some(display) = move_display {
+            // The drop replaces everything under the moved range. Time the move
+            // takes from this track itself is already gone.
+            let destination = (
+                display.destination_start.max(viewport.start),
+                display.destination_end.min(viewport_end),
+            );
+            let covered = drop_overlap_spans(state, track, destination, None);
+            let taken = moved_source(Some(display), track_id).unwrap_or_default();
+            out.extend(
+                covered
+                    .into_iter()
+                    .flat_map(|(start, end)| time_fragments_outside(start, end, taken))
+                    .flatten()
+                    .enumerate()
+                    .map(|(index, span)| {
+                        drop_overlap_shade(theme, viewport, span)
+                            .debug_selector(move || format!("time-move-overlap-{index}"))
+                    }),
+            );
         }
         out
     }

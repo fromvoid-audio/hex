@@ -11,49 +11,15 @@ use hex_project::Clip;
 mod intervals;
 pub(super) use intervals::time_fragments_outside;
 
-pub(super) fn move_exclusions(
+/// The time a move takes away from `track`, or `None` when it copies. Clips under
+/// the destination stay drawn, as they do while a single clip moves over them.
+pub(super) fn moved_source(
     display: Option<&super::time_selection::TimeRangeMoveDisplay<'_>>,
     track: hex_project::TrackId,
-    track_index: usize,
-) -> [Option<(u64, u64)>; 2] {
-    let Some(display) = display else {
-        return [None, None];
-    };
-    let source = (!display.copy_modifier && display.source.tracks().contains(&track))
-        .then_some((display.source.start(), display.source.end()));
-    let destination = (track_index >= display.destination_first_index
-        && track_index <= display.destination_last_index)
-        .then_some((display.destination_start, display.destination_end));
-    [source, destination]
-}
-
-pub(super) fn clip_intersects_exclusions(clip: &Clip, exclusions: [Option<(u64, u64)>; 2]) -> bool {
-    let Some(end) = clip.start().checked_add(clip.duration()) else {
-        return false;
-    };
-    exclusions
-        .into_iter()
-        .flatten()
-        .any(|(start, stop)| start < end && stop > clip.start())
-}
-
-pub(super) fn clip_fragments_outside(
-    clip: &Clip,
-    exclusions: [Option<(u64, u64)>; 2],
-    tempo: &hex_project::TempoMap,
-) -> [Option<Clip>; 3] {
-    let Some(clip_end) = clip.start().checked_add(clip.duration()) else {
-        return [None, None, None];
-    };
-    let intervals = time_fragments_outside(clip.start(), clip_end, exclusions);
-    let mut result = [None, None, None];
-    for (index, interval) in intervals.into_iter().enumerate() {
-        if let Some((start, end)) = interval {
-            result[index] =
-                hex_project::preview_clip_fragment_with_tempo(clip, start, end, start, tempo).ok();
-        }
-    }
-    result
+) -> Option<(u64, u64)> {
+    display
+        .filter(|display| !display.copy_modifier && display.source.tracks().contains(&track))
+        .map(|display| (display.source.start(), display.source.end()))
 }
 
 pub(super) fn clip_intersection(clip: &Clip, interval: (u64, u64)) -> Option<(u64, u64)> {
@@ -74,6 +40,13 @@ pub(super) struct PassiveFragmentLane<'a> {
     pub header_only: bool,
 }
 
+pub(super) struct PassiveAudioClip<'a> {
+    pub name: &'a str,
+    pub active: bool,
+    pub source_interval: (u64, u64),
+    pub timeline_interval: (u64, u64),
+}
+
 pub(super) struct PassiveMidiClip<'a> {
     pub clip_id: hex_project::ClipId,
     pub name: &'a str,
@@ -82,11 +55,13 @@ pub(super) struct PassiveMidiClip<'a> {
     pub timeline_interval: (u64, u64),
 }
 
+/// A passive audio fragment showing the source clip's `source_interval` at
+/// `timeline_interval`. `layers(frames)` draws the visible part, given in the
+/// source clip's own timeline frames, exactly as the clip itself draws it.
 pub(super) fn passive_audio_fragment(
     lane: PassiveFragmentLane<'_>,
-    clip: &Clip,
-    waveform: Option<&std::sync::Arc<hex_session::CachedWaveform>>,
-    cache: std::rc::Rc<super::waveform_geometry::WaveformViewCache>,
+    clip: PassiveAudioClip<'_>,
+    layers: impl FnOnce(std::ops::Range<u64>) -> Vec<gpui::AnyElement>,
     selector: String,
     theme: impl theme::ThemeSource,
 ) -> Option<Div> {
@@ -100,8 +75,14 @@ pub(super) fn passive_audio_fragment(
         grid,
         header_only,
     } = lane;
-    let end = clip.start().checked_add(clip.duration())?;
-    let start = clip.start().max(viewport.start);
+    let PassiveAudioClip {
+        name,
+        active,
+        source_interval,
+        timeline_interval,
+    } = clip;
+    let end = timeline_interval.1;
+    let start = timeline_interval.0.max(viewport.start);
     let stop = end.min(viewport_end);
     if start >= stop || viewport.length == 0 {
         return None;
@@ -111,9 +92,8 @@ pub(super) fn passive_audio_fragment(
     let pixel_width = super::trim::rendered_clip_width(lane_width, width);
     let has_border = hex_widgets::rectangle_border_width(pixel_width) > 0.0;
     let stroke = 1.0 / scale.max(1.0);
-    let color =
-        theme::clip_activity_outline(active_theme, clip.active(), theme::PaletteRole::ClipOutline);
-    let detail_opacity = theme::clip_detail_opacity(clip.active());
+    let color = theme::clip_activity_outline(active_theme, active, theme::PaletteRole::ClipOutline);
+    let detail_opacity = theme::clip_detail_opacity(active);
     let header_selector = format!("{selector}-name");
     let mut content = hex_widgets::rectangle_surface(left as f32, width as f32, pixel_width)
         .left_0()
@@ -133,40 +113,17 @@ pub(super) fn passive_audio_fragment(
             aligned_clip_grid_layer(active_theme, grid, start, stop, stroke, has_border)
                 .map(|grid| grid.opacity(detail_opacity)),
         );
-        let body = if let Some(waveform) = waveform {
-            super::waveform::waveform_view_cached(
-                waveform,
-                clip,
-                start..stop,
-                None,
-                cache,
-                theme::waveform_ink_for_fill(fill),
-            )
-        } else {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .px_1()
-                .text_xs()
-                .text_color(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Muted,
-                )))
-                .child(theme::text("missing media"))
-        };
-        content = content.child(super::tracks::clip_waveform_body(body));
+        let source_start = source_interval.0.checked_add(start - timeline_interval.0)?;
+        let source_end = source_start
+            .checked_add(stop - start)?
+            .min(source_interval.1);
+        if source_start < source_end {
+            content = content.children(layers(source_start..source_end));
+        }
     }
     content = content.child(
-        super::clip_name::passive_name_header(
-            active_theme,
-            clip.name(),
-            fill,
-            clip.active(),
-            has_border,
-        )
-        .debug_selector(move || header_selector.clone()),
+        super::clip_name::passive_name_header(active_theme, name, fill, active, has_border)
+            .debug_selector(move || header_selector.clone()),
     );
     Some(if has_border {
         super::clip_boundary::backdrop_shell(
@@ -345,74 +302,6 @@ pub(super) fn passive_midi_fragment(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use hex_project::{ClipCommand, ClipFade, Command, Created, Editor, Project, TimeRange};
-
-    #[test]
-    fn a_range_dragged_into_a_fade_previews_the_same_cropped_fades_as_the_drop() {
-        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-        let Created::Imported { track, clip, .. } = editor
-            .execute(Command::from(ClipCommand::ImportAudioTrack {
-                name: "fade".into(),
-                path: "fade.wav".into(),
-                sample_rate: 48_000,
-                frames: 96_000,
-            }))
-            .unwrap()
-        else {
-            panic!("import")
-        };
-        let fade = ClipFade::new(96_000, 0, 0, 60_000)
-            .unwrap()
-            .with_curve_laws([ClipFade::DEFAULT_S_CURVE; 2]);
-        editor
-            .execute(Command::from(ClipCommand::SetClipFadeEnvelope {
-                clip,
-                fade,
-            }))
-            .unwrap();
-        let before = editor.project().clone();
-        let source = (0, 12_000);
-        let destination = (60_000, 72_000);
-        let preview = clip_fragments_outside(
-            before.clip(clip).unwrap(),
-            [Some(source), Some(destination)],
-            before.tempo_map(),
-        );
-        editor
-            .execute(Command::from(ClipCommand::MoveTimeRange {
-                range: TimeRange::new(vec![track], source.0, source.1).unwrap(),
-                track,
-                frame: destination.0,
-            }))
-            .unwrap();
-        let shown: Vec<_> = preview
-            .iter()
-            .flatten()
-            .map(|part| (part.start(), part.duration(), part.fade()))
-            .collect();
-        let mut dropped: Vec<_> = editor
-            .project()
-            .track(track)
-            .unwrap()
-            .clips()
-            .iter()
-            .filter(|part| part.start() != destination.0)
-            .map(|part| (part.start(), part.duration(), part.fade()))
-            .collect();
-        dropped.sort_unstable_by_key(|part| part.0);
-        assert_eq!(shown, dropped);
-        assert_eq!(shown.len(), 2);
-        assert!(
-            shown
-                .iter()
-                .all(|(_, _, fade)| fade.out_floor() > 0 || fade.in_floor() > 0)
-        );
-    }
-}
-
 #[cfg(all(test, feature = "ui-test-support"))]
 mod visual_tests {
     use super::*;
@@ -458,9 +347,13 @@ mod visual_tests {
                                 grid: &[],
                                 header_only: self.compact,
                             },
-                            &self.audio,
-                            None,
-                            Rc::new(Default::default()),
+                            PassiveAudioClip {
+                                name: self.audio.name(),
+                                active: true,
+                                source_interval: (0, 96_000),
+                                timeline_interval: (0, 96_000),
+                            },
+                            |_| Vec::new(),
                             "fragment-audio".into(),
                             &*cx,
                         )),
