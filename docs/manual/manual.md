@@ -193,6 +193,8 @@ right-click the play button for **note chase**, which plays long notes that bega
 
 drag across a lane below the clip headers to select time. hold `2` to select time anywhere, even over a header. `y` switches between a time selection and the clips it covers.
 
+drag across the beats in the ruler above the tracks, or in the same ruler below **main**, to select time on every track. click a ruler to move playback there. drag the row of seconds at the top to scrub.
+
 `command+shift` with `c`, `x`, `v`, `d` or `backspace` copies, cuts, pastes, duplicates or deletes time across the whole song. `command+i` inserts silence as long as the time selection.
 
 ## pasting
@@ -234,6 +236,7 @@ a scene is a named section of the song, such as a verse. scenes sit in the lane 
 ## working with scenes
 
 - click in the scene lane and press `e` to split a scene. `command+r` renames it.
+- drag below the scene headers, or across empty time, to select time for scenes only. press `g` to turn empty time into a scene, or to merge the scenes the selection touches. clips stay as they are.
 - drag a scene's header to move that whole section, with its clips, automation and tempo.
 - hold `option` while dragging to copy it. drop it on another scene to replace that one.
 - hold `option+command` while dragging to move only the marker and leave the music.

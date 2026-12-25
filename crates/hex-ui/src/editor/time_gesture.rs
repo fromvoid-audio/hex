@@ -137,10 +137,12 @@ impl EditorView {
             .as_ref()
             .filter(|g| g.tail_press.is_some())
         {
-            return Some((
-                gesture.selection.end_track,
-                self.painted_arrangement_timeline()?,
-            ));
+            let lane = if gesture.ruler_press {
+                self.ruler_range_lane()?
+            } else {
+                self.painted_arrangement_timeline()?
+            };
+            return Some((gesture.selection.end_track, lane));
         }
         if let Some(gesture) = self
             .interaction
@@ -164,7 +166,12 @@ impl EditorView {
             })?;
             return Some((gesture.selection.end_track, lane));
         }
-        if !self.interaction.time_selection_project_scope {
+        let scenes = self
+            .interaction
+            .time_selection_gesture
+            .as_ref()
+            .is_some_and(|gesture| gesture.scenes);
+        if !self.interaction.time_selection_project_scope && !scenes {
             return self
                 .visible_lane_near_y(y)
                 .map(|(track, lane)| (Some(track), lane));

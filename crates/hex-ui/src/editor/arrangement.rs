@@ -423,7 +423,16 @@ impl EditorView {
                 )]);
             let main = self.main_track_row(empty_viewport, grid_data, routing_open, window, cx);
             let returns = self.return_tracks_view(cx);
-            return self.arrangement_surface(upper, returns, main, guide_line, empty_viewport, cx);
+            let bottom_ruler =
+                self.bottom_beat_ruler(empty_viewport, &ruler_ticks, ruler_width, cx);
+            return self.arrangement_surface(
+                upper,
+                returns,
+                main.child(bottom_ruler),
+                guide_line,
+                empty_viewport,
+                cx,
+            );
         }
 
         self.refresh_locators(&locator_state, viewport);
@@ -563,7 +572,15 @@ impl EditorView {
             ));
         let main = self.main_track_row(viewport, grid_data, routing_open, window, cx);
         let returns = self.return_tracks_view(cx);
-        self.arrangement_surface(upper, returns, main, guide_line, viewport, cx)
+        let bottom_ruler = self.bottom_beat_ruler(viewport, &ruler_ticks, ruler_width, cx);
+        self.arrangement_surface(
+            upper,
+            returns,
+            main.child(bottom_ruler),
+            guide_line,
+            viewport,
+            cx,
+        )
     }
 
     /// Paint after the body and Main have measured their current-frame bounds.

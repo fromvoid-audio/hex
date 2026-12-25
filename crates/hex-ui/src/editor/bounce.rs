@@ -428,7 +428,7 @@ impl EditorView {
     fn bounce_time_selection_target(&mut self, merged: bool) -> Result<BounceTarget, &'static str> {
         self.reconcile_arrangement_focus();
         let Some(range) = self.normalized_time_selection() else {
-            return Err("bounce time selection no longer belongs to current tracks");
+            return Err(self.range_without_tracks_reason());
         };
         let Some(state) = &self.state else {
             return Err("bounce time selection no longer belongs to current tracks");

@@ -13,6 +13,7 @@ const HOVER_PREVIEW_OPACITY: f32 = 0.45;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) enum TimelineHoverSurface {
     Ruler,
+    BottomRuler,
     LocatorStrip,
 }
 
@@ -227,6 +228,11 @@ impl EditorView {
             TimelineHoverSurface::Ruler => {
                 ("ruler-hover-cursor-line", "ruler-hover-cursor-marker", true)
             }
+            TimelineHoverSurface::BottomRuler => (
+                "bottom-ruler-hover-cursor-line",
+                "bottom-ruler-hover-cursor-marker",
+                true,
+            ),
             TimelineHoverSurface::LocatorStrip => (
                 "locator-strip-hover-cursor-line",
                 "locator-strip-hover-cursor-marker",

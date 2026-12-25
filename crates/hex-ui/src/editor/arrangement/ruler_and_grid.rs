@@ -1,11 +1,12 @@
 //! Arrangement timeline ruler, beat/bar grid canvas, and vertical loop/edit guides.
 use super::bounds_or_leading_buffer_contains;
+use crate::editor::edit_cursor::TimelineHoverSurface;
 use crate::editor::viewport::Viewport;
 use crate::editor::{EditorView, ViewState};
 use crate::theme;
 use gpui::{
-    Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollWheelEvent,
-    Window, canvas, div, point, prelude::*, px, relative, rgb,
+    App, Bounds, Context, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, ScrollWheelEvent, Window, canvas, div, point, prelude::*, px, relative, rgb,
 };
 
 pub(in crate::editor) const ARRANGEMENT_RULER_HEIGHT: f32 = 19.0;
@@ -20,7 +21,214 @@ fn fitting_label(label: &str, remaining: f32, font_size: f32) -> &str {
     if width <= remaining { label } else { "" }
 }
 
+/// Beat and bar numbers at one height, shared by the rulers above and below.
+fn beat_labels(
+    theme: theme::ActiveTheme,
+    viewport: Viewport,
+    ticks: &[crate::editor::musical_time::RulerTick],
+    width: f32,
+    selector: &'static str,
+    tick_selector: &'static str,
+) -> Div {
+    div()
+        .debug_selector(move || selector.into())
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .children(ticks.iter().filter_map(|tick| {
+            let x = viewport.fraction(tick.frame)?;
+            let frame = tick.frame;
+            let style = theme::ruler_tick_style(
+                theme,
+                tick.emphasis,
+                tick.meter_marker,
+                tick.fragmentary_bar,
+            );
+            let label = fitting_label(&tick.label, (1.0 - x) * width, style.font_size);
+            crate::editor::timeline_strip::ruler_tick(x, label, style).map(|tick_view| {
+                tick_view
+                    .when(label.is_empty(), |tick| tick.pl_0())
+                    .pb_0()
+                    .line_height(px(style.font_size))
+                    .debug_selector(move || format!("{tick_selector}-{frame}"))
+            })
+        }))
+}
+
+fn zoom_on_ruler_wheel(
+    entity: &Entity<EditorView>,
+    event: &ScrollWheelEvent,
+    bounds: Bounds<Pixels>,
+    cx: &mut App,
+) {
+    if !bounds_or_leading_buffer_contains(bounds, event.position) {
+        return;
+    }
+    let delta_y = -f32::from(event.physical_delta().pixel_delta(px(80.0)).y);
+    if !delta_y.is_finite() || delta_y == 0.0 || entity.read(cx).has_blocking_overlay() {
+        return;
+    }
+    cx.stop_propagation();
+    entity.update(cx, |view, cx| {
+        if view.zoom_timeline_wheel_at(
+            event.position.x,
+            f32::from(bounds.origin.x),
+            f32::from(bounds.size.width),
+            delta_y,
+        ) {
+            cx.notify();
+        }
+    });
+}
+
 impl EditorView {
+    /// A press on either ruler. Beats start a project range that seeks when it
+    /// is released in place. Seconds, and beats where no range can start, seek
+    /// at once and keep following the pointer.
+    fn press_timeline_ruler(
+        &mut self,
+        event: &MouseDownEvent,
+        beats: bool,
+        viewport: Viewport,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(bounds) = self.timeline_ruler_bounds() else {
+            return false;
+        };
+        let x = f32::from(event.position.x);
+        let free = event.modifiers.secondary();
+        let started = if event.modifiers.alt {
+            self.begin_ruler_locked_play_start_drag(
+                event.position,
+                event.modifiers,
+                viewport,
+                bounds,
+                cx,
+            )
+        } else {
+            (beats && self.prepare_ruler_time_selection(x, f32::from(event.position.y), free))
+                || self.begin_scrub(x, viewport, bounds, free)
+        };
+        if started {
+            self.focus.focus(window);
+            cx.notify();
+        }
+        started
+    }
+
+    /// The beats of the top ruler again, directly below Main. Moves and
+    /// releases belong to the shared range, seek and play-start gestures, so
+    /// this only starts them.
+    pub(super) fn bottom_beat_ruler(
+        &self,
+        viewport: Viewport,
+        ruler_ticks: &[crate::editor::musical_time::RulerTick],
+        ruler_width: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let entity = cx.entity();
+        let pointer = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let down = entity.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase.bubble()
+                        && event.button == MouseButton::Left
+                        && bounds_or_leading_buffer_contains(bounds, event.position)
+                        && down.update(cx, |view, cx| {
+                            view.press_timeline_ruler(event, true, viewport, window, cx)
+                        })
+                    {
+                        cx.stop_propagation();
+                    }
+                });
+                let hover = entity.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if !phase.capture() {
+                        return;
+                    }
+                    hover.update(cx, |view, cx| {
+                        let surface = TimelineHoverSurface::BottomRuler;
+                        let changed = if event.pressed_button.is_none()
+                            && bounds_or_leading_buffer_contains(bounds, event.position)
+                        {
+                            view.update_timeline_cursor_hover(
+                                surface,
+                                event.position,
+                                bounds,
+                                event.modifiers.secondary(),
+                            )
+                        } else {
+                            view.clear_timeline_cursor_hover(Some(surface))
+                        };
+                        if changed {
+                            cx.notify();
+                        }
+                    });
+                });
+                let wheel = entity.clone();
+                window.on_mouse_event(move |event: &ScrollWheelEvent, phase, _, cx| {
+                    if phase.capture() {
+                        zoom_on_ruler_wheel(&wheel, event, bounds, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let cells = div()
+            .id("bottom-beat-ruler")
+            .debug_selector(|| "bottom-beat-ruler".into())
+            .relative()
+            .h_full()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .cursor_pointer()
+            .tooltip(|_, cx| {
+                cx.new(|_| crate::editor::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Help,
+                    description: "click to seek · drag to select time on every track".into(),
+                })
+                .into()
+            })
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .flex_col()
+                    .child(beat_labels(
+                        active_theme,
+                        viewport,
+                        ruler_ticks,
+                        ruler_width,
+                        "bottom-beat-row",
+                        "bottom-ruler-tick",
+                    )),
+            )
+            .child(pointer)
+            .children(self.timeline_cursor_hover_overlay(
+                TimelineHoverSurface::BottomRuler,
+                viewport,
+                active_theme,
+            ));
+        crate::editor::timeline_strip::ruler_surface(active_theme)
+            .h(px(ARRANGEMENT_RULER_HEIGHT - ELAPSED_ROW_HEIGHT))
+            .debug_selector(|| "arrangement-bottom-ruler".into())
+            .flex()
+            .child(cells)
+            .child(
+                div()
+                    .w(px(self.track_header_width()))
+                    .h_full()
+                    .flex_shrink_0(),
+            )
+    }
+
     pub(super) fn ruler(
         &self,
         state: &ViewState,
@@ -70,28 +278,14 @@ impl EditorView {
                     )
                 }),
             );
-        let beats = div()
-            .debug_selector(|| "arrangement-beat-row".into())
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .children(ruler_ticks.iter().filter_map(|tick| {
-                let x = viewport.fraction(tick.frame)?;
-                let style = theme::ruler_tick_style(
-                    active_theme,
-                    tick.emphasis,
-                    tick.meter_marker,
-                    tick.fragmentary_bar,
-                );
-                let label = fitting_label(&tick.label, (1.0 - x) * ruler_width, style.font_size);
-                crate::editor::timeline_strip::ruler_tick(x, label, style).map(|tick_view| {
-                    tick_view
-                        .when(label.is_empty(), |tick| tick.pl_0())
-                        .pb_0()
-                        .line_height(px(style.font_size))
-                        .debug_selector(move || format!("ruler-tick-{}", tick.frame))
-                })
-            }));
+        let beats = beat_labels(
+            active_theme,
+            viewport,
+            ruler_ticks,
+            ruler_width,
+            "arrangement-beat-row",
+            "ruler-tick",
+        );
         let labels = div()
             .overflow_hidden()
             .absolute()
@@ -114,7 +308,8 @@ impl EditorView {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Help,
                     description: shortcut!(
-                        "drag to seek · ",
+                        "click to seek · drag beats to select time on every track · \
+                         drag seconds to scrub · ",
                         option,
                         "-click or drag to lock play start · hold ",
                         cmd,
@@ -151,32 +346,9 @@ impl EditorView {
                             return;
                         }
                         let started = mouse_entity.update(cx, |view, cx| {
-                            if event.modifiers.alt {
-                                if view.begin_ruler_locked_play_start_drag(
-                                    event.position,
-                                    event.modifiers,
-                                    seek_viewport,
-                                    bounds,
-                                    cx,
-                                ) {
-                                    view.focus.focus(window);
-                                    cx.notify();
-                                    true
-                                } else {
-                                    false
-                                }
-                            } else if view.begin_scrub(
-                                f32::from(event.position.x),
-                                seek_viewport,
-                                bounds,
-                                event.modifiers.secondary(),
-                            ) {
-                                view.focus.focus(window);
-                                cx.notify();
-                                true
-                            } else {
-                                false
-                            }
+                            let beats =
+                                f32::from(event.position.y - bounds.origin.y) >= ELAPSED_ROW_HEIGHT;
+                            view.press_timeline_ruler(event, beats, seek_viewport, window, cx)
                         });
                         if started {
                             cx.stop_propagation();
@@ -216,14 +388,14 @@ impl EditorView {
                                         && bounds_or_leading_buffer_contains(bounds, event.position)
                                     {
                                         view.update_timeline_cursor_hover(
-                                            crate::editor::edit_cursor::TimelineHoverSurface::Ruler,
+                                            TimelineHoverSurface::Ruler,
                                             event.position,
                                             bounds,
                                             event.modifiers.secondary(),
                                         )
                                     } else {
                                         view.clear_timeline_cursor_hover(Some(
-                                            crate::editor::edit_cursor::TimelineHoverSurface::Ruler,
+                                            TimelineHoverSurface::Ruler,
                                         ))
                                     };
                                     (scrub_lost, scrub_lost || hover_changed)
@@ -266,33 +438,9 @@ impl EditorView {
                     });
                     let wheel_entity = entity.clone();
                     window.on_mouse_event(move |event: &ScrollWheelEvent, phase, _, cx| {
-                        if !phase.capture()
-                            || !bounds_or_leading_buffer_contains(bounds, event.position)
-                        {
-                            return;
+                        if phase.capture() {
+                            zoom_on_ruler_wheel(&wheel_entity, event, bounds, cx);
                         }
-                        let delta_y = -f32::from(event.physical_delta().pixel_delta(px(80.0)).y);
-                        if !delta_y.is_finite() || delta_y == 0.0 {
-                            return;
-                        }
-                        let view = wheel_entity.read(cx);
-                        if view.has_blocking_overlay() {
-                            return;
-                        }
-                        cx.stop_propagation();
-                        wheel_entity.update(cx, |view, cx| {
-                            if view.has_blocking_overlay() {
-                                return;
-                            }
-                            if view.zoom_timeline_wheel_at(
-                                event.position.x,
-                                f32::from(bounds.origin.x),
-                                f32::from(bounds.size.width),
-                                delta_y,
-                            ) {
-                                cx.notify();
-                            }
-                        });
                     });
                 },
             )
@@ -302,7 +450,7 @@ impl EditorView {
             .left_0()
             .right_0()])
             .children(self.timeline_cursor_hover_overlay(
-                crate::editor::edit_cursor::TimelineHoverSurface::Ruler,
+                TimelineHoverSurface::Ruler,
                 viewport,
                 active_theme,
             ))

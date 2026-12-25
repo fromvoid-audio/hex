@@ -59,7 +59,7 @@ impl EditorView {
             return false;
         }
         let Some(range) = self.content_time_selection() else {
-            self.error = Some("time selection no longer belongs to current tracks".into());
+            self.error = Some(self.range_without_tracks_reason().into());
             return true;
         };
         if self.time_duplicate_input_blocked() {

@@ -71,10 +71,10 @@ fn arrangement_export_end_frame(project: &hex_project::Project) -> u64 {
 /// full-arrangement content range so whole-project export succeeds cleanly.
 fn resolve_export_range(
     project: Option<&hex_project::Project>,
-    selection: Option<&hex_project::TimeRange>,
+    selection: Option<(u64, u64)>,
 ) -> (u64, Option<u64>) {
-    if let Some(range) = selection {
-        return (range.start(), Some(range.end() - range.start()));
+    if let Some((start, end)) = selection {
+        return (start, Some(end - start));
     }
     if let Some(project) = project
         && has_unbounded_export_tail(project)
@@ -141,11 +141,9 @@ impl EditorView {
         self.persistence.export_dialog_open = true;
         // The selection is canonical frame timing, captured when requesting
         // the dialog. A time highlight never silently changes output scope.
-        let range = self.normalized_time_selection();
-        let (start, frames) = resolve_export_range(
-            self.state().map(|state| state.project.as_ref()),
-            range.as_ref(),
-        );
+        let range = self.selected_time_span();
+        let (start, frames) =
+            resolve_export_range(self.state().map(|state| state.project.as_ref()), range);
         let project_sample_rate = self
             .state()
             .map_or(48_000, |state| state.project.sample_rate());
@@ -614,7 +612,7 @@ mod status_tests {
         // Explicit time selection always wins.
         let sel = hex_project::TimeRange::new(vec![track], 12_000, 36_000).unwrap();
         assert_eq!(
-            resolve_export_range(Some(model.project()), Some(&sel)),
+            resolve_export_range(Some(model.project()), Some((sel.start(), sel.end()))),
             (12_000, Some(24_000))
         );
 

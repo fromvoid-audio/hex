@@ -90,6 +90,39 @@ impl EditorView {
             .then_some(id)
     }
 
+    /// The time of a range drawn in Main, which selects scenes and no tracks.
+    pub(in crate::editor) fn scene_time_range(&self) -> Option<(u64, u64)> {
+        let selection = self.interaction.time_selection?;
+        (!self.interaction.time_selection_project_scope
+            && selection.anchor_track.is_none()
+            && selection.end_track.is_none()
+            && selection.anchor_frame != selection.end_frame)
+            .then(|| {
+                (
+                    selection.anchor_frame.min(selection.end_frame),
+                    selection.anchor_frame.max(selection.end_frame),
+                )
+            })
+    }
+
+    /// The selected time for commands that need a span and no track content,
+    /// such as Play, loop, zoom and export.
+    pub(in crate::editor) fn selected_time_span(&self) -> Option<(u64, u64)> {
+        self.scene_time_range().or_else(|| {
+            self.normalized_time_selection()
+                .map(|range| (range.start(), range.end()))
+        })
+    }
+
+    /// Why a track command cannot use the current range.
+    pub(in crate::editor) fn range_without_tracks_reason(&self) -> &'static str {
+        if self.scene_time_range().is_some() {
+            "this range selects scenes · drag a beat ruler to select time on every track"
+        } else {
+            "time selection no longer belongs to current tracks"
+        }
+    }
+
     pub(in crate::editor) fn group_edit_tracks(&self, group: TrackId) -> Option<Vec<TrackId>> {
         let project = &self.state.as_ref()?.project;
         let span = project.track_hierarchy().ok()?.row(group)?.subtree_range();
@@ -242,14 +275,9 @@ impl EditorView {
         };
         let mute_brush = self.interaction.mute_brush_key_held;
         let extend = extend && !mute_brush;
-        let anchor = self.time_selection_cursor_anchor(extend).or_else(|| {
-            self.interaction.edit_cursor.filter(|cursor| {
-                extend
-                    && self.interaction.time_selection_project_scope
-                    && cursor.track.is_none()
-                    && cursor.generation == self.project_generation
-            })
-        });
+        let anchor = self
+            .time_selection_cursor_anchor(extend)
+            .or_else(|| extend.then(|| self.project_point_cursor()).flatten());
         let main_lane_click_beat = (!extend && !self.arrangement_range_override_held())
             .then(|| self.section_pointer(x, y, free))
             .flatten();
@@ -281,6 +309,8 @@ impl EditorView {
             moved: anchor.is_some(),
             tail_press: None,
             locator_strip_press: false,
+            ruler_press: false,
+            scenes: !mute_brush,
             main_lane_click_beat,
             pointer_x: x,
             pointer_y: y,
@@ -289,7 +319,47 @@ impl EditorView {
             last_tick: Instant::now(),
         });
         self.selected_clip = None;
+        if anchor.is_some() && !mute_brush {
+            self.enter_scene_range(selection);
+        }
         true
+    }
+
+    /// Keep only the time of a range drawn in Main. Without tracks no clip,
+    /// automation or track command can reach ordinary content through it.
+    fn enter_scene_range(&mut self, selection: TimeSelection) {
+        let selection = TimeSelection {
+            anchor_track: None,
+            end_track: None,
+            ..selection
+        };
+        self.interaction.time_selection_project_scope = false;
+        self.interaction.time_selection = Some(selection);
+        if let Some(gesture) = self.interaction.time_selection_gesture.as_mut() {
+            gesture.selection = selection;
+        }
+        self.interaction.edit_cursor = Some(EditCursor {
+            track: None,
+            frame: selection.anchor_frame,
+            generation: self.project_generation,
+            pulse_color: super::super::edit_cursor::UNRESOLVED_PULSE_COLOR,
+            pulse_started: Instant::now(),
+        });
+        self.interaction.edit_cursor_in_selected_clip = None;
+        self.interaction.loop_start_over_clip = None;
+        self.clear_track_context_for_range();
+        self.device_panel.main_selected = Some(self.project_generation);
+    }
+
+    /// A range that no single track owns leaves no track or clip selected.
+    fn clear_track_context_for_range(&mut self) {
+        self.selected_clip = None;
+        self.selected_track = None;
+        self.session_grid.focused_return = None;
+        self.device_panel.main_selected = None;
+        self.audio_detail.detail_context = None;
+        self.tracks.selection = Default::default();
+        self.cancel_midi_note_gesture();
     }
 
     pub(in super::super) fn begin_locator_strip_time_selection_gesture(
@@ -414,6 +484,8 @@ impl EditorView {
             moved: anchor.is_some(),
             tail_press: None,
             locator_strip_press: true,
+            ruler_press: false,
+            scenes: false,
             main_lane_click_beat: None,
             pointer_x: x,
             pointer_y: y,
@@ -421,13 +493,7 @@ impl EditorView {
             mute_brush,
             last_tick: Instant::now(),
         });
-        self.selected_clip = None;
-        self.selected_track = None;
-        self.session_grid.focused_return = None;
-        self.device_panel.main_selected = None;
-        self.audio_detail.detail_context = None;
-        self.tracks.selection = Default::default();
-        self.cancel_midi_note_gesture();
+        self.clear_track_context_for_range();
         true
     }
 
@@ -437,6 +503,46 @@ impl EditorView {
         y: f32,
         lane: super::super::drag::LaneBounds,
         free: bool,
+    ) -> bool {
+        self.prepare_project_range(x, y, lane, free, false)
+    }
+
+    /// Both beat rulers draw the same project range on the top ruler's
+    /// projection. Returns false when a range cannot start, so the press can
+    /// still seek.
+    pub(in super::super) fn prepare_ruler_time_selection(
+        &mut self,
+        x: f32,
+        y: f32,
+        free: bool,
+    ) -> bool {
+        let Some(lane) = self.ruler_range_lane() else {
+            return false;
+        };
+        if !self.prepare_project_range(x, y, lane, free, true) {
+            return false;
+        }
+        self.clear_timeline_cursor_hover(None);
+        true
+    }
+
+    pub(in super::super) fn ruler_range_lane(&self) -> Option<super::super::drag::LaneBounds> {
+        let bounds = self.timeline_ruler_bounds()?;
+        Some(super::super::drag::LaneBounds {
+            left: f32::from(bounds.origin.x),
+            width: f32::from(bounds.size.width),
+            top: f32::from(bounds.origin.y),
+            height: f32::from(bounds.size.height),
+        })
+    }
+
+    fn prepare_project_range(
+        &mut self,
+        x: f32,
+        y: f32,
+        lane: super::super::drag::LaneBounds,
+        free: bool,
+        ruler_press: bool,
     ) -> bool {
         if !self.range_input_available()
             || self.interaction.time_selection_gesture.is_some()
@@ -478,11 +584,13 @@ impl EditorView {
             moved: false,
             tail_press: Some((x, y)),
             locator_strip_press: false,
+            ruler_press,
+            scenes: false,
             main_lane_click_beat: None,
             pointer_x: x,
             pointer_y: y,
             free_modifier: free,
-            mute_brush: self.interaction.mute_brush_key_held,
+            mute_brush: !ruler_press && self.interaction.mute_brush_key_held,
             last_tick: Instant::now(),
         });
         true
@@ -672,11 +780,19 @@ impl EditorView {
             return false;
         };
         let next = TimeSelection {
-            end_track: track,
+            // The first move of a Main press turns it into a scene range.
+            anchor_track: gesture.selection.anchor_track.filter(|_| !gesture.scenes),
+            end_track: track.filter(|_| !gesture.scenes),
             end_frame: frame,
             ..gesture.selection
         };
-        if next == gesture.selection {
+        if (next.anchor_frame, next.end_frame, next.end_track)
+            == (
+                gesture.selection.anchor_frame,
+                gesture.selection.end_frame,
+                gesture.selection.end_track.filter(|_| !gesture.scenes),
+            )
+        {
             self.interaction.time_selection_gesture = Some(gesture);
             return false;
         }
@@ -693,6 +809,10 @@ impl EditorView {
                 pulse_started: Instant::now(),
             });
             self.interaction.edit_cursor_in_selected_clip = None;
+            if gesture.ruler_press {
+                self.interaction.loop_start_over_clip = None;
+                self.clear_track_context_for_range();
+            }
         }
         gesture.selection = next;
         gesture.moved = true;
@@ -702,7 +822,11 @@ impl EditorView {
         }
         self.interaction.time_selection = Some(next);
         let mute_brush = gesture.mute_brush;
+        let scenes = gesture.scenes;
         self.interaction.time_selection_gesture = Some(gesture);
+        if scenes {
+            self.enter_scene_range(next);
+        }
         if !self.interaction.time_selection_project_scope
             && let (Some(anchor), Some(track)) = (next.anchor_track, track)
         {
@@ -758,6 +882,12 @@ impl EditorView {
             self.apply_mute_brush_selection(gesture);
             return true;
         }
+        if gesture.ruler_press
+            && !gesture.moved
+            && let Some((x, _)) = gesture.tail_press
+        {
+            return self.seek_from_ruler_click(x, gesture.free_modifier);
+        }
         if gesture.tail_press.is_some() && !gesture.moved {
             // The point cursor was already placed on press. Only trigger a
             // release render when arrangement sections exist so section-cursor
@@ -773,7 +903,10 @@ impl EditorView {
         {
             self.interaction.time_selection = None;
             self.interaction.time_selection_project_scope = false;
-            self.interaction.edit_cursor = None;
+            // A Main drag that returned to its start leaves its point behind.
+            if !(gesture.scenes && gesture.moved) {
+                self.interaction.edit_cursor = None;
+            }
             if !gesture.moved
                 && let Some(beat) = gesture.main_lane_click_beat
             {

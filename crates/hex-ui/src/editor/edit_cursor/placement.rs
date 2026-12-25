@@ -285,7 +285,7 @@ impl EditorView {
             || !loop_enabled
             || self.pending_selection_loop_has_newer_intent()
             || self.interaction.edit_cursor.is_none()
-            || self.normalized_time_selection().is_some()
+            || self.selected_time_span().is_some()
             || self.interaction.time_selection_gesture.is_some()
             || self.interaction.time_range_move_gesture.is_some()
         {
@@ -390,6 +390,10 @@ impl EditorView {
         }
         if !self.interaction.time_selection_project_scope
             && self.interaction.time_selection.is_some_and(|selection| {
+                // A range drawn in Main has no tracks to lose.
+                if selection.anchor_track.is_none() && selection.end_track.is_none() {
+                    return false;
+                }
                 self.state.as_ref().is_none_or(|state| {
                     [selection.anchor_track, selection.end_track]
                         .into_iter()

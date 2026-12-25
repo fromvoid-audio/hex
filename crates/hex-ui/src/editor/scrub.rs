@@ -45,6 +45,11 @@ impl EditorView {
         self.interaction.scrub.gesture.is_some()
     }
 
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn scrub_target(&self) -> Option<u64> {
+        self.interaction.scrub.gesture?.latest
+    }
+
     pub(super) fn timeline_ruler_bounds(&self) -> Option<Bounds<Pixels>> {
         self.interaction.scrub.bounds
     }
@@ -122,6 +127,20 @@ impl EditorView {
             last_issued: None,
             released: false,
         });
+        true
+    }
+
+    /// A beat ruler press released in place. Both rulers share the top ruler's
+    /// projection, so the same x seeks to the same frame from either one.
+    pub(super) fn seek_from_ruler_click(&mut self, x: f32, free: bool) -> bool {
+        let (Some(bounds), Some(state)) = (self.timeline_ruler_bounds(), self.state.as_ref())
+        else {
+            return true;
+        };
+        let viewport = self.visible_viewport(state.timeline_frames);
+        if self.begin_scrub(x, viewport, bounds, free) {
+            self.update_scrub(x, free, true);
+        }
         true
     }
 

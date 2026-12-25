@@ -334,7 +334,11 @@ impl EditorView {
         {
             return (None, false);
         }
-        let Some(cursor) = self.project_point_cursor() else {
+        // A range drawn in Main keeps its anchor without a line on the tracks.
+        let Some(cursor) = self
+            .project_point_cursor()
+            .filter(|_| self.scene_time_range().is_none())
+        else {
             return (None, false);
         };
         let paint_markers = self.valid_locked_play_start().is_none()

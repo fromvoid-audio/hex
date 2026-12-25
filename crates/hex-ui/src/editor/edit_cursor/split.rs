@@ -69,7 +69,7 @@ impl EditorView {
                 .is_some_and(|s| s.anchor_frame != s.end_frame)
         {
             let Some(range) = self.content_time_selection() else {
-                self.error = Some("time selection is no longer available".into());
+                self.error = Some(self.range_without_tracks_reason().into());
                 return;
             };
             self.cancel_duplicate_chain();
