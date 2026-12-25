@@ -1308,7 +1308,14 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
     else {
         panic!("expected track");
     };
-    let sub_state = WAVETABLE_DEFINITION.default_state().unwrap();
+    // Leave room above the base value for the Macro to raise it.
+    let sub_state = WAVETABLE_DEFINITION
+        .patch_parameter(
+            &WAVETABLE_DEFINITION.default_state().unwrap(),
+            wavetable::F1_CUTOFF,
+            ParameterValue::Float(1_000.0),
+        )
+        .unwrap();
     let Created::Device(sub_id) = editor
         .execute(Command::from(DeviceCommand::InsertInstrument {
             track,

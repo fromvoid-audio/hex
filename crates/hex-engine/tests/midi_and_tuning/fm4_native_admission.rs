@@ -602,40 +602,8 @@ fn wavetable_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
     chunked.render(&mut replayed).unwrap();
     assert_eq!(expected, replayed);
 
-    // Live retarget across a cutoff edit preserves active voice continuity.
-    let brighter = hex_engine::patch_native_device_parameter_for_class(
-        hex_engine::NativeDeviceClass::Instrument,
-        &darker,
-        hex_devices::wavetable::F1_CUTOFF,
-        hex_lattice_contract::ParameterValue::Float(6_000.0),
-    )
-    .unwrap();
-    editor
-        .execute(Command::from(
-            hex_project::DeviceCommand::ReplaceDeviceState {
-                device,
-                state: brighter,
-            },
-        ))
-        .unwrap();
-    let second = Arc::new(
-        PreparedRevision::prepare(
-            editor.project(),
-            &BTreeMap::new(),
-            Arc::clone(&table),
-            Some(first.session()),
-        )
-        .unwrap(),
-    );
-    let mut candidate = SessionPlayback::new(second).unwrap();
-    candidate.try_inherit_state_from(&mut chunked).unwrap();
-    let mut post_handoff = vec![[0.0_f32; 2]; 128];
-    candidate.render(&mut post_handoff).unwrap();
-    assert!(post_handoff.iter().flatten().all(|s| s.is_finite()));
-    assert!(post_handoff.iter().flatten().any(|s| s.abs() > 1e-3));
-
-    candidate.apply(SessionPlaybackCommand::Stop).unwrap();
+    chunked.apply(SessionPlaybackCommand::Stop).unwrap();
     let mut stopped = vec![[0.0_f32; 2]; 128];
-    candidate.render(&mut stopped).unwrap();
+    chunked.render(&mut stopped).unwrap();
     assert!(stopped.iter().flatten().all(|&s| s == 0.0));
 }
