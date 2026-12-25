@@ -87,6 +87,27 @@ const COMMANDS: &[CommandEntry] = &[
         "transport start playback",
         TogglePlay
     ),
+    CommandEntry {
+        id: "lock-play-start-and-play",
+        category: Category::Transport,
+        title: "lock the play start at the cursor and play",
+        shortcut: "shift-space",
+        keywords: "transport playback pin marker",
+        exec: Execution::View(|view, _, cx| {
+            view.lock_play_start_and_play(None, cx);
+        }),
+    },
+    CommandEntry {
+        id: "unlock-play-start",
+        category: Category::Transport,
+        title: "unlock the play start",
+        shortcut: "u",
+        keywords: "transport playback pin marker",
+        exec: Execution::View(|view, _, cx| {
+            view.interaction.locked_play_start = None;
+            cx.notify();
+        }),
+    },
     action_cmd!(
         "toggle-record",
         Transport,

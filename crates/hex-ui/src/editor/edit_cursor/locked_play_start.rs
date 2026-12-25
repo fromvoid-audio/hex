@@ -459,9 +459,10 @@ impl EditorView {
         window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let unlock = event.keystroke.modifiers == Modifiers::secondary_key();
+        // Plain `u` plays a note while the computer keyboard is on.
+        let from_anywhere = event.keystroke.modifiers == Modifiers::secondary_key();
         if event.keystroke.key != "u"
-            || (!unlock
+            || (!from_anywhere
                 && (event.keystroke.modifiers != Modifiers::default()
                     || self.recording.computer_keyboard.enabled))
             || !self.focus.is_focused(window)
@@ -476,24 +477,33 @@ impl EditorView {
         if event.is_held {
             return true;
         }
-        let _scope = crate::diagnostics::action_scope(cx, "hex_editor::SetArrangementPlayStart");
-        if unlock {
-            if self.interaction.locked_play_start.take().is_some() {
-                cx.notify();
-            }
-            return true;
+        let _scope = crate::diagnostics::action_scope(cx, "hex_editor::UnlockArrangementPlayStart");
+        if self.interaction.locked_play_start.take().is_some() {
+            cx.notify();
         }
-        let frame = self.unpinned_playback_start_frame(None, None);
-        let pinned_here = !self.interaction.play_start_at_beginning
-            && self
-                .valid_locked_play_start()
-                .is_some_and(|cursor| cursor.frame == frame);
+        true
+    }
+
+    /// Lock the play start at the current cursor and play from it, also when
+    /// playback already runs. Returns whether the key was handled.
+    pub(in crate::editor) fn lock_play_start_and_play(
+        &mut self,
+        clip_cursor: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.state.is_none() || !self.play_start_interaction_available(cx) {
+            return false;
+        }
+        let _scope =
+            crate::diagnostics::action_scope(cx, "hex_editor::LockArrangementPlayStartAndPlay");
+        let frame = self.unpinned_playback_start_frame(None, clip_cursor);
         self.interaction.play_start_at_beginning = false;
         self.interaction.escape_stop_armed = false;
-        self.interaction.locked_play_start = (!pinned_here).then(|| EditCursor {
+        self.interaction.locked_play_start = Some(EditCursor {
             pulse_color: theme::locked_time_position_marker_color(&*cx, 0.0),
             ..EditCursor::new(None, frame, self.project_generation)
         });
+        self.play_from(frame);
         cx.notify();
         true
     }
