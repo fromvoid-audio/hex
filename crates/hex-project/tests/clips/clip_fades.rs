@@ -238,7 +238,7 @@ fn recursive_split_preserves_every_sample_of_original_envelope() {
     let segments = editor.project().tracks()[0].clips();
     assert_eq!(segments.len(), 3);
     // Every split segment keeps its fade strictly anchored to its own corners.
-    let expected_ramps = [(4, 0), (0, 0), (0, 3)];
+    let expected_ramps = [(4, 4), (3, 3), (3, 3)];
     let mut absolute = 0;
     for (segment, (expected_in, expected_out)) in segments.iter().zip(expected_ramps) {
         let fade = segment.retained_fade();
@@ -255,6 +255,8 @@ fn recursive_split_preserves_every_sample_of_original_envelope() {
         );
         for local in 0..segment.duration() {
             assert_eq!(envelope_gain(segment, local), fade.gain_at(local));
+            let error = (fade.gain_at(local) - original.gain_at(absolute + local)).abs();
+            assert!(error <= 0.002, "frame {}: {error}", absolute + local);
         }
         absolute += segment.duration();
     }
@@ -328,7 +330,7 @@ fn shaped_fades_have_independent_silent_endpoints_curves_and_split_continuity() 
             parts[0].fade().fade_in(),
             parts[0].fade().fade_out()
         ),
-        (0, 35, 0, 0, 35, 0)
+        (0, 35, 0, 0, 35, 35)
     );
     assert_eq!(
         (
@@ -339,7 +341,7 @@ fn shaped_fades_have_independent_silent_endpoints_curves_and_split_continuity() 
             parts[1].fade().fade_in(),
             parts[1].fade().fade_out()
         ),
-        (0, 66, 0, 0, 0, 31)
+        (0, 66, 0, 0, 6, 31)
     );
     for part in parts {
         for frame in 0..part.duration() {
@@ -459,16 +461,15 @@ fn two_axis_command_history_split_and_reanchor_retain_shape() {
         .unwrap();
     let parts = editor.project().tracks()[0].clips();
     // Both split halves anchor their retained fade strictly to their own corners.
+    // The cut crops the fade in and leaves the fade out's authored shape alone.
     assert_eq!(
         (
             parts[0].retained_fade().offset(),
             parts[0].retained_fade().span(),
             parts[0].retained_fade().in_start(),
             parts[0].retained_fade().out_end_offset(),
-            parts[0].retained_fade().in_position(),
-            parts[0].retained_fade().in_curve()
         ),
-        (0, 35, 0, 0, 250, 200)
+        (0, 35, 0, 0)
     );
     assert_eq!(
         (

@@ -42,7 +42,6 @@ fn assert_corner_anchored_outer_fade(retained: &Clip, tempo: &TempoMap) {
         ),
         (0, retained.duration(), 0, 0)
     );
-    assert!(fade.fade_in() + fade.fade_out() <= retained.duration());
     let projected = retained.projected_outer_fade(tempo).unwrap().unwrap();
     let start = retained.start();
     let end = start + retained.duration();
@@ -73,20 +72,17 @@ fn split_reanchors_outer_fade_at_corners_for_retained_one_shots_and_repeated_pla
                 (right.start(), right.duration()),
                 (cut, clip.duration() - elapsed)
             );
-            assert_eq!(
-                (
-                    left.retained_fade().fade_in(),
-                    left.retained_fade().fade_out()
-                ),
-                (original_fade.fade_in().min(left.duration()), 0)
-            );
-            assert_eq!(
-                (
-                    right.retained_fade().fade_in(),
-                    right.retained_fade().fade_out()
-                ),
-                (0, original_fade.fade_out().min(right.duration()))
-            );
+            for (part, from) in [(&left, 0), (&right, elapsed)] {
+                let fade = part.retained_fade();
+                for frame in (0..part.duration())
+                    .step_by(173)
+                    .chain([part.duration() - 1])
+                {
+                    let expected = original_fade.gain_at(from + frame);
+                    let error = (fade.gain_at(frame) - expected).abs();
+                    assert!(error <= 0.02, "cut {elapsed} at {}: {error}", from + frame);
+                }
+            }
             assert_corner_anchored_outer_fade(&left, &tempo);
             assert_corner_anchored_outer_fade(&right, &tempo);
         }
@@ -130,7 +126,11 @@ fn frame_prefix_rewinds_a_split_with_corner_anchored_outer_fade() {
             rewound.retained_fade().fade_in(),
             rewound.retained_fade().fade_out()
         ),
-        (0, clip.retained_fade().fade_out())
+        // The split's cropped fade in moves with the rewound edge.
+        (
+            right.retained_fade().fade_in(),
+            clip.retained_fade().fade_out()
+        )
     );
 }
 

@@ -3,10 +3,10 @@
 //! Splitting any audio clip (one-shot, looped, warped, stretched, musical, or
 //! outer-fade) produces left and right parts whose fades are anchored strictly
 //! to each part's own boundaries (`offset == 0`, `span == part.duration()`,
-//! `in_start == 0`, `out_end_offset == 0`). Each part preserves its uncut outer
-//! ramp (clamped to the part's duration if the cut fell inside that ramp), and
-//! the newly created cut edge starts neutral with immediately visible,
-//! draggable corner handles.
+//! `in_start == 0`, `out_end_offset == 0`). A cut outside the ramps preserves
+//! each uncut outer ramp and starts the new edges neutral. A cut inside a ramp
+//! crops it: both parts keep following the original curve, with raised bottom
+//! handles at the level the curve had at the cut.
 use crate::{Clip, ClipId, Invalid, TempoMap, edit::split_clip_at_tempo};
 
 pub(crate) fn split(
@@ -66,6 +66,10 @@ pub(crate) fn fade_cut_edge(
 }
 
 /// Apply one corner ramp in the shape's own clock, preserving the opposite ramp.
+/// A fade already on this edge stays, including one the cut cropped: its curve
+/// is what the edge should sound like. A cropped sliver shorter than the
+/// requested fade is still close to full level and cannot protect the cut, so
+/// the requested fade replaces it.
 pub(crate) fn with_cut_fade(
     shape: crate::ClipFade,
     incoming: bool,
@@ -77,9 +81,18 @@ pub(crate) fn with_cut_fade(
         (shape.fade_out(), shape.out_floor(), shape.fade_in())
     };
     let length = requested.min(shape.span().saturating_sub(opposite));
-    if existing > 0 || floor > 0 || length == 0 {
+    let cropped_sliver = floor >= 500 && existing > 1 && existing < length;
+    if length == 0 || (existing > 0 || floor > 0) && !cropped_sliver {
         return Ok(shape);
     }
+    let shape = if cropped_sliver {
+        shape.straighten_ramp(!incoming).with_endpoint_floors(
+            if incoming { 0 } else { shape.in_floor() },
+            if incoming { shape.out_floor() } else { 0 },
+        )?
+    } else {
+        shape
+    };
     let (fade_in, fade_out) = if incoming {
         (length, opposite)
     } else {

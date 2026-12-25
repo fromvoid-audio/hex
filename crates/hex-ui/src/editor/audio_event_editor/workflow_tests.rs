@@ -1873,10 +1873,16 @@ fn split_fade_handles_fit_each_event_and_remain_editable_through_history(cx: &mu
         assert_eq!(left_fade.source_start(), 0);
         assert_eq!(left_fade.shape().span(), length / 4);
         assert!(left_fade.shape().fade_in() < length / 4);
-        assert_eq!(left_fade.shape().fade_out(), 0);
+        // The cut fade in uses both ramps on the left. Dragging its upper
+        // handle makes room for the other ramp, as between any two fades.
+        assert_eq!(
+            left_fade.shape().fade_in() + left_fade.shape().fade_out(),
+            length / 4
+        );
         assert_eq!(right_fade.source_start(), length / 4);
         assert_eq!(right_fade.shape().span(), length - length / 4);
-        assert_eq!(right_fade.shape().fade_in(), 0);
+        assert_eq!(right_fade.shape().fade_in(), length / 3 - length / 4);
+        assert!((749..=751).contains(&right_fade.shape().in_floor()));
         assert_eq!(right_fade.shape().fade_out(), length / 3);
         project.snapshot()
     });
@@ -1888,9 +1894,8 @@ fn split_fade_handles_fit_each_event_and_remain_editable_through_history(cx: &mu
             assert_eq!(view.state.as_ref().unwrap().project.snapshot(), snapshot)
         });
     }
-    // Splitting inside event 2's fade-out leaves its left half neutral (no
-    // dangling partial fade-out) and ends the right half's curve cleanly at
-    // its bottom-right corner.
+    // Splitting halfway through event 2's fade-out leaves both parts on the
+    // original curve: the left ends and the right starts at half level.
     let split_out = length - length / 6;
     edit(
         &mut visual,
@@ -1904,12 +1909,13 @@ fn split_fade_handles_fit_each_event_and_remain_editable_through_history(cx: &mu
         let root = row.audio_event_root();
         let events = row.audio_events();
         assert_eq!(events.events.len(), 3);
-        assert_eq!(events.events[1].fade, None);
+        let middle_fade = events.events[1].fade.unwrap().shape();
+        assert_eq!(middle_fade.fade_out(), split_out - (length - length / 3));
+        assert!((499..=501).contains(&middle_fade.out_floor()));
         let tail = events.events[2];
         let tail_fade = tail.fade.unwrap();
         assert_eq!(tail_fade.source_start(), split_out);
         assert_eq!(tail_fade.shape().span(), length - split_out);
-        assert_eq!(tail_fade.shape().fade_in(), 0);
         assert_eq!(tail_fade.shape().fade_out(), length - split_out);
         let samples = super::fades::event_fade_samples(
             &root,
@@ -1918,16 +1924,18 @@ fn split_fade_handles_fit_each_event_and_remain_editable_through_history(cx: &mu
             tail.start..tail.end,
             project.tempo_map(),
         );
-        assert_eq!(samples.first().copied(), Some((0.0, 1.0)));
+        let (at, level) = samples.first().copied().unwrap();
+        assert_eq!(at, 0.0);
+        assert!((level - 0.5).abs() < 0.002, "{level}");
         assert_eq!(samples.last().copied(), Some((1.0, 0.0)));
     });
     assert!(
-        visual.debug_bounds("audio-event-fade-shade-2").is_none(),
-        "left half of a split fade-out must not paint a partial fade curve"
+        visual.debug_bounds("audio-event-fade-shade-2").is_some(),
+        "left half of a split fade-out must paint its cropped fade curve"
     );
     assert!(
         visual.debug_bounds("audio-event-fade-shade-3").is_some(),
-        "right half of a split fade-out must keep its corner-anchored fade curve"
+        "right half of a split fade-out must paint its cropped fade curve"
     );
     editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
     pump(&editor, &mut visual);

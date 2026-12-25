@@ -347,3 +347,37 @@ fn range_split_roundtrips_complete_mixed_state_and_history() {
     assert_eq!(editor.project(), &after);
     assert_eq!(decode(&encode(editor.project()).unwrap()).unwrap(), after);
 }
+
+#[test]
+fn a_fade_cropped_by_an_overlapping_clip_survives_saving_and_reopening() {
+    let (mut editor, track, audio, _) = fixture();
+    let fade = hex_project::ClipFade::new(96_000, 0, 0, 40_000)
+        .unwrap()
+        .with_curve_laws([hex_project::ClipFade::DEFAULT_S_CURVE; 2]);
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip: audio, fade },
+        ))
+        .unwrap();
+    let original = editor.project().clone();
+    let asset = original.clip(audio).unwrap().asset();
+    // A short clip inside the ramp leaves a part on each side of it.
+    editor
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
+            track,
+            asset,
+            start: 70_000,
+            duration: 10_000,
+            source_offset: 0,
+            source_length: 10_000,
+            looping: false,
+        }))
+        .unwrap();
+    let left = editor.project().clip(audio).unwrap().fade();
+    assert!(left.out_floor() > 0);
+    let restored = decode(&encode(editor.project()).unwrap()).unwrap();
+    assert_eq!(restored, *editor.project());
+    assert_eq!(restored.clip(audio).unwrap().fade(), left);
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), original.snapshot());
+}

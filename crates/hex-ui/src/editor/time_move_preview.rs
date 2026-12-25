@@ -345,6 +345,74 @@ pub(super) fn passive_midi_fragment(
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_project::{ClipCommand, ClipFade, Command, Created, Editor, Project, TimeRange};
+
+    #[test]
+    fn a_range_dragged_into_a_fade_previews_the_same_cropped_fades_as_the_drop() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Imported { track, clip, .. } = editor
+            .execute(Command::from(ClipCommand::ImportAudioTrack {
+                name: "fade".into(),
+                path: "fade.wav".into(),
+                sample_rate: 48_000,
+                frames: 96_000,
+            }))
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        let fade = ClipFade::new(96_000, 0, 0, 60_000)
+            .unwrap()
+            .with_curve_laws([ClipFade::DEFAULT_S_CURVE; 2]);
+        editor
+            .execute(Command::from(ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade,
+            }))
+            .unwrap();
+        let before = editor.project().clone();
+        let source = (0, 12_000);
+        let destination = (60_000, 72_000);
+        let preview = clip_fragments_outside(
+            before.clip(clip).unwrap(),
+            [Some(source), Some(destination)],
+            before.tempo_map(),
+        );
+        editor
+            .execute(Command::from(ClipCommand::MoveTimeRange {
+                range: TimeRange::new(vec![track], source.0, source.1).unwrap(),
+                track,
+                frame: destination.0,
+            }))
+            .unwrap();
+        let shown: Vec<_> = preview
+            .iter()
+            .flatten()
+            .map(|part| (part.start(), part.duration(), part.fade()))
+            .collect();
+        let mut dropped: Vec<_> = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .clips()
+            .iter()
+            .filter(|part| part.start() != destination.0)
+            .map(|part| (part.start(), part.duration(), part.fade()))
+            .collect();
+        dropped.sort_unstable_by_key(|part| part.0);
+        assert_eq!(shown, dropped);
+        assert_eq!(shown.len(), 2);
+        assert!(
+            shown
+                .iter()
+                .all(|(_, _, fade)| fade.out_floor() > 0 || fade.in_floor() > 0)
+        );
+    }
+}
+
 #[cfg(all(test, feature = "ui-test-support"))]
 mod visual_tests {
     use super::*;

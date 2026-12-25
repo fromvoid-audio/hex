@@ -180,8 +180,8 @@ fn grouped_frame_queries_track_sparse_and_cropped_reflected_repeat_pcm() {
                 editor.execute(command).unwrap();
             }
             // Render the reflected group without its two outer gain stages.
-            // The retained right clip has a neutral cut edge and its original
-            // 191-frame fade-out at the far corner.
+            // The retained right clip keeps the rest of the cut 461-frame fade
+            // in and the whole 191-frame fade-out at the far corner.
             let group_gain = editor.project().clip(group).unwrap().gain().linear();
             let mut dry = Editor::new(editor.project().clone(), 1).unwrap();
             dry.execute(Command::from(hex_project::ClipCommand::SetClipFades {
@@ -195,7 +195,11 @@ fn grouped_frame_queries_track_sparse_and_cropped_reflected_repeat_pcm() {
                 millidb: 0,
             }))
             .unwrap();
-            let fade = ClipFade::new(19_800 - 73, 0, 0, 191).unwrap();
+            let whole = ClipFade::new(19_800, 0, 461, 191).unwrap();
+            let (_, fade) = whole.split_at_corners(19_800, 73).unwrap();
+            for frame in 0..fade.span() {
+                assert!((fade.gain_at(frame) - whole.gain_at(73 + frame)).abs() < 0.001);
+            }
             let mut pcm = render(&prepare(&dry, &media, &context), 73, 19_800 - 73, 137);
             for (offset, frame) in pcm.iter_mut().enumerate() {
                 let gain = fade.gain_at(offset as u64);
