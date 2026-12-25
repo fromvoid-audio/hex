@@ -1468,7 +1468,8 @@ fn a_moved_time_selection_draws_fades_and_keeps_the_clip_under_it(cx: &mut TestA
             format!("clip-fade-shade-{}", moved.value()).into_boxed_str(),
         ))
         .expect("the moved part shows its fade");
-    assert_eq!(fade.top(), fragment.top());
+    let header = px(super::clip_name::CLIP_NAME_HEIGHT);
+    assert_eq!(fade.top(), fragment.top() + header);
     let overlap = visual
         .debug_bounds("time-move-overlap-0")
         .expect("the covered clip is shaded");
