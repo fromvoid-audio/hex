@@ -6,12 +6,14 @@
 
 use super::super::compressor_panel::display::left_triangle_handle;
 use super::super::device_meter::DynamicsReading;
+use super::super::modulators::live_shape::{self, Shape, Subject};
 use crate::{editor::EditorView, theme};
 use gpui::{
     Bounds, Context, CursorStyle, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, Pixels, Point, Subscription, Window, canvas, div, point, prelude::*,
     px, relative, rgb,
 };
+use hex_engine::NativeDeviceClass;
 use hex_project::DeviceId;
 use hex_widgets::{ControlStyle, LevelMeterStyle, MeterColors, MeterLevel};
 use std::{
@@ -180,6 +182,11 @@ fn right_triangle_handle(color: u32, emphasized: bool) -> Div {
     )
 }
 
+fn live_layer(live: &Option<gpui::AnyView>) -> Option<Div> {
+    let live = live.clone()?;
+    Some(div().absolute().inset_0().child(live))
+}
+
 struct GateIds {
     activity: gpui::SharedString,
     in_meter: gpui::SharedString,
@@ -217,6 +224,8 @@ pub(in crate::editor::device_panel) struct GateDisplayView {
     target: Option<hex_widgets::MeterTargetSpec>,
     display_style: ControlStyle,
     text_color: u32,
+    /// Modulated thresholds over the activity plot, and the floor over its meter.
+    live: [Option<gpui::AnyView>; 2],
     activity_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     floor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     drag: Option<ActiveDrag>,
@@ -234,6 +243,38 @@ pub(super) struct GateDisplaySnapshot {
     pub target: Option<hex_widgets::MeterTargetSpec>,
     pub display_style: ControlStyle,
     pub text_color: u32,
+    pub live: [Option<gpui::AnyView>; 2],
+}
+
+pub(super) fn live_views(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    subject: Subject<'_>,
+) -> [Option<gpui::AnyView>; 2] {
+    let value = |state: &_, id| live_shape::float(state, NativeDeviceClass::Effect, id);
+    let activity = live_shape::live_view(view, cx, subject, move |state| {
+        let level = |id| {
+            Some(db_to_fraction(
+                value(state, id)?,
+                ACTIVITY_MIN_DB,
+                ACTIVITY_MAX_DB,
+            ))
+        };
+        Some(Shape::Levels(vec![
+            level(super::THRESHOLD)?,
+            level(super::RETURN)?,
+            level(super::FLOOR)?,
+        ]))
+    });
+    let floor = live_shape::live_view(view, cx, subject, move |state| {
+        let floor = value(state, super::FLOOR)?;
+        Some(Shape::Levels(vec![db_to_fraction(
+            floor,
+            FLOOR_MIN_DB,
+            FLOOR_MAX_DB,
+        )]))
+    });
+    [activity, floor]
 }
 
 impl GateDisplayView {
@@ -249,6 +290,7 @@ impl GateDisplayView {
             target,
             display_style,
             text_color,
+            live,
         } = snapshot;
         let mut history = History::default();
         history.update(now, reading);
@@ -266,6 +308,7 @@ impl GateDisplayView {
             target,
             display_style,
             text_color,
+            live,
             activity_bounds: Rc::new(Cell::new(None)),
             floor_bounds: Rc::new(Cell::new(None)),
             drag: None,
@@ -293,6 +336,7 @@ impl GateDisplayView {
             target,
             display_style,
             text_color,
+            live,
         } = snapshot;
         let had_history = !self.history.points.is_empty();
         self.history.update(now, reading);
@@ -306,6 +350,7 @@ impl GateDisplayView {
             || !hex_widgets::MeterTargetSpec::same_bits(self.target, target)
             || self.display_style != display_style
             || self.text_color != text_color
+            || self.live != live
             || scrolling;
         self.reading = reading;
         self.now = now;
@@ -317,6 +362,7 @@ impl GateDisplayView {
         self.target = target;
         self.display_style = display_style;
         self.text_color = text_color;
+        self.live = live;
         changed
     }
 
@@ -878,7 +924,8 @@ impl gpui::Render for GateDisplayView {
                     .justify_end()
                     .pr(px(1.0))
                     .child(left_triangle_handle(thresh_color, thresh_active)),
-            );
+            )
+            .children(live_layer(&self.live[0]));
 
         let floor_gr_strip = div()
             .id(("gate-floor-strip", device_raw))
@@ -938,6 +985,7 @@ impl gpui::Render for GateDisplayView {
                                 .bg(rgb(floor_color)),
                         ),
                     )
+                    .children(live_layer(&self.live[1]))
                     .child(
                         canvas(
                             move |bounds, _, _| {

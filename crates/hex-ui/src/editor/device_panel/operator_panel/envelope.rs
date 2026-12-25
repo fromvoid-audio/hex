@@ -1,4 +1,5 @@
 //! Editable Operator envelope graphs translated through canonical device gestures.
+use super::super::modulators::live_shape;
 use super::super::*;
 use super::id;
 use hex_session::device_gesture::{GestureTarget, ParameterPairValue};
@@ -199,6 +200,25 @@ pub(super) fn graph(
             control.reference_input = Some(reference_input);
         }
     }
+    let follower = live_shape::follow_graph(
+        view,
+        cx,
+        live_shape::Subject::instrument(device, parameters),
+        &graph_entity,
+        move |state| {
+            let mut values = [0.0; 6];
+            for (field, value) in values.iter_mut().enumerate() {
+                *value = live_shape::float(
+                    state,
+                    NativeDeviceClass::Instrument,
+                    id(33 + operator as u32 * 6 + field as u32),
+                )?;
+            }
+            let model = graph_model(values, 0);
+            let nodes = model.nodes.iter().map(|node| (node.id, node.position));
+            Some((model.primary, nodes.collect()))
+        },
+    );
     div()
         .id(ElementId::Name(
             format!("operator-envelope-graph-{}-{operator}", device.value()).into(),
@@ -208,6 +228,19 @@ pub(super) fn graph(
         .w_full()
         .h(px(86.0))
         .child(graph_entity)
+        .children(follower)
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor::device_panel) fn graph_for_test(
+    view: &EditorView,
+    device: DeviceId,
+    operator: usize,
+) -> Entity<ResponseGraph> {
+    let key = GraphKey { device, operator };
+    view.device_panel.operator_envelope_graphs[&key]
+        .entity
+        .clone()
 }
 
 // Fixed stage fractions, independent of all other parameters. The 1ms pivot

@@ -4,6 +4,7 @@
 //! without duplicating controls owned by `lfo_summary` (`82`, `83`, active rate, `87`).
 //! Layout preserves `tabbed_detail`'s `y = 86..102` navigation slot so no control
 //! or caption overlaps the shared tab strip.
+use super::super::modulators::live_shape;
 use super::*;
 
 const PREVIEW_SAMPLES: usize = 128;
@@ -215,6 +216,17 @@ pub(super) fn render(
         hex_widgets::CurvePlotGrid::Horizontal,
     )
     .unwrap_or_else(div);
+    let live = live_shape::overlay(
+        view,
+        cx,
+        live_shape::Subject::instrument(device, parameters),
+        |state| {
+            let value =
+                |parameter| live_shape::float(state, NativeDeviceClass::Instrument, id(parameter));
+            let points = waveform_points(value(83)? as u32, value(87)?.max(25.0));
+            Some(live_shape::Shape::curve(points))
+        },
+    );
     let waveform_box = div()
         .id(ElementId::Name(
             format!("operator-lfo-waveform-{}", device.value()).into(),
@@ -223,7 +235,9 @@ pub(super) fn render(
         .w(px(108.0))
         .h(px(80.0))
         .flex_shrink_0()
-        .child(plot);
+        .relative()
+        .child(plot)
+        .children(live);
 
     let upper = div()
         .w_full()

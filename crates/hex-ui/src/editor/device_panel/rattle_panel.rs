@@ -3,6 +3,7 @@
 //! Gesture/recording/pending overrides win over the selected authored envelope
 //! at the display playhead, then the ordinary base value. Public project queries
 //! own interpolation; this panel neither schedules audio nor reads processor state.
+use super::modulators::live_shape;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     automation_tint, effective_parameter_value, numeric_display::NumericDisplayCodec,
@@ -113,6 +114,15 @@ pub(super) fn render_body(
             [DRIVE],
         )
         .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::WarmAccent));
+        let live = live_shape::overlay(
+            view,
+            cx,
+            live_shape::Subject::effect(id, &device_view.parameters),
+            |state| {
+                let drive = live_shape::float(state, NativeDeviceClass::Effect, DRIVE)?;
+                Some(live_shape::Shape::Diamonds(radii(drive)?.to_vec()))
+            },
+        );
         let display = div()
             .debug_selector(move || format!("rattle-diamonds-{}", id.value()))
             .w_full()
@@ -146,7 +156,8 @@ pub(super) fn render_body(
                 )
                 .absolute()
                 .inset_0(),
-            );
+            )
+            .children(live);
         let drive = parameter_control_with_presentation(
             view,
             cx,

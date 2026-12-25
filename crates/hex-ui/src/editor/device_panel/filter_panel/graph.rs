@@ -9,6 +9,17 @@ fn position(hz: f32, rate: u32) -> f32 {
     (hz.clamp(20., upper) / 20.).ln() / (upper / 20.).ln()
 }
 
+/// The point of `points` at a frequency, both as fractions of the plot.
+pub(super) fn on_curve(points: &[[f32; 2]; 129], hz: f32, rate: u32) -> [f32; 2] {
+    let x = position(hz, rate);
+    let at = x * 128.;
+    let i = (at.floor() as usize).min(127);
+    [
+        x,
+        points[i][1] + (points[i + 1][1] - points[i][1]) * (at - i as f32),
+    ]
+}
+
 pub(super) struct Graph {
     pub(super) selected: bool,
     wheel_remainder: f32,
@@ -156,9 +167,7 @@ impl gpui::Render for Graph {
         let paired = spectrum.as_ref().is_some_and(|(_, input)| input.is_some());
         let live = spectrum.is_some();
         let db = points.map(|points| {
-            let at = x * 128.;
-            let i = (at.floor() as usize).min(127);
-            let y = points[i][1] + (points[i + 1][1] - points[i][1]) * (at - i as f32);
+            let [_, y] = on_curve(&points, self.cutoff, self.rate);
             (y, y * 96. - 48.)
         });
         let graph_id = cx.entity_id();

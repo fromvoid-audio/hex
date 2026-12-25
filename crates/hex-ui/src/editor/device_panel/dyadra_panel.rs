@@ -18,6 +18,15 @@ pub(super) struct Selection {
     b: bool,
     target: usize,
 }
+#[cfg(all(test, feature = "ui-test-support"))]
+impl Selection {
+    pub(super) fn envelopes() -> Self {
+        Self {
+            page: Page::Envelopes,
+            ..Self::default()
+        }
+    }
+}
 fn selected(view: &EditorView, id: DeviceId) -> Selection {
     view.device_panel
         .dyadra

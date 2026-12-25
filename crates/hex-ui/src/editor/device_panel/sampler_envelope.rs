@@ -267,6 +267,59 @@ pub(super) struct Layout {
     pub(super) slices: bool,
 }
 
+/// Where the contour sits inside the visible region, as left edge and width.
+fn placement(contour: Contour, span: hex_widgets::RegionSpan) -> (f64, f64) {
+    if matches!(contour, Contour::Pitch { .. }) {
+        return (0., 0.54);
+    }
+    let width = span.width().max(0.45);
+    let left = ((span.start() + span.end() - width) * 0.5).clamp(0., 1. - width);
+    (left, width)
+}
+
+/// The base, peak and sustain levels, downward from the top.
+fn levels(graph: &Graph) -> [f64; 3] {
+    match graph.contour {
+        Contour::Pitch { depth, .. } => [0.5, 0.5 - depth / 96., 0.5],
+        _ => [1., 0., 1. - graph.sustain / 100.],
+    }
+}
+
+impl Graph {
+    /// The drawn contour in [`area`], with y upward.
+    pub(super) fn points(&self, span: hex_widgets::RegionSpan, reverse: bool) -> Vec<[f32; 2]> {
+        let (left, width) = placement(self.contour, span);
+        let (hold, curve) = match self.contour {
+            Contour::Amp { hold, curve } => (hold, curve),
+            _ => (0., 0.),
+        };
+        contour_points(
+            stages(self.attack, hold, self.decay, self.release),
+            levels(self),
+            curve,
+            matches!(self.contour, Contour::Pitch { .. }),
+            self.release.is_some(),
+            |u, v| {
+                let u = if reverse { 1. - u } else { u };
+                [(left + width * u) as f32, (1. - v) as f32]
+            },
+        )
+    }
+}
+
+/// The part of the overview that holds the contour. Slice mode has no lower
+/// loop lane. Its space above the graph keeps the marker strip clear even at
+/// full sustain.
+pub(super) fn area(slices: bool) -> Div {
+    let marker_lane = if slices { LOOP_LANE } else { 0. };
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(px(TOP + marker_lane))
+        .bottom(px(RULER_HEIGHT + BOTTOM - marker_lane))
+}
+
 pub(super) fn overlay(
     view: &EditorView,
     source: SourceTarget,
@@ -277,6 +330,8 @@ pub(super) fn overlay(
     cx: &Context<EditorView>,
 ) -> Option<Div> {
     use SamplerParameter::*;
+    let (left, width) = placement(graph.contour, span);
+    let [base, peak, level] = levels(&graph);
     let Graph {
         contour,
         attack: a,
@@ -290,31 +345,13 @@ pub(super) fn overlay(
         Contour::Pitch { .. } => (0., 0., theme::PaletteRole::Secondary),
     };
     let pitch = matches!(contour, Contour::Pitch { .. });
-    let width = if pitch { 0.54 } else { span.width().max(0.45) };
-    let left = if pitch {
-        0.
-    } else {
-        ((span.start() + span.end() - width) * 0.5).clamp(0., 1. - width)
-    };
     let x = move |v: f64| (left + width * if reverse { 1. - v } else { v }) as f32;
     let [attack, hold, decay, release] = stages(a, h, d, r);
-    let (base, peak, level) = match contour {
-        Contour::Pitch { depth, .. } => (0.5, 0.5 - depth / 96., 0.5),
-        _ => (1., 0., 1. - s / 100.),
-    };
     let accent = theme::color_in(&**cx, role);
     let ink = rgb(accent);
     let bg = rgb(theme::color_in(&**cx, theme::PaletteRole::WaveBackground));
     let disabled = view.device_control_pending();
-    // Slice mode has no lower loop lane. Use that space above the graph
-    // instead, keeping the marker strip clear even at full sustain.
-    let marker_lane = if slices { LOOP_LANE } else { 0. };
-    let mut surface = div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .top(px(TOP + marker_lane))
-        .bottom(px(RULER_HEIGHT + BOTTOM - marker_lane))
+    let mut surface = area(slices)
         .when(!matches!(contour, Contour::Amp { .. }), |panel| {
             panel.bg(gpui::Hsla::from(bg).opacity(0.72))
         })

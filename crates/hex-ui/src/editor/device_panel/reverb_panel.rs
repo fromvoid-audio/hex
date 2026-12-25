@@ -1,5 +1,6 @@
 //! Native reference-workflow composition. Every control uses canonical bindings;
 //! graphs are cached provider queries, never audio processing in paint.
+use super::modulators::live_shape;
 use super::{
     ControlPresentation as P, ControlText, DeviceControlIdentity, EditorView, ParameterControl,
     ParameterKey, effective_parameter_value, numeric_display::NumericDisplayCodec,
@@ -187,9 +188,10 @@ fn graph(
     kind: &'static str,
     points: Option<[[f32; 2]; 65]>,
     height: f32,
+    live: Option<Div>,
 ) -> Div {
     let active_theme = theme.active_theme();
-    let mut graph = div().w_full().flex_1().min_h_0();
+    let mut graph = div().relative().w_full().flex_1().min_h_0();
     if let Some(points) = points
         && let Some(plot) = hex_widgets::curve_plot(
             points,
@@ -198,7 +200,7 @@ fn graph(
         )
     {
         let plot = plot.debug_selector(move || format!("reverb-{}-{kind}-curve", device.value()));
-        graph = graph.child(plot);
+        graph = graph.child(plot).children(live);
     }
     // Shared plots fill remaining space with a zero flex basis. This panel
     // allocates fixed plot rows; flex_none alone does not clear that basis.
@@ -218,6 +220,20 @@ pub(super) fn render_body(
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let preview = preview(view, device, metadata).ok();
+    let rate = view
+        .state
+        .as_ref()
+        .map_or(48_000, |state| state.project.sample_rate());
+    // Freeze is the only modulated setting that shapes a plot.
+    let live_decay = live_shape::overlay(
+        view,
+        cx,
+        live_shape::Subject::effect(device, &metadata.parameters),
+        move |state| {
+            let preview = hex_devices::device_previews::native_reverb_preview(state, rate).ok()?;
+            Some(live_shape::Shape::curve(preview.decay))
+        },
+    );
     let mut field =
         |id, label, presentation| control(view, cx, device, metadata, id, label, presentation);
     let input_controls = device_composition::rail_column()
@@ -233,6 +249,7 @@ pub(super) fn render_body(
             "input",
             preview.as_ref().map(|p| p.input),
             34.0,
+            None,
         ))
         .child(
             row()
@@ -283,6 +300,7 @@ pub(super) fn render_body(
             "decay",
             preview.map(|p| p.decay),
             48.0,
+            live_decay,
         ))
         .child(low);
     let contour = device_composition::rail_column()
