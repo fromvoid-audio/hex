@@ -5,6 +5,21 @@ use crate::theme;
 use gpui::{Context, CursorStyle, Div, Stateful, canvas, div, prelude::*, px, relative, rgb};
 
 impl EditorView {
+    /// Height of the area that moves a selected range on `track`, matching
+    /// the clip headers or, on a group lane, the overview bar painted there.
+    pub(super) fn range_handle_height(&self, track: TrackId, row_height: f32) -> f32 {
+        let group = self
+            .state
+            .as_ref()
+            .and_then(|state| state.project.track(track))
+            .is_some_and(hex_project::Track::is_group);
+        if group {
+            block_bar_height(row_height)
+        } else {
+            header_hit_height(row_height)
+        }
+    }
+
     pub(in super::super) fn active_time_selection_fill(
         &self,
         active_theme: theme::ActiveTheme,
@@ -187,7 +202,7 @@ impl EditorView {
                                 .absolute()
                                 .top_0()
                                 .w_full()
-                                .h(px(header_hit_height(self.track_height(track))))
+                                .h(px(self.range_handle_height(track, self.track_height(track))))
                                 .children((!range_locked).then(|| {
                                     let cursor_owner = cx.entity();
                                     canvas(

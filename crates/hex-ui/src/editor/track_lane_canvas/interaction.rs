@@ -237,16 +237,14 @@ impl EditorView {
                 });
             }
 
-            // 3. Clip name header strip vs move surface vs body.
+            // 3. Clip header, which moves the clip, vs body.
             let grab_cursor = if self.drag_available() {
                 CursorStyle::OpenHand
             } else {
                 CursorStyle::Arrow
             };
-            let (zone, cursor) = if local_y < super::super::clip_name::CLIP_NAME_HEIGHT {
+            let (zone, cursor) = if local_y < header_hit_h {
                 (LaneHitZone::Header, grab_cursor)
-            } else if local_y < header_hit_h {
-                (LaneHitZone::MoveSurface, grab_cursor)
             } else {
                 (LaneHitZone::Body, CursorStyle::Arrow)
             };
@@ -465,7 +463,7 @@ impl EditorView {
                                 );
                             }
                         }
-                        LaneHitZone::Header | LaneHitZone::MoveSurface => {
+                        LaneHitZone::Header => {
                             view.press_clip_move_from_lane(track_id, hit, viewport, event.position);
                         }
                         LaneHitZone::Body => {}
@@ -512,7 +510,6 @@ impl EditorView {
                     };
                     match hit.zone {
                         LaneHitZone::Header
-                        | LaneHitZone::MoveSurface
                         | LaneHitZone::GainHandle
                         | LaneHitZone::LoopHandle(_) => {
                             if matches!(hit.zone, LaneHitZone::GainHandle) && event.modifiers().alt
@@ -664,10 +661,7 @@ impl EditorView {
                         scale_factor,
                         window.modifiers().alt,
                     )?;
-                    if !matches!(
-                        hit.zone,
-                        LaneHitZone::Header | LaneHitZone::MoveSurface | LaneHitZone::GainHandle
-                    ) {
+                    if !matches!(hit.zone, LaneHitZone::Header | LaneHitZone::GainHandle) {
                         return None;
                     }
                     let selection_locked = view.clip_is_selected(hit.clip_id)

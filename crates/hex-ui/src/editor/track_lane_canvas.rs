@@ -68,7 +68,6 @@ pub(super) enum LaneHitZone {
     TrimRight,
     LoopHandle(LoopHandleKind),
     Header,
-    MoveSurface,
     Body,
 }
 

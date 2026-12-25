@@ -5,7 +5,7 @@
 //! (Pulse #3796) and shows the circle cursor (`CursorStyle::Loop`, drawn from
 //! `assets/cursors/loop.svg`), on hover while option is held and for the drag.
 //! Edge trimming and the first-boundary loop handle live in the clip's top
-//! header/move rail ([`super::edge_trim_height`]); the lower two-thirds body
+//! header/move rail ([`super::edge_trim_height`]); the body below it
 //! stays free for time selection and fade handles, whose fade-out handle sits
 //! in the true bottom-right corner.
 use super::*;
@@ -76,7 +76,7 @@ fn geometry(
     let rail_height = super::edge_trim_height(lane.height);
     let mut handles = [None, None];
     // The first repeat boundary lives in the top header/move rail alongside
-    // the edge trim strips so the lower two-thirds body stays free for time
+    // the edge trim strips so the body below it stays free for time
     // selection and fade handles.
     if width >= 24.0
         && lane.height >= 10.0
