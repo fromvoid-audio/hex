@@ -1102,7 +1102,7 @@ fn arrangement_grid_extends_ruler_lines_with_bar_beat_subdivision_hierarchy(
         .unwrap();
     let (handle, editor) = editor_window(cx, canonical.project().clone(), Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
-    // 1. Sub-bar zoom (2 bars at 48kHz / 120 BPM): bars > ruler beats > subdivisions.
+    // 1. Sub-bar zoom (2 bars at 48kHz / 120 BPM): bars > beats > subdivisions.
     editor.update(&mut visual, |v, cx| {
         v.viewport = Some(Viewport {
             start: 0,
@@ -1114,39 +1114,25 @@ fn arrangement_grid_extends_ruler_lines_with_bar_beat_subdivision_hierarchy(
     visual.run_until_parked();
     let scale = visual.update(|window, _| window.scale_factor());
     let grid_width = f32::from(visual.debug_bounds("arrangement-grid").unwrap().size.width);
-    let (bar_frame, ruler_beat_frame, minor_frame) = editor.read_with(&visual, |v, _| {
+    let [bar_frame, beat_frame, minor_frame] = editor.read_with(&visual, |v, _| {
+        use crate::editor::musical_time::GridLevel;
         let state = v.state.as_ref().unwrap();
-        let viewport = Viewport {
-            start: 0,
-            length: 192_000,
-        };
-        let ticks = crate::editor::musical_time::ruler_ticks(&state.project, viewport, grid_width);
         let lines = crate::editor::musical_time::grid_lines(
             &state.project,
-            viewport,
+            Viewport {
+                start: 0,
+                length: 192_000,
+            },
             grid_width,
             v.timeline_nav.snap_grid,
         );
-        let bar = lines
-            .iter()
-            .find(|line| line.frame > 0 && line.bar_start)
-            .expect("visible bar line")
-            .frame;
-        let ruler_beat = ticks
-            .iter()
-            .find(|tick| tick.frame > 0 && !tick.bar_start)
-            .expect("visible non-bar ruler tick")
-            .frame;
-        let minor = lines
-            .iter()
-            .find(|line| {
-                line.frame > 0
-                    && !line.bar_start
-                    && ticks.iter().all(|tick| tick.frame != line.frame)
-            })
-            .expect("visible subdivision line")
-            .frame;
-        (bar, ruler_beat, minor)
+        [GridLevel::Bar, GridLevel::Beat, GridLevel::Subdivision].map(|level| {
+            lines
+                .iter()
+                .find(|line| line.emphasis.level == level)
+                .expect("visible line of every level")
+                .frame
+        })
     });
     let width_of = |visual: &mut VisualTestContext, frame: u64| {
         let selector: &'static str =
@@ -1161,11 +1147,11 @@ fn arrangement_grid_extends_ruler_lines_with_bar_beat_subdivision_hierarchy(
         )
     };
     let bar_w = width_of(&mut visual, bar_frame);
-    let beat_w = width_of(&mut visual, ruler_beat_frame);
+    let beat_w = width_of(&mut visual, beat_frame);
     let minor_w = width_of(&mut visual, minor_frame);
     assert!(
         bar_w > beat_w && beat_w > minor_w,
-        "expected bar ({bar_w}) > ruler beat ({beat_w}) > subdivision ({minor_w}) at scale {scale}"
+        "expected bar ({bar_w}) > beat ({beat_w}) > subdivision ({minor_w}) at scale {scale}"
     );
     // 2. Multi-bar zoom (~36 px/bar): the bar starting each group of four stays
     // thicker than the crowded bars between.
