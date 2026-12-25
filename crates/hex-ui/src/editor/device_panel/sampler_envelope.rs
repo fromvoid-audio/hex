@@ -305,7 +305,7 @@ pub(super) fn overlay(
     let accent = theme::color_in(&**cx, role);
     let ink = rgb(accent);
     let bg = rgb(theme::color_in(&**cx, theme::PaletteRole::WaveBackground));
-    let disabled = view.edit_pending();
+    let disabled = view.device_control_pending();
     // Slice mode has no lower loop lane. Use that space above the graph
     // instead, keeping the marker strip clear even at full sustain.
     let marker_lane = if slices { LOOP_LANE } else { 0. };

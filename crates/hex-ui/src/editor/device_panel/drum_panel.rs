@@ -191,7 +191,7 @@ impl Target {
         value: f64,
         cx: &mut Context<EditorView>,
     ) {
-        if self.sampler(view).is_none() || view.edit_pending() {
+        if self.sampler(view).is_none() || view.device_control_pending() {
             return;
         }
         let expected_state = view

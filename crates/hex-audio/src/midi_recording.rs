@@ -130,6 +130,9 @@ pub(crate) struct Callback {
     terminals: Producer<Receipt>,
     finish_intent: Arc<AtomicU64>,
     target: Option<Target>,
+    /// Canonical and audio revision of the graph that now holds the take. The
+    /// target keeps the revisions it was armed on, as its receipts name them.
+    source: Option<(u64, u64)>,
     staged: Option<(MidiCaptureClock, usize, u32)>,
     latency_frames: Option<u32>,
     last_delivered: Option<MidiCaptureClock>,
@@ -166,6 +169,7 @@ pub(crate) fn channel() -> (Control, Callback) {
             terminals,
             finish_intent,
             target: None,
+            source: None,
             staged: None,
             latency_frames: None,
             last_delivered: None,
@@ -279,11 +283,21 @@ impl Callback {
     }
     pub(crate) fn accept(&mut self, target: Target) {
         self.target = Some(target);
+        self.source = Some((target.canonical_revision, target.audio_revision));
         self.staged = None;
         self.latency_frames = None;
         self.last_delivered = None;
         self.armed_delivered = false;
         self.note_ons = 0;
+    }
+    pub(crate) fn source(&self) -> Option<(u64, u64)> {
+        self.source
+    }
+    /// The installed graph took over the capture of the running take.
+    pub(crate) fn carried_to(&mut self, canonical_revision: u64, audio_revision: u64) {
+        if self.target.is_some() {
+            self.source = Some((canonical_revision, audio_revision));
+        }
     }
     pub(crate) fn requested_finish(&self) -> Option<bool> {
         let target = self.target?;

@@ -69,6 +69,12 @@ impl Recorder {
     pub(super) fn blocks_edits(&self) -> bool {
         self.mode != Mode::Idle
     }
+    /// True once the audio endpoint holds the take. A device control then moves
+    /// freely: its new graph takes the take over, and committing the take
+    /// validates against the project as it is at that time.
+    pub(super) fn permits_device_controls(&self) -> bool {
+        self.mode == Mode::Capturing && self.take.is_some()
+    }
     /// True while the audio endpoint may still hold the `MIDI` recording bit in
     /// `publication_pending`, which causes `RestoreStoppedPlayback` to fail
     /// with `"native epoch output is not current or publication is pending"`.
