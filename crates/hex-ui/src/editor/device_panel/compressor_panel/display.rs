@@ -1547,8 +1547,7 @@ pub(super) fn render(
     subject: Subject<'_>,
     mode: Mode,
     reading: Option<Reading>,
-    threshold_db: Option<f32>,
-    output_db: Option<f32>,
+    [threshold_db, output_db]: [Option<f32>; 2],
     curve: Option<Result<CompressorTransferCurve, String>>,
 ) -> Div {
     let device = subject.device();

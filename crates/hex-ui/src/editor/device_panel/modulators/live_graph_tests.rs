@@ -503,7 +503,7 @@ fn overdrive_filter_follows(cx: &mut gpui::TestAppContext) {
         ),
         ParameterId::from_static(1),
         |_, _| {},
-        |view, device| overdrive_panel::graph_for_test(view, device),
+        overdrive_panel::graph_for_test,
     );
 }
 

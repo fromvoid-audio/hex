@@ -243,8 +243,7 @@ pub(super) fn render_body(
         live_shape::Subject::effect(device, &device_view.parameters),
         mode,
         reading,
-        threshold_db,
-        output_db,
+        [threshold_db, output_db],
         curve,
     );
     let tabs = display::mode_buttons(view, cx, device, mode);
