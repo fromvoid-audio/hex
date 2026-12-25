@@ -2,7 +2,9 @@
 import importlib.util
 import hashlib
 import io
+import json
 from pathlib import Path
+import tarfile
 import tempfile
 import subprocess
 from types import SimpleNamespace
@@ -21,10 +23,18 @@ class ManualTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
         (self.root / "hex-manual.pdf").write_bytes(b"%PDF-1.7\n/BaseFont /AAAAAA+Ioskeley-Mono\n%%EOF\n")
-        (self.root / "hex-manual.html").write_text('<html><body>0.1.0-beta.1</body></html>')
+        self.write_web({"index.html": '<p>0.1.0-beta.1</p><a href="tracks.html#mute">mute</a>',
+                        "tracks.html": '<h2 id="mute">mute</h2>'})
         self.manifest = {"schema": 1, "version": "0.1.0-beta.1", "source": "a" * 40,
-                         "outputs": {name: manual.sha(self.root / name) for name in ("hex-manual.html", "hex-manual.pdf")}}
+                         "outputs": {name: manual.sha(self.root / name) for name in manual.OUTPUTS}}
         (self.root / "documentation.json").write_bytes(manual.encode(self.manifest))
+
+    def write_web(self, pages):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            for name, body in pages.items():
+                (site / name).write_text(body)
+            manual.pack_web(site, self.root / manual.WEB)
 
     def test_version_source_and_output_corruption_are_refused(self):
         self.assertEqual(manual.verify(self.root, "0.1.0-beta.1", "a" * 40), self.manifest)
@@ -36,15 +46,58 @@ class ManualTests(unittest.TestCase):
         with self.assertRaisesRegex(manual.Refusal, "hash mismatch"):
             manual.verify(self.root)
 
-    def test_offline_manual_refuses_script_network_fonts_and_event_handlers(self):
+    def test_online_manual_refuses_content_the_site_would_block_or_not_find(self):
         for content in ('<script>alert(1)</script>', '<img src="https://invalid/asset.png">',
-                        '<a onclick="x()">go</a>', '<style>@font-face{src:url(https://invalid/font)}</style>',
-                        '<iframe src="data:text/html,fixture"></iframe>'):
-            (self.root / "hex-manual.html").write_text('0.1.0-beta.1' + content)
+                        '<a onclick="x()">go</a>', '<p style="color:red">x</p>', '<style>p{}</style>',
+                        '<iframe src="other.html"></iframe>', '<img src="missing.png">',
+                        '<a href="missing.html">x</a>', '<a href="#missing">x</a>'):
+            self.write_web({"index.html": "0.1.0-beta.1" + content})
             with self.subTest(content=content), self.assertRaises(manual.Refusal):
                 manual.validate(self.root, "0.1.0-beta.1")
-        (self.root / "hex-manual.html").write_text('0.1.0-beta.1<style>@font-face{src:url(data:font/ttf;base64,AAAA)}</style>')
-        manual.validate(self.root, "0.1.0-beta.1")
+        self.write_web({"index.html": "0.1.0-beta.1", "manual.css": "@font-face{src:url(gone.ttf)}"})
+        with self.assertRaisesRegex(manual.Refusal, "gone.ttf"):
+            manual.validate(self.root, "0.1.0-beta.1")
+        (self.root / manual.WEB).write_bytes(b"not an archive")
+        with self.assertRaisesRegex(manual.Refusal, "unreadable"):
+            manual.validate(self.root, "0.1.0-beta.1")
+
+    def test_shortcut_tables_gain_a_windows_and_linux_column(self):
+        source = ("| action | shortcut |\n| --- | --- |\n"
+                  "| save / zoom in | `command+s` / `command+=` |\n"
+                  "| delete a scene marker | `option+command+backspace` |\n"
+                  "| record | backtick (`` ` ``) |\n"
+                  "| full screen (windows only) | `f11` |\n\n"
+                  "press `command+s`.\n\n| name | value |\n| --- | --- |\n| a | `option` |\n")
+        self.assertEqual(manual.add_other_platform_shortcuts(source), (
+            "| action | mac | windows and linux |\n| --- | --- | --- |\n"
+            "| save / zoom in | `command+s` / `command+=` | `ctrl+s` / `ctrl+=` |\n"
+            "| delete a scene marker | `option+command+backspace` | `ctrl+alt+backspace` |\n"
+            "| record | backtick (`` ` ``) | backtick (`` ` ``) |\n"
+            "| full screen (windows only) | – | `f11` |\n\n"
+            "press `command+s`.\n\n| name | value |\n| --- | --- |\n| a | `option` |\n"))
+
+    def test_device_pictures_show_at_half_their_pixels(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            (site / "devices").mkdir()
+            header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + (430).to_bytes(4, "big") + (396).to_bytes(4, "big")
+            (site / "devices/hex.eq.png").write_bytes(header)
+            page = '<img src="devices/hex.eq.png" class="device" alt="eq" /><img src="images/a.png" alt="a" />'
+            self.assertEqual(
+                manual.size_device_pictures(page, site),
+                '<img src="devices/hex.eq.png" class="device" width="215" height="198" alt="eq" />'
+                '<img src="images/a.png" alt="a" />')
+
+    def test_online_manual_archive_is_reproducible_and_has_only_plain_files(self):
+        first = (self.root / manual.WEB).read_bytes()
+        self.write_web({"tracks.html": '<h2 id="mute">mute</h2>',
+                        "index.html": '<p>0.1.0-beta.1</p><a href="tracks.html#mute">mute</a>'})
+        self.assertEqual(first, (self.root / manual.WEB).read_bytes())
+        with tarfile.open(self.root / manual.WEB, "w:gz") as archive:
+            entry = tarfile.TarInfo("../outside.html")
+            archive.addfile(entry, io.BytesIO())
+        with self.assertRaisesRegex(manual.Refusal, "unexpected file"):
+            manual.validate(self.root, "0.1.0-beta.1")
 
     def test_complete_font_and_manual_inputs_are_content_bound(self):
         source = self.root / "source"
@@ -126,9 +179,11 @@ class ManualTests(unittest.TestCase):
         (source / "docs/manual").mkdir(parents=True)
         (source / "assets/fonts/ioskeley-mono").mkdir(parents=True)
         (source / "docs/manual/manual.md").write_text("# welcome to hex\n")
-        (source / "docs/manual/style.css").write_text("body { font-family: 'Ioskeley Mono'; }\n")
+        for name in ("web.html", "manual.css", "mark.svg"):
+            (source / "docs/manual" / name).write_text("")
         (source / "docs/manual/template.typ").write_text("$body$\n")
-        (source / "assets/fonts/ioskeley-mono/ioskeley-mono-regular.ttf").write_bytes(b"font")
+        for weight in ("regular", "medium", "bold"):
+            (source / f"assets/fonts/ioskeley-mono/ioskeley-mono-{weight}.ttf").write_bytes(b"font")
         (source / "assets/fonts/ioskeley-mono/OFL.txt").write_text("license")
         out_dir = self.root / "ship-manual"
         out_dir.mkdir()
@@ -138,8 +193,12 @@ class ManualTests(unittest.TestCase):
             if "--output" in argv:
                 target = Path(argv[argv.index("--output") + 1])
                 resolved = target if target.is_absolute() else directory / target
-                if target.name == "hex-manual.html":
-                    resolved.write_text("<html><body>0.1.2</body></html>")
+                if "chunkedhtml" in argv:
+                    resolved.mkdir()
+                    (resolved / "index.html").write_text("0.1.2" + manual.CHAPTER_LIST)
+                    section = {"title": "first <steps>", "path": "index.html", "number": "1"}
+                    (resolved / "sitemap.json").write_text(json.dumps(
+                        {"subsections": [{"section": section, "subsections": []}]}))
                 else:
                     resolved.write_text("$body$")
             elif argv[0] == "/fake/typst":
@@ -155,7 +214,9 @@ class ManualTests(unittest.TestCase):
         self.assertEqual(manifest["version"], "0.1.2")
         self.assertFalse((out_dir / "stale.txt").exists())
         self.assertTrue((out_dir / "hex-manual.pdf").is_file())
-        self.assertTrue((out_dir / "hex-manual.html").is_file())
+        pages = manual.web_members((out_dir / manual.WEB).read_bytes())
+        self.assertIn(b'aria-current="page"><span>1</span> first &lt;steps&gt;</a>', pages["index.html"])
+        self.assertNotIn("sitemap.json", pages)
 
 
 if __name__ == "__main__":

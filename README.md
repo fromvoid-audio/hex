@@ -2,9 +2,9 @@
 
 hex is a digital audio workstation for macOS. Record audio and MIDI, play clips together in the console, and arrange them into a song. You can also build your own tuning and hear how it changes a melody.
 
-**[Download hex for Apple silicon](https://github.com/fromvoid-audio/hex/releases/latest)** · [User manual (PDF)](https://github.com/fromvoid-audio/hex/releases/latest/download/hex-manual.pdf) · [Report a bug or suggest an idea](https://github.com/fromvoid-audio/hex/issues)
+**[Download hex for Apple silicon](https://github.com/fromvoid-audio/hex/releases/latest)** · [Manual](https://fromvoid.dev/hex/manual/) ([PDF](https://github.com/fromvoid-audio/hex/releases/latest/download/hex-manual.pdf)) · [Report a bug or suggest an idea](https://github.com/fromvoid-audio/hex/issues)
 
-Choose the **.dmg** under **Assets**, open it, and drag hex into Applications. The same release includes an offline HTML manual. **hex is in active alpha.** Start with a new project or a copy of a song you want to keep.
+Choose the **.dmg** under **Assets**, open it, and drag hex into Applications. **hex is in active alpha.** Start with a new project or a copy of a song you want to keep.
 
 ![hex arrangement with grouped audio and MIDI tracks, the project browser, Insight meters and an open EQ](docs/screenshots/readme-arrangement.png)
 

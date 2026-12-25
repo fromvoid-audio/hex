@@ -290,9 +290,10 @@ def verify_distribution(app: Path) -> dict:
     documentation = json.loads((resources / "manual/documentation.json").read_bytes())
     if (documentation.get("schema") != 1 or documentation.get("version") != receipt["version"]
             or documentation.get("source") != receipt["source"]
-            or set(documentation.get("outputs", {})) != {"hex-manual.html", "hex-manual.pdf"}):
+            or set(documentation.get("outputs", {})) != {"hex-manual.pdf", "hex-manual-web.tar.gz"}):
         raise DeliveryError("distribution manual provenance differs")
-    if any(sha(resources / "manual" / name) != digest for name, digest in documentation["outputs"].items()):
+    # The app carries the PDF; the online manual is published beside the release.
+    if sha(resources / "manual/hex-manual.pdf") != documentation["outputs"]["hex-manual.pdf"]:
         raise DeliveryError("distribution manual bytes differ")
     if not os.access(app / "Contents/MacOS/hex", os.X_OK):
         raise DeliveryError("distribution executable is not executable")

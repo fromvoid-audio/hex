@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Synchronize and verify the in-app changelog (`changelog/generated.json`) from `docs/manual/manual.md`.
+"""Synchronize and verify the in-app changelog (`changelog/generated.json`) from the release notes.
 
 Single source of truth for `ship` releases:
-- Parses `## what's new in <version>` sections under `# what's new in hex` in `docs/manual/manual.md`.
+- Parses `## what's new in <version>` sections under `# what's new in hex`: the latest version from
+  `docs/manual/manual.md` and every older one from `docs/release-notes.md`.
 - Projects each release into bounded, strictly lowercase entries (`features`, `improvements`, `fixes`)
   compatible with `crates/hex-ui/src/editor/changelog.rs` and `scripts/changelog.py`.
 - Stores batches oldest-first (newest batch renders first in hex's UI via `batches.iter().rev()`)
@@ -24,6 +25,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from sync_manual_content import (  # noqa: E402
+    HISTORY_REL,
     MANUAL_REL,
     SEMVER_RE,
     SHA_RE,
@@ -297,12 +299,25 @@ def parse_whats_new_sections(markdown: str) -> list[dict]:
             "entries": entries,
         })
 
-    if not sections:
-        raise SyncError(f"no '## what's new in <version>' sections found in {MANUAL_REL}")
-
-    # `docs/manual/manual.md` lists newest-first; `changelog/generated.json` stores oldest-first
+    # Release notes list newest-first; `changelog/generated.json` stores oldest-first
     # so `crates/hex-ui/src/editor/changelog.rs` renders newest-first via `batches.iter().rev()`.
     sections.reverse()
+    return sections
+
+
+def release_sections(root: Path) -> list[dict]:
+    """Every release, oldest first: the history followed by the manual's latest version."""
+    sections = []
+    for relative in (HISTORY_REL, MANUAL_REL):
+        path = root / relative
+        if not path.is_file():
+            raise SyncError(f"release notes not found: {path}")
+        sections += parse_whats_new_sections(path.read_text(encoding="utf-8"))
+    if not sections:
+        raise SyncError("no '## what's new in <version>' sections found")
+    versions = [section["version"] for section in sections]
+    if len(set(versions)) != len(versions):
+        raise SyncError(f"a version is in both {HISTORY_REL} and {MANUAL_REL}")
     return sections
 
 
@@ -385,11 +400,7 @@ def build_dataset(
     now_iso: str | None = None,
 ) -> dict:
     """Build the complete format-1 in-app changelog dataset from `docs/manual/manual.md`."""
-    manual_path = root / MANUAL_REL
-    if not manual_path.is_file():
-        raise SyncError(f"manual not found: {manual_path}")
-    markdown = manual_path.read_text(encoding="utf-8")
-    sections = parse_whats_new_sections(markdown)
+    sections = release_sections(root)
     if len(sections) > MAX_BATCHES:
         raise SyncError(f"too many release sections ({len(sections)} > {MAX_BATCHES})")
 
@@ -536,10 +547,7 @@ def verify_changelog(
         raise SyncError(f"{CHANGELOG_REL} must contain 1..{MAX_BATCHES} batches")
 
     head_sha = resolve_head(root, head)
-    manual_path = root / MANUAL_REL
-    if not manual_path.is_file():
-        raise SyncError(f"manual not found: {manual_path}")
-    expected_sections = parse_whats_new_sections(manual_path.read_text(encoding="utf-8"))
+    expected_sections = release_sections(root)
 
     by_version: dict[str, dict] = {}
     prev_source: str | None = None

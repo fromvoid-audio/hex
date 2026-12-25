@@ -10,9 +10,11 @@ committed screenshot file.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -29,6 +31,16 @@ MIN_PNG_BYTES = 16 * 1024
 MIN_PNG_WIDTH = 800
 MIN_PNG_HEIGHT = 500
 MIN_DISTINCT_COLORS = 16
+RETINA_PIXELS_PER_METER = 5669  # 144 dpi: two pixels per point.
+
+# Manual device pictures: a 1500 x 640 window whose device strip holds one card.
+DEVICE_REFERENCE = re.compile(r"\]\(devices/([a-z0-9][a-z0-9._-]*)\.png\)")
+DEVICE_WINDOW = (1500, 640)
+DEVICE_CARD_LEFT = 94
+DEVICE_CARD_TOP = 826
+DEVICE_CARD_BOTTOM = 1222
+DEVICE_PANEL_LEFT = 142
+DEVICE_CAPTURE_JOBS = 4
 
 
 class Refusal(ValueError):
@@ -82,6 +94,7 @@ def encode_rgba_to_png(width: int, height: int, rgba: bytes) -> bytes:
     return (
         PNG_MAGIC
         + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"pHYs", struct.pack(">IIB", RETINA_PIXELS_PER_METER, RETINA_PIXELS_PER_METER, 1))
         + _png_chunk(b"IDAT", compressed)
         + _png_chunk(b"IEND", b"")
     )
@@ -176,6 +189,7 @@ def validate_png(
     min_width: int = MIN_PNG_WIDTH,
     min_height: int = MIN_PNG_HEIGHT,
     min_bytes: int = MIN_PNG_BYTES,
+    min_colors: int = MIN_DISTINCT_COLORS,
 ) -> tuple[int, int]:
     """Validate PNG structure, dimensions, and non-blank rendered pixel content."""
     if path.is_symlink():
@@ -199,44 +213,38 @@ def validate_png(
     if b"IEND" not in data[-32:]:
         raise Refusal(f"missing PNG IEND trailer: {path}")
     distinct = _count_distinct_interior_colors(data, width, height, bit_depth, color_type)
-    if distinct < MIN_DISTINCT_COLORS:
+    if distinct < min_colors:
         raise Refusal(
-            f"screenshot appears blank or single-color ({distinct} distinct interior colors < {MIN_DISTINCT_COLORS}): {path}"
+            f"screenshot appears blank or single-color ({distinct} distinct interior colors < {min_colors}): {path}"
         )
     return width, height
 
 
-def capture_view(
+def capture_frame(
     binary: Path,
-    output_dir: Path,
     view: str,
     *,
     width: int,
     height: int,
     timeout: int,
-) -> Path:
+    device: str | None = None,
+) -> tuple[int, int, bytes]:
+    """Render one offscreen frame and return its pixel size and RGBA bytes."""
     if not binary.is_file():
         raise Refusal(
             f"hex-desktop binary not found: {binary} "
             "(build it first with `cargo build --release --locked -p hex-desktop --bin hex-desktop`)"
         )
-    output_dir.mkdir(parents=True, exist_ok=True)
-    destination = output_dir / f"{view}.png"
-    if destination.is_symlink():
-        raise Refusal(f"refusing to overwrite symlinked screenshot destination: {destination}")
-
-    with tempfile.TemporaryDirectory(prefix=f"hex-screenshot-{view}-") as tmp:
+    subject = device or view
+    with tempfile.TemporaryDirectory(prefix="hex-screenshot-") as tmp:
         stage = Path(tmp).resolve()
-        work_dir = stage / "work"
-        output_rgba = stage / f"{view}.rgba"
+        output_rgba = stage / "frame.rgba"
         meta_file = stage / "meta.json"
-        staged_png = stage / f"{view}.png"
-
         cmd = [
             str(binary),
             "--screenshot-showcase",
             "--work-dir",
-            str(work_dir),
+            str(stage / "work"),
             "--output-rgba",
             str(output_rgba),
             "--meta-file",
@@ -250,6 +258,8 @@ def capture_view(
             "--timeout",
             str(timeout),
         ]
+        if device is not None:
+            cmd += ["--device", device]
         try:
             result = subprocess.run(
                 cmd,
@@ -259,32 +269,156 @@ def capture_view(
                 check=False,
             )
         except subprocess.TimeoutExpired as error:
-            raise Refusal(f"timed out capturing showcase '{view}' after {timeout}s") from error
+            raise Refusal(f"timed out capturing showcase '{subject}' after {timeout}s") from error
 
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip()
-            raise Refusal(f"hex-desktop screenshot capture failed (code {result.returncode}): {detail}")
+            raise Refusal(
+                f"hex-desktop screenshot capture of '{subject}' failed "
+                f"(code {result.returncode}): {detail}"
+            )
 
         if not meta_file.is_file() or not output_rgba.is_file():
-            raise Refusal(f"hex-desktop exited cleanly but omitted RGBA/metadata output for '{view}'")
+            raise Refusal(
+                f"hex-desktop exited cleanly but omitted RGBA/metadata output for '{subject}'"
+            )
 
         meta = json.loads(meta_file.read_text(encoding="utf-8"))
-        cap_w = int(meta.get("width", 0))
-        cap_h = int(meta.get("height", 0))
-        rgba_bytes = output_rgba.read_bytes()
-        png_bytes = encode_rgba_to_png(cap_w, cap_h, rgba_bytes)
-        staged_png.write_bytes(png_bytes)
+        return int(meta.get("width", 0)), int(meta.get("height", 0)), output_rgba.read_bytes()
 
-        png_w, png_h = validate_png(
-            staged_png,
-            min_width=min(width, MIN_PNG_WIDTH),
-            min_height=min(height, MIN_PNG_HEIGHT),
+
+def publish_png(destination: Path, png: bytes, **minimums: int) -> tuple[int, int]:
+    """Validate a PNG beside its destination, then replace the destination with it."""
+    if destination.is_symlink():
+        raise Refusal(f"refusing to overwrite symlinked screenshot destination: {destination}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staged = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
+    try:
+        staged.write_bytes(png)
+        size = validate_png(staged, **minimums)
+        os.replace(staged, destination)
+    finally:
+        staged.unlink(missing_ok=True)
+    return size
+
+
+def capture_view(
+    binary: Path,
+    output_dir: Path,
+    view: str,
+    *,
+    width: int,
+    height: int,
+    timeout: int,
+) -> Path:
+    destination = output_dir / f"{view}.png"
+    png = encode_rgba_to_png(
+        *capture_frame(binary, view, width=width, height=height, timeout=timeout)
+    )
+    png_w, png_h = publish_png(
+        destination,
+        png,
+        min_width=min(width, MIN_PNG_WIDTH),
+        min_height=min(height, MIN_PNG_HEIGHT),
+    )
+    print(f"captured {destination} ({png_w}x{png_h}, {len(png) // 1024} KiB)")
+    return destination
+
+
+def crop_rgba(
+    width: int, height: int, rgba: bytes, box: tuple[int, int, int, int]
+) -> tuple[int, int, bytes]:
+    """Cut the half-open `(left, top, right, bottom)` pixel box out of a frame."""
+    left, top, right, bottom = box
+    if not (0 <= left < right <= width and 0 <= top < bottom <= height):
+        raise Refusal(f"crop {box} is outside the {width}x{height} frame")
+    rows = (
+        rgba[(y * width + left) * 4 : (y * width + right) * 4] for y in range(top, bottom)
+    )
+    return right - left, bottom - top, b"".join(rows)
+
+
+def device_box(
+    width: int, height: int, rgba: bytes, *, side_panel: bool
+) -> tuple[int, int, int, int]:
+    """Find the first device card, or the outlined panels that show its modulator."""
+    if len(rgba) != width * height * 4 or height <= DEVICE_CARD_BOTTOM:
+        raise Refusal(f"unexpected device frame size {width}x{height}")
+
+    def pixel(x: int, y: int) -> bytes:
+        start = (y * width + x) * 4
+        return rgba[start : start + 4]
+
+    def is_solid(x: int, color: bytes) -> bool:
+        return all(
+            pixel(x, y) == color for y in range(DEVICE_CARD_TOP, DEVICE_CARD_BOTTOM)
         )
-        tmp_dest = output_dir / f".{view}.{os.getpid()}.png.tmp"
-        tmp_dest.write_bytes(png_bytes)
-        os.replace(tmp_dest, destination)
-        print(f"captured {destination} ({png_w}x{png_h}, {len(png_bytes) // 1024} KiB)")
-        return destination
+
+    top, bottom = DEVICE_CARD_TOP, DEVICE_CARD_BOTTOM
+    if side_panel:
+        # Each open panel has a two pixel blue outline; macros open two of them.
+        # The manual draws its own frame, so the outer outline is left out.
+        def is_outline(x: int) -> bool:
+            red, _, blue, _ = pixel(x, top)
+            return blue > red + 64 and is_solid(x, pixel(x, top))
+
+        left = DEVICE_PANEL_LEFT
+        edges = [x for x in range(left, width) if is_outline(x)]
+        if len(edges) < 4 or edges[0] != left:
+            raise Refusal("the modulator panel is not open")
+        return left + 2, top + 2, edges[-1] - 1, bottom - 2
+    left = DEVICE_CARD_LEFT
+    gap = pixel(left - 2, top)
+    if pixel(left, (top + bottom) // 2) == gap:
+        raise Refusal("the device strip is empty")
+    for x in range(left, width):
+        if is_solid(x, gap):
+            return left, top, x, bottom
+    raise Refusal("the device card is wider than the window")
+
+
+def manual_devices(manual_dir: Path) -> list[str]:
+    """Type IDs of the device pictures the manual shows, in reading order."""
+    source = manual_dir / "manual.md"
+    if not source.is_file():
+        raise Refusal(f"manual not found: {source}")
+    devices = list(dict.fromkeys(DEVICE_REFERENCE.findall(source.read_text(encoding="utf-8"))))
+    if not devices:
+        raise Refusal(f"the manual shows no device pictures: {source}")
+    return devices
+
+
+def capture_manual(binary: Path, manual_dir: Path, *, timeout: int) -> None:
+    """Picture every device the manual shows and drop pictures it no longer uses."""
+    devices = manual_devices(manual_dir)
+    output = manual_dir / "devices"
+
+    def capture(device: str) -> None:
+        width, height = DEVICE_WINDOW
+        frame = capture_frame(
+            binary, "device", width=width, height=height, timeout=timeout, device=device
+        )
+        try:
+            box = device_box(*frame, side_panel=device.startswith("hex.modulator."))
+            png = encode_rgba_to_png(*crop_rgba(*frame, box))
+            publish_png(
+                output / f"{device}.png",
+                png,
+                min_width=120,
+                min_height=120,
+                min_bytes=1024,
+                min_colors=5,
+            )
+        except Refusal as error:
+            raise Refusal(f"{device}: {error}") from error
+
+    with ThreadPoolExecutor(DEVICE_CAPTURE_JOBS) as pool:
+        for _ in pool.map(capture, devices):
+            pass
+    for stale in output.glob("*.png"):
+        if stale.stem not in devices:
+            stale.unlink()
+    print(f"captured {len(devices)} device pictures in {output}")
 
 
 def verify_directory(output_dir: Path, views: list[str]) -> None:
@@ -315,6 +449,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=",".join(DEFAULT_VIEWS),
         help="Comma-separated list of views to capture (arrangement, console).",
     )
+    parser.add_argument(
+        "--manual",
+        type=Path,
+        metavar="DIR",
+        help="Capture every device picture shown by DIR/manual.md into DIR/devices.",
+    )
     parser.add_argument("--width", type=int, default=1500, help="Logical window width.")
     parser.add_argument("--height", type=int, default=920, help="Logical window height.")
     parser.add_argument("--timeout", type=int, default=30, help="Per-view timeout in seconds.")
@@ -333,10 +473,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.verify:
             verify_directory(args.output, views)
             return 0
-        if args.width < 960 or args.width > 3840 or args.height < 600 or args.height > 2160:
-            raise Refusal("window dimensions must be within 960..=3840 x 600..=2160")
         if args.timeout < 1 or args.timeout > 300:
             raise Refusal("timeout must be within 1..=300 seconds")
+        if args.manual is not None:
+            capture_manual(args.binary, args.manual, timeout=args.timeout)
+            return 0
+        if args.width < 960 or args.width > 3840 or args.height < 600 or args.height > 2160:
+            raise Refusal("window dimensions must be within 960..=3840 x 600..=2160")
         for view in views:
             capture_view(
                 args.binary,

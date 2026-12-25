@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>$if(top)$$pagetitle$ — $endif$hex reference manual</title>
+  <meta name="description" content="The reference manual for hex, version $version$.">
+  <meta name="theme-color" content="#f5160c">
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+</head>
+<body class="$if(top)$chapter$else$contents$endif$">
+  <header class="top">
+    <a class="brand" href="/hex"><img src="mark.svg" alt="" width="40" height="28">hex</a>
+    <nav aria-label="Manual">
+$if(top)$
+      <a href="index.html">contents</a>
+$endif$
+      <a href="https://github.com/fromvoid-audio/hex/releases/latest/download/hex-manual.pdf">pdf</a>
+    </nav>
+  </header>
+$if(top)$
+  <nav class="chapters" aria-label="Chapters"><!-- chapters --></nav>
+  <main>
+$body$
+    <nav class="turn" aria-label="Previous and next chapter">
+$if(previous.url)$
+      <a rel="prev" href="$previous.url$"><small>previous</small>$previous.title$</a>
+$endif$
+$if(next.url)$
+      <a rel="next" href="$next.url$"><small>next</small>$next.title$</a>
+$endif$
+    </nav>
+  </main>
+$else$
+  <main>
+    <h1>hex reference manual</h1>
+    <p class="version">$subtitle$</p>
+$body$
+    <nav class="index" aria-label="Contents">
+$table-of-contents$
+    </nav>
+  </main>
+$endif$
+</body>
+</html>

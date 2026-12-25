@@ -678,17 +678,17 @@
       }
     },
     {
-      "generated_at": "2026-12-21T10:21:37.533487+00:00",
+      "generated_at": "2026-12-21T09:56:31+00:00",
       "generator": "manual release sync",
       "input": {
         "base": "499556490e1b2aae927ce81d4d5698e16bcca3e4",
         "format": 1,
         "manual_path": "docs/manual/manual.md",
-        "section_sha256": "3c3e423dac16e09c917c69a1c4e7cab991c271b8a26fafbe86e549987d4bac1e",
+        "section_sha256": "dec2b833f97dd4f984581fe2e2fedb2305ef3ea096b3b02629a0ae491de2fa8e",
         "source": "814883abb3c25d4d70ac777303b73c5d1d2bea31",
         "version": "0.1.7"
       },
-      "input_sha256": "56ff1be704fbc4223e395e24554c602c4adba501183fca4c5fac48f576733f99",
+      "input_sha256": "b0e2f256d64feabeb1c5a7bb5e265815ae92edaf7c563e88c33a03af84135cb5",
       "result": {
         "entries": [
           {
@@ -765,7 +765,7 @@
           },
           {
             "category": "improvements",
-            "text": "arrangement resizes and splits observe a minimum length of 1/64 of a whole note. overwriting material removes shorter remnants in the same edit."
+            "text": "arrangement clips observe a minimum length of 1/128 of a whole note. splitting or overwriting removes shorter remnants in the same edit."
           },
           {
             "category": "improvements",
