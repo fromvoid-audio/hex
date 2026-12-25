@@ -1252,7 +1252,7 @@ fn option_repeat_edge_has_priority_over_a_covering_time_selection(cx: &mut TestA
 }
 
 #[gpui::test]
-fn first_boundary_handle_lives_in_top_third_so_lower_body_selects_time(cx: &mut TestAppContext) {
+fn first_boundary_handle_lives_in_header_so_body_selects_time(cx: &mut TestAppContext) {
     for midi in [false, true] {
         let mut f = fixture(cx, midi);
         let outer = drag(&mut f, "outer", 70.0, Modifiers::default());
@@ -1279,11 +1279,11 @@ fn first_boundary_handle_lives_in_top_third_so_lower_body_selects_time(cx: &mut 
         assert_eq!(cycle.top(), clip.top(), "handle starts at top of clip");
         assert!(
             (f32::from(cycle.size.height) - rail).abs() <= 1.0,
-            "handle covers the top-third bar: got {:?}, expected {rail} (midi={midi})",
+            "handle covers the header: got {:?}, expected {rail} (midi={midi})",
             cycle.size.height
         );
 
-        // Top of the top-third bar (including the top 4px strip on audio clips) hits the loop handle.
+        // Top of the header (including the top 4px strip on audio clips) hits the loop handle.
         for y in [clip.top() + px(2.0), cycle.center().y] {
             f.visual
                 .simulate_mouse_move(point(cycle.center().x, y), None, Modifiers::default());
@@ -1291,12 +1291,12 @@ fn first_boundary_handle_lives_in_top_third_so_lower_body_selects_time(cx: &mut 
             assert_eq!(
                 f.visual.rendered_cursor_style(),
                 Some(gpui::CursorStyle::ResizeLeftRight),
-                "top-third bar exposes loop resize cursor (midi={midi}, y={y:?})"
+                "header exposes loop resize cursor (midi={midi}, y={y:?})"
             );
         }
 
-        // Lower two-thirds body right at the repeat seam stays free for time selection.
-        let lower_y = clip.top() + px(rail + 10.0);
+        // Body right at the repeat seam stays free for time selection.
+        let lower_y = clip.top() + px(rail + 2.0);
         assert!(lower_y < clip.bottom());
         let seam_body = point(cycle.center().x, lower_y);
         f.visual

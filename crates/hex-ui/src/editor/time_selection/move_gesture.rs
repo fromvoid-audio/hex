@@ -190,11 +190,9 @@ impl EditorView {
         let Some((track, lane)) = self.visible_lane_at(x, y) else {
             return false;
         };
-        // The visible title/move rail is the handle; the rest reselects.
-        if RangeSelectionZones::new(lane.height, super::super::clip_name::CLIP_NAME_HEIGHT)
-            .and_then(|zones| zones.target(y - lane.top, true, false))
-            != Some(RangeSelectionTarget::Move)
-        {
+        // The visible header is the handle; the rest reselects.
+        let local_y = y - lane.top;
+        if !(0.0..self.range_handle_height(track, lane.height)).contains(&local_y) {
             return false;
         }
         let group_lane = self.selected_group_lane();

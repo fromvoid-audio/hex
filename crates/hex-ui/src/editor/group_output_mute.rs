@@ -5,7 +5,7 @@ use super::{
     EditorMode, EditorView, ViewState,
     arrangement_map::Interval,
     edit_cursor::{EditCursor, UNRESOLVED_PULSE_COLOR},
-    time_selection::{TimeSelection, header_hit_height},
+    time_selection::{TimeSelection, block_bar_height},
     viewport::Viewport,
 };
 use crate::theme;
@@ -442,7 +442,7 @@ impl EditorView {
         let track_id = track.id();
         let track_color = track.color();
         let hairline = 1.0 / scale_factor.max(1.0);
-        let top_bar_height = header_hit_height(self.track_body_height(track_id));
+        let top_bar_height = block_bar_height(self.track_body_height(track_id));
         let layer_opacity = if self.tracks.automation_view.enabled {
             0.35
         } else {
@@ -518,7 +518,7 @@ impl EditorView {
             return Vec::new();
         }
         let active_theme = theme.active_theme();
-        let top_bar_height = header_hit_height(self.track_body_height(track_id));
+        let top_bar_height = block_bar_height(self.track_body_height(track_id));
         if top_bar_height <= 0.0 {
             return Vec::new();
         }
@@ -615,7 +615,7 @@ impl EditorView {
         if !track.is_group() {
             return None;
         }
-        if top_bar_only && y >= lane.top + header_hit_height(lane.height) {
+        if top_bar_only && y >= lane.top + block_bar_height(lane.height) {
             return None;
         }
         let viewport = self.visible_viewport(state.timeline_frames);
@@ -924,10 +924,10 @@ mod ui_tests {
         let bar = visual
             .debug_bounds(top_bar_0)
             .expect("active group overview block must expose a 1/3 top bar");
-        let expected_top_bar_h = header_hit_height(f32::from(lane.size.height));
+        let expected_top_bar_h = block_bar_height(f32::from(lane.size.height));
         assert!(
             (f32::from(bar.size.height) - expected_top_bar_h).abs() < 0.5,
-            "top bar height must match 1/3 header_hit_height"
+            "top bar height must match 1/3 block_bar_height"
         );
 
         // Single-clicking the active group block's 1/3 top bar selects the exact block.

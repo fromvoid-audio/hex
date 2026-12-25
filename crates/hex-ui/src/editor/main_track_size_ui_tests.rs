@@ -153,7 +153,7 @@ fn section_header_follows_current_main_height_when_overview_compacts_it(cx: &mut
     visual.run_until_parked();
     let lane = visual.debug_bounds("main-track-lane").unwrap();
     let header = visual.debug_bounds("arrangement-section-header-0").unwrap();
-    let expected = super::super::time_selection::header_hit_height(f32::from(lane.size.height));
+    let expected = super::super::time_selection::block_bar_height(f32::from(lane.size.height));
     assert!(
         (f32::from(header.size.height) - expected).abs() <= 1.,
         "header must use the current row: {header:?}, lane {lane:?}"
