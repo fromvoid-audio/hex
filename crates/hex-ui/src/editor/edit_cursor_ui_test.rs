@@ -1419,7 +1419,7 @@ fn a_moved_time_selection_draws_fades_and_keeps_the_clip_under_it(cx: &mut TestA
             .execute(Command::from(
                 hex_project::ClipCommand::SetClipFadeEnvelope {
                     clip,
-                    fade: hex_project::ClipFade::new(length, 20_000, 0, 0).expect("fade"),
+                    fade: hex_project::ClipFade::new(length, 0, 20_000, 0).expect("fade"),
                 },
             ))
             .expect("fade in");

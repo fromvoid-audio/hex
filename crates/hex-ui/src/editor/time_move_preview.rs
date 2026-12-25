@@ -5,7 +5,7 @@
 use super::tracks::aligned_clip_grid_layer;
 use super::viewport::Viewport;
 use crate::theme;
-use gpui::{Div, div, prelude::*, px, rgb};
+use gpui::{Div, prelude::*, px, rgb};
 use hex_project::Clip;
 
 mod intervals;
@@ -306,7 +306,7 @@ pub(super) fn passive_midi_fragment(
 mod visual_tests {
     use super::*;
     use crate::editor::clip_drag_ui_test::audio_project;
-    use gpui::{Context, Render, TestAppContext, VisualTestContext, Window};
+    use gpui::{Context, Render, TestAppContext, VisualTestContext, Window, div};
     use std::{cell::Cell, rc::Rc};
 
     struct Fragments {
