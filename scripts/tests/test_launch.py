@@ -12,6 +12,8 @@ import unittest
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "launch"
 RUNNER = Path("scripts/run-desktop.sh")
+CARGO_RUNNER = Path("scripts/run-cargo-program.sh")
+HELPERS = Path("scripts/plugin-helpers.sh")
 
 
 class NativeLaunchSourceTests(unittest.TestCase):
@@ -64,7 +66,8 @@ class LaunchTests(unittest.TestCase):
         (self.root / ".git").mkdir()
         shutil.copy2(SCRIPT, self.root / "launch")
         (self.root / RUNNER.parent).mkdir()
-        shutil.copy2(REPO / RUNNER, self.root / RUNNER)
+        for script in (RUNNER, CARGO_RUNNER, HELPERS):
+            shutil.copy2(REPO / script, self.root / script)
         default_bundle = Path("artifacts/stable builds/hex.app")
         (self.root / "scripts/hex-test-build.json").write_text(
             '{"app_path": "artifacts/stable builds/hex.app"}\n'
@@ -286,6 +289,60 @@ class LaunchTests(unittest.TestCase):
                                  HEX_LAUNCH_INSTANCE_APP=str(self.instance_app))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.tools_trace.read_text().splitlines(), [str(self.tools_app), ""])
+
+    def run_through_cargo(self, program, *args, prepared=False, **env):
+        """Start `program` the way `cargo run` does: from the caller's folder."""
+        binary = self.root / "target" / program
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$(pwd)" "$@" > "$TRACE"\n'
+            'printf "%s\\n" "${HEX_LAUNCH_DISCOVERY_APP-unset}" "${HEX_LAUNCH_INSTANCE_APP-unset}"'
+            ' > "$TOOLS_TRACE"\nexit "${APP_EXIT:-0}"\n'
+        )
+        binary.chmod(0o755)
+        env = dict(self.env, **env)
+        if not prepared:
+            for name in ("HEX_LAUNCH_DISCOVERY_APP", "HEX_LAUNCH_INSTANCE_APP"):
+                env.pop(name)
+        return subprocess.run([str(self.root / CARGO_RUNNER), str(binary), *args], cwd=self.bin,
+                              env=env, capture_output=True, text=True)
+
+    def test_cargo_config_starts_programs_through_the_runner(self):
+        config = (REPO / ".cargo/config.toml").read_text()
+        # Cargo resolves this path from the folder that holds `.cargo`.
+        self.assertIn("[target.'cfg(all(target_os = \"macos\", target_arch = \"aarch64\"))']\n"
+                      f'runner = "{CARGO_RUNNER}"\n', config)
+        self.assertTrue(os.access(REPO / CARGO_RUNNER, os.X_OK))
+
+    def test_cargo_run_gives_the_desktop_its_plugin_helpers(self):
+        result = self.run_through_cargo("release/hex-desktop", "--demo", "path with spaces", APP_EXIT="7")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(self.tools_trace.read_text().splitlines(), [
+            str(self.tools_app), str(self.instance_app),
+        ])
+        self.assertEqual(self.trace.read_text().splitlines(), [
+            str(self.bin.resolve()), "--demo", "path with spaces",
+        ])
+
+    def test_cargo_run_starts_the_desktop_when_helpers_cannot_be_prepared(self):
+        result = self.run_through_cargo("release/hex-desktop", PREPARE_EXIT="1", INSTANCE_EXIT="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.tools_trace.read_text().splitlines(), ["", ""])
+
+    def test_cargo_run_keeps_helpers_the_launcher_already_prepared(self):
+        result = self.run_through_cargo("release/hex-desktop", prepared=True,
+                                        HEX_LAUNCH_INSTANCE_APP="/prepared/hex.app")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.tools_trace.read_text().splitlines(), ["", "/prepared/hex.app"])
+        self.assertFalse(self.prepare_trace.exists())
+
+    def test_cargo_starts_other_programs_without_preparing_helpers(self):
+        for program in ("release/hex-cli", "debug/hex-desktop", "release/deps/hex_desktop-0123456789abcdef"):
+            with self.subTest(program=program):
+                result = self.run_through_cargo(program)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.tools_trace.read_text().splitlines(), ["unset", "unset"])
+                self.assertFalse(self.prepare_trace.exists())
 
     def test_cargo_failure_reaches_the_caller(self):
         result = self.run_launch("--source", CARGO_EXIT="23")

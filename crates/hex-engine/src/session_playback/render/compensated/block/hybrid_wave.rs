@@ -250,20 +250,20 @@ impl SessionPlayback {
                                 &mut self.scratch.resident_sources[index][..count],
                             );
                             self.device_chains[owner_index] = chain;
-                            if err.is_some() && pass_err.is_none() {
-                                pass_err = Some(SessionPlaybackError::Arrangement(
-                                    "native effect processing failed",
-                                ));
+                            if let Some(err) = err
+                                && pass_err.is_none()
+                            {
+                                pass_err = Some(SessionPlaybackError::from_wave_task(err));
                             }
                         }
                         Some(crate::signal_graph::Owner::Return(index)) => {
                             let (_, chain, err) =
                                 exec.reclaim_task(slot, &mut self.scratch.returns[index][..count]);
                             self.return_chains[index] = chain;
-                            if err.is_some() && pass_err.is_none() {
-                                pass_err = Some(SessionPlaybackError::Arrangement(
-                                    "native effect processing failed",
-                                ));
+                            if let Some(err) = err
+                                && pass_err.is_none()
+                            {
+                                pass_err = Some(SessionPlaybackError::from_wave_task(err));
                             }
                         }
                         None => {}

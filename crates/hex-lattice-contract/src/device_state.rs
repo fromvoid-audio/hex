@@ -255,6 +255,8 @@ pub enum DeviceContractError {
     AssetResourcesUnavailable,
     ForeignProcessingUnavailable,
     ForeignProcessingFailed,
+    /// The thread that ran a processor chain never gave it back.
+    ProcessingStalled,
 }
 impl fmt::Display for DeviceContractError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -280,6 +282,7 @@ impl fmt::Display for DeviceContractError {
                 Self::ForeignProcessingUnavailable =>
                     "foreign processing resources are unavailable for this graph",
                 Self::ForeignProcessingFailed => "foreign processor exchange failed",
+                Self::ProcessingStalled => "audio processing stalled",
                 Self::AssetResourcesUnavailable => "native device asset resources are not prepared",
             }
         )

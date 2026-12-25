@@ -939,7 +939,7 @@ fn loaded_resident_scalar_edits_reach_pcm_history_and_current_save_reopen() {
 }
 
 #[test]
-fn clip_loop_resize_publishes_native_pcm_with_retained_preview_root_and_exact_history() {
+fn clip_loop_resize_publishes_native_pcm_with_exact_history() {
     use hex_project::AudioViewResizeOperation as Resize;
     let _native = native_fixture();
     for rate in [44_100, 48_000] {
@@ -947,6 +947,13 @@ fn clip_loop_resize_publishes_native_pcm_with_retained_preview_root_and_exact_hi
         let mut h = ResidentHarness::with_frame_limit_at_rate(32_768, rate);
         assert!(h.next().error.is_none());
         let (mut applied, _) = h.applied(0);
+        // A fast tempo keeps the shortest allowed clip, 1/128, below these frame counts.
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(1_000_000_000).unwrap(),
+            },
+        )));
+        (applied, _) = h.applied(applied);
         let imported = h.run(Request::Import(file.wav(rate, 128)));
         let clip = imported.state.project.tracks()[0].clips()[0].id();
         (applied, _) = h.applied(applied);
@@ -954,7 +961,7 @@ fn clip_loop_resize_publishes_native_pcm_with_retained_preview_root_and_exact_hi
             hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
-                frame: 16,
+                frame: 4,
             },
         )));
         (applied, _) = h.applied(applied);
@@ -968,25 +975,16 @@ fn clip_loop_resize_publishes_native_pcm_with_retained_preview_root_and_exact_hi
         let resized = h.run(Request::Edit(Command::from(
             hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
-                operation: Resize::CycleEnd { project_frame: 80 },
+                operation: Resize::CycleEnd { project_frame: 96 },
             },
         )));
         let (revision, metadata) = h.applied(applied);
         applied = revision;
         assert_eq!(metadata.context.editor_revision, resized.state.revision);
-        let peaks = &resized.state.audio_clip_waveforms[&clip];
-        assert_eq!(peaks.waveform.source_frames(), 624);
-        assert_eq!(
-            peaks
-                .preview_root
-                .as_ref()
-                .unwrap()
-                .waveform
-                .source_frames(),
-            112
-        );
-        // The real callback starts at frame129, beyond the first boundary80,
-        // and crosses the next boundary144. Every render measures zero total
+        // A plain loop streams its file directly and draws the file's peaks.
+        assert!(!resized.state.audio_clip_waveforms.contains_key(&clip));
+        // The real callback starts at frame129, beyond the first boundary96,
+        // and crosses the next boundary188. Every render measures zero total
         // and signed-net allocations/frees through ResidentHarness::render.
         let mut request_id = 800;
         pcm_at_cursor(&mut h, &resized, &mut applied, &mut request_id, 0.25);

@@ -273,7 +273,7 @@ impl WaveExecutor for OfflineWaveExecutor {
             (
                 0,
                 NativeRuntimeChain::empty(),
-                Some(DeviceContractError::InvalidDescriptor),
+                Some(DeviceContractError::ProcessingStalled),
             )
         }
     }
@@ -290,7 +290,7 @@ impl WaveExecutor for OfflineWaveExecutor {
             (
                 0,
                 NativeRuntimeChain::empty(),
-                Some(DeviceContractError::InvalidDescriptor),
+                Some(DeviceContractError::ProcessingStalled),
             )
         }
     }

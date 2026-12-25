@@ -141,8 +141,9 @@ ADDITIVE_TEST_FEATURES: dict[str, tuple[str, ...]] = {
 SINGLE_RUN_COMPANION_FEATURES: dict[str, frozenset[str]] = {
     # The optional profiler is tested and linted as its own extra configuration.
     "hex-ui": frozenset({"ui-unit-tier", "profiling-tools"}),
-    "hex-desktop": frozenset({"allocation-probe", "ui-test-support", "profiling-tools"}),
-    "hex-audio": frozenset({"allocation-probe", "vst3-sdk-tests"}),
+    # `asio` only adds a Windows driver, which needs a separate SDK.
+    "hex-desktop": frozenset({"allocation-probe", "asio", "ui-test-support", "profiling-tools"}),
+    "hex-audio": frozenset({"allocation-probe", "asio", "vst3-sdk-tests"}),
     "hex-stream": frozenset({"allocation-probe"}),
     "hex-plugin-host": frozenset({"allocation-probe", "vst3-sdk-tests"}),
     "hex-native-audio": frozenset({"allocation-probe"}),
@@ -302,6 +303,9 @@ REVIEWED_EQUIVALENT_FEATURE_CFGS: dict[tuple[str, str], str] = {
     ("hex-ui", "src/editor/musical_audio_controls/sliders.rs"): '#[cfg(all(test, not(feature = "ui-test-support")))]',
     ("hex-session", "src/service/resident_audio/tests/native_automation_recording.rs"): '#[cfg(not(feature = "recording-fault-test-support"))]',
     ("hex-desktop", "tests/native_vst3_plugins/instruments.rs"): '#[cfg(not(feature = "recording-fault-test-support"))]',
+    # Unit tests take the fixed-grid branch in both configurations; the feature
+    # only lends it to other crates' fixtures.
+    ("hex-ui-model", "src/signed_musical_time.rs"): '#[cfg(not(any(test, feature = "test-support")))]',
     ("hex-stream", "tests/reference_channel.rs"): '#[cfg(not(feature = "test-support"))]',
     ("hex-audio", "src/candidate_custody.rs"): '#[cfg(not(feature = "stream-test-support"))]',
     ("hex-audio", "src/candidate_custody/eligible_bridge.rs"): '#[cfg(not(feature = "stream-test-support"))]',

@@ -949,7 +949,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(feature = "ui-test-support"))]
     fn long_midi_overview_preserves_rows_and_late_detail() {
         let (mut editor, id) = looped_clip();
         editor

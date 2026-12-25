@@ -92,12 +92,13 @@ fn fixture(midi_loop: bool) -> Fixture {
         .unwrap();
     let (mut state, slot) =
         hex_engine::native_device_resources::sampler_import_template_on_control(1024).unwrap();
-    state = hex_engine::patch_sampler_parameter_on_control(
-        hex_engine::SamplerParameter::ReleaseMs,
-        &state,
-        4.0,
-    )
-    .unwrap();
+    // The oracle releases at the end of the note, which one-shots play past.
+    for (parameter, value) in [
+        (hex_engine::SamplerParameter::Mode, 0.0),
+        (hex_engine::SamplerParameter::ReleaseMs, 4.0),
+    ] {
+        state = hex_engine::patch_sampler_parameter_on_control(parameter, &state, value).unwrap();
+    }
     state = state
         .with_asset_references(vec![DeviceAssetReference {
             slot,

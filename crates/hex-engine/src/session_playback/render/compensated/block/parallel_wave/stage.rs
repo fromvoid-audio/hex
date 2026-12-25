@@ -409,10 +409,8 @@ impl SessionPlayback {
                 if wave_err.is_some() {
                     return;
                 }
-                if err.is_some() {
-                    *wave_err = Some(SessionPlaybackError::Arrangement(
-                        "native effect processing failed",
-                    ));
+                if let Some(err) = err {
+                    *wave_err = Some(SessionPlaybackError::from_wave_task(err));
                     return;
                 }
                 let work_start = self.telemetry.render_work.track(index);
@@ -449,10 +447,8 @@ impl SessionPlayback {
                 if wave_err.is_some() {
                     return;
                 }
-                if err.is_some() {
-                    *wave_err = Some(SessionPlaybackError::Arrangement(
-                        "native effect processing failed",
-                    ));
+                if let Some(err) = err {
+                    *wave_err = Some(SessionPlaybackError::from_wave_task(err));
                     return;
                 }
                 let work_start = self.telemetry.render_work.return_bus(index);

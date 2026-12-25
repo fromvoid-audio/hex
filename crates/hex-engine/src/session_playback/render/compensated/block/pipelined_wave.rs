@@ -565,8 +565,10 @@ impl SessionPlayback {
                     &mut output[m_offset..m_offset + BLOCK_FRAMES],
                 );
                 self.main_chain = chain;
-                if err.is_some() && wave_err.is_none() {
-                    wave_err = Some(SessionPlaybackError::DeviceRuntime);
+                if let Some(err) = err
+                    && wave_err.is_none()
+                {
+                    wave_err = Some(SessionPlaybackError::from_wave_task(err));
                 }
             }
 
@@ -602,10 +604,8 @@ impl SessionPlayback {
                         });
                     self.return_chains[index] = chain;
                     if wave_err.is_none() {
-                        if err.is_some() {
-                            wave_err = Some(SessionPlaybackError::Arrangement(
-                                "native effect processing failed",
-                            ));
+                        if let Some(err) = err {
+                            wave_err = Some(SessionPlaybackError::from_wave_task(err));
                         } else if let Err(e) = return_res {
                             wave_err = Some(e);
                         }
@@ -682,10 +682,8 @@ impl SessionPlayback {
                             });
                         self.device_chains[index] = chain;
                         if wave_err.is_none() {
-                            if err.is_some() {
-                                wave_err = Some(SessionPlaybackError::Arrangement(
-                                    "native effect processing failed",
-                                ));
+                            if let Some(err) = err {
+                                wave_err = Some(SessionPlaybackError::from_wave_task(err));
                             } else if let Err(e) = track_res {
                                 wave_err = Some(e);
                             }

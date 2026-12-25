@@ -72,10 +72,11 @@ const DEADLINE_HOLD_WINDOW: Duration = Duration::from_millis(500);
 /// live in-flight chains, or degrading an unresponsive worker to inline fallback).
 const DEFAULT_STALL_BUDGET: Duration = Duration::from_millis(50);
 
-/// Additional bounded deadline during stall recovery to let a transiently
-/// OS-preempted live worker finish its single in-flight `WaveTaskSlot` and return
-/// its live `NativeRuntimeChain` before degrading the pool to inline fallback.
-const DEFAULT_LIVE_WORKER_RECOVERY_BUDGET: Duration = Duration::from_millis(50);
+/// How much longer the callback waits for a worker that is still processing a
+/// track. The system can pause a worker for a few hundred milliseconds, and
+/// giving up loses the track's devices and stops playback, so only a worker
+/// that is stuck for good may reach this limit.
+const DEFAULT_LIVE_WORKER_RECOVERY_BUDGET: Duration = Duration::from_secs(2);
 
 /// Per-worker SPSC wave-framing capacity (1 `BeginWave` / `WaveDone` per wave).
 const WORKER_CONTROL_CAPACITY: usize = 4;
