@@ -681,7 +681,7 @@ mod tests {
         let mut visual = VisualTestContext::from_window(fixture.handle, cx);
         for frame in [12_000, 60_000, 24_000] {
             fixture.editor.update(&mut visual, |view, _| {
-                view.interaction.edit_cursor = Some(crate::editor::EditCursor::new(
+                view.interaction.edit_cursor = Some(crate::editor::edit_cursor::EditCursor::new(
                     None,
                     frame,
                     view.project_generation,

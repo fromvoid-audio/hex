@@ -3551,7 +3551,7 @@ fn shift_space_locks_play_start_and_plays_and_u_only_unlocks(cx: &mut TestAppCon
         visual.run_until_parked();
         editor.read_with(visual, |v, _| v.interaction.edit_cursor.unwrap().frame)
     };
-    let locked = |v: &EditorView| v.valid_locked_play_start().map(|cursor| cursor.frame);
+    let locked = |v: &super::EditorView| v.valid_locked_play_start().map(|cursor| cursor.frame);
     let press = |visual: &mut VisualTestContext, keys: &str| {
         visual.simulate_keystrokes(keys);
         visual.run_until_parked();
@@ -3617,8 +3617,11 @@ fn shift_space_locks_play_start_and_plays_and_u_only_unlocks(cx: &mut TestAppCon
     visual.run_until_parked();
     for unlock in ["u", "cmd-u"] {
         editor.update(&mut visual, |v, _| {
-            v.interaction.locked_play_start =
-                Some(super::EditCursor::new(None, second, v.project_generation));
+            v.interaction.locked_play_start = Some(super::edit_cursor::EditCursor::new(
+                None,
+                second,
+                v.project_generation,
+            ));
         });
         press(&mut visual, unlock);
         press(&mut visual, unlock);
