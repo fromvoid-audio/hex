@@ -102,6 +102,7 @@ pub struct PreparedPlaybackObservation {
     sample_rate: u32,
     main_latency: Option<OutputLatency>,
     native_parameter_input: Option<crate::NativeParameterInputTarget>,
+    daw_modulation: Option<Arc<crate::daw_modulation::DawModulationMeter>>,
 }
 
 impl PreparedPlaybackObservation {
@@ -249,6 +250,9 @@ impl PreparedPlaybackObservation {
                     .and_then(|n| n.checked_sub(std::mem::size_of::<PreparedMidiGateTemplate>())),
             )?;
         }
+        if let Some(plan) = revision.arrangement().daw_modulation() {
+            add(&mut bytes, Some(plan.meter().storage_bytes()))?;
+        }
         Ok(bytes)
     }
     pub fn prepare_on_control(revision: &PreparedRevision) -> Result<Self, Invalid> {
@@ -346,6 +350,9 @@ impl PreparedPlaybackObservation {
             sample_rate: arrangement.sample_rate(),
             main_latency: graph.and_then(|graph| graph.main_output_latency()),
             native_parameter_input: revision.native_parameter_input_target(),
+            daw_modulation: arrangement
+                .daw_modulation()
+                .map(|plan| Arc::clone(plan.meter())),
             activity: PreparedMidiActivity {
                 tracks,
                 track_index,
@@ -377,6 +384,10 @@ impl PreparedPlaybackObservation {
             .and_then(|index| self.meters.get(index))
             .filter(|meter| meter.kind == device_type)
             .map(|meter| meter.meter.as_ref())
+    }
+    /// Modulators driving the mixer or other devices, if any.
+    pub fn daw_modulation(&self) -> Option<&crate::daw_modulation::DawModulationMeter> {
+        self.daw_modulation.as_deref()
     }
     pub fn activity(&self) -> &PreparedMidiActivity {
         &self.activity
@@ -458,6 +469,11 @@ impl PreparedPlaybackObservation {
     pub fn retained_bytes_on_control(&self) -> Option<usize> {
         let mut bytes = std::mem::size_of::<Self>()
             .checked_add(2 * std::mem::size_of::<usize>())?
+            .checked_add(
+                self.daw_modulation
+                    .as_ref()
+                    .map_or(0, |meter| meter.storage_bytes()),
+            )?
             .checked_add(
                 self.meters
                     .capacity()

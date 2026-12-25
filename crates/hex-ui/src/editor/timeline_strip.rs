@@ -169,7 +169,14 @@ mod tests {
             }
         }
         for position in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
-            assert!(ruler_tick(active_theme, position, "authored", false, false, false).is_none());
+            assert!(
+                ruler_tick(
+                    position,
+                    "authored",
+                    crate::theme::plain_ruler_tick_style(active_theme)
+                )
+                .is_none()
+            );
         }
     }
 }

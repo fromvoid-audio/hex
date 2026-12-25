@@ -109,7 +109,47 @@ fn native_mapping_overlay(
     ))
 }
 
+/// Mapping target and live movement for one mixer control showing `value`.
 pub(in crate::editor) fn mixer_target_overlay(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+    mixer_target: MixerModulationTarget,
+    control: &Entity<hex_widgets::NumericControl>,
+    value: f32,
+) -> Option<AnyElement> {
+    let mapping = mixer_mapping_overlay(view, cx, mixer_target);
+    let feedback = mixer_feedback_overlay(view, cx, mixer_target, control, value);
+    combine_overlays(mapping, feedback)
+}
+
+fn mixer_feedback_overlay(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+    mixer_target: MixerModulationTarget,
+    control: &Entity<hex_widgets::NumericControl>,
+    value: f32,
+) -> Option<AnyElement> {
+    let external = external_routes(view, |destination| {
+        *destination == ModulationDestination::Mixer(mixer_target)
+    });
+    let selected = view.device_panel.mapping_source.map(|(_, source)| source);
+    let range = combined_reach(
+        theme::ActiveTheme::get(cx),
+        external.iter().map(|e| (e.source, e.route)),
+        selected,
+    )?;
+    let routes = external.iter().map(|e| (e.owner, e.route)).collect();
+    let feedback = live::mixer_indicator(view, cx, mixer_target, routes, range, control, value);
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .child(feedback)
+            .into_any_element(),
+    )
+}
+
+fn mixer_mapping_overlay(
     view: &EditorView,
     cx: &mut Context<EditorView>,
     mixer_target: MixerModulationTarget,
@@ -405,12 +445,90 @@ pub(super) struct Reach {
     pub(super) color: u32,
 }
 
+/// An enabled route that reaches a target from outside its own device.
+#[derive(Clone, Copy)]
+pub(super) struct ExternalRoute<'a> {
+    pub(super) owner: DeviceId,
+    pub(super) source: &'a Modulator,
+    pub(super) route: DeviceModulationRoute,
+}
+
+/// Every enabled route to `destination` from other devices or to the mixer.
+pub(super) fn external_routes(
+    view: &EditorView,
+    destination: impl Fn(&ModulationDestination) -> bool,
+) -> Vec<ExternalRoute<'_>> {
+    let Some(state) = view.state.as_ref() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for device in state.project.devices() {
+        let bank = device.modulation();
+        for route in bank.routes() {
+            if !route.enabled || !destination(&route.destination) {
+                continue;
+            }
+            if let Some(source) = bank
+                .sources()
+                .iter()
+                .find(|source| source.enabled && source.id == route.source)
+            {
+                found.push(ExternalRoute {
+                    owner: device.id(),
+                    source,
+                    route: display_route(*route, target_drag::preview(view, device.id())),
+                });
+            }
+        }
+    }
+    found
+}
+
+pub(super) fn peer_routes(
+    view: &EditorView,
+    device: DeviceId,
+    target: DeviceAutomationTarget,
+) -> Vec<ExternalRoute<'_>> {
+    external_routes(view, |destination| {
+        matches!(
+            destination,
+            ModulationDestination::PeerDevice { device: peer, target: t, .. }
+                if *peer == device && *t == target
+        )
+    })
+}
+
 pub(super) fn reach(
     theme: theme::ActiveTheme,
     bank: &DeviceModulation,
+    external: &[ExternalRoute<'_>],
     target: DeviceAutomationTarget,
     preview: Option<(ModulationRouteId, ModulationAmount)>,
     added: Option<DeviceModulationRoute>,
+    selected: Option<MappingOutput>,
+) -> Option<Reach> {
+    let own = bank
+        .routes()
+        .iter()
+        .chain(added.iter())
+        .filter(|route| {
+            route.enabled
+                && matches!(route.destination, ModulationDestination::Device { target: t, .. } if t == target)
+        })
+        .filter_map(|route| {
+            let source = bank
+                .sources()
+                .iter()
+                .find(|s| s.enabled && s.id == route.source)?;
+            Some((source, display_route(*route, preview)))
+        });
+    let routes = own.chain(external.iter().map(|e| (e.source, e.route)));
+    combined_reach(theme, routes, selected)
+}
+
+fn combined_reach<'a>(
+    theme: theme::ActiveTheme,
+    routes: impl Iterator<Item = (&'a Modulator, DeviceModulationRoute)>,
     selected: Option<MappingOutput>,
 ) -> Option<Reach> {
     let mut low = 0.0;
@@ -420,20 +538,7 @@ pub(super) fn reach(
     // While assigning, isolate that output's reach. Outside mapping mode
     // show the combined envelope. The live dot always tracks the whole sum.
     let mut focused = None;
-    for route in bank.routes().iter().chain(added.iter()) {
-        if !route.enabled
-            || !matches!(route.destination, ModulationDestination::Device {target: t, ..} if t == target)
-        {
-            continue;
-        }
-        let Some(source) = bank
-            .sources()
-            .iter()
-            .find(|s| s.enabled && s.id == route.source)
-        else {
-            continue;
-        };
-        let route = display_route(*route, preview);
+    for (source, route) in routes {
         let accent = theme::element_colors(theme, source.color).accent;
         color.get_or_insert(accent);
         let unipolar = matches!(
@@ -477,16 +582,6 @@ fn modulation_feedback_overlay(
     if !parameter.enabled || semantics.modulation != ParameterModulation::SampleRate {
         return None;
     }
-    if view
-        .state
-        .as_ref()?
-        .project
-        .device(device)?
-        .modulation()
-        .is_empty()
-    {
-        return None;
-    }
     let base = semantics
         .normalization
         .normalize(parameter.descriptor, parameter.value)
@@ -510,15 +605,13 @@ fn target_feedback(
     parameter: Option<&NativeDeviceParameterView>,
 ) -> Option<AnyElement> {
     let bank = view.state.as_ref()?.project.device(device)?.modulation();
+    let external = peer_routes(view, device, target);
     let added = target_drag::new_route(view, device, target);
-    let selected = view
-        .device_panel
-        .mapping_source
-        .filter(|(id, _)| *id == device)
-        .map(|(_, source)| source);
+    let selected = view.device_panel.mapping_source.map(|(_, source)| source);
     let range = reach(
         theme::ActiveTheme::get(cx),
         bank,
+        &external,
         target,
         target_drag::preview(view, device),
         added,
@@ -537,6 +630,7 @@ fn target_feedback(
         cx,
         device,
         live::Signal::Target(target, base, added),
+        external.iter().map(|e| (e.owner, e.route)).collect(),
         range,
         parameter,
     );

@@ -93,29 +93,12 @@ pub fn ruler_ticks(project: &Project, viewport: Viewport, pixel_width: f32) -> V
     bounded
 }
 
-/// Widen a label interval that would skip bar starts, such as two beats in
-/// 3/4, to the next whole bar or doubled group of bars. Labels only: grid
-/// lines and snapping keep their own step.
-fn bar_aligned_interval(interval: u64, bar_length: u64) -> u64 {
-    if interval == 0 || bar_length == 0 || bar_length.is_multiple_of(interval) {
-        return interval;
-    }
-    let mut aligned = bar_length;
-    while aligned < interval {
-        let Some(next) = aligned.checked_mul(2) else {
-            return interval;
-        };
-        aligned = next;
-    }
-    aligned
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct MeterSection {
     scale: SectionScale,
     point_beat: BeatTime,
     beat_length: u64,
-    bar_length: u64,
+    meter: Meter,
     first_landmark: u64,
     landmark_count: u64,
     regular_demand: u64,
@@ -242,12 +225,9 @@ pub(super) fn ruler_candidates(
             if effective_start <= effective_end {
                 let meter_beat_length =
                     (4_u64 * BeatTime::ONE.raw()) / u64::from(point.meter().denominator());
-                let bar_length =
-                    meter_beat_length.saturating_mul(u64::from(point.meter().numerator()));
                 let beat_length = match target_grid {
-                    LandmarkDensity::Adaptive(resolution) => resolution.step(index, *point),
-                    LandmarkDensity::Ruler(resolution) => {
-                        bar_aligned_interval(resolution.step(index, *point), bar_length)
+                    LandmarkDensity::Adaptive(resolution) | LandmarkDensity::Ruler(resolution) => {
+                        resolution.step(index, *point)
                     }
                     #[cfg(any(test, feature = "test-support"))]
                     LandmarkDensity::Fixed(step) => step,
@@ -263,7 +243,7 @@ pub(super) fn ruler_candidates(
                             scale: SectionScale::new(project, *point, viewport.length, pixel_width),
                             point_beat: point.beat(),
                             beat_length,
-                            bar_length,
+                            meter: point.meter(),
                             first_landmark,
                             landmark_count: last_landmark - first_landmark + 1,
                             // Count conservatively across any viewport phase so
@@ -365,10 +345,8 @@ pub(super) fn ruler_candidates(
                 .checked_next_power_of_two()
                 .unwrap_or(u64::MAX);
             let stride = if regular {
-                bar_aligned_interval(
-                    section.beat_length.saturating_mul(stride),
-                    section.bar_length,
-                ) / section.beat_length
+                bar_aligned_step(section.beat_length.saturating_mul(stride), section.meter)
+                    / section.beat_length
             } else {
                 stride
             };

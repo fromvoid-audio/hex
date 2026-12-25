@@ -259,6 +259,8 @@ impl EditorView {
             self,
             cx,
             hex_project::MixerModulationTarget::TrackGain(id),
+            &binding.entity,
+            active.unwrap_or(track.gain()),
         );
         if presentation == NumericControlPresentation::MixerFader {
             div()
@@ -695,7 +697,13 @@ impl EditorView {
             MixerKey::MainGain => hex_project::MixerModulationTarget::MainGain,
             MixerKey::ReturnGain(ret) => hex_project::MixerModulationTarget::ReturnGain(ret),
         };
-        let mod_overlay = crate::editor::device_panel::mixer_target_overlay(self, cx, mod_target);
+        let mod_overlay = crate::editor::device_panel::mixer_target_overlay(
+            self,
+            cx,
+            mod_target,
+            &binding.entity,
+            active.unwrap_or(canonical),
+        );
         match presentation {
             NumericControlPresentation::MixerFader => div()
                 .relative()

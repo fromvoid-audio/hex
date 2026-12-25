@@ -144,6 +144,7 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     let eff = reach(
         active_theme,
         bank,
+        &[],
         DeviceAutomationTarget::Parameter(GAIN),
         None,
         None,
@@ -184,6 +185,7 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     let eff = reach(
         active_theme,
         bank,
+        &[],
         DeviceAutomationTarget::Parameter(GAIN),
         None,
         None,
@@ -196,6 +198,7 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     let focused = reach(
         active_theme,
         bank,
+        &[],
         DeviceAutomationTarget::Parameter(GAIN),
         None,
         None,
@@ -237,6 +240,7 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
         reach(
             active_theme,
             bank,
+            &[],
             DeviceAutomationTarget::Parameter(GAIN),
             None,
             None,

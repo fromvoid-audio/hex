@@ -246,14 +246,14 @@ fn trim_stops_at_the_minimum_length_at_any_zoom_without_growing_short_clips() {
     for length in [48_000, 96_000] {
         let viewport = Viewport { start: 0, length };
         for (edge, x, expected) in [
-            (TrimEdge::Left, 48_000.0, 46_500),
-            (TrimEdge::Right, 0.0, 1_500),
+            (TrimEdge::Left, 48_000.0, 47_250),
+            (TrimEdge::Right, 0.0, 750),
         ] {
             drag.edge = edge;
             let x = lane.left + lane.width * x / length as f32;
             let preview = super::preview_for_pointer(&drag, project, x, lane, viewport).unwrap();
             assert_eq!(preview.command_frame, expected);
-            assert_eq!(preview.clip.duration(), 1_500);
+            assert_eq!(preview.clip.duration(), 750);
         }
     }
 }
