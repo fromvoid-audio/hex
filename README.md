@@ -37,7 +37,7 @@ hex is a native Rust application built with GPUI and CPAL. Follow the setup inst
 <details>
 <summary>macOS build and launch commands</summary>
 
-Install Xcode Command Line Tools and Rustup, then run these commands from the hex folder. The `./launch` shortcuts also use Python 3.
+Install Xcode Command Line Tools and Rustup, then run these commands from the hex folder. Python 3 prepares the plug-in helpers for `cargo run --release` and `./launch`; without them hex starts, but plug-ins do not load.
 
 ```sh
 cargo run --release --locked            # build and run hex

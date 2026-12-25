@@ -1,0 +1,4 @@
+# `cargo run` needs a runner to give the desktop its plug-in helpers. Tests and
+# other programs start directly.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))']
+runner = "scripts/run-cargo-program.sh"
