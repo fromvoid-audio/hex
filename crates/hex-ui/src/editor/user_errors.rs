@@ -82,6 +82,7 @@ pub(super) fn midi_abort(reason: midi_recording::AbortReason) -> &'static str {
         RenderFailed => "the instrument could not play",
         RouteChanged => "the track routing changed",
         UnsupportedOutput => "this audio output does not support midi recording",
+        ArmRefused => "recording could not start at this position",
     }
 }
 
@@ -146,6 +147,7 @@ mod tests {
             RenderFailed,
             RouteChanged,
             UnsupportedOutput,
+            ArmRefused,
         ] {
             assert_readable(midi_abort(reason));
         }

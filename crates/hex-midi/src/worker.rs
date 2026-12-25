@@ -124,9 +124,16 @@ pub struct Handle {
     commands: SyncSender<Request>,
     events: Arc<std::sync::Mutex<Receiver<Event>>>,
     activity: Arc<crate::motion::Activity>,
+    ports_changed: Arc<AtomicBool>,
 }
 
 impl Handle {
+    /// True once after input ports were connected or removed; the caller should discover
+    /// again. Stays false until [`Worker::watch_ports`] has succeeded.
+    pub fn take_ports_changed(&self) -> bool {
+        self.ports_changed.swap(false, Ordering::AcqRel)
+    }
+
     /// Monotonic counter incremented wait-free whenever a connected or passively
     /// monitored input port receives a channel-voice MIDI packet.
     pub fn activity_count(&self) -> u64 {
@@ -304,9 +311,20 @@ pub struct Worker {
     handle: Handle,
     stopping: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    port_watch: Option<native::PortWatch>,
 }
 
 impl Worker {
+    /// Reports connected and removed ports through [`Handle::take_ports_changed`].
+    ///
+    /// CoreMIDI delivers every change on the run loop of the thread that creates the first
+    /// MIDI client in the process. Without a running one, the port list this process sees
+    /// never changes. Call this on the main thread before anything else uses MIDI.
+    pub fn watch_ports(&mut self) -> Result<(), String> {
+        self.port_watch = Some(native::watch_ports(Arc::clone(&self.handle.ports_changed))?);
+        Ok(())
+    }
+
     /// Starts an idle worker; discovery/native access requires an explicit command.
     pub fn start() -> Result<Self, String> {
         let (commands, requests) = mpsc::sync_channel(COMMAND_CAPACITY);
@@ -325,9 +343,11 @@ impl Worker {
                 commands,
                 events: Arc::new(std::sync::Mutex::new(results)),
                 activity,
+                ports_changed: Arc::default(),
             },
             stopping,
             thread: Some(thread),
+            port_watch: None,
         })
     }
 
@@ -358,9 +378,11 @@ impl Worker {
                 commands,
                 events: Arc::new(std::sync::Mutex::new(results)),
                 activity,
+                ports_changed: Arc::default(),
             },
             stopping,
             thread: Some(thread),
+            port_watch: None,
         })
     }
 
@@ -393,6 +415,7 @@ mod tests {
             commands,
             events: Arc::new(std::sync::Mutex::new(results)),
             activity: Arc::new(crate::motion::Activity::default()),
+            ports_changed: Arc::default(),
         };
         handle.send(Command::Discover { request_id: 1 }).unwrap();
         let cancelled = Arc::new(AtomicBool::new(false));

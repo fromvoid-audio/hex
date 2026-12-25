@@ -171,8 +171,9 @@ impl Callback {
                             target.capture,
                             &self.transport.status().keyboard_activation,
                         )
-                        .map_err(|_| AbortReason::InputChanged)?;
+                        .map_err(|_| AbortReason::ArmRefused)?;
                 }
+                active.playback.begin_midi_capture_quantum();
                 Ok((
                     active.playback.midi_capture_clock(target.capture.route),
                     active
@@ -225,6 +226,19 @@ impl Callback {
             .map(|active| active.playback.midi_capture_render(target.capture.take_id));
         match result {
             Some(Ok(Some(render))) => self.capture.midi_recording_mut().delivered(render),
+            // Streamed audio waited for its pages, so playback stood still and
+            // no note was accepted. The take continues from the same position.
+            Some(Ok(None))
+                if self.transport.status().stream_buffering.load(Acquire)
+                    && active.as_ref().is_some_and(|active| {
+                        active
+                            .playback
+                            .midi_capture_fault(target.capture.take_id)
+                            .is_none()
+                    }) =>
+            {
+                self.capture.midi_recording_mut().held();
+            }
             _ => {
                 let fault = active
                     .and_then(|active| active.playback.midi_capture_fault(target.capture.take_id));

@@ -534,6 +534,12 @@ impl RuntimeMut<'_> {
             Self::Eligible(p) => p.arm_midi_capture(binding, clock),
         }
     }
+    pub(super) fn begin_midi_capture_quantum(&mut self) {
+        match self {
+            Self::Ordinary(p) => p.begin_midi_capture_quantum(),
+            Self::Eligible(p) => p.begin_midi_capture_quantum(),
+        }
+    }
     pub(super) fn finish_midi_capture(
         &mut self,
         take_id: u64,

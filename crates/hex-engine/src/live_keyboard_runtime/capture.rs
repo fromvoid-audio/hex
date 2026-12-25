@@ -128,9 +128,9 @@ impl ComputerKeyboardRuntime {
         capture.invalidate();
         Ok(())
     }
-    pub(crate) fn invalidate_capture_render(&mut self) {
+    pub(crate) fn hide_capture_render(&mut self) {
         if let Some(capture) = &mut self.capture {
-            capture.invalidate();
+            capture.begin_render();
         }
     }
     pub(crate) fn fail_capture(&mut self, fault: MidiCaptureFault) {
@@ -387,6 +387,59 @@ mod tests {
             assert_eq!(actual, [a[0] + b[0], a[1] + b[1]]);
         }
     }
+    #[test]
+    fn a_joined_quantum_keeps_notes_from_every_render_and_may_render_nothing() {
+        let (project, track, clock, input, mut runtime) = setup(false);
+        let keys = input.begin_ordered_keys_on_control().unwrap();
+        let binding = binding(&project, track, &input, keys);
+        let start = runtime.arm_midi_capture(binding, &clock).unwrap();
+
+        runtime.begin_midi_capture_quantum();
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        runtime.render(&mut [[0.0; 2]; 5]).unwrap();
+        input.set_key(1, Some((64, 100, 2))).unwrap();
+        runtime.render(&mut [[0.0; 2]; 3]).unwrap();
+        let captured = runtime.midi_capture_render(1).unwrap().unwrap();
+        assert_eq!((captured.clock, captured.frames), (start, 8));
+        let onsets: Vec<_> = captured
+            .events
+            .iter()
+            .map(|note| (note.performance_frame - start.performance_frame, note.event))
+            .collect();
+        assert_eq!(
+            onsets,
+            [
+                (
+                    0,
+                    MidiCaptureEvent::On {
+                        pitch: 60,
+                        velocity: 100
+                    }
+                ),
+                (
+                    5,
+                    MidiCaptureEvent::On {
+                        pitch: 64,
+                        velocity: 100
+                    }
+                ),
+            ]
+        );
+
+        runtime.begin_midi_capture_quantum();
+        assert!(runtime.midi_capture_render(1).unwrap().is_none());
+        assert_eq!(runtime.midi_capture_fault(1), None);
+
+        runtime.begin_midi_capture_quantum();
+        runtime.render(&mut [[0.0; 2]; 4]).unwrap();
+        let captured = runtime.midi_capture_render(1).unwrap().unwrap();
+        assert_eq!(
+            captured.clock.performance_frame,
+            start.performance_frame + 8
+        );
+        assert!(captured.events.is_empty());
+    }
+
     #[test]
     fn finish_returns_to_desired_monitor_without_retrigger_and_stop_wins() {
         let (project, track, clock, input, mut runtime) = setup(false);

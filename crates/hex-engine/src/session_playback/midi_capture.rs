@@ -77,7 +77,7 @@ impl SessionPlayback {
             || !position_valid
         {
             return Err(Invalid(
-                "midi capture requires a playing resident arrangement or active console clip",
+                "midi capture requires a playing arrangement or active console clip",
             ));
         }
         let latency = u64::from(self.revision.arrangement().main_latency_frames());
@@ -87,7 +87,7 @@ impl SessionPlayback {
             .ok_or(Invalid("midi capture latency exceeds frame range"))?;
         if !self.capture_route_supported() {
             return Err(Invalid(
-                "midi capture requires a playing resident arrangement or active console clip",
+                "midi capture requires a playing arrangement or active console clip",
             ));
         }
         let route = self
@@ -110,7 +110,17 @@ impl SessionPlayback {
         self.clocks.playing
             && !self.handoff_policy.linear_arrangement_export
             && !self.handoff_policy.current_sampler_console
-            && !self.revision.contains_streamed_sources()
+    }
+    /// Join the renders of one host quantum into a single delivered batch.
+    /// Streamed audio can split a quantum, or hold it without rendering.
+    pub(crate) fn begin_midi_capture_quantum(&mut self) {
+        if let Some(keyboard) = self.live_input.computer_keyboard.as_mut() {
+            if let Some(capture) = keyboard.capture.as_mut() {
+                capture.begin_quantum();
+            }
+        } else {
+            self.foreign_arrangement.begin_capture_quantum();
+        }
     }
     pub(super) fn begin_midi_capture_render(&mut self, frames: usize) {
         let supported = self.capture_route_supported();
@@ -121,7 +131,7 @@ impl SessionPlayback {
             if !self.foreign_arrangement.has_capture() {
                 return;
             }
-            self.foreign_arrangement.invalidate_capture_render();
+            self.foreign_arrangement.hide_capture_render();
             let Some(binding) = self.foreign_arrangement.capture_binding() else {
                 return;
             };
@@ -170,7 +180,7 @@ impl SessionPlayback {
         let Some(keyboard) = self.live_input.computer_keyboard.as_mut() else {
             return;
         };
-        keyboard.invalidate_capture_render();
+        keyboard.hide_capture_render();
         let Some(capture) = keyboard
             .capture
             .as_ref()

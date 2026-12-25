@@ -4,7 +4,7 @@ use super::*;
 use hex_engine::native_device_resources::{PreparedDeviceResources, ResidentDeviceAssets};
 use std::collections::BTreeMap;
 use std::time::Duration;
-fn resource_limits() -> hex_engine::AudioStorageLedgerReservation {
+pub(super) fn resource_limits() -> hex_engine::AudioStorageLedgerReservation {
     hex_engine::AudioStorageLedgerReservation {
         data_rows: 512,
         handle_rows: 256,
@@ -13,7 +13,7 @@ fn resource_limits() -> hex_engine::AudioStorageLedgerReservation {
         max_construction_peak_bytes: 20_000_000,
     }
 }
-fn compile(
+pub(super) fn compile(
     project: &hex_project::Project,
     metadata: hex_engine::StreamedSourceMetadata,
     store: &ResidentDeviceAssets,

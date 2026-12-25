@@ -221,6 +221,8 @@ impl EditorView {
                     && !self.recording.controller_input.ports.is_empty())
             {
                 "stopped"
+            } else if self.recording.controller_input.preferences.value.all_ports {
+                "no midi device connected"
             } else {
                 "saved port unavailable"
             }

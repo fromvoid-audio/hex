@@ -75,6 +75,8 @@ pub enum AbortReason {
     RenderFailed,
     RouteChanged,
     UnsupportedOutput,
+    /// The engine could not start the take at the current playback position.
+    ArmRefused,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Receipt {
@@ -335,6 +337,10 @@ impl Callback {
                 clock: self.last_delivered,
             });
         }
+    }
+    /// The quantum delivered silence while playback stood still.
+    pub(crate) fn held(&mut self) {
+        self.staged = None;
     }
     /// Confirm only ordinary direct-copy output. Delayed/plugin transport has
     /// a separate delivery contract and is refused by this initial recorder.

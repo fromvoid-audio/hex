@@ -13,7 +13,7 @@ shortcuts in this manual use mac names. on windows and linux, read `command` as 
 1. choose **hex → settings…** or press `command+,`.
 2. under **audio**, pick an output device, sample rate and buffer size. a smaller buffer responds faster and costs more processing.
 3. pick an audio input if you want to record.
-4. under **midi & plug-ins**, pick a midi input port and channel.
+4. connect a midi keyboard at any time and play. hex listens to every midi device it finds. to use only one port or channel, choose it under **midi & plug-ins**.
 
 ## make a first loop
 
