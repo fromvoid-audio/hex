@@ -704,7 +704,7 @@ impl CursorStyle {
         match self {
             CursorStyle::Hidden | CursorStyle::Arrow => &[DEFAULT_CURSOR_ICON_NAME],
             CursorStyle::IBeam => &["text", "xterm"],
-            CursorStyle::Crosshair => &["crosshair", "cross"],
+            CursorStyle::Crosshair | CursorStyle::Split => &["crosshair", "cross"],
             CursorStyle::ClosedHand => &["closedhand", "grabbing", "hand2"],
             CursorStyle::OpenHand => &["openhand", "grab", "hand1"],
             CursorStyle::PointingHand => &["pointer", "hand", "hand2"],
