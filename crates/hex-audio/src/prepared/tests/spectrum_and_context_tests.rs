@@ -666,7 +666,7 @@ fn pad_filter_publishes_paired_spectra_from_a_real_track() {
     rack.pads[0].state = Some(
         hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
-            hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+            hex_devices::wavetable::WAVETABLE_TYPE_ID,
         )
         .unwrap(),
     );

@@ -31,20 +31,20 @@ fn beat_frac(num: u64, den: u64) -> BeatTime {
 fn two_branch_shared_source_instrument_rack_allocates_nothing_on_callback() {
     let sub_base = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        hex_devices::wavetable::WAVETABLE_TYPE_ID,
     )
     .unwrap();
     let sub_attack = patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &sub_base,
-        hex_devices::subtractive::parameter::ATTACK,
+        hex_devices::wavetable::ATTACK,
         ParameterValue::Float(0.001),
     )
     .unwrap();
     let sub = patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &sub_attack,
-        hex_devices::subtractive::parameter::RELEASE,
+        hex_devices::wavetable::RELEASE,
         ParameterValue::Float(0.005),
     )
     .unwrap();
@@ -241,20 +241,20 @@ fn zoned_crossfade_instrument_rack_and_live_zone_edit_allocate_nothing_on_callba
 
     let sub_base = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        hex_devices::wavetable::WAVETABLE_TYPE_ID,
     )
     .unwrap();
     let sub_attack = patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &sub_base,
-        hex_devices::subtractive::parameter::ATTACK,
+        hex_devices::wavetable::ATTACK,
         ParameterValue::Float(0.001),
     )
     .unwrap();
     let sub = patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &sub_attack,
-        hex_devices::subtractive::parameter::RELEASE,
+        hex_devices::wavetable::RELEASE,
         ParameterValue::Float(0.005),
     )
     .unwrap();
@@ -449,20 +449,20 @@ fn nested_two_level_shared_source_instrument_rack_allocates_nothing_on_callback(
 
     let sub_base = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        hex_devices::wavetable::WAVETABLE_TYPE_ID,
     )
     .unwrap();
     let sub_attack = patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &sub_base,
-        hex_devices::subtractive::parameter::ATTACK,
+        hex_devices::wavetable::ATTACK,
         ParameterValue::Float(0.001),
     )
     .unwrap();
     let sub = patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &sub_attack,
-        hex_devices::subtractive::parameter::RELEASE,
+        hex_devices::wavetable::RELEASE,
         ParameterValue::Float(0.005),
     )
     .unwrap();

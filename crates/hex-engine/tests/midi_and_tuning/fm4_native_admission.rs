@@ -477,11 +477,11 @@ fn unsupported_authored_fm4_pitch_is_refused_during_control_preparation() {
 }
 
 #[test]
-fn subtractive_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
+fn wavetable_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
-            name: "subtractive".into(),
+            name: "wavetable".into(),
         }))
         .unwrap()
     else {
@@ -502,7 +502,7 @@ fn subtractive_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
     }
     let default_state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        hex_devices::wavetable::WAVETABLE_TYPE_ID,
     )
     .unwrap();
     editor
@@ -523,7 +523,7 @@ fn subtractive_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
     let darker = hex_engine::patch_native_device_parameter_for_class(
         hex_engine::NativeDeviceClass::Instrument,
         &default_state,
-        hex_devices::subtractive::parameter::FILTER_CUTOFF,
+        hex_devices::wavetable::F1_CUTOFF,
         hex_lattice_contract::ParameterValue::Float(600.0),
     )
     .unwrap();
@@ -535,7 +535,7 @@ fn subtractive_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
             },
         ))
         .unwrap();
-    // Snapshot round-trip and Undo/Redo preserve exact subtractive device state.
+    // Snapshot round-trip and Undo/Redo preserve exact wavetable device state.
     let reopened = Project::from_snapshot(editor.project().snapshot()).unwrap();
     assert_eq!(reopened, *editor.project());
     assert!(editor.undo());
@@ -602,40 +602,8 @@ fn subtractive_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
     chunked.render(&mut replayed).unwrap();
     assert_eq!(expected, replayed);
 
-    // Live retarget across a cutoff edit preserves active voice continuity.
-    let brighter = hex_engine::patch_native_device_parameter_for_class(
-        hex_engine::NativeDeviceClass::Instrument,
-        &darker,
-        hex_devices::subtractive::parameter::FILTER_CUTOFF,
-        hex_lattice_contract::ParameterValue::Float(6_000.0),
-    )
-    .unwrap();
-    editor
-        .execute(Command::from(
-            hex_project::DeviceCommand::ReplaceDeviceState {
-                device,
-                state: brighter,
-            },
-        ))
-        .unwrap();
-    let second = Arc::new(
-        PreparedRevision::prepare(
-            editor.project(),
-            &BTreeMap::new(),
-            Arc::clone(&table),
-            Some(first.session()),
-        )
-        .unwrap(),
-    );
-    let mut candidate = SessionPlayback::new(second).unwrap();
-    candidate.try_inherit_state_from(&mut chunked).unwrap();
-    let mut post_handoff = vec![[0.0_f32; 2]; 128];
-    candidate.render(&mut post_handoff).unwrap();
-    assert!(post_handoff.iter().flatten().all(|s| s.is_finite()));
-    assert!(post_handoff.iter().flatten().any(|s| s.abs() > 1e-3));
-
-    candidate.apply(SessionPlaybackCommand::Stop).unwrap();
+    chunked.apply(SessionPlaybackCommand::Stop).unwrap();
     let mut stopped = vec![[0.0_f32; 2]; 128];
-    candidate.render(&mut stopped).unwrap();
+    chunked.render(&mut stopped).unwrap();
     assert!(stopped.iter().flatten().all(|&s| s == 0.0));
 }

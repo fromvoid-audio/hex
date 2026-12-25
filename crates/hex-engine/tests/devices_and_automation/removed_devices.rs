@@ -200,3 +200,28 @@ fn a_removed_instrument_leaves_every_linked_track_and_its_unlinked_source() {
         assert!(opened.track(id).unwrap().instrument().is_none());
     }
 }
+
+#[test]
+fn every_removed_instrument_is_named_and_dropped() {
+    for (id, name) in [
+        ("hex.instrument.multisample", "multisample"),
+        ("hex.instrument.subtractive", "subtractive"),
+    ] {
+        let type_id = DeviceTypeId::from_static(id);
+        assert!(
+            hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Instrument,
+                type_id,
+            )
+            .is_err()
+        );
+        let mut editor = editor();
+        let keys = track(&mut editor, "keys");
+        let state = NativeDeviceState::new(type_id, 1, vec![1, 2, 3]).unwrap();
+        instrument(&mut editor, keys, state);
+
+        let (opened, report) = project_without_removed(editor.project()).unwrap().unwrap();
+        assert_eq!(report.names, [name]);
+        assert!(opened.track(keys).unwrap().instrument().is_none());
+    }
+}

@@ -1267,7 +1267,7 @@ fn monitored_keyboard_blocks_match_scalar_press_and_release() {
     let drum = hex_devices::drum_rack_drop::build_pad_instrument_state(
         &rack,
         id,
-        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        hex_devices::wavetable::WAVETABLE_TYPE_ID,
         None,
     )
     .unwrap();

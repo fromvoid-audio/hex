@@ -26,9 +26,9 @@ fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
         DeviceTypeId::from_static("hex.midi.pitch"),
     )
     .unwrap();
-    let subtractive = hex_engine::default_native_device_state_for_class(
+    let wavetable = hex_engine::default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        DeviceTypeId::from_static("hex.instrument.subtractive"),
+        DeviceTypeId::from_static("hex.instrument.wavetable"),
     )
     .unwrap();
     let utility =
@@ -40,7 +40,7 @@ fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
         .execute(Command::from(
             hex_project::DeviceCommand::CreateNativeSource {
                 name: "full-chain".into(),
-                devices: vec![pitch, subtractive, utility, shaper],
+                devices: vec![pitch, wavetable, utility, shaper],
                 instrument_index: 1,
             },
         ))
@@ -275,13 +275,12 @@ fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_
         );
     }
 
-    // 2. Native instruments (FM4, Vector/Operator, Sampler, Subtractive,
-    //    Wavetable, Drum Rack gain).
+    // 2. Native instruments (FM4, Vector/Operator, Sampler, Wavetable,
+    //    Drum Rack gain).
     for instrument_id in [
         "hex.instrument.fm4",
         "hex.instrument.operator",
         "hex.instrument.sampler",
-        "hex.instrument.subtractive",
         "hex.instrument.wavetable",
         "hex.rack.drum",
     ] {
@@ -1369,9 +1368,9 @@ mod native {
             DeviceTypeId::from_static("hex.midi.pitch"),
         )
         .unwrap();
-        let subtractive = hex_engine::default_native_device_state_for_class(
+        let wavetable = hex_engine::default_native_device_state_for_class(
             NativeDeviceClass::Instrument,
-            DeviceTypeId::from_static("hex.instrument.subtractive"),
+            DeviceTypeId::from_static("hex.instrument.wavetable"),
         )
         .unwrap();
         let utility =
@@ -1381,7 +1380,7 @@ mod native {
             .execute(Command::from(
                 hex_project::DeviceCommand::CreateNativeSource {
                     name: "source-auto".into(),
-                    devices: vec![pitch, subtractive, utility],
+                    devices: vec![pitch, wavetable, utility],
                     instrument_index: 1,
                 },
             ))
@@ -1425,7 +1424,7 @@ mod native {
             Arc::default(),
         );
         let mut visual = VisualTestContext::from_window(handle, cx);
-        visual.simulate_resize(size(px(1400.0), px(760.0)));
+        visual.simulate_resize(size(px(2600.0), px(760.0)));
         visual.update(|window, cx| {
             entity.update(cx, |view, cx| {
                 view.select_track(receiver, window);

@@ -1,8 +1,6 @@
 //! Compare controls reserved for live use against scalar delivery of the same
 //! values. Include preflight and history across edits in the comparison.
-use hex_devices::{
-    clipper, declick, drum_bus, fm4::device, subtractive, transient_shaper, wavetable,
-};
+use hex_devices::{clipper, declick, drum_bus, fm4::device, transient_shaper, wavetable};
 use hex_lattice::{
     DevicePreparationContext, DeviceResources, EMPTY_DEVICE_RESOURCES, NativeInstrumentDefinition,
     NativeInstrumentEvent, NativeInstrumentRegistry, NativeParameterAutomation,
@@ -153,17 +151,6 @@ fn instrument(
 }
 
 #[test]
-fn steady_automation_subtractive() {
-    let def = &subtractive::SUBTRACTIVE_DEFINITION;
-    instrument(
-        def,
-        &def.default_state().unwrap(),
-        &EMPTY_DEVICE_RESOURCES,
-        &[subtractive::parameter::OSC1_LEVEL],
-    );
-}
-
-#[test]
 fn steady_automation_fm4() {
     let def = &device::FM4_DEFINITION;
     instrument(
@@ -184,13 +171,13 @@ fn steady_automation_wavetable() {
         def,
         &def.default_state().unwrap(),
         &EMPTY_DEVICE_RESOURCES,
-        &[wavetable::GAIN],
+        &[wavetable::GAIN, wavetable::A_LEVEL],
     );
 }
 
 #[test]
 fn steady_automation_drum_rack() {
-    let defs: [&dyn NativeInstrumentDefinition; 1] = [&subtractive::SUBTRACTIVE_DEFINITION];
+    let defs: [&dyn NativeInstrumentDefinition; 1] = [&wavetable::WAVETABLE_DEFINITION];
     let children = NativeInstrumentRegistry::new(&defs).unwrap();
     let def = drum_rack::DrumRackDefinition::new(&children).unwrap();
     let mut spec = drum_rack::DrumRackSpec::empty_grid(1.try_into().unwrap(), 60, 4).unwrap();

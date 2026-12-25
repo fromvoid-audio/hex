@@ -231,7 +231,7 @@ fn fm4_automation_does_not_admit_an_unsupported_source_chain() {
 }
 
 #[test]
-fn capability_driven_instrument_automation_supports_operator_subtractive_drum_rack_and_fm4() {
+fn capability_driven_instrument_automation_supports_operator_wavetable_drum_rack_and_fm4() {
     use hex_lattice_contract::NativeDeviceMetadata;
 
     let instruments: Vec<(NativeDeviceState, Vec<ParameterId>)> = vec![
@@ -260,20 +260,12 @@ fn capability_driven_instrument_automation_supports_operator_subtractive_drum_ra
             ],
         ),
         (
-            hex_devices::subtractive::SUBTRACTIVE_DEFINITION
-                .default_state()
-                .unwrap(),
-            vec![
-                hex_devices::subtractive::parameter::OSC1_WAVE,
-                hex_devices::subtractive::parameter::FILTER_CUTOFF,
-                hex_devices::subtractive::parameter::SUSTAIN,
-            ],
-        ),
-        (
             hex_devices::wavetable::WAVETABLE_DEFINITION
                 .default_state()
                 .unwrap(),
             vec![
+                hex_devices::wavetable::A_BANK,
+                hex_devices::wavetable::F1_CUTOFF,
                 hex_devices::wavetable::TABLE_POSITION,
                 hex_devices::wavetable::GAIN,
                 hex_devices::wavetable::INTERPOLATION,

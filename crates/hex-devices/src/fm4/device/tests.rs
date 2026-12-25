@@ -307,11 +307,6 @@ fn definition_is_admitted_by_builtin_and_explicit_registries() {
     );
     assert!(
         builtins
-            .definition(crate::subtractive::SUBTRACTIVE_TYPE_ID)
-            .is_some()
-    );
-    assert!(
-        builtins
             .definition(hex_lattice::drum_rack::DRUM_RACK_TYPE_ID)
             .is_some()
     );
@@ -326,7 +321,7 @@ fn definition_is_admitted_by_builtin_and_explicit_registries() {
             .is_some()
     );
     assert!(builtins.definition(crate::dyadra::TYPE_ID).is_some());
-    assert_eq!(builtins.definitions().len(), 9);
+    assert_eq!(builtins.definitions().len(), 8);
 }
 
 #[test]

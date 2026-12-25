@@ -22,23 +22,23 @@ fn beat_frac(num: u64, den: u64) -> BeatTime {
     BeatTime::from_raw((num << 32) / den)
 }
 
-fn subtractive_state() -> hex_lattice_contract::NativeDeviceState {
+fn wavetable_state() -> hex_lattice_contract::NativeDeviceState {
     let base = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        hex_devices::wavetable::WAVETABLE_TYPE_ID,
     )
     .unwrap();
     let attack = patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &base,
-        hex_devices::subtractive::parameter::ATTACK,
+        hex_devices::wavetable::ATTACK,
         ParameterValue::Float(0.001),
     )
     .unwrap();
     patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &attack,
-        hex_devices::subtractive::parameter::RELEASE,
+        hex_devices::wavetable::RELEASE,
         ParameterValue::Float(0.005),
     )
     .unwrap()
@@ -71,7 +71,7 @@ fn build_project() -> (Editor, hex_project::TrackId, hex_project::ClipId) {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: subtractive_state(),
+                state: wavetable_state(),
             },
         ))
         .unwrap();

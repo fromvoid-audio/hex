@@ -499,15 +499,13 @@ mod tests {
                 .iter()
                 .map(|definition| definition.type_id()))
         );
-        let subtractive = hex_devices::subtractive::SUBTRACTIVE_TYPE_ID;
-        let state = crate::default_native_device_state_for_class(
-            NativeDeviceClass::Instrument,
-            subtractive,
-        )
-        .unwrap();
+        let wavetable = hex_devices::wavetable::WAVETABLE_TYPE_ID;
+        let state =
+            crate::default_native_device_state_for_class(NativeDeviceClass::Instrument, wavetable)
+                .unwrap();
         let view = native_device_view_for_class(NativeDeviceClass::Instrument, &state).unwrap();
-        assert_eq!(view.type_id, subtractive);
-        assert_eq!(view.name, "subtractive");
+        assert_eq!(view.type_id, wavetable);
+        assert_eq!(view.name, "wavetable");
         assert!(native_device_view_for_class(NativeDeviceClass::Effect, &state).is_err());
         assert!(instruments.iter().any(|entry| entry.name == "sampler"));
         let sine = instruments

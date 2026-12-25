@@ -451,7 +451,7 @@ fn stop_and_pause_flush_deterministic_frame_zero_releases_with_no_stuck_notes() 
 #[test]
 fn routes_emitted_notes_from_foreign_effect_to_native_mutable_instrument_track() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
-    // Track 0: Native Subtractive synth (no authored clips).
+    // Track 0: Native Wavetable synth (no authored clips).
     let Created::Track(dest_track) = editor
         .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "native-synth".into(),
@@ -460,7 +460,7 @@ fn routes_emitted_notes_from_foreign_effect_to_native_mutable_instrument_track()
     else {
         panic!("expected midi track");
     };
-    let synth_state = hex_devices::subtractive::SUBTRACTIVE_DEFINITION
+    let synth_state = hex_devices::wavetable::WAVETABLE_DEFINITION
         .default_state()
         .unwrap();
     editor
@@ -513,7 +513,7 @@ fn routes_emitted_notes_from_foreign_effect_to_native_mutable_instrument_track()
         "unrouted native synth should stay silent"
     );
 
-    // With route enabled: Track 1 VST3 effect triggers Track 0 native Subtractive synth.
+    // With route enabled: Track 1 VST3 effect triggers Track 0 native Wavetable synth.
     let mut routed = SessionPlayback::new(revision).unwrap();
     let table = ProcessorMidiRouteTable::default()
         .with_route(source, dest_track.value(), true)

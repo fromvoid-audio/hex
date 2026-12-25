@@ -19,29 +19,29 @@ fn beat_frac(num: u64, den: u64) -> BeatTime {
     BeatTime::from_raw((num << 32) / den)
 }
 
-fn subtractive_short_release_state() -> hex_lattice_contract::NativeDeviceState {
+fn wavetable_short_release_state() -> hex_lattice_contract::NativeDeviceState {
     let base = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Instrument,
-        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        hex_devices::wavetable::WAVETABLE_TYPE_ID,
     )
     .unwrap();
     let short_attack = crate::patch_native_device_parameter_for_class(
         crate::NativeDeviceClass::Instrument,
         &base,
-        hex_devices::subtractive::parameter::ATTACK,
+        hex_devices::wavetable::ATTACK,
         hex_lattice_contract::ParameterValue::Float(0.001),
     )
     .unwrap();
     crate::patch_native_device_parameter_for_class(
         crate::NativeDeviceClass::Instrument,
         &short_attack,
-        hex_devices::subtractive::parameter::RELEASE,
+        hex_devices::wavetable::RELEASE,
         hex_lattice_contract::ParameterValue::Float(0.005),
     )
     .unwrap()
 }
 
-fn build_subtractive_project(notes: &[(BeatTime, BeatTime, u8, u8)]) -> (Editor, TrackId) {
+fn build_wavetable_project(notes: &[(BeatTime, BeatTime, u8, u8)]) -> (Editor, TrackId) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
@@ -68,7 +68,7 @@ fn build_subtractive_project(notes: &[(BeatTime, BeatTime, u8, u8)]) -> (Editor,
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: subtractive_short_release_state(),
+                state: wavetable_short_release_state(),
             },
         ))
         .unwrap();
@@ -116,8 +116,8 @@ fn transpose_route_matches_shifted_pcm_oracle_across_partitions_and_same_pitch_o
         .map(|&(s, d, p, v)| (s, d, p + 7, v))
         .collect();
 
-    let (source_editor, track) = build_subtractive_project(&authored_notes);
-    let (oracle_editor, _) = build_subtractive_project(&shifted_notes);
+    let (source_editor, track) = build_wavetable_project(&authored_notes);
+    let (oracle_editor, _) = build_wavetable_project(&shifted_notes);
 
     let source_rev = prepare_revision(source_editor.project());
     let oracle_rev = prepare_revision(oracle_editor.project());
@@ -231,8 +231,8 @@ fn stop_seek_loop_wrap_and_session_route_transitions_leave_no_stuck_notes() {
     let authored_notes = [(BeatTime::ZERO, beat_frac(1, 32), 60, 110)];
     let shifted_notes = [(BeatTime::ZERO, beat_frac(1, 32), 67, 110)];
 
-    let (mut source_editor, track) = build_subtractive_project(&authored_notes);
-    let (mut oracle_editor, _) = build_subtractive_project(&shifted_notes);
+    let (mut source_editor, track) = build_wavetable_project(&authored_notes);
+    let (mut oracle_editor, _) = build_wavetable_project(&shifted_notes);
 
     // Enable loop region [0, 1500) frames (1/16 beat at 120 BPM / 48 kHz) and verify 3 loop passes match oracle.
     for editor in [&mut source_editor, &mut oracle_editor] {
@@ -375,7 +375,7 @@ fn stop_seek_loop_wrap_and_session_route_transitions_leave_no_stuck_notes() {
 #[test]
 fn revision_handoff_changed_processor_stale_publication_and_refusal_preserve_state() {
     let notes = [(BeatTime::ZERO, beat_frac(1, 32), 60, 110)];
-    let (editor, track) = build_subtractive_project(&notes);
+    let (editor, track) = build_wavetable_project(&notes);
     let rev = prepare_revision(editor.project());
 
     let transpose_7 =
@@ -479,7 +479,7 @@ fn revision_handoff_changed_processor_stale_publication_and_refusal_preserve_sta
 
     // 4. Out-of-range transpose refusal preserves committed state and leaves no stuck notes.
     let high_notes = [(BeatTime::ZERO, beat_frac(1, 32), 122, 100)];
-    let (high_editor, high_track) = build_subtractive_project(&high_notes);
+    let (high_editor, high_track) = build_wavetable_project(&high_notes);
     let high_rev = prepare_revision(high_editor.project());
     let mut refusing = SessionPlayback::new(high_rev).unwrap();
     refusing
@@ -514,7 +514,7 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
     ];
 
     // 1. Canonical project with Pitch (+7 st, Clamp) matches shifted PCM oracle bit-for-bit.
-    let (mut editor, track) = build_subtractive_project(&authored_notes);
+    let (mut editor, track) = build_wavetable_project(&authored_notes);
     let pitch_7 = PitchSettings {
         semitones: 7,
         ..PitchSettings::default()
@@ -532,7 +532,7 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
     else {
         panic!("expected midi processor id");
     };
-    let (oracle_editor, _) = build_subtractive_project(&[
+    let (oracle_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 67, 110),
         (beat_frac(1, 64), beat_frac(1, 32), 67, 90),
         (beat_frac(1, 16), beat_frac(1, 32), 67, 105),
@@ -585,7 +585,7 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
         .unwrap();
     let rev_12 = prepare_revision(editor.project());
 
-    let (mixed_oracle_editor, _) = build_subtractive_project(&[
+    let (mixed_oracle_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 67, 110),
         (beat_frac(1, 64), beat_frac(1, 32), 67, 90),
         (beat_frac(1, 16), beat_frac(1, 32), 72, 105),
@@ -628,7 +628,7 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
         .unwrap();
     let rev_bypassed = prepare_revision(editor.project());
 
-    let (bypass_oracle_editor, _) = build_subtractive_project(&[
+    let (bypass_oracle_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 67, 110),
         (beat_frac(1, 64), beat_frac(1, 32), 67, 90),
         (beat_frac(1, 16), beat_frac(1, 32), 60, 105),
@@ -667,7 +667,7 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
     .encode()
     .unwrap();
     let (mut drop_editor, drop_track) =
-        build_subtractive_project(&[(BeatTime::ZERO, beat_frac(1, 32), 115, 110)]);
+        build_wavetable_project(&[(BeatTime::ZERO, beat_frac(1, 32), 115, 110)]);
     drop_editor
         .execute(Command::from(
             hex_project::DeviceCommand::InsertMidiProcessor {
@@ -743,7 +743,7 @@ fn canonical_chord_device_matches_pcm_oracle_across_overlaps_live_edits_bypass_a
         shifts: [4, 7, 0, 0, 0, 0],
         ..ChordSettings::default()
     };
-    let (mut editor, track) = build_subtractive_project(&authored_notes);
+    let (mut editor, track) = build_wavetable_project(&authored_notes);
     let Created::Device(chord_id) = editor
         .execute(Command::from(
             hex_project::DeviceCommand::InsertMidiProcessor {
@@ -763,7 +763,7 @@ fn canonical_chord_device_matches_pcm_oracle_across_overlaps_live_edits_bypass_a
         oracle_notes.push((start, dur, pitch + 4, vel));
         oracle_notes.push((start, dur, pitch + 7, vel));
     }
-    let (oracle_editor, _) = build_subtractive_project(&oracle_notes);
+    let (oracle_editor, _) = build_wavetable_project(&oracle_notes);
 
     let rev_major = prepare_revision(editor.project());
     let oracle_rev = prepare_revision(oracle_editor.project());
@@ -817,7 +817,7 @@ fn canonical_chord_device_matches_pcm_oracle_across_overlaps_live_edits_bypass_a
         (beat_frac(1, 16), beat_frac(1, 32), 63, 100),
         (beat_frac(1, 16), beat_frac(1, 32), 67, 100),
     ];
-    let (mixed_oracle_editor, _) = build_subtractive_project(&mixed_notes);
+    let (mixed_oracle_editor, _) = build_wavetable_project(&mixed_notes);
     let mut mixed_oracle =
         SessionPlayback::new(prepare_revision(mixed_oracle_editor.project())).unwrap();
     mixed_oracle.apply(SessionPlaybackCommand::Play).unwrap();
@@ -858,7 +858,7 @@ fn canonical_chord_device_matches_pcm_oracle_across_overlaps_live_edits_bypass_a
         (beat_frac(1, 64), beat_frac(1, 32), 67, 80),
         (beat_frac(1, 16), beat_frac(1, 32), 60, 100),
     ];
-    let (bypass_oracle_editor, _) = build_subtractive_project(&bypass_notes);
+    let (bypass_oracle_editor, _) = build_wavetable_project(&bypass_notes);
     let mut bypass_oracle =
         SessionPlayback::new(prepare_revision(bypass_oracle_editor.project())).unwrap();
     bypass_oracle.apply(SessionPlaybackCommand::Play).unwrap();
@@ -915,7 +915,7 @@ fn canonical_velocity_device_matches_pcm_oracle_across_fixed_gate_live_edits_and
         out_high: 110,
         ..VelocitySettings::default()
     };
-    let (mut editor, track) = build_subtractive_project(&authored_notes);
+    let (mut editor, track) = build_wavetable_project(&authored_notes);
     let Created::Device(vel_id) = editor
         .execute(Command::from(
             hex_project::DeviceCommand::InsertMidiProcessor {
@@ -927,7 +927,7 @@ fn canonical_velocity_device_matches_pcm_oracle_across_fixed_gate_live_edits_and
     else {
         panic!("expected velocity processor id");
     };
-    let (oracle_editor, _) = build_subtractive_project(&[
+    let (oracle_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 60, 110),
         (beat_frac(1, 64), beat_frac(1, 32), 60, 110),
         (beat_frac(1, 16), beat_frac(1, 32), 64, 110),
@@ -972,7 +972,7 @@ fn canonical_velocity_device_matches_pcm_oracle_across_fixed_gate_live_edits_and
         .unwrap();
     let rev_gate = prepare_revision(editor.project());
 
-    let (mixed_oracle_editor, _) = build_subtractive_project(&[
+    let (mixed_oracle_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 60, 110),
         (beat_frac(1, 64), beat_frac(1, 32), 60, 110),
     ]);
@@ -1014,7 +1014,7 @@ fn canonical_scale_device_matches_pcm_oracle_across_quantize_off_degree_and_live
         degree_map: [0, 0, 2, 2, 4, 5, DEGREE_OFF, 7, 7, 9, 9, 11],
         ..ScaleSettings::default()
     };
-    let (mut editor, track) = build_subtractive_project(&authored_notes);
+    let (mut editor, track) = build_wavetable_project(&authored_notes);
     let Created::Device(scale_id) = editor
         .execute(Command::from(
             hex_project::DeviceCommand::InsertMidiProcessor {
@@ -1026,7 +1026,7 @@ fn canonical_scale_device_matches_pcm_oracle_across_quantize_off_degree_and_live
     else {
         panic!("expected scale processor id");
     };
-    let (oracle_editor, _) = build_subtractive_project(&[
+    let (oracle_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 60, 100),
         (beat_frac(1, 16), beat_frac(1, 32), 62, 105),
     ]);
@@ -1068,7 +1068,7 @@ fn canonical_scale_device_matches_pcm_oracle_across_quantize_off_degree_and_live
         ))
         .unwrap();
     let rev_up = prepare_revision(editor.project());
-    let (mixed_oracle_editor, _) = build_subtractive_project(&[
+    let (mixed_oracle_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 60, 100),
         (beat_frac(1, 16), beat_frac(1, 32), 64, 105),
     ]);
@@ -1141,9 +1141,9 @@ fn canonical_random_device_matches_seeded_pcm_oracle_across_partitions_seeds_and
         .zip(&expected_pitches_a)
         .map(|(&(s, d, _, v), &p)| (s, d, p, v))
         .collect();
-    let (oracle_editor_a, _) = build_subtractive_project(&oracle_notes_a);
+    let (oracle_editor_a, _) = build_wavetable_project(&oracle_notes_a);
 
-    let (mut editor, track) = build_subtractive_project(&authored_notes);
+    let (mut editor, track) = build_wavetable_project(&authored_notes);
     let Created::Device(random_id) = editor
         .execute(Command::from(
             hex_project::DeviceCommand::InsertMidiProcessor {
@@ -1228,7 +1228,7 @@ fn canonical_random_device_matches_seeded_pcm_oracle_across_partitions_seeds_and
             105,
         ),
     ];
-    let (mixed_editor, _) = build_subtractive_project(&mixed_oracle_notes);
+    let (mixed_editor, _) = build_wavetable_project(&mixed_oracle_notes);
     let mut mixed_oracle = SessionPlayback::new(prepare_revision(mixed_editor.project())).unwrap();
     mixed_oracle.apply(SessionPlaybackCommand::Play).unwrap();
     let mut expected_mixed = vec![[0.0_f32; 2]; total_frames];
@@ -1672,8 +1672,8 @@ fn timed_future_midi_events_match_pcm_oracle_across_partitions_tempo_change_loop
     // Source note starts at beat 0 (duration 1/64); timed gate schedules generated NoteOn at beat 1/32
     // and generated NoteOff at beat 1/16. A tempo jump from 120 BPM -> 240 BPM happens at beat 1/64!
     let (mut source_editor, track) =
-        build_subtractive_project(&[(BeatTime::ZERO, beat_frac(1, 64), 60, 110)]);
-    let (mut oracle_editor, _) = build_subtractive_project(&[(delay_beats, gate_beats, 60, 110)]);
+        build_wavetable_project(&[(BeatTime::ZERO, beat_frac(1, 64), 60, 110)]);
+    let (mut oracle_editor, _) = build_wavetable_project(&[(delay_beats, gate_beats, 60, 110)]);
 
     for editor in [&mut source_editor, &mut oracle_editor] {
         editor
@@ -1808,7 +1808,7 @@ fn timed_future_midi_events_match_pcm_oracle_across_partitions_tempo_change_loop
 
     // 4. Loop wrap across performance-frame scheduled NoteOff leaves zero stuck notes after Stop.
     let (mut loop_editor, loop_track) =
-        build_subtractive_project(&[(BeatTime::ZERO, beat_frac(1, 64), 60, 100)]);
+        build_wavetable_project(&[(BeatTime::ZERO, beat_frac(1, 64), 60, 100)]);
     loop_editor
         .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
@@ -1848,11 +1848,11 @@ fn canonical_note_length_device_matches_pcm_oracle_across_sync_tempo_trigger_and
 
     // 1. Sync mode (1/64 = 1/16 beat, gate 50% -> 1/32 beat) with a tempo jump 120 -> 240 BPM at 1/64 beat!
     // Authored note is short (1/128 beat), Note Length stretches it to exact 1/32 beat across the tempo step.
-    let (mut editor, track) = build_subtractive_project(&[
+    let (mut editor, track) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 128), 60, 110),
         (beat_frac(1, 16), beat_frac(1, 128), 64, 100),
     ]);
-    let (mut oracle_editor, _) = build_subtractive_project(&[
+    let (mut oracle_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 60, 110),
         (beat_frac(1, 16), beat_frac(1, 32), 64, 100),
     ]);
@@ -1927,7 +1927,7 @@ fn canonical_note_length_device_matches_pcm_oracle_across_sync_tempo_trigger_and
         .unwrap();
     let rev_100 = prepare_revision(editor.project());
 
-    let (mut mixed_oracle_editor, _) = build_subtractive_project(&[
+    let (mut mixed_oracle_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 60, 110),
         (beat_frac(1, 16), beat_frac(1, 16), 64, 100),
     ]);
@@ -1960,7 +1960,7 @@ fn canonical_note_length_device_matches_pcm_oracle_across_sync_tempo_trigger_and
 
     // 3. Trigger::NoteOff starts generated note at incoming NoteOff (beat 1/64) for 1/32 beat!
     let (mut off_editor, off_track) =
-        build_subtractive_project(&[(BeatTime::ZERO, beat_frac(1, 64), 60, 105)]);
+        build_wavetable_project(&[(BeatTime::ZERO, beat_frac(1, 64), 60, 105)]);
     let off_settings = NoteLengthSettings {
         trigger: NoteLengthTrigger::NoteOff,
         mode: NoteLengthMode::Sync,
@@ -1977,7 +1977,7 @@ fn canonical_note_length_device_matches_pcm_oracle_across_sync_tempo_trigger_and
         ))
         .unwrap();
     let (off_oracle_editor, _) =
-        build_subtractive_project(&[(beat_frac(1, 64), beat_frac(1, 32), 60, 105)]);
+        build_wavetable_project(&[(beat_frac(1, 64), beat_frac(1, 32), 60, 105)]);
     let mut off_oracle =
         SessionPlayback::new(prepare_revision(off_oracle_editor.project())).unwrap();
     off_oracle.apply(SessionPlaybackCommand::Play).unwrap();
@@ -2021,8 +2021,8 @@ fn canonical_arpeggiator_device_matches_pcm_oracle_across_partitions_tempo_and_l
         (beat_frac(2, 16), beat_frac(1, 32), 67, 100),
     ];
 
-    let (mut editor, track) = build_subtractive_project(&chord);
-    let (mut oracle_editor, _) = build_subtractive_project(&up_oracle_notes);
+    let (mut editor, track) = build_wavetable_project(&chord);
+    let (mut oracle_editor, _) = build_wavetable_project(&up_oracle_notes);
     for ed in [&mut editor, &mut oracle_editor] {
         ed.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat_frac(1, 16),
@@ -2095,7 +2095,7 @@ fn canonical_arpeggiator_device_matches_pcm_oracle_across_partitions_tempo_and_l
         ))
         .unwrap();
     let rev_down = prepare_revision(editor.project());
-    let (mut mixed_editor, _) = build_subtractive_project(&[
+    let (mut mixed_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 60, 100),
         (beat_frac(1, 16), beat_frac(1, 32), 64, 100),
         (beat_frac(2, 16), beat_frac(1, 32), 60, 100),
@@ -2172,7 +2172,7 @@ fn canonical_two_branch_midi_rack_matches_pcm_oracle_across_parallel_pitch_bypas
         ],
     };
 
-    let (mut editor, track) = build_subtractive_project(&authored);
+    let (mut editor, track) = build_wavetable_project(&authored);
     let Created::Device(rack_dev_id) = editor
         .execute(Command::from(
             hex_project::DeviceCommand::InsertMidiProcessor {
@@ -2193,7 +2193,7 @@ fn canonical_two_branch_midi_rack_matches_pcm_oracle_across_parallel_pitch_bypas
         (beat_frac(1, 16), beat_frac(1, 32), 64, 105),
         (beat_frac(1, 16), beat_frac(1, 32), 67, 105),
     ];
-    let (oracle_editor, _) = build_subtractive_project(&oracle_notes);
+    let (oracle_editor, _) = build_wavetable_project(&oracle_notes);
 
     let rev_both = prepare_revision(editor.project());
     let total_frames = 3_000_usize;
@@ -2231,7 +2231,7 @@ fn canonical_two_branch_midi_rack_matches_pcm_oracle_across_parallel_pitch_bypas
         ))
         .unwrap();
     let rev_b1_bypass = prepare_revision(editor.project());
-    let (mixed_oracle_editor, _) = build_subtractive_project(&[
+    let (mixed_oracle_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 64, 100),
         (BeatTime::ZERO, beat_frac(1, 32), 67, 100),
         (beat_frac(1, 64), beat_frac(1, 32), 68, 90),
@@ -2394,7 +2394,7 @@ fn canonical_nested_two_level_midi_rack_matches_pcm_oracle_across_overlaps_inner
     };
 
     let nested_spec = make_nested_spec(false);
-    let (mut editor, track) = build_subtractive_project(&authored);
+    let (mut editor, track) = build_wavetable_project(&authored);
     let Created::Device(rack_dev_id) = editor
         .execute(Command::from(
             hex_project::DeviceCommand::InsertMidiProcessor {
@@ -2418,7 +2418,7 @@ fn canonical_nested_two_level_midi_rack_matches_pcm_oracle_across_overlaps_inner
         (beat_frac(1, 16), beat_frac(1, 32), 67, 105),
         (beat_frac(1, 16), beat_frac(1, 32), 72, 105),
     ];
-    let (oracle_editor, _) = build_subtractive_project(&oracle_all);
+    let (oracle_editor, _) = build_wavetable_project(&oracle_all);
     let rev_all = prepare_revision(editor.project());
     let total_frames = 3_000_usize;
     let mut oracle = SessionPlayback::new(prepare_revision(oracle_editor.project())).unwrap();
@@ -2454,7 +2454,7 @@ fn canonical_nested_two_level_midi_rack_matches_pcm_oracle_across_overlaps_inner
         ))
         .unwrap();
     let rev_inner_bypass = prepare_revision(editor.project());
-    let (mixed_oracle_editor, _) = build_subtractive_project(&[
+    let (mixed_oracle_editor, _) = build_wavetable_project(&[
         (BeatTime::ZERO, beat_frac(1, 32), 64, 100),
         (BeatTime::ZERO, beat_frac(1, 32), 67, 100),
         (BeatTime::ZERO, beat_frac(1, 32), 72, 100),
@@ -2627,7 +2627,7 @@ fn multi_stage_track_midi_processor_chain_renders_in_exact_order_and_respects_pe
     use hex_devices::midi_pitch::PitchSettings;
 
     let render_reference = |note: u8| -> Vec<[f32; 2]> {
-        let (ed, _) = build_subtractive_project(&[(BeatTime::ZERO, beat_frac(1, 32), note, 100)]);
+        let (ed, _) = build_wavetable_project(&[(BeatTime::ZERO, beat_frac(1, 32), note, 100)]);
         let rev = prepare_revision(ed.project());
         let mut pb = SessionPlayback::new(rev).unwrap();
         pb.apply(SessionPlaybackCommand::Play).unwrap();
@@ -2641,7 +2641,7 @@ fn multi_stage_track_midi_processor_chain_renders_in_exact_order_and_respects_pe
     assert_ne!(expected_c5, expected_g4);
 
     let (mut editor, track) =
-        build_subtractive_project(&[(BeatTime::ZERO, beat_frac(1, 32), 60, 100)]);
+        build_wavetable_project(&[(BeatTime::ZERO, beat_frac(1, 32), 60, 100)]);
 
     let pitch_state = |semitones: i8| {
         PitchSettings {

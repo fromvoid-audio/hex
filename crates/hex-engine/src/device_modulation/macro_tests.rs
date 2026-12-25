@@ -1287,9 +1287,7 @@ fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_b
 #[test]
 fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
     use hex_devices::midi_pitch::{PITCH_DEFINITION, PITCH_TYPE_ID, parameter as pitch_param};
-    use hex_devices::subtractive::{
-        SUBTRACTIVE_DEFINITION, SUBTRACTIVE_TYPE_ID, parameter as sub_param,
-    };
+    use hex_devices::wavetable::{self, WAVETABLE_DEFINITION, WAVETABLE_TYPE_ID};
     use hex_lattice::{
         NativeInstrumentEvent, NativeParameterAutomation,
         midi_processor::NativeMidiProcessorDefinition,
@@ -1310,7 +1308,14 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
     else {
         panic!("expected track");
     };
-    let sub_state = SUBTRACTIVE_DEFINITION.default_state().unwrap();
+    // Leave room above the base value for the Macro to raise it.
+    let sub_state = WAVETABLE_DEFINITION
+        .patch_parameter(
+            &WAVETABLE_DEFINITION.default_state().unwrap(),
+            wavetable::F1_CUTOFF,
+            ParameterValue::Float(1_000.0),
+        )
+        .unwrap();
     let Created::Device(sub_id) = editor
         .execute(Command::from(DeviceCommand::InsertInstrument {
             track,
@@ -1318,7 +1323,7 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
         }))
         .unwrap()
     else {
-        panic!("expected subtractive");
+        panic!("expected wavetable");
     };
     let pitch_state = PITCH_DEFINITION.default_state().unwrap();
     let Created::Device(midi_id) = editor
@@ -1346,7 +1351,7 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
     assert!(super::project_device_modulation_target_supported(
         editor.project(),
         sub_id,
-        sub_param::FILTER_CUTOFF
+        wavetable::F1_CUTOFF
     ));
     assert!(super::project_device_modulation_target_supported(
         editor.project(),
@@ -1362,7 +1367,7 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
         midi_id
     ));
 
-    // Add a Macro modulator set to 1.0 driving Pitch semitones and Subtractive filter cutoff.
+    // Add a Macro modulator set to 1.0 driving Pitch semitones and Wavetable filter cutoff.
     let macro_state = Settings { value: 1.0 }.encode().unwrap();
     let next = editor.project().next_identity();
     let mod_id = ModulationSourceId::new(next).unwrap();
@@ -1378,8 +1383,8 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
             source: mod_id,
             output: ModulationOutputId::MAIN,
             destination: ModulationDestination::Device {
-                device_type: SUBTRACTIVE_TYPE_ID,
-                target: DeviceAutomationTarget::Parameter(sub_param::FILTER_CUTOFF),
+                device_type: WAVETABLE_TYPE_ID,
+                target: DeviceAutomationTarget::Parameter(wavetable::F1_CUTOFF),
                 vst3_class: None,
             },
             amount: ModulationAmount::new(0.5).unwrap(),
@@ -1434,11 +1439,11 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
     )
     .unwrap();
 
-    // Verify Subtractive modulator runtime shifts FILTER_CUTOFF upward from base.
+    // Verify Wavetable modulator runtime shifts F1_CUTOFF upward from base.
     let sub_device = project.device(sub_id).unwrap();
     let sub_plan = super::EffectModulation::plan_instrument(sub_device, project, &[])
         .unwrap()
-        .expect("subtractive plan");
+        .expect("wavetable plan");
     let inst_reg = hex_devices::native_instrument_registry().unwrap();
     let ctx = hex_lattice::DevicePreparationContext {
         sample_rate: 48_000,
@@ -1450,17 +1455,17 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
         .unwrap()
         .prepare_mutable_runtime()
         .unwrap()
-        .expect("subtractive mutable runtime");
+        .expect("wavetable mutable runtime");
     let sub_prepared = sub_plan
         .prepare_instrument(
             sub_device.state(),
-            &SUBTRACTIVE_DEFINITION,
+            &WAVETABLE_DEFINITION,
             sub_factory.as_ref(),
         )
         .unwrap();
     let mut sub_rt = sub_prepared.prepare().unwrap();
-    let base_cutoff = match SUBTRACTIVE_DEFINITION
-        .read_parameter(sub_device.state(), sub_param::FILTER_CUTOFF)
+    let base_cutoff = match WAVETABLE_DEFINITION
+        .read_parameter(sub_device.state(), wavetable::F1_CUTOFF)
         .unwrap()
     {
         ParameterValue::Float(v) => v,
@@ -1470,7 +1475,7 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
     sub_rt.begin();
     sub_rt
         .render_instrument_chunk(16, None, None, &[], |block| {
-            if let Some(ParameterValue::Float(v)) = block.value_at(sub_param::FILTER_CUTOFF, 0) {
+            if let Some(ParameterValue::Float(v)) = block.value_at(wavetable::F1_CUTOFF, 0) {
                 mod_cutoff = v;
             }
             Ok(())
@@ -1479,7 +1484,7 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
     sub_rt.commit().unwrap();
     assert!(
         mod_cutoff > base_cutoff * 1.5,
-        "subtractive cutoff should be modulated upward: base={base_cutoff} mod={mod_cutoff}"
+        "wavetable cutoff should be modulated upward: base={base_cutoff} mod={mod_cutoff}"
     );
 
     // Verify MIDI Pitch modulator bank transposes incoming NoteOn through MidiProcessorStage!

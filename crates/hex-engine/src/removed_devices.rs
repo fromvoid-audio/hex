@@ -16,10 +16,16 @@ use hex_project::{
 use std::sync::Arc;
 
 /// Every removed device and the name users knew it by.
-const REMOVED: &[(DeviceTypeId, &str)] = &[(
-    DeviceTypeId::from_static("hex.instrument.multisample"),
-    "multisample",
-)];
+const REMOVED: &[(DeviceTypeId, &str)] = &[
+    (
+        DeviceTypeId::from_static("hex.instrument.multisample"),
+        "multisample",
+    ),
+    (
+        DeviceTypeId::from_static("hex.instrument.subtractive"),
+        "subtractive",
+    ),
+];
 
 /// What [`project_without_removed`] took out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

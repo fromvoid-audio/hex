@@ -375,7 +375,7 @@ fn host_bypass_automation_drives_effects_nested_chains_instruments_midi_processo
         );
     }
 
-    // 2. Native mutable instrument (Subtractive) starting statically bypassed, automated active then bypassed.
+    // 2. Native mutable instrument (Wavetable) starting statically bypassed, automated active then bypassed.
     {
         let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
@@ -392,7 +392,7 @@ fn host_bypass_automation_drives_effects_nested_chains_instruments_midi_processo
                     track,
                     state: crate::default_native_device_state_for_class(
                         crate::NativeDeviceClass::Instrument,
-                        DeviceTypeId::from_static("hex.instrument.subtractive"),
+                        DeviceTypeId::from_static("hex.instrument.wavetable"),
                     )
                     .unwrap(),
                 },
@@ -563,7 +563,7 @@ fn host_bypass_automation_drives_effects_nested_chains_instruments_midi_processo
                     track,
                     state: crate::default_native_device_state_for_class(
                         crate::NativeDeviceClass::Instrument,
-                        DeviceTypeId::from_static("hex.instrument.subtractive"),
+                        DeviceTypeId::from_static("hex.instrument.wavetable"),
                     )
                     .unwrap(),
                 },
@@ -849,7 +849,7 @@ fn all_nine_midi_processors_admit_parameter_automation_loop_wraps_and_live_overr
     else {
         panic!("midi track");
     };
-    let sub_state = hex_devices::subtractive::SUBTRACTIVE_DEFINITION
+    let sub_state = hex_devices::wavetable::WAVETABLE_DEFINITION
         .default_state()
         .unwrap();
     let Created::Device(_inst) = editor
@@ -1044,7 +1044,7 @@ fn midi_source_prefix_binds_automates_renders_and_supports_live_overrides() {
     let pitch_state = hex_devices::midi_pitch::PITCH_DEFINITION
         .default_state()
         .unwrap();
-    let sub_state = hex_devices::subtractive::SUBTRACTIVE_DEFINITION
+    let sub_state = hex_devices::wavetable::WAVETABLE_DEFINITION
         .default_state()
         .unwrap();
     let utility_state = hex_devices::utility::UTILITY_DEFINITION
@@ -1073,7 +1073,7 @@ fn midi_source_prefix_binds_automates_renders_and_supports_live_overrides() {
             .is_err()
     );
 
-    // Valid pre-instrument MIDI processor prefix + Subtractive + post-instrument Utility.
+    // Valid pre-instrument MIDI processor prefix + Wavetable + post-instrument Utility.
     let Created::NativeSource(source_id) = editor
         .execute(Command::from(
             hex_project::DeviceCommand::CreateNativeSource {
@@ -1099,8 +1099,7 @@ fn midi_source_prefix_binds_automates_renders_and_supports_live_overrides() {
     let suffix_id = src.post_instrument_effects()[0].id();
 
     let pitch_target = DeviceAutomationTarget::Parameter(hex_devices::midi_pitch::parameter::PITCH);
-    let inst_target =
-        DeviceAutomationTarget::Parameter(hex_devices::subtractive::parameter::FILTER_CUTOFF);
+    let inst_target = DeviceAutomationTarget::Parameter(hex_devices::wavetable::F1_CUTOFF);
     let suffix_target = DeviceAutomationTarget::HostOutputGain;
     assert!(crate::project_device_automation_target_supported(
         editor.project(),

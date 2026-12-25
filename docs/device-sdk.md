@@ -347,7 +347,7 @@ Keep occurrence IDs intact across overlapping notes. Preflight must leave
 history unchanged. Bound event counts and work, support twin history copies,
 and flush held notes when requested. Use the query callback only within the call.
 
-## Package Sine, FM4, Operator, Subtractive and Wavetable
+## Package Sine, FM4, Operator and Wavetable
 
 Run `scripts/build_synth_candidates.py` with the same output, signing key
 and `--verify` arguments as the effects builder. These comparison packages keep separate

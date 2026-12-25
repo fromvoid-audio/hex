@@ -636,16 +636,6 @@ a bare four-operator fm synthesizer with every connection exposed.
 - **carrier**: how much of each operator you hear.
 - **attack, decay, sustain, release**: the volume envelope.
 
-## subtractive
-
-![the subtractive device.](devices/hex.instrument.subtractive.png){.device}
-
-a two-oscillator analog-style synthesizer.
-
-- **osc 1 and 2**: wave, semitones, detune and level.
-- **filter cutoff** and **resonance**: a 24 db low pass filter.
-- **attack, decay, sustain, release**: the volume envelope.
-
 ## dyadra
 
 ![the dyadra device.](devices/hex.instrument.dyadra.png){.device}

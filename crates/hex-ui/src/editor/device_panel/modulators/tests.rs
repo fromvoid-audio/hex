@@ -306,9 +306,9 @@ fn every_native_modulator_resolves_to_a_menu_kind() {
 }
 
 #[test]
-fn subtractive_drum_rack_and_midi_pitch_admit_modulators_and_note_sources() {
+fn wavetable_drum_rack_and_midi_pitch_admit_modulators_and_note_sources() {
     use hex_devices::midi_pitch::{PITCH_DEFINITION, parameter as pitch_param};
-    use hex_devices::subtractive::{SUBTRACTIVE_DEFINITION, parameter as sub_param};
+    use hex_devices::wavetable::{self, WAVETABLE_DEFINITION};
     use hex_lattice_contract::NativeDeviceMetadata;
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
@@ -324,12 +324,12 @@ fn subtractive_drum_rack_and_midi_pitch_admit_modulators_and_note_sources() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: SUBTRACTIVE_DEFINITION.default_state().unwrap(),
+                state: WAVETABLE_DEFINITION.default_state().unwrap(),
             },
         ))
         .unwrap()
     else {
-        panic!("expected subtractive");
+        panic!("expected wavetable");
     };
     let Created::Device(midi_id) = editor
         .execute(Command::from(
@@ -343,9 +343,9 @@ fn subtractive_drum_rack_and_midi_pitch_admit_modulators_and_note_sources() {
         panic!("expected midi pitch");
     };
 
-    // Both Subtractive and MIDI Pitch accept note-event modulators (ADSR) and parameter routes.
+    // Both Wavetable and MIDI Pitch accept note-event modulators (ADSR) and parameter routes.
     for (device, param) in [
-        (sub_id, sub_param::FILTER_CUTOFF),
+        (sub_id, wavetable::F1_CUTOFF),
         (midi_id, pitch_param::PITCH),
     ] {
         let added = apply(
