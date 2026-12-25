@@ -11,11 +11,9 @@ mod body;
 mod main_row;
 mod ruler_and_grid;
 
-pub(super) use ruler_and_grid::ARRANGEMENT_RULER_CONTROL_HEIGHT;
+pub(super) use ruler_and_grid::{ARRANGEMENT_RULER_CONTROL_HEIGHT, BOTTOM_RULER_HEIGHT};
 #[cfg(all(test, feature = "ui-test-support"))]
-pub(super) use ruler_and_grid::{
-    ARRANGEMENT_RULER_HEIGHT, BOTTOM_RULER_HEIGHT, ELAPSED_ROW_HEIGHT,
-};
+pub(super) use ruler_and_grid::{ARRANGEMENT_RULER_HEIGHT, ELAPSED_ROW_HEIGHT};
 use ruler_and_grid::{
     ArrangementGridData, loop_guides, timeline_grid_layer, vertical_timeline_guide,
 };

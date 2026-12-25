@@ -163,7 +163,7 @@ impl EditorView {
         if self.timeline_nav.sections.naming() {
             return true;
         }
-        if !self.section_has_focus(window) || self.normalized_time_selection().is_some() {
+        if !self.section_has_focus(window) || self.selected_time_span().is_some() {
             return false;
         }
         let Some(cursor) = self.timeline_nav.sections.cursor else {
