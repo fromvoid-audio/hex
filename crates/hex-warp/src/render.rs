@@ -1,8 +1,8 @@
 //! Resident whole-buffer stereo warp rendering and overlap-add accumulator.
 
 use crate::{
-    Error, Frame, MAX_OUTPUT_FRAMES, MAX_POINTS, MAX_WORK_UNITS, MapSegment, Mode, Rendered,
-    Request, Resampler, Work, beats, buffer, fft, granular, resample, spectral,
+    Error, Frame, MAX_OUTPUT_FRAMES, MAX_POINTS, MapSegment, Mode, Rendered, Request, Resampler,
+    Work, beats, buffer, fft, granular, render_work_limit, resample, spectral,
 };
 
 pub(crate) fn finite(frame: [f64; 2]) -> Result<Frame, Error> {
@@ -90,12 +90,7 @@ pub fn render_with_resampler(
     let mut work = Work {
         cancel,
         used: 0,
-        limit: match request.mode {
-            Mode::Beats { .. } => beats::MAX_RENDER_WORK_UNITS,
-            Mode::Resample | Mode::RePitch => resample::MAX_RENDER_WORK_UNITS,
-            Mode::Texture { .. } => granular::MAX_TEXTURE_WORK_UNITS,
-            _ => MAX_WORK_UNITS,
-        },
+        limit: render_work_limit(request.output_frames as u64, request.input.region_length),
         scratch: base_scratch,
         base_scratch,
         resampler,
@@ -354,5 +349,84 @@ impl Accumulator {
     pub(crate) fn finish(mut self) -> Result<Vec<Frame>, Error> {
         self.finish_until(self.output.len())?;
         Ok(self.output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Input, Q32, Tail, TimeMap};
+
+    /// Renders a short excerpt and projects its cost to the longest clip, so
+    /// the full extent is covered without rendering minutes of audio.
+    #[test]
+    fn every_mode_can_repitch_the_longest_clip() {
+        const EXCERPT: usize = 65_536;
+        let mut state = 1_u32;
+        let frames: Vec<Frame> = (0..EXCERPT)
+            .map(|i| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (state >> 16) as f32 / 65_536.0 - 0.5;
+                if i % 110 == 0 {
+                    [0.9, -0.4]
+                } else {
+                    [noise, -noise]
+                }
+            })
+            .collect();
+        let map = TimeMap::new(
+            vec![MapSegment {
+                output_start: 0,
+                output_end: EXCERPT as u64,
+                source_start_q32: 0,
+                source_end_q32: EXCERPT as i128 * Q32,
+            }],
+            EXCERPT,
+        )
+        .unwrap();
+        for mode in [
+            Mode::Resample,
+            Mode::Beats {
+                division_frames: None,
+                tail: Tail::Forward,
+                decay: 100,
+            },
+            Mode::Tones { grain_ms: 8 },
+            Mode::Tones { grain_ms: 40 },
+            Mode::Texture {
+                grain_ms: 40,
+                fluctuation: 20,
+                seed: 1,
+            },
+            Mode::Complex,
+            Mode::ComplexPro {
+                formants: 100,
+                envelope: 128,
+            },
+        ] {
+            let request = Request {
+                attacks: &[],
+                input: Input {
+                    frames: &frames,
+                    sample_rate: 44_100,
+                    region_start: 0,
+                    region_length: EXCERPT as u64,
+                    phase: 0,
+                    looping: false,
+                    envelope: &[],
+                },
+                map: &map,
+                output_frames: EXCERPT,
+                pitch_cents: -100,
+                mode,
+            };
+            let rendered = render_with_resampler(&request, Resampler::V2, &mut || false).unwrap();
+            let longest = MAX_OUTPUT_FRAMES as u64;
+            let projected = rendered.work_units * (longest / EXCERPT as u64);
+            assert!(
+                projected <= render_work_limit(longest, longest),
+                "{mode:?} needs {projected} units"
+            );
+        }
     }
 }
