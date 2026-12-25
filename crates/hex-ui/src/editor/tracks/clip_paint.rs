@@ -234,7 +234,7 @@ pub(super) fn clip_grid_layer_impl(
                     .bg(rgb(if line.meter_marker {
                         theme::color_in(theme, theme::PaletteRole::Primary)
                     } else {
-                        theme::color_in(theme, theme::PaletteRole::Grid)
+                        theme::clip_grid_line_color(theme)
                     }))
                     .opacity(theme::clip_grid_line_opacity(
                         line.emphasis,

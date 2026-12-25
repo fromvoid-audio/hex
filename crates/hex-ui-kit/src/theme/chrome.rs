@@ -181,7 +181,7 @@ pub fn time_grid_band_color(theme: impl ThemeSource, alternate: bool) -> u32 {
     )
 }
 
-/// Strongest text-toward-background share a grid line can reach.
+/// Strength of the most prominent grid line.
 const GRID_LINE_MAX_STRENGTH: f32 = 0.42;
 
 /// Fade from 0 for crowded landmarks to 1 for widely spaced ones. Neighboring
@@ -192,17 +192,45 @@ fn grid_spacing_fade(emphasis: GridEmphasis) -> f32 {
     ((emphasis.spacing_px as f32 - CROWDED_PX) / (OPEN_PX - CROWDED_PX)).clamp(0.0, 1.0)
 }
 
-/// Share of the text color in one grid line. Each level has its own ceiling,
-/// so a widely spaced beat never looks like a bar.
+/// Strength of the faintest grid line.
+const GRID_LINE_MIN_STRENGTH: f32 = 0.07;
+
+/// Relative weight of one grid line. Each level has its own ceiling, so a
+/// widely spaced beat never looks like a bar.
 fn grid_line_strength(emphasis: GridEmphasis) -> f32 {
-    const FAINTEST: f32 = 0.07;
     let ceiling = match emphasis.level {
         GridLevel::Subdivision => 0.09,
         GridLevel::Beat => 0.17,
         GridLevel::Bar => 0.34,
         GridLevel::BarGroup => GRID_LINE_MAX_STRENGTH,
     };
-    (FAINTEST + (GRID_LINE_MAX_STRENGTH - FAINTEST) * grid_spacing_fade(emphasis)).min(ceiling)
+    (GRID_LINE_MIN_STRENGTH
+        + (GRID_LINE_MAX_STRENGTH - GRID_LINE_MIN_STRENGTH) * grid_spacing_fade(emphasis))
+    .min(ceiling)
+}
+
+/// Grid line ink, darker than the timeline: black down to a soft shade on light
+/// backgrounds. A nearly black background leaves no room below it, so its lines
+/// are dark gray instead.
+fn grid_line_ink(theme: super::ActiveTheme, strength: f32) -> gpui::Hsla {
+    /// Background brightness (0 to 255) below which black lines disappear.
+    const NEARLY_BLACK: f32 = 20.0;
+    /// Brightness the strongest line removes from a dark background.
+    const DARK_DROP: f32 = 30.0;
+    /// Strongest black opacity on bright backgrounds.
+    const LIGHT_OPACITY: f32 = 0.24;
+    let background = theme.color(PaletteRole::Background);
+    let channel = |shift: u32| ((background >> shift) & 0xff) as f32;
+    let brightness = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
+    let weight =
+        (strength - GRID_LINE_MIN_STRENGTH) / (GRID_LINE_MAX_STRENGTH - GRID_LINE_MIN_STRENGTH);
+    let (ink, opacity) = if brightness < NEARLY_BLACK {
+        (theme.color(PaletteRole::Text), 0.04 + 0.15 * weight)
+    } else {
+        let strongest = (DARK_DROP / brightness).clamp(LIGHT_OPACITY, 1.0);
+        (0x000000, strongest * (0.25 + 0.75 * weight))
+    };
+    gpui::Hsla::from(gpui::rgb(ink)).opacity(opacity)
 }
 
 /// Translucent ink and width of one vertical timeline grid line.
@@ -213,7 +241,7 @@ pub struct GridLineStyle {
     pub width: f32,
 }
 
-/// Bars paint thick and bright, beats thinner, subdivisions faintest. Time
+/// Bars paint thickest and darkest, beats thinner, subdivisions faintest. Time
 /// signature markers keep their own accent at full width.
 pub fn grid_line_style(
     theme: impl ThemeSource,
@@ -236,14 +264,24 @@ pub fn grid_line_style(
     } else {
         1.0
     };
-    let (role, opacity) = if meter_marker {
-        (PaletteRole::Primary, 0.55)
-    } else {
-        (PaletteRole::Text, strength)
-    };
     GridLineStyle {
-        color: gpui::Hsla::from(gpui::rgb(theme.color(role))).opacity(opacity),
+        color: if meter_marker {
+            gpui::Hsla::from(gpui::rgb(theme.color(PaletteRole::Primary))).opacity(0.55)
+        } else {
+            grid_line_ink(theme, strength)
+        },
         width: device_px / scale,
+    }
+}
+
+/// Dark ink of the same line drawn over clip contents, in light themes too.
+pub fn clip_grid_line_color(theme: impl ThemeSource) -> u32 {
+    let theme = theme.active_theme();
+    let [grid, text] = [PaletteRole::Grid, PaletteRole::Text].map(|role| theme.color(role));
+    if contrast_ratio(grid, 0x000000) <= contrast_ratio(text, 0x000000) {
+        grid
+    } else {
+        text
     }
 }
 

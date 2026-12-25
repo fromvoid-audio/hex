@@ -1007,7 +1007,7 @@ fn grid_and_ruler_levels_stay_ordered_at_every_zoom_and_palette() {
                     .color
                     .a
             });
-            assert!((b - a).abs() < 0.05, "{level:?} at {spacing_px}px");
+            assert!((b - a).abs() < 0.12, "{level:?} at {spacing_px}px");
             spacing_px = next;
         }
     }
@@ -1035,5 +1035,68 @@ fn grid_and_ruler_levels_stay_ordered_at_every_zoom_and_palette() {
             time_grid_band_color(theme, false),
             time_grid_band_color(theme, true)
         );
+    }
+}
+
+#[test]
+fn grid_lines_stay_dark_yet_visible_on_every_background() {
+    use hex_ui_model::musical_time::{GridEmphasis, GridLevel};
+    // Painted gray level of `ink` over a neutral background, 0 to 255.
+    let painted = |ink: gpui::Hsla, background: u32| {
+        let level = (background & 0xff) as f32;
+        level + (ink.l * 255.0 - level) * ink.a
+    };
+    let gray = |level| hex_preferences::RgbColor::new(level, level, level);
+    let default = hex_preferences::ThemePreferences::default();
+    let palette = |background, text| hex_preferences::ThemePreferences {
+        background: gray(background),
+        text: gray(text),
+        ..default
+    };
+    for (palette, dark) in [
+        (default, true),
+        (palette(0, 0xd2), true),
+        (palette(19, 0xff), true),
+        (palette(20, 0xff), true),
+        (palette(0x40, 0xf0), true),
+        (palette(0xe0, 0x18), false),
+        (palette(0xff, 0), false),
+    ] {
+        let theme = ActiveTheme::from_preferences(palette);
+        assert!(
+            clip_grid_line_color(theme) & 0xff < 80,
+            "bright lines on clips"
+        );
+        for background in [
+            time_grid_band_color(theme, false),
+            time_grid_band_color(theme, true),
+            theme.color(PaletteRole::Background),
+            theme.color(PaletteRole::Surface),
+        ] {
+            let level = (background & 0xff) as f32;
+            let steps = [
+                (GridLevel::Subdivision, 40),
+                (GridLevel::Beat, 160),
+                (GridLevel::Bar, 640),
+                (GridLevel::BarGroup, 2_560),
+            ]
+            .map(|(level, spacing_px)| {
+                let emphasis = GridEmphasis { level, spacing_px };
+                grid_line_style(theme, emphasis, false, 2.0).color
+            })
+            .map(|ink| painted(ink, background));
+            let context = format!("{steps:?} on {background:06x}");
+            let distance = steps.map(|step| (step - level).abs());
+            assert!(distance[0] >= 5.0, "off-beats disappear: {context}");
+            for pair in distance.windows(2) {
+                assert!(pair[1] >= pair[0] + 3.0, "levels merge: {context}");
+            }
+            if dark {
+                assert!(steps.iter().all(|step| *step <= level + 50.0), "{context}");
+                assert!(steps.iter().all(|step| *step < 80.0), "{context}");
+            } else {
+                assert!(distance[3] <= 70.0, "too harsh when light: {context}");
+            }
+        }
     }
 }
