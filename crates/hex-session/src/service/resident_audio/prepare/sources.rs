@@ -136,16 +136,18 @@ impl Inputs<'_> {
         let resources = current
             .resources
             .capture_on_control(self.limits.storage.max_retained_bytes)?;
-        self.finalize_snapshot(
+        let snapshot = self.finalize_snapshot(
             resources,
             current.file_sources.clone(),
             prepared,
-            continues,
             sink,
             held,
             context,
-        )
-        .map(Some)
+        )?;
+        Ok(Some(Snapshot {
+            continues,
+            ..snapshot
+        }))
     }
 
     pub(super) fn prepare_file_sources(

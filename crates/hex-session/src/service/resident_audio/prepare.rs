@@ -404,16 +404,15 @@ impl Inputs<'_> {
                 context,
             },
         )?;
-        self.finalize_snapshot(
-            resources,
-            file_sources,
-            prepared,
-            continues,
-            sink,
-            held,
-            context,
-        )
-        .map(|snapshot| (snapshot, false))
+        let snapshot =
+            self.finalize_snapshot(resources, file_sources, prepared, sink, held, context)?;
+        Ok((
+            Snapshot {
+                continues,
+                ..snapshot
+            },
+            false,
+        ))
     }
 
     fn check_cancelled(&self) -> Result<(), SessionError> {
@@ -529,7 +528,6 @@ impl Inputs<'_> {
         resources: PreparedDeviceResources,
         file_sources: Option<ResidentFileSet>,
         prepared: PreparedRevision,
-        continues: Option<Arc<PreparedRevision>>,
         sink: &dyn WorkerAudioSink,
         held: NativeSamplerReservationHold,
         context: hex_engine::AudioSourceContext,
@@ -542,7 +540,7 @@ impl Inputs<'_> {
             file_sources,
             resources,
             prepared: Arc::new(prepared),
-            continues,
+            continues: None,
             inputs: if self.predecessor.is_some() {
                 RuntimeInputs::default()
             } else {
