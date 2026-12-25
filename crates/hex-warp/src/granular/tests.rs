@@ -1,5 +1,6 @@
 use super::analysis::{AnchorSearch, PERIOD_SCRATCH_BYTES, period, similarity_anchor};
 use super::*;
+use crate::MAX_WORK_UNITS;
 use crate::resample::bank_bytes;
 
 #[test]

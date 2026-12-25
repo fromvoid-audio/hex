@@ -28,9 +28,6 @@ const V2_BASE_TAPS: usize = 128;
 /// Largest v2 filter length; reached at rate 4.
 pub const V2_MAX_TAPS: usize = 512;
 const V2_STOPBAND_DB: f64 = 90.0;
-// V2 resampling scales filter length up to V2_MAX_TAPS (512) at high rates,
-// so full-extent pitched or Re-Pitch clips exceed the 1B shared ceiling.
-pub(super) const MAX_RENDER_WORK_UNITS: u64 = 10 * MAX_WORK_UNITS;
 const BANK_BYTES_V1: usize = TAPS * PHASES * 8;
 const BANK_BYTES_V2: usize = V2_MAX_TAPS * (PHASES + 1) * 8;
 const INV_Q32: f64 = 1.0 / Q32 as f64;

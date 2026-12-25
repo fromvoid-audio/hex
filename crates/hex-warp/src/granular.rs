@@ -25,16 +25,9 @@ use crate::{
 
 #[cfg(test)]
 use crate::{
-    Accumulator, GainPoint, MAX_WORK_UNITS, MapSegment, Q32, Resampler, SequentialGranular,
+    Accumulator, GainPoint, MapSegment, Q32, Resampler, SequentialGranular,
     SequentialGranularConfig, render_with_resampler,
 };
-
-// Texture advances by h = floor(nominal / 4) >= 16 frames. Each hop
-// charges 64 units per grain frame (at most 4h + 3) and per correlation
-// candidate (at most 2h + 1). That is at most 400 units per output frame.
-// 7B covers the resident frame cap, both edge windows and the filter bank.
-// Tones has an additional pitch search and keeps its separate analysis cap.
-pub(super) const MAX_TEXTURE_WORK_UNITS: u64 = 7 * crate::MAX_WORK_UNITS;
 
 /// Validated grain-window geometry shared by resident [`grains`],
 /// [`analyze_grain`], and bounded sequential [`crate::SequentialGranular`].

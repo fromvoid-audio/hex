@@ -18,10 +18,6 @@ pub(crate) use envelope::{decay_scale, smooth_cubic, smooth_quintic};
 use onsets::MAX_DETECTED_TRANSIENTS;
 use resample::{Bandlimited, bank_bytes};
 
-// The full-rate stereo spectral pass alone can exceed the shared work budget
-// on a long clip. Keep a separate ceiling for Beats analysis and synthesis.
-pub(super) const MAX_RENDER_WORK_UNITS: u64 = 4 * MAX_WORK_UNITS;
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Anchor {
     pub(crate) source: f64,
@@ -450,7 +446,7 @@ pub fn detect_transients(
     let mut work = Work {
         cancel,
         used: 0,
-        limit: MAX_RENDER_WORK_UNITS,
+        limit: render_work_limit(0, input.region_length),
         scratch: 0,
         base_scratch: 0,
         resampler: Resampler::V1,
