@@ -188,6 +188,28 @@ pub(super) fn save_chain(
     )
 }
 
+/// Read a preset file. An EQ8 in it, which EQ replaced, arrives as an EQ.
+fn read_contents(path: &Path) -> Result<PresetContents, String> {
+    with_eq(hex_storage::preset::load_contents(path).map_err(|error| error.to_string())?)
+}
+
+fn with_eq(contents: PresetContents) -> Result<PresetContents, String> {
+    use hex_engine::eq8_conversion::{states_with_eq, unit_with_eq};
+    match contents {
+        PresetContents::State(preset) => {
+            states_with_eq(preset.state, preset.comparison).map(|(state, comparison)| {
+                PresetContents::State(Box::new(Preset {
+                    class: preset.class,
+                    state,
+                    comparison,
+                }))
+            })
+        }
+        PresetContents::Unit(unit) => unit_with_eq(unit).map(PresetContents::Unit),
+    }
+    .map_err(|error| error.to_string())
+}
+
 pub(super) fn append_chain(
     session: &Session,
     track: hex_project::TrackId,
@@ -197,9 +219,7 @@ pub(super) fn append_chain(
     if path.as_os_str().len() > 4096 || session.project().track(track).is_none() {
         return Err("invalid device chain destination or path".into());
     }
-    let PresetContents::Unit(unit) =
-        hex_storage::preset::load_contents(path).map_err(|e| e.to_string())?
-    else {
+    let PresetContents::Unit(unit) = read_contents(path)? else {
         return Err("choose a chain preset".into());
     };
     if unit.roots().len() < 2 {
@@ -274,7 +294,9 @@ pub(super) fn load_default_contents(
     validate_default_root(root)?;
     let contents =
         hex_storage::preset::defaults::load_contents(root, storage_class(class), type_id)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())?
+            .map(with_eq)
+            .transpose()?;
     match &contents {
         Some(PresetContents::State(preset)) => {
             crate::device_comparison::validate_states(
@@ -428,8 +450,11 @@ fn bind_track_originals(root: &Path, template: &mut hex_project::TrackTemplate) 
 /// Read and validate all providers on a control worker before enabling creation.
 pub fn load_track_template(root: &Path) -> Result<Option<hex_project::TrackTemplate>, String> {
     validate_default_root(root)?;
-    let mut template =
-        hex_storage::preset::defaults::load_track(root).map_err(|e| e.to_string())?;
+    let mut template = hex_storage::preset::defaults::load_track(root)
+        .map_err(|e| e.to_string())?
+        .map(hex_engine::eq8_conversion::track_template_with_eq)
+        .transpose()
+        .map_err(|e| e.to_string())?;
     if let Some(template) = &mut template {
         validate_template(template)?;
         bind_track_originals(root, template);
@@ -497,7 +522,7 @@ pub(super) fn load_for_insertion(
     if path.as_os_str().len() > 4096 {
         return Err("device preset path exceeds the 4096-byte limit".into());
     }
-    let contents = hex_storage::preset::load_contents(path).map_err(|error| error.to_string())?;
+    let contents = read_contents(path)?;
     let (class, type_id) = contents.identity();
     let class = match class {
         DeviceClass::Instrument => NativeDeviceClass::Instrument,
@@ -533,7 +558,7 @@ pub(super) fn load_command(
         return Err("device preset path exceeds the 4096-byte limit".into());
     }
     validate_owner(session, generation, revision, owner)?;
-    let contents = hex_storage::preset::load_contents(path).map_err(|error| error.to_string())?;
+    let contents = read_contents(path)?;
     if contents.identity() != (storage_class(owner.class), owner.type_id) {
         return Err(
             "incompatible device preset · choose a preset for this device type and class".into(),

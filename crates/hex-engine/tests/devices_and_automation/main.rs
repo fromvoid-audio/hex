@@ -12,5 +12,6 @@ mod device_automation_reverb_outputs;
 mod device_automation_saturator;
 mod device_automation_utility;
 mod device_chain;
+mod eq8_opens_as_eq;
 mod reverb;
 mod serial_units;

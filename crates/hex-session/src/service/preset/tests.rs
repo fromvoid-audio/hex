@@ -1820,3 +1820,47 @@ fn track_sound_service_prepares_selected_and_complete_recall_with_one_undo() {
     assert!(refused.error.is_some());
     assert_eq!(refused.state.project, changed.project);
 }
+
+#[test]
+fn presets_and_default_tracks_with_eq8_load_with_eq() {
+    let directory = Directory::new();
+    let eq_state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
+    let state = directory.0.join("state.hex-device-preset.json");
+    hex_storage::preset::save_new(
+        &state,
+        &Preset {
+            class: DeviceClass::Effect,
+            state: eq_state.clone(),
+            comparison: Some(hex_project::DeviceComparison::new(
+                hex_project::DeviceVariant::A,
+                eq_state,
+            )),
+        },
+    )
+    .unwrap();
+    let (_service, positioned, device) = fixture(NativeDeviceClass::Effect, "hex.eq8");
+    let project = &positioned.state.project;
+    let unit = directory.0.join("unit.hex-device-preset.json");
+    hex_storage::preset::save_unit_new(
+        &unit,
+        &project.capture_portable_device_unit(device).unwrap(),
+    )
+    .unwrap();
+    for path in [&state, &unit] {
+        let (class, type_id, _) = load_for_insertion(path).unwrap();
+        assert_eq!(class, NativeDeviceClass::Effect);
+        assert_eq!(type_id, hex_devices::eq::EQ_TYPE_ID);
+    }
+
+    let track = project.tracks()[0].id();
+    let template = project.capture_track_template(track).unwrap();
+    hex_storage::preset::defaults::save_track(&directory.0, Some(&template)).unwrap();
+    let loaded = load_track_template(&directory.0).unwrap().unwrap();
+    let types: Vec<_> = loaded
+        .units()
+        .iter()
+        .map(|(_, unit)| unit.nodes()[0].state.type_id())
+        .collect();
+    assert!(types.contains(&hex_devices::eq::EQ_TYPE_ID));
+    assert!(!types.contains(&hex_devices::eq8::EQ8_TYPE_ID));
+}

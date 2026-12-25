@@ -1001,3 +1001,94 @@ fn each_project_keeps_its_own_automation_write_style_without_touching_history() 
     assert!(stale.error.is_some());
     assert_eq!(stale.state.project.automation_write_style(), Touch);
 }
+
+/// An EQ8 as an older project holds it, with an automated frequency.
+fn eq8_project() -> (hex_project::Project, hex_project::DeviceId) {
+    use hex_project::{Command, Created, DeviceCommand, Editor, Project, TrackCommand};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(TrackCommand::AddTrack {
+            name: "bass".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
+    let Created::Device(device) = editor
+        .execute(Command::from(DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        }))
+        .unwrap()
+    else {
+        panic!("device")
+    };
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: hex_devices::eq8::parameter::frequency(0, 1),
+                points: vec![hex_project::AutomationPoint {
+                    beat: hex_project::BeatTime::ZERO,
+                    value: hex_project::AutomationValue::new(0.25).unwrap(),
+                    outgoing: hex_project::AutomationInterpolation::Linear,
+                }],
+            },
+        ))
+        .unwrap();
+    (editor.project().clone(), device)
+}
+
+#[test]
+fn an_older_project_with_eq8_opens_with_eq_and_keeps_its_file() {
+    let files = Files::new();
+    let path = files.0.join("older.hex");
+    let (project, device) = eq8_project();
+    let original = hex_storage::encode(&project).unwrap();
+    fs::write(&path, &original).unwrap();
+    let service = Service::new(48_000, 32, 0).unwrap();
+    next(&service);
+
+    let opened = request(&service, Request::Open(path.clone()));
+    assert!(opened.error.is_none(), "{:?}", opened.error);
+    assert_eq!(
+        opened.status.as_deref(),
+        Some("project opened · eq8 opened as eq")
+    );
+    let eq = opened.state.project.device(device).unwrap();
+    assert_eq!(eq.state().type_id(), hex_devices::eq::EQ_TYPE_ID);
+    assert_eq!(eq.automation().len(), 1);
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    let converted = opened.state.project.clone();
+    let removed = request(
+        &service,
+        Request::Edit(hex_project::Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device),
+        )),
+    );
+    assert!(removed.error.is_none(), "{:?}", removed.error);
+    let undone = request(&service, Request::Undo);
+    assert_eq!(
+        undone.state.project.device(device),
+        converted.device(device)
+    );
+    let redone = request(&service, Request::Redo);
+    assert!(redone.state.project.device(device).is_none());
+
+    let tracks = saved_track::saved_project_tracks(path).unwrap();
+    let command = tracks[0]
+        .command(&hex_project::Project::new(48_000).unwrap(), None)
+        .unwrap();
+    let mut editor =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
+    editor.execute(command).unwrap();
+    assert!(
+        editor
+            .project()
+            .devices()
+            .any(|device| device.state().type_id() == hex_devices::eq::EQ_TYPE_ID)
+    );
+}
