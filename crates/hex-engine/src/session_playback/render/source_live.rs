@@ -23,15 +23,16 @@ impl SessionPlayback {
             .computer_keyboard
             .as_ref()
             .filter(|keyboard| keyboard.is_source_input())?;
-        let contributor = self
+        let track = self
             .route_state
             .routes
             .iter()
             .position(|route| route.id == keyboard.track())?;
-        if !self.revision.source_routing().contributes(contributor) {
-            return None;
-        }
-        self.revision.source_routing().receiver_index(contributor)
+        // A group plays its own instrument live without contributing notes.
+        let routing = self.revision.source_routing();
+        routing
+            .receiver_index(track)
+            .filter(|&receiver| receiver == track || routing.contributes(track))
     }
 }
 

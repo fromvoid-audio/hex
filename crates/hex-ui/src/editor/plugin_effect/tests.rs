@@ -147,10 +147,18 @@ fn resolve_plugin_destination_replaces_occupied_instruments_and_respects_track_o
             None,
         ))
     );
-    // Group track, non-receiving contributor track, Return, and Main refuse VST3 instrument.
+    // A group takes an instrument for the tracks inside it.
+    assert_eq!(
+        EditorView::resolve_plugin_destination(
+            project,
+            PluginRole::Instrument,
+            PluginEffectDestination::Track(group),
+            None,
+        ),
+        Ok((PluginEffectDestination::Instrument(group), None))
+    );
+    // Non-receiving contributor track, Return, and Main refuse VST3 instrument.
     for destination in [
-        PluginEffectDestination::Track(group),
-        PluginEffectDestination::Instrument(group),
         PluginEffectDestination::Track(contributor),
         PluginEffectDestination::Instrument(contributor),
         PluginEffectDestination::Return(bus),

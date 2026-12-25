@@ -220,14 +220,18 @@ pub(super) fn owned_device(
             .main_devices()
             .iter()
             .find(|item| item.id() == device),
-        DevicePanelOwner::Track(id) => project.track(id)?.ordered_device_chain().find_map(|item| {
-            let item = match item {
-                hex_project::TrackDeviceRef::MidiProcessor(item)
-                | hex_project::TrackDeviceRef::Instrument(item)
-                | hex_project::TrackDeviceRef::Effect(item) => item,
-            };
-            (item.id() == device).then_some(item)
-        }),
+        DevicePanelOwner::Track(id) => {
+            project
+                .own_device_chain(project.track(id)?)
+                .find_map(|item| {
+                    let item = match item {
+                        hex_project::TrackDeviceRef::MidiProcessor(item)
+                        | hex_project::TrackDeviceRef::Instrument(item)
+                        | hex_project::TrackDeviceRef::Effect(item) => item,
+                    };
+                    (item.id() == device).then_some(item)
+                })
+        }
         DevicePanelOwner::Return(id) => project
             .return_tracks()
             .iter()

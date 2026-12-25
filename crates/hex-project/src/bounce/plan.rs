@@ -111,7 +111,15 @@ impl Project {
             .tracks()
             .get(range.clone())
             .ok_or(Invalid("bounce group exceeds track inventory"))?;
-        let sources: BTreeSet<_> = members.iter().filter_map(crate::Track::source_id).collect();
+        // An enclosing group's instrument prints with each track that plays it.
+        let sources: BTreeSet<_> = members
+            .iter()
+            .filter(|track| {
+                self.group_instrument_owner(track.id())
+                    .is_none_or(|owner| members.iter().any(|member| member.id() == owner))
+            })
+            .filter_map(crate::Track::source_id)
+            .collect();
         if !sources.is_empty()
             && self.tracks()[..range.start]
                 .iter()
@@ -487,6 +495,7 @@ impl Project {
                             .and_then(|source_id| self.native_source(source_id))
                             .and_then(crate::NativeSource::receiver)
                             && !source_tracks.contains(&receiver)
+                            && self.group_instrument_owner(id).is_none()
                         {
                             return Err(Invalid(
                                 "include the shared instrument receiver in the bounce selection",
@@ -538,6 +547,7 @@ impl Project {
                             .and_then(|source_id| self.native_source(source_id))
                             .and_then(crate::NativeSource::receiver)
                         && !tracks.contains(&receiver)
+                        && self.group_instrument_owner(id).is_none()
                     {
                         return Err(Invalid(
                             "include the shared instrument receiver in the bounce selection",
@@ -1204,6 +1214,7 @@ impl Project {
                     .and_then(|source| self.native_source(source))
                     .and_then(crate::NativeSource::receiver)
                 && !tracks.contains(&receiver)
+                && self.group_instrument_owner(id).is_none()
             {
                 return Err(Invalid(
                     "include the shared instrument receiver in the bounce selection",

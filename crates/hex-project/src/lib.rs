@@ -190,6 +190,7 @@ pub use device_automation::{
 };
 pub use track_template::TrackTemplate;
 mod freeze;
+mod group_instruments;
 pub use freeze::{FrozenTrackSnapshot, TrackFreezeState};
 mod mixer_automation;
 pub use device_inventory::MAX_SERIAL_DEVICE_DEPTH;

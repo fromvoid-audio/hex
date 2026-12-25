@@ -4587,3 +4587,48 @@ fn schema_178_round_trips_latch_and_opens_older_projects_on_touch() {
     editor.set_automation_write_style(Touch);
     assert_eq!(crate::schema_version_for(editor.project()), older_schema);
 }
+
+#[test]
+fn schema179_group_instrument_round_trips_and_refuses_a_downgrade() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "keys".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Track(group) = editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+            name: "layers".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    assert!(crate::schema_version_for(editor.project()) < crate::GROUP_INSTRUMENT_SCHEMA_VERSION);
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: group,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
+        .unwrap();
+    let project = editor.project().clone();
+    let encoded = crate::encode(&project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::GROUP_INSTRUMENT_SCHEMA_VERSION);
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(decoded, project);
+    assert_eq!(decoded.group_instrument_owner(track), Some(group));
+
+    json["version"] = (crate::GROUP_INSTRUMENT_SCHEMA_VERSION - 1).into();
+    json["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|capability| capability != "group_instrument");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}

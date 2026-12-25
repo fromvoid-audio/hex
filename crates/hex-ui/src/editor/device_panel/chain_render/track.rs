@@ -8,7 +8,7 @@ pub(in crate::editor) fn track_chain<'a>(
     track: &'a hex_project::Track,
 ) -> impl Iterator<Item = hex_project::TrackDeviceRef<'a>> {
     let source_effects = source_effects(project, track);
-    track.ordered_device_chain().flat_map(move |node| {
+    project.own_device_chain(track).flat_map(move |node| {
         let suffix = if matches!(node, hex_project::TrackDeviceRef::Instrument(_)) {
             source_effects
         } else {
@@ -40,7 +40,10 @@ pub(in crate::editor) fn render_track(
     let Some(track) = state.project.track(track_id) else {
         return empty_panel(active_theme, "selected track is no longer available");
     };
-    let source_effects = source_effects(&state.project, track);
+    let source_effects = state
+        .project
+        .own_instrument(track_id)
+        .map_or(&[][..], |_| source_effects(&state.project, track));
     let is_source_effect = |id| source_effects.iter().any(|effect| effect.id() == id);
     let out_devices = track.out_devices();
     let out_ids: Option<HashSet<DeviceId>> = (!out_devices.is_empty())
@@ -83,8 +86,9 @@ pub(in crate::editor) fn render_track(
                 && std::ptr::eq(project_weak.as_ptr(), Arc::as_ptr(&state.project))
         });
     if !already_reconciled {
-        let identities: HashMap<_, _> = track
-            .ordered_device_chain()
+        let identities: HashMap<_, _> = state
+            .project
+            .own_device_chain(track)
             .map(|node| match node {
                 hex_project::TrackDeviceRef::MidiProcessor(device) => (
                     device.id(),
@@ -668,7 +672,7 @@ pub(in crate::editor) fn render_track(
         first_device,
         visible_chain_bounds,
     );
-    if sample_drop && track.instrument().is_none() {
+    if sample_drop && state.project.own_instrument(track_id).is_none() {
         let line = sample_insertion_marker(active_theme);
         panel = panel.child(line);
     }

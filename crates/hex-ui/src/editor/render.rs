@@ -332,14 +332,7 @@ impl Render for EditorView {
             .children(self.import_progress_panel(cx))
             .children(self.return_send_menu_overlay(window, cx))
             .children(self.track_io_menu_overlay(window, cx))
-            .when(
-                cx.active_drag_cursor_style() != Some(gpui::CursorStyle::OperationNotAllowed),
-                |root| {
-                    root.children(
-                        self.floating_browser_audio_drag_ghost(active_theme, window.scale_factor()),
-                    )
-                },
-            )
+            .children(self.floating_browser_audio_drag_ghost(active_theme, window.scale_factor()))
             .children(self.floating_clip_drag_ghost(active_theme, window.scale_factor()))
             .children(self.precision_label(window, cx))
             .children(self.context_menu_overlay(window, cx))

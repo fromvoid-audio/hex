@@ -174,7 +174,7 @@ pub(in crate::editor) fn bottom_bar(
                 if let Some(track) = state.project.track(id) {
                     let out_start = track.out_section_start();
                     let mut effect_idx = 0usize;
-                    for node in track.ordered_device_chain() {
+                    for node in state.project.own_device_chain(track) {
                         let (device, class) = match node {
                             hex_project::TrackDeviceRef::MidiProcessor(device) => {
                                 (device, NativeDeviceClass::MidiProcessor)
@@ -342,7 +342,11 @@ pub(in crate::editor) fn bottom_bar(
         match owner {
             Some(DevicePanelOwner::Track(track_id)) => {
                 if let Some(track) = state.project.track(track_id) {
-                    if let Some(summary) = view
+                    let group_chip = group_instrument::chip(&state.project, track, cx);
+                    let group_instrument = group_chip.is_some();
+                    if let Some(chip) = group_chip {
+                        source_controls.push(chip.into_any_element());
+                    } else if let Some(summary) = view
                         .device_panel
                         .source_summary
                         .get(&state.project, track_id)
@@ -360,7 +364,7 @@ pub(in crate::editor) fn bottom_bar(
                             source_manager::button(view, Some(window), cx).into_any_element(),
                         );
                     }
-                    if let Some(label) = retained_source_path_label(track) {
+                    if !group_instrument && let Some(label) = retained_source_path_label(track) {
                         source_controls.push(
                             retained_source_path_badge(active_theme, label).into_any_element(),
                         );

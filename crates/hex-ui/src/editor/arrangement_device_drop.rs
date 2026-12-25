@@ -28,16 +28,17 @@ pub(super) struct ArrangementDevicePreview {
     pub(super) target: ArrangementDropTarget,
 }
 pub(super) fn arrangement_existing_track_plugin_destination(
+    project: &hex_project::Project,
     track: &hex_project::Track,
     role: PluginRole,
 ) -> Option<PluginEffectDestination> {
     match role {
         PluginRole::Effect => Some(PluginEffectDestination::Track(track.id())),
         PluginRole::Instrument => {
-            if track.is_group() {
-                return None;
-            }
-            match track.instrument().map(hex_project::Device::id) {
+            match project
+                .own_instrument(track.id())
+                .map(hex_project::Device::id)
+            {
                 Some(instrument) if track.receives_source_audio() => {
                     Some(PluginEffectDestination::ReplaceInstrument {
                         track: track.id(),
@@ -147,8 +148,13 @@ impl EditorView {
             let compatible = self
                 .state
                 .as_ref()
-                .and_then(|state| state.project.track(track))
-                .and_then(|target| arrangement_existing_track_plugin_destination(target, role))
+                .and_then(|state| {
+                    arrangement_existing_track_plugin_destination(
+                        &state.project,
+                        state.project.track(track)?,
+                        role,
+                    )
+                })
                 .is_some();
             if !compatible {
                 return;
@@ -159,12 +165,7 @@ impl EditorView {
                 ArrangementDeviceDestination::NewTrack { before_track }
             }
             ArrangementDropTarget::ExistingTrack { track, .. } => {
-                let instrument = self
-                    .state
-                    .as_ref()
-                    .and_then(|state| state.project.track(track))
-                    .and_then(|track| track.instrument())
-                    .map(hex_project::Device::id);
+                let instrument = self.own_instrument(track);
                 ArrangementDeviceDestination::ExistingTrack { track, instrument }
             }
         };
@@ -435,6 +436,7 @@ mod tests {
         let project = editor.project();
         assert_eq!(
             arrangement_existing_track_plugin_destination(
+                project,
                 project.track(empty_track).unwrap(),
                 PluginRole::Instrument,
             ),
@@ -442,6 +444,7 @@ mod tests {
         );
         assert_eq!(
             arrangement_existing_track_plugin_destination(
+                project,
                 project.track(occupied_track).unwrap(),
                 PluginRole::Instrument,
             ),
@@ -452,6 +455,7 @@ mod tests {
         );
         assert_eq!(
             arrangement_existing_track_plugin_destination(
+                project,
                 project.track(contributor).unwrap(),
                 PluginRole::Instrument,
             ),
@@ -459,13 +463,15 @@ mod tests {
         );
         assert_eq!(
             arrangement_existing_track_plugin_destination(
+                project,
                 project.track(group).unwrap(),
                 PluginRole::Instrument,
             ),
-            None
+            Some(PluginEffectDestination::Instrument(group))
         );
         assert_eq!(
             arrangement_existing_track_plugin_destination(
+                project,
                 project.track(group).unwrap(),
                 PluginRole::Effect,
             ),

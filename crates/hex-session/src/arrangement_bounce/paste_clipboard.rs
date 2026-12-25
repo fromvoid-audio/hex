@@ -4,6 +4,7 @@
 //! range) through its surviving source track(s)'s instruments and effects at
 //! the paste frame, merging multi-track sources into one stereo float32 WAV
 //! without modifying the live project.
+use super::group_instruments::InstrumentGroups;
 use super::isolate::sidechain_key_dependencies;
 use crate::Project;
 use hex_project::{BouncePasteSource, TrackContentSnapshot, TrackId};
@@ -24,15 +25,20 @@ pub(super) fn isolate_paste_clipboard(
         .filter(|id| project.track(*id).is_some())
         .collect();
     let source_ids: BTreeSet<u64> = source_track_ids.iter().map(|id| id.value()).collect();
-    let key_only = if project.sidechains().is_empty() || source_track_ids.is_empty() {
+    let instrument_groups = InstrumentGroups::outside(project, &source_track_ids);
+    let mut key_only = if project.sidechains().is_empty() || source_track_ids.is_empty() {
         BTreeMap::new()
     } else {
         sidechain_key_dependencies(project, &source_track_ids)
     };
+    key_only.retain(|&track, _| !instrument_groups.keeps(track));
+    let key_only = key_only;
     let mut snapshot = project.snapshot_for_bounce();
-    snapshot
-        .tracks
-        .retain(|track| source_ids.contains(&track.id) || key_only.contains_key(&track.id));
+    snapshot.tracks.retain(|track| {
+        source_ids.contains(&track.id)
+            || key_only.contains_key(&track.id)
+            || instrument_groups.keeps(track.id)
+    });
 
     let single_source_id = (source_ids.len() == 1)
         .then(|| source_ids.iter().next().copied())
@@ -69,6 +75,7 @@ pub(super) fn isolate_paste_clipboard(
                     .is_some_and(|d| d.id == instrument_id)
             })
             && native_source.receiver != Some(track.id)
+            && !instrument_groups.is_player(track.id)
         {
             promoted_source_instrument = Some((track.id, instrument_id));
         }
@@ -122,7 +129,10 @@ pub(super) fn isolate_paste_clipboard(
                     .get(s.instrument_index)
                     .is_some_and(|d| d.id == inst_id)
             });
-            if is_shared && !receivers.contains(&(track.id, inst_id)) {
+            if is_shared
+                && !instrument_groups.is_player(track.id)
+                && !receivers.contains(&(track.id, inst_id))
+            {
                 track.instrument = None;
                 track.instrument_position = None;
             }
@@ -306,6 +316,7 @@ pub(super) fn isolate_paste_clipboard(
         .retain(|entry| key_only.contains_key(&entry.track));
     snapshot.loop_region = None;
     snapshot.master_gain = 1.0;
+    instrument_groups.neutralize(&mut snapshot);
     snapshot.retain_clip_aliases_after_projection();
     snapshot.retain_automatic_track_names_after_projection();
     snapshot.retain_device_chain_out_sections_after_projection();

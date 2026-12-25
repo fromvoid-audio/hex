@@ -820,7 +820,7 @@ fn browser_sample_header_gaps_insert_loaded_sampler_tracks(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn sample_drag_warns_before_release_only_on_group_headers(cx: &mut TestAppContext) {
+fn sample_drop_on_a_group_header_loads_a_sampler_there(cx: &mut TestAppContext) {
     use crate::editor::EditorMode;
     use gpui::CursorStyle;
 
@@ -866,8 +866,8 @@ fn sample_drag_warns_before_release_only_on_group_headers(cx: &mut TestAppContex
                 ))
                 .unwrap()
         };
-        let blocked = header(group);
-        let valid = header(track).center();
+        let group_header = header(group).center();
+        let child_header = header(track).center();
         visual.simulate_mouse_down(source, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(
             point(source.x + px(12.0), source.y),
@@ -875,45 +875,18 @@ fn sample_drag_warns_before_release_only_on_group_headers(cx: &mut TestAppContex
             Modifiers::default(),
         );
         visual.run_until_parked();
-        let mut hover = |position, expected| {
+        for position in [child_header, group_header] {
             visual.simulate_mouse_move(position, MouseButton::Left, Modifiers::default());
             visual.run_until_parked();
-            visual.update(|_, cx| assert_eq!(cx.active_drag_cursor_style(), Some(expected)));
-            assert_eq!(
-                visual
-                    .debug_bounds("browser-audio-floating-preview")
-                    .is_some(),
-                expected != CursorStyle::OperationNotAllowed
-            );
-        };
-        hover(blocked.center(), CursorStyle::OperationNotAllowed);
-        hover(valid, CursorStyle::Arrow);
-        if mode == EditorMode::Arrangement {
-            hover(
-                point(blocked.center().x, blocked.top() + px(1.0)),
-                CursorStyle::Arrow,
-            );
+            visual.update(|_, cx| {
+                assert_eq!(cx.active_drag_cursor_style(), Some(CursorStyle::Arrow))
+            });
         }
-        hover(blocked.center(), CursorStyle::OperationNotAllowed);
-        visual.simulate_modifiers_change(Modifiers {
-            alt: true,
-            ..Default::default()
-        });
-        visual.run_until_parked();
-        visual.update(|_, cx| {
-            assert_eq!(
-                cx.active_drag_cursor_style(),
-                Some(CursorStyle::OperationNotAllowed)
-            )
-        });
-        visual.simulate_mouse_up(blocked.center(), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(group_header, MouseButton::Left, Modifiers::default());
         editor.read_with(&visual, |view, _| {
             assert!(view.browser.active_audio_drag.is_none());
-            assert!(!view.first_sampler_pending_matches(1));
-            assert_eq!(
-                view.state.as_ref().unwrap().project.tracks(),
-                model.project().tracks()
-            );
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert!(view.first_sampler_pending_matches(1));
         });
     }
 }
