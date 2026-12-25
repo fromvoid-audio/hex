@@ -167,10 +167,11 @@ def boundary_steps(plan: dict) -> tuple[Step, ...]:
                           ("cargo", "clippy", *consumer_packages, "--lib", "--bins", "--locked", "--", "-D", "warnings")))
     # Keep separate default/feature configurations, including feature-gated
     # examples and allocation probes. Do not deduplicate by overlapping names.
+    # `asio` changes code only on Windows and needs an SDK, so it has no step.
     covered_features = {"hex-native-audio": {"allocation-probe"},
                         "hex-plugin-host": {"allocation-probe", "vst3-sdk-tests"}, "hex-ui": {"ui-test-support", "ui-unit-tier"}, "hex-export": {"instrument-test-support"},
-                        "hex-audio": {"allocation-probe", "vst3-sdk-tests"}, "hex-stream": {"allocation-probe"},
-                        "hex-desktop": {"allocation-probe", "ui-test-support"}}
+                        "hex-audio": {"allocation-probe", "asio", "vst3-sdk-tests"}, "hex-stream": {"allocation-probe"},
+                        "hex-desktop": {"allocation-probe", "asio", "ui-test-support"}}
     # Every consumer's reviewed feature configurations lint in ONE invocation:
     # separate invocations recompiled the shared dependency chain per feature
     # (55-112 s against 38-42 s measured, 1 November 2026). The default-feature
