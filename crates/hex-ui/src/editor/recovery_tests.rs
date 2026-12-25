@@ -1400,6 +1400,9 @@ fn a_lost_output_restarts_audio_and_drops_its_pending_restore(cx: &mut gpui::Tes
         assert!(!view.audio_output_closed());
         output.publication.close();
         assert!(view.audio_output_closed());
+        // Neither the seek nor the restore can complete on a closed output.
+        view.audio_pub.pending_seek_ticket = Some(7);
+        assert!(view.seek_pending());
         view.audio_pub.stopped_playback_restore =
             Some(crate::editor::audio_admission::StoppedPlaybackRestore::Published(9));
         sender
