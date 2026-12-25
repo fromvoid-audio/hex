@@ -181,9 +181,6 @@ pub fn time_grid_band_color(theme: impl ThemeSource, alternate: bool) -> u32 {
     )
 }
 
-/// Strength of the most prominent grid line.
-const GRID_LINE_MAX_STRENGTH: f32 = 0.42;
-
 /// Fade from 0 for crowded landmarks to 1 for widely spaced ones. Neighboring
 /// musical ranks are 2 to 4 times apart, so they separate at every zoom.
 fn grid_spacing_fade(emphasis: GridEmphasis) -> f32 {
@@ -192,21 +189,25 @@ fn grid_spacing_fade(emphasis: GridEmphasis) -> f32 {
     ((emphasis.spacing_px as f32 - CROWDED_PX) / (OPEN_PX - CROWDED_PX)).clamp(0.0, 1.0)
 }
 
-/// Strength of the faintest grid line.
-const GRID_LINE_MIN_STRENGTH: f32 = 0.07;
-
-/// Relative weight of one grid line. Each level has its own ceiling, so a
-/// widely spaced beat never looks like a bar.
+/// Relative weight of one grid line, from 0 to 1. Every doubling of the pixel
+/// spacing adds the same step, so weights change gradually with zoom. The
+/// range of each level rises from the one below, so neighboring levels stay
+/// distinct both when crowded and when zoomed in far.
 fn grid_line_strength(emphasis: GridEmphasis) -> f32 {
-    let ceiling = match emphasis.level {
-        GridLevel::Subdivision => 0.09,
-        GridLevel::Beat => 0.17,
-        GridLevel::Bar => 0.34,
-        GridLevel::BarGroup => GRID_LINE_MAX_STRENGTH,
+    const NARROW_PX: f32 = 24.0;
+    const NARROW_STRENGTH: f32 = 0.17;
+    const STEP_PER_DOUBLING: f32 = 0.22;
+    let (faintest, strongest) = match emphasis.level {
+        GridLevel::FineDivision => (0.12, 0.19),
+        GridLevel::EighthBeat => (0.14, 0.26),
+        GridLevel::QuarterBeat => (0.17, 0.35),
+        GridLevel::HalfBeat => (0.20, 0.46),
+        GridLevel::Beat => (0.24, 0.60),
+        GridLevel::Bar => (0.29, 0.82),
+        GridLevel::BarGroup => (0.35, 1.0),
     };
-    (GRID_LINE_MIN_STRENGTH
-        + (GRID_LINE_MAX_STRENGTH - GRID_LINE_MIN_STRENGTH) * grid_spacing_fade(emphasis))
-    .min(ceiling)
+    let doublings = (emphasis.spacing_px.max(1) as f32 / NARROW_PX).log2();
+    (NARROW_STRENGTH + STEP_PER_DOUBLING * doublings).clamp(faintest, strongest)
 }
 
 /// Grid line ink, darker than the timeline: black down to a soft shade on light
@@ -214,21 +215,19 @@ fn grid_line_strength(emphasis: GridEmphasis) -> f32 {
 /// are dark gray instead.
 fn grid_line_ink(theme: super::ActiveTheme, strength: f32) -> gpui::Hsla {
     /// Background brightness (0 to 255) below which black lines disappear.
-    const NEARLY_BLACK: f32 = 20.0;
+    const NEARLY_BLACK: f32 = 24.0;
     /// Brightness the strongest line removes from a dark background.
-    const DARK_DROP: f32 = 30.0;
+    const DARK_DROP: f32 = 45.0;
     /// Strongest black opacity on bright backgrounds.
     const LIGHT_OPACITY: f32 = 0.24;
     let background = theme.color(PaletteRole::Background);
     let channel = |shift: u32| ((background >> shift) & 0xff) as f32;
     let brightness = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
-    let weight =
-        (strength - GRID_LINE_MIN_STRENGTH) / (GRID_LINE_MAX_STRENGTH - GRID_LINE_MIN_STRENGTH);
     let (ink, opacity) = if brightness < NEARLY_BLACK {
-        (theme.color(PaletteRole::Text), 0.04 + 0.15 * weight)
+        (theme.color(PaletteRole::Text), 0.21 * strength)
     } else {
         let strongest = (DARK_DROP / brightness).clamp(LIGHT_OPACITY, 1.0);
-        (0x000000, strongest * (0.25 + 0.75 * weight))
+        (0x000000, strongest * strength)
     };
     gpui::Hsla::from(gpui::rgb(ink)).opacity(opacity)
 }
@@ -241,8 +240,9 @@ pub struct GridLineStyle {
     pub width: f32,
 }
 
-/// Bars paint thickest and darkest, beats thinner, subdivisions faintest. Time
-/// signature markers keep their own accent at full width.
+/// Bar groups paint thickest and darkest, then bars and beats. Divisions of a
+/// beat are hairlines that get fainter with every halving. Time signature
+/// markers keep their own accent at full width.
 pub fn grid_line_style(
     theme: impl ThemeSource,
     emphasis: GridEmphasis,
@@ -256,13 +256,27 @@ pub fn grid_line_style(
     } else {
         1.0
     };
-    let retina = scale >= 2.0;
-    let device_px = if meter_marker || strength >= 0.3 {
-        if retina { 3.0 } else { 2.0 }
-    } else if retina && strength >= 0.1 {
-        2.0
+    // Whole device pixels keep lines crisp, so only levels from beats up have
+    // room for extra width. Crowded ones give it up.
+    let widest = match emphasis.level {
+        _ if meter_marker => 3,
+        GridLevel::BarGroup => 4,
+        GridLevel::Bar => 3,
+        GridLevel::Beat => 2,
+        _ => 1,
+    };
+    let affordable = match strength {
+        _ if meter_marker => 3,
+        0.9.. => 4,
+        0.6.. => 3,
+        0.28.. => 2,
+        _ => 1,
+    };
+    let retina_px: u8 = widest.min(affordable);
+    let device_px = if scale >= 2.0 {
+        retina_px
     } else {
-        1.0
+        retina_px.div_ceil(2)
     };
     GridLineStyle {
         color: if meter_marker {
@@ -270,7 +284,7 @@ pub fn grid_line_style(
         } else {
             grid_line_ink(theme, strength)
         },
-        width: device_px / scale,
+        width: f32::from(device_px) / scale,
     }
 }
 
@@ -288,11 +302,12 @@ pub fn clip_grid_line_color(theme: impl ThemeSource) -> u32 {
 /// Opacity of the same line drawn over clip contents. The ceiling keeps
 /// waveforms, notes and names readable.
 pub fn clip_grid_line_opacity(emphasis: GridEmphasis, meter_marker: bool) -> f32 {
-    if meter_marker {
-        GRID_LINE_MAX_STRENGTH
+    let strength = if meter_marker {
+        1.0
     } else {
-        0.1 + grid_line_strength(emphasis) * 0.32 / GRID_LINE_MAX_STRENGTH
-    }
+        grid_line_strength(emphasis)
+    };
+    0.08 + 0.34 * strength
 }
 
 /// Colors and text size of one ruler tick with its label.
@@ -337,7 +352,10 @@ pub fn ruler_tick_style(
         (0.75, 1.0, 11.0)
     } else {
         match emphasis.level {
-            GridLevel::Subdivision => (0.2, 0.5, 8.0),
+            GridLevel::FineDivision
+            | GridLevel::EighthBeat
+            | GridLevel::QuarterBeat
+            | GridLevel::HalfBeat => (0.2, 0.5, 8.0),
             GridLevel::Beat => (0.32, 0.6, 9.0),
             GridLevel::Bar | GridLevel::BarGroup => {
                 let fade = grid_spacing_fade(emphasis);
