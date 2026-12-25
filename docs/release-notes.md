@@ -2,6 +2,54 @@
 
 notes for earlier releases. the latest release is described in the [manual](manual/manual.md).
 
+## what's new in 0.1.11
+
+### highlights
+
+- scan and insert compatible clap stereo effects from the plug-ins browser on macos apple silicon. adjust them in their own editors and save the changes with your project. clap support remains early.
+- select effects, right-click a selected title and choose **group in container**. turn **mix** to blend the nested native, vst3 or clap effects with the original signal.
+- enable **open most recent project on startup** in **settings → editing** to return to your last project when you launch hex.
+- record mute and device bypass changes in latch, hear them immediately and switch them again during the same pass.
+
+### instruments and effects
+
+- reduce vector processing costs for fm, lfos, sparse harmonic spectra and release tails. adjust envelope attack and peak together during playback.
+- improve repeated vector notes and voice counting in long arrangements, duplicated midi loops and trimmed loop boundaries.
+- keep sampler voices playing when muting unrelated tracks. mute and unmute dedicated instrument tracks with a short fade.
+- keep held vst3 notes playing through compatible time-range deletions and duplication of independent instrument tracks.
+- press `command+a` with a device header focused to select all device slots on the track. remove selected midi processors and effects together in one edit.
+
+### automation and mixing
+
+- record latched switches alongside mixer moves, native knobs and filter or eq drags. keep the last switch change even when you stop on the same frame.
+- keep pan and mute automation playing while recording volume. preserve held filter and eq moves when turning off automation recording.
+- retain curved device, pan and send automation through time selection and section edits. bypass automation switches at the authored beat and stays discrete when cut.
+- solo a track through downstream buses without hearing their local clips. soloing a bus keeps its exclusive inputs audible, and solo follows shared instrument outputs.
+- preserve volume, pan and send modulation on grouped tracks and return volume and pan modulation during latency compensation.
+- keep volume ramps running while adjusting sends and finish live device moves on tracks with mixer automation.
+
+### arrangement and editing
+
+- keep waveforms visible while moving or copying audio events and releasing a split clip trim. trim autoscroll follows the actual audio or midi edge.
+- limit linked audio event drags and nudges to the shared start boundary. hold `shift` before dragging event gain for fine adjustment from the start.
+- protect audio after an empty `command+d` selection and refuse audio event duplicates that would overwrite their source.
+- edit the nearest midi controller point and keep per-note expression intact when a removal click misses the curve.
+- reduce clicks when reversing resident audio, trimming streamed audio or changing the playback start during playback and undo.
+
+### browser and playback
+
+- sample auditions start at −12 db. synced previews stay aligned more reliably with high latency and small audio buffers.
+- prepare queued console audio ahead of quantized launches and release sounding midi notes more reliably when changing scenes.
+- improve seeking in long flac recordings and reject malformed flac frames and invalid aiff sample rates before playback.
+
+### fixes and stability
+
+- keep ordinary undo in place after switching reference tracks. stop monitoring replaced reference media and limit retries after failed loads.
+- preserve clip and track selection when track removal is refused. recover live scene deletion after a cancelled seek.
+- keep pending automation with its original project during new and open. preserve recording lanes and report refused passes when the project changes.
+- improve midi note and sustain release ordering when hardware output queues fill, reducing the risk of stuck notes.
+- add playback restart, output continuity, worker timing and audio device interruption details to diagnostics for investigating live edits.
+
 ## what's new in 0.1.10
 
 ### highlights
