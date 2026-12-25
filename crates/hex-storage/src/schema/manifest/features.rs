@@ -497,6 +497,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "group_device_automation",
+        crate::GROUP_DEVICE_AUTOMATION_SCHEMA_VERSION,
+        "older schema cannot save automation of a group's devices on the tracks inside",
+        Project::has_group_device_automation,
+        ManifestGate::Dto {
+            refusal: "schemas before 180 cannot carry automation of a group's devices on the tracks inside",
+            present: |body| !body.group_device_automation.is_empty(),
+        },
+    ),
+    SchemaFeature::manifest(
         "group_instrument",
         crate::GROUP_INSTRUMENT_SCHEMA_VERSION,
         "older schema cannot save a group instrument",

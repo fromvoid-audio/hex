@@ -30,7 +30,7 @@ pub(super) fn authored(
     target: DeviceAutomationTarget,
 ) -> Option<&DeviceAutomation> {
     device?
-        .automation_target(target)
+        .playback_automation_target(target)
         .filter(|lane| lane.point_count() != 0)
 }
 

@@ -340,6 +340,7 @@ impl DocumentV10 {
         let snapshot = Snapshot {
             automatic_track_names: Vec::new(),
             mixer_automation: Vec::new(),
+            group_device_automation: Vec::new(),
             frozen_tracks: Vec::new(),
             track_io: Vec::new(),
             scene_follow_actions: Vec::new(),
@@ -522,6 +523,7 @@ impl DocumentV9 {
         let snapshot = Snapshot {
             automatic_track_names: Vec::new(),
             mixer_automation: Vec::new(),
+            group_device_automation: Vec::new(),
             frozen_tracks: Vec::new(),
             track_io: Vec::new(),
             scene_follow_actions: Vec::new(),

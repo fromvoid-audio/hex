@@ -147,6 +147,7 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
     assert!(prior.automation_target(target).is_none());
     let metadata = if with_lane {
         let lane = Request::DeviceAutomation {
+            track: None,
             project_generation: metadata.context.project_generation,
             revision: metadata.context.editor_revision,
             device,

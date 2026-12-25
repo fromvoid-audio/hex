@@ -2,6 +2,7 @@
 //! projection, quantization, and value formatting.
 use super::*;
 use hex_lattice_contract::AutomationScale;
+use hex_project::TrackId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) struct Target {
@@ -12,6 +13,8 @@ pub(in crate::editor) struct Target {
     pub(in crate::editor) class: NativeDeviceClass,
     pub(super) provider: Option<DeviceTypeId>,
     pub(super) vst3_class: Option<[u8; 16]>,
+    /// The track inside a group that this lane belongs to, when `device` is the group's.
+    pub(in crate::editor) inside: Option<TrackId>,
 }
 
 #[derive(Clone)]
@@ -38,15 +41,23 @@ pub(super) enum EntryMetadata {
     },
     HostGain,
     HostBypass,
+    /// Added to a group's control. Half way up the lane changes nothing.
+    Offset,
     Vst3 {
         steps: u32,
     },
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::editor) struct TargetKey(pub(super) DeviceAutomationTarget);
+pub(in crate::editor) struct TargetKey(
+    pub(super) DeviceAutomationTarget,
+    pub(super) Option<TrackId>,
+);
 impl std::fmt::Display for TargetKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(track) = self.1 {
+            write!(f, "track-{}-", track.value())?;
+        }
         match self.0 {
             DeviceAutomationTarget::Parameter(id) => write!(f, "{}", id.value()),
             DeviceAutomationTarget::HostInputGain => f.write_str("host-input"),
@@ -102,10 +113,34 @@ pub(super) fn lane_owner(project: &Project, owner: Owner) -> Option<Owner> {
     }
 }
 
+/// The track inside a group, when `owner` is one and `device` is the group's.
+pub(super) fn inside_group(project: &Project, owner: Owner, device: DeviceId) -> Option<TrackId> {
+    match owner {
+        Owner::Track(track) if project.automates_group_device(track, device) => Some(track),
+        _ => None,
+    }
+}
+
+/// Every device `owner` can automate. A track inside a group also reaches the
+/// devices of the group it plays.
 pub(in crate::editor) fn devices(
     project: &Project,
     owner: Owner,
 ) -> Vec<(&Device, NativeDeviceClass)> {
+    let mut found = own_devices(project, owner);
+    if let Owner::Track(id) = owner
+        && let Some(group) = project.group_instrument_owner(id)
+    {
+        for entry in own_devices(project, Owner::Track(group)) {
+            if !found.iter().any(|(device, _)| device.id() == entry.0.id()) {
+                found.push(entry);
+            }
+        }
+    }
+    found
+}
+
+fn own_devices(project: &Project, owner: Owner) -> Vec<(&Device, NativeDeviceClass)> {
     match owner {
         Owner::Track(id) => project
             .track(id)
@@ -193,7 +228,13 @@ impl Target {
         if self.generation != generation {
             return None;
         }
+        if inside_group(project, self.owner, self.device) != self.inside {
+            return None;
+        }
         let (device, class) = match self.owner {
+            Owner::Track(_) if self.inside.is_some() => devices(project, self.owner)
+                .into_iter()
+                .find(|(device, _)| device.id() == self.device)?,
             Owner::Track(id) => {
                 let track = project.track(id)?;
                 if let Some(device) = track
@@ -293,8 +334,27 @@ impl Target {
         }
     }
 
+    /// The canonical lane: the device's own, or this track's lane for a group's device.
+    pub(super) fn lane(self, project: &Project) -> Option<&DeviceAutomation> {
+        match self.inside {
+            Some(track) => project
+                .track(track)?
+                .group_device_lane(self.device, self.kind),
+            None => project.device(self.device)?.automation_target(self.kind),
+        }
+    }
+
+    /// Whether this is a group's control that tracks inside the group automate.
+    pub(super) fn is_changed_by_tracks(self, project: &Project) -> bool {
+        self.inside.is_none()
+            && project
+                .tracks_automating(self.device, self.kind)
+                .next()
+                .is_some()
+    }
+
     pub(in crate::editor) fn key(self) -> TargetKey {
-        TargetKey(self.kind)
+        TargetKey(self.kind, self.inside)
     }
 }
 
@@ -314,22 +374,25 @@ impl Entry {
         if !hex_engine::project_device_automation_target_supported(project, device, kind) {
             return None;
         }
+        let inside = inside_group(project, owner, device);
         if kind == DeviceAutomationTarget::HostBypass {
             let name = device_display_name(*class, source);
+            let target = Target {
+                generation,
+                owner,
+                device,
+                kind,
+                class: *class,
+                provider: None,
+                vst3_class: None,
+                inside,
+            };
             return Some(Self {
-                target: Target {
-                    generation,
-                    owner,
-                    device,
-                    kind,
-                    class: *class,
-                    provider: None,
-                    vst3_class: None,
-                },
+                target,
                 label: format!("{name} {} · on/off", index + 1).into(),
                 metadata: EntryMetadata::HostBypass,
                 base: if source.bypassed() { 1.0 } else { 0.0 },
-                end: source.automation_target(kind).and_then(automation_extent),
+                end: target.lane(project).and_then(automation_extent),
             });
         }
         let metadata = hex_engine::native_device_view_for_class(*class, source.state()).ok()?;
@@ -368,30 +431,36 @@ impl Entry {
                 )
             }
         };
+        let target = Target {
+            generation,
+            owner,
+            device,
+            kind,
+            class: *class,
+            provider: kind.provider_parameter().map(|_| source.state().type_id()),
+            vst3_class: None,
+            inside,
+        };
+        let offset = inside.is_some() && project.automation_adds_offsets(device, kind);
+        let (entry_metadata, base, label) = if offset {
+            (EntryMetadata::Offset, 0.5, format!("{label} offset"))
+        } else {
+            (entry_metadata, base, label.to_string())
+        };
         Some(Self {
-            target: Target {
-                generation,
-                owner,
-                device,
-                kind,
-                class: *class,
-                provider: kind.provider_parameter().map(|_| source.state().type_id()),
-                vst3_class: None,
-            },
+            target,
             label: format!("{} {} · {}", metadata.name, index + 1, label).into(),
             metadata: entry_metadata,
             base,
-            end: source.automation_target(kind).and_then(automation_extent),
+            end: target.lane(project).and_then(automation_extent),
         })
     }
 
     pub(super) fn refreshed(&self, project: &Project, generation: u64) -> Option<Self> {
-        let source = self.target.identity_current(project, generation)?;
+        self.target.identity_current(project, generation)?;
         if matches!(self.metadata, EntryMetadata::Vst3 { .. }) {
             let mut entry = self.clone();
-            entry.end = source
-                .automation_target(self.target.kind)
-                .and_then(automation_extent);
+            entry.end = self.target.lane(project).and_then(automation_extent);
             return Some(entry);
         }
         Self::read(
@@ -413,7 +482,10 @@ impl Entry {
                 Some(if bypassed { 1.0 } else { 0.0 })
             }
             (
-                EntryMetadata::HostGain | EntryMetadata::HostBypass | EntryMetadata::Vst3 { .. },
+                EntryMetadata::HostGain
+                | EntryMetadata::HostBypass
+                | EntryMetadata::Offset
+                | EntryMetadata::Vst3 { .. },
                 _,
             ) => None,
             (
@@ -450,7 +522,9 @@ impl Entry {
                 semantics,
             } => AutomationScale::for_parameter(descriptor, semantics.normalization),
             EntryMetadata::HostGain => AutomationScale::HOST_GAIN,
-            EntryMetadata::Vst3 { .. } | EntryMetadata::HostBypass => AutomationScale::IDENTITY,
+            EntryMetadata::Vst3 { .. } | EntryMetadata::HostBypass | EntryMetadata::Offset => {
+                AutomationScale::IDENTITY
+            }
         }
     }
 
@@ -482,6 +556,8 @@ impl Entry {
                 .map(HostGain::normalized),
             EntryMetadata::HostBypass => (value.is_finite() && (0.0..=1.0).contains(&value))
                 .then_some(if value >= 0.5 { 1.0 } else { 0.0 }),
+            // Tenths of a percent, so that no change can be hit exactly.
+            EntryMetadata::Offset => Some((value.clamp(0.0, 1.0) * 2000.0).round() / 2000.0),
             EntryMetadata::Vst3 { steps: 0 } => Some(value.clamp(0.0, 1.0)),
             EntryMetadata::Vst3 { steps } => {
                 let steps = f64::from(steps);
@@ -516,6 +592,14 @@ impl Entry {
     pub(super) fn format(&self, value: f32) -> String {
         if matches!(self.metadata, EntryMetadata::Vst3 { .. }) {
             return format!("{:.1}%", value * 100.0);
+        }
+        if matches!(self.metadata, EntryMetadata::Offset) {
+            let offset = (value - 0.5) * 200.0;
+            return if offset.abs() < 0.05 {
+                "0%".into()
+            } else {
+                format!("{offset:+.1}%")
+            };
         }
         if matches!(self.metadata, EntryMetadata::HostBypass) {
             return if value >= 0.5 { "off" } else { "on" }.into();

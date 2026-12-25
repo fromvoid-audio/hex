@@ -82,6 +82,7 @@ pub(crate) fn new_track(
         gain_lane: crate::GainLane::default(),
         balance_lane: crate::MixerAutomationLane::default(),
         mute_lane: crate::MixerAutomationLane::default(),
+        group_device_automation: Vec::new(),
         send_lanes: Vec::new(),
         frozen: None,
         output_destination: crate::TrackOutputDestination::Default,

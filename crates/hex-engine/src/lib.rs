@@ -65,6 +65,7 @@ use std::fmt;
 
 mod audio_candidate;
 mod audio_storage;
+mod automation_offsets;
 pub use audio_candidate::{
     AudioCandidateAnchors, AudioCandidateConstructorClaims, AudioCandidateConstructorSummary,
     AudioCandidateDisposalPhase, AudioCandidateDisposed, AudioCandidateDraft,
@@ -102,6 +103,7 @@ mod effect_clock;
 mod main_chain;
 mod mixer_envelope;
 mod native_device_view;
+pub use automation_offsets::read_offset_parameter;
 pub mod wave_executor;
 pub use audio_input_storage::{
     AudioInputStorageAndObligations, AudioInputStorageRefusal, AudioInputStorageSummary,

@@ -2,12 +2,13 @@
 use super::audio::{AliasesDe, AliasesSer, SessionDe, SessionSer};
 use super::devices::{
     AssetDe, AssetSer, AudioFeedDto, DeviceDe, DeviceOutputRouteDto, DeviceSer, FrozenTrackDto,
-    LocatorDe, LocatorSer, LoopRegionDto, MeterPointDto, MidiRouteDto, NativeSourceDe,
-    NativeSourceSer, ProvenanceDe, ProvenanceSer, ReturnFeedDto, ReturnTrackDe, ReturnTrackSer,
-    SampleRateModeDto, SectionDe, SectionSer, SidechainDto, TempoPointDto, TrackDe, TrackIoDto,
-    TrackMixerAutomationDto, TrackSer, TuningDto, read_audio_feeds, read_device_output_routes,
-    read_frozen_tracks, read_locators, read_main_devices, read_midi_routes, read_mixer_automation,
-    read_return_feeds, read_sections, read_sidechains, read_track_io,
+    GroupDeviceAutomationDto, LocatorDe, LocatorSer, LoopRegionDto, MeterPointDto, MidiRouteDto,
+    NativeSourceDe, NativeSourceSer, ProvenanceDe, ProvenanceSer, ReturnFeedDto, ReturnTrackDe,
+    ReturnTrackSer, SampleRateModeDto, SectionDe, SectionSer, SidechainDto, TempoPointDto, TrackDe,
+    TrackIoDto, TrackMixerAutomationDto, TrackSer, TuningDto, read_audio_feeds,
+    read_device_output_routes, read_frozen_tracks, read_group_device_automation, read_locators,
+    read_main_devices, read_midi_routes, read_mixer_automation, read_return_feeds, read_sections,
+    read_sidechains, read_track_io,
 };
 use super::{SliceSeq, bounded, required_option};
 use hex_project::{
@@ -158,6 +159,8 @@ pub(super) struct ProjectSer<'a> {
     pub(super) arrangement_locators: SliceSeq<'a, hex_project::ArrangementLocator, LocatorSer<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) mixer_automation: Vec<TrackMixerAutomationDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) group_device_automation: Vec<GroupDeviceAutomationDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) frozen_tracks: Vec<FrozenTrackDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -551,6 +554,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) review_markers: Vec<u64>,
     #[serde(borrow, deserialize_with = "read_locators")]
     pub(super) arrangement_locators: Vec<LocatorDe<'a>>,
+    #[serde(default, deserialize_with = "read_group_device_automation")]
+    pub(super) group_device_automation: Vec<GroupDeviceAutomationDto>,
     #[serde(default, deserialize_with = "read_mixer_automation")]
     pub(super) mixer_automation: Vec<TrackMixerAutomationDto>,
     #[serde(default, deserialize_with = "read_frozen_tracks")]

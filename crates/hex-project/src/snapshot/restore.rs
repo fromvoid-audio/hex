@@ -28,6 +28,7 @@ pub(super) struct TrackRestoreMaps {
     pub(super) automatic_track_names: BTreeSet<u64>,
     pub(super) retained_source_paths: BTreeSet<u64>,
     pub(super) mixer_automation: BTreeMap<u64, crate::TrackMixerAutomationSnapshot>,
+    pub(super) group_device_automation: BTreeMap<u64, Vec<crate::TrackDeviceAutomation>>,
     pub(super) frozen_tracks: BTreeMap<u64, crate::FrozenTrackSnapshot>,
     pub(super) track_io: BTreeMap<u64, crate::TrackIoSnapshot>,
     pub(super) track_midi_processors: BTreeMap<u64, Vec<DeviceSnapshot>>,
@@ -50,6 +51,7 @@ impl Project {
         let device_output_routes = std::mem::take(&mut snapshot.device_output_routes);
         let automatic_track_names = std::mem::take(&mut snapshot.automatic_track_names);
         let retained_source_paths = std::mem::take(&mut snapshot.retained_source_paths);
+        let group_device_entries = std::mem::take(&mut snapshot.group_device_automation);
         let mixer_automation_entries = std::mem::take(&mut snapshot.mixer_automation);
         let frozen_track_entries = std::mem::take(&mut snapshot.frozen_tracks);
         let track_io_entries = std::mem::take(&mut snapshot.track_io);
@@ -185,6 +187,24 @@ impl Project {
                 return Err(Invalid("track midi processor limit reached"));
             }
             chain.push(entry.device);
+        }
+        if group_device_entries
+            .windows(2)
+            .any(|pair| (pair[0].track, pair[0].device) >= (pair[1].track, pair[1].device))
+        {
+            return Err(Invalid(
+                "group device automation must have unique ascending owners",
+            ));
+        }
+        let mut group_device_automation = BTreeMap::<u64, Vec<_>>::new();
+        for entry in group_device_entries {
+            group_device_automation
+                .entry(entry.track)
+                .or_default()
+                .push(crate::TrackDeviceAutomation {
+                    device: DeviceId(entry.device),
+                    lanes: entry.lanes,
+                });
         }
         if mixer_automation_entries.len() > MAX_TRACKS
             || mixer_automation_entries
@@ -365,6 +385,7 @@ impl Project {
         for device in snapshot.main_devices {
             insert_id(device.id, &mut ids, &mut max_id)?;
             main_devices.push(Device {
+                combined_automation: None,
                 modulation: device.modulation,
                 parent: device.parent.map(DeviceId),
                 automation: device.automation,
@@ -398,6 +419,7 @@ impl Project {
                     comparison.validate(&device.state)?;
                 }
                 devices.push(Device {
+                    combined_automation: None,
                     modulation: device.modulation,
                     parent: device.parent.map(DeviceId),
                     automation: device.automation,
@@ -438,6 +460,7 @@ impl Project {
                     return Err(Invalid("project device limit reached"));
                 }
                 devices.push(Device {
+                    combined_automation: None,
                     modulation: device.modulation,
                     parent: device.parent.map(DeviceId),
                     automation: device.automation,
@@ -491,6 +514,7 @@ impl Project {
                 automatic_track_names,
                 retained_source_paths,
                 mixer_automation: mixer_automation_map,
+                group_device_automation,
                 frozen_tracks: frozen_tracks_map,
                 track_io: track_io_map,
                 track_midi_processors: track_midi_processor_map,

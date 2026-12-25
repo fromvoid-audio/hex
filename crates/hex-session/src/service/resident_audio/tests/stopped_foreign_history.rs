@@ -631,6 +631,7 @@ fn vst3_lane_drag_prepares_a_reversible_preview_for_the_running_effect() {
         points[0].value = AutomationValue::new(value).unwrap();
         service.audition_arrangement_automation(Some(
             crate::service::ArrangementAutomationAudition {
+                track: None,
                 context,
                 device,
                 target,

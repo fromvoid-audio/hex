@@ -59,6 +59,7 @@ impl Entry {
                 self.normalized(ParameterValue::Float(number(text, "db")?))?
             }
             EntryMetadata::HostBypass => self.normalized(ParameterValue::Bool(!on()?))?,
+            EntryMetadata::Offset => number(text, "%")? / 200. + 0.5,
             EntryMetadata::Vst3 { .. } => number(text, "%")? / 100.,
             EntryMetadata::Provider { descriptor, .. } => {
                 let value = match descriptor.kind {
@@ -116,9 +117,9 @@ impl EditorView {
         {
             let target = selection.target;
             let entry = lanes.entry(target)?;
-            let device = target.current(&state.project, generation)?;
-            if device
-                .automation_target(target.kind)
+            target.current(&state.project, generation)?;
+            if target
+                .lane(&state.project)
                 .is_some_and(|lane| !lane.touch.is_empty())
             {
                 return None;

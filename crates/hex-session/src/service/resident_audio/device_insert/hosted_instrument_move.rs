@@ -132,7 +132,7 @@ impl Intent {
             && matches!(original.state().type_id().as_str(), Ok("hex.vst3"))
             && original.parent().is_none()
             && !original.bypassed()
-            && original.automation().is_empty()
+            && original.playback_automation().is_empty()
             && original.modulation().is_empty()
             && before.track(self.receiver)?.devices().is_empty()
             && after.track(self.donor)?.devices().is_empty())
@@ -152,7 +152,7 @@ fn solitary_instrument<'a>(project: &Project, track: &'a Track) -> Option<(&'a D
     let source = project.native_source(id)?;
     (matches!(device.state().type_id().as_str(), Ok("hex.vst3"))
         && !device.bypassed()
-        && device.automation().is_empty()
+        && device.playback_automation().is_empty()
         && device.modulation().is_empty()
         && source.receiver() == Some(track.id())
         && source.devices().count() == 1

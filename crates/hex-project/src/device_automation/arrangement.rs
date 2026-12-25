@@ -26,6 +26,16 @@ fn direct_devices_mut(project: &mut Project) -> impl Iterator<Item = &mut Device
         .chain(project.main_devices.iter_mut())
 }
 
+/// A device's own lanes, or those of a track inside its group.
+type LaneOwner = (Option<crate::TrackId>, DeviceId);
+
+fn tracks_in_groups_mut(project: &mut Project) -> impl Iterator<Item = &mut crate::Track> {
+    project
+        .tracks
+        .iter_mut()
+        .filter(|track| !track.group_device_automation.is_empty())
+}
+
 struct Placement {
     start: BeatTime,
     end: Option<BeatTime>,
@@ -70,7 +80,7 @@ pub(crate) fn delete_section(
 }
 
 fn assemble(project: &mut Project, slices: &[(BeatTime, Option<BeatTime>)]) -> Result<(), Invalid> {
-    if !project.has_device_automation() {
+    if !project.has_device_automation() && !project.has_group_device_automation() {
         return Ok(());
     }
     let mut next = BeatTime::ZERO;
@@ -90,20 +100,24 @@ fn assemble(project: &mut Project, slices: &[(BeatTime, Option<BeatTime>)]) -> R
         placements.push(placement);
     }
 
-    let edit = |device: &mut Device| -> Result<(), Invalid> {
-        for lane in &mut device.automation {
+    let edit = |lanes: &mut Vec<DeviceAutomation>| -> Result<(), Invalid> {
+        for lane in lanes.iter_mut() {
             assemble_lane(lane, &placements)?;
         }
         // Deleting an entire touch-only envelope leaves no lane to read.
-        device
-            .automation
-            .retain(|lane| !lane.points.is_empty() || !lane.touch.is_empty());
+        lanes.retain(|lane| !lane.points.is_empty() || !lane.touch.is_empty());
         Ok(())
     };
     for device in direct_devices_mut(project) {
-        edit(device)?;
+        edit(&mut device.automation)?;
     }
-    project.edit_automated_source_devices(edit)?;
+    for track in tracks_in_groups_mut(project) {
+        for entry in &mut track.group_device_automation {
+            edit(&mut entry.lanes)?;
+        }
+        track.prune_group_device_automation();
+    }
+    project.edit_automated_source_devices(|device| edit(&mut device.automation))?;
     project.validate_device_automation()
 }
 
@@ -242,7 +256,7 @@ struct CapturedLane {
 /// to `[0, length)` and keyed by stable `DeviceId`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CapturedDeviceAutomation {
-    devices: BTreeMap<DeviceId, Vec<CapturedLane>>,
+    devices: BTreeMap<LaneOwner, Vec<CapturedLane>>,
 }
 
 impl CapturedDeviceAutomation {
@@ -262,12 +276,12 @@ pub(crate) fn capture_section(
         ));
     }
     let mut devices = BTreeMap::new();
-    let mut capture_device = |device: &Device| -> Result<(), Invalid> {
-        if device.automation.is_empty() {
+    let mut capture_device = |owner: LaneOwner, automation: &[DeviceAutomation]| {
+        if automation.is_empty() {
             return Ok(());
         }
         let mut lanes = Vec::new();
-        for lane in &device.automation {
+        for lane in automation {
             let points = if lane.points.is_empty() {
                 None
             } else {
@@ -348,12 +362,17 @@ pub(crate) fn capture_section(
             }
         }
         if !lanes.is_empty() {
-            devices.insert(device.id(), lanes);
+            devices.insert(owner, lanes);
         }
-        Ok(())
+        Ok::<_, Invalid>(())
     };
     for device in project.automation_devices() {
-        capture_device(device)?;
+        capture_device((None, device.id()), device.automation())?;
+    }
+    for track in project.tracks() {
+        for entry in track.group_device_automation() {
+            capture_device((Some(track.id()), entry.device), &entry.lanes)?;
+        }
     }
     Ok(CapturedDeviceAutomation { devices })
 }
@@ -364,7 +383,10 @@ pub(crate) fn paste_section(
     length: BeatTime,
     captured: &CapturedDeviceAutomation,
 ) -> Result<(), Invalid> {
-    if !project.has_device_automation() && captured.is_empty() {
+    if !project.has_device_automation()
+        && !project.has_group_device_automation()
+        && captured.is_empty()
+    {
         return Ok(());
     }
     let end = BeatTime::from_raw(
@@ -372,11 +394,16 @@ pub(crate) fn paste_section(
             .checked_add(length.raw())
             .ok_or(Invalid("device automation section paste overflow"))?,
     );
-    let captured_ids: BTreeSet<DeviceId> = captured.devices.keys().copied().collect();
-    let edit = |device: &mut Device| -> Result<(), Invalid> {
-        let device_captured = captured.devices.get(&device.id());
+    let captured_ids: BTreeSet<DeviceId> = captured
+        .devices
+        .keys()
+        .filter(|(track, _)| track.is_none())
+        .map(|(_, device)| *device)
+        .collect();
+    let edit = |owner: LaneOwner, automation: &mut Vec<DeviceAutomation>| -> Result<(), Invalid> {
+        let device_captured = captured.devices.get(&owner);
         let mut matched = vec![false; device_captured.map_or(0, Vec::len)];
-        for lane in &mut device.automation {
+        for lane in automation.iter_mut() {
             let captured_lane = device_captured.and_then(|lanes| {
                 lanes
                     .iter()
@@ -413,7 +440,7 @@ pub(crate) fn paste_section(
                 if matched[index] {
                     continue;
                 }
-                if device.automation.len() >= MAX_DEVICE_AUTOMATION_LANES {
+                if automation.len() >= MAX_DEVICE_AUTOMATION_LANES {
                     return Err(Invalid("device automation lane limit reached"));
                 }
                 let points = match &item.points {
@@ -426,7 +453,7 @@ pub(crate) fn paste_section(
                     splice_pasted_touches(&[], at, length, &item.touch)?
                 };
                 if !points.is_empty() || !touch.is_empty() {
-                    device.automation.push(DeviceAutomation {
+                    automation.push(DeviceAutomation {
                         read_selection: item.read_selection,
                         target: item.target,
                         vst3_class: item.vst3_class,
@@ -436,16 +463,31 @@ pub(crate) fn paste_section(
                 }
             }
         }
-        device.automation.sort_by_key(|lane| lane.target);
-        device
-            .automation
-            .retain(|lane| !lane.points.is_empty() || !lane.touch.is_empty());
+        automation.sort_by_key(|lane| lane.target);
+        automation.retain(|lane| !lane.points.is_empty() || !lane.touch.is_empty());
         Ok(())
     };
     for device in direct_devices_mut(project) {
-        edit(device)?;
+        edit((None, device.id), &mut device.automation)?;
     }
-    project.edit_automated_or_captured_source_devices(&captured_ids, edit)?;
+    for (track, device) in captured.devices.keys() {
+        // A track that was removed, or no longer plays the group, has nothing to paste to.
+        if let Some(track) = track
+            && project.automates_group_device(*track, *device)
+        {
+            project.track_mut(*track)?.group_device_entry(*device);
+        }
+    }
+    for track in tracks_in_groups_mut(project) {
+        let id = track.id;
+        for entry in &mut track.group_device_automation {
+            edit((Some(id), entry.device), &mut entry.lanes)?;
+        }
+        track.prune_group_device_automation();
+    }
+    project.edit_automated_or_captured_source_devices(&captured_ids, |device| {
+        edit((None, device.id), &mut device.automation)
+    })?;
     project.validate_device_automation()
 }
 

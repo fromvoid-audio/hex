@@ -774,7 +774,7 @@ fn overwrite_and_clear_preserve_backward_held_prefix_when_first_point_is_late() 
         touch: Vec::new(),
     }];
     overwrite_device_automation(
-        &mut overwritten_device,
+        &mut overwritten_device.automation,
         Some(&captured_dev),
         true,
         beat(4).raw(),
@@ -802,7 +802,7 @@ fn overwrite_and_clear_preserve_backward_held_prefix_when_first_point_is_late() 
     );
 
     let mut cleared_device = device;
-    clear_device_automation(&mut cleared_device, beat(2), beat(8)).unwrap();
+    clear_device_automation(&mut cleared_device.automation, beat(2), beat(8)).unwrap();
     assert!(
         (cleared_device.automation()[0]
             .value_at(beat(1))

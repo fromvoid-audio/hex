@@ -31,7 +31,7 @@ pub(super) fn supports_history(before: &Project, after: &Project, track: TrackId
         && row.sends().is_empty()
         && row.devices().iter().all(|device| {
             device.parent().is_none()
-                && device.automation().is_empty()
+                && device.playback_automation().is_empty()
                 && device.modulation().is_empty()
         })
 }
@@ -78,7 +78,7 @@ fn direct_hosted_pair(
         || [first, second].iter().any(|device| {
             device.parent().is_some()
                 || device.bypassed()
-                || !device.automation().is_empty()
+                || !device.playback_automation().is_empty()
                 || !device.modulation().is_empty()
         })
     {

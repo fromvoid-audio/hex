@@ -95,6 +95,16 @@ pub(super) fn plot(
                     let mut trace = PathBuilder::stroke(px(1.5));
                     let mut has_segments = false;
                     let end = viewport.end().unwrap_or(viewport.start);
+                    if matches!(entry.metadata, EntryMetadata::Offset) {
+                        // Where the group's control stays as it is.
+                        window.paint_quad(gpui::fill(
+                            Bounds::new(
+                                point(bounds.origin.x, px(y(0.5) - 0.5)),
+                                size(bounds.size.width, px(1.0)),
+                            ),
+                            rgb(theme::color_in(active_theme, theme::PaletteRole::Border)),
+                        ));
+                    }
                     let tip = entity.read(cx).visit_native_automation_preview(
                         &entry,
                         revision,
@@ -156,10 +166,11 @@ pub(super) fn plot(
                         .transform_draft
                         .as_ref()
                         .filter(|draft| draft.target == target && draft.revision == revision);
-                    let paint_curve = |all_points: &[AutomationPoint],
-                                       section: std::ops::Range<u64>,
-                                       original: bool,
-                                       window: &mut Window| {
+                    let final_lane = lanes.final_lane(&project, target);
+                    let project_points = |all_points: &[AutomationPoint],
+                                          section: &std::ops::Range<u64>,
+                                          selected: Option<&Selection>,
+                                          scale: f32| {
                         let range = super::super::plot_geometry::visible_range(
                             all_points,
                             section.start,
@@ -168,77 +179,136 @@ pub(super) fn plot(
                         );
                         let first_index = range.start;
                         let points = all_points.get(range).unwrap_or_default();
-                        if !points.is_empty() {
-                            let selected = lanes.selected.as_ref().filter(|_| !original);
-                            let has_curved = points
-                                .iter()
-                                .any(|p| p.outgoing.curve_tension_millis() != 0);
-                            let paths = if !has_curved {
-                                super::super::plot_geometry::reduce(
-                                    points.iter().enumerate().filter_map(|(index, value)| {
-                                        let position = xy(value.beat, value.value.get())?;
-                                        Some(super::super::plot_geometry::PlotPoint {
-                                            x: f32::from(position.x),
-                                            y: f32::from(position.y),
-                                            step: value.outgoing == AutomationInterpolation::Step,
-                                            selected: selected.is_some_and(|selected| {
-                                                selected.contains(
-                                                    target,
-                                                    PointKey::at(all_points, first_index + index),
-                                                )
-                                            }),
-                                        })
-                                    }),
-                                    entry.is_discrete(),
-                                    window.scale_factor(),
-                                )
-                            } else {
-                                super::super::plot_geometry::reduce_curved(
-                                    points.iter().enumerate().filter_map(|(index, value)| {
-                                        let position = xy(value.beat, value.value.get())?;
-                                        let tension = match value.outgoing {
-                                            AutomationInterpolation::Curve(t) => t,
-                                            _ => hex_project::CurveTension::LINEAR,
-                                        };
-                                        Some(super::super::plot_geometry::CurvedPlotPoint {
-                                            x: f32::from(position.x),
-                                            y: f32::from(position.y),
-                                            step: value.outgoing == AutomationInterpolation::Step,
-                                            tension,
-                                            selected: selected.is_some_and(|selected| {
-                                                selected.contains(
-                                                    target,
-                                                    PointKey::at(all_points, first_index + index),
-                                                )
-                                            }),
-                                        })
-                                    }),
-                                    entry.is_discrete(),
-                                    super::super::plot_geometry::CurvePlotContext {
-                                        vis_left: rect[0],
-                                        vis_right: rect[0] + rect[2],
-                                        scale: window.scale_factor(),
-                                    },
-                                )
-                            };
-                            let mut path = PathBuilder::stroke(px(1.5));
-                            if let Some(&(first_x, first_y)) = paths.line.first() {
-                                if first_x > rect[0] {
-                                    path.move_to(point(px(rect[0]), px(first_y)));
-                                    path.line_to(point(px(first_x), px(first_y)));
+                        let has_curved = points
+                            .iter()
+                            .any(|p| p.outgoing.curve_tension_millis() != 0);
+                        if !has_curved {
+                            super::super::plot_geometry::reduce(
+                                points.iter().enumerate().filter_map(|(index, value)| {
+                                    let position = xy(value.beat, value.value.get())?;
+                                    Some(super::super::plot_geometry::PlotPoint {
+                                        x: f32::from(position.x),
+                                        y: f32::from(position.y),
+                                        step: value.outgoing == AutomationInterpolation::Step,
+                                        selected: selected.is_some_and(|selected| {
+                                            selected.contains(
+                                                target,
+                                                PointKey::at(all_points, first_index + index),
+                                            )
+                                        }),
+                                    })
+                                }),
+                                entry.is_discrete(),
+                                scale,
+                            )
+                        } else {
+                            super::super::plot_geometry::reduce_curved(
+                                points.iter().enumerate().filter_map(|(index, value)| {
+                                    let position = xy(value.beat, value.value.get())?;
+                                    let tension = match value.outgoing {
+                                        AutomationInterpolation::Curve(t) => t,
+                                        _ => hex_project::CurveTension::LINEAR,
+                                    };
+                                    Some(super::super::plot_geometry::CurvedPlotPoint {
+                                        x: f32::from(position.x),
+                                        y: f32::from(position.y),
+                                        step: value.outgoing == AutomationInterpolation::Step,
+                                        tension,
+                                        selected: selected.is_some_and(|selected| {
+                                            selected.contains(
+                                                target,
+                                                PointKey::at(all_points, first_index + index),
+                                            )
+                                        }),
+                                    })
+                                }),
+                                entry.is_discrete(),
+                                super::super::plot_geometry::CurvePlotContext {
+                                    vis_left: rect[0],
+                                    vis_right: rect[0] + rect[2],
+                                    scale: scale,
+                                },
+                            )
+                        }
+                    };
+                    // Both ends hold their value to the edges of the lane.
+                    let edge_to_edge = |line: &[(f32, f32)]| {
+                        super::super::plot_geometry::hold_ends(line, rect[0], rect[0] + rect[2])
+                    };
+                    let stroke = |line: &[(f32, f32)], width: f32| {
+                        let mut path = PathBuilder::stroke(px(width));
+                        let mut line = line.iter().map(|&(x, y)| point(px(x), px(y)));
+                        if let Some(first) = line.next() {
+                            path.move_to(first);
+                        }
+                        for next in line {
+                            path.line_to(next);
+                        }
+                        path.build()
+                    };
+                    // With tracks inside changing this control, the bold line is what
+                    // plays, the thin one stays editable, and the shade is the change.
+                    if let Some(lane) = final_lane.as_deref() {
+                        let section = viewport.start..viewport.end().unwrap_or(u64::MAX);
+                        let accent = gpui::Hsla::from(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Secondary,
+                        )));
+                        let scale = window.scale_factor();
+                        let heard =
+                            edge_to_edge(&project_points(&lane.points, &section, None, scale).line);
+                        let mut own =
+                            edge_to_edge(&project_points(all_points, &section, None, scale).line);
+                        if own.is_empty() {
+                            own = vec![(rect[0], y(base)), (rect[0] + rect[2], y(base))];
+                        }
+                        if recorded_spans(&project, target).is_empty() {
+                            let mut shade = PathBuilder::fill();
+                            let outline = heard.iter().chain(own.iter().rev());
+                            for (index, &(x, y)) in outline.enumerate() {
+                                let vertex = point(px(x), px(y));
+                                if index == 0 {
+                                    shade.move_to(vertex);
                                 } else {
-                                    path.move_to(point(px(first_x), px(first_y)));
-                                }
-                                for &(x, y) in &paths.line[1..] {
-                                    path.line_to(point(px(x), px(y)));
-                                }
-                                if let Some(&(last_x, last_y)) = paths.line.last()
-                                    && last_x < rect[0] + rect[2]
-                                {
-                                    path.line_to(point(px(rect[0] + rect[2]), px(last_y)));
+                                    shade.line_to(vertex);
                                 }
                             }
-                            if let Ok(path) = path.build() {
+                            shade.close();
+                            if let Ok(shade) = shade.build() {
+                                window.paint_path(shade, accent.opacity(0.16));
+                            }
+                        }
+                        if let Ok(path) = stroke(&heard, 2.5) {
+                            window.paint_path(path, accent);
+                        }
+                        #[cfg(all(test, feature = "ui-test-support"))]
+                        if let Some(&(first_x, first_y)) = heard.first() {
+                            let mut extent =
+                                Bounds::new(point(px(first_x), px(first_y)), size(px(0.), px(0.)));
+                            for &(x, y) in &heard {
+                                extent = extent
+                                    .union(&Bounds::new(point(px(x), px(y)), size(px(0.), px(0.))));
+                            }
+                            window.record_debug_bounds("automation-final-curve", extent);
+                        }
+                    }
+                    let line_color = if final_lane.is_some() {
+                        color.opacity(0.55)
+                    } else {
+                        color
+                    };
+                    let paint_curve = |all_points: &[AutomationPoint],
+                                       section: std::ops::Range<u64>,
+                                       original: bool,
+                                       window: &mut Window| {
+                        let paths = project_points(
+                            all_points,
+                            &section,
+                            lanes.selected.as_ref().filter(|_| !original),
+                            window.scale_factor(),
+                        );
+                        if !paths.line.is_empty() {
+                            if let Ok(path) = stroke(&edge_to_edge(&paths.line), 1.5) {
                                 if original {
                                     window.paint_path(path, color.opacity(0.35));
                                     #[cfg(all(test, feature = "ui-test-support"))]
@@ -257,7 +327,7 @@ pub(super) fn plot(
                                         );
                                     }
                                 } else {
-                                    window.paint_path(path, color);
+                                    window.paint_path(path, line_color);
                                 }
                             }
                             if original {
@@ -289,7 +359,7 @@ pub(super) fn plot(
                                         point(px(dash_x), px(y - 0.5)),
                                         size(px(dash_w), px(1.0)),
                                     ),
-                                    color,
+                                    line_color,
                                 ));
                             }
                         }

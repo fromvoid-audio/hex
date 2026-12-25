@@ -198,6 +198,7 @@ fn original_instrument_editor_joins_actual_main_take_and_late_restoration() {
             let edited = automation::edit_with_running_callback(
                 &mut h,
                 Request::DeviceAutomation {
+                    track: None,
                     project_generation: context.project_generation,
                     revision: context.editor_revision,
                     device: instrument,

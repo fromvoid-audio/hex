@@ -100,6 +100,7 @@ impl Project {
             reference_track,
             tempo_map,
             meter_map,
+            parameter_reader: _,
             offline_assets,
         } = self;
         if aliases != &target.aliases
@@ -158,6 +159,7 @@ impl Project {
                 balance_lane,
                 mute_lane,
                 send_lanes,
+                group_device_automation,
                 frozen,
                 output_destination,
                 input_monitoring,
@@ -214,6 +216,7 @@ impl Project {
                 || balance_lane != &next.balance_lane
                 || mute_lane != &next.mute_lane
                 || send_lanes != &next.send_lanes
+                || group_device_automation != &next.group_device_automation
                 || frozen != &next.frozen
                 || base != &next.gain_lane.base
                 || spans != &next.gain_lane.spans
@@ -231,6 +234,7 @@ impl Project {
                 modulation,
                 parent,
                 automation,
+                combined_automation,
                 id: device_id,
                 state,
                 bypassed,
@@ -242,6 +246,7 @@ impl Project {
                 || bypassed != &next.bypassed
                 || modulation != &next.modulation
                 || automation != &next.automation
+                || combined_automation != &next.combined_automation
                 || comparison != &next.comparison
                 || state.type_id() != next.state.type_id()
                 || state == &next.state

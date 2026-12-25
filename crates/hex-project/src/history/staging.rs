@@ -34,6 +34,7 @@ impl Project {
         candidate.sync_edited_scene_cells(self)?;
         candidate.sync_auto_first_section()?;
         candidate.sync_group_instruments()?;
+        candidate.sync_combined_automation()?;
         candidate.validate_serial_units()?;
         candidate.validate_source_bindings()?;
         candidate.validate_track_hierarchy()?;
@@ -275,6 +276,7 @@ fn validate_and_diff_candidate(
                 candidate.validate_aliases()?;
             }
             candidate.sync_group_instruments()?;
+            candidate.sync_combined_automation()?;
             candidate.validate_serial_units()?;
             candidate.validate_source_bindings()?;
             candidate.validate_track_hierarchy()?;

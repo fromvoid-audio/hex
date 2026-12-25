@@ -161,6 +161,7 @@ put an instrument on a group and every midi track inside plays it, so several tr
 - in a group within a group, tracks play the nearest instrument above them.
 - select a track inside to see which group it plays. click that label to open the group's devices.
 - bouncing a track inside prints its notes through the group's instrument. the group's effects stay live.
+- each track inside can automate the group's devices. see [automation inside a group](#automation-inside-a-group).
 
 ## return tracks
 
@@ -398,6 +399,16 @@ press `a` to show automation. `shift+a` shows every lane in use. click a device 
 - `h` switches the selected points between curve and step.
 - drag across empty space to select a range. drag its handles to scale or stretch the curve, or press `0` to simplify it.
 - select points and click the value in the status bar to type an exact number.
+
+## automation inside a group
+
+tracks that play a group's instrument can each have their own lanes for the group's devices. right-click the track's header, choose **automatable parameters…** and pick one.
+
+- these lanes are offsets. the centre line changes nothing, above it turns the control up and below it turns the control down.
+- offsets from all tracks add up on top of the group's own curve, or on top of the knob if there is none. the sum stops at the ends of the control's range.
+- switches, menus and plug-in parameters cannot add up. they follow the group's own curve, or else the topmost track that has one.
+- the group's lane shows both: the bold line is what plays, the thin line is the group's own curve, and the shade between them is what the tracks change.
+- recorded moves always go to the group's own curve.
 
 ## recording
 

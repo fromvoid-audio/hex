@@ -64,7 +64,7 @@ impl ChainCustody {
                             if target.provider_parameter().is_some()
                     )
                 }) && !device
-                    .automation()
+                    .playback_automation()
                     .iter()
                     .any(|lane| lane.target.provider_parameter().is_some())
                     && !native_input.is_some_and(|input| {
@@ -495,12 +495,12 @@ impl ChainCustody {
             .iter()
             .map(|device| {
                 let provider = device
-                    .automation().iter()
+                    .playback_automation().iter()
                     .filter(|lane| !lane.target.is_host())
                     .count();
                 hex_lattice::PreparedParameterAutomation::quoted_construction_overlap_bytes_with_host(
                     provider,
-                    device.automation().len().checked_sub(provider)?,
+                    device.playback_automation().len().checked_sub(provider)?,
                     device
                         .reading_automation()
                         .try_fold(0usize, |sum, lane| sum.checked_add(lane.point_count()))?,

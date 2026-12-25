@@ -286,7 +286,11 @@ fn prepare_source_effect_suffix_with_input(
     {
         return Err(Invalid("foreign source effects are not supported"));
     }
-    if source.receiver().is_none() && suffix.iter().any(|device| !device.automation().is_empty()) {
+    if source.receiver().is_none()
+        && suffix
+            .iter()
+            .any(|device| !device.playback_automation().is_empty())
+    {
         return Err(Invalid(
             "source effect automation requires a bound receiver",
         ));
@@ -415,7 +419,7 @@ fn can_reuse_unchanged_native_instance(
         && old_device.parent() == new_device.parent()
         && old_device.bypassed() == new_device.bypassed()
         && old_device.state() == new_device.state()
-        && old_device.automation() == new_device.automation()
+        && old_device.playback_automation() == new_device.playback_automation()
         && old_device.modulation() == new_device.modulation()
         && old_bypassed == new_bypassed
         && old_bypass_override == new_bypass_override
@@ -544,7 +548,7 @@ pub(crate) fn compile_effect_devices_reusing_previous(
         let prepared_state = registry
             .prepare_instance_state_for_runtime(identity, device.state(), context)
             .map_err(|_| Invalid("native device state is unsupported or malformed"))?;
-        let has_vst3_lane = device.automation().iter().any(|lane| {
+        let has_vst3_lane = device.playback_automation().iter().any(|lane| {
             matches!(
                 lane.target,
                 hex_lattice_contract::DeviceAutomationTarget::Vst3 { .. }

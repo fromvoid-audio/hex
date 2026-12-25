@@ -83,11 +83,11 @@ pub(crate) fn construction_bytes(
         .flat_map(|source| source.post_instrument_effects())
         .try_fold(recipes, |bytes, device| {
             let (retained, temporary) = crate::device_modulation::EffectModulation::quote(device)?;
-            let provider = device.automation().iter().filter(|lane| !lane.target.is_host()).count();
+            let provider = device.playback_automation().iter().filter(|lane| !lane.target.is_host()).count();
             let automation = crate::device_automation::quote_with_input(device, input).ok()?;
             let staging = hex_lattice::PreparedParameterAutomation::quoted_construction_overlap_bytes_with_host(
                 provider,
-                device.automation().len().checked_sub(provider)?,
+                device.playback_automation().len().checked_sub(provider)?,
                 device.reading_automation().try_fold(0usize, |sum, lane| sum.checked_add(lane.point_count()))?,
             )?.checked_add(crate::device_automation::input_construction_growth_overlap(device, input).ok()?)?;
             bytes.checked_add(retained)?.checked_add(temporary)?.checked_add(automation)?.checked_add(staging)

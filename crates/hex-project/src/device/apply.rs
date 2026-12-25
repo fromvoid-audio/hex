@@ -446,6 +446,7 @@ fn insert_instrument(
     let binding = project.register_instrument(
         name,
         Device {
+            combined_automation: None,
             modulation: Default::default(),
             parent: None,
             automation: Vec::new(),
@@ -531,6 +532,7 @@ fn insert_in_section(
     target.devices.insert(
         index,
         Device {
+            combined_automation: None,
             modulation: Default::default(),
             parent: None,
             automation: Vec::new(),

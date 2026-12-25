@@ -54,6 +54,7 @@ fn stamped_lane_edits_preserve_base_value_and_refuse_stale_queued_requests() {
         outgoing: AutomationInterpolation::Linear,
     }];
     let request = |revision, generation, points| Request::DeviceAutomation {
+        track: None,
         project_generation: generation,
         revision,
         device,
@@ -200,6 +201,7 @@ fn provider_and_host_targets_coexist_clear_undo_and_save_reopen_without_base_edi
     ] {
         service
             .submit(Request::DeviceAutomation {
+                track: None,
                 project_generation: 0,
                 revision: current.state.revision,
                 device,
@@ -219,6 +221,7 @@ fn provider_and_host_targets_coexist_clear_undo_and_save_reopen_without_base_edi
     assert_eq!(authored.device(device).unwrap().automation().len(), 3);
     service
         .submit(Request::DeviceAutomation {
+            track: None,
             project_generation: 0,
             revision: current.state.revision,
             device,
@@ -304,6 +307,7 @@ fn actual_source_owner_and_valid_foreign_envelope_do_not_gain_native_host_capabi
         .id();
     service
         .submit(Request::DeviceAutomation {
+            track: None,
             project_generation: 0,
             revision: source.state.revision,
             device,

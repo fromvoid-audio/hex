@@ -429,7 +429,7 @@ impl SharedAnalyticContextTable {
             );
             prepared_instruments.insert(device.id(), Arc::clone(&prepared));
             if prepared.prefers_mutable_continuation()
-                || !device.automation().is_empty()
+                || !device.playback_automation().is_empty()
                 || !device.modulation().is_empty()
                 || previous.is_some_and(|old| {
                     old.mutable_continuations

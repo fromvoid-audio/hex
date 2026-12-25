@@ -30,6 +30,7 @@ fn unassigned_source_panel_does_not_create_track_automation_lanes() {
         class: NativeDeviceClass::Instrument,
         provider: Some(device.state().type_id()),
         vst3_class: None,
+        inside: None,
     };
     assert!(target.identity_current(project, 0).is_none());
 }

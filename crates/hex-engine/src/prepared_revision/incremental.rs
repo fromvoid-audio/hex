@@ -460,7 +460,7 @@ fn native_effect_states_or_automation_changed(old: &[Device], new: &[Device]) ->
         // effective bypass power and bypass overrides on foreign children stay
         // unchanged; pure state/comparison edits (e.g. A/B switches) preserve it.
         if has_foreign
-            && (a.bypassed() != b.bypassed() || a.automation() != b.automation())
+            && (a.bypassed() != b.bypassed() || a.playback_automation() != b.playback_automation())
             && old.iter().any(|child| child.parent() == Some(a.id()))
         {
             return false;

@@ -81,6 +81,15 @@ impl CapturedRowAutomation {
 /// loops when pasting short non-empty automation clips into huge time ranges.
 const MAX_TILED_AUTOMATION_REPEATS: u64 = 4_096;
 
+/// The source whose automation moves with this track. A group's instrument
+/// moves with the group, not with the tracks that play it.
+fn own_source(project: &Project, track: TrackId) -> Option<SourceId> {
+    project
+        .track(track)
+        .and_then(crate::Track::source_id)
+        .filter(|_| project.group_instrument_owner(track).is_none())
+}
+
 fn frame_range_to_beats(
     project: &Project,
     start_frame: u64,
@@ -150,9 +159,18 @@ pub(crate) fn capture_range_automation(
         }
         let mut devices = BTreeMap::new();
         for device in track.owned_devices() {
-            capture_device_automation(device, start, end, &mut devices)?;
+            capture_device_automation(device.id(), device.automation(), start, end, &mut devices)?;
         }
-        capture_native_source_automation(project, track.source_id(), start, end, &mut devices)?;
+        for entry in track.group_device_automation() {
+            capture_device_automation(entry.device, &entry.lanes, start, end, &mut devices)?;
+        }
+        capture_native_source_automation(
+            project,
+            own_source(project, track_id),
+            start,
+            end,
+            &mut devices,
+        )?;
         captured_rows.push(CapturedRowAutomation {
             source_track: track_id,
             gain,
@@ -182,7 +200,8 @@ pub(crate) fn clear_range_automation(
     };
     let mut seen_sources = BTreeSet::<SourceId>::new();
     for &track_id in rows {
-        let source_id = {
+        let source_id = own_source(project, track_id);
+        {
             let track = project.track_mut(track_id)?;
             let fallback_gain = track.gain;
             if !track.gain_lane.base().is_empty() || !track.gain_lane.spans().is_empty() {
@@ -209,10 +228,13 @@ pub(crate) fn clear_range_automation(
             }
             track.send_lanes = next_sends;
             for device in track.owned_devices_mut() {
-                clear_device_automation(device, start, end)?;
+                clear_device_automation(&mut device.automation, start, end)?;
             }
-            track.source_id()
-        };
+            for entry in &mut track.group_device_automation {
+                clear_device_automation(&mut entry.lanes, start, end)?;
+            }
+            track.prune_group_device_automation();
+        }
         clear_native_source_automation(project, source_id, start, end, &mut seen_sources)?;
     }
     validate_project_automation_budgets(project)
@@ -369,7 +391,8 @@ pub(crate) fn insert_gap_automation(
     let gap_raw = end_beat.raw() - at_beat.raw();
     let mut seen_sources = BTreeSet::<SourceId>::new();
     for &track_id in rows {
-        let source_id = {
+        let source_id = own_source(project, track_id);
+        {
             let track = project.track_mut(track_id)?;
             let fallback_gain = track.gain;
             if !track.gain_lane.base().is_empty() || !track.gain_lane.spans().is_empty() {
@@ -401,10 +424,12 @@ pub(crate) fn insert_gap_automation(
                 )?;
             }
             for device in track.owned_devices_mut() {
-                insert_gap_device_automation(device, at_beat, gap_raw)?;
+                insert_gap_device_automation(&mut device.automation, at_beat, gap_raw)?;
             }
-            track.source_id()
-        };
+            for entry in &mut track.group_device_automation {
+                insert_gap_device_automation(&mut entry.lanes, at_beat, gap_raw)?;
+            }
+        }
         insert_gap_native_source_automation(
             project,
             source_id,
@@ -427,7 +452,13 @@ fn overwrite_single_row(
 ) -> Result<(), Invalid> {
     let same_track = track_id == captured_row.source_track;
     let valid_returns: BTreeSet<ReturnId> = project.returns.iter().map(|bus| bus.id).collect();
-    let source_id = {
+    let source_id = own_source(project, track_id);
+    let played: BTreeSet<DeviceId> = project
+        .group_instrument_owner(track_id)
+        .into_iter()
+        .flat_map(|group| project.group_devices(group).map(crate::Device::id))
+        .collect();
+    {
         let track = project.track_mut(track_id)?;
         let fallback_gain = track.gain;
         if !track.gain_lane.base().is_empty()
@@ -477,16 +508,29 @@ fn overwrite_single_row(
         )?;
         for device in track.owned_devices_mut() {
             overwrite_device_automation(
-                device,
-                captured_row.devices.get(&device.id()),
+                &mut device.automation,
+                captured_row.devices.get(&device.id),
                 same_track,
                 src_len_raw,
                 dst_start,
                 dst_end,
             )?;
         }
-        track.source_id()
-    };
+        for &device in captured_row.devices.keys().filter(|id| played.contains(id)) {
+            track.group_device_entry(device);
+        }
+        for entry in &mut track.group_device_automation {
+            overwrite_device_automation(
+                &mut entry.lanes,
+                captured_row.devices.get(&entry.device),
+                same_track,
+                src_len_raw,
+                dst_start,
+                dst_end,
+            )?;
+        }
+        track.prune_group_device_automation();
+    }
     overwrite_native_source_automation(
         project,
         source_id,

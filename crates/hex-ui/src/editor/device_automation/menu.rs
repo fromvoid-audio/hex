@@ -83,6 +83,7 @@ impl EditorView {
         let mut actions = self.parameter_automation_actions(entry);
         actions.extend(arm);
         if let Owner::Track(track) = owner
+            && target.inside.is_none()
             && kind.provider_parameter().is_some()
             && let Some(state) = &self.state
         {
@@ -252,7 +253,7 @@ impl EditorView {
                 .into_iter()
                 .map(|(label, action)| MenuItem {
                     label,
-                    checked: matches!(&action, Action::Show(entry, _) if self.state.as_ref().is_some_and(|state| state.project.device(entry.target.device).and_then(|device| device.automation_target(entry.target.kind)).is_some())),
+                    checked: matches!(&action, Action::Show(entry, _) if self.state.as_ref().is_some_and(|state| entry.target.lane(&state.project).is_some())),
                     swatch: None,
                     action: crate::editor::context_menu::EditorContextAction::Automation(action),
                 })

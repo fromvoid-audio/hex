@@ -236,6 +236,7 @@ fn delayed_effect_automation_follows_the_source_clock_at_a_live_tempo_cut() {
     let authored = super::automation::edit_with_running_callback(
         &mut h,
         Request::DeviceAutomation {
+            track: None,
             project_generation: context.project_generation,
             revision: context.editor_revision,
             device,

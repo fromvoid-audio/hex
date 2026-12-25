@@ -139,6 +139,7 @@ impl Project {
             section.linked_scene = None;
         }
         snapshot.reference_track = None;
+        self.flatten_group_device_automation(&mut snapshot);
         snapshot
     }
 
@@ -225,6 +226,22 @@ impl Project {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
+            group_device_automation: {
+                let mut entries: Vec<_> = tracks
+                    .iter()
+                    .flat_map(|track| {
+                        track.group_device_automation.iter().map(|entry| {
+                            crate::TrackDeviceAutomationSnapshot {
+                                track: track.id.0,
+                                device: entry.device.value(),
+                                lanes: entry.lanes.clone(),
+                            }
+                        })
+                    })
+                    .collect();
+                entries.sort_by_key(|entry| (entry.track, entry.device));
+                entries
+            },
             mixer_automation: {
                 let mut entries: Vec<_> = tracks
                     .iter()

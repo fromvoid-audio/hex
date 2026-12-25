@@ -262,6 +262,7 @@ fn signed_vst3_rows_admit_only_matching_arrangement_lane_edits() {
         ),
     ];
     let edit = |revision, vst3_class, points| Request::DeviceAutomation {
+        track: None,
         project_generation: metadata.context.project_generation,
         revision,
         device,
@@ -417,6 +418,7 @@ fn signed_vst3_rows_admit_only_matching_arrangement_lane_edits() {
         changed[0].value = AutomationValue::new(0.75).unwrap();
         h.service.audition_arrangement_automation(Some(
             hex_session::service::ArrangementAutomationAudition {
+                track: None,
                 context: source.context,
                 device,
                 target,
@@ -508,6 +510,7 @@ fn eq_creation_commits_and_cancels_after_vst3_worker_receives_the_preview() {
     let authored = edit_with_running_callback(
         &mut h,
         Request::DeviceAutomation {
+            track: None,
             project_generation: generation,
             revision: accepted.state.revision,
             device: plugin,

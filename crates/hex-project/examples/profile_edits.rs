@@ -71,6 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),
         aliases: Default::default(),
+        group_device_automation: Vec::new(),
         native_sources: Vec::new(),
         arrangement_sections: Vec::new(),
         auto_first_section: Default::default(),

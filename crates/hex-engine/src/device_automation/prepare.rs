@@ -47,7 +47,7 @@ pub(crate) fn input_and_external_growth_overlap(
 ) -> Result<usize, crate::AudioStorageError> {
     let (provider, host, _, added_external) = counts_with_external(device, input, external)?;
     if added_external
-        || device.automation().iter().any(|lane| {
+        || device.playback_automation().iter().any(|lane| {
             !lane.is_reading() && !matches!(lane.target, DeviceAutomationTarget::Vst3 { .. })
         })
     {
@@ -124,7 +124,7 @@ fn counts_with_external(
             return Err(crate::AudioStorageError::SourceMismatch);
         }
         if device
-            .automation()
+            .playback_automation()
             .iter()
             .any(|lane| lane.target == target.target)
             || (live_fallback
@@ -159,7 +159,7 @@ fn input_needs_provider_fallback(
     }
     Ok(input.target.provider_parameter().is_some()
         && !device
-            .automation()
+            .playback_automation()
             .iter()
             .any(|lane| lane.target == input.target))
 }
@@ -180,7 +180,7 @@ fn prepared_counts(
     // Foreign programs retain their separate preflight/representation. Native
     // and host metadata remains eligible even while its authored data is muted.
     let eligible = || {
-        device.automation().iter().filter(|lane| {
+        device.playback_automation().iter().filter(|lane| {
             lane.is_reading() || !matches!(lane.target, DeviceAutomationTarget::Vst3 { .. })
         })
     };
@@ -301,7 +301,11 @@ fn prepare_with_reading_routes(
     // Reading selects values; retained targets keep the same prepared family,
     // latency and resource promise through Base/Authored changes. Existing
     // base-fallback slots hold metadata without points, a clock or a live arm.
-    for lane in device.automation().iter().filter(|lane| !lane.is_reading()) {
+    for lane in device
+        .playback_automation()
+        .iter()
+        .filter(|lane| !lane.is_reading())
+    {
         match lane.target {
             DeviceAutomationTarget::Parameter(parameter) => {
                 let (descriptor, semantics) = provider_description(device, registry, parameter)?;
@@ -600,7 +604,7 @@ pub(crate) fn prepare_host_bypass_only(
     device: &hex_project::Device,
 ) -> Result<Option<hex_lattice::PreparedParameterAutomation>, Invalid> {
     let Some(lane) = device
-        .automation_target(DeviceAutomationTarget::HostBypass)
+        .playback_automation_target(DeviceAutomationTarget::HostBypass)
         .filter(|lane| lane.is_reading())
     else {
         return Ok(None);
@@ -674,7 +678,7 @@ fn prepare_envelopes_with_registry(
         (!foreign_preflighted || !matches!(lane.target, DeviceAutomationTarget::Vst3 { .. }))
             && (!skip_own_bypass || lane.target != DeviceAutomationTarget::HostBypass)
     };
-    if !device.automation().iter().any(|lane| local(&lane)) && merged_bypass.is_none() {
+    if !device.playback_automation().iter().any(|lane| local(&lane)) && merged_bypass.is_none() {
         return Ok(Default::default());
     }
     let needs_provider_definition = device
@@ -723,7 +727,7 @@ fn prepare_envelopes_with_registry(
     let mut cached_descriptors: Option<
         std::borrow::Cow<'static, [hex_lattice_contract::ParameterDescriptor]>,
     > = None;
-    for lane in device.automation().iter().filter(local) {
+    for lane in device.playback_automation().iter().filter(local) {
         if !target_supported(registry, device.state(), lane.target) {
             return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED));
         }

@@ -783,6 +783,8 @@ impl ArrangementVariationAudition {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArrangementAutomationAudition {
     pub context: hex_engine::AudioSourceContext,
+    /// The track inside a group whose own lane this is.
+    pub track: Option<hex_project::TrackId>,
     pub device: hex_project::DeviceId,
     pub target: hex_lattice_contract::DeviceAutomationTarget,
     pub vst3_class: Option<[u8; 16]>,

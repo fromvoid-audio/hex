@@ -92,7 +92,8 @@ impl VerifiedDeviceParameterSource {
             if before.state().type_id() != after.state().type_id()
                 || before.state().asset_references() != after.state().asset_references()
                 || preview.state.project.device(device).is_none_or(|shown| {
-                    shown.state() != after.state() || shown.automation() != after.automation()
+                    shown.state() != after.state()
+                        || shown.playback_automation() != after.playback_automation()
                 })
             {
                 return Err(SessionError::Invalid(

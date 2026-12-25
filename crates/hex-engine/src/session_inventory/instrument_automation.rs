@@ -71,7 +71,7 @@ pub(super) fn construction_bytes(
         .filter(|track| track.receives_source_audio())
     {
         let Some(device) = track.instrument().filter(|device| {
-            (!device.automation().is_empty()
+            (!device.playback_automation().is_empty()
                 || !device.modulation().is_empty()
                 || armed_parameter(device, native_input).is_some())
                 && !crate::compile::is_vst3_instrument(device)
@@ -88,7 +88,7 @@ pub(super) fn construction_bytes(
 
 #[cfg(test)]
 pub(super) fn quote(device: &hex_project::Device) -> Result<(usize, usize), Invalid> {
-    quote_lanes(device.automation(), None, &[])
+    quote_lanes(device.playback_automation(), None, &[])
 }
 
 fn armed_parameter(
@@ -210,7 +210,7 @@ pub(super) fn prepare(
     prepare_lanes(
         device.id(),
         device.state(),
-        device.automation(),
+        device.playback_automation(),
         definition,
         factory,
     )
@@ -475,7 +475,7 @@ pub(super) fn prepare_for_receiver(
     let external = external_parameters(device, external_inputs);
     if !track.receives_source_audio()
         || crate::native_device_resources::device_has_offline_asset(project, device.state())
-        || device.automation().is_empty()
+        || device.playback_automation().is_empty()
             && armed.is_none()
             && external.is_empty()
             && device.modulation().is_empty()
@@ -490,7 +490,7 @@ pub(super) fn prepare_for_receiver(
     let mut program = prepare_lanes_with_input(
         device.id(),
         device.state(),
-        device.automation(),
+        device.playback_automation(),
         definition,
         factory,
         armed,
@@ -534,7 +534,7 @@ fn quote_with_modulation(
     armed: Option<hex_lattice_contract::ParameterId>,
     external: &[hex_lattice_contract::ParameterId],
 ) -> Result<(usize, usize), Invalid> {
-    let (retained, overlap) = quote_lanes(device.automation(), armed, external)?;
+    let (retained, overlap) = quote_lanes(device.playback_automation(), armed, external)?;
     let (modulation, staging) =
         EffectModulation::quote(device).ok_or(Invalid("instrument modulation storage overflow"))?;
     Ok((

@@ -510,6 +510,8 @@ pub enum Request {
     DeviceAutomation {
         project_generation: u64,
         revision: u64,
+        /// Edit this track's own lane for a device of the group it plays.
+        track: Option<hex_project::TrackId>,
         device: hex_project::DeviceId,
         target: hex_lattice_contract::DeviceAutomationTarget,
         vst3_class: Option<[u8; 16]>,

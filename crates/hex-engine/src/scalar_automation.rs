@@ -51,7 +51,7 @@ pub(crate) fn validate_source(
     // binding rather than silently play over an existing manual override.
     if project
         .device(binding.device)
-        .and_then(|device| device.automation_target(binding.target))
+        .and_then(|device| device.playback_automation_target(binding.target))
         .is_some_and(|lane| !lane.is_reading())
     {
         return Err(Invalid("recorded automation target is manually overridden"));

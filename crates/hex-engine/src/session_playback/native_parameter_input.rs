@@ -1128,7 +1128,7 @@ pub(super) mod tests {
                         .devices()
                         .iter()
                         .chain(editor.project().main_devices())
-                        .all(|device| device.automation().is_empty())
+                        .all(|device| device.playback_automation().is_empty())
                 );
             }
         }

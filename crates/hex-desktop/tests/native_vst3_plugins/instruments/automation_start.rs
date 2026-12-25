@@ -33,6 +33,7 @@ pub(super) fn verify(
     let row = rows.iter().find(|row| row.id == 7).unwrap();
     let target = DeviceAutomationTarget::Vst3 { parameter: row.id };
     let edit = |revision, points| Request::DeviceAutomation {
+        track: None,
         project_generation: context.project_generation,
         revision,
         device,

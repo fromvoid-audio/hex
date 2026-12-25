@@ -146,7 +146,7 @@ pub fn project_source_utility_matrix_edit_supported(
         && effect_location_supported(project, location)
         && device.state().type_id() == hex_devices::utility::UTILITY_TYPE_ID
         && !device.bypassed()
-        && device.automation().is_empty()
+        && device.playback_automation().is_empty()
         && device.modulation().is_empty()
         && (!matches!(parameter, WIDTH | MID_SIDE_BALANCE)
             || matches!(

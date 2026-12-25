@@ -72,6 +72,7 @@ fn manual_read_reenable_global_and_stale_request_keep_points_and_one_undo() {
     event = send(
         &service,
         Request::DeviceAutomation {
+            track: None,
             project_generation: 0,
             revision: event.state.revision,
             device,

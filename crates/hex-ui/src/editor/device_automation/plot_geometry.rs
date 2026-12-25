@@ -305,6 +305,20 @@ pub(super) fn reduce(
     reducer.paths
 }
 
+/// The line with its first and last values held out to `left` and `right`.
+pub(super) fn hold_ends(line: &[(f32, f32)], left: f32, right: f32) -> Vec<(f32, f32)> {
+    let (Some(first), Some(last)) = (line.first(), line.last()) else {
+        return Vec::new();
+    };
+    let before = (first.0 > left).then_some((left, first.1));
+    let after = (last.0 < right).then_some((right, last.1));
+    before
+        .into_iter()
+        .chain(line.iter().copied())
+        .chain(after)
+        .collect()
+}
+
 const MAX_CURVE_DEPTH: u8 = 10;
 const CURVE_TOLERANCE_PX: f32 = 0.25;
 

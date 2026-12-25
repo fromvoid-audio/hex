@@ -105,7 +105,7 @@ pub(crate) fn prepare_source_instruments_with_cache(
             None
         };
         if let Some(factory) = mutable_runtime.as_mut() {
-            for lane in device.automation() {
+            for lane in device.playback_automation() {
                 if let Some(parameter) = lane.target.provider_parameter() {
                     factory.configure_modulation_target(parameter);
                 }

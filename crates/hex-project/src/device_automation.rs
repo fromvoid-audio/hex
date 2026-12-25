@@ -273,6 +273,11 @@ pub(crate) fn base_sample(
     sample_on_scale(target, points, beat, incoming, AutomationScale::IDENTITY)
 }
 
+/// The recorded value in charge at `beat`, if a touch covers it.
+pub(crate) fn touch_value(lane: &DeviceAutomation, beat: BeatTime) -> Option<AutomationValue> {
+    touch::value_at(&lane.touch, beat)
+}
+
 pub(crate) fn target_scale(
     target: DeviceAutomationTarget,
     provider: AutomationScale,
@@ -293,6 +298,26 @@ fn sample_on_scale(
     incoming: bool,
     scale: AutomationScale,
 ) -> Option<(AutomationValue, AutomationInterpolation)> {
+    if target == DeviceAutomationTarget::HostBypass {
+        let held = points.first()?;
+        let next = if incoming {
+            points.partition_point(|point| point.beat < beat)
+        } else {
+            points.partition_point(|point| point.beat <= beat)
+        };
+        let held = next.checked_sub(1).map_or(held, |index| &points[index]);
+        return Some((held.value, AutomationInterpolation::Step));
+    }
+    sample_on_provider_scale(points, beat, incoming, target_scale(target, scale))
+}
+
+/// The scale a lane already resolved, without a target's own rules.
+pub(crate) fn sample_on_provider_scale(
+    points: &[AutomationPoint],
+    beat: BeatTime,
+    incoming: bool,
+    scale: AutomationScale,
+) -> Option<(AutomationValue, AutomationInterpolation)> {
     let first = points.first()?;
     let next = if incoming {
         points.partition_point(|point| point.beat < beat)
@@ -303,9 +328,6 @@ fn sample_on_scale(
         return Some((first.value, AutomationInterpolation::Step));
     }
     let left = &points[next - 1];
-    if target == DeviceAutomationTarget::HostBypass {
-        return Some((left.value, AutomationInterpolation::Step));
-    }
     if beat == left.beat {
         return Some((left.value, left.outgoing));
     }
@@ -325,7 +347,7 @@ fn sample_on_scale(
         f64::from(left.value.get()),
         f64::from(right.value.get()),
         fraction,
-        target_scale(target, scale),
+        scale,
     ) as f32)
     .ok()?;
     Some((value, left.outgoing))
@@ -336,7 +358,10 @@ pub fn validate_device_automation(lanes: &[DeviceAutomation]) -> Result<(), Inva
     validate_inventory(lanes, &mut remaining)
 }
 
-fn validate_inventory(lanes: &[DeviceAutomation], remaining: &mut usize) -> Result<(), Invalid> {
+pub(crate) fn validate_inventory(
+    lanes: &[DeviceAutomation],
+    remaining: &mut usize,
+) -> Result<(), Invalid> {
     charge_inventory(remaining, lanes)?;
     let mut previous = None;
     for lane in lanes {
@@ -439,7 +464,9 @@ impl Device {
     /// Only the selected playback envelopes. Authored inventory and budgets
     /// still include overridden lanes, whose points remain editable and saved.
     pub fn reading_automation(&self) -> impl Iterator<Item = &DeviceAutomation> + Clone {
-        self.automation.iter().filter(|lane| lane.is_reading())
+        self.playback_automation()
+            .iter()
+            .filter(|lane| lane.is_reading())
     }
     pub fn automation(&self) -> &[DeviceAutomation] {
         &self.automation
@@ -465,7 +492,7 @@ impl Device {
     /// True when this device has an authored `HostBypass` automation lane
     /// currently reading its envelope rather than the static `bypassed` toggle.
     pub fn has_reading_host_bypass_automation(&self) -> bool {
-        self.automation_target(DeviceAutomationTarget::HostBypass)
+        self.playback_automation_target(DeviceAutomationTarget::HostBypass)
             .is_some_and(DeviceAutomation::is_reading)
     }
 }
@@ -565,6 +592,7 @@ impl Project {
         })
     }
     pub(crate) fn validate_device_automation(&self) -> Result<(), Invalid> {
+        self.validate_group_device_automation()?;
         if self.native_sources.iter().any(|source| {
             source.devices().any(|device| {
                 device.automation().iter().any(|lane| {

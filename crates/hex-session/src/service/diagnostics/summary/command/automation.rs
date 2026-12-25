@@ -60,6 +60,14 @@ pub(super) fn automation_command(value: &AutomationCommand) -> Description {
         } => {
             describe!("replace_device_automation_target"; ["device" => device.value(), "target" => target, "points_count" => points.len()]; omitted="")
         }
+        AutomationCommand::ReplaceGroupDeviceAutomation {
+            track,
+            device,
+            target,
+            points,
+        } => {
+            describe!("replace_group_device_automation"; ["track" => track.value(), "device" => device.value(), "target" => target, "points_count" => points.len()]; omitted="")
+        }
         AutomationCommand::ReplaceDeviceAutomation {
             device,
             parameter,

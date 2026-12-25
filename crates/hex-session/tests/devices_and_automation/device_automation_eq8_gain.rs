@@ -54,6 +54,7 @@ fn eq8_routing_lane_edits_preserve_base_value_history_and_refuse_stale_requests(
         outgoing: AutomationInterpolation::Step,
     }];
     let request = |revision, generation, points| Request::DeviceAutomation {
+        track: None,
         project_generation: generation,
         revision,
         device,

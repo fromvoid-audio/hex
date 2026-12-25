@@ -1,5 +1,6 @@
 //! Device automation lane collection, point/range selection, pointer draft,
 //! pending edit receipt state, and context-menu action enum.
+use super::model::inside_group;
 use super::*;
 
 #[derive(Clone)]
@@ -256,10 +257,8 @@ impl Lanes {
         if used_only {
             self.extra.retain(|entry| {
                 resolved_owner.is_some_and(|owner| entry.target.owner != owner)
-                    || project
-                        .device(entry.target.device)
-                        .and_then(|device| device.automation_target(entry.target.kind))
-                        .is_some()
+                    || entry.target.lane(project).is_some()
+                    || entry.target.is_changed_by_tracks(project)
             });
         }
         let owners = match resolved_owner {
@@ -291,7 +290,9 @@ impl Lanes {
                     track.source_id().is_some() && !track.receives_source_audio()
                 }));
             for (device, _) in devices(project, owner) {
-                if skip_shared_source
+                let inside = inside_group(project, owner, device.id());
+                if inside.is_none()
+                    && skip_shared_source
                     && project
                         .device_location(device.id())
                         .is_some_and(|location| {
@@ -300,7 +301,16 @@ impl Lanes {
                 {
                     continue;
                 }
-                let authored = device.automation().iter().filter_map(|lane| {
+                let lanes = match inside.and_then(|track| project.track(track)) {
+                    Some(track) => track
+                        .group_device_automation()
+                        .iter()
+                        .find(|entry| entry.device == device.id())
+                        .map_or(&[][..], |entry| entry.lanes.as_slice()),
+                    // Includes controls that only tracks inside the group change.
+                    None => device.playback_automation(),
+                };
+                let authored = lanes.iter().filter_map(|lane| {
                     Entry::read(project, generation, owner, device.id(), lane.target)
                 });
                 self.extra
@@ -449,11 +459,39 @@ impl Lanes {
     ) -> &'a [AutomationPoint] {
         self.preview_points(|candidate| candidate == target)
             .unwrap_or_else(|| {
-                project
-                    .device(target.device)
-                    .and_then(|device| device.automation_target(target.kind))
+                target
+                    .lane(project)
                     .map_or(&[], |lane| lane.points.as_slice())
             })
+    }
+
+    /// What the group's control plays with the lanes of the tracks inside added,
+    /// following the gesture in progress on any of them.
+    pub(super) fn final_lane<'a>(
+        &self,
+        project: &'a Project,
+        target: Target,
+    ) -> Option<std::borrow::Cow<'a, DeviceAutomation>> {
+        if target.inside.is_some() {
+            return None;
+        }
+        let track = std::cell::Cell::new(None);
+        let points = self.preview_points(|candidate| {
+            let edits = candidate == target
+                || (candidate.inside.is_some()
+                    && candidate.generation == target.generation
+                    && candidate.device == target.device
+                    && candidate.kind == target.kind);
+            if edits {
+                track.set(candidate.inside);
+            }
+            edits
+        });
+        let edited = points.map(|points| hex_project::EditedLane {
+            track: track.get(),
+            points,
+        });
+        project.final_automation(target.device, target.kind, edited)
     }
 
     /// An empty preview means deletion. No preview leaves the canonical lane in charge.
@@ -465,7 +503,8 @@ impl Lanes {
         vst3_class: Option<[u8; 16]>,
     ) -> Option<&[AutomationPoint]> {
         self.preview_points(|target| {
-            target.generation == generation
+            target.inside.is_none()
+                && target.generation == generation
                 && target.device == device.id()
                 && target.kind == kind
                 && target.vst3_class == vst3_class

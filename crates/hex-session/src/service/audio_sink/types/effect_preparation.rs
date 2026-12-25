@@ -7,7 +7,7 @@ impl<'a> ResidentEffectPreparation<'a> {
             return None;
         };
         if !is_plugin_effect(device)
-            || !device.automation().is_empty()
+            || !device.playback_automation().is_empty()
             || !device.modulation().sources().is_empty()
             || !device.modulation().routes().is_empty()
         {
@@ -162,7 +162,7 @@ impl<'a> ResidentEffectPreparation<'a> {
             .automation_devices()
             .find(|candidate| candidate.id().value() == device && is_plugin_effect(candidate))
             .into_iter()
-            .flat_map(|device| device.automation().iter())
+            .flat_map(|device| device.playback_automation().iter())
             .filter_map(|lane| match lane.target {
                 hex_lattice_contract::DeviceAutomationTarget::Vst3 { parameter } => {
                     Some((parameter, lane.vst3_class))
@@ -433,7 +433,7 @@ pub(in crate::service) fn sole_hosted_return(
     (destination.owner() == owner
         && actual.id() == device.id()
         && played.next().is_none()
-        && device.automation().is_empty()
+        && device.playback_automation().is_empty()
         && device.modulation().sources().is_empty()
         && device.modulation().routes().is_empty())
     .then_some((owner, device))

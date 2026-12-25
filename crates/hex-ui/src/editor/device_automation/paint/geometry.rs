@@ -420,6 +420,7 @@ mod tests {
                 class: NativeDeviceClass::Effect,
                 provider: None,
                 vst3_class: None,
+                inside: None,
             },
             label: "volume".into(),
             metadata: EntryMetadata::HostGain,

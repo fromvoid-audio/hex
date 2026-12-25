@@ -250,3 +250,35 @@ fn freezing_one_track_keeps_the_mix() {
         .unwrap();
     assert_same(&song.tap(), &before);
 }
+
+#[test]
+fn a_print_keeps_the_offsets_of_tracks_that_are_not_part_of_it() {
+    use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue};
+    let mut song = song();
+    let group = song.session.project().track(song.group).unwrap();
+    let device = group.instrument().unwrap().id();
+    let plain = song.tap();
+    song.session
+        .command(Command::from(
+            hex_project::AutomationCommand::ReplaceGroupDeviceAutomation {
+                track: song.b,
+                device,
+                target: hex_lattice_contract::DeviceAutomationTarget::HostOutputGain,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.45).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
+        .unwrap();
+    let before = song.tap();
+    assert!(
+        before
+            .iter()
+            .zip(&plain)
+            .any(|(a, b)| (a[0] - b[0]).abs() > 1e-3)
+    );
+    song.bounce(BounceTarget::Track(song.a), true, BounceAdoption::NewTracks);
+    assert_same(&song.tap(), &before);
+}

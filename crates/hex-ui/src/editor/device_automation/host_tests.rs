@@ -276,7 +276,7 @@ fn plot(
     device: DeviceId,
     target: DeviceAutomationTarget,
 ) -> gpui::Bounds<Pixels> {
-    let key = TargetKey(target);
+    let key = TargetKey(target, None);
     visual
         .debug_bounds(Box::leak(
             format!("automation-plot-{}-{}-false", device.value(), key).into_boxed_str(),
@@ -289,7 +289,7 @@ pub(in crate::editor) fn dotted_lane_point(
     target: DeviceAutomationTarget,
     x: f32,
 ) -> gpui::Point<Pixels> {
-    let key = TargetKey(target);
+    let key = TargetKey(target, None);
     let selector =
         Box::leak(format!("automation-dotted-{}-{}-false", device.value(), key).into_boxed_str());
     let bounds = visual.debug_bounds(selector).unwrap();
@@ -710,6 +710,7 @@ fn moved_host_target_refusal_retires_only_its_own_receipt_without_new_history(
             }
         ))));
         assert!(view.enqueue(Request::DeviceAutomation {
+            track: None,
             project_generation: view.project_generation,
             revision,
             device,
@@ -762,6 +763,7 @@ fn explicit_equal_numeric_text_and_real_reenable_menus_preserve_curve_and_receip
         editor.update(cx, |view, cx| {
             let revision = view.state.as_ref().unwrap().revision;
             assert!(view.enqueue(Request::DeviceAutomation {
+                track: None,
                 project_generation: view.project_generation,
                 revision,
                 device,
@@ -943,6 +945,7 @@ fn inline_main_lane_reenable_button_restores_automation_without_inserting_point(
     editor.update(&mut visual, |view, _| {
         let revision = view.state.as_ref().unwrap().revision;
         assert!(view.enqueue(Request::DeviceAutomation {
+            track: None,
             project_generation: view.project_generation,
             revision,
             device,
@@ -1048,6 +1051,7 @@ fn stale_reenable_keeps_pending_selection_until_its_terminal_then_restores_canon
     editor.update(&mut visual, |view, _| {
         let revision = view.state.as_ref().unwrap().revision;
         assert!(view.enqueue(Request::DeviceAutomation {
+            track: None,
             project_generation: view.project_generation,
             revision,
             device,
@@ -1326,7 +1330,7 @@ fn lane_line_press_adds_a_point_and_drags_it_without_a_time_selection(cx: &mut T
         format!(
             "automation-plot-{}-{}-false",
             device.value(),
-            TargetKey(target)
+            TargetKey(target, None)
         )
         .into_boxed_str(),
     );
@@ -2246,6 +2250,7 @@ fn touching_an_automated_parameter_shows_its_envelope_unmoved(cx: &mut TestAppCo
     editor.update(&mut visual, |view, cx| {
         let revision = view.state.as_ref().unwrap().revision;
         assert!(view.enqueue(Request::DeviceAutomation {
+            track: None,
             project_generation: view.project_generation,
             revision,
             device,
@@ -2918,7 +2923,7 @@ fn lane_range_keyboard_edits_preserve_the_selected_clip_and_undo(cx: &mut TestAp
         format!(
             "automation-plot-{}-{}-true",
             device.value(),
-            TargetKey(other)
+            TargetKey(other, None)
         )
         .into_boxed_str(),
     );
@@ -4075,4 +4080,149 @@ fn dragging_a_new_lane_publishes_before_mouse_up_without_editing_history(cx: &mu
     assert_eq!(lane_points(&visual, editor, device, target).len(), 1);
     drop(visual);
     fixture.finish(cx);
+}
+
+#[gpui::test]
+fn a_track_inside_a_group_adds_its_own_offset_lane_to_the_groups_device(cx: &mut TestAppContext) {
+    let target = DeviceAutomationTarget::HostOutputGain;
+    let (mut visual, editor, _, track, device) = window(cx, "hex.utility", Slot::Track);
+    // Make the utility a device of a group with an instrument, around a second track.
+    let run = |visual: &mut VisualTestContext, command: Command| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(command)))
+        });
+        pump(visual, &editor);
+        editor.read_with(visual, |view, _| {
+            view.state.as_ref().unwrap().project.clone()
+        })
+    };
+    let project = run(
+        &mut visual,
+        Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+            name: "group".into(),
+        }),
+    );
+    let group = project.track(track).unwrap().parent_group().unwrap();
+    let utility = project.device(device).unwrap().state().clone();
+    run(
+        &mut visual,
+        Command::from(hex_project::DeviceCommand::RemoveDevice(device)),
+    );
+    let project = run(
+        &mut visual,
+        Command::from(hex_project::DeviceCommand::InsertInstrument {
+            track: group,
+            state: hex_project::default_instrument_state().unwrap(),
+        }),
+    );
+    assert!(project.track(group).unwrap().instrument().is_some());
+    let project = run(
+        &mut visual,
+        Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: group,
+            before: None,
+            state: utility,
+        }),
+    );
+    let device = project
+        .group_devices(group)
+        .find(|device| device.state().type_id().as_str() == Ok("hex.utility"))
+        .unwrap()
+        .id();
+    let owner = Owner::Track(track);
+    editor.update(&mut visual, |view, cx| {
+        let state = view.state.as_ref().unwrap();
+        let own = Entry::read(
+            &state.project,
+            view.project_generation,
+            Owner::Track(group),
+            device,
+            target,
+        )
+        .unwrap();
+        assert!(matches!(own.metadata, EntryMetadata::HostGain));
+        let entry = Entry::read(
+            &state.project,
+            view.project_generation,
+            owner,
+            device,
+            target,
+        )
+        .unwrap();
+        assert!(matches!(entry.metadata, EntryMetadata::Offset));
+        assert_eq!(entry.format(entry.base), "0%");
+        assert_eq!(entry.format(0.6), "+20.0%");
+        assert_ne!(entry.target.key().to_string(), own.target.key().to_string());
+        let points = vec![AutomationPoint {
+            beat: BeatTime::ZERO,
+            value: AutomationValue::new(0.6).unwrap(),
+            outgoing: AutomationInterpolation::Step,
+        }];
+        view.commit_device_automation(entry.target, points, cx);
+    });
+    pump(&mut visual, &editor);
+    editor.update(&mut visual, |view, cx| {
+        let project = view.state.as_ref().unwrap().project.clone();
+        let lane = project
+            .track(track)
+            .unwrap()
+            .group_device_lane(device, target);
+        assert_eq!(lane.unwrap().points.len(), 1);
+        let effect = project.device(device).unwrap();
+        assert!(effect.automation().is_empty());
+        assert!(effect.playback_automation_target(target).is_some());
+        // Revealing used lanes also shows what the group's control ends up playing.
+        let generation = view.project_generation;
+        let lanes = &mut view.tracks.automation_view.devices;
+        lanes.extra.clear();
+        lanes.reveal(&project, generation, None, true);
+        let shown: Vec<_> = lanes.extra.iter().map(|entry| entry.target.owner).collect();
+        assert_eq!(shown.len(), 2);
+        assert!(shown.contains(&owner) && shown.contains(&Owner::Track(group)));
+        view.tracks.automation_view.enabled = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let selector = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
+    let device = device.value();
+    visual
+        .debug_bounds(selector(format!("automation-final-{device}-host-output")))
+        .expect("the group's lane names its final curve");
+    let still = visual
+        .debug_bounds("automation-final-curve")
+        .expect("final curve painted");
+    assert_eq!(still.size.height, px(0.));
+    // Bending the offset lane moves the group's final curve before release.
+    let plot = visual
+        .debug_bounds(selector(format!(
+            "automation-plot-{device}-track-{}-host-output-false",
+            track.value()
+        )))
+        .expect("offset lane");
+    let at = |x: f32, y: f32| {
+        point(
+            plot.origin.x + plot.size.width * x,
+            plot.origin.y + plot.size.height * y,
+        )
+    };
+    visual.simulate_mouse_down(at(0.3, 26.0 / 63.0), MouseButton::Left, CMD);
+    visual.simulate_mouse_move(at(0.4, 0.8), Some(MouseButton::Left), CMD);
+    visual.run_until_parked();
+    let bent = visual.debug_bounds("automation-final-curve").unwrap();
+    assert!(bent.size.height > px(1.), "{bent:?}");
+    visual.simulate_mouse_up(at(0.4, 0.8), MouseButton::Left, CMD);
+    pump(&mut visual, &editor);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump(&mut visual, &editor);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump(&mut visual, &editor);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(!project.has_group_device_automation());
+    });
 }

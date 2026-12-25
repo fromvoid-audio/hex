@@ -8,6 +8,9 @@ impl EditorView {
     /// gestures keep their snapshot until the exact terminal installs canonical
     /// state, so the line never snaps back. Authored envelopes ignore this value.
     pub(in crate::editor) fn live_device_automation_base(&mut self, entry: &Entry) -> f32 {
+        if matches!(entry.metadata, EntryMetadata::Offset) {
+            return entry.base;
+        }
         let parameter = match entry.target.kind {
             DeviceAutomationTarget::Parameter(parameter) => parameter,
             DeviceAutomationTarget::HostInputGain => hex_engine::DEVICE_INPUT_GAIN.id,
@@ -209,10 +212,8 @@ impl EditorView {
             {
                 Some(selected)
             } else {
-                let canonical = state
-                    .project
-                    .device(target.device)
-                    .and_then(|device| device.automation_target(target.kind))
+                let canonical = target
+                    .lane(&state.project)
                     .map_or(&[][..], |lane| lane.points.as_slice());
                 Selection::new(
                     target,
@@ -248,7 +249,7 @@ impl EditorView {
         let Some(pending) = &self.tracks.automation_view.devices.pending else {
             return false;
         };
-        matches!(request, Request::DeviceAutomation { project_generation, revision, device, target, vst3_class, points } if *project_generation == pending.target.generation && *revision == pending.revision && *device == pending.target.device && *target == pending.target.kind && *vst3_class == pending.target.vst3_class && *points == pending.points)
+        matches!(request, Request::DeviceAutomation { project_generation, revision, track, device, target, vst3_class, points } if *project_generation == pending.target.generation && *revision == pending.revision && *track == pending.target.inside && *device == pending.target.device && *target == pending.target.kind && *vst3_class == pending.target.vst3_class && *points == pending.points)
     }
 
     pub(in crate::editor) fn device_automation_submitted(&mut self) {
@@ -324,9 +325,10 @@ impl EditorView {
             && pending
                 .target
                 .identity_current(&event.state.project, self.project_generation)
-                .is_some_and(|device| {
-                    let points = device
-                        .automation_target(pending.target.kind)
+                .is_some_and(|_| {
+                    let points = pending
+                        .target
+                        .lane(&event.state.project)
                         .map_or(&[][..], |lane| lane.points.as_slice());
                     points == pending.points
                 })
@@ -431,10 +433,7 @@ impl EditorView {
         {
             return;
         }
-        let canonical = state
-            .project
-            .device(target.device)
-            .and_then(|device| device.automation_target(target.kind));
+        let canonical = target.lane(&state.project);
         let unchanged = canonical.map_or(points.is_empty(), |lane| {
             lane.points == points && (!points.is_empty() || lane.touch.is_empty())
         });
@@ -455,6 +454,7 @@ impl EditorView {
         if !self.enqueue(Request::DeviceAutomation {
             project_generation: target.generation,
             revision,
+            track: target.inside,
             device: target.device,
             target: target.kind,
             vst3_class: target.vst3_class,

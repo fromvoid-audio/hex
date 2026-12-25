@@ -19,7 +19,7 @@ pub(super) fn capture_native_source_automation(
         && let Some(source) = project.native_source(source_id)
     {
         for device in source.devices() {
-            capture_device_automation(device, start, end, out)?;
+            capture_device_automation(device.id(), device.automation(), start, end, out)?;
         }
     }
     Ok(())
@@ -36,7 +36,7 @@ pub(super) fn clear_native_source_automation(
         && seen_sources.insert(source_id)
     {
         project.edit_native_source_devices(source_id, |device| {
-            clear_device_automation(device, start, end)
+            clear_device_automation(&mut device.automation, start, end)
         })?;
     }
     Ok(())
@@ -62,8 +62,8 @@ pub(super) fn overwrite_native_source_automation(
     {
         project.edit_native_source_devices(source_id, |device| {
             overwrite_device_automation(
-                device,
-                captured_devices.get(&device.id()),
+                &mut device.automation,
+                captured_devices.get(&device.id),
                 target.same_track,
                 target.src_len_raw,
                 target.dst_start,
@@ -85,7 +85,7 @@ pub(super) fn insert_gap_native_source_automation(
         && seen_sources.insert(source_id)
     {
         project.edit_native_source_devices(source_id, |device| {
-            insert_gap_device_automation(device, at_beat, gap_raw)
+            insert_gap_device_automation(&mut device.automation, at_beat, gap_raw)
         })?;
     }
     Ok(())

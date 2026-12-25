@@ -7,7 +7,7 @@ use crate::device_automation::{
     MAX_DEVICE_AUTOMATION_LANES, MAX_DEVICE_AUTOMATION_POINTS_PER_LANE,
     MAX_DEVICE_AUTOMATION_TOUCH_SPANS, base_sample, target_scale,
 };
-use crate::{BeatTime, Device, DeviceId, Invalid};
+use crate::{BeatTime, DeviceId, Invalid};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
@@ -120,16 +120,17 @@ fn slice_captured_device_points(
 }
 
 pub(super) fn capture_device_automation(
-    device: &Device,
+    device: DeviceId,
+    automation: &[DeviceAutomation],
     start: BeatTime,
     end: BeatTime,
     out: &mut BTreeMap<DeviceId, Vec<CapturedDeviceLane>>,
 ) -> Result<(), Invalid> {
-    if device.automation.is_empty() {
+    if automation.is_empty() {
         return Ok(());
     }
     let mut lanes = Vec::new();
-    for lane in &device.automation {
+    for lane in automation {
         let points = if lane.points.is_empty() {
             None
         } else {
@@ -209,7 +210,7 @@ pub(super) fn capture_device_automation(
         }
     }
     if !lanes.is_empty() {
-        out.insert(device.id(), lanes);
+        out.insert(device, lanes);
     }
     Ok(())
 }
@@ -373,14 +374,14 @@ fn clear_device_touch(
 }
 
 pub(super) fn clear_device_automation(
-    device: &mut Device,
+    automation: &mut Vec<DeviceAutomation>,
     start: BeatTime,
     end: BeatTime,
 ) -> Result<(), Invalid> {
-    if device.automation.is_empty() {
+    if automation.is_empty() {
         return Ok(());
     }
-    for lane in &mut device.automation {
+    for lane in &mut *automation {
         if !lane.points.is_empty() {
             lane.points = clear_device_points(lane.target, &lane.points, start, end)?;
         }
@@ -388,9 +389,7 @@ pub(super) fn clear_device_automation(
             lane.touch = clear_device_touch(&lane.touch, start, end)?;
         }
     }
-    device
-        .automation
-        .retain(|lane| !lane.points.is_empty() || !lane.touch.is_empty());
+    automation.retain(|lane| !lane.points.is_empty() || !lane.touch.is_empty());
     Ok(())
 }
 
@@ -579,7 +578,7 @@ fn overwrite_device_touch(
 }
 
 pub(super) fn overwrite_device_automation(
-    device: &mut Device,
+    automation: &mut Vec<DeviceAutomation>,
     captured: Option<&Vec<CapturedDeviceLane>>,
     clear_unmatched: bool,
     src_len_raw: u64,
@@ -588,12 +587,12 @@ pub(super) fn overwrite_device_automation(
 ) -> Result<(), Invalid> {
     let Some(captured_lanes) = captured else {
         if clear_unmatched {
-            clear_device_automation(device, dst_start, dst_end)?;
+            clear_device_automation(automation, dst_start, dst_end)?;
         }
         return Ok(());
     };
     let mut matched = vec![false; captured_lanes.len()];
-    for lane in &mut device.automation {
+    for lane in &mut *automation {
         let matched_lane = captured_lanes
             .iter()
             .enumerate()
@@ -626,7 +625,7 @@ pub(super) fn overwrite_device_automation(
         if matched[index] {
             continue;
         }
-        if device.automation.len() >= MAX_DEVICE_AUTOMATION_LANES {
+        if automation.len() >= MAX_DEVICE_AUTOMATION_LANES {
             return Err(Invalid("device automation lane limit reached"));
         }
         let points = match &item.points {
@@ -646,7 +645,7 @@ pub(super) fn overwrite_device_automation(
             overwrite_device_touch(&[], &item.touch, src_len_raw, dst_start, dst_end)?
         };
         if !points.is_empty() || !touch.is_empty() {
-            device.automation.push(DeviceAutomation {
+            automation.push(DeviceAutomation {
                 read_selection: item.read_selection,
                 target: item.target,
                 vst3_class: item.vst3_class,
@@ -655,19 +654,17 @@ pub(super) fn overwrite_device_automation(
             });
         }
     }
-    device
-        .automation
-        .retain(|lane| !lane.points.is_empty() || !lane.touch.is_empty());
-    device.automation.sort_by_key(|lane| lane.target);
+    automation.retain(|lane| !lane.points.is_empty() || !lane.touch.is_empty());
+    automation.sort_by_key(|lane| lane.target);
     Ok(())
 }
 
 pub(super) fn insert_gap_device_automation(
-    device: &mut Device,
+    automation: &mut Vec<DeviceAutomation>,
     at_beat: BeatTime,
     gap_raw: u64,
 ) -> Result<(), Invalid> {
-    if device.automation.is_empty() {
+    if automation.is_empty() {
         return Ok(());
     }
     let end_beat = BeatTime::from_raw(
@@ -676,7 +673,7 @@ pub(super) fn insert_gap_device_automation(
             .checked_add(gap_raw)
             .ok_or(Invalid("device automation gap overflow"))?,
     );
-    for lane in &mut device.automation {
+    for lane in &mut *automation {
         if !lane.points.is_empty() {
             let source = &lane.points;
             let split = source.partition_point(|point| point.beat < at_beat);

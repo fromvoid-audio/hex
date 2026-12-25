@@ -89,6 +89,7 @@ fn fixture() -> Result<Project, hex_project::Invalid> {
     Project::from_legacy_snapshot(Snapshot {
         automatic_track_names: Vec::new(),
         mixer_automation: Vec::new(),
+        group_device_automation: Vec::new(),
         frozen_tracks: Vec::new(),
         track_io: Vec::new(),
         scene_follow_actions: Vec::new(),

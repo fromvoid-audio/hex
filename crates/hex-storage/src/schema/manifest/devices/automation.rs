@@ -469,3 +469,50 @@ impl DeviceAutomationDto {
         })
     }
 }
+
+/// The lanes a track inside a group has for one of the group's devices.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in super::super) struct GroupDeviceAutomationDto {
+    pub(in super::super) track: u64,
+    pub(in super::super) device: u64,
+    #[serde(deserialize_with = "read_automation_lanes")]
+    lanes: Vec<DeviceAutomationDto>,
+}
+
+pub(in super::super) fn read_group_device_automation<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<GroupDeviceAutomationDto>, D::Error> {
+    bounded(d, hex_project::MAX_DEVICES)
+}
+
+impl GroupDeviceAutomationDto {
+    pub(in super::super) fn from_model(
+        track: hex_project::TrackId,
+        entry: &hex_project::TrackDeviceAutomation,
+    ) -> Result<Self, StorageError> {
+        Ok(Self {
+            track: track.value(),
+            device: entry.device.value(),
+            lanes: entry
+                .lanes
+                .iter()
+                .map(DeviceAutomationDto::from_model)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    pub(in super::super) fn into_snapshot(
+        self,
+    ) -> Result<hex_project::TrackDeviceAutomationSnapshot, StorageError> {
+        Ok(hex_project::TrackDeviceAutomationSnapshot {
+            track: self.track,
+            device: self.device,
+            lanes: self
+                .lanes
+                .into_iter()
+                .map(DeviceAutomationDto::into_model)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}

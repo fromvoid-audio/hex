@@ -124,7 +124,7 @@ fn move_command(before: &Project, after: &Project, running_hosted_effect: bool) 
                 if !has_utility_prefix
                     && prefix == retained
                     && !prefix.bypassed()
-                    && prefix.automation().is_empty()
+                    && prefix.playback_automation().is_empty()
                     && prefix.modulation().is_empty()
                     && matches!(prefix.state().type_id().as_str(), Ok("hex.utility")) =>
             {
@@ -175,7 +175,9 @@ fn solitary_move_instrument<'a>(
         _ => false,
     };
     let supported = type_id == hex_project::DEFAULT_INSTRUMENT_TYPE_ID
-        || (supported_worker && device.automation().is_empty() && device.modulation().is_empty());
+        || (supported_worker
+            && device.playback_automation().is_empty()
+            && device.modulation().is_empty());
     (supported
         && source.receiver() == Some(track.id())
         && source.devices().count() == 1
