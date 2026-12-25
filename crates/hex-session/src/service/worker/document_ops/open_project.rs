@@ -7,7 +7,7 @@ type PreparedOpen = (
     Session,
     PathBuf,
     Option<DocumentHandle>,
-    bool,
+    recovery::OpenChanges,
     resident_audio::PreparedDocumentReplacement,
 );
 
@@ -49,7 +49,7 @@ fn prepare_opened_source(
         },
         ctx.worker.media.resident_snapshot.as_ref(),
     );
-    candidate.and_then(|(candidate, base, document, dirty)| {
+    candidate.and_then(|(candidate, base, document, changes)| {
         if open_guard.is_cancelled(&ctx.worker.doc.session.shutdown) {
             return Err(PROJECT_OPEN_CANCELLED.into());
         }
@@ -67,14 +67,14 @@ fn prepare_opened_source(
             admission,
             Some(open_guard.cancel_flag()),
         ) {
-            Ok(snapshot) => Ok((candidate, base, document, dirty, snapshot)),
+            Ok(snapshot) => Ok((candidate, base, document, changes, snapshot)),
             Err(reason)
                 if !open_guard.is_cancelled(&ctx.worker.doc.session.shutdown)
                     && resident_audio::can_retry_replacement_file_backed(&candidate, &reason) =>
             {
                 drop(candidate);
                 deferred_cache.clear();
-                let (candidate, base, document, dirty) =
+                let (candidate, base, document, changes) =
                     resident_audio::open_document_with_file_backing(
                         &ctx.worker.doc.session,
                         resident_audio::OpenDocumentSpec {
@@ -106,7 +106,7 @@ fn prepare_opened_source(
                     admission,
                     Some(open_guard.cancel_flag()),
                 )?;
-                Ok((candidate, base, document, dirty, snapshot))
+                Ok((candidate, base, document, changes, snapshot))
             }
             Err(reason) => Err(reason),
         }
@@ -160,7 +160,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     &open_guard,
                     &mut deferred_cache,
                 ) {
-                    Ok((candidate, candidate_base, _document, _dirty, prepared)) => {
+                    Ok((candidate, candidate_base, _document, _changes, prepared)) => {
                         ctx.worker.doc.session = candidate;
                         resident_audio::adopt_document_snapshot(
                             &mut ctx.worker.media.resident_snapshot,
@@ -325,7 +325,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 &mut deferred_cache,
             );
             match prepared_open {
-                Ok((candidate, candidate_base, candidate_document, dirty, snapshot)) => {
+                Ok((candidate, candidate_base, candidate_document, changes, snapshot)) => {
                     ctx.worker.doc.journal = None;
                     ctx.worker.doc.session = candidate;
                     resident_audio::adopt_document_snapshot(
@@ -334,18 +334,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     );
                     ctx.worker.doc.media_base = Some(candidate_base);
                     ctx.worker.doc.document = candidate_document;
-                    ctx.worker.doc.unsaved = dirty;
+                    ctx.worker.doc.unsaved = changes.dirty;
                     ctx.outcome.canonical.project_replaced = true;
                     ctx.outcome.canonical.replacement_revision = Some(snapshot.prepared);
                     ctx.outcome.canonical.replacement_sources = Some(snapshot.sources);
-                    ctx.outcome.status = Some(
-                        if dirty {
-                            "project recovered or relinked · save to keep changes"
-                        } else {
-                            "project opened"
-                        }
-                        .into(),
-                    );
+                    ctx.outcome.status = Some(changes.status());
                     ctx.worker.io.cache_warmer.replace_batch(deferred_cache);
                 }
                 Err(reason) => {

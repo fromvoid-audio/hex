@@ -2,7 +2,35 @@
 use super::ProjectSource;
 use crate::service::*;
 
-pub(in crate::service) type OpenCandidate = (Session, PathBuf, Option<DocumentHandle>, bool);
+pub(in crate::service) type OpenCandidate = (Session, PathBuf, Option<DocumentHandle>, OpenChanges);
+
+/// How an opened project differs from the file it came from.
+#[derive(Default)]
+pub(in crate::service) struct OpenChanges {
+    /// The project holds work that its file does not.
+    pub(in crate::service) dirty: bool,
+    pub(in crate::service) shared_sources: hex_project::SharedSourceConversion,
+}
+
+impl OpenChanges {
+    pub(in crate::service) fn status(&self) -> String {
+        let mut status = String::from(if self.dirty {
+            "project recovered or relinked · save to keep changes"
+        } else {
+            "project opened"
+        });
+        if !self.shared_sources.groups.is_empty() {
+            status.push_str(" · shared instruments moved onto groups");
+        }
+        for tracks in &self.shared_sources.unconverted {
+            status.push_str(&format!(
+                " · could not move the instrument shared by {} onto a group",
+                tracks.join(", ")
+            ));
+        }
+        status
+    }
+}
 
 pub(in crate::service) fn read_source(
     source: &ProjectSource,
@@ -121,6 +149,8 @@ pub(in crate::service) fn open_source_with_file_backing(
     options: OpenSourceOptions<'_>,
 ) -> Result<OpenCandidate, String> {
     let (mut project, project_dir, document) = read_source(source)?;
+    let (converted, shared_sources) = project.with_shared_sources_on_groups();
+    project = converted;
     let dirty = (!matches!(source, ProjectSource::Template(_)) && document.is_none())
         || !relinks.is_empty();
     if !relinks.is_empty() {
@@ -157,7 +187,15 @@ pub(in crate::service) fn open_source_with_file_backing(
                     None => error,
                 }
             })?;
-    Ok((session, project_dir, document, dirty))
+    Ok((
+        session,
+        project_dir,
+        document,
+        OpenChanges {
+            dirty,
+            shared_sources,
+        },
+    ))
 }
 
 mod prepare;
@@ -304,4 +342,20 @@ pub(super) fn asset_used_as_clip_or_freeze(project: &Project, asset: hex_project
     }) || project.session_cells().iter().any(|cell| {
         matches!(cell.content(), hex_project::SessionCellContent::Audio(clip) if clip.asset() == asset)
     })
+}
+
+#[cfg(test)]
+mod changes_tests {
+    use super::OpenChanges;
+
+    #[test]
+    fn the_status_names_tracks_whose_shared_instrument_could_not_move() {
+        let mut changes = OpenChanges::default();
+        assert_eq!(changes.status(), "project opened");
+        changes.shared_sources.unconverted = vec![vec!["keys".into(), "pad".into()]];
+        assert_eq!(
+            changes.status(),
+            "project opened · could not move the instrument shared by keys, pad onto a group"
+        );
+    }
 }
