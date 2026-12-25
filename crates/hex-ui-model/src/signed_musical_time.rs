@@ -9,11 +9,13 @@ use hex_project::{audio_projection_beat, audio_projection_frame};
 pub struct SignedGridLine {
     pub frame: i128,
     pub bar_start: bool,
+    pub emphasis: GridEmphasis,
 }
 pub struct SignedRulerTick {
     pub frame: i128,
     pub label: String,
     pub bar_start: bool,
+    pub emphasis: GridEmphasis,
 }
 fn negative_step(
     project: &Project,
@@ -132,11 +134,13 @@ pub fn negative_grid_lines(
     };
     let unit = 4 * BeatTime::ONE.raw() / u64::from(point.meter().denominator());
     let bar = i128::from(unit) * i128::from(point.meter().numerator());
+    let scale = SectionScale::new(project, *point, window.length, width);
     negative_landmarks(project, window, width, grid, false)
         .into_iter()
         .map(|(raw, frame)| SignedGridLine {
             frame,
             bar_start: raw.rem_euclid(bar) == 0,
+            emphasis: scale.emphasis_at(raw),
         })
         .collect()
 }
@@ -150,6 +154,7 @@ pub fn negative_ruler_ticks(
     };
     let unit = i128::from(4 * BeatTime::ONE.raw() / u64::from(point.meter().denominator()));
     let bar_length = unit * i128::from(point.meter().numerator());
+    let scale = SectionScale::new(project, *point, window.length, width);
     negative_landmarks(project, window, width, SnapGrid::Adaptive, true)
         .into_iter()
         .map(|(raw, frame)| {
@@ -168,6 +173,7 @@ pub fn negative_ruler_ticks(
                 frame,
                 label,
                 bar_start: inside == 0,
+                emphasis: scale.emphasis_at(raw),
             }
         })
         .collect()

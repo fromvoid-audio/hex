@@ -8,9 +8,9 @@ pub struct GridBand {
     pub alternate: bool,
 }
 
-/// Build alternating background bands spanning at least four adaptive grid
-/// units, widened to the next musical level (see [`stable_band_span`]) so the
-/// zebra changes only every few zoom steps. Band indices are anchored to each
+/// Build alternating background bands of one bar, or of 4, 16, 64 … bars once
+/// the grid stops drawing single beats (see [`stable_band_span`]). A band
+/// edge therefore always sits on a bar line. Band indices are anchored to each
 /// meter segment's musical origin, so panning changes the visible subset
 /// without moving the pattern.
 pub fn adaptive_grid_bands(
@@ -68,12 +68,9 @@ pub fn adaptive_grid_bands_for_grid(
         }
         let beat_length = (4_u64 * BeatTime::ONE.raw()) / u64::from(point.meter().denominator());
         let step = resolution.step(index, *point);
-        let Some(band_span) = step
-            .checked_mul(4)
-            .and_then(|span| {
-                stable_band_span(span, beat_length, u64::from(point.meter().numerator()))
-            })
-            .filter(|span| *span > 0)
+        let Some(band_span) =
+            stable_band_span(step, beat_length, u64::from(point.meter().numerator()))
+                .filter(|span| *span > 0)
         else {
             continue;
         };
@@ -124,21 +121,21 @@ pub fn adaptive_grid_bands_for_grid(
     bands
 }
 
-/// Quantize a zebra band to the smallest musical level that holds `span`:
-/// one beat (the minimum, even at extreme zoom), one bar, then four times the
-/// previous level (4, 16, 64 … bars). In 4/4 each level is four times the
-/// last, so the pattern holds through two adaptive-grid doublings before it
-/// changes, instead of changing at every grid step.
-pub(super) fn stable_band_span(span: u64, beat_length: u64, beats_per_bar: u64) -> Option<u64> {
+/// Resolve the zebra level for a grid `step`: single bars while the grid still
+/// draws beats, then the smallest group of 4, 16, 64 … bars holding at least
+/// four grid steps. In 4/4 the pattern holds through two adaptive-grid
+/// doublings before it changes, instead of changing at every grid step.
+pub(super) fn stable_band_span(step: u64, beat_length: u64, beats_per_bar: u64) -> Option<u64> {
     if beat_length == 0 {
         return None;
     }
-    if span <= beat_length {
-        return Some(beat_length);
-    }
     let mut level = beat_length.checked_mul(beats_per_bar.max(1))?;
+    if step <= beat_length {
+        return Some(level);
+    }
+    let span = step.checked_mul(4)?;
     while level < span {
-        level = level.checked_mul(4)?;
+        level = level.checked_mul(BARS_PER_GROUP)?;
     }
     Some(level)
 }

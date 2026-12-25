@@ -489,7 +489,7 @@ pub(super) fn view(
                     })
                     .into()
                 })
-                .child(loop_grid_layer(active_theme, grid, viewport))
+                .child(loop_grid_layer(active_theme, grid, viewport, window.scale_factor()))
                 .children(shown_region.and_then(|region| {
                     loop_region_bar(active_theme, region, viewport, &state.project, bar_hovered)
                 }))
@@ -657,6 +657,7 @@ fn loop_grid_layer(
     active_theme: theme::ActiveTheme,
     lines: &[GridLine],
     viewport: Viewport,
+    scale: f32,
 ) -> Div {
     let lines = if viewport.length == 0 {
         Vec::new()
@@ -668,22 +669,16 @@ fn loop_grid_layer(
                 if offset > viewport.length {
                     return None;
                 }
+                let style =
+                    theme::grid_line_style(active_theme, line.emphasis, line.meter_marker, scale);
                 Some(
                     div()
                         .absolute()
                         .top_0()
                         .bottom_0()
                         .left(relative((offset as f64 / viewport.length as f64) as f32))
-                        .w(px(if line.meter_marker { 1.5 } else { 1.0 }))
-                        .bg(rgb(theme::color_in(
-                            active_theme,
-                            if line.meter_marker {
-                                theme::PaletteRole::Primary
-                            } else {
-                                theme::PaletteRole::Grid
-                            },
-                        )))
-                        .opacity(0.48),
+                        .w(px(style.width))
+                        .bg(style.color),
                 )
             })
             .collect()

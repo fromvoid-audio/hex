@@ -4,6 +4,7 @@ use super::{
     DeviceStyleRole, PaletteRole, ThemeSource, contrast_ratio, device_style, palette::mix,
     readable_text,
 };
+use hex_ui_model::musical_time::{GridEmphasis, GridLevel};
 
 /// Common widget palette for device panels, workspace fields and preferences.
 pub fn control_style(theme: impl ThemeSource) -> hex_widgets::ControlStyle {
@@ -169,27 +170,151 @@ pub fn locked_time_position_marker_color(theme: impl ThemeSource, blend: f32) ->
     mix(rest, peak, blend)
 }
 
-/// Neutral four-unit bands stay visible independently of the saved palette.
+/// Neutral bar stripes stay visible independently of the saved palette, and
+/// quieter than the bar lines drawn on their edges.
 pub fn time_grid_band_color(theme: impl ThemeSource, alternate: bool) -> u32 {
     let theme = theme.active_theme();
     mix(
         theme.color(PaletteRole::Background),
         theme.color(PaletteRole::Text),
-        if alternate { 0.07 } else { 0.015 },
+        if alternate { 0.06 } else { 0.015 },
     )
 }
 
-/// Stronger bar ticks retain a quieter intermediate-beat hierarchy.
-pub fn ruler_tick_color(theme: impl ThemeSource, bar_start: bool, meter_marker: bool) -> u32 {
+/// Strongest text-toward-background share a grid line can reach.
+const GRID_LINE_MAX_STRENGTH: f32 = 0.42;
+
+/// Fade from 0 for crowded landmarks to 1 for widely spaced ones. Neighboring
+/// musical ranks are 2 to 4 times apart, so they separate at every zoom.
+fn grid_spacing_fade(emphasis: GridEmphasis) -> f32 {
+    const CROWDED_PX: f32 = 16.0;
+    const OPEN_PX: f32 = 160.0;
+    ((emphasis.spacing_px as f32 - CROWDED_PX) / (OPEN_PX - CROWDED_PX)).clamp(0.0, 1.0)
+}
+
+/// Share of the text color in one grid line. Each level has its own ceiling,
+/// so a widely spaced beat never looks like a bar.
+fn grid_line_strength(emphasis: GridEmphasis) -> f32 {
+    const FAINTEST: f32 = 0.07;
+    let ceiling = match emphasis.level {
+        GridLevel::Subdivision => 0.09,
+        GridLevel::Beat => 0.17,
+        GridLevel::Bar => 0.34,
+        GridLevel::BarGroup => GRID_LINE_MAX_STRENGTH,
+    };
+    (FAINTEST + (GRID_LINE_MAX_STRENGTH - FAINTEST) * grid_spacing_fade(emphasis)).min(ceiling)
+}
+
+/// Translucent ink and width of one vertical timeline grid line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridLineStyle {
+    pub color: gpui::Hsla,
+    /// Logical width covering whole device pixels at the requested scale.
+    pub width: f32,
+}
+
+/// Bars paint thick and bright, beats thinner, subdivisions faintest. Time
+/// signature markers keep their own accent at full width.
+pub fn grid_line_style(
+    theme: impl ThemeSource,
+    emphasis: GridEmphasis,
+    meter_marker: bool,
+    scale: f32,
+) -> GridLineStyle {
     let theme = theme.active_theme();
-    if meter_marker {
-        theme.color(PaletteRole::Primary)
+    let strength = grid_line_strength(emphasis);
+    let scale = if scale.is_finite() {
+        scale.max(1.0)
     } else {
+        1.0
+    };
+    let retina = scale >= 2.0;
+    let device_px = if meter_marker || strength >= 0.3 {
+        if retina { 3.0 } else { 2.0 }
+    } else if retina && strength >= 0.1 {
+        2.0
+    } else {
+        1.0
+    };
+    let (role, opacity) = if meter_marker {
+        (PaletteRole::Primary, 0.55)
+    } else {
+        (PaletteRole::Text, strength)
+    };
+    GridLineStyle {
+        color: gpui::Hsla::from(gpui::rgb(theme.color(role))).opacity(opacity),
+        width: device_px / scale,
+    }
+}
+
+/// Opacity of the same line drawn over clip contents. The ceiling keeps
+/// waveforms, notes and names readable.
+pub fn clip_grid_line_opacity(emphasis: GridEmphasis, meter_marker: bool) -> f32 {
+    if meter_marker {
+        GRID_LINE_MAX_STRENGTH
+    } else {
+        0.1 + grid_line_strength(emphasis) * 0.32 / GRID_LINE_MAX_STRENGTH
+    }
+}
+
+/// Colors and text size of one ruler tick with its label.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RulerTickStyle {
+    pub tick: u32,
+    pub label: u32,
+    pub font_size: f32,
+}
+
+/// Uniform tick for rulers without bars and beats, such as elapsed time.
+pub fn plain_ruler_tick_style(theme: impl ThemeSource) -> RulerTickStyle {
+    let theme = theme.active_theme();
+    RulerTickStyle {
+        tick: mix(
+            theme.color(PaletteRole::Background),
+            theme.color(PaletteRole::Text),
+            0.3,
+        ),
+        label: theme.color(PaletteRole::Muted),
+        font_size: 10.0,
+    }
+}
+
+/// Large bright bar numbers, smaller dimmer beats and smallest off-beats.
+/// Bar numbers dim when crowded, leaving bar groups prominent.
+pub fn ruler_tick_style(
+    theme: impl ThemeSource,
+    emphasis: GridEmphasis,
+    meter_marker: bool,
+    accent_tick: bool,
+) -> RulerTickStyle {
+    let theme = theme.active_theme();
+    let ink = |amount| {
         mix(
             theme.color(PaletteRole::Background),
             theme.color(PaletteRole::Text),
-            if bar_start { 0.55 } else { 0.3 },
+            amount,
         )
+    };
+    let (tick, label, font_size) = if meter_marker {
+        (0.75, 1.0, 11.0)
+    } else {
+        match emphasis.level {
+            GridLevel::Subdivision => (0.2, 0.5, 8.0),
+            GridLevel::Beat => (0.32, 0.6, 9.0),
+            GridLevel::Bar | GridLevel::BarGroup => {
+                let fade = grid_spacing_fade(emphasis);
+                (0.45 + 0.3 * fade, 0.7 + 0.3 * fade, 11.0)
+            }
+        }
+    };
+    RulerTickStyle {
+        tick: if meter_marker || accent_tick {
+            theme.color(PaletteRole::Primary)
+        } else {
+            ink(tick)
+        },
+        label: ink(label),
+        font_size,
     }
 }
 

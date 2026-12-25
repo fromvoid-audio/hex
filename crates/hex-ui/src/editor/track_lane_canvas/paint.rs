@@ -508,11 +508,9 @@ impl TrackLaneCanvas {
                                 };
                                 let rect =
                                     Bounds::new(point(x, body_top), size(px(line_width), body_h));
-                                let alpha = if line.meter_marker || line.bar_start {
-                                    0.42
-                                } else {
-                                    0.24
-                                } * detail_opacity;
+                                let alpha =
+                                    theme::clip_grid_line_opacity(line.emphasis, line.meter_marker)
+                                        * detail_opacity;
                                 let color = if line.meter_marker {
                                     meter_color.opacity(alpha)
                                 } else {

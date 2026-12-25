@@ -7,30 +7,17 @@ use hex_session::service::Request;
 fn grid_lines(visual: &mut gpui::VisualTestContext) -> Vec<(i32, usize)> {
     let roll = visual.debug_bounds("midi-note-roll").unwrap();
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-    let colors: [gpui::Background; 2] = [
-        gpui::rgb(crate::theme::color_in(
-            &*visual,
-            crate::theme::PaletteRole::Grid,
-        ))
-        .into(),
-        gpui::rgb(crate::theme::color_in(
-            &*visual,
-            crate::theme::PaletteRole::Border,
-        ))
-        .into(),
-    ];
     let mut lines = visual
         .rendered_filled_quads("midi-note-roll")
         .into_iter()
-        .filter(|(b, c)| {
-            colors.contains(c)
-                && (b.size.width / scale - 1.0).abs() < 0.01
+        .filter(|(b, _)| {
+            b.size.width / scale <= 2.0
                 && (b.size.height / scale - (f32::from(roll.size.height) - 2.0)).abs() < 0.01
         })
-        .map(|(b, color)| {
+        .map(|(b, _)| {
             (
                 ((b.origin.x / scale) * 100.0).round() as i32,
-                colors.iter().position(|c| c == &color).unwrap(),
+                f64::from(b.size.width).round() as usize,
             )
         })
         .collect::<Vec<_>>();
