@@ -209,6 +209,7 @@ impl SessionPlayback {
                 cancelled_pending,
                 cancelled_pending_len,
                 restarted_midi_chase: false,
+                tail_cuts: TailCuts::default(),
                 running_audio_restart: running_restart || running_relocate,
             });
         }
@@ -309,6 +310,7 @@ impl SessionPlayback {
             cancelled_pending,
             cancelled_pending_len,
             restarted_midi_chase: false,
+            tail_cuts: TailCuts::default(),
             running_audio_restart: running_restart || running_relocate,
         })
     }

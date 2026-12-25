@@ -12,6 +12,8 @@ use super::chain_and_tail_plan::{
 };
 
 pub(in crate::session_playback) struct HandoffScratch {
+    /// Leave every detached or newly detached track tail with the predecessor.
+    pub(super) cut_tails: bool,
     pub(super) foreign_handoff: foreign_arrangement::Handoff,
     pub(super) main_pass_delay: Option<hex_lattice::MainPassDelay>,
     pub(super) timing: TimingAndContinuityPlan,
@@ -26,6 +28,7 @@ pub(in crate::session_playback) struct HandoffScratch {
 impl HandoffScratch {
     pub(in crate::session_playback) fn new_boxed() -> Box<Self> {
         Box::new(Self {
+            cut_tails: false,
             foreign_handoff: foreign_arrangement::Handoff::empty(),
             main_pass_delay: None,
             timing: TimingAndContinuityPlan::empty(),

@@ -114,6 +114,11 @@ impl Playback {
         self.complete_transport_fade();
     }
 
+    #[cfg(test)]
+    pub(crate) fn session_runtime(&self) -> Option<&crate::SessionPlayback> {
+        self.runtime.session()
+    }
+
     /// The Pause/Stop whose fade is in progress, if any.
     pub fn pending_transport_fade(&self) -> Option<PlaybackAction> {
         self.transport_fade.pending()

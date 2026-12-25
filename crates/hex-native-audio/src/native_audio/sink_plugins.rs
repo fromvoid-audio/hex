@@ -256,7 +256,7 @@ impl NativeAudioSink {
             {
                 // The queued graph can still own endpoints. Retire the output
                 // before reporting failure so it cannot later become canonical.
-                self.relinquish_output();
+                self.lose_output();
                 return Err(Error::SourceLost(
                     "vst3 edit lost audio confirmation · restart audio".into(),
                 ));

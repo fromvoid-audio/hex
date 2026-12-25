@@ -61,6 +61,17 @@ impl<'a> Transfer<'a> {
             planned_runtime_bytes,
         }
     }
+    /// Lend an untouched transfer to a plan that may refuse before journaling.
+    pub(crate) fn reborrow(&mut self) -> Transfer<'_> {
+        Transfer {
+            candidate: self.candidate,
+            previous: self.previous,
+            journal: self.journal,
+            runtime_bytes: self.runtime_bytes,
+            planned_runtime_bytes: self.planned_runtime_bytes,
+        }
+    }
+
     pub(crate) fn plan(
         &mut self,
         source: Location,

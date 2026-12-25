@@ -383,6 +383,31 @@ pub struct SessionHandoffReport {
     cancelled_pending_len: usize,
     running_audio_restart: bool,
     pub(crate) restarted_midi_chase: bool,
+    /// Ringing track tails that stayed with the predecessor.
+    pub(crate) tail_cuts: TailCuts,
+}
+
+/// When each cut tail stops being heard, in frames after the handoff. Samples
+/// already in later delay lines, such as a Main limiter, still play out first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TailCuts([Option<u32>; Self::CAPACITY]);
+
+impl TailCuts {
+    /// Distinct delays. Tracks usually share one; later ones are not smoothed.
+    pub(crate) const CAPACITY: usize = 8;
+
+    pub(crate) fn add(&mut self, delay: u32) {
+        if self.0.contains(&Some(delay)) {
+            return;
+        }
+        if let Some(free) = self.0.iter_mut().find(|slot| slot.is_none()) {
+            *free = Some(delay);
+        }
+    }
+
+    pub(crate) fn delays(self) -> impl Iterator<Item = u32> {
+        self.0.into_iter().flatten()
+    }
 }
 
 impl SessionHandoffReport {

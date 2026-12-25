@@ -103,12 +103,18 @@ impl Playback {
             .runtime
             .session_mut()
             .ok_or(PlaybackHandoffError::ActiveSessionStateCannotBeDropped)?;
-        next.inherit_candidate_groups(old, groups, handoff)
+        let report = next
+            .inherit_candidate_groups(old, groups, handoff)
             .map_err(PlaybackHandoffError::Session)?;
         self.inherit_metronome(previous);
         if confirmed_insert {
             *self.transport_fade = std::mem::take(&mut *previous.transport_fade);
             self.release_device_insert_cut();
+        } else {
+            let frames = transport_fade::fade_frames(self.sample_rate());
+            self.transport_fade
+                .continue_mix_from(&previous.transport_fade);
+            self.transport_fade.join_cut_tails(report.tail_cuts, frames);
         }
         Ok(())
     }
@@ -589,7 +595,7 @@ impl Playback {
             }
         };
         let confirmed_insert_cut = previous.transport_fade.device_insert_held();
-        let restarted_midi_chase = match (&mut self.runtime, &mut previous.runtime) {
+        let report = match (&mut self.runtime, &mut previous.runtime) {
             (PlaybackRuntime::Session(next), PlaybackRuntime::Session(old)) => (if fenced_restart {
                 next.try_inherit_state_fenced_restart_from(old)
             } else if use_stored_continuation {
@@ -611,7 +617,6 @@ impl Playback {
             } else {
                 next.try_inherit_state_live_from(old)
             })
-            .map(|report| report.restarted_midi_chase)
             .map_err(PlaybackHandoffError::Session)?,
             (PlaybackRuntime::Unavailable(error), _)
             | (PlaybackRuntime::Session(_), PlaybackRuntime::Unavailable(error)) => {
@@ -662,9 +667,20 @@ impl Playback {
         }
         // A fade in progress continues on the inheriting graph's transport.
         *self.transport_fade = std::mem::take(&mut *previous.transport_fade);
-        if restarted_midi_chase {
+        let mut tail_cuts = report.tail_cuts;
+        if report.running_audio_restart()
+            && !report.restarted_midi_chase
+            && !confirmed_insert_cut
+            && !fenced_restart
+        {
+            // Delay lines restarted too, so the step is heard at once.
+            tail_cuts.add(0);
+        }
+        self.transport_fade
+            .join_cut_tails(tail_cuts, transport_fade::fade_frames(self.sample_rate()));
+        if report.restarted_midi_chase {
             self.transport_fade
-                .begin_midi_chase(transport_fade::audition_frames(self.sample_rate()));
+                .begin_bridge(transport_fade::audition_frames(self.sample_rate()));
         }
         Ok(())
     }

@@ -590,7 +590,8 @@ impl EditorView {
                     self.retain_publication_observation(context, output_identity, state);
                     changed = true;
                 }
-                crate::EditorAudioEvent::OutputRouteChanged { output_identity } => {
+                crate::EditorAudioEvent::OutputRouteChanged { output_identity }
+                | crate::EditorAudioEvent::OutputLost { output_identity } => {
                     if self
                         .audio
                         .as_ref()

@@ -41,6 +41,24 @@ impl NativeAudioSink {
         self.sampler_budget_wait = None;
     }
 
+    /// Close an output that stopped confirming edits. The client restarts
+    /// audio on this notice, which releases its endpoint and restores playback.
+    pub(super) fn lose_output(&mut self) {
+        let output_identity = self.lifecycle.output_identity;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if let Some(snapshot) = self.desired.clone()
+            && let Err(error) = self.preserve_restart_states(&snapshot)
+        {
+            self.log_audio_warning(&format!(
+                "vst3 state was not captured before audio closed: {error}"
+            ));
+        }
+        self.relinquish_output();
+        if let Some(output_identity) = output_identity {
+            self.events.pending_route = Some(EditorAudioEvent::OutputLost { output_identity });
+        }
+    }
+
     pub(super) fn request_open(&mut self, rate: Option<u32>, request: Option<u64>) {
         self.lifecycle.request_open(rate, request);
     }
@@ -483,11 +501,9 @@ impl NativeAudioSink {
             });
             return Err(reason);
         }
-        if self.lifecycle.output_identity.is_some() {
-            self.release_output_for_document(generation);
-        } else {
-            self.relinquish_output();
-        }
+        // A failed edit may already have closed the output while the client
+        // still holds its endpoint. Release that identity too.
+        self.release_output_for_document(generation);
         if incomplete {
             // A retained failed Root intentionally bars the native lease. Do
             // not promise an in-process reopen that can never acquire it.

@@ -107,6 +107,9 @@ pub enum EditorAudioEvent {
     /// output opened. The UI moves to the new route through the same
     /// recovery as restart audio. Sent at most once per output.
     OutputRouteChanged { output_identity: u64 },
+    /// The worker closed this output after audio stopped confirming an edit.
+    /// The client is dead; restart audio to release it and open another.
+    OutputLost { output_identity: u64 },
     /// A pending SDK restart on this exact ordinary installed graph.
     NativeLatencyRestart {
         source: hex_audio::prepared::AppliedAudioSource,

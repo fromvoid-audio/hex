@@ -12,6 +12,7 @@ pub(super) struct TailBudgetInput<'a, 'c> {
     pub(super) continuous_insert: bool,
     pub(super) main_pass_cut: Option<hex_lattice::NativeRemovalTransition>,
     pub(super) tail_policy: DeviceEditTailPolicy,
+    pub(super) cut_tails: bool,
     pub(super) first_compensation: bool,
     pub(super) relocate: bool,
     pub(super) hosted_effect_move:
@@ -23,6 +24,7 @@ pub(super) struct TailBudgetInput<'a, 'c> {
 }
 
 pub(in super::super) struct TailBudgetPlan {
+    pub(in super::super) tail_cuts: TailCuts,
     pub(in super::super) clock_transfer: u8,
     pub(in super::super) active_tail_groups: [bool; SESSION_TAIL_GROUP_CAPACITY],
     pub(in super::super) receiver_power_off_slots: [Option<u16>; MAX_TRACKS],
@@ -60,6 +62,7 @@ impl TailBudgetPlan {
             retain_mutable_sends: [false; MAX_TRACKS],
             old_track_tail_metadata: [None; MAX_TRACKS],
             old_track_tail_output_active: [false; MAX_TRACKS],
+            tail_cuts: TailCuts::default(),
             return_tail_plan: ReturnEffectTailPlan::empty(),
             reorder_cut: None,
         }
@@ -67,6 +70,20 @@ impl TailBudgetPlan {
 }
 
 impl SessionPlayback {
+    /// Delay from this track's fader, or from Main's input when the track is
+    /// gone, to the audible output of the current graph.
+    fn frames_to_output(&self, track: Option<TrackId>) -> u32 {
+        let arrangement = self.revision.arrangement();
+        let Some(graph) = arrangement.signal_graph.as_ref() else {
+            return arrangement.main_latency_frames();
+        };
+        let arrival = track
+            .and_then(|id| graph.track_index(id))
+            .and_then(|index| graph.track_output_arrival(index))
+            .unwrap_or_else(|| graph.main_input_arrival());
+        arrangement.main_latency_frames().saturating_sub(arrival)
+    }
+
     #[inline(never)]
     pub(super) fn plan_tail_budgets_and_chains_into(
         &mut self,
@@ -82,6 +99,7 @@ impl SessionPlayback {
             continuous_insert,
             main_pass_cut,
             tail_policy,
+            cut_tails,
             first_compensation,
             relocate,
             hosted_effect_move,
@@ -98,13 +116,31 @@ impl SessionPlayback {
         let faded_instrument_track = routes.faded_instrument_track;
         let active_tail_groups = &mut out.active_tail_groups;
         let receiver_power_off_slots = &mut out.receiver_power_off_slots;
-        let reserved_tail_voices = self.plan_active_tail_groups_into(
-            previous,
-            reenabled_release_receivers,
-            track_map,
-            active_tail_groups,
-            receiver_power_off_slots,
-        )?;
+        out.tail_cuts = TailCuts::default();
+        let reserved_tail_voices = if cut_tails {
+            // Detached owners retire with the predecessor.
+            for (slot, track) in previous.tails.track_ids.iter().enumerate() {
+                if previous.tails.output_active[slot]
+                    || previous.tails.mutable_instruments[slot].is_some()
+                {
+                    out.tail_cuts.add(previous.frames_to_output(*track));
+                }
+            }
+            self.scratch
+                .releases
+                .retain(|release| release.location.tail_group().is_none());
+            active_tail_groups.fill(false);
+            receiver_power_off_slots.fill(None);
+            self.scratch.releases.len()
+        } else {
+            self.plan_active_tail_groups_into(
+                previous,
+                reenabled_release_receivers,
+                track_map,
+                active_tail_groups,
+                receiver_power_off_slots,
+            )?
+        };
 
         let old_track_tail_slots = &mut out.old_track_tail_slots;
         old_track_tail_slots.fill(None);
@@ -298,6 +334,12 @@ impl SessionPlayback {
                 release.location = ReleaseLocation::new(current, None)?;
                 continue;
             }
+            if cut_tails {
+                out.tail_cuts
+                    .add(previous.frames_to_output(Some(release.track_id)));
+                release.location = ReleaseLocation::new(usize::MAX, None)?;
+                continue;
+            }
             let Some(old_chain) = previous.device_chains.get(old_index) else {
                 return Err(SessionPlaybackError::DeviceRuntime);
             };
@@ -366,6 +408,12 @@ impl SessionPlayback {
             }
             let group = u16::try_from(slot).map_err(|_| SessionPlaybackError::ReleaseBankFull)?;
             release.location = ReleaseLocation::new(usize::MAX, Some(group))?;
+        }
+        if cut_tails {
+            let receivers = self.route_state.routes.len();
+            self.scratch
+                .releases
+                .retain(|release| release.location.track_index() < receivers);
         }
 
         let mut reorder_cut = hosted_reorder.map(|(index, _)| index);
@@ -518,17 +566,26 @@ impl SessionPlayback {
                 }
                 continue;
             }
-            if let Some(candidate) =
-                candidate_index.and_then(|index| self.revision.arrangement().tracks().get(index))
-                && (if tail_policy == DeviceEditTailPolicy::Cut
-                    && old_track.instrument_id != candidate.instrument_id
+            let candidate_track =
+                candidate_index.and_then(|index| self.revision.arrangement().tracks().get(index));
+            let cut_obsolete = match candidate_track {
+                _ if cut_tails => true,
+                Some(candidate)
+                    if tail_policy == DeviceEditTailPolicy::Cut
+                        && old_track.instrument_id != candidate.instrument_id =>
                 {
-                    DeviceEditTailPolicy::Cut
-                } else {
-                    tail_policy.for_chain(&old_track.device_chain, &candidate.device_chain)
-                })
-                .cut_obsolete_tail()?
-            {
+                    true
+                }
+                Some(candidate) => tail_policy
+                    .for_chain(&old_track.device_chain, &candidate.device_chain)
+                    .cut_obsolete_tail()?,
+                None => false,
+            };
+            if cut_obsolete {
+                if cut_tails {
+                    out.tail_cuts
+                        .add(previous.frames_to_output(Some(old_route.id)));
+                }
                 // The confirmed cut (or silent fenced cut) may discard residual
                 // output from a changed track chain. Keep any matching prefix
                 // and exclude a diverged suffix whose foreign bindings are
@@ -610,6 +667,7 @@ impl SessionPlayback {
                 continuous_insert,
                 main_pass_cut,
                 tail_policy,
+                cut_tails,
                 first_compensation,
                 relocate,
                 hosted_effect_move,

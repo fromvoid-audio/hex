@@ -732,11 +732,11 @@ fn midi_chase_bridge_tracks_the_last_mix_across_short_blocks_and_repeated_edits(
         let mut fade = super::TransportFade::default();
         let mut out = [[-0.5, 0.5]; 96];
         fade.apply(&mut [[0.5, -0.5]], F as u32);
-        fade.begin_midi_chase(AUDITION as u32);
+        fade.begin_bridge(AUDITION as u32);
         for part in out[..17].chunks_mut(block) {
             fade.apply(part, F as u32);
         }
-        fade.begin_midi_chase(AUDITION as u32);
+        fade.begin_bridge(AUDITION as u32);
         out[17..].fill([0.75, -0.75]);
         for part in out[17..].chunks_mut(block) {
             fade.apply(part, F as u32);

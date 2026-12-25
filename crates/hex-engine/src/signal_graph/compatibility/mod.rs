@@ -30,6 +30,11 @@ impl SignalGraph {
     pub(crate) fn main_input_arrival(&self) -> u32 {
         self.plan.nodes()[self.main].input_arrival_frames
     }
+    /// Arrival at one track's post-fader output.
+    pub(crate) fn track_output_arrival(&self, index: usize) -> Option<u32> {
+        let track = self.tracks.get(index)?;
+        Some(self.plan.nodes().get(track.fader)?.output_arrival_frames)
+    }
     pub(crate) fn main_latency(&self) -> u32 {
         self.plan.nodes()[self.main].output_arrival_frames
     }

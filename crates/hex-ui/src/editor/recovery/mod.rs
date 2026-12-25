@@ -110,6 +110,7 @@ impl EditorView {
                 )
             })
             && self.has_resident_vst3()
+            && !self.audio_output_closed()
     }
 
     pub(super) fn has_degraded_vst3_output(&self) -> bool {

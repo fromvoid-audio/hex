@@ -194,11 +194,43 @@ pub(crate) struct TransportFade {
     completion: Option<TransportFadeCompletion>,
     device_insert_cut: Option<DeviceInsertCut>,
     last_mix: Option<Frame>,
-    chase: Option<ChaseBridge>,
+    bridge: Option<EditBridge>,
+    joins: [Option<TailJoin>; crate::session_playback::TailCuts::CAPACITY],
+}
+
+/// Smooths the step where a cut effect tail stops being heard. The offset at
+/// that frame fades out on top of the untouched new mix.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TailJoin {
+    delay: u32,
+    offset: Option<Frame>,
+    left: u32,
+    total: u32,
+}
+
+impl TailJoin {
+    /// Returns false once the join is complete.
+    fn apply(&mut self, mut previous: Frame, output: &mut [Frame]) -> bool {
+        let skipped = output.len().min(self.delay as usize);
+        self.delay -= skipped as u32;
+        if skipped != 0 {
+            previous = output[skipped - 1];
+        }
+        for frame in output[skipped..].iter_mut().take(self.left as usize) {
+            let offset = *self
+                .offset
+                .get_or_insert([previous[0] - frame[0], previous[1] - frame[1]]);
+            let weight = self.left as f32 / self.total as f32;
+            self.left -= 1;
+            frame[0] += offset[0] * weight;
+            frame[1] += offset[1] * weight;
+        }
+        self.left != 0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct ChaseBridge {
+struct EditBridge {
     from: Frame,
     left: u32,
     total: u32,
@@ -209,16 +241,37 @@ impl TransportFade {
     /// Bridge the old endpoint for one millisecond without delaying the new
     /// graph or rendering the retired one. Work before transport gain so a
     /// concurrent stop still fades to zero and monitor sounds stay separate.
-    pub(crate) fn begin_midi_chase(&mut self, frames: u32) {
-        self.chase = self.last_mix.map(|from| ChaseBridge {
+    pub(crate) fn begin_bridge(&mut self, frames: u32) {
+        self.bridge = self.last_mix.map(|from| EditBridge {
             from,
             left: frames,
             total: frames,
         });
     }
 
-    fn smooth_midi_chase(&mut self, output: &mut [Frame]) {
-        if let Some(bridge) = &mut self.chase {
+    /// Keep the last heard sample and unfinished joins across a publication
+    /// that leaves the transport ramps with the predecessor.
+    pub(crate) fn continue_mix_from(&mut self, previous: &Self) {
+        self.last_mix = previous.last_mix;
+        self.joins = previous.joins;
+    }
+
+    /// Fade the step left by each cut tail when it reaches the output.
+    pub(crate) fn join_cut_tails(&mut self, cuts: crate::session_playback::TailCuts, frames: u32) {
+        for delay in cuts.delays() {
+            if let Some(free) = self.joins.iter_mut().find(|slot| slot.is_none()) {
+                *free = Some(TailJoin {
+                    delay,
+                    offset: None,
+                    left: frames,
+                    total: frames,
+                });
+            }
+        }
+    }
+
+    fn smooth_bridge(&mut self, output: &mut [Frame]) {
+        if let Some(bridge) = &mut self.bridge {
             for frame in output.iter_mut().take(bridge.left as usize) {
                 bridge.left -= 1;
                 let weight = bridge.left as f32 / bridge.total as f32;
@@ -227,7 +280,14 @@ impl TransportFade {
                 }
             }
             if bridge.left == 0 {
-                self.chase = None;
+                self.bridge = None;
+            }
+        }
+        for slot in &mut self.joins {
+            if let Some(join) = slot
+                && !join.apply(self.last_mix.unwrap_or_default(), output)
+            {
+                *slot = None;
             }
         }
         if let Some(&last) = output.last() {
@@ -367,7 +427,7 @@ impl TransportFade {
     /// Apply this part's gain and advance both ramps. Returns true when the
     /// pending action's fade has completed and it must now be applied.
     pub(crate) fn apply(&mut self, output: &mut [Frame], frames: u32) -> bool {
-        self.smooth_midi_chase(output);
+        self.smooth_bridge(output);
         if self.pending.is_none() && self.in_left == 0 {
             return false;
         }

@@ -95,7 +95,14 @@ impl EditorView {
         }
     }
 
-    /// Moves a changed default output route (#4131) through the same recovery
+    /// The worker closed the output this client still holds. It confirms
+    /// nothing more, so no request may wait for it.
+    pub(in crate::editor) fn audio_output_closed(&self) -> bool {
+        self.audio_status()
+            .is_some_and(hex_audio::prepared::Status::output_closing)
+    }
+
+    /// Moves a changed default output route (#4131) or a lost output through the same recovery
     /// as restart audio: the cursor is kept and the graph restored, and
     /// playback stays stopped. Waits without an error while a dialog, load,
     /// pending seek, restart or recovery is active; drops the request when
@@ -125,9 +132,15 @@ impl EditorView {
             return false;
         }
         self.audio_pub.route_follow = None;
+        let lost = self.audio_output_closed();
         self.recover_audio();
         if self.audio_pub.pending_recovery_generation.is_some() {
-            self.status = "audio output changed · reopening".into();
+            self.status = if lost {
+                "audio stopped responding · reopening"
+            } else {
+                "audio output changed · reopening"
+            }
+            .into();
         }
         true
     }

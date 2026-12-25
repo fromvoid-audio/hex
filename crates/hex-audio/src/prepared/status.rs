@@ -572,6 +572,11 @@ impl Status {
         None
     }
 
+    /// The output has begun to close and confirms no further request.
+    pub fn output_closing(&self) -> bool {
+        self.closing.load(Acquire)
+    }
+
     /// Read one coherent callback-published transport observation, or `None`
     /// when no supported active runtime is published, the output is closing,
     /// or a bounded read conflicts with a concurrent callback. The result is
