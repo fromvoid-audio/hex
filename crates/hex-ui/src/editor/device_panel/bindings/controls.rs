@@ -57,6 +57,7 @@ pub(super) fn create_parameter_control(
             let appearance = match presentation {
                 ControlPresentation::CompactDial => NumericControlPresentation::CompactDial,
                 ControlPresentation::MicroDial => NumericControlPresentation::MicroDial,
+                ControlPresentation::WideMicroDial => NumericControlPresentation::WideMicroDial,
                 ControlPresentation::InlineValue | ControlPresentation::GraphValue => {
                     NumericControlPresentation::InlineValue
                 }
