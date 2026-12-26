@@ -194,8 +194,10 @@ impl SessionPlayback {
                         let (_, chain, err) =
                             exec.reclaim_task(slot, &mut self.scratch.returns[index][..count]);
                         self.return_chains[index] = chain;
-                        if first_err.is_none() && err.is_some() {
-                            first_err = Some(SessionPlaybackError::DeviceRuntime);
+                        if first_err.is_none()
+                            && let Some(err) = err
+                        {
+                            first_err = Some(SessionPlaybackError::from_wave_task(err));
                         }
                     }
                 }

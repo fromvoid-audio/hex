@@ -54,6 +54,38 @@ impl Callback {
             self.invalidate_midi_recording(crate::midi_recording::AbortReason::Cancelled);
             self.invalidate_gain_recording(crate::gain_recording::AbortReason::Cancelled);
         }
+        // The current graph owns the holes left by in-flight tasks. Hold
+        // publications and ordinary commands until those exact chains return.
+        if let Some(pool) = self.transport.wave_pool_mut()
+            && pool.awaiting_tasks()
+            && !closing
+        {
+            let mut active = self
+                .custody
+                .active_mut()
+                .and_then(ActivePublication::current_mut);
+            pool.recover_late_tasks(|task| {
+                active
+                    .as_mut()
+                    .is_some_and(|active| match &mut active.playback {
+                        runtime_view::RuntimeMut::Ordinary(p) => p.restore_late_wave_task(task),
+                        runtime_view::RuntimeMut::Eligible(p) => p.restore_late_wave_task(task),
+                    })
+            });
+            if pool.awaiting_tasks() {
+                let marker = self.take_stop_marker();
+                if marker != 0 {
+                    let cut = command_cut(0, marker);
+                    if self.streamed_transport_mode() {
+                        self.consume_stream_commands_through(cut, false);
+                    } else {
+                        self.consume_commands_through(cut);
+                    }
+                    self.finish_stop_marker(marker);
+                }
+                return;
+            }
+        }
         self.capture.processor_audition_mut().begin_block();
         self.apply_processor_audition_boundary();
         self.capture.spectrum_target_mut().begin_block();
