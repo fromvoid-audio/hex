@@ -80,6 +80,15 @@ fn shifter_panel_fits_track_and_return_switches_modes_and_commits_one_undoable_e
                 + device_meter::WIDTH)
         );
         assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
+        let motion = visual
+            .debug_bounds(Box::leak(
+                format!("shifter-lfo-{}", dev.value()).into_boxed_str(),
+            ))
+            .expect("LFO display");
+        assert!(
+            motion.size.width >= px(140.) && motion.size.height >= px(64.),
+            "{motion:?}"
+        );
         for &parameter in params {
             let control = visual
                 .debug_bounds(Box::leak(
@@ -90,6 +99,7 @@ fn shifter_panel_fits_track_and_return_switches_modes_and_commits_one_undoable_e
                 control.origin.x >= body.origin.x,
                 "param {parameter} left overflow"
             );
+            assert!(!control.intersects(&motion));
             assert!(
                 control.origin.y >= body.origin.y,
                 "param {parameter} top overflow"
