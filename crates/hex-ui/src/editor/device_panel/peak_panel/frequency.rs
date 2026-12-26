@@ -3,6 +3,7 @@
 use super::*;
 use gpui::{Hsla, PathBuilder, canvas, point};
 use hex_devices::{eq_three, erosion, phaser_flanger};
+use hex_lattice_contract::ParameterId;
 use modulators::live_shape::{self, Shape, Subject};
 use numeric_display::NumericDisplayCodec as Codec;
 
