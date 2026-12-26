@@ -105,7 +105,7 @@ impl EditorView {
     pub(in super::super) fn clip_follow_badge(
         &self,
         clip: ClipId,
-        theme: &crate::theme::Theme,
+        theme: crate::theme::ActiveTheme,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let project = &self.state.as_ref()?.project;
         let passes = current(project, clip)??.passes();
