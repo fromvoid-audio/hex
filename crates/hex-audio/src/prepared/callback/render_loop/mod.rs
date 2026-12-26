@@ -20,8 +20,31 @@ struct StreamedBlockTaps<'a, 'b, 'c> {
 impl Callback {
     pub fn render(&mut self, output: &mut [Frame]) -> Result<(), Invalid> {
         let _rt_guard = hex_lattice_contract::enter_realtime_callback();
+        let entry = self.transport.host_callback_entry();
+        if let Some(pool) = self.transport.wave_pool_mut() {
+            if pool.awaiting_tasks() {
+                output.fill([0.0; 2]);
+                let result = pool.recovery_status();
+                self.release_current_quantum_pins();
+                return result;
+            }
+            pool.begin_render(entry.unwrap_or_else(Instant::now));
+        }
         let block = self.scheduled_transport();
         let result = self.render_inner(output, block);
+        if matches!(
+            &result,
+            Err(Invalid(hex_engine::wave_executor::PROCESSING_STALLED))
+        ) && self
+            .transport
+            .wave_pool()
+            .is_some_and(|pool| pool.awaiting_tasks())
+        {
+            output.fill([0.0; 2]);
+            self.release_current_quantum_pins();
+            self.flush_stream_outcomes();
+            return Ok(());
+        }
         self.smooth_audition_stop(output, result.is_ok());
         self.release_current_quantum_pins();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

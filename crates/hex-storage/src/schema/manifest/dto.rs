@@ -168,6 +168,8 @@ pub(super) struct ProjectSer<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) scene_follow_actions: Vec<SceneFollowActionDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) clip_follow_actions: Vec<ClipFollowActionDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) track_midi_processors: Vec<TrackMidiProcessorSer>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) device_chain_out_sections: Vec<DeviceChainOutSectionDto>,
@@ -491,6 +493,23 @@ pub(super) struct SceneFollowActionDto {
     pub(super) after_bars: u16,
 }
 
+/// `target` is absent when the clip starts the next one on its track.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ClipFollowActionDto {
+    pub(super) clip: u64,
+    pub(super) passes: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) target: Option<u64>,
+}
+
+fn read_clip_follow_actions<'de, D>(deserializer: D) -> Result<Vec<ClipFollowActionDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, hex_project::MAX_SESSION_CELLS)
+}
+
 fn read_scene_follow_actions<'de, D>(deserializer: D) -> Result<Vec<SceneFollowActionDto>, D::Error>
 where
     D: Deserializer<'de>,
@@ -564,6 +583,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) track_io: Vec<TrackIoDto>,
     #[serde(default, deserialize_with = "read_scene_follow_actions")]
     pub(super) scene_follow_actions: Vec<SceneFollowActionDto>,
+    #[serde(default, deserialize_with = "read_clip_follow_actions")]
+    pub(super) clip_follow_actions: Vec<ClipFollowActionDto>,
     #[serde(default, borrow, deserialize_with = "read_track_midi_processors")]
     pub(super) track_midi_processors: Vec<TrackMidiProcessorDe<'a>>,
     #[serde(default, deserialize_with = "read_device_chain_out_sections")]

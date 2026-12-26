@@ -295,6 +295,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
 - a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.
+- right-click a clip and choose **follow with…** to pick the clip on its track that plays next. open the menu again to set how many passes a looping clip plays first. the clip shows ↓ and the number of passes. launching or stopping something on that track cancels the wait.
 - a playing clip shows its position as a line along the bottom and counts finished repeats, such as ×3. a clip waiting to launch counts down the beats, such as -2.
 - click **+▶** in the console toolbar to save the clips playing now as a new scene. the copies are independent. stopped tracks stop when you launch it, and tracks playing the arrangement keep doing so.
 - each track plays one clip at a time. launched clips replace that track's arrangement until you click **↩** in the console toolbar, which returns every track.
@@ -532,7 +533,7 @@ bouncing renders clips to audio, including their devices.
 - `b` bounces the selection to a new track and switches the originals off.
 - `command+b` does the same and leaves the originals on.
 - `shift+b` mixes a time selection across several tracks into one clip. add `command` to keep the originals on.
-- `shift+b` with track headers selected mixes those tracks into one new track that replaces them. with one header selected, it bounces that track in place.
+- `shift+b` with track headers selected mixes those tracks into one new track that replaces them. with one header selected, it bounces that track in place. if a track inside a selected group has a return send or send automation, hex refuses the merge to keep that route intact.
 - hold `b` while you drop a clip to bounce it where it lands.
 - hold `shift+b` while you drop to merge it into that track's audio.
 - **bounce in place** in the track header menu replaces the whole track.
@@ -794,15 +795,20 @@ changes the front and the tail of a hit, whatever its level.
 
 ![the drum bus device.](devices/hex.drum-bus.png){.device}
 
-drive, compression and low end for drums, in one device.
+set the input level with **trim** and compress the drums with **comp**.
+raise **drive** for saturation. **shape** moves from soft to hard clipping.
+**crunch** adds high harmonics and **damp** softens the top. use **transient**
+and **attack** to shape the hit.
 
-- **trim**, **output** and **mix**: levels.
-- **comp**: compression before the drive.
-- **drive**, **shape** and **crunch**: from warm to clipped, with extra high harmonics.
-- **damp**: tames the top.
-- **transient** and **attack**: shape the hit.
-- **bass**, **tune** and **decay**: a tuned low resonance. **snap** pulls it to the nearest note and **solo** lets you hear it alone.
-- **delta**: hear only what the device adds.
+raise **bass** to add a low resonance. set **tune** and **decay**, then use
+**note snap** to pull the pitch toward the nearest note. the preview shows
+the resulting pitch and the first 150 ms of the decay, even with bass at zero.
+the lower graph shows the last two seconds of bass and output peaks in dbfs.
+
+**mix** blends the dry and processed drums. **output** sets the level of
+that blend. turn up **delta** to hear how it differs from the dry input.
+**bass solo** fades toward the resonance alone. at 100% it takes priority
+over delta.
 
 ## saturator
 

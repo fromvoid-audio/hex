@@ -247,6 +247,15 @@ impl ClaimedAudioCandidateRuntime {
     ) -> Result<(), crate::Invalid> {
         self.render_with_signal_observers_and_wave(output, observer, project, None)
     }
+    /// Rejoin only the current graph that dispatched the failed wave.
+    pub fn restore_late_wave_task(
+        &mut self,
+        task: &mut crate::wave_executor::WaveTaskSlot,
+    ) -> bool {
+        self.current_playback_mut()
+            .is_some_and(|playback| playback.restore_late_wave_task(task))
+    }
+
     pub fn render_with_signal_observers_and_wave(
         &mut self,
         output: &mut [crate::Frame],

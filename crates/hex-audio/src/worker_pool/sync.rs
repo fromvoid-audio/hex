@@ -236,6 +236,10 @@ pub(super) struct WorkerShared {
     pub(super) longest_pause_ns: AtomicU64,
     #[cfg(test)]
     pub(super) worker_tasks_executed: AtomicU64,
+    #[cfg(test)]
+    pub(super) hold_one_task: AtomicBool,
+    #[cfg(test)]
+    pub(super) task_held: AtomicBool,
 }
 
 /// Guard ensuring both per-worker and pool-wide exit flags are raised if a worker

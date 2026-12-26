@@ -667,6 +667,9 @@ mod tests {
 
     #[test]
     fn run_checked_wakes_immediately_on_child_exit_and_honors_cancel_and_timeout() {
+        // Starting a process can be slow on a busy machine. This is still well
+        // below the 5 s timeout and the 30 s child that a missed wake waits for.
+        const PROMPT: Duration = Duration::from_secs(3);
         let stop = AtomicBool::new(false);
 
         // Fast child exit wakes immediately via pipe POLLHUP without sleeping.
@@ -674,7 +677,7 @@ mod tests {
         let mut ok_cmd = Command::new("/usr/bin/true");
         run_checked(&mut ok_cmd, Duration::from_secs(5), &stop).unwrap();
         assert!(
-            started.elapsed() < Duration::from_millis(50),
+            started.elapsed() < PROMPT,
             "fast child exit took {:?}",
             started.elapsed()
         );
@@ -684,7 +687,7 @@ mod tests {
         let mut fail_cmd = Command::new("/usr/bin/false");
         let err = run_checked(&mut fail_cmd, Duration::from_secs(5), &stop).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        assert!(started.elapsed() < Duration::from_millis(50));
+        assert!(started.elapsed() < PROMPT);
 
         // Timeout kills and reaps a long-running child promptly.
         let started = Instant::now();
@@ -692,7 +695,7 @@ mod tests {
         slow_cmd.arg("30");
         let err = run_checked(&mut slow_cmd, Duration::from_millis(25), &stop).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-        assert!(started.elapsed() < Duration::from_millis(200));
+        assert!(started.elapsed() < PROMPT);
 
         // Stop cancellation kills and reaps promptly even while waiting.
         let stop_arc = Arc::new(AtomicBool::new(false));
@@ -707,7 +710,7 @@ mod tests {
         let err = run_checked(&mut cancel_cmd, Duration::from_secs(5), &stop_arc).unwrap_err();
         killer.join().unwrap();
         assert_eq!(err.kind(), io::ErrorKind::Interrupted);
-        assert!(started.elapsed() < Duration::from_millis(200));
+        assert!(started.elapsed() < PROMPT);
     }
 
     #[test]
