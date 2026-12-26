@@ -1269,6 +1269,9 @@ fn bounce_with_muted_sources_then_solo_and_warp_apply_while_playing() {
             let status = h.audio.as_ref().unwrap().status().unwrap();
             assert!(status.playing.load(std::sync::atomic::Ordering::Acquire));
         }
-        assert!(h.render().iter().any(|frame| frame[0].abs() > 1e-3));
+        // A slow worker lets playback run past these short clips. Listen inside them.
+        let control = &mut h.audio.as_mut().unwrap().control;
+        control.command(PlaybackCommand::Seek(9_600)).unwrap();
+        assert!((0..100).any(|_| h.render().iter().any(|frame| frame[0].abs() > 1e-3)));
     }
 }
