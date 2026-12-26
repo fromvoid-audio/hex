@@ -453,6 +453,21 @@ fn locator_worker_fixture(
     (service, directory, path, sources, added.state.revision)
 }
 
+/// Load a journal that a later checkpoint may replace during the read.
+fn load_replaced_journal(path: &Path) -> Project {
+    let until = std::time::Instant::now() + crate::test_wait::HANG_BOUND;
+    loop {
+        match hex_storage::load_journal(path) {
+            Err(hex_storage::StorageError::Conflict { .. })
+                if std::time::Instant::now() < until =>
+            {
+                std::thread::yield_now();
+            }
+            journal => return journal.unwrap(),
+        }
+    }
+}
+
 fn hold_locator_checkpoint(
     path: &Path,
 ) -> (
@@ -580,8 +595,7 @@ fn check_locator_custody(close_consumer: bool) {
     use std::time::{Duration, Instant};
     let (mut service, directory, path, sources, initial) =
         locator_worker_fixture(if close_consumer { "closed" } else { "shutdown" });
-    let mut expected =
-        hex_project::Editor::new(hex_storage::load_journal(&path).unwrap(), 16).unwrap();
+    let mut expected = hex_project::Editor::new(load_replaced_journal(&path), 16).unwrap();
     let (entered, release) = hold_locator_checkpoint(&path);
     for frame in [24_000, 48_000] {
         expected
