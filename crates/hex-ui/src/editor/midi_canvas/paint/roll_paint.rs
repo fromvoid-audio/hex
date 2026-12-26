@@ -28,6 +28,7 @@ pub(super) fn paint_roll_content(
         draw_primary,
         draw_previews,
         draw_groups,
+        draw_timing,
         draw_stroke,
         draw_creation,
         draw_live_recorded,
@@ -485,6 +486,19 @@ pub(super) fn paint_roll_content(
                 }
             }
         }
+    }
+
+    if let Some(guide) = draw_timing
+        && let Some(top) = pitch.note_top(guide.pitch)
+    {
+        guide.paint(
+            bounds,
+            beat_start,
+            beat_span,
+            note_band(top),
+            active_theme,
+            window,
+        );
     }
 
     if let Some(target) = hovered
