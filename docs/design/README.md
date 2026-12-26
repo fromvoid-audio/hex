@@ -1,5 +1,7 @@
 # Design briefs
 
+Use the [Hex UI style guide](ui-style-guide.md) for shared visual and interaction conventions, including mockups.
+
 These subsystem briefs inherit the [Hex project overview](../../README.md) and shared Codex product design philosophy. They describe agreed user workflows and design direction; source comments own implementation contracts.
 
 - [Vector instrument](vector-brief.md)
