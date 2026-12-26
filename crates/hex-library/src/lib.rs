@@ -34,6 +34,7 @@ pub enum EntryKind {
     Project,
     DevicePreset,
     DevicePackage,
+    LibraryItem,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,6 +161,12 @@ pub fn scan_directory(directory: impl AsRef<Path>) -> Result<DirectoryListing, S
             EntryKind::Directory
         } else if file_type.is_file() && is_supported_audio_extension(extension) {
             EntryKind::WaveAudio
+        } else if file_type.is_file()
+            && extension.is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("hexclip") || ext.eq_ignore_ascii_case("hextrack")
+            })
+        {
+            EntryKind::LibraryItem
         } else if file_type.is_file() && is_project(extension) {
             EntryKind::Project
         } else if file_type.is_file()
@@ -256,6 +263,7 @@ fn sort_first_entries(entries: &mut [LibraryEntry], limit: usize, with_path: boo
         EntryKind::WaveAudio
         | EntryKind::Project
         | EntryKind::DevicePreset
+        | EntryKind::LibraryItem
         | EntryKind::DevicePackage => 1,
     };
     let mut keys: Vec<_> = entries
@@ -399,6 +407,18 @@ mod tests {
         assert_eq!(listing.entries[7].kind, EntryKind::DevicePreset);
         assert_eq!(listing.entries[8].kind, EntryKind::DevicePackage);
         assert_eq!(listing.entries[3].path, fixture.0.join("mixB.WAV"));
+    }
+
+    #[test]
+    fn lists_editable_clips_and_tracks_with_their_original_paths() {
+        let f = Fixture::new();
+        f.file("pad.HEXCLIP");
+        f.file("drums.hextrack");
+        let files = scan_directory(&f.0).unwrap().entries;
+        assert_eq!(
+            files.iter().map(|e| &e.path).collect::<Vec<_>>(),
+            [&f.0.join("drums.hextrack"), &f.0.join("pad.HEXCLIP")]
+        );
     }
 
     #[test]
