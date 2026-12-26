@@ -3,6 +3,7 @@
 //! the editor's prepare-before-commit transaction and ordinary history boundary.
 //! All track/device/clip/note/route births receive fresh global IDs. Immutable
 //! audio processing roots remain shared; MIDI sources receive independent notes.
+mod library;
 mod transfer;
 
 use crate::{
@@ -242,11 +243,18 @@ pub(crate) fn paste(
         return Err(Invalid("track clipboard belongs to another sample rate"));
     }
     let index = project.track_hierarchy()?.insertion(destination)?;
-    if project
-        .tracks
-        .len()
-        .checked_add(clipboard.tracks.len())
-        .is_none_or(|n| n > crate::MAX_TRACKS)
+    let placement = clipboard
+        .transfer
+        .as_ref()
+        .and_then(|transfer| transfer.placement)
+        .unwrap_or_default();
+    let existing = placement.existing;
+    if existing.is_none()
+        && project
+            .tracks
+            .len()
+            .checked_add(clipboard.tracks.len())
+            .is_none_or(|n| n > crate::MAX_TRACKS)
     {
         return Err(Invalid("track limit reached"));
     }
@@ -267,7 +275,11 @@ pub(crate) fn paste(
         }
     }
     check_capacity(project, clipboard)?;
-    let (first, last) = project.allocate_id_range(clipboard.tracks.len())?;
+    let (first, last) = if let Some(id) = existing {
+        (id.value(), id.value())
+    } else {
+        project.allocate_id_range(clipboard.tracks.len())?
+    };
     let mut remap = BTreeMap::new();
     for (offset, track) in clipboard.tracks.iter().enumerate() {
         let offset = u64::try_from(offset).map_err(|_| Invalid("track id offset overflow"))?;
@@ -410,11 +422,30 @@ pub(crate) fn paste(
                 project.tempo_map(),
             )?;
         }
+        if let Some(start) = placement.start {
+            if let Some(audio) = track.content.audio_clips.first_mut() {
+                *audio = audio.moved_to(
+                    project.tempo_map().beat_to_frame(start)?,
+                    project.tempo_map(),
+                )?;
+            }
+            if let Some(midi) = track.content.midi_clips.first_mut() {
+                crate::midi::validate_clip(start, midi.length())?;
+                midi.start = start;
+            }
+        }
     }
     for track in &mut copies {
         track.remap_group_device_automation(&device_copies, |device| {
             clipboard.transfer.is_none() && project.device(device).is_some()
         });
+    }
+    if let Some(id) = existing {
+        placement.merge(
+            project,
+            id,
+            copies.pop().ok_or(Invalid("missing imported track"))?,
+        )?;
     }
     project
         .tracks
@@ -516,6 +547,9 @@ pub(crate) fn paste(
     // Includes sends, IDs, device assets, occupancy, counts, session and route
     // invariants. A refusal is discarded by the enclosing editor transaction.
     project.validate_in_place()?;
+    if existing.is_some() {
+        return Ok(Created::None);
+    }
     Ok(Created::Tracks {
         first: TrackId(first),
         last: TrackId(last),
