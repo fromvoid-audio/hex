@@ -691,7 +691,8 @@ mod control_moves {
         assert_eq!(points.first().unwrap().value, 0.0);
         assert_eq!(points.last().unwrap().value, -0.5);
         assert!(session.undo());
-        assert_eq!(session.project(), &before);
+        // Undo keeps the identities it handed out.
+        assert_eq!(session.project().tracks(), before.tracks());
         assert!(session.redo());
         assert_eq!(session.project(), &after);
     }

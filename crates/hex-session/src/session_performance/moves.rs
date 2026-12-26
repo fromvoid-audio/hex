@@ -54,6 +54,36 @@ fn resting_value(project: &Project, target: Target) -> Option<f32> {
     }
 }
 
+/// A take that ends inside a loop pass replaces only the start of the pass
+/// before it. Pin the value heard there, so that the rest does not ramp.
+fn keep_earlier_pass(events: &mut Vec<CaptureAutomationEvent>) {
+    let frame = |event: &CaptureAutomationEvent| event.transport.arrangement_frame;
+    let wraps = |events: &[CaptureAutomationEvent]| {
+        let mut pairs = events.windows(2);
+        pairs.rposition(|pair| frame(&pair[1]) < frame(&pair[0]))
+    };
+    let (Some(last), Some(tail)) = (events.last(), wraps(events)) else {
+        return;
+    };
+    let Some(seam) = frame(last).checked_add(1) else {
+        return;
+    };
+    let earlier = wraps(&events[..=tail]).map_or(0, |index| index + 1);
+    let pass = &events[earlier..=tail];
+    let next = pass.partition_point(|event| frame(event) < seam);
+    let (Some(left), Some(right)) = (next.checked_sub(1).map(|i| pass[i]), pass.get(next)) else {
+        return;
+    };
+    let mut pinned = left;
+    if !left.discrete {
+        let part = (seam - frame(&left)) as f64 / (frame(right) - frame(&left)) as f64;
+        let change = f64::from(right.value - left.value);
+        pinned.value = (f64::from(left.value) + change * part) as f32;
+    }
+    pinned.transport.arrangement_frame = seam;
+    events.insert(earlier + next, pinned);
+}
+
 impl SessionPerformanceCapture {
     /// The Arrangement loop, if this take runs into its end.
     fn active_loop(&self) -> Option<(u64, u64)> {
@@ -158,6 +188,7 @@ impl SessionPerformanceCapture {
                     self.hold(&mut events, event, until, time);
                 }
             }
+            keep_earlier_pass(&mut events);
             total += events.len();
             if total > MAX_PHRASE_EVENTS {
                 return Err("too many control moves to record");

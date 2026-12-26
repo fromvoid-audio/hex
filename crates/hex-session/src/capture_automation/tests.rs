@@ -1067,7 +1067,7 @@ fn altered_or_stale_automation_phrases_cannot_partially_capture_or_consume_histo
         |p| p.earliest_event_ns -= 1,
         |p| {
             let e = p.lanes[1].events[1];
-            p.lanes[1].events.resize(MAX_CAPTURE_AUTOMATION_EVENTS, e);
+            p.lanes[1].events.resize(MAX_PHRASE_EVENTS, e);
         },
     ];
     for change in changes {
