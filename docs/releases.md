@@ -56,6 +56,8 @@ python3 scripts/manual.py build --version 0.1.0-beta.1 --source FULL_SHA \
 python3 scripts/manual.py verify --output artifacts/manual-preview
 ```
 
+## Public release documentation
+
 For `ship` releases configured in `release.toml`, the `[docs]` stage is
 mandatory (and cannot be bypassed with `--skip-tests`). Before checks, version
 bumping, and packaging, `ship` runs `scripts/sync-manual.py update`. It gives the
@@ -71,8 +73,8 @@ native device or modulator. It then photographs every device from the current so
 into `docs/manual/devices` and renders two manuals into `target/ship-manual`:
 
 - `hex-manual.pdf` is sealed into `hex.app` and uploaded with the release.
-- `hex-manual-web.tar.gz` holds one page per chapter. It is uploaded with the
-  release, and `fromvoid.dev/hex/manual/` picks it up from the latest one.
+- `hex-manual-web.tar.gz` holds one page per chapter. The publication hooks
+  deploy this archive to the [online manual](https://fromvoid.dev/hex/manual/).
 
 `ship` commits `docs/manual`, `docs/release-notes.md`, `docs/screenshots`,
 `changelog/generated.json`, and `Cargo.lock` with the release. During `[build]`,
@@ -89,6 +91,33 @@ python3 scripts/sync-manual.py status
 python3 scripts/sync-changelog.py verify
 python3 scripts/capture-screenshots.py
 ```
+
+### Deploy the online manual
+
+The release Mac needs an authenticated `gh` and an SSH alias named
+`fromvoid-hex-manual`. The alias uses a dedicated key restricted to the
+`deploy` command. The server runs the manual updater and returns the first
+16 hex digits of the installed archive's SHA-256. Keep connection details
+and credentials outside the repository.
+
+Direct publication runs `post_release`. Promoting a verified draft with
+`ship publish v0.1.13 -x` runs `post_publish`. Substitute the release tag.
+Local builds, drafts and prereleases leave the stable manual alone.
+
+If publishing outside `ship`, run the following command as the last shipping
+step. Use the same command to retry a failed deployment of the latest release.
+The app stays published and the updater reuses an identical installation.
+
+```sh
+python3 scripts/deploy-manual.py v0.1.13
+```
+
+For a stable release, record the matching archive ID with the release evidence
+before reporting the manual deployed. A stale tag, missing asset, SSH failure
+or mismatched ID stops this step. Resolve the cause and retry the manual only.
+The hourly site timer remains a fallback.
+
+## Local release qualification
 
 Full exact-source local CI runs after all release inputs are frozen, with those
 same embedded notes and release label. It is followed by a guarded optimized
