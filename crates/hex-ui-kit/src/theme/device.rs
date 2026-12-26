@@ -6,6 +6,7 @@ use hex_widgets::{ActionStyle, ControlStyle, DeviceFrameStyle};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceStyleRole {
     Control,
+    GraphicDial,
     Layout,
     Display,
     Readout,
@@ -42,6 +43,14 @@ pub fn device_style(theme: impl ThemeSource, role: DeviceStyleRole) -> ControlSt
     };
     match role {
         DeviceStyleRole::Control => {}
+        DeviceStyleRole::GraphicDial => {
+            style.background = display;
+            style.text = readable_text(display, text);
+            style.accent = theme.color(PaletteRole::WarmAccent);
+            style.accent_text = readable_text(style.accent, text);
+            style.dial_rail = super::mix(display, text, 0.18);
+            style.font_size = 11.0;
+        }
         DeviceStyleRole::Layout => {
             // An idle header is the same surround as the body. Recessed displays
             // and grouped rails remain distinct without an identity-specific skin.
@@ -121,6 +130,10 @@ mod tests {
         for palette in palettes {
             let theme = ActiveTheme::from_preferences(palette);
             let layout = device_style(theme, DeviceStyleRole::Layout);
+            let dial = device_style(theme, DeviceStyleRole::GraphicDial);
+            assert_eq!(dial.background, layout.background);
+            assert_eq!(dial.accent, theme.color(PaletteRole::WarmAccent));
+            assert!(super::super::contrast_ratio(dial.background, dial.text) >= 4.5);
             let display = device_style(theme, DeviceStyleRole::Display);
             let graph = device_style(theme, DeviceStyleRole::GraphValue);
             assert_eq!(graph.border, display.background);

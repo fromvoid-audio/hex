@@ -838,11 +838,14 @@ your setting.
 
 ## rattle
 
-![the rattle device.](devices/hex.rattle.png){.device}
+![rattle at 40% drive with five nested diamonds.](devices/hex.rattle.png){.device}
 
-gritty stereo drive on one dial.
+rattle adds grit to a stereo signal. drag the diamond up to raise **drive**
+from a light edge to noisy breakup. each new outline winds toward the center.
+drag down to ease off.
 
-- **drive**: from a light edge to noisy breakup.
+hold shift while dragging for finer changes, or click the percentage to type
+an exact value. double-click the diamond to reset to 40%.
 
 ## kiln
 
