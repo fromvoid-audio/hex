@@ -174,7 +174,10 @@ impl<'a> Subject<'a> {
 
     /// The state a panel draws: the user's settings with automation and any
     /// drag in progress, without modulation.
-    fn displayed(self, view: &mut EditorView) -> Option<NativeDeviceState> {
+    pub(in crate::editor::device_panel) fn displayed(
+        self,
+        view: &mut EditorView,
+    ) -> Option<NativeDeviceState> {
         let authored = view.state.as_ref()?.project.device(self.device)?.state();
         let mut state = match self.class {
             NativeDeviceClass::Effect => {
