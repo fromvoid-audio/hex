@@ -134,11 +134,136 @@ fn marked_parameters(view: &EditorView, device: DeviceId, model: &NativeDeviceVi
     marked
 }
 
+/// Stage identity stays with the processor when its job changes. Keep the
+/// editable hue where readable, moving it toward text on low-contrast themes.
+pub(super) fn stage_inks(active: theme::ActiveTheme) -> [u32; 3] {
+    use hex_project::ElementColor::{Cyan, Orange, Violet};
+    let rail = active.color(theme::PaletteRole::Background);
+    let plot = active.color(theme::PaletteRole::Raised);
+    let text = theme::readable_text(rail, active.color(theme::PaletteRole::Text));
+    [Orange, Cyan, Violet].map(|role| {
+        let accent = rgb(theme::element_colors(active, role).accent);
+        [0., 0.25, 0.5, 0.75]
+            .into_iter()
+            .map(|a| u32::from(accent.blend(gpui::Rgba { a, ..rgb(text) })) >> 8)
+            .find(|ink| {
+                theme::contrast_ratio(rail, *ink) >= 4.5 && theme::contrast_ratio(plot, *ink) >= 3.
+            })
+            .unwrap_or(text)
+    })
+}
+
+fn routing_display(
+    routing: Option<ParameterValue>,
+    return_off: bool,
+    [a, b, c]: [u32; 3],
+    text: u32,
+) -> ([&'static str; 3], Div, &'static str) {
+    let path = |parts: &[(&str, u32)]| {
+        div()
+            .flex()
+            .gap(px(5.))
+            .items_center()
+            .text_size(px(9.))
+            .line_height(px(10.))
+            .h(px(10.))
+            .children(
+                parts
+                    .iter()
+                    .map(|(label, ink)| div().text_color(rgb(*ink)).child(theme::text(label))),
+            )
+    };
+    match routing {
+        Some(ParameterValue::Choice(0)) => (
+            ["a · low", "b · mid", "c · high"],
+            path(&[
+                ("a low", a),
+                ("+", text),
+                ("b mid", b),
+                ("+", text),
+                ("c high", c),
+            ]),
+            "split the signal at the two frequencies, shape each band and add them together.",
+        ),
+        Some(ParameterValue::Choice(1)) => (
+            ["a · first", "b · next", "c · last"],
+            path(&[
+                ("in →", text),
+                ("a", a),
+                ("→", text),
+                ("b", b),
+                ("→", text),
+                ("c", c),
+                ("→ out", text),
+            ]),
+            "each stage drives the next. changing a also changes what b and c receive.",
+        ),
+        Some(ParameterValue::Choice(2)) => (
+            ["a · path", "b · path", "c · path"],
+            path(&[
+                ("a", a),
+                ("+", text),
+                ("b", b),
+                ("+", text),
+                ("c", c),
+                ("→ average", text),
+            ]),
+            "all three stages receive the same input. the output is their average.",
+        ),
+        Some(ParameterValue::Choice(3)) => (
+            ["a · mid", "b · side", "c · sum"],
+            path(&[
+                ("a mid", a),
+                ("+", text),
+                ("b side", b),
+                ("→", text),
+                ("c", c),
+                ("→ out", text),
+            ]),
+            "a shapes the centre. b shapes the stereo difference. c shapes the reconstructed stereo signal.",
+        ),
+        Some(ParameterValue::Choice(4)) => (
+            [
+                "a · input",
+                "b · output",
+                if return_off {
+                    "c · return off"
+                } else {
+                    "c · return"
+                },
+            ],
+            path(&[
+                ("a", a),
+                ("→", text),
+                ("b", b),
+                ("→ out  · ", text),
+                ("b", b),
+                ("→", text),
+                ("c", c),
+                ("→", text),
+                ("b", b),
+            ]),
+            "b feeds the output. raise feedback to send b through c and back into b.",
+        ),
+        Some(ParameterValue::Choice(5)) => (
+            ["a · single", "b · idle", "c · idle"],
+            path(&[("in →", text), ("a", a), ("→ out", text)]),
+            "only a processes audio. switch back to another route to use b and c with their saved settings.",
+        ),
+        _ => (
+            ["stage a", "stage b", "stage c"],
+            path(&[("unknown", text)]),
+            "choose a signal path.",
+        ),
+    }
+}
+
 fn tabs(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
     device: DeviceId,
     marked: &[bool; 43],
+    inks: [u32; 3],
 ) -> (Page, Div) {
     let panel = view
         .device_panel
@@ -197,7 +322,7 @@ fn tabs(
                     },
                 ))
             });
-        for (start, letter) in [(13, "a"), (23, "b"), (33, "c")] {
+        for ((start, letter), ink) in [(13, "a"), (23, "b"), (33, "c")].into_iter().zip(inks) {
             if target
                 .offsets()
                 .iter()
@@ -208,7 +333,7 @@ fn tabs(
                         .debug_selector(move || {
                             format!("kiln-{name}-{}-changed-{letter}", device.value())
                         })
-                        .text_color(rgb(theme::color_in(active, theme::PaletteRole::WarmAccent)))
+                        .text_color(rgb(ink))
                         .child(theme::text(letter)),
                 );
             }
@@ -259,7 +384,9 @@ pub(super) fn render_body(
     let clean = [13, 23, 33].map(|id| value(id) == Some(ParameterValue::Choice(0)));
     let mutes = [43, 44, 45].map(&mut value);
     let soloing = matches!(listen, Some(ParameterValue::Choice(1..=3)));
-    let curves = [13, 23, 33].map(|n| {
+    let inks = stage_inks(active);
+    let [a, b, c] = inks;
+    let curves = [(13, a), (23, b), (33, c)].map(|(n, ink)| {
         if single && n != 13 {
             return None;
         }
@@ -273,7 +400,9 @@ pub(super) fn render_body(
             return None;
         };
         let points = hex_devices::kiln::transfer_curve(kind, master + drive, bias)?;
-        hex_widgets::curve_plot(points, style, hex_widgets::CurvePlotGrid::Centered)
+        let mut curve_style = style;
+        curve_style.accent = ink;
+        hex_widgets::curve_plot(points, curve_style, hex_widgets::CurvePlotGrid::Centered)
     });
     let lives = [13, 23, 33].map(|n| {
         if single && n != 13 {
@@ -297,53 +426,9 @@ pub(super) fn render_body(
             },
         )
     });
-    let (titles, path, help) = match routing {
-        Some(ParameterValue::Choice(0)) => (
-            ["a · low", "b · mid", "c · high"],
-            "a low + b mid + c high",
-            "split the signal at the two frequencies, shape each band and add them together.",
-        ),
-        Some(ParameterValue::Choice(1)) => (
-            ["a · first", "b · next", "c · last"],
-            "in → a → b → c → out",
-            "each stage drives the next. changing a also changes what b and c receive.",
-        ),
-        Some(ParameterValue::Choice(2)) => (
-            ["a · path", "b · path", "c · path"],
-            "(a + b + c) ÷ 3 → out",
-            "all three stages receive the same input. the output is their average.",
-        ),
-        Some(ParameterValue::Choice(3)) => (
-            ["a · mid", "b · side", "c · sum"],
-            "(a mid + b side) → c → out",
-            "a shapes the centre. b shapes the stereo difference. c shapes the reconstructed stereo signal.",
-        ),
-        Some(ParameterValue::Choice(4)) => (
-            [
-                "a · input",
-                "b · output",
-                if return_off {
-                    "c · return off"
-                } else {
-                    "c · return"
-                },
-            ],
-            "a → b → out  ·  b → c → b",
-            "b feeds the output. raise feedback to send b through c and back into b.",
-        ),
-        Some(ParameterValue::Choice(5)) => (
-            ["a · single", "b · idle", "c · idle"],
-            "in → a → out",
-            "only a processes audio. switch back to another route to use b and c with their saved settings.",
-        ),
-        _ => (
-            ["stage a", "stage b", "stage c"],
-            "unknown",
-            "choose a signal path.",
-        ),
-    };
+    let (titles, path, help) = routing_display(routing, return_off, inks, style.text);
     let scope = super::device_meter::scope_view(view, device, cx);
-    let (page, edit_tabs) = tabs(view, cx, device, &marked);
+    let (page, edit_tabs) = tabs(view, cx, device, &marked, inks);
     let [a, b, c, delta] = monitor::buttons(view, cx, device, device_view, listen, single);
     let caption = |label: &'static str| {
         div()
@@ -396,7 +481,7 @@ pub(super) fn render_body(
                 .w(px(236.))
                 .justify_between()
                 .child(caption("routing").text_color(rgb(style.text)))
-                .child(caption(path).text_color(rgb(style.accent)))
+                .child(path)
                 .tooltip(move |_, cx| {
                     cx.new(|_| super::super::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::control("routing"),
@@ -466,8 +551,8 @@ pub(super) fn render_body(
     // stage would be silent, so keep its release button next to A's solo.
     let mut solos = [a, b, c].map(Some);
     let mut carried = match (single, listen) {
-        (true, Some(ParameterValue::Choice(2))) => Some(("b · idle", solos[1].take())),
-        (true, Some(ParameterValue::Choice(3))) => Some(("c · idle", solos[2].take())),
+        (true, Some(ParameterValue::Choice(2))) => Some(("b · idle", inks[1], solos[1].take())),
+        (true, Some(ParameterValue::Choice(3))) => Some(("c · idle", inks[2], solos[2].take())),
         _ => None,
     };
     let mut plots = if single {
@@ -518,11 +603,11 @@ pub(super) fn render_body(
                 .child(
                     caption(title)
                         .debug_selector(move || format!("kiln-stage-{}-{title}", device.value()))
-                        .text_color(rgb(if solo { style.accent } else { style.text }))
+                        .text_color(rgb(inks[i]))
                         .when(solo, |title| title.underline()),
                 )
-                .when_some(carried.take(), |heading, (label, release)| {
-                    heading.child(row().w_auto().gap(px(4.)).child(caption(label)).children(release))
+                .when_some(carried.take(), |heading, (label, ink, release)| {
+                    heading.child(row().w_auto().gap(px(4.)).child(caption(label).text_color(rgb(ink))).children(release))
                 })
                 .child(div().flex().gap(px(3.)).children(solo_button).when(
                     bands && mutes[i].is_some(),

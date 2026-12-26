@@ -838,8 +838,8 @@ gritty stereo drive on one dial.
 
 ![the kiln device.](devices/hex.kiln.png){.device}
 
-choose **routing** at the top left. follow the path above the buttons and
-the stage names above the curves. switching routes keeps your settings.
+choose **routing** at the top left. follow each stage’s color from the
+signal path to its name and curve. switching routes keeps your settings.
 
 - **bands** splits the input into lows, mids and highs for a, b and c.
 - **serial** sends a into b, then b into c. driving a harder changes what both later stages receive.

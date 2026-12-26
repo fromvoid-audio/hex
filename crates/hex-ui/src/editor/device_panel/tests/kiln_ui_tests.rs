@@ -9,6 +9,37 @@ fn press(visual: &mut VisualTestContext, selector: String) {
 }
 
 #[test]
+fn kiln_stage_inks_follow_the_element_palette_and_contrast_with_both_surfaces() {
+    use hex_preferences::{RgbColor, ThemePreferences};
+    use hex_project::ElementColor::{Cyan, Orange, Violet};
+    let mut prefs = ThemePreferences::default();
+    let dark = theme::ActiveTheme::from_preferences(prefs);
+    assert_eq!(
+        kiln_panel::stage_inks(dark),
+        [Orange, Cyan, Violet].map(|role| theme::element_colors(dark, role).accent)
+    );
+    prefs.elements.orange = prefs.elements.green;
+    let custom = theme::ActiveTheme::from_preferences(prefs);
+    assert_eq!(
+        kiln_panel::stage_inks(custom)[0],
+        theme::element_colors(custom, Orange).accent
+    );
+    prefs.background = RgbColor::new(225, 229, 238);
+    prefs.text = RgbColor::new(24, 27, 34);
+    let light = theme::ActiveTheme::from_preferences(prefs);
+    for theme in [dark, custom, light] {
+        let [a, b, c] = kiln_panel::stage_inks(theme);
+        assert!(a != b && b != c && a != c);
+        for color in [a, b, c] {
+            assert!(
+                theme::contrast_ratio(color, theme.color(theme::PaletteRole::Background)) >= 4.5
+            );
+            assert!(theme::contrast_ratio(color, theme.color(theme::PaletteRole::Raised)) >= 3.);
+        }
+    }
+}
+
+#[test]
 fn kiln_band_mutes_round_trip_through_undo_redo_and_project_reopen() {
     let (service, _, track, device) = actor_native_effect_fixture(hex_devices::kiln::KILN_TYPE_ID);
     let edit = |request| {

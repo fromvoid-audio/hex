@@ -16,6 +16,11 @@ the return path around B. Dim C when the return is off unless the user solos
 it. Single gives A a larger graph and shows all of A’s controls at once.
 Preserve the other stages and the selected tab when the routing changes.
 
+Carry Hex’s orange, cyan and violet element colors through the routing
+line, stage names, curves and tab letters for A, B and C respectively.
+Keep each letter and role readable when colors coincide. Preserve the
+modulator’s own color on the moving trace and the shared control states.
+
 In the three-stage routes, keep the shape menus and graphs in place. The selected tab
 changes the controls below all three graphs together. Drive pairs drive and
 bias. Filter groups type, cutoff and resonance. Motion pairs the dry key with
