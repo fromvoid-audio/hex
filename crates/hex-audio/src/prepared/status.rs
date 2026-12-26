@@ -754,8 +754,8 @@ impl Status {
         (scene != 0).then_some((scene, progress))
     }
 
-    pub(super) fn publish_scene_morph(&self, morph: Option<(hex_project::SceneId, f32)>) {
-        let (scene, progress) = morph.map_or((0, 0.0), |(scene, at)| (scene.value(), at));
+    pub(super) fn publish_scene_morph(&self, morph: Option<(u64, f32)>) {
+        let (scene, progress) = morph.unwrap_or((0, 0.0));
         self.morph_progress.store(progress.to_bits(), Relaxed);
         self.morph_scene.store(scene, Relaxed);
     }
