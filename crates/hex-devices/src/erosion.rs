@@ -296,6 +296,28 @@ impl NativeDeviceMetadata for ErosionDefinition {
     }
 }
 
+/// Noise modulator magnitude on the panel's log axis. A sine uses only the
+/// selected frequency and never passes through the noise filter.
+pub fn noise_response(
+    state: &NativeDeviceState,
+    rate: u32,
+) -> Result<Option<[[f32; 2]; 129]>, DeviceContractError> {
+    if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&rate) {
+        return Err(DeviceContractError::InvalidParameterValue);
+    }
+    let settings = decode(state)?;
+    if settings.mode == 2 {
+        return Ok(None);
+    }
+    let filter = noise_bandpass(settings.frequency_hz.into(), settings.width.into(), rate);
+    Ok(Some(std::array::from_fn(|i| {
+        let x = i as f64 / 128.;
+        let hz = 20. * 1000_f64.powf(x);
+        let y = filter.magnitude_at_hz(hz, f64::from(rate)).unwrap_or(0.);
+        [x as f32, y.clamp(0., 1.) as f32]
+    })))
+}
+
 fn noise_bandpass(freq_hz: f64, width: f64, sample_rate: u32) -> BiquadCoefficients {
     let sr = f64::from(sample_rate);
     let cutoff = freq_hz.clamp(20.0, sr * 0.45);
@@ -516,6 +538,21 @@ impl crate::inline_owned::InlinePreparedProcessor for PreparedErosion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn noise_preview_uses_the_modulation_filter_and_disappears_for_sine() {
+        let mut settings = Settings::default();
+        let show = |s| noise_response(&encode(s).unwrap(), 48_000).unwrap();
+        let wide = show(settings).unwrap();
+        settings.width = 4.;
+        let narrow = show(settings).unwrap();
+        assert!(wide[74][1] > narrow[74][1]);
+        let peak = narrow.iter().max_by(|a, b| a[1].total_cmp(&b[1])).unwrap();
+        assert!((peak[0] - 200_f32.log10() / 3.).abs() < 0.01);
+        settings.mode = 2;
+        assert!(show(settings).is_none());
+        assert!(noise_response(&encode(settings).unwrap(), 0).is_err());
+    }
 
     fn dft_magnitude(samples: &[f32], sample_rate: u32, freq_hz: f64) -> f64 {
         let n = samples.len() as f64;
