@@ -286,7 +286,9 @@ pub use return_feeds::{MAX_RETURN_FEEDS, ReturnFeed, ReturnFeedSnapshot};
 pub use routing::{
     MAX_AUTHORED_ROUTES, ROUTING_UNSUPPORTED, RoutingEdge, RoutingOwner, RoutingSignal,
 };
+mod console_performance;
 mod console_to_arrangement;
+pub use console_performance::{ConsoleElapsed, ConsoleTake, ConsoleTakeClip, grid_beat_at_frame};
 mod session;
 mod snapshot;
 mod split_tracks;
