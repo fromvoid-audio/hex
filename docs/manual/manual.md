@@ -539,6 +539,7 @@ click **terrain** beside the spectrum to compare how a sound changes over time. 
 - choose **sub**, **body**, **mids** or **highs** to look closer at one range. **all** brings the whole spectrum back.
 - hover over either surface to read time, frequency and level. drag to rotate, `shift`-drag to pan and scroll to zoom. **reset** restores the view and frequency range.
 - switch between **crest** and **shaded** to highlight peaks or see the shape between them.
+- select tracks to see their measured activity in **b**. the surface height still shows the whole mix. where tracks overlap, the strongest one supplies the color. hover a name to trace just that track. a group and its members can carry the same sound, so their highlights can overlap.
 - **match rms** lines up the display levels after each side has at least one second of signal. **trim a** adjusts the reference display. neither changes the audio.
 - choose **pop out** to keep terrain beside the spectrum and **dock** to bring it back. click **spectrum** to leave terrain.
 

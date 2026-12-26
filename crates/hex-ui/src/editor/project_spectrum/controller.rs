@@ -86,6 +86,10 @@ impl EditorView {
         if let Some(ids) = self.monitored_spectrum_ids() {
             return Rc::clone(ids);
         }
+        self.track_spectrum_ids()
+    }
+
+    fn track_spectrum_ids(&mut self) -> Rc<[u64]> {
         let Some(state) = &self.state else {
             return Rc::default();
         };
@@ -204,8 +208,14 @@ impl EditorView {
                 return false;
             }
         }
-        let selection = (spectrum_visible || self.device_panel.project_spectrum.options.frozen)
-            .then(|| self.display_spectrum_ids());
+        let selection = if detached_terrain
+            || (spectrum_visible && self.device_panel.project_spectrum.terrain_mounted)
+        {
+            Some(self.track_spectrum_ids())
+        } else {
+            (spectrum_visible || self.device_panel.project_spectrum.options.frozen)
+                .then(|| self.display_spectrum_ids())
+        };
         let ids = selection.as_deref().unwrap_or_default();
         let generation = self.project_generation;
         let floor = self.state.as_ref().and_then(|state| {
