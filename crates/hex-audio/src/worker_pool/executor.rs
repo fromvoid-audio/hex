@@ -410,6 +410,14 @@ impl WaveExecutor for AudioWorkerPool {
     fn execute_staged(&mut self) {
         self.drain_late_replies();
 
+        // After the first hosted segment the callback can no longer roll back
+        // a missed wave. Keep the remaining chains on the coordinator.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if self.callback_wave.staging() {
+            self.execute_inline();
+            return;
+        }
+
         let total = self.staged;
         if total < PARALLEL_WAVE_MIN_TASKS
             || self.workers.is_empty()
@@ -635,6 +643,8 @@ impl WaveExecutor for AudioWorkerPool {
                     // The worker still owns the slot. The engine reclaims an
                     // empty placeholder and rolls the block back. Rejoin only
                     // at a later block boundary, discarding the missed PCM.
+                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                    self.callback_wave.hold();
                     self.late_wave = Some(LateWave {
                         started: Instant::now(),
                         missing: pushed_tasks - completed_tasks,
