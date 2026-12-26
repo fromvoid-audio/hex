@@ -286,7 +286,6 @@ pub(super) fn birth_source(
             && source.source_start == BeatTime::ZERO
             && source.loop_start == BeatTime::ZERO
             && source.loop_end == length
-            && !source.looping
             && source.one_shot_boundary == crate::MidiOneShotBoundary::SourceEnd
     }
 }

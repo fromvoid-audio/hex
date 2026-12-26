@@ -330,6 +330,17 @@ fn shared_source_live_pressure(simultaneous: bool) -> Result<(), Box<dyn Error>>
     else {
         return Err("session clip missing".into());
     };
+    // Play once: repeats of this large chord would add tails to the voice count.
+    editor.execute(Command::from(
+        hex_project::ClipCommand::SetSessionMidiClipSource {
+            clip: session_clip,
+            source_length: BeatTime::ONE,
+            source_start: BeatTime::ZERO,
+            loop_start: BeatTime::ZERO,
+            loop_end: BeatTime::ONE,
+            looping: false,
+        },
+    ))?;
     for pitch in 60..78 {
         editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: session_clip,

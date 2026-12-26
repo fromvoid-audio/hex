@@ -2094,3 +2094,50 @@ fn narrow_console_toolbar_exposes_its_mixer_controls_to_pointer_input(cx: &mut T
         });
     }
 }
+
+#[gpui::test]
+fn console_clip_menu_switches_between_looping_and_playing_once(cx: &mut TestAppContext) {
+    let (handle, editor, track, scene, _) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    history(
+        &editor,
+        cx,
+        Request::Edit(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "phrase".into(),
+                source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
+            },
+        )),
+    );
+    let looping = |cx: &mut TestAppContext| match project(&editor, cx).session_cell(track, scene) {
+        Some(hex_project::SessionCellContent::Midi(clip)) => clip.source().looping(),
+        _ => panic!("midi cell"),
+    };
+    assert!(looping(cx), "a new midi clip loops");
+    for expected in [false, true] {
+        visual.run_until_parked();
+        let cell = bounds(
+            &mut visual,
+            format!("console-cell-{}-{}", track.value(), scene.value()),
+        );
+        visual.simulate_mouse_down(cell.center(), MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(cell.center(), MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        let row = editor.read_with(cx, |view, _| {
+            let items = &view.interaction.context_menu.as_ref().unwrap().items;
+            let row = items.iter().position(|item| item.label == "loop").unwrap();
+            assert_eq!(items[row].checked, !expected);
+            row
+        });
+        for _ in 0..row {
+            visual.simulate_keystrokes("down");
+        }
+        visual.simulate_keystrokes("enter");
+        receive_worker(&editor, cx);
+        assert_eq!(looping(cx), expected);
+    }
+    history(&editor, cx, Request::Undo);
+    assert!(!looping(cx));
+}

@@ -1187,6 +1187,18 @@ mod tests {
             else {
                 panic!("console")
             };
+            editor
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetSessionMidiClipSource {
+                        clip: console,
+                        source_length: BeatTime::ONE,
+                        source_start: BeatTime::ZERO,
+                        loop_start: BeatTime::ZERO,
+                        loop_end: BeatTime::ONE,
+                        looping: false,
+                    },
+                ))
+                .unwrap();
             for clip in [arrangement, console] {
                 editor
                     .execute(Command::from(hex_project::MidiCommand::AddMidiNote {

@@ -38,7 +38,7 @@ pub(in crate::editor) struct SendControl {
     pub(in crate::editor) _subscription: Subscription,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::editor) struct DeviceControlIdentity {
     pub(in crate::editor) class: NativeDeviceClass,
     pub(in crate::editor) type_id: hex_lattice_contract::DeviceTypeId,
@@ -75,6 +75,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) selected_others: HashSet<DeviceId>,
     pub(super) dyadra: Option<(DeviceId, dyadra_panel::Selection)>,
     pub(super) wavetable_page: Option<(DeviceId, wavetable_panel::Page)>,
+    pub(super) kiln_panels: HashMap<DeviceId, kiln_panel::Panel>,
     pub(super) expanded_wavetable: Option<DeviceId>,
     pub(super) collapsed: HashSet<DeviceId>,
     /// Pure UI-only collapse of a parent device's nested child chain; never alters audio.
