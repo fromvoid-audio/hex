@@ -67,7 +67,7 @@ impl CaptureAutomationState {
         }
     }
 
-    fn now_ns(&self) -> u64 {
+    pub(super) fn now_ns(&self) -> u64 {
         self.epoch.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
     }
 
@@ -83,6 +83,25 @@ impl CaptureAutomationState {
         self.pending_reveal_targets.clear();
         self.pending_status = None;
         self.last_has_capturable = false;
+    }
+
+    /// Keep every control move while a jam is recorded.
+    pub(super) fn set_performance(&mut self, recording: bool) {
+        self.buffer.set_performance(recording);
+    }
+
+    /// Whether a move still waits for the project to accept it.
+    pub(super) fn has_unsettled_moves(&self) -> bool {
+        !self.submitted.is_empty() || self.direct.has_pending()
+    }
+
+    pub(super) fn history(&self) -> &CaptureAutomationBuffer {
+        &self.buffer
+    }
+
+    /// Moves up to `time` were written once the queued edit is accepted.
+    pub(super) fn consume_after_edit(&mut self, time: u64) {
+        self.pending_cutoff = Some(time);
     }
 
     pub(super) fn cancel_pending(&mut self) {

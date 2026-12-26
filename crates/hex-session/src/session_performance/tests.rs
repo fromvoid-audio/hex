@@ -581,3 +581,206 @@ fn record_a_follow(target: hex_project::ClipFollowTarget) {
         [(0, 4_000), (4_000, 4_000), (8_000, 4_000), (12_000, 4_000)]
     );
 }
+
+mod control_moves {
+    use super::*;
+    use crate::capture_automation::{
+        CaptureAutomationBuffer, CaptureAutomationEvent, CaptureAutomationTarget,
+        CapturedAutomationPhrase, MAX_PERFORMANCE_AUTOMATION_EVENTS, build_capture_automation,
+    };
+    use crate::capture_midi::CaptureTransportClock;
+    use hex_project::{GainInterpolation, MixerLaneTarget, Project, TrackCommand};
+
+    /// Nanoseconds of one frame at the test rate.
+    const FRAME_NS: u64 = 1_000_000_000 / RATE as u64;
+
+    fn event(
+        target: CaptureAutomationTarget,
+        at: u64,
+        content: u64,
+        value: f32,
+    ) -> CaptureAutomationEvent {
+        CaptureAutomationEvent {
+            generation: 1,
+            target,
+            timestamp_ns: at * FRAME_NS,
+            transport: CaptureTransportClock {
+                playing: true,
+                arrangement_frame: content,
+                sample_rate: RATE,
+            },
+            value,
+            discrete: false,
+        }
+    }
+
+    fn moves(
+        capture: &SessionPerformanceCapture,
+        history: &CaptureAutomationBuffer,
+        end: u64,
+        project: &Project,
+    ) -> Result<Option<CapturedAutomationPhrase>, &'static str> {
+        capture.moves(history, 1, 0..=end * FRAME_NS, project, project)
+    }
+
+    fn gain_at(project: &Project, track: TrackId, frame: u64) -> f32 {
+        let beat = project.tempo_map().frame_to_beat(frame).unwrap();
+        let points = project.track(track).unwrap().gain_envelope();
+        let next = points.partition_point(|point| point.beat <= beat);
+        let left = &points[next.saturating_sub(1)];
+        match points.get(next) {
+            Some(right) if next > 0 && left.outgoing == GainInterpolation::Linear => {
+                let t = (beat.raw() - left.beat.raw()) as f64
+                    / (right.beat.raw() - left.beat.raw()) as f64;
+                (f64::from(left.gain) + f64::from(right.gain - left.gain) * t) as f32
+            }
+            _ => left.gain,
+        }
+    }
+
+    #[test]
+    fn launches_and_moves_are_one_undo_step_and_keep_the_heard_values() {
+        let (_dir, mut session, _, track, other, _, _, clip, _) = setup_two_track_session();
+        let before = session.project().clone();
+        let mut capture = SessionPerformanceCapture::new(&before, start(clock(0), &[track, other]));
+        let mut launch = silence(track, 4_000, 4_000);
+        launch.transition.target = AppliedSessionRouteTarget::SessionMidi {
+            clip,
+            origin: SessionMidiOrigin::launch(BeatTime::ONE),
+        };
+        capture.record(&[launch], false);
+        assert!(capture.observe(clock(16_000)));
+
+        let gain = CaptureAutomationTarget::TrackGain { track };
+        let balance = CaptureAutomationTarget::TrackMixer {
+            track: other,
+            target: MixerLaneTarget::Balance,
+        };
+        let mut history = CaptureAutomationBuffer::new();
+        history.push(event(gain, 5_000, 5_000, 0.5));
+        history.push(event(gain, 5_400, 5_400, 0.25));
+        // Held for more than a beat, then a jump.
+        history.push(event(gain, 12_000, 12_000, 0.75));
+        history.push(event(balance, 8_000, 8_000, -0.5));
+        // After the end of the recording.
+        history.push(event(gain, 17_000, 17_000, 1.5));
+
+        let phrase = moves(&capture, &history, 16_000, &before).unwrap().unwrap();
+        let plan = build_capture_automation(&before, &phrase, 0).unwrap();
+        assert_eq!(plan.lane_count, 2);
+        let take = capture.resolve(&before).unwrap();
+        let command = take.command_with(plan.commands);
+        session.editor.execute(command).unwrap();
+
+        let after = session.project().clone();
+        assert!(after.track(track).unwrap().midi_clips().len() > 1);
+        for (frame, value) in [
+            (0, 1.0),
+            (4_990, 1.0),
+            (5_000, 0.5),
+            (5_200, 0.375),
+            (5_400, 0.25),
+            (11_990, 0.25),
+            (12_000, 0.75),
+            (15_990, 0.75),
+        ] {
+            let heard = gain_at(&after, track, frame);
+            assert!((heard - value).abs() < 0.01, "frame {frame}: {heard}");
+        }
+        let points = after.track(other).unwrap().balance_lane().points();
+        assert_eq!(points.first().unwrap().value, 0.0);
+        assert_eq!(points.last().unwrap().value, -0.5);
+        assert!(session.undo());
+        assert_eq!(session.project(), &before);
+        assert!(session.redo());
+        assert_eq!(session.project(), &after);
+    }
+
+    #[test]
+    fn a_value_held_over_loop_passes_covers_the_loop() {
+        let (_dir, session, _, track, _, _, _, _, _) = setup_two_track_session();
+        let project = session.project();
+        let looped = |performance_frame, content_frame| SessionPerformanceClock {
+            performance_frame,
+            content_frame,
+            loop_region: Some((0, 8_000)),
+            ..clock(0)
+        };
+        let gain = CaptureAutomationTarget::TrackGain { track };
+        // One move in the first pass, heard until the end of the third.
+        let mut capture = SessionPerformanceCapture::new(project, start(looped(0, 0), &[track]));
+        assert!(capture.observe(looped(23_000, 7_000)));
+        let mut history = CaptureAutomationBuffer::new();
+        history.push(event(gain, 4_000, 4_000, 0.5));
+        let written = |phrase: &CapturedAutomationPhrase| {
+            let mut editor = hex_project::Editor::new(project.clone(), 8).unwrap();
+            for command in build_capture_automation(project, phrase, 0)
+                .unwrap()
+                .commands
+            {
+                editor.execute(command).unwrap();
+            }
+            editor.project().clone()
+        };
+        let phrase = moves(&capture, &history, 23_000, project).unwrap().unwrap();
+        let copy = written(&phrase);
+        for frame in [0, 3_000, 4_000, 7_900] {
+            assert_eq!(gain_at(&copy, track, frame), 0.5, "frame {frame}");
+        }
+        // A move in the second pass leaves the end of the first as it was heard.
+        let mut capture = SessionPerformanceCapture::new(project, start(looped(0, 0), &[track]));
+        assert!(capture.observe(looped(13_000, 5_000)));
+        let mut history = CaptureAutomationBuffer::new();
+        history.push(event(gain, 11_000, 3_000, 0.5));
+        let phrase = moves(&capture, &history, 13_000, project).unwrap().unwrap();
+        let copy = written(&phrase);
+        for (frame, value) in [
+            (0, 1.0),
+            (2_990, 1.0),
+            (3_000, 0.5),
+            (4_990, 0.5),
+            (7_900, 1.0),
+        ] {
+            let heard = gain_at(&copy, track, frame);
+            assert!((heard - value).abs() < 0.01, "frame {frame}: {heard}");
+        }
+    }
+
+    #[test]
+    fn lost_moves_and_removed_controls_refuse_every_move() {
+        let (_dir, mut session, _, track, other, _, _, _, _) = setup_two_track_session();
+        let before = session.project().clone();
+        let mut capture = SessionPerformanceCapture::new(&before, start(clock(0), &[track]));
+        assert!(capture.observe(clock(80_000)));
+        let gain = |track| CaptureAutomationTarget::TrackGain { track };
+        let mut history = CaptureAutomationBuffer::new();
+        history.set_performance(true);
+        let fill = u64::try_from(MAX_PERFORMANCE_AUTOMATION_EVENTS).unwrap();
+        for at in 1..=fill {
+            history.push(event(gain(track), at, at, (at % 100) as f32 / 100.0));
+        }
+        let phrase = moves(&capture, &history, 80_000, &before).unwrap().unwrap();
+        let begun = std::time::Instant::now();
+        build_capture_automation(&before, &phrase, 0).unwrap();
+        eprintln!("planned a full history in {:?}", begun.elapsed());
+        history.push(event(gain(track), fill + 1, fill + 1, 0.5));
+        assert_eq!(
+            moves(&capture, &history, 80_000, &before),
+            Err("too many control moves to record")
+        );
+
+        let mut history = CaptureAutomationBuffer::new();
+        history.push(event(gain(track), 100, 100, 0.5));
+        history.push(event(gain(other), 200, 200, 0.5));
+        let remove = TrackCommand::RemoveTrack(other);
+        session.editor.execute(Command::from(remove)).unwrap();
+        assert_eq!(
+            moves(&capture, &history, 80_000, session.project()),
+            Err("a moved control was removed")
+        );
+        assert_eq!(
+            moves(&capture, &CaptureAutomationBuffer::new(), 80_000, &before),
+            Ok(None)
+        );
+    }
+}

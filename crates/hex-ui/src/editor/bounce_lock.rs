@@ -796,6 +796,9 @@ impl BounceLock {
     ) -> Option<&'static str> {
         match command {
             TrackCommand::WithAutoGroupColor(inner) => self.conflict_for_command(project, inner),
+            TrackCommand::RetrospectiveCapture { commands, .. } => commands
+                .iter()
+                .find_map(|command| self.conflict_for_command(project, command)),
             TrackCommand::RemoveTrack(track)
             | TrackCommand::FreezeTrack { track, .. }
             | TrackCommand::FreezeTrackWithAsset { track, .. }

@@ -245,3 +245,90 @@ fn a_canceled_jam_changes_nothing(cx: &mut TestAppContext) {
     assert!(jam.visual.debug_bounds("session-jam-discard").is_none());
     jam.close();
 }
+
+#[gpui::test]
+fn a_jam_records_control_moves_with_its_clips(cx: &mut TestAppContext) {
+    let _guard = graph_layout_tests::status_fixture_guard();
+    let mut jam = Jam::new(cx);
+    let before = jam.project();
+    let [first, second] = jam.tracks;
+    jam.press("session-jam-record");
+    jam.run_until("the armed stop", |seen| !seen.playing);
+    jam.command(PlaybackCommand::Play);
+    jam.run_until("the first beat", |seen| seen.performance_frame > 100);
+    jam.launch(jam.clips[1]);
+    jam.run_until("beat 1", |seen| seen.performance_frame > BEAT);
+    let gain = hex_project::TrackCommand::Gain {
+        track: first,
+        gain: 0.5,
+    };
+    jam.editor.update(&mut jam.visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(gain.into())));
+    });
+    pump(&jam.editor, &mut jam.visual);
+    jam.run_until("beat 2", |seen| seen.performance_frame > 2 * BEAT);
+    jam.command(PlaybackCommand::Stop);
+    jam.run_until("the stop", |seen| !seen.playing);
+    pump(&jam.editor, &mut jam.visual);
+    assert_eq!(jam.status(), "jam recorded to bar 1 · 1 control");
+
+    let after = jam.project();
+    assert_eq!(after.track(second).unwrap().midi_clips().len(), 1);
+    let points = after.track(first).unwrap().gain_envelope();
+    let level = before.track(first).unwrap().gain();
+    let moved = points.iter().find(|point| point.gain == 0.5).unwrap();
+    assert_eq!((points[0].beat, points[0].gain), (BeatTime::ZERO, level));
+    assert!(moved.beat >= BeatTime::ONE && moved.beat < BeatTime::from_quarters(2).unwrap());
+    assert_eq!(points.last().unwrap().gain, 0.5);
+    jam.editor.update(&mut jam.visual, |view, _| {
+        assert!(!view.has_capturable_automation(), "the moves are written");
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump(&jam.editor, &mut jam.visual);
+    let undone = jam.project();
+    assert!(undone.track(second).unwrap().midi_clips().is_empty());
+    assert!(undone.track(first).unwrap().gain_envelope().is_empty());
+    jam.close();
+}
+
+#[gpui::test]
+fn a_removed_control_leaves_the_choice_to_write_the_clips(cx: &mut TestAppContext) {
+    let _guard = graph_layout_tests::status_fixture_guard();
+    let mut jam = Jam::new(cx);
+    let add = hex_project::TrackCommand::AddTrack {
+        name: "extra".into(),
+    };
+    let edit = |jam: &mut Jam, command: hex_project::TrackCommand| {
+        jam.editor.update(&mut jam.visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(command.into())));
+        });
+        pump(&jam.editor, &mut jam.visual);
+    };
+    edit(&mut jam, add);
+    let extra = jam.project().tracks()[2].id();
+    jam.press("session-jam-record");
+    jam.command(PlaybackCommand::Play);
+    jam.launch(jam.clips[1]);
+    jam.run_until("beat 1", |seen| {
+        seen.playing && seen.performance_frame > BEAT
+    });
+    let gain = hex_project::TrackCommand::Gain {
+        track: extra,
+        gain: 0.5,
+    };
+    edit(&mut jam, gain);
+    edit(&mut jam, hex_project::TrackCommand::RemoveTrack(extra));
+    jam.run_until("beat 2", |seen| seen.performance_frame > 2 * BEAT);
+    let before = jam.project();
+    jam.command(PlaybackCommand::Stop);
+    jam.run_until("the stop", |seen| !seen.playing);
+    assert_eq!(jam.project(), before);
+    assert_eq!(
+        jam.status(),
+        "control moves not recorded · a moved control was removed · click ✓ to write only the launches or × to discard"
+    );
+    jam.press("session-jam-replace");
+    let after = jam.project();
+    assert_eq!(after.track(jam.tracks[1]).unwrap().midi_clips().len(), 1);
+    jam.close();
+}
