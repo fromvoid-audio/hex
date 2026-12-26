@@ -460,6 +460,8 @@ fn worker_shutdown_breaks_out_of_full_reply_queue_cleanly() {
         shutdown: AtomicBool::new(false),
         worker_exited: AtomicBool::new(false),
         worker_tasks_executed: AtomicU64::new(0),
+        hold_one_task: AtomicBool::new(false),
+        task_held: AtomicBool::new(false),
     });
     let parked = Arc::new(AtomicBool::new(false));
     let wakeup = Arc::new(WorkerWakeup::new().unwrap());
@@ -2115,4 +2117,110 @@ fn light_waves_use_one_helper_but_unknown_and_heavy_waves_keep_the_pool() {
         pool.finish_wave();
         assert_eq!(pool.lpt_cache[0].threads, threads);
     }
+}
+
+#[test]
+fn callback_stops_while_a_worker_owns_a_chain_then_replays_the_same_mix() {
+    check_late_chain(true);
+}
+
+#[test]
+fn callback_recovers_a_late_chain_without_restarting_transport() {
+    check_late_chain(false);
+}
+
+fn check_late_chain(stop: bool) {
+    let revision = dense_revision_of(16, false, 16_384);
+    let mut reference = Playback::try_from_prepared_with_session(Arc::clone(&revision)).unwrap();
+    reference.apply(PlaybackCommand::Play);
+    let pool =
+        AudioWorkerPool::with_period(3, 48_000, worker_period(48_000, 48_000, Some(128)), None)
+            .unwrap();
+    let shared = Arc::clone(&pool.shared);
+    let (mut control, mut callback) = crate::prepared::channel(48_000).unwrap();
+    callback.attach_worker_pool_on_control(pool);
+    control
+        .publish(Playback::try_from_prepared_with_session(revision).unwrap())
+        .unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    let mut output = [[0.0; 2]; 128];
+    let mut block = |out: &mut [Frame]| {
+        let mut render = || {
+            callback.with_host_callback_entry(Instant::now(), |cb| {
+                cb.begin_block();
+                cb.render(out).unwrap();
+            })
+        };
+        #[cfg(not(feature = "allocation-probe"))]
+        render();
+        #[cfg(feature = "allocation-probe")]
+        {
+            let info = allocation_counter::measure(&mut render);
+            assert_eq!(
+                (
+                    info.count_total,
+                    info.bytes_total,
+                    info.count_current,
+                    info.bytes_current
+                ),
+                (0, 0, 0, 0)
+            );
+        }
+    };
+    block(&mut output);
+    let first = output;
+    assert!(first.iter().flatten().any(|sample| sample.abs() > 1e-6));
+    for _ in 0..3 {
+        block(&mut output);
+    }
+    shared.hold_one_task.store(true, Release);
+    let mut start = Instant::now();
+    let mut before = 0;
+    for _ in 0..32 {
+        before = control.status.position.load(Acquire);
+        start = Instant::now();
+        block(&mut output);
+        if shared.task_held.load(Acquire) {
+            break;
+        }
+    }
+    assert!(shared.task_held.load(Acquire), "no worker acquired a task");
+    assert!(
+        start.elapsed() < Duration::from_millis(100),
+        "callback waited for a paused worker"
+    );
+    assert_eq!(output, [[0.0; 2]; 128]);
+    let waited = start.elapsed();
+    assert_eq!(control.status.position.load(Acquire), before);
+    if stop {
+        control.stop();
+        block(&mut output);
+        before = 0;
+        assert!(!control.status.playing.load(Acquire));
+        assert_eq!(control.status.position.load(Acquire), 0);
+        assert_eq!(output, [[0.0; 2]; 128]);
+        assert!(
+            start.elapsed() < Duration::from_millis(100),
+            "Stop waited for DSP"
+        );
+        control.command(PlaybackCommand::Play).unwrap();
+        block(&mut output);
+        assert_eq!(output, [[0.0; 2]; 128]);
+    }
+    shared.hold_one_task.store(false, Release);
+    let resumed = Instant::now();
+    while control.status.position.load(Acquire) == before {
+        assert!(resumed.elapsed() < Duration::from_millis(200));
+        block(&mut output);
+        thread::yield_now();
+    }
+    eprintln!("callback with a paused worker: {waited:?}, stop={stop}");
+    let mut expected = [[0.0; 2]; 128];
+    for _ in 0..=before / 128 {
+        reference.render(&mut expected).unwrap();
+    }
+    assert_eq!(
+        output, expected,
+        "a late block leaked or a device chain was lost"
+    );
 }
