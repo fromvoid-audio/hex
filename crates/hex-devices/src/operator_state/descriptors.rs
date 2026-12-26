@@ -1,4 +1,4 @@
-//! Static parameter descriptor table, routing presets, and index helpers for Operator.
+//! Static parameter descriptor table, routing presets, and index helpers for Vector.
 use super::{
     CORE_FIELDS, ENVELOPE_FIELDS, FEEDBACK_COUNT, FLOAT_PARAMETER_COUNT,
     VELOCITY_SENSITIVITY_COUNT, WAVEFORM_COUNT, algorithms, companion, enable, filter_env,

@@ -1,5 +1,26 @@
 # Hex engineering guidelines
 
+## Hard rule for Hex identity
+
+Describe Hex on its own terms. Outside software, plug-ins and devices may come
+up in development conversation only. Translate any inspiration into the musical
+goal, the Hex interaction and an observable result before writing anything.
+Never name, link to or depict outside software or devices, even in passing.
+Never present Hex or any device as a clone, copy, imitation or parity target.
+
+This applies to identifiers, comments, UI text, diagnostics, tests, fixtures,
+paths, examples, documentation, research, design files, screenshots, generated
+content, commit messages, issues and PRs. Use invented fixtures and local
+configuration for installed plug-ins. Preserve required license notices,
+attribution and exact technical identifiers needed for builds, interoperability
+and saved data. Never use these as design examples. Record any necessary edits
+to pinned upstream examples as reversible patches with verified provenance.
+
+Before committing and merging, run `python3 scripts/product_language.py` and
+review the entire diff, including images, for names and comparisons the check
+cannot recognize. Remove violations before proceeding. A clean scan alone
+does not satisfy this rule.
+
 ## Feature lock
 
 `FEATURE_LOCK = OFF`

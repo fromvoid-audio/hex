@@ -1,11 +1,13 @@
 # hex UI iteration 2
 
-Accepted by the user on 8 October 2026. This frozen snapshot is the visual
+Accepted by the user on 8 October 2026. The approved layout is the visual
 reference for subsequent native GPUI implementation. Frame revision: hex-layout-r67.
+
+The editable project retains the approved geometry. Example labels were
+updated after review. The manifest covers the retained files.
 
 ## Reference files
 
-- `arrangement.png` and `session.png`: full-size 1900 × 1120 playback concepts.
 - `hex.frame.json`: portable editable Frame project, including view states.
 - `theme-palette.json` and `theme-palette.png`: theme tokens and color board.
 - `clip-colors.json`: custom color picker with at most 64 user-saved swatches.
@@ -19,7 +21,7 @@ controls, dark dividers and individual darker tag rectangles. Use warm charcoal
 backgrounds (#2a2828), surfaces (#2f2d2d), wells (#242222), muted off-white text
 (#c3c5c0), primary orange (#f06449), secondary cyan (#00e8df), and tertiary soft
 violet (#9994bd). Clearer blue (#719cce) supports parameters. Strawberry is removed.
-Use Yield-style library selection: faint orange fill with a thin orange left marker.
+Use a faint orange fill and a thin orange left marker for library selection.
 Concept clips use harmonious gray (#454c49); user colors are independent of theme.
 All app-owned text remains lowercase through hex-ui's text helper, using bundled
 Ioskeley Mono. Preserve existing native capabilities and canonical command/state
@@ -44,6 +46,5 @@ iteration folder; the working files in design/frame may continue evolving.
 
 ## State views
 
-[Compare all five state views](states/index.html): Arrangement stopped/playing,
-Session stopped/playing, and the custom clip-color picker. Each view is saved at
-1900 × 1120. The portable project retains matching editable states.
+Import the [editable project](hex.frame.json) and choose a state at 1900 × 1120.
+Arrangement and Session each have stopped and playing states. Open the custom clip color picker in Session.

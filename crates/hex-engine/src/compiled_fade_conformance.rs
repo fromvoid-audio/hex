@@ -230,7 +230,7 @@ mod tests {
             (1, 4, true)
         );
     }
-    /// Finite software timing only; no device deadline or host parity claim.
+    /// Measure render cost in software. Physical device deadlines remain untested.
     #[test]
     #[ignore = "manual sparse-fade render cost profile; run with `cargo test --release -p hex-engine --lib compiled_fade_conformance::tests::profile_sparse_fade_render_cost -- --ignored --nocapture`"]
     fn profile_sparse_fade_render_cost() {

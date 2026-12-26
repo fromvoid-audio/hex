@@ -18,9 +18,6 @@
 //! Saved state format:
 //! - v1 (`32` bytes): 8 little-endian `f32` scalars (`rate_hz`, `amount`,
 //!   `delay_ms`, `feedback`, `stereo_width`, `hpf_hz`, `warmth`, `dry_wet`).
-//!
-//! This is an original bounded Chorus implementation; no proprietary assets or
-//! full chorus/flanger/phaser family parity are claimed.
 
 use hex_lattice::{
     DevicePreparationContext, NativeDeviceDefinition, NativeInstrumentClock,

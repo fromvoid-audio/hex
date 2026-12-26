@@ -1,7 +1,4 @@
-"""Kanagawa Dragon adaptation for Frame design only, never application runtime.
-Source: https://github.com/rebelot/kanagawa.nvim/blob/master/lua/kanagawa/colors.lua
-Clip seeds and accents are upstream Dragon; softened UI roles and tone variants are Hex's.
-"""
+"""Historical Hex design palette. See ATTRIBUTION.md for color credits."""
 THEME = {
     'background': '#2c2a28',
     'surface': '#302e2b',

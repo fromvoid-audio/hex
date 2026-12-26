@@ -5,7 +5,7 @@ use hex_lattice_contract::NativeDeviceState;
 
 /// Query up to 256 strictly increasing positive frequencies below host Nyquist.
 /// Uses validated authored state and the native filter preparation rate (host
-/// rate for legacy, 2x for Operator mode). This is the carrier filter alone:
+/// rate for legacy, 2x for the oversampled mode). This is the carrier filter alone:
 /// oscillator/decimator transfer, live modulation and smoothing are excluded.
 /// Preparation/allocation belongs on control, never in an audio callback.
 pub fn operator_filter_frequency_response(
@@ -93,7 +93,7 @@ mod tests {
             curves[0], curves[1],
             "rate-specific ceiling must follow the actual factory"
         );
-        // Version11's codec ends at the filter block and predates Operator mode.
+        // Version 11 ends at the filter block and predates oversampling.
         let v17 = settings.to_v17_state().unwrap();
         let legacy = NativeDeviceState::new(
             v17.type_id(),
