@@ -1,5 +1,6 @@
 //! Compact, ID-backed Session grid and guarded playback requests.
 mod actions;
+mod capture_playing;
 pub(crate) use actions::PendingPlaybackAction;
 use actions::with_quantization;
 pub(super) use actions::{DeleteTarget, action_is_current, launch_action, resolve_delete_target};
