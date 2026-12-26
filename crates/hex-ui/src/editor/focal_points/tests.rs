@@ -52,7 +52,7 @@ fn mount_hosted_window(
                 let editor = cx.new(|cx| {
                     let mut view =
                         EditorView::new(window, cx, service, Err("focal points ui test".into()));
-                    while view.service.try_event().is_ok() {}
+                    crate::test_wait::discard_initial_event(&view.service);
                     view.viewport = Some(Viewport::fit(TIMELINE_FRAMES));
                     view.state = Some(view_state(project, 1));
                     view

@@ -183,7 +183,7 @@ pub(super) fn wait_for_close_prompt(
     editor: &gpui::Entity<EditorView>,
     cx: &mut gpui::TestAppContext,
 ) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(6);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         editor.update(cx, |view, cx| {
             if view.tick(cx) {

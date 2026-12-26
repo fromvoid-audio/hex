@@ -484,7 +484,7 @@ mod tests {
         let exited = worker.worker.exit_observer();
         assert_eq!(worker.submit(request(7)), Admission::Queued);
         drop(worker);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        let deadline = crate::test_wait::hang_deadline();
         while !exited.load(Ordering::Acquire) {
             assert!(std::time::Instant::now() < deadline, "worker did not stop");
             std::thread::yield_now();

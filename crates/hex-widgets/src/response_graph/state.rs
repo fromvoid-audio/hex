@@ -21,6 +21,7 @@ impl ResponseGraph {
             references: std::sync::Arc::from([]),
             style,
             analyzer_style: None,
+            center_fill: false,
             axes: None,
             axis_label_widths: None,
             #[cfg(test)]
@@ -81,6 +82,16 @@ impl ResponseGraph {
     pub fn plot_bounds(&self) -> Option<Bounds<Pixels>> {
         self.bounds
             .map(|bounds| axes::plot_bounds(bounds, self.axes.is_some()))
+    }
+
+    /// Shade the authored primary response to the midpoint on bipolar displays.
+    /// Other plots keep their unfilled traces by default.
+    pub fn set_center_fill(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.center_fill != enabled {
+            self.center_fill = enabled;
+            self.static_paths = None;
+            cx.notify();
+        }
     }
 
     /// Use circular node markers that fill on hover or selection. Input events
@@ -545,6 +556,11 @@ impl ResponseGraph {
         let cached = std::rc::Rc::new(CachedStaticPaths {
             key,
             grid,
+            center_fill: if self.center_fill {
+                paint::build_center_fill(plot, &self.model.primary)
+            } else {
+                None
+            },
             references,
             secondary,
             primary,

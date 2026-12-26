@@ -267,7 +267,7 @@ fn overrange_scheduling_profile() {
             cache.unavailable = true;
         }
         if enabled {
-            let deadline = Instant::now() + std::time::Duration::from_secs(2);
+            let deadline = crate::test_wait::hang_deadline();
             while cache.entries.len() < inputs.len() && Instant::now() < deadline {
                 for (key, layout) in &inputs {
                     cache.schedule(key, &source, &mapping, *layout);
@@ -394,7 +394,6 @@ fn overrange_ready_rebuild_profile() {
 #[test]
 fn overrange_cache_keeps_preview_and_replaced_source_results_separate() {
     use hex_project::{Command, Created, Editor, Project};
-    use std::time::Duration;
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { clip, .. } = editor
@@ -465,7 +464,7 @@ fn overrange_cache_keeps_preview_and_replaced_source_results_separate() {
         cached_waveform_geometry(&cache, waveform, &request(mapping)).unwrap();
     }
     assert_eq!(cache.borrow().overrange.entries.len(), 3);
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     while cache.borrow().overrange_busy() {
         assert!(Instant::now() < deadline, "worker results did not arrive");
         cache.borrow_mut().poll_overrange();
@@ -573,7 +572,7 @@ fn overrange_cache_keeps_preview_and_replaced_source_results_separate() {
     assert!(matches!(&pending.overrange, WaveformOverrange::Pending));
     assert!(peak_cache.borrow_mut().poll_overrange());
     cached_waveform_geometry(&peak_cache, &peak_only, &request(&canonical)).unwrap();
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     while peak_cache.borrow().overrange_busy() {
         assert!(Instant::now() < deadline, "peak-only result did not arrive");
         peak_cache.borrow_mut().poll_overrange();

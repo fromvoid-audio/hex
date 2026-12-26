@@ -69,6 +69,39 @@ fn group(editor: &gpui::Entity<EditorView>, cx: &mut TestAppContext, device: Dev
 }
 
 #[gpui::test]
+fn eq_channel_switch_moves_the_highlight_and_retires_hidden_band_actions(cx: &mut TestAppContext) {
+    let (handle, editor, _root, device, before) = three_nodes(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    marquee(
+        &mut visual,
+        device,
+        [0.25, 0.7],
+        [0.5, 0.3],
+        Modifiers::default(),
+    );
+    assert_eq!(group(&editor, cx, device).len(), 2);
+    let stereo = Box::leak(format!("eq-bank-{}-0", device.value()).into_boxed_str());
+    let left = Box::leak(format!("eq-bank-{}-1", device.value()).into_boxed_str());
+    let active = visual.rendered_background(stereo).unwrap();
+    let idle = visual.rendered_background(left).unwrap();
+    assert_ne!(active, idle, "the current channel must be visible");
+    let remove = visual.debug_bounds(selector("eq-remove", device)).unwrap();
+    assert_action_label_fits(&mut visual, "remove 2", remove);
+    let target = visual.debug_bounds(left).unwrap().center();
+    visual.simulate_click(target, Modifiers::default());
+    visual.simulate_mouse_move(remove.center(), None, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(visual.rendered_background(left), Some(active));
+    assert_eq!(visual.rendered_background(stereo), Some(idle));
+    assert!(visual.debug_bounds(selector("eq-remove", device)).is_none());
+    assert!(visual.debug_bounds(selector("eq-hint", device)).is_some());
+    editor.read_with(cx, |view, _| {
+        assert_eq!(eq_panel::selection_for_test(view, device), (None, vec![]));
+        assert_eq!(read(view, device), before);
+    });
+}
+
+#[gpui::test]
 fn eq_blank_drag_selects_nodes_shift_cmd_toggles_and_group_delete_undoes_in_one_step(
     cx: &mut TestAppContext,
 ) {

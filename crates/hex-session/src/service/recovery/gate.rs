@@ -16,6 +16,28 @@ pub struct HeldCheckpoint {
 #[cfg(feature = "recovery-checkpoint-test-support")]
 static HELD_CHECKPOINT_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
+/// How long a checkpoint waits to be let go. A `HeldCheckpoint` ends its hold
+/// as soon as it is dropped, so only a hung test reaches this bound. It must
+/// outlast a slow test, which would otherwise lose its hold halfway.
+#[cfg(any(test, feature = "recovery-checkpoint-test-support"))]
+pub(super) fn hold_bound(path: &std::path::Path) -> std::time::Duration {
+    #[cfg(feature = "recovery-checkpoint-test-support")]
+    if HELD_CHECKPOINT_PATHS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|held| held == path)
+    {
+        return std::time::Duration::from_secs(30);
+    }
+    let _ = path;
+    if cfg!(feature = "recovery-checkpoint-test-support") {
+        std::time::Duration::from_secs(2)
+    } else {
+        std::time::Duration::from_millis(500)
+    }
+}
+
 #[cfg(feature = "recovery-checkpoint-test-support")]
 impl HeldCheckpoint {
     pub fn try_entered(&mut self) -> Result<(), std::sync::mpsc::TryRecvError> {

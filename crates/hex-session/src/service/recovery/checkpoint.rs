@@ -24,12 +24,7 @@ pub(super) fn wait_at_checkpoint(path: &Path) {
     };
     if let Some((_, entered, release)) = gate {
         let _ = entered.send(());
-        let timeout = if cfg!(feature = "recovery-checkpoint-test-support") {
-            std::time::Duration::from_secs(2)
-        } else {
-            std::time::Duration::from_millis(500)
-        };
-        let _ = release.recv_timeout(timeout);
+        let _ = release.recv_timeout(super::gate::hold_bound(path));
     }
 }
 

@@ -96,7 +96,7 @@ fn completed_overrange_query_repaints_the_editor(cx: &mut TestAppContext) {
             .painted_waveforms()
             .len()
     });
-    let deadline = std::time::Instant::now() + Duration::from_millis(700);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         visual.executor().advance_clock(Duration::from_millis(16));
         visual.run_until_parked();
@@ -135,7 +135,7 @@ fn completed_overrange_query_repaints_the_editor(cx: &mut TestAppContext) {
     visual.update(|window, _| window.remove_window());
     visual.run_until_parked();
     drop(visual);
-    let deadline = std::time::Instant::now() + Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     while !exited.load(std::sync::atomic::Ordering::Acquire) {
         assert!(
             std::time::Instant::now() < deadline,

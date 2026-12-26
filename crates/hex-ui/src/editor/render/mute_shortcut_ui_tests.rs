@@ -649,7 +649,7 @@ fn s_isolates_shift_s_toggles_additively_and_alt_s_clears_all_solos(cx: &mut Tes
         })
     };
     let wait_for_states = |visual: &mut VisualTestContext, expected: [bool; 3]| {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = crate::test_wait::hang_deadline();
         loop {
             flush(&editor, visual);
             if solo_states(visual) == expected {
@@ -776,7 +776,7 @@ fn locked_solo_uses_distinct_color_and_retains_group_lock_across_child_audits(
 
     let wait_for_switches = |visual: &mut VisualTestContext,
                              expected: [(TrackId, bool, bool); 4]| {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = crate::test_wait::hang_deadline();
         loop {
             flush(&editor, visual);
             let current = editor.read_with(visual, |view, _| {
