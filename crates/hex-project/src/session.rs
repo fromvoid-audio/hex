@@ -14,8 +14,8 @@ pub use console_pads::{
 };
 pub use scene_lead_in::SceneLeadInSnapshot;
 pub use scene_recall::{
-    MAX_SCENE_RECALL_VALUES, SceneRecallSnapshot, SceneRecallTarget, SceneRecallValue,
-    SceneRecallValueSnapshot,
+    MAX_SCENE_MORPH_BARS, MAX_SCENE_RECALL_VALUES, SceneRecallSnapshot, SceneRecallTarget,
+    SceneRecallValue, SceneRecallValueSnapshot,
 };
 use std::sync::Arc;
 
@@ -87,6 +87,7 @@ pub struct Scene {
     pub(crate) follow_action: SceneFollowAction,
     pub(crate) lead_in: Option<ClipId>,
     pub(crate) recall: Arc<[SceneRecallValue]>,
+    pub(crate) morph_bars: u16,
 }
 impl Scene {
     pub fn timeline(&self) -> Option<&SceneTimeline> {
@@ -339,6 +340,7 @@ pub(crate) fn apply(
                     follow_action: SceneFollowAction::None,
                     lead_in: None,
                     recall: scene_recall::none(),
+                    morph_bars: 0,
                 },
             );
             Ok(Created::Scene(id))
@@ -380,7 +382,11 @@ pub(crate) fn apply(
         ClipCommand::SetConsolePad(pad) => console_pads::set(project, pad),
         ClipCommand::RemoveConsolePad(action) => console_pads::remove(project, action),
         ClipCommand::SetSceneLeadIn { scene, clip } => scene_lead_in::set(project, scene, clip),
-        ClipCommand::SetSceneRecall { scene, values } => scene_recall::set(project, scene, values),
+        ClipCommand::SetSceneRecall {
+            scene,
+            values,
+            morph_bars,
+        } => scene_recall::set(project, scene, values, morph_bars),
         ClipCommand::SetClipFollowAction { clip, action } => {
             clip_follow::set(project, clip, action)
         }
@@ -888,6 +894,7 @@ mod scene_command_tests {
             follow_action: SceneFollowAction::None,
             lead_in: None,
             recall: scene_recall::none(),
+            morph_bars: 0,
         };
         project.next_id += 1;
         project.session.scenes.push(extra.clone());
@@ -899,6 +906,7 @@ mod scene_command_tests {
             follow_action: SceneFollowAction::None,
             lead_in: None,
             recall: scene_recall::none(),
+            morph_bars: 0,
         };
         project.next_id += 1;
         project.session.scenes.push(last.clone());

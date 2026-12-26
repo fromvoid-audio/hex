@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 /// Values one scene can set. The audio callback holds this many overrides.
 pub const MAX_SCENE_RECALL_VALUES: usize = 32;
+/// Bars a scene can take to reach its values.
+pub const MAX_SCENE_MORPH_BARS: u16 = 64;
 
 /// One control, by stable IDs: moving a device or track keeps its values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,6 +39,7 @@ pub type SceneRecallValueSnapshot = SceneRecallValue<SceneRecallTarget<u64, u64,
 pub struct SceneRecallSnapshot {
     pub scene: u64,
     pub values: Vec<SceneRecallValueSnapshot>,
+    pub morph_bars: u16,
 }
 
 impl<Track, Device, Return> SceneRecallTarget<Track, Device, Return> {
@@ -61,6 +64,12 @@ impl Scene {
     /// In ascending target order, including targets that no longer exist.
     pub fn recall(&self) -> &[SceneRecallValue] {
         &self.recall
+    }
+
+    /// Bars its continuous values take from the scene's start to arrive. `0`
+    /// applies them at once.
+    pub fn morph_bars(&self) -> u16 {
+        self.morph_bars
     }
 }
 
@@ -87,7 +96,10 @@ impl SceneRecallValue {
     }
 }
 
-fn ordered(values: &[SceneRecallValue]) -> Result<(), Invalid> {
+fn validate(values: &[SceneRecallValue], morph_bars: u16) -> Result<(), Invalid> {
+    if morph_bars > MAX_SCENE_MORPH_BARS {
+        return Err(Invalid("scene morph bars must be in 0..=64"));
+    }
     if values.len() > MAX_SCENE_RECALL_VALUES {
         return Err(Invalid("scene value limit reached"));
     }
@@ -101,14 +113,15 @@ fn ordered(values: &[SceneRecallValue]) -> Result<(), Invalid> {
 }
 
 /// Replace the values of `scene`. A target that no longer exists may stay, but
-/// not be added.
+/// not be added. Without values there is nothing to morph.
 pub(super) fn set(
     project: &mut Project,
     scene: SceneId,
     mut values: Vec<SceneRecallValue>,
+    morph_bars: u16,
 ) -> Result<Created, Invalid> {
     values.sort_by_key(|value| value.target);
-    ordered(&values)?;
+    validate(&values, morph_bars)?;
     let scenes = &project.session.scenes;
     let index = scenes
         .iter()
@@ -124,7 +137,9 @@ pub(super) fn set(
     {
         return Err(Invalid("the control no longer exists"));
     }
-    project.session.scenes[index].recall = values.into();
+    let scene = &mut project.session.scenes[index];
+    scene.morph_bars = if values.is_empty() { 0 } else { morph_bars };
+    scene.recall = values.into();
     Ok(Created::None)
 }
 
@@ -135,6 +150,7 @@ pub(crate) fn capture(grid: &SessionGrid) -> Vec<SceneRecallSnapshot> {
         .filter(|scene| !scene.recall.is_empty())
         .map(|scene| SceneRecallSnapshot {
             scene: scene.id.value(),
+            morph_bars: scene.morph_bars,
             values: scene
                 .recall
                 .iter()
@@ -170,16 +186,17 @@ pub(crate) fn restore(
                 value: value.value,
             })
             .collect();
-        ordered(&values)?;
+        validate(&values, entry.morph_bars)?;
         if values.is_empty() {
             return Err(Invalid("scene values must not be empty"));
         }
         let mut scenes = grid.scenes.iter_mut();
         // A missing target is kept: undoing its removal brings the value back.
-        scenes
+        let scene = scenes
             .find(|scene| scene.id.value() == entry.scene)
-            .ok_or(Invalid("scene values reference an unknown scene"))?
-            .recall = values;
+            .ok_or(Invalid("scene values reference an unknown scene"))?;
+        scene.recall = values;
+        scene.morph_bars = entry.morph_bars;
     }
     Ok(())
 }
@@ -214,7 +231,11 @@ mod tests {
     use crate::{ClipCommand, Command, Editor, TrackCommand};
 
     fn set(scene: SceneId, values: Vec<SceneRecallValue>) -> Command {
-        Command::from(ClipCommand::SetSceneRecall { scene, values })
+        Command::from(ClipCommand::SetSceneRecall {
+            scene,
+            values,
+            morph_bars: 4,
+        })
     }
 
     #[test]
@@ -268,12 +289,23 @@ mod tests {
         assert!(editor.undo());
         assert!(recall(&editor, scene).is_empty());
         assert!(editor.redo());
+        let too_long = ClipCommand::SetSceneRecall {
+            scene,
+            values: vec![balance],
+            morph_bars: MAX_SCENE_MORPH_BARS + 1,
+        };
+        assert!(editor.execute(Command::from(too_long)).is_err());
 
         let copy = ClipCommand::DuplicateScene(scene);
         let Created::Scene(copy) = editor.execute(Command::from(copy)).unwrap() else {
             panic!("scene copy")
         };
         assert_eq!(recall(&editor, copy), [gain(0.5), balance]);
+        let bars = |editor: &Editor, scene: SceneId| {
+            let mut scenes = editor.project().scenes().iter();
+            scenes.find(|item| item.id() == scene).unwrap().morph_bars()
+        };
+        assert_eq!(bars(&editor, copy), 4);
 
         let remove = TrackCommand::RemoveTrack(track);
         editor.execute(Command::from(remove)).unwrap();
@@ -285,5 +317,7 @@ mod tests {
 
         let restored = Project::from_snapshot(editor.project().snapshot()).unwrap();
         assert_eq!(&restored, editor.project());
+        editor.execute(set(scene, Vec::new())).unwrap();
+        assert_eq!(bars(&editor, scene), 0);
     }
 }

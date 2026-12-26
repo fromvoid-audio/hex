@@ -2364,6 +2364,22 @@ fn track_and_scene_menus_choose_the_values_a_scene_recalls(cx: &mut TestAppConte
     );
     assert_eq!(recall(cx), stored(0.25));
 
+    // The values can take their time. Changing them keeps the length.
+    let bars = |cx: &mut TestAppContext| {
+        let project = project(&editor, cx);
+        let mut scenes = project.scenes().iter();
+        scenes.find(|item| item.id() == scene).unwrap().morph_bars()
+    };
+    for (label, expected) in [
+        ("reach the values in 4 bars", 4),
+        ("store the current values", 4),
+        ("reach the values at once", 0),
+    ] {
+        open_scene(cx, &mut visual);
+        choose(cx, &mut visual, &["recalled values…", label]);
+        assert_eq!((bars(cx), recall(cx)), (expected, stored(0.25)));
+    }
+
     // A value whose track is gone is still listed, and can be dropped.
     let remove = hex_project::TrackCommand::RemoveTrack(track);
     history(&editor, cx, Request::Edit(Command::from(remove)));

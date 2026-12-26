@@ -130,6 +130,10 @@ pub struct Status {
     pub playing: AtomicBool,
     /// Last callback-admitted interactive click state.
     pub metronome_enabled: AtomicBool,
+    /// The morphing console scene, or zero, and its progress as `f32` bits.
+    /// For display: the two may be read apart.
+    morph_scene: AtomicU64,
+    morph_progress: AtomicU32,
     pub session_capability: AtomicU32,
     pub shutdown_complete: AtomicBool,
     pub(super) route_sequence: AtomicU64,
@@ -417,6 +421,8 @@ impl Status {
             gain_recording_ready: AtomicBool::new(false),
             playing: AtomicBool::new(false),
             metronome_enabled: AtomicBool::new(false),
+            morph_scene: AtomicU64::new(0),
+            morph_progress: AtomicU32::new(0),
             session_capability: AtomicU32::new(SessionCapabilityStatus::Legacy as u32),
             sampler_console: AtomicBool::new(false),
             shutdown_complete: AtomicBool::new(false),
@@ -629,6 +635,7 @@ impl Status {
 
     pub(super) fn publish_empty_routes(&self) {
         self.metronome_enabled.store(false, Relaxed);
+        self.publish_scene_morph(None);
         self.begin_route_snapshot();
         for slot in self.route_slots.iter() {
             slot.clear();
@@ -740,6 +747,19 @@ impl Status {
     pub fn sampler_console_available(&self) -> bool {
         self.sampler_console.load(Acquire)
     }
+    /// The console scene that is morphing and how far it is, from `0.0` to `1.0`.
+    pub fn scene_morph(&self) -> Option<(u64, f32)> {
+        let scene = self.morph_scene.load(Relaxed);
+        let progress = f32::from_bits(self.morph_progress.load(Relaxed));
+        (scene != 0).then_some((scene, progress))
+    }
+
+    pub(super) fn publish_scene_morph(&self, morph: Option<(hex_project::SceneId, f32)>) {
+        let (scene, progress) = morph.map_or((0, 0.0), |(scene, at)| (scene.value(), at));
+        self.morph_progress.store(progress.to_bits(), Relaxed);
+        self.morph_scene.store(scene, Relaxed);
+    }
+
     pub fn session_capability(&self) -> Option<SessionCapabilityStatus> {
         SessionCapabilityStatus::from_code(self.session_capability.load(Acquire))
     }

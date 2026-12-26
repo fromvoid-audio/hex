@@ -479,8 +479,12 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::RemoveConsolePad(_) => {
             describe!("remove_console_pad"; []; omitted="action")
         }
-        ClipCommand::SetSceneRecall { scene, values } => {
-            describe!("set_scene_recall"; ["scene" => scene.value(), "values" => values.len()]; omitted="values")
+        ClipCommand::SetSceneRecall {
+            scene,
+            values,
+            morph_bars,
+        } => {
+            describe!("set_scene_recall"; ["scene" => scene.value(), "values" => values.len(), "bars" => *morph_bars]; omitted="values")
         }
         ClipCommand::SetSceneLeadIn { scene, clip } => {
             let clip = clip.map(|clip| clip.value());

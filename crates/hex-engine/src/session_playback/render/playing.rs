@@ -98,7 +98,7 @@ impl SessionPlayback {
         self.scratch.release_order = self.route_state.release_order;
         self.scratch.pending_scene_follow = self.route_state.pending_scene_follow;
         self.scratch.recall = self.route_state.recall;
-        self.sync_scene_recall();
+        self.sync_scene_recall(self.clocks.performance_frame, self.clocks.arrangement_frame);
         self.scratch
             .releases
             .retain(|entry| entry.end_frame() > self.clocks.performance_frame);
@@ -123,7 +123,7 @@ impl SessionPlayback {
         // Pending route frames only change when apply_due_routes consumes them.
         // Keep the next deadline for this render transaction so compensated
         // graphs do not rescan every track several times for every sample.
-        let mut next_route = self.next_route_change(performance_frame, self.clocks.anchor);
+        let mut next_route = self.next_render_change(performance_frame);
         // A one-frame loop revisits the same resident mix on every sample.
         // Reuse only the dry pre-Main frame within this render transaction.
         // Main DSP, clocks, loop passes and the block commit still advance.
@@ -198,7 +198,7 @@ impl SessionPlayback {
                             .then_some(self.clocks.interactive_onset_floor)
                             .flatten(),
                     )?;
-                    next_route = self.next_route_change(performance_frame, self.clocks.anchor);
+                    next_route = self.next_render_change(performance_frame);
                     result
                 } else {
                     (false, false)

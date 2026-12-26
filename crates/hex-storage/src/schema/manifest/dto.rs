@@ -679,6 +679,12 @@ pub(super) struct SceneRecallDto {
     scene: u64,
     #[serde(deserialize_with = "read_scene_recall_values")]
     values: Vec<SceneRecallValueDto>,
+    #[serde(default, skip_serializing_if = "no_bars")]
+    pub(super) morph_bars: u16,
+}
+
+fn no_bars(bars: &u16) -> bool {
+    *bars == 0
 }
 
 impl SceneRecallDto {
@@ -715,6 +721,7 @@ impl SceneRecallDto {
         Ok(Self {
             scene: entry.scene,
             values: values.collect::<Result<_, _>>()?,
+            morph_bars: entry.morph_bars,
         })
     }
 
@@ -745,6 +752,7 @@ impl SceneRecallDto {
         Ok(hex_project::SceneRecallSnapshot {
             scene: self.scene,
             values: values.collect::<Result<_, StorageError>>()?,
+            morph_bars: self.morph_bars,
         })
     }
 }

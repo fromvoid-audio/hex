@@ -66,6 +66,23 @@ enum MixerRampMode {
     Rejoin,
 }
 
+/// A scene morph covers `progress` of its way within the next `frames`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MorphStep {
+    pub(super) progress: f32,
+    pub(super) frames: u32,
+}
+
+impl MorphStep {
+    pub(super) fn between(self, from: f32, to: f32) -> f32 {
+        if self.progress >= 1.0 {
+            to
+        } else {
+            from + (to - from) * self.progress
+        }
+    }
+}
+
 /// One inline Copy mixer override slot inside [`LiveMixerState`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct LiveMixerSlot {
@@ -76,6 +93,9 @@ struct LiveMixerSlot {
     latched: bool,
     /// Set by a console scene, not by a gesture.
     recalled: bool,
+    /// The way a scene morph has come, and where it started once known.
+    morph: Option<MorphStep>,
+    morph_from: Option<f32>,
     mode: MixerRampMode,
     current: f32,
     from: f32,
@@ -93,6 +113,8 @@ impl Default for LiveMixerSlot {
             release: LiveOverrideRelease::Rejoin,
             latched: false,
             recalled: false,
+            morph: None,
+            morph_from: None,
             mode: MixerRampMode::Read,
             current: 0.0,
             from: 0.0,
@@ -118,7 +140,9 @@ impl LiveMixerSlot {
             self.from = self.current;
             self.target = target;
             self.elapsed = 0;
-            self.duration = rate.div_ceil(200).max(1);
+            // A morph arrives at each step in time to leave for the next.
+            let ramp = rate.div_ceil(200);
+            self.duration = self.morph.map_or(ramp, |step| step.frames).max(1);
         }
     }
 
@@ -144,7 +168,18 @@ impl LiveMixerSlot {
                 }
             };
         }
-        match (self.mode, self.desired) {
+        let desired = self.desired.map(|target| {
+            let Some(step) = self.morph else {
+                return target;
+            };
+            let heard = if matches!(self.mode, MixerRampMode::Read) {
+                prev_read
+            } else {
+                self.current
+            };
+            step.between(*self.morph_from.get_or_insert(heard), target)
+        });
+        match (self.mode, desired) {
             (MixerRampMode::Read, None) => return None,
             (MixerRampMode::Read, Some(target)) => {
                 self.current = prev_read;
@@ -397,6 +432,7 @@ impl LiveMixerState {
             slot.release = release;
             slot.latched = false;
             slot.recalled = false;
+            slot.morph = None;
             return Ok(());
         }
         let slot = self
@@ -416,15 +452,21 @@ impl LiveMixerState {
     }
 
     /// Hold exactly `values` besides the gestures, which win. A value that is
-    /// no longer wanted ramps back like a released gesture.
-    pub(super) fn sync_recall<I>(&mut self, values: impl Fn() -> I)
-    where
+    /// no longer wanted ramps back like a released gesture. With `morph` the
+    /// continuous ones are on their way, from now if it `begins`.
+    pub(super) fn sync_recall<I>(
+        &mut self,
+        morph: Option<MorphStep>,
+        begins: bool,
+        values: impl Fn() -> I,
+    ) where
         I: Iterator<Item = (TrackId, MixerRecordingControl, f32)>,
     {
         for slot in self.slots.iter_mut().filter(|slot| slot.recalled) {
             if !values().any(|(track, control, _)| slot.matches(track, control)) {
                 slot.desired = None;
                 slot.recalled = false;
+                slot.morph = None;
             }
         }
         for (track, control, value) in values() {
@@ -445,10 +487,14 @@ impl LiveMixerState {
             } else if !slot.recalled && slot.desired.is_some() {
                 continue;
             }
+            if begins {
+                slot.morph_from = None;
+            }
             slot.desired = Some(value);
             slot.release = LiveOverrideRelease::Rejoin;
             slot.latched = false;
             slot.recalled = true;
+            slot.morph = morph;
         }
     }
 
@@ -685,7 +731,9 @@ impl LiveGain {
             self.from = self.current;
             self.target = target;
             self.elapsed = 0;
-            self.duration = rate.div_ceil(200).max(1);
+            // A morph arrives at each step in time to leave for the next.
+            let ramp = rate.div_ceil(200);
+            self.duration = self.morph.map_or(ramp, |step| step.frames).max(1);
         }
     }
 

@@ -16,6 +16,10 @@ const BOUNDARY: u64 = 24_000;
 const SETTLED: u64 = 2_000;
 
 fn set(fixture: &mut Fixture, scene: usize, values: &[(Target, f32)]) {
+    set_morph(fixture, scene, values, 0);
+}
+
+fn set_morph(fixture: &mut Fixture, scene: usize, values: &[(Target, f32)], morph_bars: u16) {
     let values = values
         .iter()
         .map(|&(target, value)| SceneRecallValue { target, value })
@@ -23,7 +27,11 @@ fn set(fixture: &mut Fixture, scene: usize, values: &[(Target, f32)]) {
     let scene = fixture.scenes[scene];
     run(
         &mut fixture.editor,
-        ClipCommand::SetSceneRecall { scene, values },
+        ClipCommand::SetSceneRecall {
+            scene,
+            values,
+            morph_bars,
+        },
     );
 }
 
@@ -229,4 +237,179 @@ fn stop_keeps_the_values_and_the_arrangement_takes_them_back() {
     };
     playback.apply(back).unwrap();
     assert_eq!(playback.recalled_scene(), None);
+}
+
+/// One bar at 120 bpm.
+const BAR: u64 = 96_000;
+
+fn hand_off(playback: &mut SessionPlayback, fixture: &Fixture) {
+    let mut next = SessionPlayback::new(revision(fixture)).unwrap();
+    next.try_inherit_state_live_from(playback).unwrap();
+    *playback = next;
+}
+
+#[test]
+fn a_morph_arrives_four_bars_after_its_scene_in_every_block_size() {
+    let mut fixture = fixture();
+    let [one, two] = tracks(&fixture);
+    let device = utility(&mut fixture, one);
+    let effect = Target::Device(device, DeviceAutomationTarget::HostOutputGain);
+    let values = [(Target::Gain(two), 0.5), (effect, 0.0)];
+    set_morph(&mut fixture, 1, &values, 4);
+    let render = |size: usize| -> Vec<Frame> {
+        let mut playback = playing(&fixture);
+        advance(&mut playback, QUEUED_AT);
+        playback
+            .apply(launch(&fixture, 1, LaunchQuantization::Quarter))
+            .unwrap();
+        let mut output = vec![[0.0; 2]; (BOUNDARY - QUEUED_AT + 4 * BAR + SETTLED) as usize];
+        for block in output.chunks_mut(size) {
+            playback.render(block).unwrap();
+        }
+        assert_eq!(playback.scene_morph(), None);
+        output
+    };
+    let whole = render(4_096);
+    for size in [113, 509] {
+        assert!(render(size) == whole, "blocks of {size}");
+    }
+    let at = |frame: u64| whole[(frame - QUEUED_AT) as usize][0];
+    near(at(BOUNDARY), level(1) + level(3));
+    // The effect has faded out by the end. The gain is still on its way.
+    let end = BOUNDARY + 4 * BAR;
+    assert!(at(end - 1_000) > level(3) * 0.5);
+    near(at(end + SETTLED - 1), level(3) * 0.5);
+
+    // Only the mixer value, frame by frame.
+    set_morph(&mut fixture, 1, &values[..1], 4);
+    let mut playback = playing(&fixture);
+    playback
+        .apply(launch(&fixture, 1, LaunchQuantization::Immediate))
+        .unwrap();
+    advance(&mut playback, 2 * BAR);
+    let (scene, progress) = playback.scene_morph().unwrap();
+    assert_eq!(scene, fixture.scenes[1]);
+    near(progress, 0.5);
+    near(sample(&mut playback), level(1) + level(3) * 0.75);
+    advance(&mut playback, 2 * BAR - 3);
+    assert_ne!(sample(&mut playback), level(1) + level(3) * 0.5);
+    assert_eq!(sample(&mut playback), level(1) + level(3) * 0.5);
+    assert_eq!(sample(&mut playback), level(1) + level(3) * 0.5);
+    assert_eq!(playback.scene_morph(), None);
+}
+
+#[test]
+fn a_morph_arrives_on_its_beat_after_a_tempo_change() {
+    let mut fixture = fixture();
+    let [_, two] = tracks(&fixture);
+    set_morph(&mut fixture, 1, &[(Target::Gain(two), 0.0)], 2);
+    let mut playback = playing(&fixture);
+    playback
+        .apply(launch(&fixture, 1, LaunchQuantization::Immediate))
+        .unwrap();
+    advance(&mut playback, BAR + 37);
+    // The second bar takes twice as long.
+    let slower = hex_project::TrackCommand::SetTempoPoint {
+        beat: BeatTime::ZERO,
+        tempo: hex_project::Tempo::new(60_000_000).unwrap(),
+    };
+    fixture.editor.execute(Command::from(slower)).unwrap();
+    hand_off(&mut playback, &fixture);
+    near(playback.scene_morph().unwrap().1, 0.5);
+    advance(&mut playback, 2 * (BAR - 37) - 1_000);
+    let nearly = sample(&mut playback);
+    assert!(nearly > level(1) && nearly < level(1) + 0.002, "{nearly}");
+    advance(&mut playback, 1_000);
+    assert_eq!(sample(&mut playback), level(1));
+    assert_eq!(playback.scene_morph(), None);
+}
+
+#[test]
+fn a_morph_starts_from_where_the_controls_are() {
+    let mut fixture = fixture();
+    let [one, two] = tracks(&fixture);
+    let device = utility(&mut fixture, one);
+    let control = DeviceAutomationTarget::Parameter(parameter::GAIN);
+    let effect = Target::Device(device, control);
+    set_morph(&mut fixture, 1, &[(Target::Gain(two), 0.0)], 1);
+    set_morph(&mut fixture, 2, &[(Target::Gain(two), 0.5)], 1);
+    let start = |playback: &mut SessionPlayback, fixture: &Fixture, scene| {
+        let launch = launch(fixture, scene, LaunchQuantization::Immediate);
+        playback.apply(launch).unwrap();
+    };
+    let mut playback = playing(&fixture);
+    start(&mut playback, &fixture, 1);
+    advance(&mut playback, BAR / 2);
+    // From half way to silence to half.
+    start(&mut playback, &fixture, 2);
+    advance(&mut playback, BAR / 4);
+    near(sample(&mut playback), level(2) + level(3) * 0.5);
+    advance(&mut playback, BAR);
+    assert_eq!(sample(&mut playback), level(2) + level(3) * 0.5);
+
+    // An automated effect leaves from its envelope, not from its own setting.
+    let quiet = hex_project::AutomationPoint {
+        beat: BeatTime::ZERO,
+        value: hex_project::AutomationValue::new(0.0).unwrap(),
+        outgoing: hex_project::AutomationInterpolation::Linear,
+    };
+    let write = hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+        device,
+        target: control,
+        points: vec![quiet],
+    };
+    fixture.editor.execute(Command::from(write)).unwrap();
+    let unity = crate::scene_recall_current_value(fixture.editor.project(), effect).unwrap();
+    set_morph(&mut fixture, 1, &[(effect, unity)], 1);
+    let mut playback = playing(&fixture);
+    advance(&mut playback, 10 * SETTLED);
+    near(sample(&mut playback), level(3));
+    start(&mut playback, &fixture, 1);
+    advance(&mut playback, 1_000);
+    let leaving = sample(&mut playback);
+    assert!(leaving < level(3) + 0.05, "{leaving}");
+    advance(&mut playback, BAR + 10 * SETTLED);
+    near(sample(&mut playback), level(1) + level(3));
+}
+
+#[test]
+fn a_morph_ends_with_a_hand_move_a_stop_or_another_scene() {
+    let mut fixture = fixture();
+    let [_, two] = tracks(&fixture);
+    set_morph(&mut fixture, 1, &[(Target::Gain(two), 0.0)], 1);
+    let half_way = |fixture: &Fixture| {
+        let mut playback = playing(fixture);
+        playback
+            .apply(launch(fixture, 1, LaunchQuantization::Immediate))
+            .unwrap();
+        advance(&mut playback, BAR / 2);
+        assert!(playback.scene_morph().is_some());
+        playback
+    };
+
+    let mut playback = half_way(&fixture);
+    playback
+        .apply(launch(&fixture, 2, LaunchQuantization::Immediate))
+        .unwrap();
+    advance(&mut playback, SETTLED);
+    assert_eq!(playback.scene_morph(), None);
+    near(sample(&mut playback), level(2) + level(3));
+
+    // Stop arrives at the values. Playing on does not go back to the morph.
+    let mut playback = half_way(&fixture);
+    playback.apply(SessionPlaybackCommand::Stop).unwrap();
+    assert_eq!(playback.scene_morph(), None);
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    advance(&mut playback, SETTLED);
+    near(sample(&mut playback), level(1));
+
+    let mut playback = half_way(&fixture);
+    let command = hex_project::TrackCommand::SetTrackGains {
+        gains: vec![(two, 0.25)],
+    };
+    fixture.editor.execute(Command::from(command)).unwrap();
+    hand_off(&mut playback, &fixture);
+    assert_eq!(playback.scene_morph(), None);
+    advance(&mut playback, BAR);
+    near(sample(&mut playback), level(1) + level(3) * 0.25);
 }

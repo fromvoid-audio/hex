@@ -358,7 +358,7 @@ impl SessionPlayback {
         scene_lead_in::drop_orphans(&mut self.scratch.routes);
         self.scratch
             .recall
-            .planned(command, immediate, &self.scratch.routes);
+            .planned(command, immediate, moment.target_beat, &self.scratch.routes);
         self.check_release_reservations(&self.scratch.routes, self.scratch.releases.len())?;
         self.scratch.releases.sort_unstable_by_key(|entry| {
             (

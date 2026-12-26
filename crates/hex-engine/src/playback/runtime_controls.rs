@@ -756,6 +756,11 @@ impl Playback {
             .and_then(|runtime| runtime.clock_anchor())
     }
 
+    /// The console scene that is morphing and how far it is, from `0.0` to `1.0`.
+    pub fn scene_morph(&self) -> Option<(hex_project::SceneId, f32)> {
+        self.runtime.session()?.scene_morph()
+    }
+
     /// Read one Session route without allocation.
     pub fn session_route_status(&self, index: usize) -> Option<crate::SessionRouteStatus> {
         self.runtime

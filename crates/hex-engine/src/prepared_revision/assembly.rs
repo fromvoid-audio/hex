@@ -623,6 +623,14 @@ impl RevisionAssembly {
             l.vec(scene_recalls)?;
             for recall in scene_recalls {
                 l.vec(&recall.values)?;
+                l.vec(&recall.lanes)?;
+                for (_, lane) in &recall.lanes {
+                    l.vec(&lane.points)?;
+                    l.vec(&lane.touch)?;
+                    for span in &lane.touch {
+                        l.vec(&span.steps)?;
+                    }
+                }
             }
             // This constructor class never admits ordinary authored-evidence children.
             if authored_midi_sources.capacity() != 0 {

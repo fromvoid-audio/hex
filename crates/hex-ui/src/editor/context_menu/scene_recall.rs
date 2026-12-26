@@ -22,6 +22,8 @@ enum Choice {
     Toggle(SceneRecallTarget),
     /// Store the current value of every listed control.
     Refresh,
+    /// Take this many bars to reach the values.
+    Morph(u16),
 }
 
 #[derive(Clone)]
@@ -39,6 +41,18 @@ impl SceneRecallMenuAction {
         self.label.clone()
     }
 }
+
+/// The usual phrase lengths a scene can take to reach its values.
+const MORPHS: [(&str, u16); 8] = [
+    ("reach the values at once", 0),
+    ("reach the values in 1 bar", 1),
+    ("reach the values in 2 bars", 2),
+    ("reach the values in 4 bars", 4),
+    ("reach the values in 8 bars", 8),
+    ("reach the values in 16 bars", 16),
+    ("reach the values in 32 bars", 32),
+    ("reach the values in 64 bars", 64),
+];
 
 fn held(scene: &Scene, target: SceneRecallTarget) -> Option<f32> {
     let mut values = scene.recall().iter();
@@ -132,6 +146,7 @@ fn changed(
             values.push(SceneRecallValue { target, value });
             values.sort_by_key(|value| value.target);
         }
+        Choice::Morph(_) => {}
         _ => {
             for value in &mut values {
                 // A removed control keeps the value it had.
@@ -303,13 +318,26 @@ impl EditorView {
                 )];
                 let targets = scene.recall().iter().map(|value| value.target);
                 items.extend(targets.map(|target| value_item(scene, target)));
+                items.extend(MORPHS.map(|(label, bars)| {
+                    let checked = scene.morph_bars() == bars;
+                    let choice = Choice::Morph(bars);
+                    item(label, None, checked, Some(scene.id()), choice)
+                }));
                 (position, items)
             }
-            (Choice::Toggle(_) | Choice::Refresh, Some(scene)) => {
+            (Choice::Toggle(_) | Choice::Refresh | Choice::Morph(_), Some(scene)) => {
                 let id = scene.id();
                 match changed(project, scene, &chosen.choice) {
                     Ok(values) => {
-                        let command = ClipCommand::SetSceneRecall { scene: id, values };
+                        let morph_bars = match chosen.choice {
+                            Choice::Morph(bars) => bars,
+                            _ => scene.morph_bars(),
+                        };
+                        let command = ClipCommand::SetSceneRecall {
+                            scene: id,
+                            values,
+                            morph_bars,
+                        };
                         self.enqueue(Request::Edit(Command::from(command)));
                     }
                     Err(error) => self.error = Some(error.to_string().into()),

@@ -45,6 +45,8 @@ pub(super) fn cell_route_markers(
 pub(super) struct RouteView {
     channel: Option<u64>,
     snapshot: Option<SessionRouteSnapshot>,
+    /// The morphing scene and its progress in percent.
+    morph: Option<(u64, u8)>,
     scratch: [SessionRouteEntry; SESSION_ROUTE_CAPACITY],
     entries: [SessionRouteEntry; SESSION_ROUTE_CAPACITY],
     validation: Option<RouteValidationCache>,
@@ -55,6 +57,7 @@ impl Default for RouteView {
         Self {
             channel: None,
             snapshot: None,
+            morph: None,
             scratch: std::array::from_fn(|_| SessionRouteEntry::default()),
             entries: std::array::from_fn(|_| SessionRouteEntry::default()),
             validation: None,
@@ -63,12 +66,22 @@ impl Default for RouteView {
 }
 
 impl RouteView {
+    /// How far `scene` has morphed, in percent.
+    pub fn morph(&self, scene: hex_project::SceneId) -> Option<u8> {
+        self.morph
+            .filter(|(id, _)| *id == scene.value())
+            .map(|(_, percent)| percent)
+    }
+
     pub fn poll(&mut self, identity: u64, status: &Status) -> bool {
         let channel_changed =
             reset_channel_if_changed(&mut self.channel, &mut self.snapshot, identity);
         if channel_changed {
             self.validation = None;
         }
+        let morph = status.scene_morph();
+        let morph = morph.map(|(scene, progress)| (scene, (progress * 100.0) as u8));
+        let morph_changed = std::mem::replace(&mut self.morph, morph) != morph;
         let read = status.session_routes(&mut self.scratch);
         let count = read.map_or(0, |snapshot| snapshot.count);
         cache_read_result(
@@ -78,11 +91,13 @@ impl RouteView {
             count,
             &self.scratch,
         ) || channel_changed
+            || morph_changed
     }
 
     pub fn clear(&mut self) {
         self.channel = None;
         self.snapshot = None;
+        self.morph = None;
         self.validation = None;
     }
 

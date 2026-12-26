@@ -5,10 +5,13 @@ use crate::{
     device_automation::native_parameter_input_target,
 };
 use hex_lattice::{NativeTransientOperation, NativeTransientValue};
-use hex_lattice_contract::{HostGain, ParameterValue};
+use hex_lattice_contract::{
+    AutomationScale, HostGain, ParameterDescriptor, ParameterKind, ParameterNormalization,
+    ParameterValue,
+};
 use hex_project::{
-    DeviceAutomationTarget, DeviceId, Project, SceneId, SceneRecallTarget, SceneRecallValue,
-    TrackId,
+    BeatTime, DeviceAutomation, DeviceAutomationTarget, DeviceId, Project, SceneId,
+    SceneRecallTarget, SceneRecallValue, TrackId,
 };
 
 /// `authored` is what the control is set to in the project. When it changes
@@ -25,7 +28,37 @@ pub(crate) enum PreparedRecall {
         target: NativeParameterInputTarget,
         operation: NativeTransientOperation,
         authored: NativeTransientOperation,
+        /// None for switches and choices, which cannot take steps in between.
+        travel: Option<EffectTravel>,
     },
+}
+
+/// The normalized way from the project's value to the scene's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct EffectTravel {
+    pub(crate) from: f32,
+    pub(crate) to: f32,
+    parameter: Option<ParameterLaw>,
+}
+
+type ParameterLaw = (ParameterDescriptor, ParameterNormalization);
+
+impl EffectTravel {
+    /// The operation that sets `target` to `normalized`.
+    pub(crate) fn operation(
+        self,
+        target: DeviceAutomationTarget,
+        normalized: f32,
+    ) -> Option<NativeTransientOperation> {
+        effect_operation(target, self.parameter, normalized).ok()
+    }
+
+    fn scale(self) -> AutomationScale {
+        self.parameter
+            .map_or(AutomationScale::HOST_GAIN, |(descriptor, normalization)| {
+                AutomationScale::for_parameter(descriptor, normalization)
+            })
+    }
 }
 
 impl PreparedRecall {
@@ -66,10 +99,60 @@ impl PreparedRecall {
 }
 
 /// One scene's values. Controls that cannot be set now are left out.
+/// `lanes` are the envelopes a morph starts from, by the index of their value.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PreparedSceneRecall {
     pub(crate) scene: SceneId,
     pub(crate) values: Vec<PreparedRecall>,
+    pub(crate) morph_bars: u16,
+    pub(crate) lanes: Vec<(usize, DeviceAutomation)>,
+}
+
+impl PreparedSceneRecall {
+    /// Where the automation of the value at `index` is at `beat`, normalized.
+    pub(crate) fn automated(&self, index: usize, beat: BeatTime) -> Option<f32> {
+        let PreparedRecall::Effect {
+            travel: Some(travel),
+            ..
+        } = self.values.get(index)?
+        else {
+            return None;
+        };
+        let lane = self
+            .lanes
+            .binary_search_by_key(&index, |(index, _)| *index)
+            .ok()?;
+        let lane = &self.lanes[lane].1;
+        Some(lane.value_at_with_scale(beat, travel.scale())?.get())
+    }
+}
+
+fn lanes(
+    project: &Project,
+    values: &[PreparedRecall],
+) -> Result<Vec<(usize, DeviceAutomation)>, Invalid> {
+    let mut lanes = Vec::new();
+    for (index, value) in values.iter().enumerate() {
+        let PreparedRecall::Effect {
+            target,
+            travel: Some(_),
+            ..
+        } = value
+        else {
+            continue;
+        };
+        let lane = project
+            .device(target.device())
+            .and_then(|device| device.playback_automation_target(target.target()))
+            .filter(|lane| lane.is_reading());
+        if let Some(lane) = lane {
+            lanes
+                .try_reserve(1)
+                .map_err(|_| Invalid("could not reserve scene values"))?;
+            lanes.push((index, lane.clone()));
+        }
+    }
+    Ok(lanes)
 }
 
 pub(crate) fn prepare(project: &Project) -> Result<Vec<PreparedSceneRecall>, Invalid> {
@@ -85,9 +168,16 @@ pub(crate) fn prepare(project: &Project) -> Result<Vec<PreparedSceneRecall>, Inv
             .map_err(|_| Invalid("could not reserve scene values"))?;
         let resolved = scene.recall().iter().map(|value| resolve(project, *value));
         values.extend(resolved.filter_map(Result::ok));
+        let lanes = if scene.morph_bars() > 0 {
+            lanes(project, &values)?
+        } else {
+            Vec::new()
+        };
         recalls.push(PreparedSceneRecall {
             scene: scene.id(),
             values,
+            morph_bars: scene.morph_bars(),
+            lanes,
         });
     }
     Ok(recalls)
@@ -149,11 +239,7 @@ fn host_gain(millidb: i32) -> Result<HostGain, Invalid> {
     HostGain::from_millidb(millidb).map_err(|_| Invalid("the device gain is invalid"))
 }
 
-type Parameter = (
-    hex_lattice_contract::ParameterDescriptor,
-    hex_lattice_contract::ParameterNormalization,
-    ParameterValue,
-);
+type Parameter = (ParameterDescriptor, ParameterNormalization, ParameterValue);
 
 fn parameter(
     project: &Project,
@@ -195,36 +281,51 @@ fn resolve(project: &Project, value: SceneRecallValue) -> Result<PreparedRecall,
     if input.device_class() != NativeDeviceClass::Effect {
         return Err(Invalid("scenes can set mixer and effect controls only"));
     }
-    let operation = |normalized| {
-        let value = match target {
-            DeviceAutomationTarget::HostBypass => {
-                NativeTransientValue::HostBypass(normalized >= 0.5)
-            }
-            DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => {
-                let gain = HostGain::from_normalized(normalized)
-                    .map_err(|_| Invalid("the scene value is invalid"))?;
-                if target == DeviceAutomationTarget::HostInputGain {
-                    NativeTransientValue::HostInputGain(gain)
-                } else {
-                    NativeTransientValue::HostOutputGain(gain)
-                }
-            }
-            DeviceAutomationTarget::Parameter(id) => {
-                let (descriptor, normalization, _) = parameter(project, device, id)?;
-                let value = normalization
-                    .denormalize(descriptor, normalized)
-                    .map_err(|_| Invalid("the scene value is invalid"))?;
-                NativeTransientValue::Parameter { id, value }
-            }
-            DeviceAutomationTarget::Vst3 { .. } => {
-                return Err(Invalid("scenes cannot set plug-in parameters"));
-            }
-        };
-        Ok(NativeTransientOperation::Set(value))
+    let law = match target {
+        DeviceAutomationTarget::Parameter(id) => {
+            let (descriptor, normalization, _) = parameter(project, device, id)?;
+            Some((descriptor, normalization))
+        }
+        _ => None,
+    };
+    let continuous = match law {
+        Some((descriptor, _)) => matches!(descriptor.kind, ParameterKind::Float { .. }),
+        None => target != DeviceAutomationTarget::HostBypass,
     };
     Ok(PreparedRecall::Effect {
         target: input,
-        operation: operation(value.value)?,
-        authored: operation(authored)?,
+        operation: effect_operation(target, law, value.value)?,
+        authored: effect_operation(target, law, authored)?,
+        travel: continuous.then_some(EffectTravel {
+            from: authored,
+            to: value.value,
+            parameter: law,
+        }),
     })
+}
+
+fn effect_operation(
+    target: DeviceAutomationTarget,
+    law: Option<ParameterLaw>,
+    normalized: f32,
+) -> Result<NativeTransientOperation, Invalid> {
+    let invalid = |_| Invalid("the scene value is invalid");
+    let gain = || HostGain::from_normalized(normalized).map_err(invalid);
+    let value = match target {
+        DeviceAutomationTarget::HostBypass => NativeTransientValue::HostBypass(normalized >= 0.5),
+        DeviceAutomationTarget::HostInputGain => NativeTransientValue::HostInputGain(gain()?),
+        DeviceAutomationTarget::HostOutputGain => NativeTransientValue::HostOutputGain(gain()?),
+        DeviceAutomationTarget::Parameter(id) => {
+            let (descriptor, normalization) =
+                law.ok_or(Invalid("the device has no such parameter"))?;
+            let value = normalization
+                .denormalize(descriptor, normalized)
+                .map_err(|_| Invalid("the scene value is invalid"))?;
+            NativeTransientValue::Parameter { id, value }
+        }
+        DeviceAutomationTarget::Vst3 { .. } => {
+            return Err(Invalid("scenes cannot set plug-in parameters"));
+        }
+    };
+    Ok(NativeTransientOperation::Set(value))
 }

@@ -943,6 +943,19 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "scene_morph",
+        crate::SCENE_MORPH_SCHEMA_VERSION,
+        "older schema cannot save scene morphs",
+        |project| project.scenes().iter().any(|scene| scene.morph_bars() > 0),
+        ManifestGate::Dto {
+            refusal: "schemas before 187 cannot carry scene morphs",
+            present: |project| {
+                let mut recalls = project.scene_recalls.iter();
+                recalls.any(|recall| recall.morph_bars > 0)
+            },
+        },
+    ),
+    SchemaFeature::manifest(
         "scene_recall",
         crate::SCENE_RECALL_SCHEMA_VERSION,
         "older schema cannot save scene values",
