@@ -126,9 +126,13 @@ impl EditorView {
     pub(super) fn has_output_fault_requiring_recovery(&self) -> bool {
         self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
             && self.audio_pub.stopped_playback_restore.is_none()
-            && self.audio_status().is_some_and(|status| {
-                status.device_fault.load(Acquire) || status.render_fault.load(Acquire)
-            })
+            && self.has_output_fault()
+    }
+
+    pub(super) fn has_output_fault(&self) -> bool {
+        self.audio_status().is_some_and(|status| {
+            status.device_fault.load(Acquire) || status.render_fault.load(Acquire)
+        })
     }
 
     pub(super) fn has_degraded_stranded_device_gesture(&self) -> bool {
