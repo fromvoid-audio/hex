@@ -257,6 +257,7 @@ pub(super) enum ControlPresentation {
     CompactConfirmSelector,
     CompactWideSelector,
     CompactSegments { columns: usize },
+    SegmentRow { width: u16 },
 }
 
 #[derive(Clone, Copy, Default)]
@@ -637,6 +638,7 @@ pub(super) fn render_parameter(
                 ControlPresentation::CompactSelector
                 | ControlPresentation::CompactConfirmSelector => (64.0, 14.0),
                 ControlPresentation::CompactWideSelector => (120.0, 14.0),
+                ControlPresentation::SegmentRow { width } => (f32::from(width), 14.0),
                 ControlPresentation::CompactSegments { columns } => (
                     64.0,
                     values.len().div_ceil(columns.max(1)) as f32 * 16.0 - 2.0,

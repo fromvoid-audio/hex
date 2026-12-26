@@ -317,10 +317,14 @@ pub(super) fn create_parameter_control(
                 .ok()?
                 .with_accessibility_name(resolved_label())
                 .with_appearance(appearance);
-            let config = if let ControlPresentation::CompactSegments { columns } = presentation {
-                config.with_segment_columns(columns).ok()?
-            } else {
-                config
+            let config = match presentation {
+                ControlPresentation::CompactSegments { columns } => {
+                    config.with_segment_columns(columns).ok()?
+                }
+                ControlPresentation::SegmentRow { .. } => {
+                    config.with_segment_columns(values.len()).ok()?
+                }
+                _ => config,
             };
             let entity = cx.new(|control_cx| Selector::from_config(control_cx, config));
             let target = key;

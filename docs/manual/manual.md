@@ -843,12 +843,23 @@ the display on the left compares input and output peaks over two seconds.
 turn **drive** or adjust **bias** to see how each shaper bends the signal away
 from the dashed diagonal. the diagonal means equal input and output.
 
-- **routing**: bands, serial, parallel, mid/side, loop or single.
-- **stage a, b, c**: each has a **shape**, a **filter**, **drive**, **bias**, **mix** and **level**. **motion** moves the drive with the signal chosen by **key**.
-- **low split** and **high split** set where the bands meet.
-- **feedback**, **tune** and **damping** control the loop.
-- **drive**, **mix** and **output**: the whole device.
-- **listen**: hear one stage, or only the difference.
+choose a shape above each graph. use the tabs to edit the same controls
+across stages a, b and c. a letter on a tab marks a stage with changed
+settings, automation or modulation. use left and right when the tabs have focus.
+
+- **drive** sets how hard each shaper works. **bias** changes the symmetry.
+- **filter** groups type, cutoff and resonance. choose a **pre** type to filter before shaping.
+- **motion** uses the dry **key** signal to move drive. try **attack** and a negative amount to keep the attack cleaner.
+- **balance** blends each stage with its own input, then sets its level.
+
+**routing** sets how the stages connect. in **bands**, the splits divide
+the signal into lows, mids and highs. in other modes they set the bands
+for the motion keys. **tune** and **damping** shape the feedback repeats.
+
+use **listen** to hear a stage, **delta** to hear the difference from dry,
+or **all** to return to the full mix. the controls on the right affect the
+whole device. **release** affects both motion and compression. **dry/wet**
+blends the processed sound with the original.
 
 ## redux
 

@@ -13,6 +13,19 @@ averages them, and mid/side sends the centre and difference through A and B
 before processing the reconstructed stereo signal with C. Loop puts C in
 the return path around B. Single uses just A.
 
+Keep the stage names, shape menus and graphs in place. The selected tab
+changes the controls below all three graphs together. Drive pairs drive and
+bias. Filter groups type, cutoff and resonance. Motion pairs the dry key with
+its signed effect on drive. Balance pairs the local blend and level. Remember
+the view per device. Mark a tab with the relevant stage letters when settings
+depart from defaults or have automation or modulation assignments. Keep a
+direct path back to those controls even when the signal is silent.
+
+Listen selects the signal to hear. The edit tabs never select a listening
+tap. Keep the two actions visually distinct. When routing changes, name
+each stage for its role. Outside bands mode, the crossover frequencies
+still define the low, mid and high keys for motion.
+
 The shared display compares input and output peaks over the last two seconds
 of playback. Each stage plots output against input for the selected shape,
 shared and stage drive, and bias. The dashed diagonal is unity gain. Compare
@@ -28,7 +41,8 @@ to change how long the detector responds.
 Feedback is bipolar. Tune sets the delay by frequency and damping rolls off
 the repeats. Start with low output when exploring resonant settings. Use
 listen to isolate a stage or hear the difference from dry with delta. Adjust
-compression, mix and output while comparing with bypass.
+compression, dry/wet and output while comparing with bypass. Release also
+controls the compressor detector.
 
 Use the host's shared control gestures, automation, modulation and undo.
 Space controls playback. No separate plug-in window or settings page is needed.

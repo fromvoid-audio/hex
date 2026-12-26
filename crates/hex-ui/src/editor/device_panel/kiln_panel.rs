@@ -8,17 +8,210 @@ use crate::{
     device_composition::{dense_rail, rail_column},
     theme,
 };
-use gpui::{Context, Div, ElementId, Stateful, div, prelude::*, px, rgb};
+use gpui::{Context, Div, ElementId, MouseButton, Stateful, div, prelude::*, px, rgb};
 use hex_devices::device_view::{NativeDeviceClass, NativeDeviceView};
 use hex_lattice_contract::{ParameterId, ParameterValue};
-use hex_project::DeviceId;
+use hex_project::{DeviceAutomationTarget, DeviceId, ModulationDestination};
 
-const STAGE: f32 = 164.;
-const SHARED: f32 = 264.;
+const STAGES: f32 = 414.;
+const ROUTING: f32 = 248.;
+const MASTER: f32 = 70.;
 const GAP: f32 = 4.;
-pub(super) const FRAME_WIDTH: f32 = SHARED
-    + 3. * (STAGE + GAP)
+pub(super) const FRAME_WIDTH: f32 = ROUTING
+    + STAGES
+    + MASTER
+    + 2. * GAP
     + 2. * (hex_widgets::DEVICE_BODY_INSET + hex_widgets::DEVICE_FRAME_BORDER_WIDTH);
+
+/// Choosing a group changes the editor only. Listen is a separate audio parameter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Drive,
+    Filter,
+    Motion,
+    Balance,
+}
+
+impl Page {
+    const ALL: [Self; 4] = [Self::Drive, Self::Filter, Self::Motion, Self::Balance];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Drive => "drive",
+            Self::Filter => "filter",
+            Self::Motion => "motion",
+            Self::Balance => "balance",
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Self::Drive => "drive bends the curve. bias changes its symmetry. clean skips both.",
+            Self::Filter => {
+                "pre filters the signal before shaping. other filters follow the shaper."
+            }
+            Self::Motion => "the dry key raises or lowers drive. release also affects compression.",
+            Self::Balance => "mix blends each stage with its input. level trims the result.",
+        }
+    }
+
+    fn offsets(self) -> &'static [u32] {
+        match self {
+            Self::Drive => &[3, 4],
+            Self::Filter => &[1, 6, 7],
+            Self::Motion => &[2, 5],
+            Self::Balance => &[8, 9],
+        }
+    }
+}
+
+pub(super) struct Panel {
+    page: Page,
+    focus: gpui::FocusHandle,
+}
+
+fn select(
+    view: &mut EditorView,
+    device: DeviceId,
+    page: Page,
+    window: &mut gpui::Window,
+    cx: &mut Context<EditorView>,
+) {
+    if super::finalize_controls(view, cx)
+        && let Some(panel) = view.device_panel.kiln_panels.get_mut(&device)
+    {
+        panel.page = page;
+        panel.focus.focus(window);
+        cx.notify();
+    }
+}
+
+/// Keep an assignment visible even when the modulator happens to be at zero.
+/// Inspect peer routes once for the whole editor, never once per hidden field.
+fn marked_parameters(view: &EditorView, device: DeviceId, model: &NativeDeviceView) -> [bool; 43] {
+    let mut marked = [false; 43];
+    let mut mark = |id: ParameterId| {
+        if let Some(flag) = marked.get_mut(id.value() as usize) {
+            *flag = true;
+        }
+    };
+    for row in &model.parameters {
+        if row.value != row.descriptor.default {
+            mark(row.descriptor.id);
+        }
+    }
+    if let Some(state) = &view.state {
+        if let Some(owner) = state.project.device(device) {
+            for lane in owner.automation() {
+                if let DeviceAutomationTarget::Parameter(id) = lane.target
+                    && lane.point_count() != 0
+                {
+                    mark(id);
+                }
+            }
+        }
+        for owner in state.project.devices() {
+            for route in owner.modulation().routes() {
+                let target = match route.destination {
+                    ModulationDestination::Device { target, .. } if owner.id() == device => target,
+                    ModulationDestination::PeerDevice {
+                        device: peer,
+                        target,
+                        ..
+                    } if peer == device => target,
+                    _ => continue,
+                };
+                if let DeviceAutomationTarget::Parameter(id) = target {
+                    mark(id);
+                }
+            }
+        }
+    }
+    marked
+}
+
+fn tabs(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    model: &NativeDeviceView,
+) -> (Page, Div) {
+    let marked = marked_parameters(view, device, model);
+    let panel = view
+        .device_panel
+        .kiln_panels
+        .entry(device)
+        .or_insert_with(|| Panel {
+            page: Page::Drive,
+            focus: cx.focus_handle().tab_index(0).tab_stop(true),
+        });
+    let page = panel.page;
+    let active = theme::ActiveTheme::get(cx);
+    let style = theme::device_style(active, theme::DeviceStyleRole::Display);
+    let mut row = div().flex().w_full().h(px(18.)).gap(px(4.));
+    for (index, target) in Page::ALL.into_iter().enumerate() {
+        let name = target.label();
+        let mut tab = hex_widgets::panel_tab(theme::text(name), page == target, style)
+            .id((name, device.value()))
+            .debug_selector(move || format!("kiln-{name}-{}", device.value()))
+            .flex_1()
+            .h_full()
+            .text_size(px(9.))
+            .justify_center()
+            .cursor_pointer()
+            .hover(|tab| tab.bg(rgb(style.hover)))
+            .tooltip(move |_, cx| {
+                cx.new(|_| super::super::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::control(name),
+                    description: target.help().into(),
+                })
+                .into()
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, _, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    select(view, device, target, window, cx);
+                }),
+            )
+            .when(page == target, |tab| {
+                tab.track_focus(&panel.focus).on_key_down(cx.listener(
+                    move |view, event: &gpui::KeyDownEvent, window, cx| {
+                        if event.keystroke.modifiers != gpui::Modifiers::default() {
+                            return;
+                        }
+                        let count = Page::ALL.len();
+                        let next = match event.keystroke.key.as_str() {
+                            "left" => (index + count - 1) % count,
+                            "right" => (index + 1) % count,
+                            _ => return,
+                        };
+                        cx.stop_propagation();
+                        select(view, device, Page::ALL[next], window, cx);
+                    },
+                ))
+            });
+        for (start, letter) in [(13, "a"), (23, "b"), (33, "c")] {
+            if target
+                .offsets()
+                .iter()
+                .any(|offset| marked[(start + offset) as usize])
+            {
+                tab = tab.child(
+                    div()
+                        .debug_selector(move || {
+                            format!("kiln-{name}-{}-changed-{letter}", device.value())
+                        })
+                        .text_color(rgb(theme::color_in(active, theme::PaletteRole::WarmAccent)))
+                        .child(theme::text(letter)),
+                );
+            }
+        }
+        row = row.child(tab);
+    }
+    (page, row)
+}
 
 pub(super) fn render_body(
     view: &mut EditorView,
@@ -64,6 +257,19 @@ pub(super) fn render_body(
     };
     let routing = value(1);
     let listen = value(2);
+    let bands = routing == Some(ParameterValue::Choice(0));
+    let single = routing == Some(ParameterValue::Choice(5));
+    let feedback_off = value(7) == Some(ParameterValue::Float(0.));
+    let filter_off = [14, 24, 34].map(|id| value(id) == Some(ParameterValue::Choice(0)));
+    let clean = [13, 23, 33].map(|id| value(id) == Some(ParameterValue::Choice(0)));
+    let monitor = match listen {
+        Some(ParameterValue::Choice(1)) => "listen · stage a",
+        Some(ParameterValue::Choice(2 | 3)) if single => "listen · idle stage in single",
+        Some(ParameterValue::Choice(2)) => "listen · stage b",
+        Some(ParameterValue::Choice(3)) => "listen · stage c",
+        Some(ParameterValue::Choice(4)) => "listen · processed minus dry",
+        _ => "listen · full mix",
+    };
     let curves = [13, 23, 33].map(|n| {
         let (
             ParameterValue::Choice(kind),
@@ -79,12 +285,15 @@ pub(super) fn render_body(
     });
     let titles = match routing {
         Some(ParameterValue::Choice(0)) => ["a · low", "b · mid", "c · high"],
+        Some(ParameterValue::Choice(1)) => ["a · first", "b · next", "c · last"],
+        Some(ParameterValue::Choice(2)) => ["a · path", "b · path", "c · path"],
         Some(ParameterValue::Choice(3)) => ["a · mid", "b · side", "c · sum"],
         Some(ParameterValue::Choice(4)) => ["a · input", "b · output", "c · return"],
         Some(ParameterValue::Choice(5)) => ["a · single", "b · idle", "c · idle"],
         _ => ["stage a", "stage b", "stage c"],
     };
     let scope = super::device_meter::scope_view(view, device, cx);
+    let (page, edit_tabs) = tabs(view, cx, device, device_view);
     let caption = |label: &'static str| {
         div()
             .text_size(px(9.))
@@ -129,79 +338,142 @@ pub(super) fn render_body(
             _ => widget,
         }
     };
-    let shared = column()
-        .children(scope)
+    let routing_panel = column()
         .child(
             row()
                 .child(field(1, Some("routing"), CompactSelector, None))
-                .child(field(4, Some("low split"), FilledSlider, Some(Hertz)))
-                .child(field(5, Some("high split"), FilledSlider, Some(Hertz)))
-                .child(field(3, Some("drive"), BipolarSlider, None)),
+                .child(field(
+                    4,
+                    Some(if bands { "low split" } else { "key low" }),
+                    FilledSlider,
+                    Some(Hertz),
+                ))
+                .child(field(
+                    5,
+                    Some(if bands { "high split" } else { "key high" }),
+                    FilledSlider,
+                    Some(Hertz),
+                )),
         )
         .child(
             row()
                 .child(field(7, Some("feedback"), BipolarSlider, None))
-                .child(field(8, Some("tune"), FilledSlider, Some(Hertz)))
-                .child(field(9, Some("damping"), FilledSlider, Some(Hertz)))
+                .child(
+                    field(8, Some("tune"), FilledSlider, Some(Hertz))
+                        .when(feedback_off, |c| c.opacity(0.65)),
+                )
+                .child(
+                    field(9, Some("damping"), FilledSlider, Some(Hertz))
+                        .when(feedback_off, |c| c.opacity(0.65)),
+                ),
+        )
+        .children(scope)
+        .child(
+            rail_column()
+                .gap(px(3.))
+                .items_center()
+                .child(caption(monitor))
+                .child(field(
+                    2,
+                    None,
+                    ControlPresentation::SegmentRow { width: 236 },
+                    None,
+                )),
+        );
+    let master = column()
+        .child(field(3, Some("main drive"), CompactDial, None))
+        .child(
+            rail_column()
+                .gap(px(2.))
+                .items_center()
+                .child(field(10, Some("compress"), FilledSlider, Some(Percent)))
                 .child(field(6, Some("release"), FilledSlider, None)),
         )
         .child(
-            row()
-                .child(field(2, Some("listen"), CompactSelector, None))
-                .child(field(10, Some("compress"), FilledSlider, Some(Percent)))
-                .child(field(11, Some("mix"), FilledSlider, Some(Percent)))
+            rail_column()
+                .gap(px(2.))
+                .items_center()
+                .child(field(11, Some("dry/wet"), FilledSlider, Some(Percent)))
                 .child(field(12, Some("output"), BipolarSlider, None)),
         );
-    let mut panel = crate::device_composition::body(active)
-        .gap(px(GAP))
-        .py(px(2.))
-        .child(dense_rail(active, shared).w(px(SHARED)).flex_shrink_0());
+    let mut plots = row().h(px(104.));
+    let mut edits = row().h(px(56.));
     for (i, ((title, curve), live)) in titles.into_iter().zip(curves).zip(lives).enumerate() {
         let n = 13 + i as u32 * 10;
         let solo = listen == Some(ParameterValue::Choice(i as u32 + 1));
-        let inactive = routing == Some(ParameterValue::Choice(5)) && i != 0;
+        let inactive = single && i != 0;
         let graph = div()
-            .w(px(94.))
-            .h(px(82.))
+            .id(ElementId::Name(format!("kiln-curve-{}-{i}", device.value()).into()))
+            .w(px(128.))
+            .h(px(84.))
             .relative()
             .debug_selector(move || format!("kiln-curve-{}-{i}", device.value()))
+            .tooltip(|_, cx| {
+                cx.new(|_| super::super::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::control("shaper"),
+                    description: "input across · output up · −1 to +1. dashed is dry. drive and bias set the curve.".into(),
+                }).into()
+            })
             .children(curve.map(|plot| plot.child(dry_reference(style.muted))))
             .children(live);
-        let shaper = column()
-            .w(px(64.))
+        let heading = row()
             .child(
                 caption(title)
                     .text_color(rgb(if solo { style.accent } else { style.text }))
                     .when(solo, |title| title.underline()),
             )
-            .child(field(n, None, CompactSelector, None))
-            .child(field(n + 3, Some("drive"), CompactDial, None));
-        let stage = column()
-            .child(row().h(px(82.)).child(graph).child(shaper))
-            .child(
-                row()
-                    .child(field(n + 1, Some("filter"), CompactSelector, None))
-                    .child(field(n + 2, Some("key"), CompactSelector, None)),
-            )
-            .child(
-                row()
-                    .child(field(n + 6, Some("cutoff"), FilledSlider, Some(Hertz)))
-                    .child(field(n + 5, Some("motion"), BipolarSlider, None)),
-            )
-            .child(
-                row()
-                    .child(field(n + 7, Some("reso"), FilledSlider, Some(Percent)))
-                    .child(field(n + 4, Some("bias"), BipolarSlider, None)),
-            )
-            .child(
-                row()
-                    .child(field(n + 8, Some("mix"), FilledSlider, Some(Percent)))
-                    .child(field(n + 9, Some("level"), BipolarSlider, None)),
-            )
-            .when(inactive, |stage| stage.opacity(0.55));
-        panel = panel.child(dense_rail(active, stage).w(px(STAGE)).flex_shrink_0());
+            .child(field(n, None, CompactSelector, None));
+        plots = plots.child(
+            column()
+                .w(px(132.))
+                .child(heading)
+                .child(graph)
+                .when(inactive, |stage| stage.opacity(0.55)),
+        );
+        let group = match page {
+            Page::Drive => row()
+                .child(field(n + 3, Some("drive"), CompactDial, None))
+                .child(field(n + 4, Some("bias"), BipolarSlider, None)),
+            Page::Filter => row()
+                .child(
+                    field(n + 6, Some("cutoff"), CompactDial, Some(Hertz))
+                        .when(filter_off[i], |c| c.opacity(0.65)),
+                )
+                .child(
+                    column()
+                        .w(px(64.))
+                        .child(field(n + 1, Some("filter"), CompactSelector, None))
+                        .child(
+                            field(n + 7, Some("resonance"), FilledSlider, Some(Percent))
+                                .when(filter_off[i], |c| c.opacity(0.65)),
+                        ),
+                ),
+            Page::Motion => row()
+                .child(field(n + 2, Some("key"), CompactSelector, None))
+                .child(field(n + 5, Some("to drive"), BipolarSlider, None)),
+            Page::Balance => row()
+                .child(field(n + 8, Some("mix"), FilledSlider, Some(Percent)))
+                .child(field(n + 9, Some("level"), BipolarSlider, None)),
+        };
+        let bypassed = clean[i] && matches!(page, Page::Drive | Page::Motion);
+        edits = edits.child(
+            group
+                .w(px(132.))
+                .h_full()
+                .when(inactive || bypassed, |group| group.opacity(0.55)),
+        );
     }
-    panel
+    let stages = column().child(plots).child(edit_tabs).child(edits);
+    crate::device_composition::body(active)
+        .gap(px(GAP))
+        .py(px(2.))
+        .child(
+            dense_rail(active, routing_panel)
+                .w(px(ROUTING))
+                .flex_shrink_0(),
+        )
+        .child(dense_rail(active, stages).w(px(STAGES)).flex_shrink_0())
+        .child(dense_rail(active, master).w(px(MASTER)).flex_shrink_0())
         .id(ElementId::Name(
             format!("device-body-{}", device.value()).into(),
         ))

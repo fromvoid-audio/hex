@@ -1,5 +1,138 @@
 use super::*;
 
+fn press(visual: &mut VisualTestContext, selector: String) {
+    let bounds = visual
+        .debug_bounds(Box::leak(selector.into_boxed_str()))
+        .expect("Kiln action");
+    visual.simulate_click(bounds.center(), Modifiers::default());
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+fn kiln_marks_a_hidden_mapping_at_its_default_value(cx: &mut TestAppContext) {
+    use hex_project::{
+        DeviceAutomationTarget, DeviceModulation, DeviceModulationRoute, ModulationAmount,
+        ModulationDestination, ModulationOutputId, ModulationRouteId, ModulationSourceId,
+        Modulator,
+    };
+    let kind = hex_devices::kiln::KILN_TYPE_ID;
+    let (service, state, track, device) = actor_native_effect_fixture(kind);
+    let next = state.project.next_identity();
+    let source = ModulationSourceId::new(next).unwrap();
+    let modulation = DeviceModulation::new(
+        vec![Modulator {
+            id: source,
+            color: Default::default(),
+            enabled: true,
+            state: hex_devices::modulation::lfo::Settings::default()
+                .encode()
+                .unwrap(),
+        }],
+        vec![DeviceModulationRoute {
+            id: ModulationRouteId::new(next + 1).unwrap(),
+            source,
+            output: ModulationOutputId::MAIN,
+            destination: ModulationDestination::Device {
+                device_type: kind,
+                target: DeviceAutomationTarget::Parameter(
+                    hex_lattice_contract::ParameterId::from_static(28),
+                ),
+                vst3_class: None,
+            },
+            amount: ModulationAmount::new(0.5).unwrap(),
+            range: Default::default(),
+            enabled: true,
+        }],
+    )
+    .unwrap();
+    let revision = state.revision;
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1500.), px(900.)));
+    visual.run_until_parked();
+    let marker: &'static str =
+        Box::leak(format!("kiln-motion-{}-changed-b", device.value()).into_boxed_str());
+    assert!(visual.debug_bounds(marker).is_none());
+    editor.update(cx, |view, _| {
+        assert!(view.enqueue(Request::ReplaceDeviceModulation {
+            project_generation: view.project_generation,
+            revision,
+            device,
+            modulation
+        }))
+    });
+    pump_until(&editor, cx, |view| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .routes()
+            .len()
+            == 1
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(marker).is_some());
+    press(&mut visual, format!("kiln-motion-{}", device.value()));
+    assert!(
+        visual
+            .debug_bounds(Box::leak(
+                format!("device-{}-parameter-28", device.value()).into_boxed_str()
+            ))
+            .is_some()
+    );
+}
+
+#[gpui::test]
+fn kiln_edit_views_leave_monitoring_alone_and_listen_is_undoable(cx: &mut TestAppContext) {
+    let (service, state, track, device) =
+        actor_native_effect_fixture(hex_devices::kiln::KILN_TYPE_ID);
+    let original = state.project.device(device).unwrap().state().clone();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1440.), px(900.)));
+    visual.run_until_parked();
+    let id = device.value();
+    press(&mut visual, format!("kiln-filter-{id}"));
+    visual.simulate_keystrokes("right");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(Box::leak(
+                format!("device-{id}-parameter-18").into_boxed_str()
+            ))
+            .is_some()
+    );
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .state(),
+            &original
+        );
+    });
+    let listen = hex_lattice_contract::ParameterId::from_static(2);
+    for tap in [2, 4, 0] {
+        press(&mut visual, format!("device-{id}-parameter-2-option-{tap}"));
+        pump_until(&editor, cx, |view| {
+            parameter_value(view.state.as_ref().unwrap(), track, device, listen)
+                == ParameterValue::Choice(tap)
+        });
+        visual.run_until_parked();
+    }
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        parameter_value(view.state.as_ref().unwrap(), track, device, listen)
+            == ParameterValue::Choice(4)
+    });
+}
+
 #[gpui::test]
 fn kiln_fields_preserve_units_signed_fill_and_undo(cx: &mut TestAppContext) {
     cx.update(hex_widgets::bind_numeric_control_keys);
@@ -11,7 +144,12 @@ fn kiln_fields_preserve_units_signed_fill_and_undo(cx: &mut TestAppContext) {
     visual.simulate_resize(size(px(1440.), px(900.)));
     visual.run_until_parked();
 
-    for (id, text, expected) in [(18, "-18", -18.), (19, "2.5 khz", 2500.), (21, "75%", 0.75)] {
+    for (tab, id, text, expected) in [
+        ("motion", 18, "-18", -18.),
+        ("filter", 19, "2.5 khz", 2500.),
+        ("balance", 21, "75%", 0.75),
+    ] {
+        press(&mut visual, format!("kiln-{tab}-{}", device.value()));
         let parameter = hex_lattice_contract::ParameterId::from_static(id);
         enter_typed_value(&mut visual, device, parameter, text);
         visual.simulate_keystrokes("enter");
@@ -34,6 +172,14 @@ fn kiln_fields_preserve_units_signed_fill_and_undo(cx: &mut TestAppContext) {
             // The quarter point can round to a neighboring pixel at 1×.
             assert!((fill.size.width - slider.size.width * 0.25).abs() < px(1.));
         }
+        press(&mut visual, format!("kiln-drive-{}", device.value()));
+        assert!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("kiln-{tab}-{}-changed-a", device.value()).into_boxed_str()
+                ))
+                .is_some()
+        );
         editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
         pump_until(&editor, cx, |view| {
             view.state
@@ -114,63 +260,96 @@ fn kiln_all_controls_fit_on_track_and_return_cards(cx: &mut TestAppContext) {
     );
     assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
     let check_panel = |visual: &mut VisualTestContext, id: hex_project::DeviceId| {
-        let body = visual
-            .debug_bounds(Box::leak(
-                format!("device-body-{}", id.value()).into_boxed_str(),
-            ))
-            .expect("body");
-        assert!(body.size.width <= px(780.), "compact Kiln body {body:?}");
-        let scope = visual
-            .debug_bounds(Box::leak(
-                format!("device-{}-peak-history", id.value()).into_boxed_str(),
-            ))
-            .expect("inline input and output history");
-        assert!(scope.size.width >= px(230.) && scope.size.height >= px(75.));
-        let mut occupied = vec![scope];
-        for i in 0..3 {
-            let plot = visual
+        let mut seen = [false; 42];
+        for (page, offsets) in [
+            ("drive", &[3, 4][..]),
+            ("filter", &[1, 6, 7]),
+            ("motion", &[2, 5]),
+            ("balance", &[8, 9]),
+        ] {
+            if page != "drive" {
+                press(visual, format!("kiln-{page}-{}", id.value()));
+            }
+            let body = visual
                 .debug_bounds(Box::leak(
-                    format!("kiln-curve-{}-{i}", id.value()).into_boxed_str(),
+                    format!("device-body-{}", id.value()).into_boxed_str(),
                 ))
-                .expect("transfer curve");
-            assert!(plot.size.width >= px(90.) && plot.size.height >= px(60.));
-            occupied.push(plot);
-        }
-        for parameter in 1..=42 {
-            let control = visual
+                .expect("body");
+            assert!(body.size.width <= px(750.), "compact Kiln body {body:?}");
+            let scope = visual
                 .debug_bounds(Box::leak(
-                    format!("device-{}-parameter-{parameter}", id.value()).into_boxed_str(),
+                    format!("device-{}-peak-history", id.value()).into_boxed_str(),
                 ))
-                .expect("shared control");
-            // Compact selectors have a 12 px face in a 14 px layout slot.
-            // Numeric fields keep their full 18 px drag target.
-            let (width, height) = match parameter {
-                1 | 2 | 13..=15 | 23..=25 | 33..=35 => (64., 12.),
-                16 | 26 | 36 => (
-                    hex_widgets::COMPACT_DIAL_WIDTH,
-                    hex_widgets::COMPACT_DIAL_HEIGHT,
-                ),
-                _ => (60., 18.),
-            };
-            assert!(
-                control.size.width >= px(width) && control.size.height >= px(height),
-                "undersized parameter {parameter}: {control:?}"
-            );
-            occupied.push(control);
-        }
-        for (i, a) in occupied.iter().enumerate() {
-            assert!(a.left() >= body.left() && a.top() >= body.top());
-            assert!(a.right() <= body.right() && a.bottom() <= body.bottom());
-            for b in &occupied[..i] {
-                assert!(
-                    a.right() <= b.left()
-                        || b.right() <= a.left()
-                        || a.bottom() <= b.top()
-                        || b.bottom() <= a.top(),
-                    "overlap between {a:?} and {b:?}"
+                .expect("inline input and output history");
+            assert!(scope.size.width >= px(230.) && scope.size.height >= px(75.));
+            let mut occupied = vec![scope];
+            for i in 0..3 {
+                let plot = visual
+                    .debug_bounds(Box::leak(
+                        format!("kiln-curve-{}-{i}", id.value()).into_boxed_str(),
+                    ))
+                    .expect("transfer curve");
+                assert!(plot.size.width >= px(124.) && plot.size.height >= px(80.));
+                occupied.push(plot);
+            }
+            for tab in ["drive", "filter", "motion", "balance"] {
+                occupied.push(
+                    visual
+                        .debug_bounds(Box::leak(
+                            format!("kiln-{tab}-{}", id.value()).into_boxed_str(),
+                        ))
+                        .expect("stage edit tab"),
                 );
             }
+            for (index, seen) in seen.iter_mut().enumerate() {
+                let parameter = index + 1;
+                let control = visual.debug_bounds(Box::leak(
+                    format!("device-{}-parameter-{parameter}", id.value()).into_boxed_str(),
+                ));
+                if parameter > 12
+                    && !matches!(parameter, 13 | 23 | 33)
+                    && !offsets.contains(&((parameter - 13) % 10))
+                {
+                    assert!(
+                        control.is_none(),
+                        "unexpected control on {page}: {parameter}"
+                    );
+                    continue;
+                }
+                *seen = true;
+                let control = control.expect("shared control");
+                // Compact selectors have a 12 px face in a 14 px layout slot.
+                // Numeric fields keep their full 18 px drag target.
+                let (width, height) = match parameter {
+                    2 => (236., 14.),
+                    1 | 13..=15 | 23..=25 | 33..=35 => (64., 12.),
+                    3 | 16 | 19 | 26 | 29 | 36 | 39 => (
+                        hex_widgets::COMPACT_DIAL_WIDTH,
+                        hex_widgets::COMPACT_DIAL_HEIGHT,
+                    ),
+                    _ => (60., 18.),
+                };
+                assert!(
+                    control.size.width >= px(width) && control.size.height >= px(height),
+                    "undersized parameter {parameter}: {control:?}"
+                );
+                occupied.push(control);
+            }
+            for (i, a) in occupied.iter().enumerate() {
+                assert!(a.left() >= body.left() && a.top() >= body.top());
+                assert!(a.right() <= body.right() && a.bottom() <= body.bottom());
+                for b in &occupied[..i] {
+                    assert!(
+                        a.right() <= b.left()
+                            || b.right() <= a.left()
+                            || a.bottom() <= b.top()
+                            || b.bottom() <= a.top(),
+                        "overlap between {a:?} and {b:?}"
+                    );
+                }
+            }
         }
+        assert!(seen.into_iter().all(|visible| visible));
     };
     check_panel(&mut visual, device);
     editor.update(cx, |view, cx| {
