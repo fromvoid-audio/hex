@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = GROUP_DEVICE_AUTOMATION_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = MULTIBAND_SWITCHES_SCHEMA_VERSION;
+/// Schema 181 admits Multiband Dynamics state v2 with per-band enable, solo
+/// and mute. Unedited v1 states retain their existing document schema.
+pub const MULTIBAND_SWITCHES_SCHEMA_VERSION: u32 = 181;
 /// Schema 180 stores the lanes that tracks inside a group write for the group's
 /// devices, by track and device. Projects without one keep their previous schema.
 pub const GROUP_DEVICE_AUTOMATION_SCHEMA_VERSION: u32 = 180;
