@@ -36,6 +36,7 @@ impl EditorView {
             .map(|_| crate::section_surface::SectionCoverage::default());
         let section_elements =
             self.section_elements(viewport, scale, window, cx, section_coverage.as_ref());
+        let selection = self.main_time_selection_overlay(viewport, active_theme, cx);
         let scene_drop_move_entity = cx.entity();
         let lane = div()
             .id("main-track-lane")
@@ -98,8 +99,9 @@ impl EditorView {
                 viewport,
                 section_coverage,
             ))
-            .children(self.main_time_selection_overlay(viewport, active_theme))
             .children(section_elements)
+            // Above the scenes, which are opaque.
+            .children(selection)
             .children([self.section_pointer_events(cx)])
             .children(automation)
             .child(

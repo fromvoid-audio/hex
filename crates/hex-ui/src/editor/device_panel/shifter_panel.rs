@@ -177,6 +177,8 @@ pub(super) fn preview(
 fn display_codec(id: ParameterId) -> Option<NumericDisplayCodec> {
     if [TONE_HZ, COARSE_HZ, FINE_HZ].contains(&id) {
         Some(NumericDisplayCodec::Hertz)
+    } else if [WINDOW_MS, DELAY_TIME_MS, ENV_ATTACK_MS, ENV_RELEASE_MS].contains(&id) {
+        Some(NumericDisplayCodec::Unscaled(" ms"))
     } else if [
         FEEDBACK,
         LFO_DUTY,
@@ -286,6 +288,26 @@ pub(super) fn render_body(
         )
     });
     let curve = preview(view, device, device_view);
+    // At zero depth keep the actual traces flat. A dim reference still shows
+    // the selected shape and stereo phase before the user raises the amount.
+    let reference = if effective_value(view, device, device_view, LFO_AMOUNT)
+        == Some(ParameterValue::Float(0.))
+    {
+        live_shape::Subject::effect(device, &device_view.parameters)
+            .displayed(view)
+            .and_then(|state| {
+                hex_engine::patch_native_device_parameter_for_class(
+                    NativeDeviceClass::Effect,
+                    &state,
+                    LFO_AMOUNT,
+                    ParameterValue::Float(1.),
+                )
+                .ok()
+            })
+            .and_then(|state| hex_devices::device_previews::native_shifter_lfo_preview(&state).ok())
+    } else {
+        None
+    };
     let pitch_mode =
         effective_value(view, device, device_view, MODE) == Some(ParameterValue::Choice(0));
     let delay_sync =
@@ -446,21 +468,20 @@ pub(super) fn render_body(
         .flex_col();
     match curve {
         Ok(curve) => {
-            for (points, live) in [curve.left, curve.right].into_iter().zip(live) {
-                if let Some(plot) = hex_widgets::curve_plot(
-                    points,
-                    theme::device_style(active_theme, theme::DeviceStyleRole::Display),
+            if reference.is_some() {
+                graph = graph.child(caption(active_theme, "lfo shape · depth 0%"));
+            }
+            for (i, (points, live)) in [curve.left, curve.right].into_iter().zip(live).enumerate() {
+                graph = graph.children(live_shape::channel_plot(
+                    active_theme,
+                    i == 1,
                     hex_widgets::CurvePlotGrid::Horizontal,
-                ) {
-                    graph = graph.child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .child(plot)
-                            .children(live),
-                    );
-                }
+                    points,
+                    reference
+                        .as_ref()
+                        .map(|r| if i == 0 { r.left } else { r.right }),
+                    live,
+                ));
             }
         }
         Err(_) => graph = graph.child(theme::text("preview unavailable")),
@@ -544,7 +565,9 @@ pub(super) fn render_body(
             .justify_between()
             .gap(px(3.0))
             .children([
-                crate::device_composition::plot(active_theme, graph),
+                crate::device_composition::plot(active_theme, graph)
+                    .min_w(px(156.))
+                    .flex_shrink_0(),
                 lfo_shape_row,
                 lfo_mode_row,
                 lfo_bottom_row,
@@ -561,25 +584,41 @@ pub(super) fn render_body(
             .justify_between()
             .gap(px(3.0))
             .children([
-                caption(active_theme, "env fol"),
+                caption(active_theme, "envelope"),
                 slot(
                     ENV_ENABLED,
                     Some("env fol"),
                     ControlPresentation::CompactButton,
                     Some(90.0),
                 ),
-                slot(
-                    ENV_ATTACK_MS,
-                    Some("attack"),
-                    ControlPresentation::InlineValue,
-                    Some(90.0),
-                ),
-                slot(
-                    ENV_RELEASE_MS,
-                    Some("release"),
-                    ControlPresentation::InlineValue,
-                    Some(90.0),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .text_size(px(9.))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+                    .child(theme::text("attack"))
+                    .child(slot(
+                        ENV_ATTACK_MS,
+                        None,
+                        ControlPresentation::InlineValue,
+                        Some(56.),
+                    )),
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .text_size(px(9.))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+                    .child(theme::text("release"))
+                    .child(slot(
+                        ENV_RELEASE_MS,
+                        None,
+                        ControlPresentation::InlineValue,
+                        Some(56.),
+                    )),
                 div().flex().justify_center().children([slot(
                     ENV_AMOUNT,
                     Some("amount"),
