@@ -103,6 +103,10 @@ or migrate other trackers implicitly.
 
 ## Engineering safeguards
 
+For UI work, read the [Hex UI style guide](docs/design/ui-style-guide.md)
+before sketching, implementing or reviewing controls. Use plain filled
+rectangles for sliders in mockups and in the app.
+
 Hex is a native Rust DAW using GPUI and CPAL. No JavaScript, TypeScript or web
 shell in the application. Changes to frameworks, platforms or native dependency
 boundaries require an explicit decision. Follow the

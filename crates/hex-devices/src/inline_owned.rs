@@ -513,6 +513,19 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         self.dirty = DIRTY_CLEAN;
     }
 
+    fn publish_meters(&mut self, meter: Option<&hex_lattice::DeviceMeter>) {
+        if self.is_direct_commit() {
+            self.speculative.publish_meters(meter);
+        } else {
+            self.committed.publish_meters(meter);
+            if self.dirty == DIRTY_CLEAN {
+                // Both copies contain the same completed block. Drain the twin
+                // without publishing it again or forcing a full-state copy.
+                self.speculative.publish_meters(None);
+            }
+        }
+    }
+
     fn take_dynamics_meter(&mut self) -> Option<DynamicsMeter> {
         if self.is_direct_commit() {
             return self.speculative.take_dynamics_meter();

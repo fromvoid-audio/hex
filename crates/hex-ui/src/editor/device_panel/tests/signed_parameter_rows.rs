@@ -96,6 +96,13 @@ fn exercise(cx: &mut TestAppContext, name: &str, class: NativeDeviceClass) {
         if native.parameters.is_empty() {
             return None;
         }
+        if name == "multiband_dynamics" && id == stock {
+            return Some(
+                bounds(format!("multiband-lane-{}-0", device.value()))
+                    .expect("stock low band")
+                    .size,
+            );
+        }
         if name == "wavetable" && id == stock {
             return Some(bounds("wavetable-scan".into()).expect("stock stack").size);
         }
@@ -107,7 +114,7 @@ fn exercise(cx: &mut TestAppContext, name: &str, class: NativeDeviceClass) {
     };
     let native_size = render(&mut cx.new_app(), stock);
     let package_size = render(cx, package);
-    if name == "wavetable" {
+    if matches!(name, "wavetable" | "multiband_dynamics") {
         for size in [native_size, package_size] {
             let size = size.unwrap();
             assert!(size.width > px(0.) && size.height > px(0.));

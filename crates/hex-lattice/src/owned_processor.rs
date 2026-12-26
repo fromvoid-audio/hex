@@ -330,6 +330,13 @@ pub trait OwnedProcessorRuntime: Any + Send {
     fn take_dynamics_meter(&mut self) -> Option<crate::DynamicsMeter> {
         None
     }
+    /// Drain once on commit, discarding readings when metering is inactive.
+    /// Must be bounded, allocation-free and independent of audible history.
+    fn publish_meters(&mut self, meter: Option<&DeviceMeter>) {
+        if let (Some(reading), Some(meter)) = (self.take_dynamics_meter(), meter) {
+            meter.observe_dynamics(reading);
+        }
+    }
 }
 
 /// One prepared processing selection. PoweredOff owns no DSP or source.
