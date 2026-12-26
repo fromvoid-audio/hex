@@ -78,31 +78,35 @@ impl Band {
         }
     }
 
-    fn measure(&self, data: &[Frame], work: &mut Vec<Stereo>) -> [f32; 2] {
-        let mid = data.len() / 2;
-        work.clear();
-        work.extend(
-            data[mid - self.radius..mid + self.radius]
-                .iter()
-                .map(|s| s.map(f64::from)),
-        );
-        // Forward/backward filtering is only used on buffered PCM. Keep
-        // attack timing independent of band and of the input packet sizes.
-        for _ in 0..2 {
-            for section in &self.filters {
-                let mut z1 = [0.0; 2];
-                let mut z2 = [0.0; 2];
-                for frame in &mut *work {
-                    for i in 0..2 {
-                        let x = section.gain * frame[i];
-                        let output = x + z1[i];
-                        z1[i] = z2[i] - section.a1 * output;
-                        z2[i] = -x - section.a2 * output;
-                        frame[i] = output;
-                    }
+    // Apply all three sections while the stereo pair is in registers.
+    // Each direction starts with its own zero filter state.
+    fn cascade(&self) -> impl FnMut(Stereo) -> Stereo {
+        let mut state = [([0.0; 2], [0.0; 2]); 3];
+        move |mut frame: Stereo| {
+            for (section, (z1, z2)) in self.filters.iter().zip(&mut state) {
+                for i in 0..2 {
+                    let x = section.gain * frame[i];
+                    let output = x + z1[i];
+                    z1[i] = z2[i] - section.a1 * output;
+                    z2[i] = -x - section.a2 * output;
+                    frame[i] = output;
                 }
             }
-            work.reverse();
+            frame
+        }
+    }
+
+    fn measure(&self, data: &[Frame], work: &mut Vec<Stereo>) -> [f32; 2] {
+        let mid = data.len() / 2;
+        let input = &data[mid - self.radius..mid + self.radius];
+        work.clear();
+        // Keep the padded forward pass, then run back from the right edge
+        // just through the measurement window. Earlier output is discarded.
+        let mut forward = self.cascade();
+        let mut backward = self.cascade();
+        work.extend(input.iter().map(|s| forward(s.map(f64::from))));
+        for frame in work[self.radius - self.half_window..].iter_mut().rev() {
+            *frame = backward(*frame);
         }
         let window = &work[self.radius - self.half_window..self.radius + self.half_window];
         power(window.iter().copied()).map(|p| (10.0 * p.max(1e-14).log10()) as f32)

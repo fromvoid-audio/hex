@@ -178,17 +178,52 @@ impl Raster {
         if area.abs() < 1e-6 {
             return;
         }
-        let left = a[0].min(b[0]).min(c[0]) as usize;
-        let right = (a[0].max(b[0]).max(c[0]).ceil() as usize).min(self.width);
-        let top = a[1].min(b[1]).min(c[1]) as usize;
-        let bottom = (a[1].max(b[1]).max(c[1]).ceil() as usize).min(self.height);
-        for y in top..bottom {
-            let dy = y as f32 + 0.5 - a[1];
-            for x in left..right {
-                let dx = x as f32 + 0.5 - a[0];
+        // A steep facet can cover only a sliver of its bounding box. Walk
+        // the spans between its projected edges, keeping the original
+        // winding and barycentric calculation for depth and shared edges.
+        let mut vertices = [a, b, c];
+        vertices.sort_unstable_by(|p, q| p[0].total_cmp(&q[0]));
+        let [left, mid, right] = vertices;
+
+        // Two barycentric weights can each be -EPSILON. Include that
+        // distance on each axis plus room for subpixel rounding.
+        const EPSILON: f32 = 0.0001;
+        let padding = |extent: f32| 2.0 * EPSILON * extent + 0.001;
+        let pad_x = padding(right[0] - left[0]);
+        let start = (left[0] + 0.5 - pad_x) as usize;
+        let end = ((right[0] + 0.5 + pad_x) as usize).min(self.width);
+        if start >= end {
+            return;
+        }
+        let top = a[1].min(b[1]).min(c[1]);
+        let bottom = a[1].max(b[1]).max(c[1]);
+        let pad_y = padding(bottom - top);
+        let slope = |l: [f32; 3], r: [f32; 3]| (r[1] - l[1]) / (r[0] - l[0]).max(f32::EPSILON);
+        let long = slope(left, right);
+        let first = slope(left, mid);
+        let last = slope(mid, right);
+        for x in start..end {
+            let at = x as f32 + 0.5;
+            let dx = at - a[0];
+            // Use the full height at a corner, including vertical edges.
+            let (low, high) = if (at - mid[0]).abs() <= pad_x || at <= left[0] || at >= right[0] {
+                (top - pad_y, bottom + pad_y)
+            } else {
+                let edge = if at < mid[0] { first } else { last };
+                let line = left[1] + (at - left[0]) * long;
+                let other = mid[1] + (at - mid[0]) * edge;
+                let extra = pad_y + pad_x * long.abs().max(edge.abs());
+                (line.min(other) - extra, line.max(other) + extra)
+            };
+            let begin = ((low + 0.5) as usize).max(top as usize);
+            let stop = ((high + 0.5) as usize)
+                .min(bottom.ceil() as usize)
+                .min(self.height);
+            for y in begin..stop {
+                let dy = y as f32 + 0.5 - a[1];
                 let u = (dx * cy - dy * cx) / area;
                 let v = (bx * dy - by * dx) / area;
-                if u.min(v) < -0.0001 || u + v > 1.0001 {
+                if u.min(v) < -EPSILON || u + v > 1.0 + EPSILON {
                     continue;
                 }
                 let z = a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]);
@@ -230,6 +265,45 @@ impl Raster {
 mod tests {
     use super::super::analysis::{BANDS, Column};
     use super::*;
+    #[test]
+    fn steep_clipped_and_vertical_facets_match_exhaustive_pixel_coverage() {
+        let (w, h) = (48, 56);
+        let mut raster = Raster::draw(Camera::default(), w, h, &Surface::new(16_000.), 340);
+        for [a, b, c] in [
+            [[2.5, 0.5, -1.], [2.5, 55.5, 2.], [4.3, 43., 0.]],
+            [[0.5, 17.5, 0.], [37.5, 17.5, 2.], [43.2, 18.1, 4.]],
+            [[19.5001, 15., 3.], [21., 41., 2.], [19.5001, 50., 1.]],
+            [[14., 7., 2.], [24.5, 42., 0.], [1., 42.5, 1.]],
+            [[54., 185., 0.], [40.3, -300., 1.], [37., 39., 0.]],
+            [[-3., 90., 1.], [33.7, -15., 2.], [16., 45., 3.]],
+            [[24., 64., 0.], [24., 16., 1.], [24., 4., 0.]],
+        ] {
+            raster.z_buffer.fill(f32::NEG_INFINITY);
+            raster.triangle(a, b, c, [255; 4]);
+            let (bx, by) = (b[0] - a[0], b[1] - a[1]);
+            let (cx, cy) = (c[0] - a[0], c[1] - a[1]);
+            let area = bx * cy - cx * by;
+            for y in 0..h {
+                for x in 0..w {
+                    let dx = x as f32 + 0.5 - a[0];
+                    let dy = y as f32 + 0.5 - a[1];
+                    let u = (dx * cy - dy * cx) / area;
+                    let v = (bx * dy - by * dx) / area;
+                    let expected = if area.abs() >= 1e-6 && u.min(v) >= -0.0001 && u + v <= 1.0001 {
+                        a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2])
+                    } else {
+                        f32::NEG_INFINITY
+                    };
+                    assert_eq!(
+                        raster.z_buffer[y * w + x],
+                        expected,
+                        "at {x}, {y} in {a:?} {b:?} {c:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn both_cameras_draw_the_same_visible_measurements_after_orbit_and_resize() {
         let mut a = Surface::new(16_000.);
