@@ -307,7 +307,7 @@ mod tests {
             },
         );
         let editor = fixture.editor.clone();
-        let mut visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
+        let visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
         visual.simulate_resize(gpui::size(px(1500.), px(650.)));
         let (device, metadata) = editor.update(cx, |view, cx| {
             let track = &view.state.as_ref().unwrap().project.tracks()[0];
