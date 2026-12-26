@@ -20,6 +20,7 @@ pub(super) struct HandoffDemand<'a> {
 pub(super) struct StreamChunkQuery<'a> {
     pub(super) routes: &'a [TrackRoute],
     pub(super) pending_scene_follow: Option<PendingSceneFollow>,
+    pub(super) anchor: Option<SessionClockAnchor>,
     pub(super) performance_frame: u64,
     pub(super) arrangement_frame: u64,
     pub(super) route_generation: u64,
@@ -75,6 +76,16 @@ impl SessionPlayback {
                 .routes
                 .iter()
                 .any(|route| route.pending.is_some())
+            || previous
+                .next_clip_follow(
+                    &previous.route_state.routes,
+                    previous.clocks.performance_frame,
+                    previous.clocks.anchor,
+                )
+                .is_some_and(|next| {
+                    next.saturating_sub(previous.clocks.performance_frame)
+                        <= u64::from(fade_remaining)
+                })
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
@@ -422,6 +433,7 @@ impl SessionPlayback {
             StreamChunkQuery {
                 routes: &self.route_state.routes,
                 pending_scene_follow: self.route_state.pending_scene_follow,
+                anchor: self.clocks.anchor,
                 performance_frame: self.clocks.performance_frame,
                 arrangement_frame: self.clocks.arrangement_frame,
                 route_generation: self.route_state.generation,
@@ -474,6 +486,7 @@ impl SessionPlayback {
             StreamChunkQuery {
                 routes: &self.route_state.routes,
                 pending_scene_follow: self.route_state.pending_scene_follow,
+                anchor: self.clocks.anchor,
                 performance_frame: self.clocks.performance_frame,
                 arrangement_frame: self.clocks.arrangement_frame,
                 route_generation: self.route_state.generation,

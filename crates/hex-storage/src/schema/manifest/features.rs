@@ -342,6 +342,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "clip_follow_action",
+        crate::CLIP_FOLLOW_ACTION_SCHEMA_VERSION,
+        "older schema cannot save clip follow actions",
+        Project::has_clip_follow_actions,
+        ManifestGate::Dto {
+            refusal: "schemas before 182 cannot carry clip follow actions",
+            present: |project| !project.clip_follow_actions.is_empty(),
+        },
+    ),
+    SchemaFeature::manifest(
         "clip_rgb",
         crate::CLIP_RGB_SCHEMA_VERSION,
         "older schema cannot save custom clip colors",
