@@ -605,6 +605,7 @@ impl MidiHistoryEffect {
                                         clip,
                                         copied,
                                         length,
+                                        false,
                                     )
                             })
                     }
