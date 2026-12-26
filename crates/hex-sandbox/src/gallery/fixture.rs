@@ -60,6 +60,7 @@ impl Fixture {
                 CompositionKind::Utility if index == 3 => {
                     (NumericControlPresentation::InlineValue, 46.0, 14.0)
                 }
+                CompositionKind::Utility => (NumericControlPresentation::GroupedDial, 44.0, 87.0),
                 CompositionKind::GenericWrapped => {
                     (NumericControlPresentation::HorizontalSlider, 136.0, 26.0)
                 }
@@ -108,7 +109,9 @@ impl Fixture {
                 )
             };
             let spec = spec.map_err(|error| error.to_string())?;
-            let label = if entry.composition == CompositionKind::Rattle {
+            let label = if entry.composition == CompositionKind::Utility {
+                ["width", "balance", "gain", "cutoff"][index]
+            } else if entry.composition == CompositionKind::Rattle {
                 "drive"
             } else {
                 ["amount", "fine", "level"][index % 3]
@@ -122,6 +125,15 @@ impl Fixture {
                 theme::device_style(active_theme, role),
             )
             .map_err(|error| error.to_string())?;
+            let config = if entry.composition == CompositionKind::Utility {
+                config.with_dial_layout(match index {
+                    0 => hex_widgets::DialLayout::StereoWidth,
+                    1 => hex_widgets::DialLayout::Pan,
+                    _ => hex_widgets::DialLayout::BottomGap,
+                })
+            } else {
+                config
+            };
             let entity = cx.new(|cx| {
                 let mut control = NumericControl::from_config(cx, config);
                 control.set_tab_navigation(true, cx);

@@ -7,6 +7,7 @@ use super::*;
 pub struct GestureClient {
     pub(super) next_token: u64,
     pub(super) active: Option<GestureSnapshot>,
+    preview_only: bool,
     pub(super) origin_parameters: Option<DeviceParameterSnapshot>,
     pub(super) accepted_pair: Option<ParameterPairValue>,
     pub(super) in_flight: Option<GestureRequest>,
@@ -171,6 +172,19 @@ impl GestureClient {
         Ok(key)
     }
 
+    /// Momentary monitoring uses the ordinary bounded preview path. Even an
+    /// implicit finish (save, close or another edit) must restore the project.
+    pub fn begin_preview_snapshot(
+        &mut self,
+        generation: u64,
+        device: DeviceId,
+        initial: DeviceParameterSnapshot,
+    ) -> Result<GestureKey, &'static str> {
+        let key = self.begin_snapshot(generation, device, initial)?;
+        self.preview_only = true;
+        Ok(key)
+    }
+
     pub fn begin_snapshot(
         &mut self,
         generation: u64,
@@ -182,6 +196,7 @@ impl GestureClient {
             GestureTarget::DeviceParameterSnapshot { device },
             ParameterValue::Float(0.0),
         )?;
+        self.preview_only = false;
         self.origin_parameters = Some(initial);
         self.active
             .as_mut()
@@ -200,6 +215,13 @@ impl GestureClient {
     }
 
     pub fn finish_snapshot(&mut self, value: DeviceParameterSnapshot) -> Result<(), &'static str> {
+        if self.preview_only
+            && self
+                .active
+                .is_some_and(|active| active.parameters.is_some())
+        {
+            return self.cancel();
+        }
         self.update_snapshot(value, true).map(|_| ())
     }
 

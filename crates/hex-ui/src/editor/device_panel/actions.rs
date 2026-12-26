@@ -334,7 +334,6 @@ pub(in crate::editor) fn binding_policy(
     let toggle_appearance = if presentation == ControlPresentation::CompactButton {
         match display.label {
             Some("") => ToggleAppearance::MicroSquare,
-            Some("bass mono audition") => ToggleAppearance::CompactIconButton,
             _ => ToggleAppearance::CompactButton,
         }
     } else {
@@ -423,7 +422,7 @@ pub(in crate::editor) fn parameter_control_with_label(
         .or(display.label);
     let compact_toggle_width = match label_for_width {
         Some("bass mono" | "mono" | "maximize" | "auto" | "mid/side") => 64.0,
-        Some("bass mono audition" | "r" | "q") => 14.0,
+        Some("r" | "q") => 14.0,
         Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "on" | "fix" | "") => 18.0,
         Some("ø l" | "ø r" | "mute" | "dc") => 31.0,
         _ => 40.0,
