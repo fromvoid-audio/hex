@@ -270,7 +270,7 @@ pub(super) fn render_body(
     let feedback_off = value(7) == Some(ParameterValue::Float(0.));
     let filter_off = [14, 24, 34].map(|id| value(id) == Some(ParameterValue::Choice(0)));
     let clean = [13, 23, 33].map(|id| value(id) == Some(ParameterValue::Choice(0)));
-    let mutes = [43, 44, 45].map(|id| value(id));
+    let mutes = [43, 44, 45].map(&mut value);
     let soloing = matches!(listen, Some(ParameterValue::Choice(1..=3)));
     let curves = [13, 23, 33].map(|n| {
         let (
