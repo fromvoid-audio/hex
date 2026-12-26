@@ -187,6 +187,19 @@ impl NativeAudioSink {
         }
     }
 
+    fn report_open_failure(&mut self, generation: u64, error: hex_audio::OutputOpenError) {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if self.output.is_none() {
+            self.plugins.abandon_unopened_restore(generation);
+        }
+        self.lifecycle.output_generation = Some(generation);
+        self.events.pending_open = Some(EditorAudioEvent::Unavailable {
+            project_generation: generation,
+            restart_request: self.lifecycle.restart_request,
+            error,
+        });
+    }
+
     pub(super) fn deliver_open(&mut self) {
         if self.sampler_blocks_client() || self.events.pending_release.is_some() {
             // The release must reach the UI before the next open result.
@@ -197,12 +210,8 @@ impl NativeAudioSink {
         };
         let generation = snapshot.context().project_generation;
         if let Some(error) = self.lifecycle.open_error.take() {
-            self.events.pending_open = Some(EditorAudioEvent::Unavailable {
-                project_generation: generation,
-                restart_request: self.lifecycle.restart_request,
-                error,
-            });
-            self.lifecycle.output_generation = Some(generation);
+            self.report_open_failure(generation, error);
+            return;
         }
         let Some(output) = self.output.as_mut() else {
             return;
@@ -234,12 +243,7 @@ impl NativeAudioSink {
         };
         if let Err(error) = configured {
             drop(self.output.take());
-            self.lifecycle.output_generation = Some(generation);
-            self.events.pending_open = Some(EditorAudioEvent::Unavailable {
-                project_generation: generation,
-                restart_request: self.lifecycle.restart_request,
-                error: error.into(),
-            });
+            self.report_open_failure(generation, error.into());
             return;
         }
         if let Some(control) = output.publication.control() {
@@ -255,12 +259,7 @@ impl NativeAudioSink {
         if reader.is_none_or(|reader| client.attach_action_outcomes(reader).is_err()) {
             client.close();
             drop(self.output.take());
-            self.lifecycle.output_generation = Some(generation);
-            self.events.pending_open = Some(EditorAudioEvent::Unavailable {
-                project_generation: generation,
-                restart_request: self.lifecycle.restart_request,
-                error: "audio command outcomes unavailable".into(),
-            });
+            self.report_open_failure(generation, "audio command outcomes unavailable".into());
             return;
         }
         self.lifecycle.output_identity = client.output_identity();
