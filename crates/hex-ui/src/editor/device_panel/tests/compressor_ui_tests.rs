@@ -58,10 +58,38 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
     let selector = |name: &str| -> &'static str {
         Box::leak(format!("{name}-{}", device.value()).into_boxed_str())
     };
-    let card = visual
+    let compact = visual
         .debug_bounds(selector("effect-device"))
         .expect("card");
-    let compact = card;
+    let parameter = |id| -> &'static str {
+        Box::leak(format!("device-{}-parameter-{id}", device.value()).into_boxed_str())
+    };
+    let panel = visual.debug_bounds(selector("device-body")).unwrap();
+    assert!(panel.size.width <= px(280.0), "compact body: {panel:?}");
+    let plot = visual
+        .debug_bounds(selector("compressor-transfer"))
+        .unwrap();
+    assert!(plot.size.width >= px(128.0) && plot.size.height >= px(135.0));
+    let threshold = visual.debug_bounds(parameter(1)).unwrap();
+    assert!(threshold.size.width >= px(58.0), "room for -60.00 db");
+    let slider = visual
+        .debug_bounds(Box::leak(
+            format!("{}-slider", parameter(1)).into_boxed_str(),
+        ))
+        .expect("threshold slider");
+    assert_eq!(slider.size.width, threshold.size.width);
+    assert!(slider.top() >= plot.bottom());
+    // The automatic switches sit directly under their release and output dials.
+    for (left, right) in [(2, 5), (3, 7), (4, 6), (11, 12)] {
+        let a = visual.debug_bounds(parameter(left)).unwrap();
+        let b = visual.debug_bounds(parameter(right)).unwrap();
+        assert_eq!(a.center().y, b.center().y, "row {left} / {right}");
+        assert!(a.right() <= plot.left() && b.left() >= plot.right());
+        if left != 11 {
+            assert_eq!(a.size, b.size);
+            assert!(a.size.height >= px(hex_widgets::COMPACT_DIAL_HEIGHT));
+        }
+    }
     let toggle = |visual: &mut VisualTestContext, name| {
         let button = visual
             .debug_bounds(selector(name))
@@ -90,9 +118,11 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
     let card = toggle(&mut visual, "compressor-toggle-advanced");
     assert!(card.size.width > keyed.size.width);
     let body = visual.debug_bounds(selector("device-body")).expect("body");
+    assert!(body.size.width <= px(584.0), "expanded body: {body:?}");
     let graph = visual
         .debug_bounds(selector("compressor-transfer"))
         .expect("transfer plot");
+    assert_eq!(graph.size, plot.size);
     assert_eq!(
         card.size.width,
         px(
@@ -120,23 +150,19 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
         );
     }
     let mut fields = Vec::new();
-    for parameter in 1..=22 {
-        let control = visual
-            .debug_bounds(Box::leak(
-                format!("device-{}-parameter-{parameter}", device.value()).into_boxed_str(),
-            ))
-            .expect("shared control");
+    for id in 1..=22 {
+        let control = visual.debug_bounds(parameter(id)).expect("shared control");
         for (other, bounds) in &fields {
             assert!(
                 !control.intersects(bounds),
-                "parameters {parameter} and {other} overlap: {control:?} {bounds:?}"
+                "parameters {id} and {other} overlap: {control:?} {bounds:?}"
             );
         }
-        fields.push((parameter, control));
-        if matches!(parameter, 8..=10 | 13 | 16 | 19 | 20) {
+        fields.push((id, control));
+        if matches!(id, 8..=10 | 13 | 16 | 19 | 20) {
             assert!(
                 control.size.width >= px(64.0),
-                "selector {parameter} squeezed to {control:?}"
+                "selector {id} squeezed to {control:?}"
             );
         }
         assert!(control.origin.y >= body.origin.y);
@@ -184,11 +210,8 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
         cx.notify();
     });
     visual.run_until_parked();
-    let threshold_selector =
-        Box::leak(format!("device-{}-parameter-1", device.value()).into_boxed_str());
-    let threshold = visual
-        .debug_bounds(threshold_selector)
-        .expect("threshold field");
+    let threshold_selector = parameter(1);
+    assert_eq!(visual.debug_bounds(threshold_selector), Some(threshold));
     let start = threshold.center();
     let moved = point(start.x, start.y - px(25.0));
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
@@ -345,7 +368,7 @@ fn compressor_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
                 format!("compressor-rms-detector-{}", device.value()).into_boxed_str()
             ))
             .is_some(),
-        "pending mode updates actual detector-axis caption"
+        "pending mode updates the detector selector"
     );
     editor.read_with(cx, |view, _| {
         assert_eq!(
@@ -734,7 +757,7 @@ fn compressor_mode_menu_track_return_cancel_commit_preview_history_and_reopen(
             Box::leak(format!("compressor-rms-detector-{}", device.value()).into_boxed_str());
         assert!(
             visual.debug_bounds(mode_label).is_some(),
-            "actual RMS detector-axis caption"
+            "detector selector shows RMS"
         );
         editor.read_with(cx, |view, _| {
             assert_eq!(

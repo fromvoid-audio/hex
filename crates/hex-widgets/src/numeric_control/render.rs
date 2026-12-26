@@ -172,6 +172,8 @@ impl gpui::Render for NumericControl {
         let label = self.label.clone();
         let value_text = NumericTextElement {
             input: entity.clone(),
+            centered: self.appearance == NumericControlAppearance::CompactDial
+                && self.dial_layout == DialLayout::BottomGap,
         };
 
         if self.focus_blur.is_none() {

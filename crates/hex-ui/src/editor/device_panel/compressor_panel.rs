@@ -22,8 +22,8 @@ mod navigation;
 pub(super) mod sidechain;
 
 const SIDECHAIN_WIDTH: f32 = 144.0;
-const ADVANCED_WIDTH: f32 = 196.0;
-const CORE_WIDTH: f32 = 310.0;
+const ADVANCED_WIDTH: f32 = 164.0;
+const CORE_WIDTH: f32 = 276.0;
 const FOOTER_HEIGHT: f32 = 22.0;
 
 #[derive(Clone, Copy, Default)]
@@ -169,25 +169,6 @@ pub(super) fn render_body(
         class: NativeDeviceClass::Effect,
         type_id: device_view.type_id,
     };
-    let detector_value = device_view
-        .parameters
-        .iter()
-        .find(|p| p.descriptor.id == DETECTOR)
-        .map(|p| {
-            effective_parameter_value(
-                view,
-                ParameterKey {
-                    device,
-                    parameter: DETECTOR,
-                },
-                p.value,
-            )
-        });
-    let mode_name = if detector_value == Some(ParameterValue::Choice(1)) {
-        "rms"
-    } else {
-        "peak"
-    };
     let effective_curve = |view: &mut EditorView, id: ParameterId| -> CompressorBallisticsCurve {
         device_view
             .parameters
@@ -303,16 +284,17 @@ pub(super) fn render_body(
                 codec: match id {
                     RATIO => Some(NumericDisplayCodec::Ratio),
                     MIX | SC_MIX => Some(NumericDisplayCodec::Percent),
+                    SC_EQ_FREQ => Some(NumericDisplayCodec::Hertz),
                     _ => None,
                 },
                 label: match id {
-                    AUTO_RELEASE => Some("auto"),
-                    AUTO_MAKEUP => Some("makeup"),
+                    AUTO_RELEASE => Some("auto release"),
+                    AUTO_MAKEUP => Some("auto makeup"),
                     SC_GAIN => Some("gain"),
                     SC_MIX => Some("key mix"),
                     SC_EQ_FREQ => Some("freq"),
                     SC_EQ_Q => Some("q"),
-                    OUTPUT => Some("out"),
+                    OUTPUT => Some("output"),
                     MIX => Some("dry/wet"),
                     HOLD => Some("hold"),
                     RANGE => Some("range"),
@@ -323,65 +305,34 @@ pub(super) fn render_body(
         None => div().child(theme::text("unsupported")),
     };
     use ControlPresentation::{
-        CompactButton, CompactConfirmSelector as Menu, CompactDial, InlineValue, MicroDial,
+        CenteredCompactDial as Dial, CompactButton, CompactConfirmSelector as Menu, FilledSlider,
     };
-    let ratio = control(RATIO, MicroDial);
-    let attack = control(ATTACK, MicroDial);
-    let release = control(RELEASE, MicroDial);
-    let threshold = control(THRESHOLD, InlineValue);
-    let knee = control(KNEE, InlineValue);
-    let mix = control(MIX, CompactDial);
+    let rail = |dials: [Div; 3], auto: Div, toggle: Stateful<Div>| {
+        column(hex_widgets::COMPACT_DIAL_WIDTH)
+            .children(dials)
+            .child(auto.w_full())
+            .child(footer().justify_center().child(toggle))
+    };
+    let left = rail(
+        [
+            control(RATIO, Dial),
+            control(ATTACK, Dial),
+            control(RELEASE, Dial),
+        ],
+        control(AUTO_RELEASE, CompactButton),
+        sidechain_toggle,
+    );
+    let right = rail(
+        [
+            control(KNEE, Dial),
+            control(MIX, Dial),
+            control(OUTPUT, Dial),
+        ],
+        control(AUTO_MAKEUP, CompactButton),
+        advanced_toggle,
+    );
+    let threshold = control(THRESHOLD, FilledSlider);
     let detector = control(DETECTOR, Menu);
-    let auto_rel = control(AUTO_RELEASE, CompactButton);
-    let auto_makeup = control(AUTO_MAKEUP, CompactButton);
-    let left = column(64.0)
-        .child(ratio)
-        .child(attack)
-        .child(release)
-        .child(auto_rel)
-        .child(footer().justify_center().child(sidechain_toggle));
-    let right = column(68.0)
-        .child(auto_makeup)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(3.0))
-                .child(theme::text("detect"))
-                .child(detector),
-        )
-        .child(mix)
-        .child(footer().justify_center().child(advanced_toggle));
-    let main = hex_widgets::device_display(style)
-        .gap_0()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .child(div().flex_1().min_h_0().w_full().child(graph))
-        .child(
-            row()
-                .h(px(17.0))
-                .px(px(4.0))
-                .child(theme::text("thresh"))
-                .child(threshold)
-                .child(
-                    div()
-                        .debug_selector(move || {
-                            format!("compressor-{mode_name}-detector-{}", device.value())
-                        })
-                        .child(theme::text(mode_name)),
-                ),
-        )
-        .child(
-            footer()
-                .px(px(3.0))
-                .child(tabs)
-                .child(theme::text("knee"))
-                .child(knee),
-        );
     let key_panel = open.sidechain.then(|| {
         column(SIDECHAIN_WIDTH)
             .px(px(4.0))
@@ -400,13 +351,13 @@ pub(super) fn render_body(
             )
             .child(
                 row()
-                    .child(control(SC_GAIN, CompactDial))
-                    .child(control(SC_EQ_FREQ, CompactDial)),
+                    .child(control(SC_GAIN, Dial))
+                    .child(control(SC_EQ_FREQ, Dial)),
             )
             .child(
                 row()
-                    .child(control(SC_MIX, CompactDial))
-                    .child(control(SC_EQ_Q, CompactDial)),
+                    .child(control(SC_MIX, Dial))
+                    .child(control(SC_EQ_Q, Dial)),
             )
     });
     let advanced_panel = curves.map(|(attack_curve, release_curve)| {
@@ -461,21 +412,50 @@ pub(super) fn render_body(
                     .child(theme::text("lookahead"))
                     .child(control(LOOKAHEAD, Menu)),
             )
-            .child(
-                row()
-                    .justify_around()
-                    .when(has_hold, |row| {
-                        row.child(control(HOLD, MicroDial))
-                            .child(control(RANGE, MicroDial))
-                    })
-                    .child(control(OUTPUT, MicroDial)),
-            )
+            .when(has_hold, |panel| {
+                panel.child(
+                    row()
+                        .justify_around()
+                        .child(control(HOLD, Dial))
+                        .child(control(RANGE, Dial)),
+                )
+            })
     });
+    let detector = detector.debug_selector(|| {
+        let key = ParameterKey {
+            device,
+            parameter: DETECTOR,
+        };
+        let mode = match view.device_panel.controls.get(&key) {
+            Some(super::ParameterControl::Choice { entity, .. })
+                if entity.read(cx).selected() == 1 =>
+            {
+                "rms"
+            }
+            _ => "peak",
+        };
+        format!("compressor-{mode}-detector-{}", device.value())
+    });
+    let main = hex_widgets::device_display(style)
+        .gap_0()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .child(div().flex_1().min_h_0().w_full().child(graph))
+        .child(
+            row()
+                .h(px(20.0))
+                .px(px(2.0))
+                .text_size(px(9.0))
+                .child(theme::text("threshold"))
+                .child(threshold.w(px(64.0))),
+        )
+        .child(footer().child(tabs).child(detector));
     crate::device_composition::body(active_theme)
         .flex()
         .flex_row()
         .gap_0()
-        .p(px(3.0))
+        .py(px(2.0))
         .text_size(px(8.0))
         .line_height(px(10.0))
         .children(key_panel)
@@ -532,11 +512,7 @@ fn ballistics_curve_card(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_color(rgb(muted))
-                        .child(theme::text(tooltip_title)),
-                )
+                .child(div().text_color(rgb(muted)).child(theme::text(phase)))
                 .when(preview.illustrative, |header| {
                     header.child(
                         div()
