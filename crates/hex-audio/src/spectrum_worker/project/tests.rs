@@ -844,6 +844,41 @@ fn latest_wins_publication_never_drops_newer_frame_behind_unread_older_frame() {
 }
 
 #[test]
+fn terrain_pairs_measured_tracks_with_their_arrival_at_main() {
+    let (mut capture, reader, mut worker) = channel(48_000).unwrap();
+    let selection = selected(&[1, 6]);
+    let tap = reader.terrain_tap(selection.generation);
+    let now = Instant::now();
+    capture.source_validated(selection, 11, |id| if id == 1 { 671 } else { 0 });
+    for index in 0..FFT_SIZE / MAX_CAPTURE_FRAMES {
+        observe(&mut capture, selection, index, now);
+        worker.poll(now);
+    }
+    let mut samples = Vec::new();
+    let (gap, layers) = tap.drain_layers(&mut samples);
+    assert!(gap);
+    assert_eq!(samples.len(), FFT_SIZE);
+    let layers = layers.unwrap();
+    let mut tracks = layers.tracks();
+    let (first, low_time, low) = tracks.next().unwrap();
+    let (second, high_time, high) = tracks.next().unwrap();
+    assert!(tracks.next().is_none());
+    assert_eq!((first, second), (1, 6));
+    assert_eq!(high_time, FFT_SIZE as u64 / 2);
+    assert_eq!(low_time, high_time + 671);
+    let peak = |frame: &SpectrumFrame| {
+        frame
+            .bins_dbfs
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0
+    };
+    assert!(peak(low) < peak(high));
+}
+
+#[test]
 fn terrain_receives_only_contiguous_master_frames_while_subscribed() {
     let (mut capture, reader, mut worker) = channel(48_000).unwrap();
     let selection = selected(&[1]);

@@ -221,6 +221,7 @@ impl Raster {
         let span = depth(high) - start;
         let colors: [_; ROWS + 1] =
             std::array::from_fn(|j| frequency_color(start + span * j as f32 / ROWS as f32));
+        let bands: [_; ROWS + 1] = std::array::from_fn(|j| surface.band(j as f32 / ROWS as f32));
         // Walk from the front so hidden parts of steep views fail the
         // depth test before we interpolate colors. Preserve the same diagonal.
         let reverse = projection.yaw.0 > 0.;
@@ -248,6 +249,20 @@ impl Raster {
                     shade(colors[j], z, slope, dy, body)
                 } else {
                     colors[j]
+                };
+                let rgb = if surface.colors.is_empty() {
+                    rgb
+                } else if let Some((id, level)) = slice.activity.at(bands[j], surface.spotlight)
+                    && let Ok(index) = surface.colors.binary_search_by_key(&id, |(key, _)| *key)
+                {
+                    let color = surface.colors[index].1;
+                    let strength = (f32::from(level) / 55.).min(1.).sqrt();
+                    std::array::from_fn(|k| {
+                        let tint = ((color >> (16 - k * 8)) & 255) as f32;
+                        rgb[k] * (1. - 0.86 * strength) + tint * strength
+                    })
+                } else {
+                    rgb.map(|channel| channel * 0.62)
                 };
                 Tone {
                     rgb,
@@ -407,6 +422,44 @@ impl Raster {
 mod tests {
     use super::super::analysis::{BANDS, Column};
     use super::*;
+
+    #[test]
+    fn selection_tints_both_styles_without_moving_the_mix_or_its_pick() {
+        use super::super::highlights::History;
+        use hex_audio::spectrum::SpectrumFrame;
+        let mut history = History::default();
+        history.prepare(&[2, 9], true);
+        let mut surface = Surface::new(16_000.);
+        let mut frame = SpectrumFrame::silent(48_000);
+        for i in 0..48 {
+            for (id, db) in [(2, -8.), (9, -18.)] {
+                frame.bins_dbfs.fill(db);
+                history.measure(id, i * 960, &frame, 16_000., 960);
+            }
+            surface.push_mix(
+                Column {
+                    bands: [[-23.; 2]; BANDS],
+                    power: [0.005; 2],
+                },
+                history.advance(),
+            );
+        }
+        let mut marked = surface.clone();
+        marked.colors = vec![(2, 0xff4020), (9, 0x20bbff)];
+        for shaded in [false, true] {
+            let draw = |s: &Surface| Raster::draw(Camera::default(), 320, 160, s, 48, shaded, 48);
+            marked.spotlight = None;
+            let plain = draw(&surface);
+            let tint = draw(&marked);
+            assert_eq!(plain.z_buffer, tint.z_buffer);
+            assert_ne!(plain.pixels, tint.pixels);
+            assert_eq!(marked.track_at(0.5, 0.5, 48), Some(2));
+            marked.spotlight = Some(9);
+            assert_ne!(tint.pixels, draw(&marked).pixels);
+            assert_eq!(marked.track_at(0.5, 0.5, 48), Some(9));
+            assert_eq!(marked.read(0.5, 0.5, 48), surface.read(0.5, 0.5, 48));
+        }
+    }
 
     #[test]
     fn swapping_pictures_preserves_the_screen_pixel_of_a_scrolling_peak() {

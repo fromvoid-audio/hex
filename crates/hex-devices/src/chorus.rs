@@ -60,11 +60,13 @@ pub mod parameter {
 }
 
 mod definition;
+mod preview;
 mod runtime;
 mod scalar;
 mod settings;
 
 pub use definition::{CHORUS_DEFINITION, ChorusDefinition, PreparedChorus};
+pub use preview::{ChorusPreview, preview};
 pub use runtime::ChorusRuntime;
 use scalar::ChorusScalar;
 use settings::{BINDINGS, ChorusSettings, DESCRIPTORS, decode, encode, parameter_slot};

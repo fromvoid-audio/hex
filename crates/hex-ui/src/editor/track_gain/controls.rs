@@ -1,6 +1,73 @@
 //! Track, main, and return volume/pan widget builders and presentation adapters.
 use super::*;
 
+/// Entry point shared by the header, console and Terrain. All three keep a
+/// lease for the same automation, relative-gain and recovery paths.
+pub(in crate::editor) fn apply_track_fader(
+    view: &mut EditorView,
+    id: TrackId,
+    lease: &device_panel::NumericGestureLease,
+    phase: NumericEventPhase,
+    value: f32,
+) -> Result<(), &'static str> {
+    if phase != NumericEventPhase::Begin
+        && let Some(result) =
+            dispatch_degraded_recovery(view, ControlAnchor::TrackVolume(id), phase, value)
+    {
+        return result;
+    }
+    if phase == NumericEventPhase::Begin {
+        let live_auto =
+            view.can_record_unarmed_mixer_control(id, GestureTarget::TrackGain { track: id });
+        // Gesture pumping bypasses ordinary edit admission while recording.
+        let reason = if live_auto {
+            None
+        } else if view.recording_blocks_device_controls() {
+            Some("finish recording before changing track volume")
+        } else if view
+            .state
+            .as_ref()
+            .and_then(|s| s.project.track(id))
+            .is_none_or(automated)
+        {
+            Some("automation owns gain · edit or clear the gain lane")
+        } else if let Some(reason) = gain_recovery_blocker(view) {
+            Some(reason)
+        } else if view.track_gain_edit_blocked()
+            || view.audio_pub.pending_restart_request.is_some()
+            || view.tracks.gain_controls.pending_recovery.is_some()
+        {
+            Some("wait for the current project edit before changing volume")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(reason);
+        }
+        if view.has_output_fault_requiring_recovery() {
+            let mut target = RecoveryTarget::TrackGain(id);
+            if let Some(state) = &view.state
+                && view.tracks.selection.contains(id)
+                && state
+                    .project
+                    .track(id)
+                    .is_some_and(|track| track.gain() > 0.0)
+            {
+                let selected = view.tracks.selection.ordered(&state.project);
+                if selected.len() > 1 {
+                    let group = RelativeTrackGains::capture(&state.project, id, &selected)
+                        .map_err(|error| error.0)?;
+                    if group.len() > 1 {
+                        target = RecoveryTarget::TrackGains(Box::new(group));
+                    }
+                }
+            }
+            return begin_degraded_recovery(view, target, value);
+        }
+    }
+    dispatch_track_gain(view, id, lease, phase, ParameterValue::Float(value))
+}
+
 impl EditorView {
     pub(in crate::editor) fn track_volume(&mut self, track: &Track, cx: &mut Context<Self>) -> Div {
         self.track_volume_with_presentation(
@@ -110,107 +177,9 @@ impl EditorView {
                     if generation != view.project_generation {
                         return;
                     }
-                    if event.phase != NumericEventPhase::Begin
-                        && let Some(result) = dispatch_degraded_recovery(
-                            view,
-                            ControlAnchor::TrackVolume(id),
-                            event.phase,
-                            event.value as f32,
-                        )
+                    if let Err(reason) =
+                        apply_track_fader(view, id, &captured, event.phase, event.value as f32)
                     {
-                        if let Err(reason) = result {
-                            view.error = Some(reason.into());
-                            control.update(cx, |control, cx| control.cancel(cx));
-                        }
-                        cx.notify();
-                        return;
-                    }
-                    if event.phase == NumericEventPhase::Begin {
-                        let live_auto = view.can_record_unarmed_mixer_control(
-                            id,
-                            GestureTarget::TrackGain { track: id },
-                        );
-                        // Gesture pumping bypasses ordinary edit admission while recording.
-                        let reason = if live_auto {
-                            None
-                        } else if view.recording_blocks_device_controls() {
-                            Some("finish recording before changing track volume")
-                        } else if view
-                            .state
-                            .as_ref()
-                            .and_then(|s| s.project.track(id))
-                            .is_none_or(automated)
-                        {
-                            Some("automation owns gain · edit or clear the gain lane")
-                        } else if let Some(reason) = gain_recovery_blocker(view) {
-                            Some(reason)
-                        } else if view.track_gain_edit_blocked()
-                            || view.audio_pub.pending_restart_request.is_some()
-                            || view.tracks.gain_controls.pending_recovery.is_some()
-                        {
-                            Some("wait for the current project edit before changing volume")
-                        } else {
-                            None
-                        };
-                        if let Some(reason) = reason {
-                            view.error = Some(reason.into());
-                            control.update(cx, |control, cx| control.cancel(cx));
-                            cx.notify();
-                            return;
-                        }
-                        if view.has_output_fault_requiring_recovery() {
-                            let target = match view.state.as_ref() {
-                                Some(state)
-                                    if view.tracks.selection.contains(id)
-                                        && state
-                                            .project
-                                            .track(id)
-                                            .is_some_and(|track| track.gain() > 0.0) =>
-                                {
-                                    let selected = view.tracks.selection.ordered(&state.project);
-                                    if selected.len() > 1 {
-                                        match RelativeTrackGains::capture(
-                                            &state.project,
-                                            id,
-                                            &selected,
-                                        ) {
-                                            Ok(group) if group.len() > 1 => {
-                                                RecoveryTarget::TrackGains(Box::new(group))
-                                            }
-                                            Ok(_) => RecoveryTarget::TrackGain(id),
-                                            Err(error) => {
-                                                view.error = Some(error.0.into());
-                                                control
-                                                    .update(cx, |control, cx| control.cancel(cx));
-                                                cx.notify();
-                                                return;
-                                            }
-                                        }
-                                    } else {
-                                        RecoveryTarget::TrackGain(id)
-                                    }
-                                }
-                                _ => RecoveryTarget::TrackGain(id),
-                            };
-                            if let Err(reason) =
-                                begin_degraded_recovery(view, target, event.value as f32)
-                            {
-                                if view.error.is_none() {
-                                    view.error = Some(reason.into());
-                                }
-                                control.update(cx, |control, cx| control.cancel(cx));
-                            }
-                            cx.notify();
-                            return;
-                        }
-                    }
-                    if let Err(reason) = dispatch_track_gain(
-                        view,
-                        id,
-                        &captured,
-                        event.phase,
-                        ParameterValue::Float(event.value as f32),
-                    ) {
                         view.error = Some(reason.into());
                         control.update(cx, |control, cx| control.cancel(cx));
                     }
