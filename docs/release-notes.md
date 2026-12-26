@@ -2,6 +2,69 @@
 
 notes for earlier releases. the latest release is described in the [manual](manual/manual.md).
 
+## what's new in 0.1.12
+
+### highlights
+
+- hold `e` and click to cut arrangement clips under the pointer. release `e` to finish.
+- press `shift+space` to lock the play start and play from it, even during playback. press `u` to unlock it.
+- click **replace** on sampler and use `up` and `down` in the browser to hear samples with your pattern. `return` keeps the choice and `escape` restores the original.
+- select a modulator to highlight its targets. device controls, curves, envelopes and mixer controls show live modulation.
+- record from the computer keyboard or a midi keyboard connected while hex is open.
+
+### instruments and effects
+
+- new samplers start in **one-shot** with **trigger**, immediate attack and full sustain. short notes play the full sample.
+- hear sampler changes, including pitch adjustments, while dragging controls during playback.
+- duplicate scenes and undo edits without interrupting sampler notes or retriggering finished hits.
+- keep console midi loops playing through long vector releases.
+- vector uses less processing when voices are idle or only one operator is audible.
+- build longer native effect chains with less memory.
+- duplicate tracks containing several vst3 plug-ins more quickly.
+
+### arrangement and editing
+
+- drag below scene headers on **main** to select scene time alone. press `g` to create a scene in a gap or merge selected scenes.
+- drag either beat ruler to select time across every track, including hidden tracks.
+- see bars, beats and subdivisions more clearly. the adaptive grid follows bar boundaries when zoomed out in 3/4, 6/8 and 7/8.
+- split close to a clip edge. hex removes pieces shorter than a 1/128 note and keeps the original if every piece would be too short.
+- keep the remaining shape of a fade when a split or overlap cuts through it.
+- see the waveform while resizing an audio clip and preview the contents while moving a time selection.
+- drag clips from the full visible header at any track height.
+- tap `v` to place a sample at the audible playhead before input quantization. repeated pastes also work with streamed project samples.
+- keep short audio edges and the last hit when grouping a time selection.
+- keep the longer tail when pitching down unwarped audio.
+- see waveforms for audio streamed from disk.
+- edit pitch on **beats** clips with many transients.
+- keep trimmed midi notes playable when duplicating arrangement scenes.
+- edit midi velocities and clip loops without interrupting arrangement playback.
+- press `i` to add a locator in automation view.
+
+### recording, automation and mixing
+
+- record successive midi takes without losing monitored input between passes.
+- adjust device controls while recording midi.
+- save the **touch** or **latch** automation recording mode with each project.
+- draw straight device automation ramps and bend them into smooth curves that match playback.
+- use more device automation lanes and staggered vst3 curves in large projects.
+- preview vst3 automation drags without repeatedly restarting playback.
+- hear less crackle while dragging native effect automation.
+- keep automated plug-ins running while moving a loop range, whether looping is on or off.
+- distinguish groups from individual tracks more easily in the console.
+- use track clipboard shortcuts and `tab` from console track headers.
+
+### fixes and stability
+
+- restore saved vst3 instances when reopening projects with automation.
+- reopen projects containing long texture warps.
+- recover pending edits after a plug-in tail blocks an audio update.
+- restore paused sampler notes after a latency change in the console.
+- keep clip edits responsive in arrangements with tempo-following loops.
+- reduce interruptions when audio starts on macos, including the first playback buffer with latency compensation.
+- see audio device overload counts, their timing and details about late audio callbacks in copied performance reports.
+- use ctrl shortcuts and alt gestures again on windows.
+- read the revised manual online with each release.
+
 ## what's new in 0.1.11
 
 ### highlights

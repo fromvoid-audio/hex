@@ -1388,6 +1388,128 @@
         ],
         "reason": ""
       }
+    },
+    {
+      "generated_at": "2026-12-26T16:46:42.010449+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "98d8571edd8fb0bb1923668327204e7f371b3617",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "4c3489ca390dd560524dad5b38770130aecb9bab885295f7c07935ea2df3845e",
+        "source": "19d92c06af31d82b5b0250ba726466217219cddf",
+        "version": "0.1.13"
+      },
+      "input_sha256": "1a988b6a7ad185b27c6a6b248b2b696baa6d86b75743db2bc30eda50126e175b",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "put an instrument on a group and play it from the midi tracks inside. keep a bass line and its fills on separate tracks while you shape their sound together."
+          },
+          {
+            "category": "features",
+            "text": "click terrain beside the spectrum to compare a reference passage with your live mix. hover over a peak to read its time, frequency and level."
+          },
+          {
+            "category": "features",
+            "text": "click +▶ in the console to save the playing clips as a new, independent scene."
+          },
+          {
+            "category": "features",
+            "text": "select track headers and press shift+b to replace the tracks with one audio track. find the originals in bounced tracks in the project folder."
+          },
+          {
+            "category": "improvements",
+            "text": "projects open without multisample, subtractive, fm4, sine and channel eq. hex lists affected tracks and asks before overwriting. choose save as to keep the original file."
+          },
+          {
+            "category": "improvements",
+            "text": "eq8 opens as eq. check moving shelves and modulated filter types, which can sound different."
+          },
+          {
+            "category": "improvements",
+            "text": "tracks that shared an instrument now open together in a group with that instrument."
+          },
+          {
+            "category": "improvements",
+            "text": "right-click a clip to toggle loop. see its position, repeats and launch countdown."
+          },
+          {
+            "category": "improvements",
+            "text": "choose follow with… to play another clip on the same track after a set number of passes."
+          },
+          {
+            "category": "improvements",
+            "text": "right-click a console scene to launch the next row after a set number of bars."
+          },
+          {
+            "category": "improvements",
+            "text": "select time below scene headers on main to cut, copy, paste, duplicate, delete, split or move scenes while leaving the music in place."
+          },
+          {
+            "category": "improvements",
+            "text": "command-drag a piano roll note off the grid to see how early or late it starts."
+          },
+          {
+            "category": "improvements",
+            "text": "draw automation for a group device on individual tracks inside the group. the group lane shows how the offsets add up."
+          },
+          {
+            "category": "improvements",
+            "text": "open terrain beside the spectrum with pop out. switch between crest and shaded."
+          },
+          {
+            "category": "improvements",
+            "text": "see the frequencies selected for listening in insight highlighted on the eq graph."
+          },
+          {
+            "category": "improvements",
+            "text": "switch three band eq between gentle tone adjustments and split bands with kill switches."
+          },
+          {
+            "category": "improvements",
+            "text": "set multiband dynamics thresholds against recent levels and read the gain change for each band. solo, mute or bypass bands independently."
+          },
+          {
+            "category": "improvements",
+            "text": "drag a track header onto sidechain in compressor to make it respond to that track."
+          },
+          {
+            "category": "improvements",
+            "text": "hold the headphones in mix to hear the bass while you adjust the cutoff. full mono suspends bass mono and its preview."
+          },
+          {
+            "category": "improvements",
+            "text": "preview the bass tuning in drum bus and follow recent peaks on its display."
+          },
+          {
+            "category": "improvements",
+            "text": "find the bitcrusher under crush and the modulated delay under fray."
+          },
+          {
+            "category": "fixes",
+            "text": "change the pitch of long warped clips more reliably."
+          },
+          {
+            "category": "fixes",
+            "text": "keep recorded automation while the audio engine applies the previous edit."
+          },
+          {
+            "category": "fixes",
+            "text": "recover playback when a render worker stalls or a group effect tail holds up an edit."
+          },
+          {
+            "category": "fixes",
+            "text": "keep bounced originals recoverable if save as cannot finish transferring them."
+          },
+          {
+            "category": "fixes",
+            "text": "prevent a merged bounce from silently losing return sends on tracks inside a group."
+          }
+        ],
+        "reason": ""
+      }
     }
   ],
   "format": 1
