@@ -458,6 +458,10 @@ impl NativeRuntimeChain {
 
     pub fn set_metering(&mut self, enabled: bool) {
         for entry in &mut self.entries {
+            if enabled && !entry.metering && entry.direct_fast_eligible() {
+                // Unmetered offline blocks skip commit hooks altogether.
+                entry.runtime.publish_meters(None);
+            }
             entry.metering = enabled;
         }
         if self.direct_commit {

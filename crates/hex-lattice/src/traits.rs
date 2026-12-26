@@ -493,6 +493,13 @@ pub trait NativeProcessorRuntime: StdAny + Send {
     fn take_dynamics_meter(&mut self) -> Option<DynamicsMeter> {
         None
     }
+    /// Drain once on commit, discarding readings when metering is inactive.
+    /// Must be bounded, allocation-free and independent of audible history.
+    fn publish_meters(&mut self, meter: Option<&DeviceMeter>) {
+        if let (Some(reading), Some(meter)) = (self.take_dynamics_meter(), meter) {
+            meter.observe_dynamics(reading);
+        }
+    }
 }
 
 /// Device-neutral selector for a transient processor audition.

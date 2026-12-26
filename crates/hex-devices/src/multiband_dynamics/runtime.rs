@@ -8,7 +8,7 @@ use super::{
     settings::{BINDINGS, Settings},
 };
 use hex_dsp::OnePoleSmoother;
-use hex_lattice::{NativeProcessorRuntime, StereoFrame};
+use hex_lattice::{BandReading, DeviceMeter, NativeProcessorRuntime, StereoFrame};
 use hex_lattice_contract::{DeviceContractError, ParameterId};
 use std::any::Any;
 
@@ -25,6 +25,7 @@ pub struct MultibandDynamicsRuntime {
     crossover: Lr4Crossover,
     channels: [CrossoverChannelState; 2],
     bands: [BandDetectorState; 3],
+    readings: [BandReading; 3],
     band_env_coeffs: [(f64, f64); 3],
     band_gain_cache: [(f64, f64); 3],
     silent_frames: u64,
@@ -61,6 +62,7 @@ impl MultibandDynamicsRuntime {
             crossover: base.crossover,
             channels,
             bands,
+            readings: Default::default(),
             band_env_coeffs,
             band_gain_cache: [(0.0, 1.0); 3],
             silent_frames: 0,
@@ -148,28 +150,32 @@ impl MultibandDynamicsRuntime {
             let linked_sq = 0.5 * (bl * bl + br * br);
             let det = &mut self.bands[b];
             det.rms_sq = rms_c * det.rms_sq + (1.0 - rms_c) * linked_sq;
-            let target_db = if amount_active {
-                let band_cfg = self.current.bands[b];
-                if band_cfg.above_ratio > 1.0 || band_cfg.below_ratio > 1.0 {
-                    let level = if use_rms {
-                        det.rms_sq.max(0.0).sqrt()
-                    } else {
-                        bl.abs().max(br.abs())
-                    };
-                    let level_db = linear_to_db(level);
-                    band_target_gain_db(level_db, band_cfg, amount)
+            let level = if use_rms {
+                det.rms_sq.max(0.0).sqrt()
+            } else {
+                bl.abs().max(br.abs())
+            };
+            let band_cfg = self.current.bands[b];
+            let target_db =
+                if amount_active && (band_cfg.above_ratio > 1.0 || band_cfg.below_ratio > 1.0) {
+                    band_target_gain_db(linear_to_db(level), band_cfg, amount)
                 } else {
                     0.0
-                }
-            } else {
-                0.0
-            };
+                };
             if target_db != 0.0 || det.gain_db != 0.0 {
                 let attacking = (target_db < 0.0 && target_db < det.gain_db)
                     || (target_db > 0.0 && target_db > det.gain_db);
                 let (attack_c, release_c) = self.band_env_coeffs[b];
                 let c = if attacking { attack_c } else { release_c };
                 det.gain_db = c * det.gain_db + (1.0 - c) * target_db;
+            }
+            // Capture the applied envelope at this very sample, before band
+            // trim, even at unity ratio. Only commit touches the shared meter.
+            if !bypassed && level as f32 >= self.readings[b].level {
+                self.readings[b] = BandReading {
+                    level: level as f32,
+                    gain_db: det.gain_db as f32,
+                };
             }
             let dyn_linear = if det.gain_db == 0.0 {
                 1.0
@@ -279,7 +285,14 @@ impl NativeProcessorRuntime for MultibandDynamicsRuntime {
     ) {
         self.process_frames(frames, true);
     }
+    fn publish_meters(&mut self, meter: Option<&DeviceMeter>) {
+        let readings = std::mem::take(&mut self.readings);
+        if let Some(meter) = meter {
+            meter.observe_multiband(readings);
+        }
+    }
     fn reset(&mut self) {
+        self.readings = Default::default();
         self.controls.reset();
         self.current = self.base.settings;
         self.band_env_coeffs = Self::compute_band_env_coeffs(&self.current, self.base.sample_rate);
@@ -313,6 +326,7 @@ impl NativeProcessorRuntime for MultibandDynamicsRuntime {
         };
         self.channels = previous.channels;
         self.bands = previous.bands;
+        self.readings = Default::default();
         self.silent_frames = previous.silent_frames;
         self.quiescent = previous.quiescent;
         self.freq_low.inherit_value(&previous.freq_low);
