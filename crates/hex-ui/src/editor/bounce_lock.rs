@@ -102,7 +102,7 @@ impl BounceLock {
             BounceTarget::Track(id) => {
                 lock.lock_whole_track(project, *id, in_place);
             }
-            BounceTarget::Tracks(ids) => {
+            BounceTarget::Tracks(ids) | BounceTarget::MergedTracks(ids) => {
                 for &id in ids {
                     lock.lock_whole_track(project, id, in_place);
                 }

@@ -473,6 +473,16 @@ fn execute_arrangement_bounce(
     let scene_capture = matches!(target, hex_project::BounceTarget::ConsoleScene { .. });
     let grouping = target.is_clip_render();
     let paste_bounce = target.is_paste_clipboard();
+    let sends_removed = match &target {
+        hex_project::BounceTarget::MergedTracks(ids) => ctx
+            .worker
+            .doc
+            .session
+            .project()
+            .merged_tracks_share_sends(ids)
+            .is_ok_and(|shared| !shared),
+        _ => false,
+    };
     let mut kept = 0;
     let result = if captured_generation != ctx.worker.doc.project_generation
         || captured_revision != ctx.worker.doc.revision
@@ -519,6 +529,9 @@ fn execute_arrangement_bounce(
                 } else {
                     match kept {
                         0 => "arrangement bounced to audio",
+                        _ if sends_removed => {
+                            "bounced to audio without the tracks' different sends · originals kept in bounced tracks"
+                        }
                         1 => "bounced to audio · original kept in bounced tracks",
                         _ => "bounced to audio · originals kept in bounced tracks",
                     }

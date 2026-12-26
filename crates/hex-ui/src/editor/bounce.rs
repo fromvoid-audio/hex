@@ -150,6 +150,10 @@ impl EditorView {
     /// `shift-b` before dragging merges on drop while a quick tap still runs
     /// normal merged bounce on release.
     pub(super) fn handle_shift_b_down(&mut self, window: &Window) {
+        if self.mode == EditorMode::Arrangement && self.track_header_focused(window) {
+            self.merge_selected_tracks();
+            return;
+        }
         if self.mode != EditorMode::Arrangement
             || !self.focus.is_focused(window)
             || self.recording.computer_keyboard.enabled
@@ -181,6 +185,40 @@ impl EditorView {
             self.persistence.merge_bounce_hold = MergeBounceHold::ArmedBeforeDrag;
             self.status = SHIFT_B_HOLD_HINT.into();
         }
+    }
+
+    /// `shift-b` on track headers mixes the selected tracks into one. One track,
+    /// or one group with some of its own tracks, bounces in place.
+    fn merge_selected_tracks(&mut self) {
+        // A held key repeats. The release resets this.
+        if self.persistence.merge_bounce_hold != MergeBounceHold::Idle {
+            return;
+        }
+        if self.recording.computer_keyboard.enabled
+            || self.tracks.name.is_editing()
+            || self.has_blocking_overlay()
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+        {
+            return;
+        }
+        let Some(state) = &self.state else {
+            return;
+        };
+        let target = BounceTarget::MergedTracks(self.selected_track_ids());
+        let target = match state.project.bounce_originals(&target, true) {
+            Ok(roots) => match roots.as_slice() {
+                [] => return,
+                [track] => BounceTarget::Track(*track),
+                _ => target,
+            },
+            Err(reason) => {
+                self.error = Some(reason.to_string().into());
+                return;
+            }
+        };
+        self.persistence.merge_bounce_hold = MergeBounceHold::Consumed;
+        self.start_arrangement_bounce(target, true, BounceAdoption::NewTracks);
     }
 
     pub(super) fn merge_bounce_key_up(&mut self, event: &KeyUpEvent, window: &Window) -> bool {
@@ -409,7 +447,7 @@ impl EditorView {
                 }
             }
         } else if merged {
-            self.error = Some("select an arrangement time range to bounce to one track".into());
+            self.error = Some("select a time range or track headers to bounce to one track".into());
             return;
         } else {
             BounceTarget::Clips(self.selected_clip_ids())
@@ -952,6 +990,73 @@ mod tests {
                 });
             }
         }
+    }
+
+    #[gpui::test]
+    fn shift_b_on_selected_headers_merges_the_tracks_with_one_undo(cx: &mut TestAppContext) {
+        let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let (tracks, original) = editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            let tracks: Vec<_> = p.tracks().iter().map(hex_project::Track::id).collect();
+            (tracks, p.snapshot())
+        });
+        assert_eq!(tracks.len(), 2);
+        let click = |visual: &mut VisualTestContext, track: hex_project::TrackId, modifiers| {
+            let name = format!("track-name-{}", track.value());
+            let header = visual
+                .debug_bounds(Box::leak(name.into_boxed_str()))
+                .unwrap();
+            visual.simulate_click(header.center(), modifiers);
+            visual.run_until_parked();
+        };
+        click(&mut visual, tracks[0], Modifiers::default());
+        click(&mut visual, tracks[1], Modifiers::command());
+        visual.simulate_keystrokes("shift-b");
+        editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            let display = v.persistence.in_place_bounce.as_ref().unwrap();
+            assert!(display.tracks.contains_key(&tracks[1]), "progress shows");
+            assert!(display.dimmed_descendants.contains(&tracks[0]));
+            let lock = v.persistence.bounce_lock.as_ref().unwrap();
+            assert!(tracks.iter().all(|id| lock.locks_track_structurally(*id)));
+        });
+        // The held key repeats until its release.
+        visual.simulate_keystrokes("shift-b");
+        pump(&editor, &mut visual);
+        visual.simulate_keystrokes("shift-b");
+        b_up(&mut visual);
+        let merged = editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            assert!(v.persistence.bounce_control.is_none(), "one bounce");
+            let p = &v.state.as_ref().unwrap().project;
+            assert_eq!(p.tracks().len(), 1);
+            assert_eq!(p.tracks()[0].clips().len(), 1);
+            p.tracks()[0].id()
+        });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.state.as_ref().unwrap().project.snapshot().tracks,
+                original.tracks
+            );
+        });
+
+        // One header bounces that track and leaves the other alone.
+        click(&mut visual, tracks[1], Modifiers::default());
+        visual.simulate_keystrokes("shift-b");
+        b_up(&mut visual);
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            let p = &v.state.as_ref().unwrap().project;
+            assert!(p.track(merged).is_none());
+            assert_eq!(p.snapshot().tracks[0], original.tracks[0]);
+            assert!(p.track(tracks[1]).unwrap().instrument().is_none());
+            assert_eq!(p.track(tracks[1]).unwrap().clips().len(), 1);
+        });
     }
 
     #[gpui::test]

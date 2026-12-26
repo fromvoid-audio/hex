@@ -33,14 +33,22 @@ pub(crate) struct ParallelBounceSpec<'a> {
 fn bounce_paths(
     directory: &Path,
     project: &Project,
+    target: &BounceTarget,
     plan: &[BounceTrack],
 ) -> Result<Vec<PathBuf>, String> {
     let paths = BouncePaths::new(directory)?;
     plan.iter()
         .enumerate()
         .map(|(index, item)| {
-            let track = project.track(item.track).ok_or("bounce track changed")?;
-            Ok(paths.wav(track.name(), index))
+            // Merged tracks print to a track the project does not have yet.
+            let name = match target {
+                BounceTarget::MergedTracks(_) => "bounce",
+                _ => project
+                    .track(item.track)
+                    .ok_or("bounce track changed")?
+                    .name(),
+            };
+            Ok(paths.wav(name, index))
         })
         .collect()
 }
@@ -95,7 +103,7 @@ impl Session {
         {
             return Err("bounce exceeds resident asset limit".into());
         }
-        let paths = bounce_paths(directory, self.project(), &plan)?;
+        let paths = bounce_paths(directory, self.project(), &target, &plan)?;
         let mut published = Vec::new();
         let result = (|| {
             control
@@ -234,7 +242,7 @@ impl Session {
         {
             return Err("bounce exceeds resident asset limit".into());
         }
-        let paths = bounce_paths(directory, self.project(), &plan)?;
+        let paths = bounce_paths(directory, self.project(), &target, &plan)?;
         let mut published = Vec::new();
         let result = (|| {
             let (prepared, files) = parallel::run_bounce_plan(

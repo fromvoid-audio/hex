@@ -1241,6 +1241,171 @@ fn whole_group_collapses_to_single_ordinary_track_with_exact_audio_and_atomic_un
 }
 
 #[test]
+fn merged_tracks_become_one_track_that_sounds_the_same_with_one_undo() {
+    let folder = Folder::new();
+    let (mut session, midi, _) = fixture_at_rate(8_000);
+    let grouped = audio_track(&mut session, &folder, "grouped", [0.3, -0.2]);
+    let muted = audio_track(&mut session, &folder, "muted", [0.8, 0.75]);
+    let loose = audio_track(&mut session, &folder, "loose", [0.1, 0.25]);
+    let apart = audio_track(&mut session, &folder, "apart", [-0.05, 0.15]);
+    let bus = group(&mut session, &[midi, grouped], "bus");
+    let Created::ReturnTrack(ret) = session
+        .command(Command::from(
+            hex_project::TrackCommand::AddReturnTrackWithGain {
+                name: "reverb".into(),
+                gain: 0.5,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("return");
+    };
+    let mut edits = vec![
+        Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: bus,
+            before: None,
+            state: overdrive(),
+        }),
+        Command::from(hex_project::TrackCommand::Gain {
+            track: bus,
+            gain: 0.6,
+        }),
+        Command::from(hex_project::TrackCommand::Gain {
+            track: loose,
+            gain: 0.4,
+        }),
+        Command::from(hex_project::TrackCommand::Balance {
+            track: loose,
+            balance: -0.3,
+        }),
+        Command::from(hex_project::TrackCommand::Mute {
+            track: muted,
+            muted: true,
+        }),
+    ];
+    for track in [bus, loose, muted] {
+        edits.push(Command::from(hex_project::TrackCommand::SetReturnSend {
+            track,
+            return_track: ret,
+            gain: 0.35,
+        }));
+    }
+    for edit in edits {
+        session.command(edit).unwrap();
+    }
+
+    // A selected track inside a selected group is already part of it.
+    let target = BounceTarget::MergedTracks(vec![bus, grouped, muted, loose]);
+    assert_eq!(
+        session.project().bounce_originals(&target, true).unwrap(),
+        [bus, muted, loose]
+    );
+    let before = aligned_tap(&session, 8_032);
+    let mut original = session.project().snapshot();
+    let (Created::Clips { first, last }, _) = session
+        .bounce_arrangement(
+            target,
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap()
+    else {
+        panic!("merge");
+    };
+    assert_eq!(first, last);
+    let project = session.project();
+    let [merged, other] = project.tracks() else {
+        panic!("one track replaces the merged ones")
+    };
+    assert_eq!(other.id(), apart);
+    assert!(!merged.is_group() && merged.devices().is_empty() && merged.instrument().is_none());
+    assert_eq!(merged.clips()[0].id(), first);
+    assert_eq!((merged.gain(), merged.balance()), (1.0, 0.0));
+    assert_eq!(merged.sends().len(), 1, "a send they all had stays");
+    assert_eq!(merged.sends()[0].gain(), 0.35);
+    let after = aligned_tap(&session, 8_032);
+    for (frame, (a, b)) in after.iter().zip(&before).enumerate().skip(4_000) {
+        assert!(
+            (a[0] - b[0]).abs() <= 1e-6 && (a[1] - b[1]).abs() <= 1e-6,
+            "frame {frame}: {a:?} != {b:?}"
+        );
+    }
+
+    let adopted = project.snapshot();
+    assert!(session.undo());
+    let undone = session.project().snapshot();
+    original.next_id = undone.next_id;
+    assert_eq!(undone, original, "one undo brings every track back");
+    assert!(session.redo());
+    assert_eq!(session.project().snapshot(), adopted);
+}
+
+#[test]
+fn merging_tracks_refuses_what_would_change_the_sound() {
+    let folder = Folder::new();
+    let (mut session, midi, _) = fixture_at_rate(8_000);
+    let inside = audio_track(&mut session, &folder, "inside", [0.3, -0.2]);
+    let loose = audio_track(&mut session, &folder, "loose", [0.1, 0.25]);
+    let bus = group(&mut session, &[midi, inside], "bus");
+    let plan = |session: &Session, ids: &[TrackId]| {
+        session
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::MergedTracks(ids.to_vec()), true)
+    };
+    assert!(
+        plan(&session, &[inside, loose])
+            .unwrap_err()
+            .0
+            .contains("different groups")
+    );
+    for one in [vec![loose], vec![bus, inside]] {
+        assert_eq!(
+            plan(&session, &one).unwrap_err().0,
+            "select two or more tracks to merge"
+        );
+    }
+    // Inside one group, the merged track stays in it.
+    session
+        .bounce_arrangement(
+            BounceTarget::MergedTracks(vec![midi, inside]),
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    let project = session.project();
+    assert_eq!(project.tracks().len(), 3);
+    assert_eq!(project.tracks()[1].parent_group(), Some(bus));
+
+    let Created::ReturnTrack(ret) = session
+        .command(Command::from(
+            hex_project::TrackCommand::AddReturnTrackWithGain {
+                name: "reverb".into(),
+                gain: 0.5,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("return");
+    };
+    let ids = [bus, loose];
+    assert!(session.project().merged_tracks_share_sends(&ids).unwrap());
+    session
+        .command(Command::from(hex_project::TrackCommand::SetReturnSend {
+            track: loose,
+            return_track: ret,
+            gain: 0.35,
+        }))
+        .unwrap();
+    assert!(!session.project().merged_tracks_share_sends(&ids).unwrap());
+    let (merged, group) = session.project().with_merged_tracks(&ids).unwrap();
+    assert!(merged.track(group).unwrap().sends().is_empty());
+}
+
+#[test]
 fn nested_inner_group_collapse_preserves_outer_group_mix_and_baked_output_mutes() {
     let folder = Folder::new();
     let mut session = Session::new(8_000, 32, 400_000).unwrap();

@@ -46,6 +46,14 @@ pub(crate) fn commit(
             files,
         );
     }
+    let target = match target {
+        BounceTarget::MergedTracks(ids) => {
+            let (merged, group) = project.with_merged_tracks(&ids)?;
+            *project = merged;
+            BounceTarget::Track(group)
+        }
+        target => target,
+    };
     let plan = project.plan_arrangement_bounce(&target, in_place)?;
     commit_planned(project, target, in_place, adoption, files, plan)
 }
@@ -125,7 +133,8 @@ pub(super) fn commit_planned(
                 } => file.frames < item.end - item.start,
                 BounceTarget::AudioGroup { .. }
                 | BounceTarget::ConsoleScene { .. }
-                | BounceTarget::Consolidate { .. } => true,
+                | BounceTarget::Consolidate { .. }
+                | BounceTarget::MergedTracks(_) => true,
             }
         {
             return Err(Invalid("bounce output differs from captured interval"));
@@ -224,6 +233,7 @@ pub(super) fn commit_planned(
                 | BounceTarget::ConsoleScene { .. }
                 | BounceTarget::Consolidate { .. }
                 | BounceTarget::MergedRange { .. }
+                | BounceTarget::MergedTracks(_)
                 | BounceTarget::PasteClipboard { .. } => {
                     return Err(Invalid("special bounce cannot be adopted in place"));
                 }
@@ -398,6 +408,7 @@ pub(super) fn commit_planned(
             }
             BounceTarget::Track(_)
             | BounceTarget::Tracks(_)
+            | BounceTarget::MergedTracks(_)
             | BounceTarget::AudioGroup { .. }
             | BounceTarget::ConsoleScene { .. }
             | BounceTarget::Consolidate { .. }

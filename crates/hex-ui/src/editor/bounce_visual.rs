@@ -47,6 +47,9 @@ impl InPlaceBounceDisplay {
                 std::slice::from_ref(id)
             }
             BounceTarget::Tracks(ids) => ids,
+            BounceTarget::MergedTracks(ids) => {
+                return Self::merging(project_generation, project, ids, plan);
+            }
             _ => return None,
         };
         let mut tracks: BTreeMap<TrackId, BounceTrackVisual> = BTreeMap::new();
@@ -108,6 +111,58 @@ impl InPlaceBounceDisplay {
         (!tracks.is_empty()).then_some(Self {
             project_generation,
             tracks,
+            dimmed_descendants,
+        })
+    }
+
+    /// The last merged track shows the progress, because the result lands
+    /// there. Every other track that disappears into it dims.
+    fn merging(
+        project_generation: u64,
+        project: &Project,
+        ids: &[TrackId],
+        plan: &[BounceTrack],
+    ) -> Option<Self> {
+        let selected: BTreeSet<_> = ids.iter().copied().collect();
+        let inside = |track: &Track| {
+            let mut next = Some(track.id());
+            while let Some(id) = next {
+                if selected.contains(&id) {
+                    return true;
+                }
+                next = project.track(id).and_then(Track::parent_group);
+            }
+            false
+        };
+        let mut dimmed_descendants: BTreeSet<_> = project
+            .tracks()
+            .iter()
+            .filter(|track| inside(track))
+            .map(Track::id)
+            .collect();
+        let last = project
+            .tracks()
+            .iter()
+            .rev()
+            .find(|track| {
+                selected.contains(&track.id())
+                    && !track
+                        .parent_group()
+                        .and_then(|id| project.track(id))
+                        .is_some_and(inside)
+            })?
+            .id();
+        dimmed_descendants.remove(&last);
+        let item = plan.first()?;
+        let visual = BounceTrackVisual {
+            arrangement_span: Some((item.start, item.end)),
+            arrangement_item: Some(0),
+            item_indices: vec![0],
+            clear_only: false,
+        };
+        Some(Self {
+            project_generation,
+            tracks: BTreeMap::from([(last, visual)]),
             dimmed_descendants,
         })
     }
@@ -236,6 +291,7 @@ impl BounceTargetDisplay {
             }
             BounceTarget::Track(_)
             | BounceTarget::Tracks(_)
+            | BounceTarget::MergedTracks(_)
             | BounceTarget::PasteClipboard { .. } => None,
         }
     }
