@@ -1257,3 +1257,201 @@ fn foreign_track_preserves_device_banks_and_cells_without_matching_unrelated_ids
     assert!(editor.redo());
     assert!(editor.project().track(first).is_some());
 }
+
+#[test]
+fn library_clip_isolates_one_loop_source_and_its_devices() {
+    let (mut source, [_, track, _]) = fixture();
+    let clip = &mut source.track_mut(track).unwrap().content.midi_clips[0];
+    clip.length = BeatTime::from_quarters(64).unwrap();
+    Arc::make_mut(&mut clip.source).looping = true;
+    let id = clip.id();
+    let saved = source
+        .clip_as_project(track, id, &std::env::temp_dir())
+        .unwrap();
+    assert!(
+        saved.session_cells().is_empty(),
+        "other clips leaked into the file"
+    );
+    assert_eq!(saved.tracks().len(), 1);
+    let row = &saved.tracks()[0];
+    assert_eq!(row.devices().len(), 2);
+    assert!(row.instrument().is_some());
+    assert_eq!(row.midi_clips().len(), 1);
+    assert_eq!(row.midi_clips()[0].notes().len(), 1);
+    assert!(row.midi_clips()[0].looping());
+    assert_eq!(
+        source.midi_clip(id).unwrap().length(),
+        BeatTime::from_quarters(64).unwrap()
+    );
+}
+
+fn library_drop(
+    editor: &mut Editor,
+    saved: &Project,
+    target: Option<TrackId>,
+    start: Option<BeatTime>,
+) -> Result<Created, Invalid> {
+    let clipboard =
+        editor
+            .project()
+            .prepare_library_transfer(saved, &std::env::temp_dir(), target, start)?;
+    editor.execute(Command::from(crate::TrackCommand::PasteTracks {
+        clipboard: Arc::new(clipboard),
+        destination: editor.project().track_destination_before(None)?,
+    }))
+}
+
+#[test]
+fn library_track_adds_content_and_restores_sound_only_on_a_blank_track() {
+    let (source, [_, track, _]) = fixture();
+    let saved = source
+        .track_as_project(track, &std::env::temp_dir())
+        .unwrap();
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 10).unwrap();
+    let Created::Track(blank) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "destination".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    library_drop(&mut editor, &saved, Some(blank), None).unwrap();
+    assert_eq!(editor.project().tracks().len(), 1);
+    let row = editor.project().track(blank).unwrap();
+    assert_eq!(row.name(), "destination");
+    assert_eq!(row.devices().len(), 2);
+    assert!(row.instrument().is_some());
+    assert_eq!(row.midi_clips()[0].notes()[0].pitch(), 64);
+    assert_eq!(editor.project().session_cells()[0].track(), blank);
+    let before = editor.project().clone();
+    assert!(library_drop(&mut editor, &saved, Some(blank), None).is_err());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.undo());
+    assert!(
+        editor
+            .project()
+            .track(blank)
+            .unwrap()
+            .instrument()
+            .is_none()
+    );
+    assert!(editor.redo());
+    assert_eq!(editor.project().tracks(), before.tracks());
+}
+
+#[test]
+fn library_clip_moves_in_its_own_clock_and_preserves_a_used_destination() {
+    let (source, [audio, midi, other]) = fixture();
+    let mut editor = Editor::new(source.clone(), 10).unwrap();
+    let start = BeatTime::from_quarters(8).unwrap();
+    let saved = source
+        .clip_as_project(
+            midi,
+            source.track(midi).unwrap().midi_clips()[0].id(),
+            &std::env::temp_dir(),
+        )
+        .unwrap();
+    library_drop(&mut editor, &saved, Some(other), Some(start)).unwrap();
+    let row = editor.project().track(other).unwrap();
+    assert_eq!(row.midi_clips().len(), 1);
+    assert_eq!(row.midi_clips()[0].start(), start);
+    assert_eq!(row.instrument(), source.track(other).unwrap().instrument());
+    assert!(row.devices().is_empty());
+    assert_eq!(editor.project().assets().count(), source.assets().count());
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), source.tracks());
+    let saved = source
+        .clip_as_project(
+            audio,
+            source.track(audio).unwrap().clips()[0].id(),
+            &std::env::temp_dir(),
+        )
+        .unwrap();
+    let Created::Tracks { first, .. } =
+        library_drop(&mut editor, &saved, None, Some(start)).unwrap()
+    else {
+        panic!("track")
+    };
+    let clip = &editor.project().track(first).unwrap().clips()[0];
+    assert_eq!(
+        clip.start(),
+        source.tempo_map().beat_to_frame(start).unwrap()
+    );
+    assert_ne!(
+        clip.asset(),
+        source.track(audio).unwrap().clips()[0].asset()
+    );
+}
+
+#[test]
+fn library_console_clip_saves_one_playable_pass_without_the_arrangement() {
+    let (source, [audio, midi, _]) = fixture();
+    for track in [audio, midi] {
+        let scene = source.scenes()[0].id();
+        let clip = source
+            .session_cell(track, scene)
+            .unwrap()
+            .clip_id()
+            .unwrap();
+        let saved = source
+            .clip_as_project(track, clip, &std::env::temp_dir())
+            .unwrap();
+        assert!(
+            saved.session_cells().is_empty(),
+            "expected a single placement for {clip:?}"
+        );
+        let row = &saved.tracks()[0];
+        if track == midi {
+            assert_eq!(row.midi_clips()[0].notes()[0].pitch(), 67);
+        } else {
+            assert_eq!(row.clips()[0].duration(), 95);
+        }
+    }
+}
+
+#[test]
+fn library_clip_takes_its_shared_instrument_out_of_the_group() {
+    use crate::{DeviceCommand, MidiCommand, TrackCommand};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 10).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(TrackCommand::AddTrack {
+            name: "notes".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Clip(clip) = editor
+        .execute(Command::from(MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    let Created::Track(group) = editor
+        .execute(Command::from(TrackCommand::GroupTracks {
+            name: "group".into(),
+            tracks: TrackSelectionIds::new(&[track]).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    editor
+        .execute(Command::from(DeviceCommand::InsertInstrument {
+            track: group,
+            state: crate::test_instrument_state().unwrap(),
+        }))
+        .unwrap();
+    assert_eq!(editor.project().group_instrument_owner(track), Some(group));
+    let saved = editor
+        .project()
+        .clip_as_project(track, clip, &std::env::temp_dir())
+        .unwrap();
+    assert!(saved.tracks()[0].instrument().is_some());
+    assert!(saved.tracks()[0].receives_source_audio());
+}
