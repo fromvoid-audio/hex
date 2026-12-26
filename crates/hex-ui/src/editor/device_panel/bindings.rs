@@ -246,6 +246,7 @@ pub(super) enum ControlPresentation {
     CompactDial,
     CenteredCompactDial,
     MicroDial,
+    WideMicroDial,
     FilledSlider,
     FilledVerticalSlider,
     InlineValue,
@@ -512,6 +513,10 @@ pub(super) fn render_parameter(
                 ),
                 ControlPresentation::MicroDial => (
                     hex_widgets::MICRO_DIAL_WIDTH,
+                    hex_widgets::MICRO_DIAL_HEIGHT,
+                ),
+                ControlPresentation::WideMicroDial => (
+                    hex_widgets::WIDE_MICRO_DIAL_WIDTH,
                     hex_widgets::MICRO_DIAL_HEIGHT,
                 ),
                 ControlPresentation::InlineValue | ControlPresentation::GraphValue => (

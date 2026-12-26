@@ -808,9 +808,9 @@ drive, compression and low end for drums, in one device.
 
 adds harmonics, from soft warmth to hard folding.
 
-- **drive** and **output**.
-- **curve**: eight shapes. **waveshaper** adds six more controls to design your own.
-- **base**: saturates the low end more or less.
+- raise **drive** to push the signal into the curve. trim **output** to match levels and use **mix** to blend in the dry signal.
+- the menu above the graph offers eight curves. choose **waveshaper** to hear the six sliders on the right. you can set them while the panel reads **idle**.
+- **base** changes how hard the low end is driven, even when **color** is off.
 - **color**: boosts a range going in and cuts it coming out. set it with **freq**, **width** and **depth**.
 - **soft clip**: a smooth ceiling at the output.
 - **dc**: removes offset.
