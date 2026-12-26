@@ -1,7 +1,92 @@
 use super::*;
 
+fn assert_compact_panel(visual: &mut VisualTestContext, device: DeviceId) {
+    let selector = |name: &str| -> &'static str {
+        Box::leak(format!("{name}-{}", device.value()).into_boxed_str())
+    };
+    let card = visual
+        .debug_bounds(selector("effect-device"))
+        .expect("card");
+    let body = visual.debug_bounds(selector("device-body")).expect("body");
+    let graph = visual
+        .debug_bounds(selector("saturator-transfer"))
+        .expect("transfer plot");
+    assert_eq!(
+        card.size.width,
+        px(saturator_panel::FRAME_WIDTH
+            + hex_widgets::DEVICE_FRAME_HEADER_WIDTH
+            + device_meter::WIDTH)
+    );
+    assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
+    assert!(
+        body.size.width <= px(340.0),
+        "Saturator must fit a compact chain slot, got {:?}",
+        body.size.width
+    );
+    assert!(graph.size.width >= px(190.0) && graph.size.height >= px(50.0));
+    let scale = visual.update(|window, _| window.scale_factor());
+    assert_eq!(
+        visual
+            .rendered_surface_geometry("device-plot-section")
+            .expect("shared rounded transfer section")
+            .0
+            .top_left,
+        px(hex_widgets::DEVICE_SECTION_RADIUS).scale(scale)
+    );
+    let mut occupied = vec![graph];
+    #[cfg(target_os = "macos")]
+    let glyph_width = visual.update(|window, _| {
+        let text = window.text_system();
+        let font = text.resolve_font(&gpui::font(theme::FONT_FAMILY));
+        text.ch_advance(font, px(8.0)).unwrap()
+    });
+    for parameter in 1..=17 {
+        let control = visual
+            .debug_bounds(Box::leak(
+                format!("device-{}-parameter-{parameter}", device.value()).into_boxed_str(),
+            ))
+            .expect("shared control");
+        assert!(control.size.width > px(0.0) && control.size.height >= px(12.0));
+        assert!(control.origin.x >= body.origin.x);
+        assert!(control.origin.y >= body.origin.y);
+        assert!(control.origin.y + control.size.height <= body.origin.y + body.size.height);
+        assert!(control.origin.x + control.size.width <= body.origin.x + body.size.width);
+        assert!(
+            occupied.iter().all(|other| !other.intersects(&control)),
+            "parameter {parameter} overlaps another target or the plot"
+        );
+        if parameter == 10 {
+            assert!(
+                control.size.width >= px(50.0),
+                "soft clip must fit on one line"
+            );
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(parameter, 5 | 7 | 9) {
+            let value = visual
+                .debug_bounds(Box::leak(
+                    format!("device-{}-parameter-{parameter}-value", device.value())
+                        .into_boxed_str(),
+                ))
+                .expect("tone readout");
+            // Both "-36.00 db" and "14.99 khz" need nine cells plus the field insets.
+            assert!(
+                value.size.width >= glyph_width * 9.0 + px(6.0),
+                "tone control {parameter} clips a sign or unit at {:?}",
+                value.size.width
+            );
+        }
+        occupied.push(control);
+    }
+}
+
 #[gpui::test]
 fn saturator_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestAppContext) {
+    #[cfg(target_os = "macos")]
+    {
+        cx.use_native_text_system().unwrap();
+        cx.update(|cx| theme::load_fonts(cx).unwrap());
+    }
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _ = receive_service_event(&service);
     service
@@ -55,60 +140,13 @@ fn saturator_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    let selector = |name: &str| -> &'static str {
-        Box::leak(format!("{name}-{}", device.value()).into_boxed_str())
-    };
-    let card = visual
-        .debug_bounds(selector("effect-device"))
-        .expect("card");
-    let body = visual.debug_bounds(selector("device-body")).expect("body");
-    let graph = visual
-        .debug_bounds(selector("saturator-transfer"))
-        .expect("transfer plot");
-    assert_eq!(
-        card.size.width,
-        px(saturator_panel::FRAME_WIDTH
-            + hex_widgets::DEVICE_FRAME_HEADER_WIDTH
-            + device_meter::WIDTH)
-    );
-    assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
-    assert!(graph.size.height >= px(50.0));
-    let scale = visual.update(|window, _| window.scale_factor());
-    assert_eq!(
-        visual
-            .rendered_surface_geometry("device-plot-section")
-            .expect("shared rounded transfer section")
-            .0
-            .top_left,
-        px(hex_widgets::DEVICE_SECTION_RADIUS).scale(scale)
-    );
-    for parameter in 1..=17 {
-        let control = visual
-            .debug_bounds(Box::leak(
-                format!("device-{}-parameter-{parameter}", device.value()).into_boxed_str(),
-            ))
-            .expect("shared control");
-        assert!(control.origin.y >= body.origin.y);
-        assert!(control.origin.y + control.size.height <= body.origin.y + body.size.height);
-        assert!(control.origin.x + control.size.width <= body.origin.x + body.size.width);
-    }
+    assert_compact_panel(&mut visual, device);
     editor.update(cx, |view, cx| {
         view.session_grid.focused_return = Some(return_track);
         cx.notify();
     });
     visual.run_until_parked();
-    let return_card = visual
-        .debug_bounds(Box::leak(
-            format!("effect-device-{}", return_device.value()).into_boxed_str(),
-        ))
-        .expect("return card");
-    let return_graph = visual
-        .debug_bounds(Box::leak(
-            format!("saturator-transfer-{}", return_device.value()).into_boxed_str(),
-        ))
-        .expect("return transfer plot");
-    assert_eq!(return_card.size, card.size);
-    assert!(return_graph.size.height >= px(50.0));
+    assert_compact_panel(&mut visual, return_device);
     editor.update(cx, |view, cx| {
         view.session_grid.focused_return = None;
         cx.notify();
@@ -311,4 +349,81 @@ fn removing_return_saturator_retires_preview_without_changing_owner(cx: &mut Tes
             ))
             .is_none()
     );
+}
+
+#[gpui::test]
+fn waveshaper_sliders_stay_in_place_and_edit_the_selected_curve(cx: &mut TestAppContext) {
+    use hex_devices::saturator::{SATURATOR_TYPE_ID, parameter};
+
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (service, state, track, device) = actor_native_effect_fixture(SATURATOR_TYPE_ID);
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1500.0), px(850.0)));
+    visual.run_until_parked();
+    let target = |suffix: &str| -> &'static str {
+        Box::leak(format!("device-{}-parameter-{suffix}", device.value()).into_boxed_str())
+    };
+    let sliders = |visual: &mut VisualTestContext| {
+        (12..=17)
+            .map(|id| {
+                visual
+                    .debug_bounds(target(&format!("{id}-slider")))
+                    .expect("shaping slider")
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = sliders(&mut visual);
+    let body = visual
+        .debug_bounds(Box::leak(
+            format!("device-body-{}", device.value()).into_boxed_str(),
+        ))
+        .expect("Saturator body");
+    assert!(
+        body.right() - before[0].right() <= px(12.0),
+        "excess space after the slider at {:?} in {body:?}",
+        before[0]
+    );
+    assert!(before.windows(2).all(|pair| {
+        pair[0].left() == pair[1].left()
+            && pair[0].right() == pair[1].right()
+            && pair[0].bottom() < pair[1].top()
+    }));
+    let active =
+        Box::leak(format!("saturator-waveshaper-active-{}", device.value()).into_boxed_str());
+    assert!(visual.debug_bounds(active).is_none());
+    for name in ["4", "4-option-7"] {
+        let center = visual
+            .debug_bounds(target(name))
+            .expect("curve choice")
+            .center();
+        visual.simulate_click(center, Modifiers::default());
+        visual.run_until_parked();
+    }
+    let idle =
+        |view: &EditorView| view.worker_requests_pending == 0 && view.pending_requests.is_empty();
+    pump_until(&editor, cx, idle);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(active).is_some());
+    assert_eq!(sliders(&mut visual), before);
+    enter_typed_value(&mut visual, device, parameter::WS_DRIVE, "75");
+    visual.simulate_keystrokes("enter");
+    pump_until(&editor, cx, idle);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        assert_eq!(
+            parameter_value(state, track, device, parameter::WS_DRIVE),
+            ParameterValue::Float(0.75)
+        );
+        assert_eq!(
+            parameter_value(state, track, device, parameter::DRIVE),
+            ParameterValue::Float(0.0)
+        );
+        let current = state.project.device(device).unwrap().state();
+        assert_eq!(
+            saturator_panel::cached_curve(view, device),
+            Some(&hex_devices::device_previews::native_saturator_transfer_curve(current).unwrap())
+        );
+    });
 }

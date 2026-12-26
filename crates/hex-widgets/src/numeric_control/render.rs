@@ -25,6 +25,7 @@ impl NumericControl {
     /// Local knob bounds and sweep for passive overlays on device dials.
     pub fn device_dial(&self) -> Option<(Bounds<Pixels>, DialLayout)> {
         let (x, y, size) = match self.appearance {
+            NumericControlAppearance::GraphicDial => (1., 1., GRAPHIC_DIAL_DIAMETER),
             NumericControlAppearance::CompactDial => (
                 (COMPACT_DIAL_WIDTH - COMPACT_SIZE) / 2.0,
                 COMPACT_LABEL + COMPACT_GAP,
@@ -172,6 +173,8 @@ impl gpui::Render for NumericControl {
         let label = self.label.clone();
         let value_text = NumericTextElement {
             input: entity.clone(),
+            centered: self.appearance == NumericControlAppearance::CompactDial
+                && self.dial_layout == DialLayout::BottomGap,
         };
 
         if self.focus_blur.is_none() {
@@ -335,6 +338,41 @@ impl gpui::Render for NumericControl {
                     } else {
                         style.border
                     })),
+                ),
+            (NumericControlKind::Knob, NumericControlAppearance::GraphicDial) => div()
+                .id(self.id.clone())
+                .flex()
+                .flex_col()
+                .items_center()
+                .w(px(GRAPHIC_DIAL_WIDTH))
+                .h(px(GRAPHIC_DIAL_HEIGHT))
+                .gap(px(2.))
+                .track_focus(&self.focus)
+                .key_context(key_context)
+                .child(self.dial_element(GRAPHIC_DIAL_DIAMETER, dial_value.with_rim_marker(), cx))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(3.))
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(42.))
+                                .text_right()
+                                .text_size(px(style.font_size))
+                                .text_color(rgb(if enabled { style.muted } else { style.border }))
+                                .overflow_hidden()
+                                .child(label),
+                        )
+                        .child(value_field(
+                            self.id.clone(),
+                            value_text,
+                            self.invalid_text,
+                            self.editing.is_editing(),
+                            enabled,
+                            style,
+                            self.value_mouse_down_listener(cx),
+                        )),
                 ),
             (NumericControlKind::Knob, NumericControlAppearance::CompactDial) => {
                 let (width, height, label_height, label_size, knob_size, value_height, gap) = (

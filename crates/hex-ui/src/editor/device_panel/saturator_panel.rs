@@ -1,35 +1,24 @@
 //! Saturator panel with shaping, Color EQ and Waveshaper sections.
 use super::modulators::live_shape;
 use super::{
-    ControlPresentation, ControlText, DeviceControlIdentity, EditorView, effect_preview,
-    numeric_display::NumericDisplayCodec, parameter_control_with_presentation,
+    ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
+    effect_preview, effective_parameter_value, numeric_display::NumericDisplayCodec,
+    parameter_control_with_presentation,
 };
 use crate::theme;
 use gpui::{Context, Div, ElementId, Stateful, div, prelude::*, px, rgb};
 use hex_devices::device_previews::SaturatorTransferCurve;
 use hex_devices::device_view::{NativeDeviceClass, NativeDeviceView};
-use hex_lattice_contract::{NativeDeviceState, ParameterId};
+use hex_devices::saturator::parameter::{
+    BASE, COLOR, COLOR_DEPTH, COLOR_FREQ, COLOR_WIDTH, CURVE, DC_FILTER, DRIVE, DRY_WET as WET,
+    OUTPUT, SOFT_CLIP_OUT, WS_CURVE, WS_DAMP, WS_DEPTH, WS_DRIVE, WS_LIN, WS_PERIOD,
+};
+use hex_lattice_contract::{NativeDeviceState, ParameterId, ParameterValue};
 use hex_project::DeviceId;
 
 pub(super) const FRAME_WIDTH: f32 = crate::device_composition::SATURATOR_FRAME_WIDTH;
-const DRIVE: ParameterId = ParameterId::from_static(1);
-const OUTPUT: ParameterId = ParameterId::from_static(2);
-const WET: ParameterId = ParameterId::from_static(3);
-const CURVE: ParameterId = ParameterId::from_static(4);
-const BASE: ParameterId = ParameterId::from_static(5);
-const COLOR: ParameterId = ParameterId::from_static(6);
-const COLOR_FREQ: ParameterId = ParameterId::from_static(7);
-const COLOR_WIDTH: ParameterId = ParameterId::from_static(8);
-const COLOR_DEPTH: ParameterId = ParameterId::from_static(9);
-const SOFT_CLIP_OUT: ParameterId = ParameterId::from_static(10);
-const DC_FILTER: ParameterId = ParameterId::from_static(11);
-const WS_DRIVE: ParameterId = ParameterId::from_static(12);
-const WS_CURVE: ParameterId = ParameterId::from_static(13);
-const WS_DEPTH: ParameterId = ParameterId::from_static(14);
-const WS_LIN: ParameterId = ParameterId::from_static(15);
-const WS_DAMP: ParameterId = ParameterId::from_static(16);
-const WS_PERIOD: ParameterId = ParameterId::from_static(17);
-
+const WAVESHAPER: ParameterValue = ParameterValue::Choice(7);
+const WAVESHAPER_WIDTH: f32 = 110.0;
 const PARAMETERS: [ParameterId; 11] = [
     DRIVE,
     OUTPUT,
@@ -43,9 +32,6 @@ const PARAMETERS: [ParameterId; 11] = [
     WS_DAMP,
     WS_PERIOD,
 ];
-
-const DIAL_GAP: f32 = 4.0;
-const RAIL_WIDTH: f32 = hex_widgets::MICRO_DIAL_WIDTH * 2.0 + DIAL_GAP + 12.0;
 
 pub(super) type PreviewCache = effect_preview::PreviewCache<SaturatorTransferCurve, 11>;
 
@@ -125,11 +111,23 @@ pub(super) fn render_body(
         class: NativeDeviceClass::Effect,
         type_id: device_view.type_id,
     };
-    let mut control = |id, presentation, label: Option<&'static str>| match device_view
-        .parameters
-        .iter()
-        .find(|parameter| parameter.descriptor.id == id)
-    {
+    let parameter = |id| {
+        device_view
+            .parameters
+            .iter()
+            .find(|p| p.descriptor.id == id)
+    };
+    let waveshaper_selected = parameter(CURVE).is_some_and(|curve| {
+        effective_parameter_value(
+            view,
+            ParameterKey {
+                device,
+                parameter: CURVE,
+            },
+            curve.value,
+        ) == WAVESHAPER
+    });
+    let mut control = |id, presentation, label: Option<&'static str>| match parameter(id) {
         Some(parameter) => parameter_control_with_presentation(
             view,
             cx,
@@ -153,21 +151,20 @@ pub(super) fn render_body(
         SOFT_CLIP_OUT,
         ControlPresentation::CompactButton,
         Some("soft clip"),
-    );
+    )
+    .w(px(52.0));
     let dc_filter = control(DC_FILTER, ControlPresentation::CompactButton, Some("dc"));
 
-    let color_toggle = control(COLOR, ControlPresentation::CompactButton, Some("color"));
-    let base = control(BASE, ControlPresentation::MicroDial, None);
-    let color_freq = control(COLOR_FREQ, ControlPresentation::MicroDial, Some("freq"));
+    let color_toggle =
+        control(COLOR, ControlPresentation::CompactButton, Some("color")).w(px(34.0));
+    let base = control(BASE, ControlPresentation::WideMicroDial, None);
+    let color_freq = control(COLOR_FREQ, ControlPresentation::WideMicroDial, Some("freq"));
     let color_width = control(COLOR_WIDTH, ControlPresentation::MicroDial, Some("width"));
-    let color_depth = control(COLOR_DEPTH, ControlPresentation::MicroDial, Some("depth"));
-
-    let ws_drive = control(WS_DRIVE, ControlPresentation::MicroDial, Some("drive"));
-    let ws_curve = control(WS_CURVE, ControlPresentation::MicroDial, Some("curve"));
-    let ws_depth = control(WS_DEPTH, ControlPresentation::MicroDial, Some("depth"));
-    let ws_lin = control(WS_LIN, ControlPresentation::MicroDial, Some("lin"));
-    let ws_damp = control(WS_DAMP, ControlPresentation::MicroDial, Some("damp"));
-    let ws_period = control(WS_PERIOD, ControlPresentation::MicroDial, Some("period"));
+    let color_depth = control(
+        COLOR_DEPTH,
+        ControlPresentation::WideMicroDial,
+        Some("depth"),
+    );
 
     let mut graph = div()
         .id(ElementId::Name(
@@ -194,103 +191,134 @@ pub(super) fn render_body(
             "".to_owned()
         }
     };
-    let graph = graph.children(live);
-    let range = div()
-        .h(px(10.0))
-        .flex_shrink_0()
-        .text_size(px(7.0))
-        .text_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Muted,
-        )))
-        .child(theme::text(range));
-    let switches = div()
-        .h(px(18.0))
-        .flex_shrink_0()
+    let muted = theme::color_in(active_theme, theme::PaletteRole::Muted);
+    let header = div()
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(4.0))
+        .h(px(14.0))
+        .flex_shrink_0()
+        .child(chooser)
         .child(soft_clip)
         .child(dc_filter);
+    let range = div()
+        .h(px(10.0))
+        .flex_shrink_0()
+        .text_size(px(8.0))
+        .line_height(px(10.0))
+        .text_color(rgb(muted))
+        .child(theme::text(range));
     let main_dials = crate::device_composition::control_row(active_theme)
-        .h(px(52.0))
+        .h(px(hex_widgets::COMPACT_DIAL_HEIGHT))
         .flex_shrink_0()
         .justify_between()
         .child(drive)
         .child(output)
         .child(wet);
-    let left = div()
+    let main = crate::device_composition::rail_column()
         .flex_1()
-        .min_w(px(206.0))
         .h_full()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .child(div().h(px(14.0)).flex_shrink_0().child(chooser))
-        .child(crate::device_composition::plot(active_theme, graph))
+        .child(header)
+        .child(crate::device_composition::plot(
+            active_theme,
+            graph.children(live),
+        ))
         .child(range)
-        .child(switches)
         .child(main_dials);
 
-    let dial_row = |a: Div, b: Div| {
-        div()
-            .flex()
-            .justify_around()
-            .gap(px(DIAL_GAP))
-            .child(a)
-            .child(b)
+    // Keep the six amounts editable in every mode so settings can be prepared
+    // without changing the sound or moving the controls under the pointer.
+    let shaper_row = || {
+        div().flex().items_center().justify_between().w(px(
+            WAVESHAPER_WIDTH - 2.0 * hex_widgets::DEVICE_SECTION_INSET
+        ))
     };
-    let color_rail = crate::device_composition::dense_rail(
+    let caption = shaper_row()
+        .id(("saturator-waveshaper", device.value()))
+        .tooltip(|_, cx| {
+            cx.new(|_| super::super::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Help,
+                description: theme::text(
+                    "choose waveshaper in the curve menu to hear these controls",
+                ),
+            })
+            .into()
+        })
+        .h(px(14.0))
+        .child(theme::text("waveshaper"))
+        .child(if waveshaper_selected {
+            div()
+                .debug_selector(move || format!("saturator-waveshaper-active-{}", device.value()))
+                .text_color(rgb(theme::device_style(
+                    active_theme,
+                    theme::DeviceStyleRole::Readout,
+                )
+                .text))
+                .child(theme::text("active"))
+        } else {
+            div().text_color(rgb(muted)).child(theme::text("idle"))
+        });
+    let amounts = [
+        (WS_DRIVE, "drive"),
+        (WS_CURVE, "curve"),
+        (WS_DEPTH, "depth"),
+        (WS_LIN, "linear"),
+        (WS_DAMP, "damp"),
+        (WS_PERIOD, "period"),
+    ]
+    .map(|(id, label)| {
+        shaper_row()
+            .text_color(rgb(muted))
+            .child(theme::text(label))
+            .child(control(id, ControlPresentation::FilledSlider, Some(label)))
+    });
+    let waveshaper = crate::device_composition::compact_rail(
         active_theme,
         crate::device_composition::rail_column()
+            .w(px(WAVESHAPER_WIDTH))
             .h_full()
+            .items_center()
             .justify_between()
-            .gap(px(4.0))
-            .child(
-                div()
-                    .h(px(18.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(color_toggle),
-            )
-            .child(dial_row(base, color_freq))
-            .child(dial_row(color_width, color_depth)),
+            .text_size(px(8.0))
+            .line_height(px(12.0))
+            .child(caption)
+            .children(amounts),
     )
-    .w(px(RAIL_WIDTH))
+    .w(px(WAVESHAPER_WIDTH))
     .flex_shrink_0();
+    let top = div()
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .gap(px(4.0))
+        .child(main)
+        .child(waveshaper);
 
-    let ws_caption = div()
-        .h(px(10.0))
+    // Base is an independent low shelf. Color only switches the other three controls.
+    let tone = div()
+        .flex()
+        .items_center()
+        .h(px(hex_widgets::MICRO_DIAL_HEIGHT + 4.0))
         .flex_shrink_0()
-        .text_size(px(7.0))
-        .text_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Muted,
-        )))
-        .child(theme::text("waveshaper"));
-    let waveshaper_rail = crate::device_composition::dense_rail(
-        active_theme,
-        crate::device_composition::rail_column()
-            .h_full()
-            .justify_between()
-            .gap(px(2.0))
-            .child(ws_caption)
-            .child(dial_row(ws_drive, ws_curve))
-            .child(dial_row(ws_depth, ws_lin))
-            .child(dial_row(ws_damp, ws_period)),
-    )
-    .w(px(RAIL_WIDTH))
-    .flex_shrink_0();
+        .gap(px(4.0))
+        .child(base)
+        .child(
+            crate::device_composition::control_row(active_theme)
+                .h_full()
+                .flex_1()
+                .justify_between()
+                .child(color_toggle)
+                .child(color_freq)
+                .child(color_width)
+                .child(color_depth),
+        );
 
     crate::device_composition::body(active_theme)
+        .flex_col()
         .gap(px(4.0))
         .py(px(3.0))
-        .child(left)
-        .child(color_rail)
-        .child(waveshaper_rail)
+        .child(top)
+        .child(tone)
         .id(ElementId::Name(
             format!("device-body-{}", device.value()).into(),
         ))
