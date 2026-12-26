@@ -1,4 +1,4 @@
-//! Finite, asset-free throughput probe for stereo Erosion and Redux DSP and automation;
+//! Finite, asset-free throughput probe for stereo Fray and Crush DSP and automation;
 //! run with `cargo run --release --locked -p hex-devices --example profile_erosion_redux`.
 //! This does not measure physical callback deadlines.
 use hex_devices::erosion::{EROSION_DEFINITION, ErosionDefinition, parameter as erosion_param};
@@ -126,7 +126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     let silence = vec![[0.0_f32; 2]; block];
 
-    // --- Erosion ---
+    // --- Fray ---
     let erosion_base = EROSION_DEFINITION.default_state()?;
     let erosion_noise = EROSION_DEFINITION
         .patch_parameter(
@@ -184,10 +184,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let e_ramp_ns = bench_automated(rt_e_auto.as_mut(), &source, &e_ramp, 1_000, 10_000)?;
 
     println!(
-        "erosion rate={rate} block={block} noise={e_noise_ns:.1}ns wide={e_wide_ns:.1}ns sine={e_sine_ns:.1}ns silent={e_silent_ns:.1}ns auto_const={e_const_ns:.1}ns auto_vary={e_ramp_ns:.1}ns"
+        "fray rate={rate} block={block} noise={e_noise_ns:.1}ns wide={e_wide_ns:.1}ns sine={e_sine_ns:.1}ns silent={e_silent_ns:.1}ns auto_const={e_const_ns:.1}ns auto_vary={e_ramp_ns:.1}ns"
     );
 
-    // --- Redux ---
+    // --- Crush ---
     let redux_base = REDUX_DEFINITION.default_state()?;
     let redux_uniform = REDUX_DEFINITION
         .patch_parameter(
@@ -236,7 +236,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let r_ramp_ns = bench_automated(rt_r_auto.as_mut(), &source, &r_ramp, 1_000, 10_000)?;
 
     println!(
-        "redux   rate={rate} block={block} uniform={r_uniform_ns:.1}ns comp_6k={r_comp_ns:.1}ns comp_40k={r_full_ns:.1}ns auto_const={r_const_ns:.1}ns auto_vary={r_ramp_ns:.1}ns"
+        "crush rate={rate} block={block} uniform={r_uniform_ns:.1}ns comp_6k={r_comp_ns:.1}ns comp_40k={r_full_ns:.1}ns auto_const={r_const_ns:.1}ns auto_vary={r_ramp_ns:.1}ns"
     );
 
     Ok(())

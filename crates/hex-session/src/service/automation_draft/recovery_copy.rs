@@ -6,7 +6,38 @@ use hex_storage::automation_draft::{
     CompletedAutomationTake, CompletedGroupedDraft, DraftError, DraftOutcome, DraftProgress,
     DraftReadLimits, DraftReader, DraftTarget, DraftWriter, GroupDraftEvent,
 };
-use std::path::Path;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+/// Longest wait for the lock of a writer that has already closed its draft.
+pub(super) const CLOSED_WRITER_WAIT: Duration = Duration::from_millis(500);
+
+/// Open a draft whose writer has closed. A process that starts at that moment,
+/// such as a plug-in helper, inherits the writer's descriptor and its lock until
+/// it runs its own program, so a busy draft gets a short wait. Blocks the
+/// caller, like the rest of a copy.
+fn open_closed_draft(
+    path: &Path,
+    limits: DraftReadLimits,
+    max_events: u64,
+) -> Result<DraftReader, DraftError> {
+    let deadline = Instant::now() + CLOSED_WRITER_WAIT;
+    loop {
+        match DraftReader::open_bounded(path, limits, max_events) {
+            Err(error)
+                if matches!(
+                    *error.source,
+                    hex_storage::StorageError::AutomationDraftBusy(_)
+                ) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            result => return result,
+        }
+    }
+}
 
 /// Identity of the verified copy, not permission to release the original custody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,8 +283,8 @@ fn copy_records<R: Record>(
     {
         return Err("automation writer custody count is inconsistent or exceeds budget".into());
     }
-    let mut reader = DraftReader::open_bounded(&outcome.path, limits, max_events)
-        .map_err(|error| error.to_string())?;
+    let mut reader =
+        open_closed_draft(&outcome.path, limits, max_events).map_err(|error| error.to_string())?;
     if matches!(reader.target(), DraftTarget::Vst3Group(_)) != R::GROUPED {
         return Err("automation draft row type does not match writer custody".into());
     }
@@ -325,8 +356,8 @@ fn copy_records<R: Record>(
     writer.finish(terminal).map_err(|error| error.to_string())?;
     let copied = writer.durable_prefix_identity();
     drop(writer);
-    let mut verified = DraftReader::open_bounded(destination, limits, max_events)
-        .map_err(|error| error.to_string())?;
+    let mut verified =
+        open_closed_draft(destination, limits, max_events).map_err(|error| error.to_string())?;
     let expected = match terminal {
         DraftTerminal::Finished(clock) => DraftOutcome::Finished(clock),
         DraftTerminal::Aborted(reason) => DraftOutcome::Aborted(reason),

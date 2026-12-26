@@ -387,7 +387,7 @@ released 2026-12-03.
 
 ### instruments and effects
 
-- **6 new native audio effects**: `shifter` (pitch/frequency/ring-mod shifter with delay, lfo, and envelope follower), `eq three` (linkwitz-riley 3-band dj isolator), `channel eq` (3-band musical channel strip), `redux` (sample-rate reducer and bitcrusher), `erosion` (audio-rate phase-modulation degradation), and `phaser-flanger` (multi-mode phaser/flanger/doubler).
+- **6 new native audio effects**: `shifter` (pitch/frequency/ring-mod shifter with delay, lfo, and envelope follower), `eq three` (linkwitz-riley 3-band dj isolator), `channel eq` (3-band musical channel strip), `crush` (sample-rate reducer and bitcrusher), `fray` (noise or sine modulation of a short delay), and `phaser-flanger` (multi-mode phaser/flanger/doubler).
 - **3 new native instruments**: `multisample`, `wavetable`, and `drum rack` (note: their custom uis are still early; see [hex instrument reference](#hex-instrument-reference)).
 - **9 new native midi effects**: `pitch`, `chord`, `velocity`, `scale`, `random`, `cc control`, `note length`, `arpeggiator`, and `midi rack` (insertable from the device panel picker).
 - **major upgrades to existing devices**: `vector` gained a bipolar pitch envelope, filter envelope/shaper/nonlinear drive, oscillator envelope slopes/end-level/loop-sync, extended lfo, and oscillator-to-pitch fm; `filter` gained circuit models, beat-synced lfo, and envelope hold/key; `eq` supports `command`-drag in empty space to create and position a band in one gesture; device a/b shortcuts (`,`, `.`, `option+,`, `option+.`) now work even while focusing or adjusting parameters.
