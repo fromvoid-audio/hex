@@ -190,7 +190,7 @@ fn first_unassigned_source_binding_is_exact_private_history_in_both_directions()
     )
     .unwrap();
     let create = |name: &str| {
-        Command::from(hex_project::DeviceCommand::CreateNativeSource {
+        Command::from(hex_project::LinkedSourceEdit::CreateNativeSource {
             name: name.into(),
             devices: vec![empty.clone()],
             instrument_index: 0,

@@ -9,7 +9,7 @@ mod track;
 
 pub use automation::AutomationCommand;
 pub use clip::{ClipCommand, SplitTarget};
-pub use device::DeviceCommand;
+pub use device::{DeviceCommand, LinkedSourceEdit};
 pub use midi::MidiCommand;
 pub use routing::RoutingCommand;
 pub use section::SectionCommand;

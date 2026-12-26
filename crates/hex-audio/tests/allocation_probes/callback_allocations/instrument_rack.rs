@@ -82,7 +82,7 @@ fn two_branch_shared_source_instrument_rack_allocates_nothing_on_callback() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "rack-probe".into(),
                 devices: vec![rack_state],
                 instrument_index: 0,
@@ -123,10 +123,12 @@ fn two_branch_shared_source_instrument_rack_allocates_nothing_on_callback() {
                 .unwrap();
         }
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
     }
     let Created::Clip(clip_a) = editor
@@ -313,7 +315,7 @@ fn zoned_crossfade_instrument_rack_and_live_zone_edit_allocate_nothing_on_callba
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "zoned-rack-probe".into(),
                 devices: vec![spec_a.encode_state().unwrap()],
                 instrument_index: 0,
@@ -345,10 +347,12 @@ fn zoned_crossfade_instrument_rack_and_live_zone_edit_allocate_nothing_on_callba
             .unwrap();
     }
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -522,7 +526,7 @@ fn nested_two_level_shared_source_instrument_rack_allocates_nothing_on_callback(
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "nested-rack-probe".into(),
                 devices: vec![
                     make_nested(InstrumentRackZone::hard(64, 127, 1, 127))
@@ -558,10 +562,12 @@ fn nested_two_level_shared_source_instrument_rack_allocates_nothing_on_callback(
             .unwrap();
     }
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {

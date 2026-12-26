@@ -139,10 +139,12 @@ fn check_paused_source_allocation(
             .instrument()
             .id();
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: None,
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: None,
+                },
+            ))
             .unwrap();
         editor
             .execute(Command::from(
@@ -150,10 +152,12 @@ fn check_paused_source_allocation(
             ))
             .unwrap();
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
     }
     editor

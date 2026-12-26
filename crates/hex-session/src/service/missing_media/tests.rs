@@ -1147,7 +1147,7 @@ fn missing_media_reports_the_owner_of_a_shared_instrument_and_inactive_bindings(
         NativeDeviceState::new(DeviceTypeId::from_static("test.resource"), 1, vec![0]).unwrap();
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "rack".into(),
                 devices: vec![empty],
                 instrument_index: 0,
@@ -1227,10 +1227,12 @@ fn missing_media_reports_the_owner_of_a_shared_instrument_and_inactive_bindings(
             panic!("track");
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
     }
     check(editor.project(), "receiver", &[a, b]);

@@ -1419,14 +1419,16 @@ fn linear_receiverless_bound_source_uses_audio_only_quote_and_renders_silence() 
         panic!("track")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: sender,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: sender,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: None,
             },
@@ -1460,7 +1462,7 @@ fn linear_receiverless_bound_source_uses_audio_only_quote_and_renders_silence() 
 
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(receiver),
             },

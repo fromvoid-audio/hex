@@ -218,7 +218,7 @@ fn selected_track_move_uses_the_exact_track_binding_for_shared_instruments() {
     let (mut editor, receiver, source, instrument, _) = fixture(4);
     let retained = editor.project().track(receiver).unwrap().source_id();
     editor
-        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track: source,
             source: retained,
         }))

@@ -323,7 +323,7 @@ fn shared_source_and_instrument_host_targets_are_retained_but_refused_before_pla
     let mut e = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::NativeSource(source) = e
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "shared".into(),
                 devices: vec![hex_project::test_instrument_state().unwrap()],
                 instrument_index: 0,
@@ -342,14 +342,16 @@ fn shared_source_and_instrument_host_targets_are_retained_but_refused_before_pla
         else {
             panic!("track")
         };
-        e.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source),
-        }))
+        e.execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     }
     e.execute(Command::from(
-        hex_project::DeviceCommand::CreateNativeSource {
+        hex_project::LinkedSourceEdit::CreateNativeSource {
             name: "retained chain".into(),
             devices: vec![
                 hex_project::test_instrument_state().unwrap(),

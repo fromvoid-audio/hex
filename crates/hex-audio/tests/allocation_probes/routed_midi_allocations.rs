@@ -556,10 +556,12 @@ fn source_delay_history_survives_live_receiver_move_without_callback_allocations
         .instrument()
         .id();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -630,7 +632,7 @@ fn source_delay_history_survives_live_receiver_move_without_callback_allocations
     let first = prepare(editor.project());
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(contributor),
             },
@@ -820,7 +822,7 @@ fn fenced_nested_effect_removal(effect: hex_lattice_contract::NativeDeviceState)
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "generator".into(),
                 devices: vec![
                     hex_devices::operator_state::OPERATOR_METADATA
@@ -853,15 +855,17 @@ fn fenced_nested_effect_removal(effect: hex_lattice_contract::NativeDeviceState)
             panic!("track");
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         if ordinal == 0 {
             editor
                 .execute(Command::from(
-                    hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                         source,
                         track: Some(track),
                     },
@@ -940,7 +944,7 @@ fn fenced_nested_effect_removal(effect: hex_lattice_contract::NativeDeviceState)
     let other_receiver = editor.project().tracks()[1].id();
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(other_receiver),
             },

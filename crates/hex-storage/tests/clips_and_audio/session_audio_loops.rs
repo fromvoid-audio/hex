@@ -230,14 +230,16 @@ fn schema49_shared_source_receiver_and_console_cycle_roundtrip_together_with_his
     let original_receiver = editor.project().native_source(source).unwrap().receiver();
     let contributor = editor.project().tracks()[2].id();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(contributor),
             },
@@ -264,7 +266,7 @@ fn schema49_shared_source_receiver_and_console_cycle_roundtrip_together_with_his
 
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: None,
             },

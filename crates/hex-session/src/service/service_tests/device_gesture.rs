@@ -413,7 +413,7 @@ fn canonical_instrument_requests_route_by_slot_and_preserve_identity_and_bypass(
 
     service
         .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::RemoveNativeSource(retained_source),
+            hex_project::LinkedSourceEdit::RemoveNativeSource(retained_source),
         )))
         .expect("remove the unbound source");
     let retired = next_event(&service);

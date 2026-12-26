@@ -1250,7 +1250,7 @@ fn unrouted_vst3_source_keeps_pause_and_restart_on_the_normal_transport(cx: &mut
             Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
             }),
-            Command::from(hex_project::DeviceCommand::CreateNativeSource {
+            Command::from(hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "library instrument".into(),
                 devices: vec![plugin],
                 instrument_index: 0,

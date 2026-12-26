@@ -1613,10 +1613,12 @@ fn shared_source_contributor_mutes_cut_held_mutable_gate() {
             panic!("contributor");
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = editor
             .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {

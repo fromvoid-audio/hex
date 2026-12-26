@@ -52,10 +52,12 @@ fn resolve_plugin_destination_replaces_occupied_instruments_and_respects_track_o
         panic!("contributor");
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Track(vst3_track) = editor
         .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {

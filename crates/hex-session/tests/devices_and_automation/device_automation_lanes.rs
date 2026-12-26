@@ -281,7 +281,7 @@ fn actual_source_owner_and_valid_foreign_envelope_do_not_gain_native_host_capabi
     event(&service);
     service
         .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "source".into(),
                 devices: vec![
                     hex_project::test_instrument_state().unwrap(),

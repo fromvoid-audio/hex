@@ -665,7 +665,7 @@ mod unassigned_instrument_asset_tests {
             .with_input_gain_millidb(3000)
             .unwrap();
         let create = |name: &str| {
-            Command::from(crate::DeviceCommand::CreateNativeSource {
+            Command::from(crate::LinkedSourceEdit::CreateNativeSource {
                 name: name.into(),
                 devices: vec![empty.clone()],
                 instrument_index: 0,
@@ -785,7 +785,7 @@ mod unassigned_instrument_asset_tests {
         let expected = editor.project().device(device).unwrap().state().clone();
         let template = expected.clone();
         editor
-            .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+            .execute(Command::from(crate::LinkedSourceEdit::RemoveNativeSource(
                 other,
             )))
             .unwrap();
@@ -808,7 +808,7 @@ mod unassigned_instrument_asset_tests {
         );
         assert_eq!(editor.project(), &missing);
         editor
-            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+            .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
                 track,
                 source: Some(source),
             }))

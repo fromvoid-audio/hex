@@ -306,7 +306,7 @@ fn large_project_state_reopens_complete_without_rewriting_the_predecessor() {
     let authority = Vst3StateAuthority::new_on_control().unwrap();
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "unbound source".into(),
                 devices: vec![authority.approve_processing_on_control(opaque).unwrap()],
                 instrument_index: 0,

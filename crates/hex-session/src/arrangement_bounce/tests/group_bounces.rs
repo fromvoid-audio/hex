@@ -728,10 +728,12 @@ fn group_range_refuses_sources_and_sidechain_keys_crossing_its_boundary() {
     );
     let source = session.project().track(midi).unwrap().source_id().unwrap();
     session
-        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: outside,
-            source: Some(source),
-        }))
+        .command(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: outside,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     assert_eq!(
         session
@@ -959,10 +961,12 @@ fn whole_track_refuses_to_reenable_a_frozen_shared_receiver() {
         panic!("peer")
     };
     session
-        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .command(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let render = audio_track(&mut session, &folder, "render", [0.25, -0.125]);
     let asset = session.project().track(render).unwrap().clips()[0].asset();

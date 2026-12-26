@@ -1913,26 +1913,26 @@ class SingleRunFeatureTests(unittest.TestCase):
 
     def test_consumer_clippy_narrows_non_owners_to_lib_bins_while_owners_keep_all_targets(self):
         root, inventory = self.live()
-        # 1. hex-project has no features: owner uses --all-targets, 11 consumers
-        #    use --lib --bins in both consumer-clippy and affected-feature-clippy.
-        proj_path = "crates/hex-project/src/lib.rs"
-        _, proj_affected, _ = plan.classify([proj_path], inventory)
-        proj_boundary = plan.boundary_selection(root, [proj_path], inventory, proj_affected)
-        proj_steps = {s.step_id: s for s in ci.planned_steps({
-            "scope": "rust", "affected_packages": proj_affected, "boundary": proj_boundary,
-            "cargo_inventory": inventory, "paths": [proj_path]})}
-        self.assertEqual(proj_steps["affected-clippy"].argv,
-                         ("cargo", "clippy", "-p", "hex-project", "--all-targets", "--locked", "--", "-D", "warnings"))
-        self.assertIn("--lib", proj_steps["consumer-clippy"].argv)
-        self.assertIn("--bins", proj_steps["consumer-clippy"].argv)
-        self.assertNotIn("--all-targets", proj_steps["consumer-clippy"].argv)
-        self.assertNotIn("hex-project", proj_steps["consumer-clippy"].argv)
+        # 1. hex-dsp has no features: owner uses --all-targets, consumers use
+        #    --lib --bins in both consumer-clippy and affected-feature-clippy.
+        dsp_path = "crates/hex-dsp/src/lib.rs"
+        _, dsp_affected, _ = plan.classify([dsp_path], inventory)
+        dsp_boundary = plan.boundary_selection(root, [dsp_path], inventory, dsp_affected)
+        dsp_steps = {s.step_id: s for s in ci.planned_steps({
+            "scope": "rust", "affected_packages": dsp_affected, "boundary": dsp_boundary,
+            "cargo_inventory": inventory, "paths": [dsp_path]})}
+        self.assertEqual(dsp_steps["affected-clippy"].argv,
+                         ("cargo", "clippy", "-p", "hex-dsp", "--all-targets", "--locked", "--", "-D", "warnings"))
+        self.assertIn("--lib", dsp_steps["consumer-clippy"].argv)
+        self.assertIn("--bins", dsp_steps["consumer-clippy"].argv)
+        self.assertNotIn("--all-targets", dsp_steps["consumer-clippy"].argv)
+        self.assertNotIn("hex-dsp", dsp_steps["consumer-clippy"].argv)
         for consumer in ("hex-engine", "hex-session", "hex-ui", "hex-desktop"):
-            self.assertIn(consumer, proj_steps["consumer-clippy"].argv)
-        self.assertIn("--lib", proj_steps["affected-feature-clippy"].argv)
-        self.assertIn("--bins", proj_steps["affected-feature-clippy"].argv)
-        self.assertNotIn("--all-targets", proj_steps["affected-feature-clippy"].argv)
-        self.assertNotIn("consumer-feature-clippy", proj_steps)
+            self.assertIn(consumer, dsp_steps["consumer-clippy"].argv)
+        self.assertIn("--lib", dsp_steps["affected-feature-clippy"].argv)
+        self.assertIn("--bins", dsp_steps["affected-feature-clippy"].argv)
+        self.assertNotIn("--all-targets", dsp_steps["affected-feature-clippy"].argv)
+        self.assertNotIn("consumer-feature-clippy", dsp_steps)
 
         # 2. hex-engine has an owner feature: owner keeps --all-targets in both
         #    affected-clippy and affected-feature-clippy; consumers get --lib --bins.

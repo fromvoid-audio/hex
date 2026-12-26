@@ -140,7 +140,7 @@ fn two_pad_sampler_and_wavetable_drum_rack_allocates_nothing_on_callback() {
 
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "drum-rack-probe".into(),
                 devices: vec![spec.encode_state().unwrap()],
                 instrument_index: 0,
@@ -181,10 +181,12 @@ fn two_pad_sampler_and_wavetable_drum_rack_allocates_nothing_on_callback() {
                 .unwrap();
         }
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
     }
 
@@ -439,7 +441,7 @@ fn two_pad_multi_output_drum_rack_sampler_and_wavetable_allocates_nothing_on_cal
     let encoded = spec.encode_state().unwrap();
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "drum-mo-probe".into(),
                 devices: vec![encoded.clone()],
                 instrument_index: 0,
@@ -471,10 +473,12 @@ fn two_pad_multi_output_drum_rack_sampler_and_wavetable_allocates_nothing_on_cal
             .unwrap();
     }
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: track_a,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: track_a,
+                source: Some(source),
+            },
+        ))
         .unwrap();
 
     // Control-side preparation & lease admission outside callback measurement.

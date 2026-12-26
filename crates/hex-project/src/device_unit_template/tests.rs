@@ -247,7 +247,7 @@ fn retained_instrument_root_excludes_a_sibling_effect_and_reroots_its_child() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let state = crate::test_instrument_state().unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "retained".into(),
             devices: vec![state.clone(), state.clone()],
             instrument_index: 0,

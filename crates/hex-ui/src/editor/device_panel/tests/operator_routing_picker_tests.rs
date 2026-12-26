@@ -186,7 +186,7 @@ fn diagrams_stage_keyboard_choices_without_context_or_transport_edits_and_commit
     });
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(Request::Edit(Command::from(
-            hex_project::DeviceCommand::BindTrackSource {
+            hex_project::LinkedSourceEdit::BindTrackSource {
                 track,
                 source: Some(source)
             }

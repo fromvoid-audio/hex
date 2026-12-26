@@ -29,7 +29,7 @@ fn instrument(e: &mut Editor, track: TrackId) -> DeviceId {
 }
 fn source(e: &mut Editor, name: &str) -> SourceId {
     let Created::NativeSource(id) = e
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: name.into(),
             devices: vec![test_instrument_state().unwrap()],
             instrument_index: 0,
@@ -58,7 +58,7 @@ fn instrument_creation_registers_once_and_unlink_delete_reuse_preserve_source_an
         panic!("effect")
     };
     let original = e.project().native_source(retained).unwrap().clone();
-    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+    e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
         track: a,
         source: None,
     }))
@@ -87,7 +87,7 @@ fn instrument_creation_registers_once_and_unlink_delete_reuse_preserve_source_an
         None
     );
     let b = track(&mut e, "reused");
-    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+    e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
         track: b,
         source: Some(retained),
     }))
@@ -114,7 +114,7 @@ fn instrument_creation_registers_once_and_unlink_delete_reuse_preserve_source_an
     assert!(e.undo());
     let before = e.project().clone();
     assert!(
-        e.execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+        e.execute(Command::from(crate::LinkedSourceEdit::RemoveNativeSource(
             retained
         )))
         .is_err()
@@ -128,7 +128,7 @@ fn instrument_creation_registers_once_and_unlink_delete_reuse_preserve_source_an
         e.project().native_source(retained).unwrap().receiver(),
         None
     );
-    e.execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+    e.execute(Command::from(crate::LinkedSourceEdit::RemoveNativeSource(
         retained,
     )))
     .unwrap();
@@ -199,7 +199,7 @@ fn source_edits_replace_bound_view_atomically_without_changing_history_or_local_
     assert_eq!(e.project().native_source(source), Some(&source_before));
     assert!(
         e.execute_prepared(
-            Command::from(crate::DeviceCommand::RenameNativeSource {
+            Command::from(crate::LinkedSourceEdit::RenameNativeSource {
                 source,
                 name: "refused".into()
             }),
@@ -217,12 +217,12 @@ fn reassignment_and_unsupported_bindings_are_explicit_atomic_and_identity_scoped
     instrument(&mut e, a);
     let original = e.project().track(a).unwrap().source_id().unwrap();
     let other = source(&mut e, "other");
-    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+    e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
         track: b,
         source: Some(other),
     }))
     .unwrap();
-    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+    e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
         track: a,
         source: Some(other),
     }))
@@ -238,7 +238,7 @@ fn reassignment_and_unsupported_bindings_are_explicit_atomic_and_identity_scoped
         e.project().track(b).unwrap().instrument().unwrap().id()
     );
     let Created::NativeSource(chain) = e
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "chain".into(),
             devices: vec![test_instrument_state().unwrap(); 2],
             instrument_index: 1,
@@ -249,19 +249,19 @@ fn reassignment_and_unsupported_bindings_are_explicit_atomic_and_identity_scoped
     };
     let before = e.project().clone();
     assert!(
-        e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track: a,
             source: Some(chain)
         }))
         .is_err()
     );
     assert_eq!(e.project(), &before);
-    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+    e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
         track: b,
         source: None,
     }))
     .unwrap();
-    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+    e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
         track: a,
         source: Some(other),
     }))
@@ -300,7 +300,7 @@ fn shared_source_uses_one_explicit_receiver_and_never_promotes_contributors() {
         Some(a)
     );
 
-    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+    e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
         track: b,
         source: Some(source),
     }))
@@ -318,7 +318,7 @@ fn shared_source_uses_one_explicit_receiver_and_never_promotes_contributors() {
     assert!(!e.project().track(b).unwrap().receives_source_audio());
 
     e.execute(Command::from(
-        crate::DeviceCommand::SetNativeSourceReceiver {
+        crate::LinkedSourceEdit::SetNativeSourceReceiver {
             source,
             track: Some(b),
         },
@@ -334,7 +334,7 @@ fn shared_source_uses_one_explicit_receiver_and_never_promotes_contributors() {
     assert!(e.project().track(b).unwrap().receives_source_audio());
 
     e.execute(Command::from(
-        crate::DeviceCommand::SetNativeSourceReceiver {
+        crate::LinkedSourceEdit::SetNativeSourceReceiver {
             source,
             track: None,
         },
@@ -345,7 +345,7 @@ fn shared_source_uses_one_explicit_receiver_and_never_promotes_contributors() {
     assert!(!e.project().track(a).unwrap().receives_source_audio());
     assert!(!e.project().track(b).unwrap().receives_source_audio());
 
-    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+    e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
         track: b,
         source: None,
     }))
@@ -355,7 +355,7 @@ fn shared_source_uses_one_explicit_receiver_and_never_promotes_contributors() {
     assert_eq!(e.project().native_source(source).unwrap().receiver(), None);
 
     e.execute(Command::from(
-        crate::DeviceCommand::SetNativeSourceReceiver {
+        crate::LinkedSourceEdit::SetNativeSourceReceiver {
             source,
             track: Some(a),
         },
@@ -363,7 +363,7 @@ fn shared_source_uses_one_explicit_receiver_and_never_promotes_contributors() {
     .unwrap();
     assert!(e.project().track(a).unwrap().receives_source_audio());
     assert!(
-        e.execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+        e.execute(Command::from(crate::LinkedSourceEdit::RemoveNativeSource(
             source
         )))
         .is_err()
@@ -501,7 +501,7 @@ fn midi_processor_source_prefix_binds_and_admits_touch_while_audio_prefix_stays_
 
     // 1. Valid pre-instrument MIDI processor prefix + instrument + post-instrument effect binds cleanly.
     let Created::NativeSource(valid_source) = e
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "midi-prefix".into(),
             devices: vec![midi_pitch.clone(), inst.clone(), utility.clone()],
             instrument_index: 1,
@@ -510,7 +510,7 @@ fn midi_processor_source_prefix_binds_and_admits_touch_while_audio_prefix_stays_
     else {
         panic!("valid_source");
     };
-    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+    e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
         track: t,
         source: Some(valid_source),
     }))
@@ -564,7 +564,7 @@ fn midi_processor_source_prefix_binds_and_admits_touch_while_audio_prefix_stays_
 
     // 2. Audio effect before instrument remains refused on bind and touch splice.
     let Created::NativeSource(bad_source) = e
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "audio-prefix".into(),
             devices: vec![utility, inst],
             instrument_index: 1,
@@ -580,7 +580,7 @@ fn midi_processor_source_prefix_binds_and_admits_touch_while_audio_prefix_stays_
             .has_valid_midi_prefix()
     );
     assert!(
-        e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track: t,
             source: Some(bad_source),
         }))

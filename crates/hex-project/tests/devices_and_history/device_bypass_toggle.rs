@@ -147,7 +147,7 @@ fn refused_or_stale_toggle_preserves_project_and_redo() {
 }
 
 #[test]
-fn toggling_shared_source_updates_all_bindings_without_changing_identity() {
+fn toggling_a_group_instrument_updates_every_track_inside_without_changing_identity() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(first) = editor
         .execute(Command::from(hex_project::TrackCommand::AddTrack {
@@ -165,10 +165,19 @@ fn toggling_shared_source_updates_all_bindings_without_changing_identity() {
     else {
         panic!("track")
     };
+    let Created::Track(group) = editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[first, second]).unwrap(),
+            name: "group".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
     let Created::Device(device) = editor
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
-                track: first,
+                track: group,
                 state: hex_project::test_instrument_state().unwrap(),
             },
         ))
@@ -177,12 +186,6 @@ fn toggling_shared_source_updates_all_bindings_without_changing_identity() {
         panic!("instrument")
     };
     let source = editor.project().track(first).unwrap().source_id().unwrap();
-    editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: second,
-            source: Some(source),
-        }))
-        .unwrap();
     editor
         .execute(Command::from(
             hex_project::DeviceCommand::ToggleDeviceBypass { device },

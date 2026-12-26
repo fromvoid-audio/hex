@@ -139,10 +139,12 @@ fn authored_fixture(route: usize, move_receiver: bool) -> (Editor, hex_project::
         panic!("contributor")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     for (track, pitch) in [(receiver, 60), (contributor, 67)] {
         let Created::Clip(clip) = editor
@@ -190,7 +192,7 @@ fn authored_fixture(route: usize, move_receiver: bool) -> (Editor, hex_project::
     if move_receiver {
         editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source,
                     track: Some(contributor),
                 },
@@ -578,10 +580,12 @@ fn registry_suffix_respects_order_and_power_without_processing_receiver_clips() 
     // detached copy to verify that dormant definitions have no retained charge.
     for track in [receiver, contributor] {
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: None,
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: None,
+                },
+            ))
             .unwrap();
     }
     let utility = UTILITY_DEFINITION.default_state().unwrap();
@@ -734,7 +738,7 @@ fn registry_suffix_refuses_prefix_latency_foreign_and_unknown_effects() {
     ] {
         let Created::NativeSource(source) = editor
             .execute(Command::from(
-                hex_project::DeviceCommand::CreateNativeSource {
+                hex_project::LinkedSourceEdit::CreateNativeSource {
                     name: "retained".into(),
                     devices: states,
                     instrument_index,
@@ -1317,10 +1321,12 @@ fn registered_source_effect_factory_bounds_cover_each_supported_factory() {
         .collect();
     for track in tracks {
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: None,
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: None,
+                },
+            ))
             .unwrap();
     }
     let registry = hex_devices::native_registry().unwrap();
@@ -1520,10 +1526,12 @@ fn authored_modulated_suffix(
         .id();
     for track in [receiver, contributor] {
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: None,
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: None,
+                },
+            ))
             .unwrap();
     }
     let device_type = state.type_id();
@@ -1582,10 +1590,12 @@ fn authored_modulated_suffix(
     );
     for track in [receiver, contributor] {
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
     }
     (editor, asset, device)
@@ -1967,7 +1977,7 @@ fn bound_source_automation_reads_step_linear_and_loop_on_the_shared_signal() {
     let receiver = editor.project().tracks()[0].id();
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: None,
             },
@@ -1980,7 +1990,7 @@ fn bound_source_automation_reads_step_linear_and_loop_on_the_shared_signal() {
     ));
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(receiver),
             },
@@ -2040,7 +2050,7 @@ fn bound_source_automation_reads_step_linear_and_loop_on_the_shared_signal() {
     let bound = editor.project().clone();
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: None,
             },
@@ -2050,7 +2060,7 @@ fn bound_source_automation_reads_step_linear_and_loop_on_the_shared_signal() {
     assert!(dormant.arrangement().source_effects.is_empty());
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(receiver),
             },
@@ -2187,7 +2197,7 @@ fn native_source_effect_recording_target_follows_the_exact_receiver() {
 
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(other),
             },
@@ -2201,7 +2211,7 @@ fn native_source_effect_recording_target_follows_the_exact_receiver() {
 
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: None,
             },
@@ -4419,10 +4429,12 @@ fn nested_multi_device_native_source_plays_back_with_parent_bypass_preserving_ch
         panic!("contributor");
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source_id),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source_id),
+            },
+        ))
         .unwrap();
     for (track, pitch) in [(receiver, 60), (contributor, 67)] {
         let Created::Clip(clip) = editor

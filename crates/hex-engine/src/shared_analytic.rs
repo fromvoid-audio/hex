@@ -823,10 +823,12 @@ mod tests {
             .unwrap();
         let source = editor.project().track(first).unwrap().source_id().unwrap();
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: second,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: second,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let old = SharedAnalyticContextTable::prepare(editor.project(), &registry, None).unwrap();
         let index = old
@@ -835,7 +837,7 @@ mod tests {
         let owner = old.clone_owner(index).unwrap();
         editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source,
                     track: Some(second),
                 },

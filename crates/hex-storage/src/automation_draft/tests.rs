@@ -573,7 +573,7 @@ fn device_targets_resolve_from_complete_source_inventory_and_source_changes_do_n
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::NativeSource(source_id) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "retained instrument".into(),
                 devices: vec![hex_project::test_instrument_state().unwrap()],
                 instrument_index: 0,
