@@ -1,28 +1,28 @@
-//! Compact Overdrive panel with interactive X/Y bandpass display and shared Lattice dials.
-use super::modulators::live_shape;
+//! Overdrive's pre-drive filter and six shared parameter controls.
+use super::modulators::{self, live_shape};
 use super::{
-    ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
-    effect_preview, effective_parameter_value, finalize_controls_except_graph,
+    ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterControl,
+    ParameterKey, effect_preview, effective_parameter_value, finalize_controls_except_graph,
     numeric_display::NumericDisplayCodec, parameter_control_with_presentation,
 };
-use crate::theme;
-use gpui::{Context, Div, ElementId, Entity, Stateful, Subscription, div, prelude::*, px};
+use crate::{device_composition, theme};
+use gpui::{
+    Animation, AnimationExt, Context, Div, ElementId, Entity, Hsla, Stateful, Subscription, canvas,
+    div, point, prelude::*, px, rgb,
+};
 use hex_devices::device_previews::OverdriveFilterResponse;
 use hex_devices::device_view::{NativeDeviceClass, NativeDeviceView};
+use hex_devices::overdrive::parameter::{BANDWIDTH, DRIVE, DRY_WET, DYNAMICS, FREQUENCY, TONE};
 use hex_lattice_contract::{NativeDeviceState, ParameterId, ParameterValue};
 use hex_project::DeviceId;
 use hex_session::device_gesture::{GestureTarget, ParameterPairValue};
 use hex_widgets::{
-    ResponseGraph, ResponseGraphEvent, ResponseGraphModel, ResponseGraphNode, ResponseGraphPhase,
+    ResponseGraph, ResponseGraphAxes, ResponseGraphEvent, ResponseGraphModel, ResponseGraphNode,
+    ResponseGraphPhase, ResponseGraphReference,
 };
+use std::time::Duration;
 
-pub(super) const FRAME_WIDTH: f32 = crate::device_composition::OVERDRIVE_FRAME_WIDTH;
-const FREQUENCY: ParameterId = ParameterId::from_static(1);
-const BANDWIDTH: ParameterId = ParameterId::from_static(2);
-const DRIVE: ParameterId = ParameterId::from_static(3);
-const TONE: ParameterId = ParameterId::from_static(4);
-const DYNAMICS: ParameterId = ParameterId::from_static(5);
-const WET: ParameterId = ParameterId::from_static(6);
+pub(super) const FRAME_WIDTH: f32 = device_composition::OVERDRIVE_FRAME_WIDTH;
 const PARAMETERS: [ParameterId; 2] = [FREQUENCY, BANDWIDTH];
 
 const MIN_PLOT_HZ: f32 = 20.0;
@@ -31,8 +31,7 @@ const MIN_FREQ_HZ: f32 = 50.0;
 const MAX_FREQ_HZ: f32 = 20_000.0;
 const MIN_BW_OCT: f32 = 0.5;
 const MAX_BW_OCT: f32 = 9.0;
-const DIAL_GAP: f32 = 6.0;
-const DIAL_RAIL_WIDTH: f32 = hex_widgets::MICRO_DIAL_WIDTH * 2.0 + DIAL_GAP + 12.0;
+const FIELD_WIDTH: f32 = 60.0;
 
 pub(super) type PreviewCache = effect_preview::PreviewCache<OverdriveFilterResponse, 2, u32>;
 
@@ -88,6 +87,35 @@ fn bw_to_y(bw: f32) -> f32 {
 
 fn y_to_bw(y: f32) -> f32 {
     (MIN_BW_OCT + y.clamp(0.0, 1.0) * (MAX_BW_OCT - MIN_BW_OCT)).clamp(MIN_BW_OCT, MAX_BW_OCT)
+}
+
+// The response is in dB on the left. The handle's height is width in octaves
+// on the right, independent of the gain at the center frequency.
+fn filter_axes() -> ResponseGraphAxes {
+    ResponseGraphAxes {
+        horizontal: vec![
+            (0.0, "20".into()),
+            (freq_to_x(100.0), "100".into()),
+            (freq_to_x(1_000.0), "1k".into()),
+            (freq_to_x(5_000.0), "5k".into()),
+            (1.0, "20k".into()),
+        ],
+        vertical: vec![
+            (1.0, "0 db".into()),
+            (0.75, "-12".into()),
+            (0.5, "-24".into()),
+            (0.25, "-36".into()),
+            (0.0, "-48".into()),
+        ],
+        // Leave one character of clearance for the handle at 20 kHz.
+        right: vec![
+            (1.0, " 9 oct".into()),
+            (bw_to_y(7.0), " 7".into()),
+            (bw_to_y(5.0), " 5".into()),
+            (bw_to_y(3.0), " 3".into()),
+            (0.0, " 0.5".into()),
+        ],
+    }
 }
 
 fn effective_float(
@@ -281,6 +309,98 @@ fn preview(
     )
 }
 
+// Paint in the graph's plot coordinates so the tint follows the actual filter,
+// including live modulation. The graph still owns the handles and all input.
+fn passband(
+    graph: Entity<ResponseGraph>,
+    response: OverdriveFilterResponse,
+    accent: u32,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, cx| {
+            let graph = graph.read(cx);
+            let Some(plot) = graph.plot_bounds() else {
+                return;
+            };
+            let (points, color) = graph
+                .live()
+                .map_or((response.points.as_slice(), accent), |live| {
+                    (live.primary.as_slice(), live.color)
+                });
+            let mut fill = gpui::PathBuilder::fill();
+            fill.move_to(plot.bottom_left());
+            for &[x, y] in points {
+                fill.line_to(point(
+                    plot.left() + plot.size.width * x,
+                    plot.bottom() - plot.size.height * y,
+                ));
+            }
+            fill.line_to(plot.bottom_right());
+            fill.close();
+            if let Ok(path) = fill.build() {
+                let ink = Hsla::from(rgb(color));
+                window.paint_path(
+                    path,
+                    gpui::linear_gradient(
+                        180.0,
+                        gpui::linear_color_stop(ink.opacity(0.24), 0.0),
+                        gpui::linear_color_stop(ink.opacity(0.025), 1.0),
+                    ),
+                );
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn grab_ring(device: DeviceId, graph: Entity<ResponseGraph>, color: u32) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .debug_selector(move || format!("overdrive-grab-{}", device.value()))
+        .with_animation(
+            ("overdrive-grab", device.value()),
+            Animation::new(Duration::from_millis(150)).with_easing(gpui::ease_out_quint()),
+            move |layer, progress| {
+                let graph = graph.clone();
+                layer.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, window, cx| {
+                            let graph = graph.read(cx);
+                            let (Some(plot), Some([x, y])) =
+                                (graph.plot_bounds(), graph.node_position(1))
+                            else {
+                                return;
+                            };
+                            let center = point(
+                                plot.left() + plot.size.width * x,
+                                plot.bottom() - plot.size.height * y,
+                            );
+                            let radius = px(4.5 + 2.0 * progress);
+                            let ink = Hsla::from(rgb(color));
+                            window.paint_quad(gpui::quad(
+                                gpui::Bounds::centered_at(
+                                    center,
+                                    gpui::size(radius * 2.0, radius * 2.0),
+                                ),
+                                radius,
+                                ink.opacity(0.12),
+                                px(1.0),
+                                ink.opacity(0.85 - 0.35 * progress),
+                                Default::default(),
+                            ));
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            },
+        )
+}
+
 fn graph_entity(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -301,6 +421,7 @@ fn graph_entity(
     };
     let freq = effective_float(view, device, device_view, FREQUENCY, 1_250.0);
     let bw = effective_float(view, device, device_view, BANDWIDTH, 6.5);
+    let [x, y] = [freq_to_x(freq), bw_to_y(bw)];
     let points: Vec<[f32; 2]> = response.points.to_vec();
     let model = ResponseGraphModel {
         primary: points.clone(),
@@ -309,9 +430,9 @@ fn graph_entity(
         input_analyzer: None,
         analyzer_peak: None,
         nodes: vec![ResponseGraphNode {
-            accent: Some(style.accent),
+            accent: Some(style.text),
             id: 1,
-            position: [freq_to_x(freq), bw_to_y(bw)],
+            position: [x, y],
             enabled: true,
             selected: true,
         }],
@@ -330,6 +451,7 @@ fn graph_entity(
                 );
                 graph.set_editable(true, graph_cx);
                 graph.set_tab_navigation(true, graph_cx);
+                let _ = graph.set_axes(Some(filter_axes()), graph_cx);
                 graph
             });
             let subscription = cx.subscribe(
@@ -347,8 +469,26 @@ fn graph_entity(
         })
         .entity
         .clone();
-    entity.update(cx, |graph, cx| {
+    let mapped = modulators::affected_parameters(view, device)
+        .iter()
+        .any(|id| PARAMETERS.contains(id));
+    let dragging = entity.update(cx, |graph, cx| {
         let _ = graph.set_model(model, style, cx);
+        graph.set_highlighted_nodes(
+            if mapped { vec![1] } else { Vec::new() },
+            modulators::affected_color(&*cx),
+            cx,
+        );
+        let dragging = graph.is_dragging();
+        let _ = graph.set_references(
+            vec![ResponseGraphReference {
+                points: [[x, 0.0], [x, y], [1.0, y]].into(),
+                color: style.text,
+                opacity: if dragging { 0.85 } else { 0.42 },
+            }],
+            cx,
+        );
+        dragging
     });
     let rate = view
         .state
@@ -367,7 +507,14 @@ fn graph_entity(
             Some((response.points.to_vec(), vec![(1, node)]))
         },
     );
-    container = container.relative().child(entity).children(follower);
+    container = container
+        .relative()
+        .child(entity.clone())
+        .child(passband(entity.clone(), response, style.accent))
+        .when(dragging, |layer| {
+            layer.child(grab_ring(device, entity, style.text))
+        })
+        .children(follower);
     container
 }
 
@@ -385,95 +532,84 @@ pub(super) fn render_body(
         class: NativeDeviceClass::Effect,
         type_id: device_view.type_id,
     };
-    let mut control = |id, presentation, label: Option<&'static str>| {
-        device_view
+    let style = theme::device_style(active_theme, theme::DeviceStyleRole::Control);
+    let mut field = |id, label: &'static str| {
+        let Some(parameter) = device_view
             .parameters
             .iter()
             .find(|p| p.descriptor.id == id)
-            .map(|parameter| {
-                parameter_control_with_presentation(
-                    view,
-                    cx,
+        else {
+            return div().child(theme::text("unsupported"));
+        };
+        let (presentation, codec) = match id {
+            FREQUENCY => (
+                ControlPresentation::InlineValue,
+                Some(NumericDisplayCodec::Hertz),
+            ),
+            // Use the descriptor's octave unit for both display and text entry.
+            BANDWIDTH => (ControlPresentation::InlineValue, None),
+            _ => (
+                ControlPresentation::FilledSlider,
+                Some(NumericDisplayCodec::Percent),
+            ),
+        };
+        let control = parameter_control_with_presentation(
+            view,
+            cx,
+            device,
+            identity,
+            parameter,
+            presentation,
+            ControlText {
+                label: Some(label),
+                codec,
+            },
+        );
+        if presentation == ControlPresentation::InlineValue
+            && let Some(ParameterControl::Float { entity, .. }) =
+                view.device_panel.controls.get(&ParameterKey {
                     device,
-                    identity,
-                    parameter,
-                    presentation,
-                    ControlText {
-                        label,
-                        codec: if id == FREQUENCY {
-                            Some(NumericDisplayCodec::Hertz)
-                        } else if [DRIVE, TONE, DYNAMICS, WET].contains(&id) {
-                            Some(NumericDisplayCodec::Percent)
-                        } else {
-                            Some(NumericDisplayCodec::Number)
-                        },
-                    },
-                )
-            })
-            .unwrap_or_else(|| div().child(theme::text("unsupported")))
+                    parameter: id,
+                })
+        {
+            entity.update(cx, |control, cx| {
+                let _ = control.set_inline_value_width(FIELD_WIDTH, cx);
+            });
+        }
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .text_size(px(9.0))
+            .text_color(rgb(style.muted))
+            .child(theme::text(label))
+            .child(control.w(px(FIELD_WIDTH)).flex_shrink_0())
     };
-    let toolbar = crate::device_composition::control_row(active_theme)
-        .h(px(22.0))
-        .flex_shrink_0()
-        .justify_between()
-        .child(field(
-            "freq",
-            control(FREQUENCY, ControlPresentation::InlineValue, None),
-        ))
-        .child(field(
-            "bw",
-            control(BANDWIDTH, ControlPresentation::InlineValue, None),
-        ));
-    let left = div()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .flex()
+    let row = |left: Div, right: Div| {
+        div()
+            .flex()
+            .w_full()
+            .items_center()
+            .gap(px(8.0))
+            .child(left.w(px(106.0)).flex_shrink_0())
+            .child(right.flex_1())
+    };
+    let controls = device_composition::control_row(active_theme)
         .flex_col()
-        .gap(px(3.0))
-        .child(crate::device_composition::plot(active_theme, graph))
-        .child(toolbar);
-    let top_dials = div()
-        .flex()
-        .justify_around()
-        .gap(px(DIAL_GAP))
-        .child(control(DRIVE, ControlPresentation::MicroDial, None))
-        .child(control(TONE, ControlPresentation::MicroDial, None));
-    let bottom_dials = div()
-        .flex()
-        .justify_around()
-        .gap(px(DIAL_GAP))
-        .child(control(
-            DYNAMICS,
-            ControlPresentation::MicroDial,
-            Some("dyn"),
-        ))
-        .child(control(WET, ControlPresentation::MicroDial, Some("mix")));
-    let right = crate::device_composition::dense_rail(
-        active_theme,
-        crate::device_composition::rail_column()
-            .justify_center()
-            .gap(px(6.0))
-            .child(top_dials)
-            .child(bottom_dials),
-    )
-    .w(px(DIAL_RAIL_WIDTH))
-    .flex_shrink_0();
-    crate::device_composition::split_body(active_theme, left, right)
+        .flex_shrink_0()
         .py(px(3.0))
+        .gap(px(2.0))
+        .child(row(field(FREQUENCY, "freq"), field(BANDWIDTH, "width")))
+        .child(row(field(DRIVE, "drive"), field(TONE, "tone")))
+        .child(row(field(DYNAMICS, "dynamics"), field(DRY_WET, "mix")));
+    device_composition::body(active_theme)
+        .flex_col()
+        .py(px(3.0))
+        .gap(px(3.0))
+        .child(device_composition::plot(active_theme, graph))
+        .child(controls)
         .id(ElementId::Name(
             format!("device-body-{}", device.value()).into(),
         ))
         .debug_selector(move || format!("device-body-{}", device.value()))
-}
-
-fn field(label: &'static str, control: Div) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(2.0))
-        .text_size(px(8.0))
-        .child(theme::text(label))
-        .child(control)
 }
