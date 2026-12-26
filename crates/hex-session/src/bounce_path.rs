@@ -43,12 +43,20 @@ impl BouncePaths {
 /// Prefer the authored name and make room for repeated collections. The
 /// exporter still enforces create-new publication if another writer races.
 pub(crate) fn sample_wav(directory: &Path, name: &str) -> Result<PathBuf, String> {
+    available_path(directory, name, "wav")
+}
+
+pub(crate) fn available_path(
+    directory: &Path,
+    name: &str,
+    extension: &str,
+) -> Result<PathBuf, String> {
     let label = file_label(name);
     for number in 1..=1_000 {
         let path = if number == 1 {
-            directory.join(format!("{label}.wav"))
+            directory.join(format!("{label}.{extension}"))
         } else {
-            directory.join(format!("{label} {number}.wav"))
+            directory.join(format!("{label} {number}.{extension}"))
         };
         match path.symlink_metadata() {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(path),
