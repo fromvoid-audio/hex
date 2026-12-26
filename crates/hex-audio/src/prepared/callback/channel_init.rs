@@ -236,6 +236,10 @@ pub(crate) fn channel_with_interface_and_buffer(
 impl Callback {
     /// Attach a control-created lock-free DSP wave worker pool before callback exposure.
     pub fn attach_worker_pool_on_control(&mut self, pool: crate::worker_pool::AudioWorkerPool) {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        self.plugins
+            .native_sources_mut()
+            .attach_callback_wave(pool.callback_wave.clone());
         self.transport.set_wave_pool(Some(pool));
     }
 
