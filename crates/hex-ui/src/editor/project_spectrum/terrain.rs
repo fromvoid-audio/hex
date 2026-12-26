@@ -11,7 +11,10 @@ use std::{
 };
 
 mod analysis;
+mod gain;
+mod gain_drag;
 mod geometry;
+mod highlights;
 mod history;
 mod panel;
 mod raster;
@@ -48,9 +51,24 @@ pub(super) struct Terrain {
     floating: Option<Floating>,
     focus: Focus,
     pan: [f32; 2],
+    pan_mode: bool,
     wheel_save: Option<gpui::Task<()>>,
     drag: Option<Drag>,
+    gain_drag: Option<gain::GainDrag>,
     hover: Option<(usize, Point<Pixels>)>,
+    legend: Vec<TrackLabel>,
+    legend_key: Option<(
+        u64,
+        crate::editor::selection::TrackSelection,
+        hex_preferences::ThemePreferences,
+    )>,
+}
+
+#[derive(PartialEq)]
+struct TrackLabel {
+    id: hex_project::TrackId,
+    name: SharedString,
+    color: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -131,6 +149,7 @@ impl EditorView {
                 terrain.prefs.enabled = enabled;
                 terrain.save(cx);
                 terrain.drag = None;
+                terrain.cancel_gain(cx);
                 terrain.hover = None;
                 cx.notify();
             });
@@ -179,8 +198,14 @@ impl EditorView {
                     terrain.tick(self, cx);
                     detached && !terrain.frozen && terrain.transport.is_some()
                 });
-            } else if view.read(cx).transport.is_some() || view.read(cx).busy {
-                view.update(cx, |terrain, _| terrain.suspend());
+            } else if view.read(cx).transport.is_some()
+                || view.read(cx).busy
+                || view.read(cx).gain_drag.is_some()
+            {
+                view.update(cx, |terrain, cx| {
+                    terrain.cancel_gain(cx);
+                    terrain.suspend();
+                });
             }
         }
         false
@@ -231,9 +256,13 @@ impl Terrain {
             floating: None,
             focus: Focus::All,
             pan: [0.; 2],
+            pan_mode: false,
             wheel_save: None,
             drag: None,
+            gain_drag: None,
             hover: None,
+            legend: Vec::new(),
+            legend_key: None,
         }
     }
 
@@ -302,7 +331,60 @@ impl Terrain {
         }
     }
 
+    fn sync_selection(&mut self, editor: &EditorView, cx: &mut Context<Self>) {
+        let theme = theme::ActiveTheme::get(cx);
+        let selection = &editor.tracks.selection;
+        let revision = editor.state.as_ref().map_or(0, |s| s.revision);
+        if self
+            .legend_key
+            .as_ref()
+            .is_some_and(|(rev, tracks, palette)| {
+                *rev == revision && tracks == selection && *palette == theme.preferences()
+            })
+        {
+            return;
+        }
+        self.legend_key = Some((revision, selection.clone(), theme.preferences()));
+        let mut legend: Vec<_> = editor
+            .state
+            .iter()
+            .flat_map(|state| state.project.tracks())
+            .filter(|t| selection.contains(t.id()))
+            .map(|t| TrackLabel {
+                id: t.id(),
+                name: theme::text(hex_session::service::text::verbatim(t.name())),
+                color: theme::element_colors(theme, t.color()).accent,
+            })
+            .collect();
+        legend.sort_unstable_by_key(|t| t.id.value());
+        if legend == self.legend {
+            return;
+        }
+        let pane = &mut self.panes[1];
+        if !legend
+            .iter()
+            .map(|t| t.id)
+            .eq(self.legend.iter().map(|t| t.id))
+        {
+            for slice in &mut pane.surface.columns {
+                slice.activity = Default::default();
+            }
+            pane.surface.spotlight = None;
+        }
+        pane.surface.colors = legend.iter().map(|t| (t.id.value(), t.color)).collect();
+        self.legend = legend;
+        pane.invalidate_picture(cx);
+        cx.notify();
+    }
+
     fn tick(&mut self, editor: &EditorView, cx: &mut Context<Self>) {
+        if self
+            .gain_drag
+            .as_ref()
+            .is_some_and(|drag| !drag.current(editor))
+        {
+            self.cancel_gain(cx);
+        }
         let source = &editor.device_panel.reference_player;
         let audio = editor.audio.as_ref();
         let rate = audio.map_or_else(
@@ -337,6 +419,7 @@ impl Terrain {
             self.frozen = false;
             if changed {
                 self.suspend();
+                self.legend_key = None;
                 let stream = Stream::new(rate);
                 self.delay_ms =
                     (stream.analyzer.margin as f64 * 1_000. / f64::from(rate)).round() as u32;
@@ -357,6 +440,7 @@ impl Terrain {
         if self.frozen {
             return;
         }
+        self.sync_selection(editor, cx);
         let status = editor.audio_status();
         let transport = status
             .filter(|s| s.playing.load(Acquire) && !s.stream_buffering.load(Acquire))
@@ -380,10 +464,11 @@ impl Terrain {
         let Some(stream) = self.stream.as_mut() else {
             return;
         };
-        let reset = self
+        let (reset, layers) = self
             .tap
             .as_ref()
-            .is_some_and(|tap| tap.drain(&mut stream.incoming));
+            .map(|tap| tap.drain_layers(&mut stream.incoming))
+            .unwrap_or_default();
         let received_mix = !stream.incoming.is_empty();
         let observed_at = Instant::now();
         let hop = stream.analyzer.hop;
@@ -408,7 +493,7 @@ impl Terrain {
             .filter(|new| Some(*new) != self.excerpt)
             .zip(reference)
             .map(|(range, pcm)| (range, Arc::clone(pcm), range.overlap(self.excerpt, hop)));
-        if ref_job.is_none() && !received_mix {
+        if ref_job.is_none() && !received_mix && layers.is_none() {
             return;
         }
         let Some(mut stream) = self.stream.take() else {
@@ -416,21 +501,38 @@ impl Terrain {
         };
         self.busy = true;
         let epoch = self.epoch;
+        let ids: Vec<_> = self.legend.iter().map(|t| t.id.value()).collect();
         let media = self.reference.clone();
         // One in-flight batch. The output subscription absorbs short stalls
         // and reports discontinuities if this work ever falls behind.
         cx.spawn(async move |this, cx| {
-            let (stream, mix, reference) = cx
+            let (stream, mix, reference, ids) = cx
                 .background_executor()
                 .spawn(async move {
-                    let mix = stream.advance(reset);
+                    stream.highlights.prepare(&ids, reset);
+                    if let Some(layers) = layers {
+                        for (id, center, frame) in layers.tracks() {
+                            stream.highlights.measure(
+                                id,
+                                center,
+                                frame,
+                                stream.analyzer.upper,
+                                hop,
+                            );
+                        }
+                    }
+                    let mix = stream
+                        .advance(reset)
+                        .into_iter()
+                        .map(|column| (column, stream.highlights.advance()))
+                        .collect::<Vec<_>>();
                     let reference = ref_job.map(|(range, pcm, skip)| {
                         let columns = (skip..range.count)
                             .map(|i| stream.analyzer.measure(pcm.frames(), range.start + i * hop))
                             .collect::<Vec<_>>();
                         (range, skip, columns)
                     });
-                    (stream, mix, reference)
+                    (stream, mix, reference, ids)
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -480,8 +582,13 @@ impl Terrain {
                     }
                     pane.scroll.advance(mix.len(), phase, observed_at);
                     if !mix.is_empty() {
-                        for column in mix {
-                            pane.surface.push(column);
+                        let current = view.legend.iter().map(|t| t.id.value()).eq(ids);
+                        for (column, activity) in mix {
+                            if current {
+                                pane.surface.push_mix(column, activity);
+                            } else {
+                                pane.surface.push(column);
+                            }
                         }
                         pane.changed();
                     }

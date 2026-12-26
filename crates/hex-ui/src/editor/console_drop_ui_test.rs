@@ -2174,6 +2174,10 @@ fn console_clip_menu_picks_the_following_clip_and_its_passes(cx: &mut TestAppCon
     let steps = [
         ("answer · second", rule(1, named)),
         ("after 2 passes", rule(2, named)),
+        (
+            "another random clip from the pool",
+            rule(2, ClipFollowTarget::Pool { repeat: false }),
+        ),
         ("next clip on the track", rule(2, ClipFollowTarget::Next)),
         ("do not follow", None),
     ];

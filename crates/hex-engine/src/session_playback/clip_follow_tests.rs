@@ -396,3 +396,95 @@ fn stream_demand_covers_the_clip_that_follows() {
         .unwrap();
     assert!(extents.iter().any(|extent| extent.source == next));
 }
+
+fn pool(fixture: &mut Fixture, members: &[usize], repeat: bool) {
+    for &index in members {
+        let clip = fixture.clips[index];
+        follow(
+            &mut fixture.editor,
+            clip,
+            1,
+            ClipFollowTarget::Pool { repeat },
+        );
+    }
+}
+
+#[test]
+fn a_pool_plays_only_its_members_and_no_clip_twice_in_a_row() {
+    let mut fixture = fixture();
+    pool(&mut fixture, &[0, 1, 2], false);
+    let mut playback = fixture.playing();
+    let found = starts(&mut playback, 60_000);
+    let length = |clip| LENGTHS[fixture.clips.iter().position(|id| *id == clip).unwrap()];
+    let mut due = LENGTHS[0];
+    let mut held = fixture.clips[0];
+    for &(frame, clip) in &found {
+        // Each start is a new clip, right where the pass of the last one ended.
+        assert_eq!(frame, due);
+        held = clip.unwrap();
+        due += length(held);
+    }
+    assert!(due > 60_000 - LENGTHS[1], "{held:?} follows on too");
+    for clip in fixture.clips {
+        let plays = found.iter().filter(|(_, next)| *next == Some(clip));
+        assert!(plays.count() > found.len() / 6, "{found:?}");
+    }
+    assert_eq!(playing_clip(&playback, 1), Some(fixture.other));
+
+    // The same start gives the same choices; the next run differs.
+    assert_eq!(starts(&mut fixture.playing(), 60_000), found);
+    playback.apply(SessionPlaybackCommand::Stop).unwrap();
+    let launch = SessionPlaybackCommand::LaunchScene {
+        scene: fixture.scenes[0],
+        quantization: LaunchQuantization::Immediate,
+    };
+    playback.apply(launch).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    assert_ne!(starts(&mut playback, 60_000), found);
+}
+
+#[test]
+fn a_pool_picks_the_same_clips_in_every_block_size() {
+    let mut fixture = fixture();
+    pool(&mut fixture, &[0, 1, 2], true);
+    let render = |size: usize| -> Vec<Frame> {
+        let mut playback = fixture.playing();
+        let mut output = vec![[0.0; 2]; 30_000];
+        for block in output.chunks_mut(size) {
+            playback.render(block).unwrap();
+        }
+        output
+    };
+    let whole = render(4_096);
+    for size in [1, 113, 512] {
+        assert!(render(size) == whole, "blocks of {size}");
+    }
+}
+
+#[test]
+fn clips_outside_the_pool_never_start_and_a_lone_member_keeps_looping() {
+    let mut fixture = fixture();
+    pool(&mut fixture, &[0, 2], false);
+    let [_, b, c] = fixture.clips;
+    let mut playback = fixture.playing();
+    let found = starts(&mut playback, 20_000);
+    assert!(found.len() > 10);
+    assert!(found.iter().all(|(_, clip)| *clip != Some(b)));
+
+    // Muting the other member leaves nothing to start.
+    let mute = ClipCommand::SetClipActive {
+        clip: c,
+        active: false,
+    };
+    run(&mut fixture.editor, mute);
+    assert_eq!(starts(&mut fixture.playing(), 5_000), []);
+    // A launch outside the pool ends the random series.
+    let mut playback = fixture.playing();
+    let launch = SessionPlaybackCommand::LaunchClip {
+        clip: b,
+        quantization: LaunchQuantization::Immediate,
+    };
+    playback.apply(launch).unwrap();
+    advance(&mut playback, 10_000);
+    assert_eq!(playing_clip(&playback, 0), Some(b));
+}

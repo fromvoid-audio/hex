@@ -33,6 +33,20 @@ pub(super) struct Pane {
 }
 
 impl Pane {
+    fn pick(&self, pos: Point<Pixels>, dx: f32, dy: f32) -> Option<(f32, f32)> {
+        let bounds = self.bounds.get()?;
+        let pic = self.picture.as_ref()?;
+        let x = f32::from(pos.x - bounds.left()) / f32::from(bounds.size.width) - dx;
+        let y = f32::from(pos.y - bounds.top()) / f32::from(bounds.size.height) - dy;
+        if !(0.0..1.0).contains(&x) || !(0.0..1.0).contains(&y) {
+            return None;
+        }
+        pic.raster.pick(
+            (x * pic.raster.width as f32) as usize,
+            (y * pic.raster.height as f32) as usize,
+        )
+    }
+
     pub fn new() -> Self {
         Self {
             surface: Surface::new(16_000.),
@@ -54,6 +68,9 @@ impl Pane {
     pub fn clear(&mut self, cx: &mut App) {
         self.surface.columns.clear();
         self.scroll = Scroll::default();
+        self.invalidate_picture(cx);
+    }
+    pub fn invalidate_picture(&mut self, cx: &mut App) {
         self.changed();
         self.cleared = self.revision;
         self.discard(cx);
@@ -185,6 +202,7 @@ impl Terrain {
         } else {
             (0., 0.)
         };
+        let drag = (i == 1 && self.gain_drag.is_some()).then(|| cx.weak_entity());
         let background = canvas(
             move |bounds, window, _| {
                 if cell.replace(Some(bounds)) != Some(bounds) {
@@ -194,6 +212,23 @@ impl Terrain {
                 }
             },
             move |mut bounds, _, window, _| {
+                if let Some(view) = drag {
+                    // Keep the original target when the pointer leaves either pane.
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                        if phase.capture() {
+                            let _ = view.update(cx, |terrain, cx| {
+                                if terrain.gain_drag.is_some() {
+                                    if event.pressed_button == Some(MouseButton::Left) {
+                                        terrain.move_gain(event.position.y, cx);
+                                    } else {
+                                        terrain.finish_gain(false, cx);
+                                    }
+                                    cx.stop_propagation();
+                                }
+                            });
+                        }
+                    });
+                }
                 if let Some(image) = image {
                     bounds.origin.x += bounds.size.width * dx;
                     bounds.origin.y += bounds.size.height * dy;
@@ -212,7 +247,13 @@ impl Terrain {
             .relative()
             .overflow_hidden()
             .bg(rgb(style.background))
-            .cursor(CursorStyle::Crosshair)
+            .cursor(if self.drag.is_some_and(|drag| drag.pan) {
+                CursorStyle::ClosedHand
+            } else if self.pan_mode {
+                CursorStyle::OpenHand
+            } else {
+                CursorStyle::Crosshair
+            })
             .child(background);
         let name = if i == 0 {
             if self.follow {
@@ -234,16 +275,19 @@ impl Terrain {
         if let (Some(pic), Some(bounds)) = (&pane.picture, pane.bounds.get()) {
             let w = f32::from(bounds.size.width);
             let h = f32::from(bounds.size.height);
-            if let Some((_, pos)) = self.hover.filter(|(index, _)| *index == i) {
-                let x = f32::from(pos.x - bounds.left()) / w - dx;
-                let y = f32::from(pos.y - bounds.top()) / h - dy;
-                if let Some((t, f)) = pic.raster.pick(
-                    (x * pic.raster.width as f32) as usize,
-                    (y * pic.raster.height as f32) as usize,
-                ) && let Some((frame, hz, db)) = pic.surface.read(t, f, pic.key.count)
+            if let Some((_, pos)) = self.hover.filter(|(index, _)| *index == i)
+                && let Some((t, f)) = pane.pick(pos, dx, dy)
+                && let Some((frame, hz, db)) = pic.surface.read(t, f, pic.key.count)
+            {
+                let seconds = pic.start + frame as f64 * pic.hop;
+                label = format!("{name}    {seconds:.3} s   {hz:.2} hz   {db:.2} dbfs raw");
+                if let Some(id) = pic.surface.track_at(t, f, pic.key.count)
+                    && let Some(track) = self.legend.iter().find(|t| t.id.value() == id)
                 {
-                    let seconds = pic.start + frame as f64 * pic.hop;
-                    label = format!("{name}    {seconds:.3} s   {hz:.2} hz   {db:.2} dbfs raw");
+                    label = format!("{} · {label}", track.name);
+                    if self.can_drag_gain() {
+                        area = area.cursor(CursorStyle::ResizeUpDown);
+                    }
                 }
             }
             let difference = if i == 1 {
@@ -267,7 +311,12 @@ impl Terrain {
                 let mut tick = |axis, at, text: String| {
                     let (left, top) = pic.raster.label(axis, at, w, h);
                     if left < 0.
-                        || top < 18.
+                        || top
+                            < if i == 1 && !self.legend.is_empty() {
+                                38.
+                            } else {
+                                18.
+                            }
                         || top > h - 11.
                         || (difference.is_some() && left < 200. && top > h - 28.)
                         || left > w - 38.
@@ -347,6 +396,68 @@ impl Terrain {
                     .child(theme::text(message)),
             );
         }
+        if i == 1 && !self.legend.is_empty() {
+            let mut strip = div()
+                .id("terrain-selection")
+                .debug_selector(|| "terrain-selection".into())
+                .absolute()
+                .left(px(8.))
+                .right(px(8.))
+                .top(px(18.))
+                .h(px(18.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .overflow_x_scroll()
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
+            for (index, track) in self.legend.iter().enumerate() {
+                let id = track.id.value();
+                let target = track.id;
+                let caption = self
+                    .gain_drag
+                    .as_ref()
+                    .and_then(|drag| drag.readout(target))
+                    .map_or_else(
+                        || track.name.clone(),
+                        |value| format!("{}  {value}", track.name).into(),
+                    );
+                strip = strip.child(
+                    div()
+                        .id(("terrain-track", index))
+                        .debug_selector(move || format!("terrain-track-{id}"))
+                        .px(px(5.))
+                        .h(px(17.))
+                        .line_height(px(17.))
+                        .whitespace_nowrap()
+                        .flex_shrink_0()
+                        .bg(rgb(style.background))
+                        .text_color(rgb(track.color))
+                        .when(self.can_drag_gain(), |chip| {
+                            chip.cursor(CursorStyle::ResizeUpDown)
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                                if !event.modifiers.shift && view.can_drag_gain() {
+                                    view.press_gain(target, event.position.y, window, cx);
+                                    cx.stop_propagation();
+                                }
+                            }),
+                        )
+                        .hover(move |s| s.bg(rgb(style.raised)))
+                        .on_hover(cx.listener(move |view, over: &bool, _, cx| {
+                            let pane = &mut view.panes[1];
+                            if *over || pane.surface.spotlight == Some(id) {
+                                pane.surface.spotlight = over.then_some(id);
+                                pane.changed();
+                                cx.notify();
+                            }
+                        }))
+                        .child(caption),
+                );
+            }
+            area = area.child(strip);
+        }
         area.child(
             div()
                 .absolute()
@@ -364,7 +475,8 @@ impl Terrain {
                 ScrollDelta::Lines(d) => d.y,
                 ScrollDelta::Pixels(d) => f32::from(d.y) / 16.,
             };
-            if !lines.is_finite() || lines == 0. || view.drag.is_some() {
+            if !lines.is_finite() || lines == 0. || view.drag.is_some() || view.gain_drag.is_some()
+            {
                 return;
             }
             let anchor = [
@@ -386,6 +498,14 @@ impl Terrain {
             }
         }))
         .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
+            if view.gain_drag.is_some() {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    view.move_gain(event.position.y, cx);
+                } else {
+                    view.finish_gain(false, cx);
+                }
+                return;
+            }
             if let Some(Drag {
                 origin,
                 camera,
@@ -423,12 +543,25 @@ impl Terrain {
         }))
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|view, event: &MouseDownEvent, _, cx| {
+            cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                if i == 1
+                    && !event.modifiers.shift
+                    && view.can_drag_gain()
+                    && let Some(pic) = view.panes[1].picture.as_ref()
+                    && let Some((x, y)) = view.panes[1].pick(event.position, dx, dy)
+                    && let Some(id) = pic.surface.track_at(x, y, pic.key.count)
+                    && let Some(track) = view.legend.iter().find(|t| t.id.value() == id)
+                {
+                    view.press_gain(track.id, event.position.y, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 view.drag = Some(Drag {
                     origin: event.position,
                     camera: view.camera(),
-                    pan: event.modifiers.shift,
+                    pan: view.pan_mode || event.modifiers.shift,
                 });
+                cx.notify();
                 cx.stop_propagation();
             }),
         )
@@ -524,6 +657,18 @@ impl Terrain {
                     .px_1()
                     .text_color(rgb(style.accent))
                     .child(theme::text("terrain")),
+            )
+            .child(
+                button(
+                    "terrain-pan",
+                    "pan".into(),
+                    "drag either surface to pan · click again to return to orbit",
+                    self.pan_mode,
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.pan_mode = !view.pan_mode;
+                    cx.notify();
+                })),
             )
             .child(
                 button(
@@ -697,6 +842,7 @@ impl Terrain {
                         }
                         "terrain-freeze" => {
                             v.frozen = !v.frozen;
+                            v.cancel_gain(cx);
                             v.suspend();
                         }
                         "terrain-mono" => {
@@ -729,6 +875,7 @@ impl Terrain {
                             v.prefs.pitch = c.pitch;
                             v.prefs.zoom = c.zoom;
                             v.pan = c.pan;
+                            v.pan_mode = false;
                             v.focus = Focus::All;
                         }
                         "terrain-zoom" => v.zoom_at([0.5, 0.5], v.prefs.zoom + step * 0.1),
@@ -792,8 +939,13 @@ impl Render for Terrain {
         }
         let end_drag =
             |view: &mut Self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
+                if view.finish_gain(true, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if view.drag.take().is_some() {
                     view.save(cx);
+                    cx.notify();
                 }
             };
         div()

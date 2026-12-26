@@ -24,6 +24,7 @@ use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::atomic::Ordering::Acq
 pub(super) mod tests;
 
 mod controls;
+pub(super) use controls::apply_track_fader;
 #[derive(Default)]
 pub(super) struct Controls {
     generation: u64,

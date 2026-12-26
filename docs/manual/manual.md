@@ -161,6 +161,7 @@ drag the bottom edge of a header to resize a track. hold `option` to resize all 
 
 - `\` mutes the selected tracks.
 - `s` solos the selected tracks and releases other solos. `shift+s` adds to the current solos.
+- the selection stays available from other panels and the separate terrain window. typing, playing notes, snapping an automation point and blocking dialogs take priority over solo.
 - `shift+option+s` locks a solo so it stays on, and `option+s` clears the regular ones.
 
 if a track makes no sound, right-click its header and choose **why is this track silent?** to list the likely causes.
@@ -312,6 +313,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - launches wait for the launch quantization in the toolbar.
 - a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.
 - right-click a clip and choose **follow with…** to pick the clip on its track that plays next. open the menu again to set how many passes a looping clip plays first. the clip shows ↓ and the number of passes. launching or stopping something on that track cancels the wait.
+- to vary a part, choose **follow with…** and **random clip from the pool** on several clips of one track. these clips form the pool, and only they are picked. choose **another random clip from the pool** to never hear the same clip twice in a row. clips in the pool show ? after the number of passes. muted clips are left out.
 - a playing clip shows its position as a line along the bottom and counts finished repeats, such as ×3. a clip waiting to launch counts down the beats, such as -2.
 - click **+▶** in the console toolbar to save the clips playing now as a new scene. the copies are independent. stopped tracks stop when you launch it, and tracks playing the arrangement keep doing so.
 - click **●** in the console toolbar to record a jam. every launch and stop that you hear while playing is written into the arrangement at that time when you click **●** again or stop playback. click **×** to drop the recording instead. if that would replace arrangement clips, hex shows how many and waits for **✓** to write it or **×** to discard it. stopped tracks clear the arrangement while recording, tracks playing the arrangement stay as they are, and one undo takes everything back. mixer and device moves are not recorded.
@@ -535,8 +537,10 @@ click **terrain** beside the spectrum to compare how a sound changes over time. 
 
 - turn **follow** off to hold a reference passage while the mix keeps moving. **freeze** holds both displays while you listen.
 - choose **sub**, **body**, **mids** or **highs** to look closer at one range. **all** brings the whole spectrum back.
-- hover over either surface to read time, frequency and level. drag to rotate, `shift`-drag to pan and scroll to zoom. **reset** restores the view and frequency range.
+- hover over either surface to read time, frequency and level. scroll to zoom. turn on **pan** and drag either surface to move both views together, even over a highlighted track. turn **pan** off to rotate or adjust gain again. **reset** restores the view and frequency range and turns **pan** off.
 - switch between **crest** and **shaded** to highlight peaks or see the shape between them.
+- select tracks to see their measured activity in **b**. the surface height still shows the whole mix. where tracks overlap, the strongest one supplies the color. hover a name to trace just that track. a group and its members can carry the same sound, so their highlights can overlap.
+- drag a highlighted area or its track name up or down to change gain. selected tracks move together as they do in the mixer. release to finish one edit or press `escape` to cancel. drag outside the highlights to rotate. `shift`-drag always moves the camera. **freeze** holds the picture and disables gain dragging.
 - **match rms** lines up the display levels after each side has at least one second of signal. **trim a** adjusts the reference display. neither changes the audio.
 - choose **pop out** to keep terrain beside the spectrum and **dock** to bring it back. click **spectrum** to leave terrain.
 
@@ -971,6 +975,7 @@ a filter with an lfo and an envelope follower.
 ![the pan device.](devices/hex.auto-pan.png){.device}
 
 moves a sound from side to side, or pulses its level.
+compare the two waves to see when each side gets louder. **phase** and **offset** are in degrees. for **amount**, type a fraction such as **0.75** or a percentage such as **75%**.
 
 - **mode**: panning or tremolo.
 - **amount** and **rate**: free or in time with the song.
@@ -982,11 +987,12 @@ moves a sound from side to side, or pulses its level.
 ![the chorus device.](devices/hex.chorus.png){.device}
 
 thickens a sound with slightly detuned copies.
+the two rows show one second of delay movement for the left and right channels. each has two voices. raise **width** to separate the timing of the two channels.
 
 - **rate** and **amount**: speed and depth of the movement.
-- **delay** and **fb**.
+- **delay** sets the center time. **feedback** feeds the delayed sound back in.
 - **width** and **warmth**.
-- **hpf**: keeps the low end clean.
+- **high pass** keeps the low end clean.
 - **mix**: dry against wet.
 
 ## phaser-flanger
@@ -1006,6 +1012,7 @@ sweeping comb and notch effects. in **phaser**, the line marks the center and th
 ![the shifter device.](devices/hex.shifter.png){.device}
 
 changes pitch, shifts frequencies or ring modulates.
+the **l** and **r** traces show the lfo depth on each channel. with **amount** at zero, a faint outline shows the selected wave behind the flat traces.
 
 - **mode**: **pitch** transposes, **freq** moves every frequency by the same number of hertz and **ring** multiplies by a tone.
 - **coarse** and **fine**: the amount.
@@ -1727,6 +1734,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 
 - right-click a clip to toggle **loop**. see its position, repeats and launch countdown.
 - choose **follow with…** to play another clip on the same track after a set number of passes.
+- choose **random clip from the pool** in that menu on several clips to vary a part.
 - right-click a console scene to launch the next row after a set number of bars.
 - select time below scene headers on **main** to cut, copy, paste, duplicate, delete, split or move scenes while leaving the music in place.
 - `command`-drag a piano roll note off the grid to see how early or late it starts.

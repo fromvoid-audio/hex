@@ -476,7 +476,8 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::SetClipFollowAction { clip, action } => {
             let passes = action.map_or(0, |action| action.passes());
             let target = action.and_then(|action| match action.target() {
-                hex_project::ClipFollowTarget::Next => None,
+                hex_project::ClipFollowTarget::Next
+                | hex_project::ClipFollowTarget::Pool { .. } => None,
                 hex_project::ClipFollowTarget::Clip(target) => Some(target.value()),
             });
             describe!("set_clip_follow_action"; ["clip" => clip.value(), "passes" => passes, "target" => target]; omitted="")

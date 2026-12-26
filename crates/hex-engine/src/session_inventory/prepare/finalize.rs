@@ -210,7 +210,7 @@ impl PreparedSessionInventory {
                 follow: cell
                     .content()
                     .clip_id()
-                    .and_then(|clip| clip_follows.get(&clip).copied()),
+                    .and_then(|clip| clip_follows.get(&clip).cloned()),
             });
         }
         let mut routed_midi_clips = Vec::new();
