@@ -52,6 +52,14 @@ impl EditorView {
                     self.browser.error_permission_denied = false;
                     self.browser.loading = false;
                 }
+                Err(ScanError::ReadDirectory { source, .. })
+                    if self.browser.section == BrowserSection::Instruments
+                        && source.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    // Devices has no library folder until the first save.
+                    self.browser.listing = None;
+                    self.browser.loading = false;
+                }
                 Err(_)
                     if !matches!(self.browser.section, BrowserSection::Place(_))
                         && request.directory == self.browser.music

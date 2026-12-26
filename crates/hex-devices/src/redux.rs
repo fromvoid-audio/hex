@@ -25,12 +25,14 @@ use hex_lattice_contract::DeviceTypeId;
 mod bindings;
 mod definition;
 mod dsp;
+mod preview;
 mod runtime;
 
 #[cfg(test)]
 mod tests;
 
 pub use definition::{PreparedRedux, REDUX_DEFINITION, ReduxDefinition};
+pub use preview::{CrushPreview, preview};
 pub use runtime::ReduxRuntime;
 
 pub const REDUX_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.redux");

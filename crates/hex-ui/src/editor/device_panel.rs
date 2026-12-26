@@ -60,6 +60,7 @@ mod out_section;
 pub(super) use effect_bus::{EffectBusOwner, select_main, selected_owner};
 mod compressor_panel;
 mod effect_preview;
+mod effect_spectrum;
 mod output_routing;
 pub(super) use compressor_panel::sidechain::drop_track_key;
 mod eq_automation;
@@ -124,10 +125,14 @@ pub(in crate::editor) fn push_live_spectra(
     for preview in view.device_panel.filter_previews.values() {
         updated |= preview.push_spectrum(view, cx);
     }
+    for display in &view.device_panel.frequency_displays {
+        updated |= display.push(view, cx);
+    }
     let needs_root = view.audio_detail.clip_view_open
         && view.device_panel.active
         && view.device_panel.eq_panels.is_empty()
-        && view.device_panel.filter_previews.is_empty();
+        && view.device_panel.filter_previews.is_empty()
+        && view.device_panel.frequency_displays.is_empty();
     (updated, needs_root)
 }
 pub(in crate::editor) fn visible_pad_filter(

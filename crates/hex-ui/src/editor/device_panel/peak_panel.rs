@@ -4,7 +4,9 @@ use super::*;
 use hex_lattice_contract::DeviceTypeId;
 use hex_widgets::CurvePlotGrid;
 
+mod crush;
 mod drum_bus;
+mod frequency;
 mod grain_echo;
 mod tone;
 
@@ -13,8 +15,10 @@ pub(super) const WIDTH: f32 = 344.;
 pub(super) fn width(kind: DeviceTypeId) -> f32 {
     if kind == hex_devices::drum_bus::TYPE_ID {
         drum_bus::WIDTH
-    } else if hex_devices::effect_panel_type(kind) == hex_devices::eq_three::EQ_THREE_TYPE_ID {
-        420.
+    } else if frequency::supports(hex_devices::effect_panel_type(kind)) {
+        frequency::WIDTH
+    } else if hex_devices::effect_panel_type(kind) == hex_devices::redux::REDUX_TYPE_ID {
+        408.
     } else {
         WIDTH
     }
@@ -57,6 +61,7 @@ pub(super) fn render_body(
     cx: &mut Context<EditorView>,
     device: DeviceId,
     metadata: &NativeDeviceView,
+    owner: hex_engine::ProcessorChainOwner,
 ) -> Stateful<Div> {
     let active = theme::ActiveTheme::get(cx);
     let style = theme::device_style(active, theme::DeviceStyleRole::Display);
@@ -71,13 +76,16 @@ pub(super) fn render_body(
     if metadata.type_id == hex_devices::drum_bus::TYPE_ID {
         return drum_bus::render(view, cx, device, metadata, identity);
     }
+    let spectrum =
+        frequency::supports(panel).then(|| frequency::display(view, cx, device, metadata, owner));
     if matches!(
         panel,
         hex_devices::eq_three::EQ_THREE_TYPE_ID | hex_devices::redux::REDUX_TYPE_ID
     ) {
-        return tone::render(view, cx, device, metadata, panel);
+        return tone::render(view, cx, device, metadata, panel, spectrum);
     }
     if !matches!(panel.as_str(), Ok("hex.clipper" | "hex.transient-shaper")) {
+        let guided = spectrum.is_some();
         let parameters = &metadata.parameters;
         let count = parameters.len();
         let columns = if count <= 5 {
@@ -91,7 +99,14 @@ pub(super) fn render_body(
             .items_center()
             .justify_center()
             .gap(px(6.))
-            .children(device_meter::scope_view(view, device, cx));
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .children(spectrum)
+                    .children(device_meter::scope_view(view, device, cx)),
+            );
         for row in parameters.chunks(columns) {
             let controls = row.iter().map(|entry| {
                 let mode = match entry.value {
@@ -107,7 +122,7 @@ pub(super) fn render_body(
                     identity,
                     entry,
                     mode,
-                    ControlText::default(),
+                    frequency::control_text(panel, entry.descriptor.id),
                 );
                 div()
                     .flex()
@@ -115,7 +130,7 @@ pub(super) fn render_body(
                     .items_center()
                     .justify_center()
                     .gap(px(3.))
-                    .w(px(64.))
+                    .w(px(if guided { 464. / columns as f32 } else { 64. }))
                     .when(matches!(entry.value, ParameterValue::Choice(_)), |cell| {
                         cell.child(
                             div()

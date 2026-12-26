@@ -18,9 +18,17 @@ pub enum Selection {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnterTarget {
-    LaunchClip { track: TrackId, clip: ClipId },
+    LaunchClip {
+        track: TrackId,
+        clip: ClipId,
+    },
     StopTrack(TrackId),
     LaunchScene(SceneId),
+    /// The scene's cells inside one group.
+    LaunchGroupScene {
+        group: TrackId,
+        scene: SceneId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,6 +169,19 @@ pub fn resolve_visible_navigation(
     })
 }
 
+/// Whether any track inside `group`, at any depth, has a cell.
+pub fn group_has_cells(
+    project: &Project,
+    hierarchy: &hex_project::TrackHierarchy,
+    group: TrackId,
+    mut has_cell: impl FnMut(TrackId) -> bool,
+) -> bool {
+    hierarchy
+        .row(group)
+        .and_then(|row| project.tracks().get(row.subtree_range()))
+        .is_some_and(|tracks| tracks.iter().any(|track| has_cell(track.id())))
+}
+
 pub fn resolve_enter_target(
     project: &Project,
     selected_cell: Option<(TrackId, SceneId)>,
@@ -170,6 +191,19 @@ pub fn resolve_enter_target(
         if project.track(track).is_none() || !project.scenes().iter().any(|item| item.id() == scene)
         {
             return None;
+        }
+        if project
+            .track(track)
+            .is_some_and(hex_project::Track::is_group)
+        {
+            let hierarchy = project.track_hierarchy().ok()?;
+            let has_cell = |track| project.session_cell(track, scene).is_some();
+            return group_has_cells(project, &hierarchy, track, has_cell).then_some(
+                EnterTarget::LaunchGroupScene {
+                    group: track,
+                    scene,
+                },
+            );
         }
         return match project.session_cell(track, scene)? {
             SessionCellContent::Midi(clip) => Some(EnterTarget::LaunchClip {
@@ -547,6 +581,28 @@ mod tests {
             Some(EnterTarget::LaunchScene(first_scene))
         );
         assert_eq!(resolve_enter_target(&project, None, None), None);
+    }
+
+    #[test]
+    fn enter_on_a_group_launches_only_a_scene_with_cells_inside_it() {
+        let (project, first_track, _, first_scene, second_scene, _, _) = fixture();
+        let mut editor = Editor::new(project, 4).unwrap();
+        let group = hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[first_track]).unwrap(),
+            name: "group".into(),
+        };
+        let Created::Track(group) = editor.execute(Command::from(group)).unwrap() else {
+            panic!("group")
+        };
+        let target = |scene| resolve_enter_target(editor.project(), Some((group, scene)), None);
+        assert_eq!(
+            target(first_scene),
+            Some(EnterTarget::LaunchGroupScene {
+                group,
+                scene: first_scene
+            })
+        );
+        assert_eq!(target(second_scene), None, "the stop cell is outside");
     }
 
     #[test]

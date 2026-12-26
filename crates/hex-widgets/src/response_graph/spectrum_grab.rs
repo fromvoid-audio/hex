@@ -170,7 +170,10 @@ impl SpectrumGrab {
         live_peak: Option<&[[f32; 2]]>,
     ) -> bool {
         let Some(live_analyzer) = live_analyzer else {
-            return self.reset();
+            // Both callers already excluded identical frames. Removing a
+            // trace changes the picture even if there was no grab to reset.
+            self.reset();
+            return true;
         };
         match &mut self.stage {
             Stage::Idle | Stage::Hovering => true,

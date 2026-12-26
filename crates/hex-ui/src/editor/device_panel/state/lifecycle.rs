@@ -383,6 +383,7 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.saturator_previews.clear();
     view.device_panel.compressor_previews.clear();
     view.device_panel.filter_previews.clear();
+    view.device_panel.frequency_displays.clear();
     let compressor_displays = std::mem::take(&mut view.device_panel.compressor_displays);
     for (_, display) in compressor_displays {
         display.cancel_drag(cx);

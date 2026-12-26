@@ -99,7 +99,8 @@ mod text_click_selection;
 pub use spectrum_plot::{
     MAX_SPECTRUM_PLOT_LAYERS, SpectrumPlotConfig, SpectrumPlotCrosshair, SpectrumPlotLayer,
     SpectrumPlotLayers, SpectrumPlotLegendItem, SpectrumPlotResponse, format_hz_and_note,
-    layered_spectrum_plot, layered_spectrum_plot_with_config, spectrum_plot_bounds,
+    layered_spectrum_plot, layered_spectrum_plot_with_config, spectrum_overlay,
+    spectrum_plot_bounds,
 };
 pub use text_case::TextCase;
 pub use text_click_selection::TextClickSelection;
