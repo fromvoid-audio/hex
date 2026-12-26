@@ -10,25 +10,92 @@ pub(super) fn duplicate_scene(
         .iter()
         .position(|item| item.id == scene)
         .ok_or(Invalid("scene no longer exists"))?;
+    let source = &project.session.scenes[source_index];
+    let mut name = String::new();
+    name.try_reserve_exact(source.name.len())
+        .map_err(|_| Invalid("could not reserve scene name storage"))?;
+    name.push_str(&source.name);
+    let copy = SceneCopy {
+        index: source_index + 1,
+        name,
+        follow_action: source.follow_action,
+        timeline: source.timeline().cloned(),
+        stopped: &[],
+    };
+    insert_scene_copy(project, copy, |cell| cell.scene == scene)
+}
+
+/// Copy clips from any rows into one new scene, with a stop cell on each
+/// stopped track.
+pub(super) fn scene_from_clips(
+    project: &mut crate::Project,
+    name: String,
+    clips: &[ClipId],
+    stopped: &[TrackId],
+) -> Result<Created, Invalid> {
+    crate::edit::name_valid(&name)?;
+    if clips.is_empty() {
+        return Err(Invalid("a scene needs at least one playing clip"));
+    }
+    if clips.len() > MAX_SESSION_CELLS || stopped.len() > project.tracks().len() {
+        return Err(Invalid("session cell limit reached"));
+    }
+    let mut tracks = std::collections::BTreeSet::new();
+    for clip in clips {
+        let cell = project
+            .session
+            .cells
+            .iter()
+            .find(|cell| cell.clip_id() == Some(*clip))
+            .ok_or(Invalid("session clip no longer exists"))?;
+        if !tracks.insert(cell.track) {
+            return Err(Invalid("a scene holds one clip per track"));
+        }
+    }
+    for track in stopped {
+        if project.track(*track).is_none() {
+            return Err(Invalid("track no longer exists"));
+        }
+        if !tracks.insert(*track) {
+            return Err(Invalid("a stopped track cannot also play a clip"));
+        }
+    }
+    let copy = SceneCopy {
+        index: project.session.scenes.len(),
+        name,
+        follow_action: SceneFollowAction::None,
+        timeline: None,
+        stopped,
+    };
+    insert_scene_copy(project, copy, |cell| {
+        cell.clip_id().is_some_and(|clip| clips.contains(&clip))
+    })
+}
+
+/// The scene that receives copied cells.
+struct SceneCopy<'a> {
+    index: usize,
+    name: String,
+    follow_action: SceneFollowAction,
+    timeline: Option<super::SceneTimeline>,
+    /// Tracks that get a stop cell besides the copied cells.
+    stopped: &'a [TrackId],
+}
+
+/// Insert a scene holding independent copies of the selected cells.
+fn insert_scene_copy(
+    project: &mut crate::Project,
+    copy: SceneCopy<'_>,
+    selected: impl Fn(&SessionCell) -> bool,
+) -> Result<Created, Invalid> {
     if project.session.scenes.len() >= MAX_SCENES {
         return Err(Invalid("scene limit reached"));
     }
 
-    let mut duplicate_name = String::new();
-    duplicate_name
-        .try_reserve_exact(project.session.scenes[source_index].name.len())
-        .map_err(|_| Invalid("could not reserve scene name storage"))?;
-    duplicate_name.push_str(&project.session.scenes[source_index].name);
-
-    let mut source_cell_count = 0_usize;
+    let mut source_cell_count = copy.stopped.len();
     let mut midi_clip_count = 0_usize;
     let mut source_note_count = 0_usize;
-    for cell in project
-        .session
-        .cells
-        .iter()
-        .filter(|cell| cell.scene == scene)
-    {
+    for cell in project.session.cells.iter().filter(|cell| selected(cell)) {
         source_cell_count = source_cell_count
             .checked_add(1)
             .ok_or(Invalid("session cell count overflow"))?;
@@ -86,12 +153,7 @@ pub(super) fn duplicate_scene(
     duplicated_cells
         .try_reserve_exact(source_cell_count)
         .map_err(|_| Invalid("could not reserve duplicated session cells"))?;
-    for cell in project
-        .session
-        .cells
-        .iter()
-        .filter(|cell| cell.scene == scene)
-    {
+    for cell in project.session.cells.iter().filter(|cell| selected(cell)) {
         let content = match &cell.content {
             SessionCellContent::Stop => SessionCellContent::Stop,
             SessionCellContent::Midi(clip) => SessionCellContent::Midi(SessionMidiClip {
@@ -122,6 +184,12 @@ pub(super) fn duplicate_scene(
         });
     }
 
+    duplicated_cells.extend(copy.stopped.iter().map(|track| SessionCell {
+        track: *track,
+        scene: SceneId(0),
+        content: SessionCellContent::Stop,
+    }));
+
     let (first_id, _) = project.allocate_id_range(id_count)?;
     let mut next_id = first_id;
     let duplicate_id = SceneId(next_id);
@@ -150,24 +218,21 @@ pub(super) fn duplicate_scene(
                 .ok_or(Invalid("project id space exhausted"))?;
         }
     }
-    let timeline = project.session.scenes[source_index]
-        .timeline()
-        .cloned()
+    let timeline = copy
+        .timeline
         .map(|mut timeline| {
             timeline.assign_ids(project)?;
             Ok::<_, Invalid>(Arc::new(timeline))
         })
         .transpose()?;
-    let follow_action = project.session.scenes[source_index].follow_action;
-    let duplicate_index = source_index + 1;
     project.session.scenes.insert(
-        duplicate_index,
+        copy.index,
         Scene {
             timeline,
             alternative_origin: None,
             id: duplicate_id,
-            name: duplicate_name,
-            follow_action,
+            name: copy.name,
+            follow_action: copy.follow_action,
         },
     );
     project.session.cells.extend(duplicated_cells);

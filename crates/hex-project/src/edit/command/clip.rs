@@ -551,6 +551,13 @@ pub enum ClipCommand {
     },
     /// Copy a scene immediately after it with fresh IDs for copied MIDI content.
     DuplicateScene(crate::SceneId),
+    /// Append a scene with copies of clips from any rows, at most one per
+    /// track. Stopped tracks get a stop cell and other tracks an empty one.
+    SceneFromClips {
+        name: String,
+        clips: Vec<ClipId>,
+        stopped: Vec<TrackId>,
+    },
     /// Reorder one scene before a stable target, or append it when `before` is `None`.
     MoveScene {
         scene: crate::SceneId,
