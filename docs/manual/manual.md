@@ -795,15 +795,20 @@ changes the front and the tail of a hit, whatever its level.
 
 ![the drum bus device.](devices/hex.drum-bus.png){.device}
 
-drive, compression and low end for drums, in one device.
+set the input level with **trim** and compress the drums with **comp**.
+raise **drive** for saturation. **shape** moves from soft to hard clipping.
+**crunch** adds high harmonics and **damp** softens the top. use **transient**
+and **attack** to shape the hit.
 
-- **trim**, **output** and **mix**: levels.
-- **comp**: compression before the drive.
-- **drive**, **shape** and **crunch**: from warm to clipped, with extra high harmonics.
-- **damp**: tames the top.
-- **transient** and **attack**: shape the hit.
-- **bass**, **tune** and **decay**: a tuned low resonance. **snap** pulls it to the nearest note and **solo** lets you hear it alone.
-- **delta**: hear only what the device adds.
+raise **bass** to add a low resonance. set **tune** and **decay**, then use
+**note snap** to pull the pitch toward the nearest note. the preview shows
+the resulting pitch and the first 150 ms of the decay, even with bass at zero.
+the lower graph shows the last two seconds of bass and output peaks in dbfs.
+
+**mix** blends the dry and processed drums. **output** sets the level of
+that blend. turn up **delta** to hear how it differs from the dry input.
+**bass solo** fades toward the resonance alone. at 100% it takes priority
+over delta.
 
 ## saturator
 
