@@ -1,6 +1,6 @@
 use crate::{
     BeatTime, Command, Created, DeviceCommand, Editor, MidiCommand, Project, TrackCommand, TrackId,
-    TrackOutputDestination, TrackSelectionIds, default_instrument_state,
+    TrackOutputDestination, TrackSelectionIds, test_instrument_state,
 };
 
 struct Song {
@@ -31,7 +31,7 @@ impl Song {
     fn share(&mut self, receiver: TrackId, players: &[TrackId]) {
         self.run(DeviceCommand::InsertInstrument {
             track: receiver,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         });
         let source = self.project().track(receiver).unwrap().source_id();
         for &track in players {

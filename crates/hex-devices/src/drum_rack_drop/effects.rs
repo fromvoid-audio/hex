@@ -140,7 +140,7 @@ fn filter_edits_follow_the_insert_across_moves_and_pad_copies() {
         .unwrap();
     assert!(insert_effect(&empty, pad, filter.clone(), 0).is_err());
     let dry =
-        build_pad_instrument_state(&empty, pad, crate::SINE_INSTRUMENT_TYPE_ID, None).unwrap();
+        build_pad_instrument_state(&empty, pad, crate::TEST_INSTRUMENT_TYPE_ID, None).unwrap();
     let mut state = insert_effect(&dry, pad, filter.clone(), 0).unwrap();
     for change in [
         EffectEdit::Duplicate,

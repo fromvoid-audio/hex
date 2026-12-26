@@ -265,7 +265,7 @@ fn main_only_unavailable_session_cannot_adopt_an_unowned_fallback() {
             track,
             state: hex_engine::default_native_device_state_for_class(
                 hex_engine::NativeDeviceClass::Instrument,
-                hex_engine::DeviceTypeId::from_static("hex.instrument.sine"),
+                hex_engine::DeviceTypeId::from_static("hex.test.sine"),
             )
             .unwrap(),
         },

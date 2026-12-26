@@ -41,7 +41,7 @@ fn setup(
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap()
+                state: hex_project::test_instrument_state().unwrap()
             }
         ))))
     });

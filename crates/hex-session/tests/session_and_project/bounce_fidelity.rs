@@ -38,7 +38,7 @@ fn fixture_at_rate(rate: u32) -> (Session, TrackId, ClipId) {
                 name: "source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

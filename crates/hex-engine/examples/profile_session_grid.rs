@@ -169,7 +169,7 @@ fn fixture(
             editor.execute(hex_project::Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track,
-                    state: hex_project::default_instrument_state()?,
+                    state: hex_project::test_instrument_state()?,
                 },
             ))?;
         }

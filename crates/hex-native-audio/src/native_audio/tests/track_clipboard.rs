@@ -33,7 +33,7 @@ fn track_clipboard_native_cut_refusal_preserves_clipboard_pcm_output_and_history
             project_generation: 0,
             revision: original.state.revision,
             class: hex_engine::NativeDeviceClass::Instrument,
-            type_id: hex_engine::DeviceTypeId::from_static("hex.instrument.sine"),
+            type_id: hex_engine::DeviceTypeId::from_static("hex.test.sine"),
             control: None,
         },
     );

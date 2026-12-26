@@ -299,7 +299,7 @@ mod tests {
         else {
             panic!("track")
         };
-        let state = hex_project::default_instrument_state().unwrap();
+        let state = hex_project::test_instrument_state().unwrap();
         let Created::Device(device) = e
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
@@ -416,7 +416,7 @@ mod tests {
             .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }))
             .unwrap()
         else {

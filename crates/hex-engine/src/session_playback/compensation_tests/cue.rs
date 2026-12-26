@@ -9,7 +9,7 @@ fn stopped_zero_compensation_handoff_keeps_transient_cue_origin_instead_of_relau
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

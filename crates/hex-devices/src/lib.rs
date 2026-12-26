@@ -88,14 +88,8 @@ mod signed_envelope;
 #[path = "signed_envelope/tests.rs"]
 mod signed_envelope_tests;
 
-use hex_lattice::{
-    NativeInstrumentDefinition, PreparedAnalyticNote, PreparedNativeInstrument, StereoFrame,
-    midi_processor::NativeMidiProcessorDefinition,
-};
-use hex_lattice_contract::{
-    DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
-    ParameterDescriptor, ParameterId, ParameterValue,
-};
+use hex_lattice::{NativeInstrumentDefinition, midi_processor::NativeMidiProcessorDefinition};
+use hex_lattice_contract::{DeviceContractError, DeviceTypeId};
 use std::sync::OnceLock;
 mod installed;
 pub use installed::{
@@ -135,8 +129,9 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = 
     &kiln::KILN_DEFINITION,
     &container::DEFINITION,
 ];
-static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 6] = [
-    &SINE_INSTRUMENT,
+static BUILTIN_LEAF_INSTRUMENTS: &[&dyn NativeInstrumentDefinition] = &[
+    #[cfg(any(test, feature = "test-support"))]
+    &test_instrument::DEFINITION,
     &sampler::catalog::DEFINITION,
     &wavetable::WAVETABLE_DEFINITION,
     &operator_state::OPERATOR_METADATA,
@@ -173,7 +168,13 @@ static BUILTIN_NATIVE_MIDI_PROCESSOR_REGISTRY: OnceLock<
     hex_lattice::midi_processor::NativeMidiProcessorRegistry<'static>,
 > = OnceLock::new();
 
-pub const SINE_INSTRUMENT_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.sine");
+#[cfg(any(test, feature = "test-support"))]
+mod test_instrument;
+#[cfg(any(test, feature = "test-support"))]
+pub use test_instrument::prepare_test_instrument;
+
+/// Names the plain sine instrument that only test builds register.
+pub const TEST_INSTRUMENT_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.test.sine");
 
 // Conservative Arc overhead for the inline payload of a prepared source factory.
 fn source_effect_arc_bytes<T>() -> usize {
@@ -211,7 +212,7 @@ pub fn native_leaf_instrument_registry()
     if let Some(existing) = BUILTIN_LEAF_INSTRUMENT_REGISTRY.get() {
         return Ok(existing);
     }
-    let created = hex_lattice::NativeInstrumentRegistry::new(&BUILTIN_LEAF_INSTRUMENTS)?;
+    let created = hex_lattice::NativeInstrumentRegistry::new(BUILTIN_LEAF_INSTRUMENTS)?;
     let _ = BUILTIN_LEAF_INSTRUMENT_REGISTRY.set(created);
     BUILTIN_LEAF_INSTRUMENT_REGISTRY
         .get()
@@ -294,185 +295,7 @@ pub fn native_midi_processor_registry()
 /// The immutable catalog of all 16 built-in native modulators.
 pub use modulation::registry::native_modulator_registry;
 
-/// Prepare the original sine configuration for callers that still use the
-/// narrow legacy MIDI-template helper. New runtime compilation resolves the
-/// track's generic instrument state through `native_instrument_registry`.
-pub fn prepare_legacy_sine_instrument(
-    sample_rate: u32,
-) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
-    let registry = native_instrument_registry()?;
-    let state = registry.default_state(SINE_INSTRUMENT_TYPE_ID)?;
-    registry.prepare_instrument(
-        &state,
-        &hex_lattice::DevicePreparationContext {
-            sample_rate,
-            tuning: &hex_lattice::TuningTable::default(),
-            resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
-        },
-    )
-}
-
-static SINE_INSTRUMENT: SineInstrumentDefinition = SineInstrumentDefinition;
-struct SineInstrumentDefinition;
-struct PreparedSineInstrument {
-    sample_rate: u32,
-    tuning: hex_lattice::TuningTable,
-}
-
-impl NativeDeviceMetadata for SineInstrumentDefinition {
-    fn type_id(&self) -> DeviceTypeId {
-        SINE_INSTRUMENT_TYPE_ID
-    }
-    fn display_name(&self) -> Option<&'static str> {
-        Some("sine")
-    }
-    fn state_version(&self) -> u32 {
-        1
-    }
-    fn descriptors(&self) -> &'static [ParameterDescriptor] {
-        &[]
-    }
-    fn static_descriptors_for_state(
-        &self,
-        _: &hex_lattice_contract::NativeDeviceState,
-    ) -> Result<
-        Option<&'static [hex_lattice_contract::ParameterDescriptor]>,
-        hex_lattice_contract::DeviceContractError,
-    > {
-        Ok(Some(self.descriptors()))
-    }
-    fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {
-        hex_lattice_contract::STEREO_INSTRUMENT_PORTS
-    }
-    fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
-        NativeDeviceState::new(self.type_id(), 1, Vec::new())
-    }
-    fn migrate_state(
-        &self,
-        state: &NativeDeviceState,
-    ) -> Result<NativeDeviceState, DeviceContractError> {
-        if state.type_id() != self.type_id()
-            || state.state_version() != 1
-            || !state.payload().is_empty()
-        {
-            return Err(DeviceContractError::MalformedState);
-        }
-        Ok(state.clone())
-    }
-    fn read_parameter(
-        &self,
-        _state: &NativeDeviceState,
-        _parameter: ParameterId,
-    ) -> Result<ParameterValue, DeviceContractError> {
-        Err(DeviceContractError::UnknownParameter)
-    }
-    fn patch_parameter(
-        &self,
-        _state: &NativeDeviceState,
-        _parameter: ParameterId,
-        _value: ParameterValue,
-    ) -> Result<NativeDeviceState, DeviceContractError> {
-        Err(DeviceContractError::UnknownParameter)
-    }
-}
-
-impl NativeInstrumentDefinition for SineInstrumentDefinition {
-    fn prepare_instrument(
-        &self,
-        _state: &NativeDeviceState,
-        context: &hex_lattice::DevicePreparationContext<'_>,
-    ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
-        let sample_rate = context.sample_rate;
-        let tuning = context.tuning;
-        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
-            return Err(DeviceContractError::InvalidParameterValue);
-        }
-        // Materialize the immutable lookup table on the control side before
-        // any callback can invoke the sampler's function pointer.
-        let _ = shared_sine_table();
-        Ok(Box::new(PreparedSineInstrument {
-            sample_rate,
-            tuning: *tuning,
-        }))
-    }
-}
-
-impl PreparedNativeInstrument for PreparedSineInstrument {
-    fn algorithmic_latency_frames(&self) -> Option<u32> {
-        Some(0)
-    }
-
-    fn prepare_note(
-        &self,
-        pitch: u8,
-        velocity: u8,
-    ) -> Result<PreparedAnalyticNote, DeviceContractError> {
-        let frequency = self
-            .tuning
-            .frequency(pitch)
-            .map_err(|_| DeviceContractError::InvalidParameterValue)?;
-        let voice = shared_sine_table()
-            .prepare_voice_frequency(self.sample_rate, frequency, velocity)
-            .map_err(|_| DeviceContractError::InvalidParameterValue)?;
-        let mut payload = [0; hex_lattice::ANALYTIC_NOTE_PAYLOAD_WORDS];
-        payload[0] = voice.phase_step;
-        payload[1] = u64::from(voice.amplitude.to_bits());
-        payload[2] = voice.attack_frames;
-        Ok(
-            PreparedAnalyticNote::new(payload, voice.release_frames, sample_sine_note)
-                .with_continuation(&SINE_CONTINUATION),
-        )
-    }
-}
-
-static SINE_CONTINUATION: hex_lattice::AnalyticNoteContinuation =
-    hex_lattice::AnalyticNoteContinuation::new(continue_sine_note);
-fn continue_sine_note(
-    source: &[u64; hex_lattice::ANALYTIC_NOTE_PAYLOAD_WORDS],
-    target: &[u64; hex_lattice::ANALYTIC_NOTE_PAYLOAD_WORDS],
-    age: u64,
-) -> Result<[u64; hex_lattice::ANALYTIC_NOTE_PAYLOAD_WORDS], DeviceContractError> {
-    if source
-        .iter()
-        .zip(target)
-        .enumerate()
-        .any(|(i, (a, b))| i != 0 && i != 3 && a != b)
-        || [source[0], target[0]]
-            .iter()
-            .any(|step| *step == 0 || *step >= (1u64 << 63))
-    {
-        return Err(DeviceContractError::InvalidParameterValue);
-    }
-    let mut next = *target;
-    next[3] = source[3].wrapping_add(source[0].wrapping_sub(target[0]).wrapping_mul(age));
-    Ok(next)
-}
-
-fn sample_sine_note(
-    payload: &[u64; hex_lattice::ANALYTIC_NOTE_PAYLOAD_WORDS],
-    age_frames: u64,
-    gate_frames: u64,
-    release_frames: u64,
-    _resources: &dyn hex_lattice::DeviceResources,
-) -> StereoFrame {
-    let voice = PreparedVoice {
-        phase_step: payload[0],
-        amplitude: f32::from_bits(payload[1] as u32),
-        attack_frames: payload[2],
-        release_frames,
-    };
-    let Some(table) = shared_sine_table_if_prepared() else {
-        return [0.0; 2];
-    };
-    let sample = table.sample_with_phase_offset(voice, age_frames, gate_frames, payload[3]);
-    [sample, sample]
-}
-
 static SHARED_SINE_TABLE: OnceLock<SineTable> = OnceLock::new();
-
-fn shared_sine_table_if_prepared() -> Option<&'static SineTable> {
-    SHARED_SINE_TABLE.get()
-}
 
 fn shared_sine_table() -> &'static SineTable {
     SHARED_SINE_TABLE.get_or_init(SineTable::new)
@@ -639,6 +462,7 @@ impl PreparedVoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hex_lattice_contract::{NativeDeviceMetadata, NativeDeviceState};
 
     #[test]
     fn finite_tone_has_expected_frequency_and_fixed_gain() {
@@ -684,7 +508,7 @@ mod tests {
         let table = SineTable::new();
         let legacy = table.prepare_voice(48_000, 69, 100).unwrap();
         let registry = native_instrument_registry().unwrap();
-        let state = registry.default_state(SINE_INSTRUMENT_TYPE_ID).unwrap();
+        let state = registry.default_state(TEST_INSTRUMENT_TYPE_ID).unwrap();
         let prepared = registry
             .prepare_instrument(
                 &state,
@@ -754,7 +578,7 @@ mod tests {
         }
 
         let instruments = native_instrument_registry().unwrap();
-        for def in &BUILTIN_LEAF_INSTRUMENTS {
+        for def in BUILTIN_LEAF_INSTRUMENTS {
             let caps = DevicePortCapabilities::from_ports(def.ports()).unwrap();
             assert!(caps.accepts_midi);
             assert!(!caps.emits_midi);
@@ -802,7 +626,7 @@ mod tests {
             },
             DevicePortNode {
                 node_id: 4,
-                ports: SINE_INSTRUMENT.ports(),
+                ports: test_instrument::DEFINITION.ports(),
                 latency_frames: 0,
             },
             DevicePortNode {

@@ -84,7 +84,7 @@ fn fixture(mute_audio: bool, solo_instrument: bool) -> PlaybackProject {
                 name: "instrument".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("instrument track")

@@ -621,7 +621,7 @@ fn importable_assets_follow_placement_rules_for_both_device_variants() {
         )
         .unwrap();
     let state = |asset: AssetId| {
-        crate::default_instrument_state()
+        crate::test_instrument_state()
             .unwrap()
             .with_asset_references(vec![DeviceAssetReference {
                 slot: DeviceAssetSlot::new(1).unwrap(),

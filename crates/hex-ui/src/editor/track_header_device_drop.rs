@@ -411,7 +411,7 @@ mod tests {
                 revision,
                 source: NativeDeviceDragSource::Browser {
                     class: NativeDeviceClass::Instrument,
-                    type_id: DeviceTypeId::from_static("hex.instrument.sine"),
+                    type_id: DeviceTypeId::from_static("hex.test.sine"),
                 },
                 destination: Rc::new(Cell::new(None)),
                 return_destination: Rc::new(Cell::new(None)),
@@ -433,7 +433,7 @@ mod tests {
                 view.browser_device_append_request(
                     group,
                     NativeDeviceClass::Instrument,
-                    DeviceTypeId::from_static("hex.instrument.sine"),
+                    DeviceTypeId::from_static("hex.test.sine"),
                     cx
                 )
                 .is_ok()

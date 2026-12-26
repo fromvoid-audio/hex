@@ -1,6 +1,5 @@
 use crate::{
-    Command, Created, DeviceId, Editor, Invalid, Project, SourceId, TrackId,
-    default_instrument_state,
+    Command, Created, DeviceId, Editor, Invalid, Project, SourceId, TrackId, test_instrument_state,
 };
 fn editor() -> Editor {
     Editor::new(Project::new(48000).unwrap(), 32).unwrap()
@@ -20,7 +19,7 @@ fn instrument(e: &mut Editor, track: TrackId) -> DeviceId {
     let Created::Device(id) = e
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -32,7 +31,7 @@ fn source(e: &mut Editor, name: &str) -> SourceId {
     let Created::NativeSource(id) = e
         .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: name.into(),
-            devices: vec![default_instrument_state().unwrap()],
+            devices: vec![test_instrument_state().unwrap()],
             instrument_index: 0,
         }))
         .unwrap()
@@ -52,7 +51,7 @@ fn instrument_creation_registers_once_and_unlink_delete_reuse_preserve_source_an
         .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: a,
             before: None,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -148,14 +147,14 @@ fn source_edits_replace_bound_view_atomically_without_changing_history_or_local_
         .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: a,
             before: None,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
         panic!("effect")
     };
     let before = e.project().clone();
-    let state = default_instrument_state()
+    let state = test_instrument_state()
         .unwrap()
         .with_output_gain_millidb(-6000)
         .unwrap();
@@ -178,7 +177,7 @@ fn source_edits_replace_bound_view_atomically_without_changing_history_or_local_
     );
     assert_eq!(
         before.track(a).unwrap().instrument().unwrap().state(),
-        &default_instrument_state().unwrap()
+        &test_instrument_state().unwrap()
     );
     assert!(before.instrument_history_delta(e.project()).is_some());
     assert_eq!(
@@ -241,7 +240,7 @@ fn reassignment_and_unsupported_bindings_are_explicit_atomic_and_identity_scoped
     let Created::NativeSource(chain) = e
         .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "chain".into(),
-            devices: vec![default_instrument_state().unwrap(); 2],
+            devices: vec![test_instrument_state().unwrap(); 2],
             instrument_index: 1,
         }))
         .unwrap()
@@ -383,7 +382,7 @@ fn legacy_inline_instruments_gain_source_identity_without_losing_devices_or_loca
         .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: a,
             before: Some(id),
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -498,7 +497,7 @@ fn midi_processor_source_prefix_binds_and_admits_touch_while_audio_prefix_stays_
     .unwrap();
     let utility =
         NativeDeviceState::new(DeviceTypeId::from_static("hex.utility"), 1, vec![0; 16]).unwrap();
-    let inst = default_instrument_state().unwrap();
+    let inst = test_instrument_state().unwrap();
 
     // 1. Valid pre-instrument MIDI processor prefix + instrument + post-instrument effect binds cleanly.
     let Created::NativeSource(valid_source) = e

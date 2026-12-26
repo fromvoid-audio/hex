@@ -75,7 +75,7 @@ fn setup_two_track_session() -> (
 ) {
     let dir = TempWavDir::new();
     let mut session = Session::new(RATE, 32, 8_000_000).unwrap();
-    let sine_state = hex_project::default_instrument_state().unwrap();
+    let sine_state = hex_project::test_instrument_state().unwrap();
     let Created::Track(midi_track) = session
         .editor
         .execute(Command::from(

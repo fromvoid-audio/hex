@@ -472,7 +472,7 @@ fn actual_harmonic_stroke_is_one_history_edit_and_hidden_partials_survive_reopen
                 name: "harmonics".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             }),
             None,
         )

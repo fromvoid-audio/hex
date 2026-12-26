@@ -56,7 +56,7 @@ fn midi_recording_captures_input_quantization_before_worker_preparation(
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }
         ))));
     });
@@ -194,7 +194,7 @@ fn exercise_midi_recording_terminal(cx: &mut gpui::TestAppContext, case: u8) {
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap()
+                state: hex_project::test_instrument_state().unwrap()
             }
         ))));
     });

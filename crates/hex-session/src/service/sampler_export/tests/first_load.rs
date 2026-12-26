@@ -216,7 +216,7 @@ fn empty_sampler_load_refuses_stale_cancelled_bad_source_and_wrong_device_withou
                 }
                 "state" => {
                     if let SamplerLoadSlot::Existing { expected_state, .. } = slot {
-                        *expected_state = hex_project::default_instrument_state().unwrap();
+                        *expected_state = hex_project::test_instrument_state().unwrap();
                     }
                 }
                 "missing" => *path = path.with_file_name("missing.wav"),
@@ -364,7 +364,7 @@ fn first_load_refusals_preserve_canonical_history_sources_and_original_target() 
                 &service,
                 Command::from(hex_project::DeviceCommand::InsertInstrument {
                     track,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 }),
             );
         }
@@ -537,7 +537,7 @@ fn new_sampler_drop_replaces_the_captured_instrument_and_reopens() {
         &service,
         Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }),
     );
     let before = edit(

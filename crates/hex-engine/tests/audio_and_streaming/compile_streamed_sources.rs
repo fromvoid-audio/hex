@@ -183,7 +183,7 @@ fn fixture() -> (
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("midi track")
@@ -340,7 +340,7 @@ fn ordered_hybrid_streamed_render_matches_resident_audio_and_midi() {
                 name: "ordered hybrid".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()

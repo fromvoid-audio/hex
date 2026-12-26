@@ -772,7 +772,7 @@ mod tests {
         };
 
         // Insert an instrument, then insert a Gate BEFORE it so instrument_position == Some(1).
-        let inst_state = hex_project::default_instrument_state().unwrap();
+        let inst_state = hex_project::test_instrument_state().unwrap();
         let Created::Device(inst_device_id) = doc
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {

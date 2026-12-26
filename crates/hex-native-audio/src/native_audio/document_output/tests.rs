@@ -277,7 +277,7 @@ fn saved_fixture(files: &Files, rate: u32) -> (PathBuf, PathBuf, Project) {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

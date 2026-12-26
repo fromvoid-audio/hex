@@ -53,7 +53,7 @@ fn ordered_hardware_notes_render_exact_velocity_without_callback_allocation_or_f
                 name: "hardware".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -92,7 +92,7 @@ fn ordered_hardware_notes_render_exact_velocity_without_callback_allocation_or_f
     )
     .unwrap();
     let actual = block(&mut callback);
-    let instrument = hex_devices::prepare_legacy_sine_instrument(48_000).unwrap();
+    let instrument = hex_devices::prepare_test_instrument(48_000).unwrap();
     let note = instrument.prepare_note(60, 37).unwrap();
     for (age, frame) in actual.into_iter().enumerate() {
         assert_eq!(
@@ -118,7 +118,7 @@ fn stop_reconnect_then_physical_press_keeps_the_hardware_output_epoch_live() {
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -260,7 +260,7 @@ fn priority_stop_preserves_only_its_own_output_keyboard_epochs_without_callback_
                     name: "keys".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()

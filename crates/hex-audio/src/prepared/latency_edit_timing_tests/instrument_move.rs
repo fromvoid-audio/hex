@@ -15,7 +15,7 @@ fn direct_sine_move_cuts_the_donor_gate_and_only_plays_new_receiver_onsets() {
                 name: "source".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -86,7 +86,7 @@ fn direct_sine_move_cuts_the_donor_gate_and_only_plays_new_receiver_onsets() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: destination,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -228,7 +228,7 @@ fn reversing_a_sine_move_does_not_revive_the_cut_gate() {
                 name: "original".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

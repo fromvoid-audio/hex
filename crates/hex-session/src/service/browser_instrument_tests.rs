@@ -28,7 +28,7 @@ fn browser_enter_worker_selected_defaults_created_track_and_one_undo_redo() {
     let original = event(&service).state;
     for (kind, name) in [
         ("hex.instrument.operator", "vector"),
-        ("hex.instrument.sine", "sine"),
+        ("hex.test.sine", "sine"),
         ("hex.instrument.sampler", "sampler"),
     ] {
         let before = if kind == "hex.instrument.operator" {
@@ -92,13 +92,13 @@ fn browser_enter_worker_refuses_unknown_wrong_class_and_stale_without_mutation()
             1,
             initial.revision,
             hex_engine::NativeDeviceClass::Instrument,
-            "hex.instrument.sine",
+            "hex.test.sine",
         ),
         (
             0,
             initial.revision + 1,
             hex_engine::NativeDeviceClass::Instrument,
-            "hex.instrument.sine",
+            "hex.test.sine",
         ),
     ] {
         service
@@ -130,7 +130,7 @@ fn browser_enter_worker_refuses_unknown_wrong_class_and_stale_without_mutation()
 fn browser_enter_worker_refusal_preserves_active_gesture_and_history() {
     let service = Service::new(48_000, 32, 0).unwrap();
     event(&service);
-    service.submit(request(0, "hex.instrument.sine")).unwrap();
+    service.submit(request(0, "hex.test.sine")).unwrap();
     let initial = event(&service).state;
     let key = GestureKey {
         generation: 0,
@@ -155,7 +155,7 @@ fn browser_enter_worker_refusal_preserves_active_gesture_and_history() {
     let preview = event(&service);
     assert!(preview.gesture_ack.unwrap().accepted);
     for (revision, kind) in [
-        (initial.revision + 1, "hex.instrument.sine"),
+        (initial.revision + 1, "hex.test.sine"),
         (initial.revision, "missing.instrument"),
         (initial.revision, "hex.instrument.operator"),
     ] {
@@ -236,7 +236,7 @@ fn existing_track_drops_rename_automatic_names_with_instruments_only() {
         ("sampler".into(), true)
     );
     assert_eq!(
-        drop(&mut editor, default, Instrument, "hex.instrument.sine"),
+        drop(&mut editor, default, Instrument, "hex.test.sine"),
         ("sine".into(), true)
     );
     let Ok(hex_project::Created::Track(custom)) =
@@ -281,7 +281,7 @@ fn device_track_requests_apply_captured_gain_atomically() {
                     project_generation: 0,
                     revision,
                     class: hex_engine::NativeDeviceClass::Instrument,
-                    type_id: DeviceTypeId::from_static("hex.instrument.sine"),
+                    type_id: DeviceTypeId::from_static("hex.test.sine"),
                     new_track_gain: Some(gain),
                     control: None,
                 }

@@ -644,7 +644,7 @@ mod tests {
             next = build_pad_instrument_state(
                 &next,
                 grid[note].pad_id,
-                crate::SINE_INSTRUMENT_TYPE_ID,
+                crate::TEST_INSTRUMENT_TYPE_ID,
                 None,
             )
             .unwrap();
@@ -690,7 +690,7 @@ mod tests {
         let second = build_pad_instrument_state(
             &first,
             pads[15].pad_id,
-            crate::SINE_INSTRUMENT_TYPE_ID,
+            crate::TEST_INSTRUMENT_TYPE_ID,
             Some("tone"),
         )
         .unwrap();
@@ -704,7 +704,7 @@ mod tests {
         assert_eq!(spec.pads[15].play_note, 48);
         assert_eq!(
             spec.pads[15].state.as_ref().unwrap().type_id(),
-            crate::SINE_INSTRUMENT_TYPE_ID
+            crate::TEST_INSTRUMENT_TYPE_ID
         );
         assert_eq!(changed.asset_references(), first.asset_references());
         assert!(DrumRackSpec::decode_state(&legacy).unwrap().pads.is_empty());
@@ -752,7 +752,7 @@ mod tests {
             .unwrap();
 
         let with_instrument =
-            build_pad_instrument_state(&base, pad_id, crate::SINE_INSTRUMENT_TYPE_ID, Some("Lead"))
+            build_pad_instrument_state(&base, pad_id, crate::TEST_INSTRUMENT_TYPE_ID, Some("Lead"))
                 .unwrap();
         assert_eq!(with_instrument.input_gain_millidb(), -450);
         assert_eq!(with_instrument.output_gain_millidb(), 300);

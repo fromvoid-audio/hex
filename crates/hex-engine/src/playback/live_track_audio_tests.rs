@@ -257,7 +257,7 @@ fn switching_idle_keyboard_tracks_keeps_the_running_mixer_and_compensated_audio(
                 name: name.into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }))
             .unwrap()
         else {

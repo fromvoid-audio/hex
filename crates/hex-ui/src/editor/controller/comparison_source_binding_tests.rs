@@ -22,7 +22,7 @@ fn comparison_exact_source_maps_verified_observations_without_status_oscillation
                 name: "source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .unwrap();

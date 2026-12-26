@@ -92,14 +92,15 @@ impl PreparedMidiInstrumentTemplate {
         }
         Ok(result)
     }
-    /// Prepare original sine voices and interval indexes from an already
+    /// Prepare test instrument voices and interval indexes from an already
     /// admitted ongoing source template. Authored notes are never rescanned.
+    #[cfg(any(test, feature = "instrument-test-support"))]
     pub fn prepare(
         source: &PreparedMidiSourceTemplate,
         table: &SineTable,
     ) -> Result<Self, MidiTemplateError> {
         let _ = table;
-        let instrument = hex_devices::prepare_legacy_sine_instrument(source.sample_rate)
+        let instrument = hex_devices::prepare_test_instrument(source.sample_rate)
             .map_err(|_| MidiTemplateError::InvalidSource("sine instrument cannot be prepared"))?;
         Self::prepare_with_instrument(source, instrument.as_ref())
     }

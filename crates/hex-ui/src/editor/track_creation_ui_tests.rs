@@ -41,7 +41,7 @@ fn setup(
         }),
         Command::from(hex_project::DeviceCommand::InsertInstrument {
             track: first,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }),
         Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
@@ -171,7 +171,7 @@ fn section_focus_keeps_new_tracks_sticky_across_selection_until_filled_or_swept(
             assert!(v.enqueue(Request::Edit(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track: created,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 }
             ))));
         });

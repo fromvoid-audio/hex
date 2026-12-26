@@ -650,12 +650,6 @@ a grid of pads, each with its own instrument and up to eight effects.
 - **aux** sends a pad to a separate output of the rack.
 - **gain**: level of the whole rack.
 
-## sine
-
-![the sine device.](devices/hex.instrument.sine.png){.device}
-
-a plain sine wave with no controls. use it to test a track or to check a tuning.
-
 ## external instrument
 
 ![the external instrument device.](devices/hex.external_instrument.png){.device}

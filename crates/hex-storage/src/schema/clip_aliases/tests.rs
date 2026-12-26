@@ -456,7 +456,7 @@ fn aliases_coexist_with_native_sources_automation_crossfades_and_track_groups() 
                 name: "native source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

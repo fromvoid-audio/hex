@@ -124,7 +124,7 @@ fn discrete_tuning_edit_undo_redo_preserves_held_keyboard_lease_and_actual_phase
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .unwrap();
@@ -212,7 +212,7 @@ fn control_preparation_refusal_preserves_canonical_history_and_keyboard_lease() 
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .unwrap();
@@ -259,7 +259,7 @@ fn grouped_previews_skip_cancel_and_commit_retarget_the_actual_keyboard_without_
                 name: "audible".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .unwrap();
@@ -451,8 +451,7 @@ fn review_lifecycle_canonical_edit_publishes_actual_rebased_tuning_pcm() {
                     name: "notes".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
+                    state: hex_project::test_instrument_state().expect("fixture instrument state"),
                 },
             )))
             .unwrap();

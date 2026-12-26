@@ -103,7 +103,7 @@ fn fixture_with_mode(
                 name: "record".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -432,7 +432,7 @@ fn midi_recording_confirms_short_notes_only_after_real_direct_conversion_and_sto
         ));
     });
     assert!(host.iter().any(|sample| *sample != 0.0));
-    let instrument = hex_devices::prepare_legacy_sine_instrument(48_000).unwrap();
+    let instrument = hex_devices::prepare_test_instrument(48_000).unwrap();
     let note = instrument.prepare_note(60, 100).unwrap();
     for (offset, actual) in source.iter().enumerate() {
         assert_eq!(
@@ -764,7 +764,7 @@ fn console_midi_clip_recording_delivers_zero_alloc_receipts_and_aborts_on_route_
                 name: "console".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -1026,7 +1026,7 @@ fn per_note_expression_recording_delivers_distinct_occurrences_at_zero_callback_
                 name: "mpe".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -1522,7 +1522,7 @@ fn rolling_60s_ram_recorder_isolates_selected_track_without_altering_mix_at_zero
                 name: "track-a".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -1535,7 +1535,7 @@ fn rolling_60s_ram_recorder_isolates_selected_track_without_altering_mix_at_zero
                 name: "track-b".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -1592,7 +1592,7 @@ fn rolling_60s_ram_recorder_isolates_selected_track_without_altering_mix_at_zero
                 name: "oracle-a".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -1727,7 +1727,7 @@ fn rolling_recorder_withholds_unconfirmed_blocks_on_host_refusal_and_retires_acr
                 name: "lead".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

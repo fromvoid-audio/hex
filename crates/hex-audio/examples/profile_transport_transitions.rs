@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         editor.execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state()?,
+                state: hex_project::test_instrument_state()?,
             },
         ))?;
         let Created::SessionClip(clip) = editor.execute(Command::from(

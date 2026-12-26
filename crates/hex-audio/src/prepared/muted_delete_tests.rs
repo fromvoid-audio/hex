@@ -60,7 +60,7 @@ fn muted_deletions_and_history_preserve_compensated_pcm() {
             name: "notes".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {

@@ -250,7 +250,7 @@ fn native_to_hosted_replacement(
         .id();
     let sine = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Instrument,
-        hex_project::DEFAULT_INSTRUMENT_TYPE_ID,
+        hex_project::TEST_INSTRUMENT_TYPE_ID,
     )
     .unwrap();
     let Created::Device(native) = editor
@@ -5030,7 +5030,7 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
     let mut replaced_editor = Editor::new(editor.project().clone(), 16).unwrap();
     let sine = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Instrument,
-        hex_project::DEFAULT_INSTRUMENT_TYPE_ID,
+        hex_project::TEST_INSTRUMENT_TYPE_ID,
     )
     .unwrap();
     replaced_editor

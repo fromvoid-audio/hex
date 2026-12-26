@@ -907,7 +907,7 @@ mod tests {
         model
             .execute(Command::from(DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }))
             .unwrap();
         for _ in 0..12 {

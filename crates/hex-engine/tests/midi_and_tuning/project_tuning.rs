@@ -28,7 +28,7 @@ fn fixture(
                 name: "tuned".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -119,7 +119,7 @@ fn sampler(project: &Project) -> hex_lattice::PreparedAnalyticNote {
 fn arrangement_session_and_reused_banks_follow_custom_pitch_and_carried_release_law() {
     // Vector's tuned pitch is measured in native_tuning_coverage.
     {
-        let kind = hex_devices::SINE_INSTRUMENT_TYPE_ID;
+        let kind = hex_devices::TEST_INSTRUMENT_TYPE_ID;
         for short in [false, true] {
             for session in [false, true] {
                 let (p0, clip) = fixture(kind, short);
@@ -204,7 +204,7 @@ fn arrangement_session_and_reused_banks_follow_custom_pitch_and_carried_release_
 }
 #[test]
 fn tuned_sine_arrangement_matches_independent_frequency_pcm_oracle() {
-    let (project, _) = fixture(hex_devices::SINE_INSTRUMENT_TYPE_ID, false);
+    let (project, _) = fixture(hex_devices::TEST_INSTRUMENT_TYPE_ID, false);
     let project = tuning(&project, 333.0);
     let mut playback = Playback::from_prepared(prepare(&project, None));
     playback.apply(PlaybackCommand::Play);
@@ -222,7 +222,7 @@ fn tuned_sine_arrangement_matches_independent_frequency_pcm_oracle() {
 #[test]
 fn non_octave_degree_maps_render_identically_in_arrangement_and_session() {
     for (count, period) in [(7, 1901.955_f32), (19, 900.0_f32)] {
-        let (project, session_clip) = fixture(hex_devices::SINE_INSTRUMENT_TYPE_ID, false);
+        let (project, session_clip) = fixture(hex_devices::TEST_INSTRUMENT_TYPE_ID, false);
         let cents = std::array::from_fn(|i| {
             if i < count {
                 period * i as f32 / count as f32

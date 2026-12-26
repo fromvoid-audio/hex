@@ -30,7 +30,7 @@ fn fixture() -> (Project, [TrackId; 3]) {
                 name: name.into(),
                 before_track: None,
                 slot: crate::TrackDeviceSlot::Instrument,
-                state: crate::default_instrument_state().unwrap(),
+                state: crate::test_instrument_state().unwrap(),
             }))
             .unwrap()
         else {
@@ -235,7 +235,7 @@ fn serial_units_copy_with_fresh_internal_parents_and_one_history_step() {
             .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track,
                 before: (index < 3).then_some(instrument),
-                state: crate::default_instrument_state().unwrap(),
+                state: crate::test_instrument_state().unwrap(),
             }))
             .unwrap()
         else {

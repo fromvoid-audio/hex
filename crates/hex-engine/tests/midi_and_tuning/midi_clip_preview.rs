@@ -15,7 +15,7 @@ fn display_only_clip_summaries_equal_compiled_previews_and_refuse_duplicates() {
                 name: "preview".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

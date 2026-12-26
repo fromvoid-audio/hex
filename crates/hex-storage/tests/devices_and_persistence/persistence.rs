@@ -383,7 +383,7 @@ fn check_operator_opaque_roundtrip(state_version: u32) {
                 name: "operator state".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -472,7 +472,7 @@ fn current_format_preserves_opaque_instrument_state_and_requires_its_field() {
                 name: "opaque".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -524,7 +524,7 @@ fn schema_sixteen_roundtrips_chain_position_and_rejects_malformed_positions() {
                 name: "chain".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()

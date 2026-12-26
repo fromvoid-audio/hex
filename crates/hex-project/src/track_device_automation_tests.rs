@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     AutomationCommand, Command, DeviceCommand, Editor, TrackCommand, TrackSelectionIds,
-    default_instrument_state,
+    test_instrument_state,
 };
 use hex_lattice_contract::ParameterId;
 
@@ -74,7 +74,7 @@ impl Fixture {
         let Created::Device(device) = editor
             .execute(Command::from(DeviceCommand::InsertInstrument {
                 track: group,
-                state: default_instrument_state().unwrap(),
+                state: test_instrument_state().unwrap(),
             }))
             .unwrap()
         else {

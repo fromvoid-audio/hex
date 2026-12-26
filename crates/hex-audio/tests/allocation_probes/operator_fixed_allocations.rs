@@ -25,7 +25,7 @@ fn fixed_and_velocity_operator_render_seek_and_shutdown_allocate_nothing_on_call
             name: "fixed operator".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {
@@ -254,7 +254,7 @@ fn operator_modulation_with_volume(
             name: "operator feedback allocation".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {
@@ -540,7 +540,7 @@ fn registered_eq_effect_callback_allocates_and_deallocates_nothing() -> Result<(
             name: "eq allocation".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {

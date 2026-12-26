@@ -500,7 +500,7 @@ mod tests {
             Created::Note(id) => id,
             _ => unreachable!(),
         };
-        let instrument = hex_devices::prepare_legacy_sine_instrument(48_000).unwrap();
+        let instrument = hex_devices::prepare_test_instrument(48_000).unwrap();
         let voice = instrument.prepare_note(60, 100).unwrap();
         (note, voice)
     }

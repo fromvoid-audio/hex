@@ -10,7 +10,7 @@ fn cue_only_replaces_target_pending_and_leaves_independent_arrangement_sentinel_
                 name: "sentinel".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

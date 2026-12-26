@@ -191,7 +191,7 @@ fn track_clipboard_full_midi_copy_renders_both_independent_instruments_across_no
             project_generation: 0,
             revision: initial.state.revision,
             class: hex_engine::NativeDeviceClass::Instrument,
-            type_id: hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine"),
+            type_id: hex_lattice_contract::DeviceTypeId::from_static("hex.test.sine"),
             new_track_gain: None,
             control: None,
         },
@@ -530,7 +530,7 @@ fn saved_tracks_that_shared_an_instrument_are_offered_as_a_group_holding_it() {
     editor
         .execute(Command::from(DeviceCommand::InsertInstrument {
             track: ids[0],
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }))
         .unwrap();
     let source = editor.project().track(ids[0]).unwrap().source_id();

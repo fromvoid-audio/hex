@@ -14,7 +14,7 @@ fn finite_mutable_source_bounce_render_blocks_are_allocation_and_deallocation_fr
             name: "finite mutable".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {

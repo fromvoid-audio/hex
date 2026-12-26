@@ -271,7 +271,7 @@ fn controller_input_streaming_guard_cancels_without_discovery_or_retry(
                 name: "controller".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -346,7 +346,7 @@ fn midi_recording_reprepare_preserves_configured_hardware_when_replacing_cancell
         assert!(view.enqueue(hex_session::service::Request::Edit(
             hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             })
         )));
     });
@@ -414,7 +414,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
         assert!(view.enqueue(hex_session::service::Request::Edit(
             hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             })
         )));
     });
@@ -1429,7 +1429,7 @@ fn audio_root_retirement_after_midi_worker_teardown_preserves_port_without_error
         assert!(view.enqueue(hex_session::service::Request::Edit(
             hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             })
         )));
     });
@@ -1589,7 +1589,7 @@ fn live_expression_waits_for_keyboard_audio_publication_and_device_gestures(
         assert!(view.enqueue(hex_session::service::Request::Edit(
             hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             })
         )));
     });
@@ -1766,11 +1766,7 @@ fn mpe_pitch_support_follows_the_selected_instrument(cx: &mut gpui::TestAppConte
     let track = editor.read_with(&visual, |view, _| view.selected_track.unwrap());
 
     let cases = [
-        (
-            "sine",
-            hex_project::default_instrument_state().unwrap(),
-            false,
-        ),
+        ("sine", hex_project::test_instrument_state().unwrap(), false),
         (
             "operator",
             hex_devices::operator_state::OPERATOR_METADATA
@@ -1836,7 +1832,7 @@ fn cancelled_controller_preparation_does_not_block_the_next_revision(
         assert!(view.enqueue(hex_session::service::Request::Edit(
             hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             })
         )));
     });

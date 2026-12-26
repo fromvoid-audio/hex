@@ -1224,7 +1224,7 @@ mod note_chase {
     #[test]
     fn analytic_play_from_after_note_end_does_not_leak_pre_cursor_release_tail() {
         // At 120 bpm and 48 kHz, a 1/16 note starting at 0 has gate_end = 1_500
-        // and hex.instrument.sine's 50 ms release tail runs through frame 3_900.
+        // and hex.test.sine's 50 ms release tail runs through frame 3_900.
         // A second note starts later at beat 1 (frame 24_000).
         for compensated in [false, true] {
             let mut snapshot = project(1.0, 0, 1 << 28).snapshot();

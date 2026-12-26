@@ -44,7 +44,7 @@ fn compensated_printed_branch_renders_without_allocations_or_frees() {
                 name: "receiver".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

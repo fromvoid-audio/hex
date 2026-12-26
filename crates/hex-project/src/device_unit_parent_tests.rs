@@ -13,7 +13,7 @@ fn fixture(kind: usize) -> (Editor, DeviceChainOwner, Vec<DeviceId>, DeviceId) {
     let Created::Device(instrument) = editor
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -34,7 +34,7 @@ fn fixture(kind: usize) -> (Editor, DeviceChainOwner, Vec<DeviceId>, DeviceId) {
     };
     let mut ids = Vec::new();
     for _ in 0..7 {
-        let state = crate::default_instrument_state().unwrap();
+        let state = crate::test_instrument_state().unwrap();
         let command = match owner {
             DeviceChainOwner::Main => Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
@@ -145,7 +145,7 @@ fn attaching_and_detaching_preserve_complete_units_and_instrument_adjacent_membe
 fn reparent_refusals_and_unchanged_membership_preserve_project_and_redo() {
     for kind in 0..3 {
         let (mut editor, owner, ids, instrument) = fixture(kind);
-        let state = crate::default_instrument_state().unwrap();
+        let state = crate::test_instrument_state().unwrap();
         let foreign_command = if kind == 0 {
             Command::from(crate::DeviceCommand::InsertReturnDevice {
                 return_track: editor.project().return_tracks()[0].id(),
@@ -257,7 +257,7 @@ fn nested_insertion_initializes_banks_at_the_parent_end_in_one_history_edge() {
         for (parent, index, gap) in [(0, 4, 5), (1, 3, 5), (4, 6, 4)] {
             let (mut editor, owner, ids, _) = fixture(kind);
             let before = editor.project().snapshot();
-            let state = crate::default_instrument_state().unwrap();
+            let state = crate::test_instrument_state().unwrap();
             let comparison = crate::DeviceComparison::new(crate::DeviceVariant::B, state.clone());
             let command = Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent: ids[parent],
@@ -310,7 +310,7 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
             editor
                 .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                     parent: DeviceId(u64::MAX),
-                    state: crate::default_instrument_state().unwrap(),
+                    state: crate::test_instrument_state().unwrap(),
                 }))
                 .is_err()
         );
@@ -323,7 +323,7 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
         let Created::Device(child) = source_editor
             .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent: instrument,
-                state: crate::default_instrument_state().unwrap(),
+                state: crate::test_instrument_state().unwrap(),
             }))
             .unwrap()
         else {
@@ -345,7 +345,7 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
         let refused: Result<_, crate::Invalid> = editor.execute_prepared(
             Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent: ids[0],
-                state: crate::default_instrument_state().unwrap(),
+                state: crate::test_instrument_state().unwrap(),
             }),
             |candidate| {
                 reached.set(true);
@@ -367,7 +367,7 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
             editor
                 .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                     parent: DeviceId(u64::MAX),
-                    state: crate::default_instrument_state().unwrap()
+                    state: crate::test_instrument_state().unwrap()
                 }))
                 .is_err()
         );
@@ -408,7 +408,7 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
                 editor
                     .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                         parent,
-                        state: crate::default_instrument_state().unwrap()
+                        state: crate::test_instrument_state().unwrap()
                     }))
                     .is_err()
             );
@@ -422,7 +422,7 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
 fn group_command(ids: &[DeviceId]) -> Command {
     crate::DeviceCommand::GroupDevices {
         selected: crate::DeviceSelectionIds::new(ids).unwrap(),
-        state: crate::default_instrument_state().unwrap(),
+        state: crate::test_instrument_state().unwrap(),
     }
     .into()
 }

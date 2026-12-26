@@ -483,7 +483,7 @@ fn host_bypass_automation_drives_effects_nested_chains_instruments_midi_processo
                     track,
                     state: crate::default_native_device_state_for_class(
                         crate::NativeDeviceClass::Instrument,
-                        DeviceTypeId::from_static("hex.instrument.sine"),
+                        DeviceTypeId::from_static("hex.test.sine"),
                     )
                     .unwrap(),
                 },

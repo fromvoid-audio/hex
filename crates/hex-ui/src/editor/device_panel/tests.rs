@@ -150,7 +150,7 @@ pub(in crate::editor) fn actor_native_effect_fixture(
                 name: "device track".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .expect("add track request");
@@ -340,7 +340,7 @@ fn device_playback_fixture(cx: &mut TestAppContext) -> (WorkerUiFixture, TrackId
         name: "device track".into(),
         before_track: None,
         slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().unwrap(),
+        state: hex_project::test_instrument_state().unwrap(),
     });
     let mut project = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     // Match the worker's startup scene before deriving the track identity.

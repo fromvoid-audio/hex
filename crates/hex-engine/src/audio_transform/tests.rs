@@ -3239,7 +3239,7 @@ fn section_reorder_prepares_sounding_cross_track_audio_and_loop_midi_with_bounda
                 name: "melody".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

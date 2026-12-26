@@ -3281,7 +3281,7 @@ fn track_menu_default_devices_survive_reload_and_clear(cx: &mut TestAppContext) 
             view.enqueue(Request::Edit(
                 hex_project::DeviceCommand::InsertInstrument {
                     track: id,
-                    state: hex_project::default_instrument_state().unwrap()
+                    state: hex_project::test_instrument_state().unwrap()
                 }
                 .into()
             ))

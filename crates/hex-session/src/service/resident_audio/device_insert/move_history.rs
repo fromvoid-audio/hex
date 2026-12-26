@@ -174,7 +174,7 @@ fn solitary_move_instrument<'a>(
         Ok("hex.instrument.sampler") => device.state().asset_references().len() == 1,
         _ => false,
     };
-    let supported = type_id == hex_project::DEFAULT_INSTRUMENT_TYPE_ID
+    let supported = type_id == hex_project::TEST_INSTRUMENT_TYPE_ID
         || (supported_worker
             && device.playback_automation().is_empty()
             && device.modulation().is_empty());

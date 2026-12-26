@@ -11,8 +11,7 @@ fn builtin_vector_and_dyadra_custom_tuning_handoff_and_release_allocate_nothing(
                     name: "tuned native".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
+                    state: hex_project::test_instrument_state().expect("fixture instrument state"),
                 },
             ))
             .unwrap()
@@ -122,7 +121,7 @@ fn held_keyboard_tuning_publication_and_retirement_allocate_nothing() {
                 name: "tuning".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()

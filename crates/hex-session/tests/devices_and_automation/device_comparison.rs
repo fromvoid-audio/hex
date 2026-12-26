@@ -11,7 +11,7 @@ fn fixture() -> (Session, hex_project::DeviceId) {
                 name: "source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

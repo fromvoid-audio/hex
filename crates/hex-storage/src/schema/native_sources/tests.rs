@@ -1,6 +1,6 @@
 use crate::{decode, encode, load, load_with_token, save_new};
 use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
-use hex_project::{Command, Created, Editor, Project, default_instrument_state};
+use hex_project::{Command, Created, Editor, Project, test_instrument_state};
 
 #[test]
 fn larger_unbound_vst3_instrument_round_trips_without_group_mutes() {
@@ -71,7 +71,7 @@ fn fixture() -> Project {
     else {
         panic!("asset")
     };
-    let instrument = default_instrument_state()
+    let instrument = test_instrument_state()
         .unwrap()
         .with_input_gain_millidb(1500)
         .unwrap()
@@ -131,7 +131,7 @@ fn fixture() -> Project {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: default_instrument_state().unwrap(),
+                state: test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -146,14 +146,14 @@ fn fixture() -> Project {
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: Some(instrument),
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap();
     editor
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap();
     editor

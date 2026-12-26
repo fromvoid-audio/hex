@@ -9,7 +9,7 @@ fn review_extreme_custom_tuning_refuses_unrepresentable_phase_steps() {
     // Lowest keys of a valid 3-degree, 2400-cent scale rooted at key127/10Hz.
     let hz = 10.0 * 2.0_f64.powf(-84.0);
     let mut admitted = Vec::new();
-    for kind in [SINE_INSTRUMENT_TYPE_ID, operator_state::OPERATOR_TYPE_ID] {
+    for kind in [TEST_INSTRUMENT_TYPE_ID, operator_state::OPERATOR_TYPE_ID] {
         let provider = instrument(kind, &table(hz));
         let accepted = if provider.prefers_mutable_continuation() {
             provider.validate_event_note(0, 100).is_ok()
@@ -25,7 +25,10 @@ fn review_extreme_custom_tuning_refuses_unrepresentable_phase_steps() {
         "stationary oscillators admitted: {admitted:?}"
     );
 }
-fn instrument(kind: DeviceTypeId, table: &TuningTable) -> Box<dyn PreparedNativeInstrument> {
+fn instrument(
+    kind: DeviceTypeId,
+    table: &TuningTable,
+) -> Box<dyn hex_lattice::PreparedNativeInstrument> {
     let registry = native_instrument_registry().unwrap();
     let state = registry.default_state(kind).unwrap();
     registry
@@ -42,7 +45,7 @@ fn instrument(kind: DeviceTypeId, table: &TuningTable) -> Box<dyn PreparedNative
 #[test]
 fn neutral_preparation_preserves_all_builtin_pcm() {
     let registry = native_instrument_registry().unwrap();
-    for kind in [SINE_INSTRUMENT_TYPE_ID, operator_state::OPERATOR_TYPE_ID] {
+    for kind in [TEST_INSTRUMENT_TYPE_ID, operator_state::OPERATOR_TYPE_ID] {
         let state = registry.default_state(kind).unwrap();
         let old = registry
             .prepare_instrument(
@@ -124,13 +127,13 @@ fn neutral_preparation_preserves_all_builtin_pcm() {
 }
 #[test]
 fn sine_custom_pitch_and_rapid_held_or_released_edits_follow_independent_phase_oracle() {
-    let a = instrument(SINE_INSTRUMENT_TYPE_ID, &table(240.0))
+    let a = instrument(TEST_INSTRUMENT_TYPE_ID, &table(240.0))
         .prepare_note(69, 127)
         .unwrap();
-    let b = instrument(SINE_INSTRUMENT_TYPE_ID, &table(333.0))
+    let b = instrument(TEST_INSTRUMENT_TYPE_ID, &table(333.0))
         .prepare_note(69, 127)
         .unwrap();
-    let c = instrument(SINE_INSTRUMENT_TYPE_ID, &table(196.0))
+    let c = instrument(TEST_INSTRUMENT_TYPE_ID, &table(196.0))
         .prepare_note(69, 127)
         .unwrap();
     let step = |hz: f64| (hz / 48000.0 * PHASE_SCALE).round() as u64;

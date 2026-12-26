@@ -171,7 +171,7 @@ fn prepared_note_chase_resource_and_page_constructors_match_direct_starts() {
                     name: "note".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()
@@ -802,7 +802,7 @@ fn history_preparation_profile() {
                     name: "history profile".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()

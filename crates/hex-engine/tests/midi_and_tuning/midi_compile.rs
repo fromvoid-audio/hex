@@ -108,10 +108,7 @@ fn inactive_subframe_note_does_not_prevent_midi_preparation() {
     compile::project(editor.project(), &BTreeMap::new()).unwrap();
 }
 fn setup_at_rate(sample_rate: u32) -> (Editor, hex_project::TrackId) {
-    setup_with_instrument(
-        sample_rate,
-        hex_project::default_instrument_state().unwrap(),
-    )
+    setup_with_instrument(sample_rate, hex_project::test_instrument_state().unwrap())
 }
 
 fn setup_with_instrument(
@@ -525,7 +522,7 @@ fn subframe_loops_are_rejected_on_routed_and_incremental_preparation() {
                 name: "routed instrument".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -694,7 +691,7 @@ fn arrangement_source_window_editor(high_note_start: BeatTime) -> Editor {
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -746,7 +743,7 @@ fn session_source_window_editor(high_note_start: BeatTime) -> Editor {
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -1575,7 +1572,7 @@ fn compile_refuses_pitch_at_or_above_project_nyquist() {
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -1677,7 +1674,7 @@ fn absent_and_bypassed_instruments_keep_midi_extent_and_preview() {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -2501,7 +2498,7 @@ fn long_arrangement_loop_keeps_one_pattern_and_seeks_after_tempo_changes() {
                 name: "routed".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

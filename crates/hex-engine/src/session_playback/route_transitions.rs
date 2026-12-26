@@ -153,7 +153,7 @@ mod tests {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let sine_state = hex_devices::native_instrument_registry()
             .unwrap()
-            .default_state(hex_devices::SINE_INSTRUMENT_TYPE_ID)
+            .default_state(hex_devices::TEST_INSTRUMENT_TYPE_ID)
             .unwrap();
         let Created::Track(track_a) = editor
             .execute(Command::from(

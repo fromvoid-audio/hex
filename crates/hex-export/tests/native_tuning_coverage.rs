@@ -50,7 +50,7 @@ fn tone(kind: DeviceTypeId, vector: bool) -> NativeDeviceState {
     let mut state =
         hex_engine::default_native_device_state_for_class(NativeDeviceClass::Instrument, kind)
             .unwrap();
-    if kind == DeviceTypeId::from_static("hex.instrument.sine") {
+    if kind == DeviceTypeId::from_static("hex.test.sine") {
         return state;
     }
     if kind == hex_devices::dyadra::TYPE_ID {
@@ -179,8 +179,12 @@ fn observed_hz(pcm: &[i16]) -> f64 {
 }
 #[test]
 fn native_tuning_current_generators_export_non_octave_pitch_and_exact_rendered_pcm() {
-    for name in ["sine", "operator", "dyadra"] {
-        let kind = DeviceTypeId::new(&format!("hex.instrument.{name}")).unwrap();
+    for (name, kind) in [
+        ("sine", "hex.test.sine"),
+        ("operator", "hex.instrument.operator"),
+        ("dyadra", "hex.instrument.dyadra"),
+    ] {
+        let kind = DeviceTypeId::from_static(kind);
         let revision = revision(kind, name == "operator");
         let scratch = Scratch::new(name);
         let path = scratch.0.join("tuned.wav");

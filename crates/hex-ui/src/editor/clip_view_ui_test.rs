@@ -962,9 +962,7 @@ fn native_device_panel_renders_registered_controls_and_routes_chain_actions(
         hex_engine::native_device_catalog_for_class(hex_engine::NativeDeviceClass::Instrument)
             .expect("instrument catalog")
             .into_iter()
-            .find(|entry| {
-                entry.type_id == hex_engine::DeviceTypeId::from_static("hex.instrument.sine")
-            })
+            .find(|entry| entry.type_id == hex_engine::DeviceTypeId::from_static("hex.test.sine"))
             .expect("registered sine instrument");
     let replace =
         Box::leak(format!("instrument-replace-{}", instrument_id.value()).into_boxed_str());

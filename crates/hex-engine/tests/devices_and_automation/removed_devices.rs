@@ -207,6 +207,7 @@ fn every_removed_instrument_is_named_and_dropped() {
         ("hex.instrument.multisample", "multisample"),
         ("hex.instrument.subtractive", "subtractive"),
         ("hex.instrument.fm4", "fm4"),
+        ("hex.instrument.sine", "sine"),
     ] {
         let type_id = DeviceTypeId::from_static(id);
         assert!(

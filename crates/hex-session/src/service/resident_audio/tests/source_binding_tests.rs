@@ -509,7 +509,7 @@ fn source_effect_binding_commits_only_after_its_terminal_and_survives_history() 
         .command(Command::from(
             hex_project::DeviceCommand::CreateNativeSource {
                 name: "shared".into(),
-                devices: vec![hex_project::default_instrument_state().unwrap()],
+                devices: vec![hex_project::test_instrument_state().unwrap()],
                 instrument_index: 0,
             },
         ))

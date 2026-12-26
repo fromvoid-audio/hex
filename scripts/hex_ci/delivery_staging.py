@@ -106,7 +106,6 @@ FACTORY_DEVICE_FILENAMES = frozenset({
     "hex.pkg.gate.hexdevice",
     "hex.pkg.auto_pan.hexdevice",
     "hex.pkg.eq.hexdevice",
-    "hex.pkg.sine.hexdevice",
     "hex.pkg.operator.hexdevice",
     "hex.pkg.sampler.hexdevice",
 })

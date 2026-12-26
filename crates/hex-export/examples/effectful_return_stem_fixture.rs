@@ -78,7 +78,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             name: "lead-selected".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {
@@ -89,7 +89,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             name: "pad-unselected".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {

@@ -573,7 +573,7 @@ fn source_utility_static_matrix_eligibility_tracks_owner_and_filters() {
             hex_project::DeviceCommand::CreateNativeSource {
                 name: "source".into(),
                 devices: vec![
-                    hex_project::default_instrument_state().unwrap(),
+                    hex_project::test_instrument_state().unwrap(),
                     UTILITY_DEFINITION.default_state().unwrap(),
                 ],
                 instrument_index: 0,

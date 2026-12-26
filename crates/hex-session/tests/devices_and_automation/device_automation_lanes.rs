@@ -284,7 +284,7 @@ fn actual_source_owner_and_valid_foreign_envelope_do_not_gain_native_host_capabi
             hex_project::DeviceCommand::CreateNativeSource {
                 name: "source".into(),
                 devices: vec![
-                    hex_project::default_instrument_state().unwrap(),
+                    hex_project::test_instrument_state().unwrap(),
                     hex_engine::default_native_device_state(DeviceTypeId::from_static(
                         "hex.utility",
                     ))

@@ -122,7 +122,7 @@ fn fixture() -> Result<(Editor, DeviceId), Box<dyn Error>> {
             track,
             state: hex_engine::default_native_device_state_for_class(
                 hex_engine::NativeDeviceClass::Instrument,
-                DeviceTypeId::from_static("hex.instrument.sine"),
+                DeviceTypeId::from_static("hex.test.sine"),
             )?,
         },
     ))?;

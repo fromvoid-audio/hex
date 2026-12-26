@@ -48,7 +48,7 @@ fn refused_compile_preserves_canonical_state_history_and_active_sound() {
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         )),
     );
@@ -110,7 +110,7 @@ fn vector_b_tuning_edits_keep_canonical_sound_and_stop_can_restore_a_restarted_h
                 name: "vector".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         )),
     );

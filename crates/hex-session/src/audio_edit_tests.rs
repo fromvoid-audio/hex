@@ -28,7 +28,7 @@ fn mixed_reverse_prepare_refusal_preserves_project_history_and_accepted_pcm() {
     run(Command::from(
         hex_project::DeviceCommand::InsertInstrument {
             track,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         },
     ));
     let Created::Clip(midi) = run(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -203,8 +203,7 @@ fn unresolved_device_asset_resources_refuse_actual_preparation_without_committin
                     name: "unused instrument".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
+                    state: hex_project::test_instrument_state().expect("fixture instrument state"),
                 }),
                 Some(&previous),
             )

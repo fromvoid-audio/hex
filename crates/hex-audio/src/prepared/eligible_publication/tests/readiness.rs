@@ -126,7 +126,7 @@ fn first_play(
                         name: "receiver".into(),
                         before_track: None,
                         slot: hex_project::TrackDeviceSlot::Instrument,
-                        state: hex_project::default_instrument_state().unwrap(),
+                        state: hex_project::test_instrument_state().unwrap(),
                     },
                 ))
                 .unwrap()
@@ -167,7 +167,7 @@ fn first_play(
                     name: "receiver".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()
@@ -945,7 +945,7 @@ fn ready_candidate_group_retry_case(cross_page: bool) {
                 name: "replacement".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()

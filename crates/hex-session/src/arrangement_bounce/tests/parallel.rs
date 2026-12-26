@@ -29,7 +29,7 @@ fn add_midi_note_track(session: &mut Session, name: &str, pitch: u8, start_beat:
                 name: name.into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -79,7 +79,7 @@ fn parallel_multi_track_in_place_bounce_preserves_pcm_skips_empty_and_undoes_ato
                 name: "empty".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

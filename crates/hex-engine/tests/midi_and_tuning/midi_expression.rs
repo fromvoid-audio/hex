@@ -58,7 +58,7 @@ fn clip_cc_pitch_bend_and_per_note_mpe_reach_vector() {
                 name: format!("{type_name} expr"),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

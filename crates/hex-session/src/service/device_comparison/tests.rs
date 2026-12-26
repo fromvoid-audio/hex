@@ -33,7 +33,7 @@ fn typed_comparison_copy_noop_switch_undo_redo_and_stale_owner_are_atomic() {
                 name: "source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .unwrap();
@@ -204,7 +204,7 @@ fn every_available_catalog_device_uses_shared_pair_on_track_and_return() {
                                 name: "track owner".into(),
                                 before_track: None,
                                 slot: hex_project::TrackDeviceSlot::Instrument,
-                                state: hex_project::default_instrument_state()
+                                state: hex_project::test_instrument_state()
                                     .expect("fixture instrument state"),
                             },
                         )))
@@ -347,7 +347,7 @@ fn stale_comparison_does_not_finalize_an_unrelated_live_draft() {
                 name: "draft owner".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .unwrap();

@@ -121,7 +121,7 @@ pub(super) fn project_with_return_feed(
                 name: "receiver".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

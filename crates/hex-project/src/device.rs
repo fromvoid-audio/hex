@@ -100,14 +100,13 @@ pub const MAX_DEVICES_PER_TRACK: usize = 224;
 pub const MAX_MIDI_PROCESSORS_PER_TRACK: usize = 8;
 pub const MAX_DEVICES: usize = crate::MAX_TRACKS * (MAX_DEVICES_PER_TRACK + 1)
     + crate::MAX_RETURN_TRACKS * MAX_DEVICES_PER_TRACK;
-pub const DEFAULT_INSTRUMENT_TYPE_ID: DeviceTypeId =
-    DeviceTypeId::from_static("hex.instrument.sine");
+/// The plain sine instrument that only test builds register.
+pub const TEST_INSTRUMENT_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.test.sine");
 
-/// Neutral envelope for explicit Sine insertion and existing legacy-schema readers.
-/// Project/storage do not depend on the DSP definition or its implementation.
-pub fn default_instrument_state() -> Result<NativeDeviceState, Invalid> {
-    NativeDeviceState::new(DEFAULT_INSTRUMENT_TYPE_ID, 1, Vec::new())
-        .map_err(|_| Invalid("could not construct default instrument state"))
+/// State for [`TEST_INSTRUMENT_TYPE_ID`]. For tests only.
+pub fn test_instrument_state() -> Result<NativeDeviceState, Invalid> {
+    NativeDeviceState::new(TEST_INSTRUMENT_TYPE_ID, 1, Vec::new())
+        .map_err(|_| Invalid("could not construct test instrument state"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

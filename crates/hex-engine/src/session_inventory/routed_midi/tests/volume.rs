@@ -8,7 +8,7 @@ fn config(project: &Project, old: &PreparedSessionMidiClip) -> PreparedTrackInst
         automation: None,
         track: old.track,
         config: Some(
-            hex_devices::prepare_legacy_sine_instrument(project.sample_rate())
+            hex_devices::prepare_test_instrument(project.sample_rate())
                 .unwrap()
                 .into(),
         ),

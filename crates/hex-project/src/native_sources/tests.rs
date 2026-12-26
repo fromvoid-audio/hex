@@ -1,11 +1,11 @@
 use super::*;
-use crate::{Editor, default_instrument_state};
+use crate::{Editor, test_instrument_state};
 use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
 
 fn create(name: &str) -> Command {
     Command::from(crate::DeviceCommand::CreateNativeSource {
         name: name.into(),
-        devices: vec![default_instrument_state().unwrap()],
+        devices: vec![test_instrument_state().unwrap()],
         instrument_index: 0,
     })
 }
@@ -157,7 +157,7 @@ fn independent_copy_keeps_the_complete_source_unit_with_fresh_internal_identitie
     let Created::NativeSource(source) = editor
         .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "complete source".into(),
-            devices: vec![default_instrument_state().unwrap(); 5],
+            devices: vec![test_instrument_state().unwrap(); 5],
             instrument_index: 1,
         }))
         .unwrap()
@@ -294,7 +294,7 @@ fn inventory_retains_identity_and_edits_across_global_history_and_track_deletion
         .unwrap()
         .instrument()
         .id();
-    let state = default_instrument_state()
+    let state = test_instrument_state()
         .unwrap()
         .with_output_gain_millidb(-6000)
         .unwrap();
@@ -349,7 +349,7 @@ fn inventory_retains_identity_and_edits_across_global_history_and_track_deletion
     assert!(editor.undo()); // device state
     assert_eq!(
         editor.project().device(device).unwrap().state(),
-        &default_instrument_state().unwrap()
+        &test_instrument_state().unwrap()
     );
 }
 #[test]
@@ -385,7 +385,7 @@ fn source_media_including_inactive_comparison_is_kept_until_explicit_removal() {
         .unwrap()
         .instrument()
         .id();
-    let state = default_instrument_state()
+    let state = test_instrument_state()
         .unwrap()
         .with_asset_references(vec![DeviceAssetReference {
             slot: DeviceAssetSlot::new(1).unwrap(),
@@ -396,7 +396,7 @@ fn source_media_including_inactive_comparison_is_kept_until_explicit_removal() {
         .execute(Command::from(
             crate::DeviceCommand::ReplaceDeviceComparison {
                 device,
-                state: default_instrument_state().unwrap(),
+                state: test_instrument_state().unwrap(),
                 comparison: Some(crate::DeviceComparison::new(crate::DeviceVariant::A, state)),
             },
         ))
@@ -433,19 +433,19 @@ fn invalid_chain_media_and_preparation_refusals_leave_state_and_history_intact()
         }),
         Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "bad index".into(),
-            devices: vec![default_instrument_state().unwrap()],
+            devices: vec![test_instrument_state().unwrap()],
             instrument_index: 1,
         }),
         create("\n"),
         Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "too many".into(),
-            devices: vec![default_instrument_state().unwrap(); MAX_SOURCE_DEVICES + 1],
+            devices: vec![test_instrument_state().unwrap(); MAX_SOURCE_DEVICES + 1],
             instrument_index: 0,
         }),
         Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "missing media".into(),
             devices: vec![
-                default_instrument_state()
+                test_instrument_state()
                     .unwrap()
                     .with_asset_references(vec![DeviceAssetReference {
                         slot: DeviceAssetSlot::new(1).unwrap(),
@@ -557,7 +557,7 @@ fn retained_devices_share_the_existing_project_device_budget() {
         candidate
             .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent,
-                state: default_instrument_state().unwrap(),
+                state: test_instrument_state().unwrap(),
             }))
             .unwrap_err(),
         Invalid("project device limit reached")
@@ -571,7 +571,7 @@ fn retained_devices_share_the_existing_project_device_budget() {
         editor
             .execute(Command::from(crate::DeviceCommand::InsertInstrument {
                 track: target,
-                state: default_instrument_state().unwrap()
+                state: test_instrument_state().unwrap()
             }))
             .is_err()
     );

@@ -17,7 +17,7 @@ fn fixture() -> Project {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -79,7 +79,7 @@ fn every_owner_and_unbound_source_roundtrips_without_cross_owner_parenting() {
             .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }))
             .unwrap();
         editor
@@ -87,7 +87,7 @@ fn every_owner_and_unbound_source_roundtrips_without_cross_owner_parenting() {
                 hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: bus,
                     before: None,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -96,7 +96,7 @@ fn every_owner_and_unbound_source_roundtrips_without_cross_owner_parenting() {
         .execute(Command::from(
             hex_project::DeviceCommand::CreateNativeSource {
                 name: "retained".into(),
-                devices: vec![hex_project::default_instrument_state().unwrap(); 2],
+                devices: vec![hex_project::test_instrument_state().unwrap(); 2],
                 instrument_index: 0,
             },
         ))
@@ -251,7 +251,7 @@ fn legacy_writers_accept_the_flat_control_but_refuse_serial_membership() {
             .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }))
             .unwrap();
     }

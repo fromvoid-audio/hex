@@ -587,7 +587,7 @@ mod tests {
                 project_generation: 2,
                 revision: 7,
                 class: NativeDeviceClass::Instrument,
-                type_id: DeviceTypeId::from_static("hex.instrument.sine"),
+                type_id: DeviceTypeId::from_static("hex.test.sine"),
                 new_track_gain: None,
                 control: None,
             },

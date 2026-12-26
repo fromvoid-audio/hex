@@ -16,5 +16,8 @@ hex-export = { path = "../hex-export" }
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "=0.3.18", default-features = false }
 
+[dev-dependencies]
+hex-engine = { path = "../hex-engine", features = ["instrument-test-support"] }
+
 [lints]
 workspace = true

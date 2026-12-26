@@ -216,7 +216,7 @@ impl SessionPlayback {
         };
         let kind = state.type_id();
         match (kind, track.has_mutable_instrument()) {
-            (hex_project::DEFAULT_INSTRUMENT_TYPE_ID, false) => true,
+            (hex_project::TEST_INSTRUMENT_TYPE_ID, false) => true,
             (OPERATOR_TYPE_ID | SAMPLER_TYPE_ID, true) => {
                 let Some(id) = track.canonical_track_id() else {
                     return false;
@@ -256,7 +256,7 @@ mod tests {
                     name: "sine".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()

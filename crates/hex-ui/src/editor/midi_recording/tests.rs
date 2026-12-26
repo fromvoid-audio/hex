@@ -13,7 +13,7 @@ fn midi_take_survives_delayed_commit_and_refusal_while_document_actions_are_bloc
             assert!(view.enqueue(Request::Edit(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track,
-                    state: hex_project::default_instrument_state().unwrap()
+                    state: hex_project::test_instrument_state().unwrap()
                 }
             ))));
         });
@@ -131,7 +131,7 @@ fn midi_recording_worker_closure_distinguishes_unsubmitted_from_unknown_commit(
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap()
+                state: hex_project::test_instrument_state().unwrap()
             }
         ))));
     });
@@ -200,7 +200,7 @@ fn stopped_vst3_restore_is_admitted_and_defers_midi_take_commit_until_restored(
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }
         ))));
     });
@@ -287,7 +287,7 @@ fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }
         ))));
     });
@@ -471,7 +471,7 @@ fn overdub_with_selected_clip_stays_open_ended_across_subsequent_clip_boundary(
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }
         ))));
     });

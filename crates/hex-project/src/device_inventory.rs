@@ -243,11 +243,11 @@ fn validate_chain<'a>(devices: impl Iterator<Item = &'a Device>) -> Result<(), I
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, Created, Editor, default_instrument_state};
+    use crate::{Command, Created, Editor, test_instrument_state};
 
     #[test]
     fn locations_keep_nested_owners_and_resolve_only_current_track_bindings() {
-        let state = default_instrument_state().unwrap();
+        let state = test_instrument_state().unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let mut add_track = |name: &str| {
             let Created::Track(track) = editor
@@ -394,7 +394,7 @@ mod tests {
         editor
             .execute(Command::from(crate::DeviceCommand::InsertInstrument {
                 track,
-                state: default_instrument_state().unwrap(),
+                state: test_instrument_state().unwrap(),
             }))
             .unwrap();
         for _ in 0..2 {
@@ -402,7 +402,7 @@ mod tests {
                 .execute(Command::from(crate::DeviceCommand::InsertDevice {
                     track,
                     before: None,
-                    state: default_instrument_state().unwrap(),
+                    state: test_instrument_state().unwrap(),
                 }))
                 .unwrap();
         }
@@ -433,7 +433,7 @@ mod tests {
             editor
                 .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
                     before: None,
-                    state: default_instrument_state().unwrap(),
+                    state: test_instrument_state().unwrap(),
                 }))
                 .unwrap();
         }
@@ -509,7 +509,7 @@ mod tests {
     #[test]
     fn canonical_roots_include_all_owners_and_count_shared_sources_once() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
-        let state = default_instrument_state().unwrap();
+        let state = test_instrument_state().unwrap();
         let mut tracks = Vec::new();
         for name in ["receiver", "contributor"] {
             let Created::Track(track) = editor

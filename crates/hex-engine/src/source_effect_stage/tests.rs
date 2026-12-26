@@ -117,7 +117,7 @@ fn authored_fixture(route: usize, move_receiver: bool) -> (Editor, hex_project::
                 name: "receiver".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -708,7 +708,7 @@ fn registry_suffix_refuses_prefix_latency_foreign_and_unknown_effects() {
     let foreign = NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, vec![]).unwrap();
     let unknown =
         NativeDeviceState::new(DeviceTypeId::from_static("test.unknown"), 1, vec![]).unwrap();
-    let instrument = hex_project::default_instrument_state().unwrap();
+    let instrument = hex_project::test_instrument_state().unwrap();
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     for (states, instrument_index, expected) in [
         (
@@ -1446,7 +1446,7 @@ fn attaching_a_second_source_effect_keeps_the_first_sources_wet_history() {
                 name: "independent source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -4248,7 +4248,7 @@ fn live_tuning_enable_and_edit_succeeds_while_playing_with_source_effects() {
     use hex_lattice_contract::NativeDeviceMetadata;
 
     for (label, instrument_state) in [
-        ("sine", hex_project::default_instrument_state().unwrap()),
+        ("sine", hex_project::test_instrument_state().unwrap()),
         ("operator", OPERATOR_METADATA.default_state().unwrap()),
     ] {
         let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
@@ -4397,7 +4397,7 @@ fn nested_multi_device_native_source_plays_back_with_parent_bypass_preserving_ch
                 name: "receiver".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

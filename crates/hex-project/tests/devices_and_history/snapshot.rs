@@ -177,7 +177,7 @@ fn instrument_position_requires_a_present_slot_and_valid_effect_gap() {
         comparison: None,
         id: 50,
         bypassed: false,
-        state: hex_project::default_instrument_state().unwrap(),
+        state: hex_project::test_instrument_state().unwrap(),
     });
     assert!(Project::from_snapshot(missing_position).is_err());
 
@@ -189,7 +189,7 @@ fn instrument_position_requires_a_present_slot_and_valid_effect_gap() {
         comparison: None,
         id: 50,
         bypassed: false,
-        state: hex_project::default_instrument_state().unwrap(),
+        state: hex_project::test_instrument_state().unwrap(),
     });
     out_of_range.tracks[0].instrument_position = Some(1);
     assert!(Project::from_snapshot(out_of_range).is_err());
@@ -202,7 +202,7 @@ fn instrument_position_requires_a_present_slot_and_valid_effect_gap() {
         comparison: None,
         id: 50,
         bypassed: false,
-        state: hex_project::default_instrument_state().unwrap(),
+        state: hex_project::test_instrument_state().unwrap(),
     });
     valid.tracks[0].instrument_position = Some(0);
     valid

@@ -11,7 +11,7 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
                 name: "source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -440,7 +440,7 @@ fn bound_midi_source_prefix_touch_spans_round_trip_cleanly() {
         vec![0, 0, 127, 0],
     )
     .unwrap();
-    let inst = hex_project::default_instrument_state().unwrap();
+    let inst = hex_project::test_instrument_state().unwrap();
     let Created::NativeSource(source_id) = editor
         .execute(Command::from(
             hex_project::DeviceCommand::CreateNativeSource {

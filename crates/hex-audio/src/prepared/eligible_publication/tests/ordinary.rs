@@ -152,7 +152,7 @@ fn streamed_retained_restart_under_live_fence_keeps_audio_and_cursor() {
                 name: "receiver".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -2048,7 +2048,7 @@ fn pending_replacement_case(
                     name: "receiver".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()

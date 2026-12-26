@@ -987,7 +987,7 @@ fn returned_open_refused_deferred_tuning_save_releases_intent_and_future_actions
                 name: "notes".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             }
         ))))
     });

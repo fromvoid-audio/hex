@@ -1,5 +1,5 @@
 use super::*;
-use crate::{BeatTime, TrackDeviceSlot, default_instrument_state};
+use crate::{BeatTime, TrackDeviceSlot, test_instrument_state};
 
 #[test]
 fn retained_receiver_adoption_keeps_source_devices_and_peer_while_replacing_material() {
@@ -9,7 +9,7 @@ fn retained_receiver_adoption_keeps_source_devices_and_peer_while_replacing_mate
             name: "receiver".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -27,7 +27,7 @@ fn retained_receiver_adoption_keeps_source_devices_and_peer_while_replacing_mate
             .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track: receiver,
                 before,
-                state: default_instrument_state().unwrap(),
+                state: test_instrument_state().unwrap(),
             }))
             .unwrap();
     }
@@ -297,7 +297,7 @@ fn whole_track_shared_receiver_bounce_preserves_retained_source_path_and_contrib
             name: "receiver".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -529,7 +529,7 @@ fn in_place_bounce_unlinks_receiver_but_retains_source_across_history() {
             name: "source".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -1582,7 +1582,7 @@ fn shared_source_multi_track_bounce_clears_receiver_when_peer_only_has_deactivat
             name: "receiver".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -4283,7 +4283,7 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
         .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: dest,
             before: None,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap();
     let Created::Clip(clip_a) = editor

@@ -11,7 +11,7 @@ fn track_id(editor: &mut crate::Editor, name: &str) -> TrackId {
             name: name.into(),
             before_track: None,
             slot: crate::TrackDeviceSlot::Instrument,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap()
     {
@@ -643,7 +643,7 @@ fn effect_insert_remove_and_instrument_recreate_keep_gap_consistent() {
     let new_instrument = match editor
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap()
     {
@@ -756,7 +756,7 @@ fn instrument_slot_state_bypass_remove_insert_and_undo_are_atomic() {
         .id();
     assert_eq!(
         editor.project().device(original).unwrap().state(),
-        &crate::default_instrument_state().unwrap()
+        &crate::test_instrument_state().unwrap()
     );
 
     let custom = state(vec![3, 9, 1]);
@@ -779,7 +779,7 @@ fn instrument_slot_state_bypass_remove_insert_and_undo_are_atomic() {
     assert!(editor.undo());
     assert_eq!(
         editor.project().device(original).unwrap().state(),
-        &crate::default_instrument_state().unwrap()
+        &crate::test_instrument_state().unwrap()
     );
 
     editor

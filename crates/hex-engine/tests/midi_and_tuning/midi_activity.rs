@@ -14,7 +14,7 @@ fn applied_source_gate_query_covers_all_notes_not_the_sampled_drawing_preview() 
                 name: "activity".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -171,8 +171,7 @@ fn activity_fixture() -> (Editor, [hex_project::TrackId; 3], hex_project::Device
                     name: "activity".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
+                    state: hex_project::test_instrument_state().expect("fixture instrument state"),
                 },
             ))
             .unwrap()

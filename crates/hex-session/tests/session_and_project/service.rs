@@ -2187,7 +2187,7 @@ fn arrangement_catalog_drop_refuses_stale_catalog_and_captured_targets_atomicall
                 name: "target".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .unwrap();

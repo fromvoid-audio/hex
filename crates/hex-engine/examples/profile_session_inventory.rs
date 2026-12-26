@@ -52,7 +52,7 @@ fn fixture() -> Result<Project, Box<dyn Error>> {
                 comparison: None,
                 id: instrument_id,
                 bypassed: false,
-                state: hex_project::default_instrument_state()?,
+                state: hex_project::test_instrument_state()?,
             }),
             instrument_position: Some(0),
             content: TrackContentSnapshot::Instrument(Vec::new()),

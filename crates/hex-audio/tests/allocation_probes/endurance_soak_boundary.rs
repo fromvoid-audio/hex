@@ -293,7 +293,7 @@ fn endurance_soak_boundary_mixed_lifecycle_zero_alloc_and_zero_leak() {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track,
-                    state: hex_project::default_instrument_state().expect("instrument"),
+                    state: hex_project::test_instrument_state().expect("instrument"),
                 },
             ))
             .expect("insert instrument");
@@ -782,7 +782,7 @@ fn endurance_soak_boundary_mixed_lifecycle_zero_alloc_and_zero_leak() {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track,
-                    state: hex_project::default_instrument_state().expect("inst"),
+                    state: hex_project::test_instrument_state().expect("inst"),
                 },
             ))
             .expect("insert inst");

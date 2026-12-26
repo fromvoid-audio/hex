@@ -21,7 +21,7 @@ fn live_expression_worker_preserves_parameter_revisions_and_rejects_stale_genera
                 name: "vector".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .unwrap();
@@ -136,7 +136,7 @@ fn controller_activation_preserves_worker_prepared_computer_and_hardware_notes()
                 name: "vector".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .unwrap();
@@ -273,7 +273,7 @@ fn verified_streaming_refuses_controller_before_success_ack_or_playback() {
                 name: "vector".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .unwrap();

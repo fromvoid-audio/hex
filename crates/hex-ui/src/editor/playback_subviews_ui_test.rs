@@ -2309,7 +2309,7 @@ fn compressor_display_updates_live_across_modes_without_parameter_edits_or_edito
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().expect("default instrument"),
+                state: hex_project::test_instrument_state().expect("default instrument"),
             },
         ))
         .unwrap();

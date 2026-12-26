@@ -53,7 +53,7 @@ impl Song {
         track
     }
     fn instrument(&mut self, track: TrackId) {
-        let state = hex_project::default_instrument_state().unwrap();
+        let state = hex_project::test_instrument_state().unwrap();
         self.run(DeviceCommand::InsertInstrument { track, state });
     }
     /// A synth that keeps running state, unlike the default instrument.

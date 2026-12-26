@@ -588,7 +588,7 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     let inserted_synth = h.run(Request::AddNativeDevice {
         track: receiver_track,
         class: hex_engine::NativeDeviceClass::Instrument,
-        type_id: Box::new(hex_engine::DeviceTypeId::from_static("hex.instrument.sine")),
+        type_id: Box::new(hex_engine::DeviceTypeId::from_static("hex.test.sine")),
         before: None,
     });
     (applied, _) = h.applied(applied);

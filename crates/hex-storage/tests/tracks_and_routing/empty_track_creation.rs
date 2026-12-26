@@ -34,7 +34,7 @@ fn empty_tracks_and_explicit_device_tracks_roundtrip_without_autoloading() {
                 name: "explicit".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

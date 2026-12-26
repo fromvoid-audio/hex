@@ -43,7 +43,7 @@ fn open_straddling_arrangement_fixture(cx: &mut TestAppContext) -> ClickThroughF
                 name: "lower track".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .expect("add second track");

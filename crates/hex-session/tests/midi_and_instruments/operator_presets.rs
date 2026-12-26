@@ -12,7 +12,7 @@ fn lfo_history_save_and_above_nyquist_note_admission() {
                 name: "lfo".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             }),
             None,
         )
@@ -116,7 +116,7 @@ fn fixed_tuning_history_and_above_nyquist_effective_frequency() {
                 name: "fixed operator".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             }),
             None,
         )
@@ -257,7 +257,7 @@ fn operator_preset_is_one_canonical_edit_with_exact_undo_redo() {
                 name: "operator".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             }),
             None,
         )
@@ -370,7 +370,7 @@ fn legacy_sixty_fifth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
                 name: "operator capacity".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             }),
             None,
         )

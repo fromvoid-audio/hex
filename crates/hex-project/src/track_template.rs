@@ -209,7 +209,7 @@ impl TrackTemplate {
 mod tests {
     use super::*;
     use crate::{
-        Created, DeviceChainOwner, DeviceCommand, Editor, MidiCommand, default_instrument_state,
+        Created, DeviceChainOwner, DeviceCommand, Editor, MidiCommand, test_instrument_state,
     };
     use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
     fn state(n: u8) -> NativeDeviceState {
@@ -247,7 +247,7 @@ mod tests {
             .execute(
                 DeviceCommand::InsertInstrument {
                     track: source,
-                    state: default_instrument_state().unwrap(),
+                    state: test_instrument_state().unwrap(),
                 }
                 .into(),
             )
@@ -307,7 +307,7 @@ mod tests {
         let b = both.track(dropped).unwrap();
         assert_eq!(
             a.instrument().unwrap().state(),
-            &default_instrument_state().unwrap()
+            &test_instrument_state().unwrap()
         );
         assert_eq!(b.instrument().unwrap().state(), &state(9));
         for row in [a, b] {

@@ -1327,7 +1327,7 @@ fn seamless_device_insert_keeps_the_pcm_of_an_independently_rendered_held_note()
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

@@ -18,7 +18,7 @@ fn resident_sink_opens_and_publishes_audible_retained_receiver() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: receiver,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

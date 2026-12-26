@@ -1,6 +1,6 @@
 use crate::{
     Command, Created, DeviceCommand, DeviceId, Editor, Project, TrackCommand, TrackDestination,
-    TrackId, TrackSelectionIds, default_instrument_state,
+    TrackId, TrackSelectionIds, test_instrument_state,
 };
 
 struct Fixture {
@@ -37,7 +37,7 @@ fn instrument(editor: &mut Editor, track: TrackId) -> DeviceId {
     let Created::Device(id) = editor
         .execute(Command::from(DeviceCommand::InsertInstrument {
             track,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {

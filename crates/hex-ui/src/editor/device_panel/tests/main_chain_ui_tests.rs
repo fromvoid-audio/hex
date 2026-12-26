@@ -753,7 +753,7 @@ fn console_main_parameter_banks_presets_and_project_roundtrip(cx: &mut TestAppCo
     visual.run_until_parked();
     assert!(
         visual
-            .debug_bounds("add-main-effect-hex.instrument.sine")
+            .debug_bounds("add-main-effect-hex.test.sine")
             .is_none()
     );
     let utility = visual.debug_bounds("add-main-effect-hex.utility").unwrap();
@@ -924,7 +924,7 @@ fn console_main_parameter_banks_presets_and_project_roundtrip(cx: &mut TestAppCo
 
     let instrument = hex_engine::default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine"),
+        hex_lattice_contract::DeviceTypeId::from_static("hex.test.sine"),
     )
     .unwrap();
     let before_refusal = editor.read_with(&visual, |v, _| {
@@ -983,7 +983,7 @@ fn processing_bypass_buttons_toggle_track_and_main_and_dim_non_instrument_device
                 name: "lead".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))));
     });

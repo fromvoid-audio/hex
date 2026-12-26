@@ -3,7 +3,7 @@ use crate::{
     DeviceId, DeviceModulation, DeviceModulationRoute, DeviceOwner, DeviceUnitClass, DeviceVariant,
     Editor, ElementColor, ModulationAmount, ModulationDestination, ModulationOutputId,
     ModulationRange, ModulationRouteId, ModulationSourceId, Modulator, OriginalSourceFacts,
-    PortableDeviceAsset, PortableDeviceNode, default_instrument_state,
+    PortableDeviceAsset, PortableDeviceNode, test_instrument_state,
 };
 use hex_lattice_contract::{
     DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, DeviceAutomationTarget, DeviceTypeId,
@@ -204,7 +204,7 @@ fn replaces_retained_subtree_and_keeps_source_owner_and_unrelated_effect() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let track = add_track(&mut editor, "receiver");
     let other = add_track(&mut editor, "another contributor");
-    let instrument = default_instrument_state().unwrap();
+    let instrument = test_instrument_state().unwrap();
     let root = run_device(
         &mut editor,
         Command::from(crate::DeviceCommand::InsertInstrument {
@@ -775,7 +775,7 @@ fn chain_capture_keeps_order_and_nested_state_and_is_atomic() {
         &mut editor,
         DeviceCommand::InsertInstrument {
             track: source,
-            state: default_instrument_state().unwrap(),
+            state: test_instrument_state().unwrap(),
         }
         .into(),
     );

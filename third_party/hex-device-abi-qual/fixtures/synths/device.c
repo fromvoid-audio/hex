@@ -74,14 +74,13 @@ static int32_t describe(HexAbiDescriptor *d) {
             (CLOCKED ? HEX_CAP_INSTRUMENT_CLOCK : 0) |
             HEX_CAP_INSTRUMENT_HISTORY | HEX_CAP_INSTRUMENT_TUNING | HEX_CAP_NOTE_SLOTS | (PITCH_TIMBRE ? HEX_CAP_NOTE_PITCH_TIMBRE : 0) |
             (EXPRESSIVE ? HEX_CAP_NOTE_EXPRESSION : 0) |
-            (PREPARE ? HEX_CAP_INSTRUMENT_PREPARE | HEX_CAP_PREPARED_TAIL : 0) |
+            HEX_CAP_INSTRUMENT_PREPARE | HEX_CAP_PREPARED_TAIL |
             (BORROWED ? HEX_CAP_BORROWED_RESOURCES | HEX_CAP_RESOURCE_PREPARE : 0) |
             (RESOURCE_TAIL ? HEX_CAP_RESOURCE_TAIL : 0) |
             (STATEFUL ? HEX_CAP_STATE_PERSISTENCE : 0) |
             (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) |
             HEX_CAP_DENSE_NOTES | HEX_CAP_OCCURRENCE_GAINS | HEX_CAP_VOICE_IDENTITIES | HEX_CAP_INSTRUMENT_RESET |
-            (ANALYTIC ? 0 :
-             HEX_CAP_PARAMETER_EVENTS | HEX_CAP_TYPED_PARAMETERS | HEX_CAP_CHANNEL_EXPRESSION),
+            HEX_CAP_PARAMETER_EVENTS | HEX_CAP_TYPED_PARAMETERS | HEX_CAP_CHANNEL_EXPRESSION,
         .parameter_count = synth_count(&source_id), .type_id_len = sizeof(type_id)-1,
         .tail_frames = TAIL_FRAMES,
         .max_state_bytes = STATEFUL ? HEX_PACKAGE_ABI_MAX_STATE_BYTES : 0,
@@ -107,7 +106,6 @@ static int32_t create(uint32_t rate, void **out) {
     return HEX_ABI_OK;
 }
 
-extern bool synth_tune_sine(Synth *, uint32_t, const double (*)[128]);
 uint32_t hex_device_abi_v1_event_limit(const void *instance) {
     return instance ? synth_event_limit(((const Instance *)instance)->synth) : 0;
 }
@@ -145,7 +143,6 @@ int32_t hex_device_abi_v1_tuning(void *instance, const double *hz) {
         if (!isfinite(hz[i]) || hz[i] <= 0.) return HEX_ABI_INVALID_ARG;
     if (!memcmp(s->hz, hz, sizeof(s->hz))) return HEX_ABI_OK;
     memcpy(s->hz, hz, sizeof(s->hz));
-    if (ANALYTIC && !synth_tune_sine(s->synth, s->rate, &s->hz)) return HEX_ABI_INVALID_ARG;
     return HEX_ABI_OK;
 }
 
@@ -247,7 +244,6 @@ int32_t hex_device_abi_v1_entry(uint32_t version, HexAbiVtableV1 *out) {
     return HEX_ABI_OK;
 }
 
-#if PREPARE
 extern Synth *synth_prepare(const uint8_t (*)[128], uint32_t, const float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, uint32_t *, const double (*)[128]);
 int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t count, uint32_t *timing) {
     Instance *s = instance;
@@ -274,4 +270,3 @@ int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t 
     timing[0] = 0;
     return HEX_ABI_OK;
 }
-#endif

@@ -60,7 +60,7 @@ fn reorder_track_worker_preserves_cached_pcm_devices_and_one_history_edge() {
             project_generation: 0,
             revision: imported.state.revision,
             class: NativeDeviceClass::Instrument,
-            type_id: DeviceTypeId::from_static("hex.instrument.sine"),
+            type_id: DeviceTypeId::from_static("hex.test.sine"),
             new_track_gain: None,
             control: None,
         },
@@ -392,7 +392,7 @@ fn inserted_device_track_initial_gain_is_prepared_and_undoes_atomically() {
             hex_project::TrackCommand::InsertDefaultTrackWithDeviceAndGain {
                 before_track: Some(anchor),
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
                 device_name: "sine".into(),
                 gain: 0.25,
             },
@@ -631,10 +631,7 @@ fn track_template_is_captured_at_submission_for_samples_and_browser_instruments(
         new_track_gain: None,
         control: None,
     };
-    let source = run(
-        &service,
-        insert(initial.state.revision, "hex.instrument.sine"),
-    );
+    let source = run(&service, insert(initial.state.revision, "hex.test.sine"));
     let track = source.state.project.tracks()[0].id();
     let mut prepared = source;
     for section in [DeviceChainSection::Main, DeviceChainSection::Out] {
@@ -674,7 +671,7 @@ fn track_template_is_captured_at_submission_for_samples_and_browser_instruments(
     assert_eq!(row.main_devices().len(), 1);
     assert_eq!(
         row.instrument().unwrap().state(),
-        &hex_project::default_instrument_state().unwrap()
+        &hex_project::test_instrument_state().unwrap()
     );
     service.set_default_track_template(Some(template)).unwrap();
     let wt = DeviceTypeId::from_static("hex.instrument.wavetable");

@@ -77,7 +77,7 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
             name: "eq audition allocation".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {

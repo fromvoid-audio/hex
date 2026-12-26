@@ -15,7 +15,7 @@ fn capture_track_auto_creates_clip_when_empty_and_supports_undo_redo_and_save_re
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -204,7 +204,7 @@ fn capture_track_overdub_on_merges_into_existing_clip_while_overdub_off_replaces
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -362,7 +362,7 @@ fn overdub_starting_outside_or_extending_across_existing_clips_merges_into_one_c
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

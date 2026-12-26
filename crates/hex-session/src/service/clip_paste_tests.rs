@@ -768,9 +768,9 @@ fn paste_service() -> (Service, CapturedPlayback) {
 
 #[test]
 fn clip_paste_in_place_plays_missed_midi_attack_only_on_the_paste_pass() {
-    check_midi_paste(3_064, 1, hex_project::default_instrument_state().unwrap());
-    check_midi_paste(0, 1, hex_project::default_instrument_state().unwrap());
-    check_midi_paste(3_064, 2, hex_project::default_instrument_state().unwrap());
+    check_midi_paste(3_064, 1, hex_project::test_instrument_state().unwrap());
+    check_midi_paste(0, 1, hex_project::test_instrument_state().unwrap());
+    check_midi_paste(3_064, 2, hex_project::test_instrument_state().unwrap());
     check_midi_paste(
         3_064,
         1,

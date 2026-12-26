@@ -4111,7 +4111,7 @@ fn a_track_inside_a_group_adds_its_own_offset_lane_to_the_groups_device(cx: &mut
         &mut visual,
         Command::from(hex_project::DeviceCommand::InsertInstrument {
             track: group,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }),
     );
     assert!(project.track(group).unwrap().instrument().is_some());

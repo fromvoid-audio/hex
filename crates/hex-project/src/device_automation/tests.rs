@@ -1541,7 +1541,7 @@ fn recorded_native_source_effect_lanes_remain_dormant_without_a_receiver() {
             name: "source".into(),
             before_track: None,
             slot: crate::TrackDeviceSlot::Instrument,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {

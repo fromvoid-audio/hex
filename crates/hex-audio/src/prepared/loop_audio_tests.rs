@@ -243,7 +243,7 @@ fn edited_loop_with_a_source_effect_follows_the_running_cursor_without_allocatio
                 name: "source effect".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -429,7 +429,7 @@ fn source_utility_matrix_callback_retarget(
                 name: "receiver".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -786,7 +786,7 @@ fn shared_source_utility_matrix_handoff_preserves_pcm_without_allocations() {
                     name: "receiver".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()
@@ -983,7 +983,7 @@ fn first_shared_source_utility_attachment_preserves_pcm_without_callback_allocat
                     name: "receiver".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()
@@ -1235,7 +1235,7 @@ fn appending_neutral_source_utility_preserves_audio_without_callback_allocations
                     name: "receiver".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()
@@ -1441,7 +1441,7 @@ fn removing_utility_from_shared_chain_waits_for_stop_without_callback_allocation
                         name: "receiver".into(),
                         before_track: None,
                         slot: hex_project::TrackDeviceSlot::Instrument,
-                        state: hex_project::default_instrument_state().unwrap(),
+                        state: hex_project::test_instrument_state().unwrap(),
                     },
                 ))
                 .unwrap()

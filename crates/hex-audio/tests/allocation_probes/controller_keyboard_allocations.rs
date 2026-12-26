@@ -19,7 +19,7 @@ fn held_keyboard_controller_publication_note_off_and_retirement_have_zero_callba
             name: "vector keyboard".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {
@@ -156,7 +156,7 @@ fn live_audition_trigger_expiry_and_hardware_release_are_allocation_free()
             name: "audition".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {
@@ -246,10 +246,10 @@ fn switch_keyboard(bend: Option<i16>) -> Result<[[f32; 2]; 128], Box<dyn Error>>
             DeviceTypeId::from_static("hex.instrument.operator"),
         )?
     } else {
-        hex_project::default_instrument_state()?
+        hex_project::test_instrument_state()?
     };
     for (name, state) in [
-        ("keys", hex_project::default_instrument_state()?),
+        ("keys", hex_project::test_instrument_state()?),
         ("pad", destination),
     ] {
         let Created::Track(track) = editor.execute(Command::from(

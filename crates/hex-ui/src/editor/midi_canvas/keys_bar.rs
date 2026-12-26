@@ -270,7 +270,7 @@ mod tests {
         let state = hex_devices::drum_rack_drop::build_pad_instrument_state(
             &rack,
             id,
-            hex_devices::SINE_INSTRUMENT_TYPE_ID,
+            hex_devices::TEST_INSTRUMENT_TYPE_ID,
             Some("bell"),
         )
         .unwrap();

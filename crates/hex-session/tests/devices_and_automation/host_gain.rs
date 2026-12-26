@@ -13,8 +13,7 @@ fn instrument_host_trim_is_undoable_and_preserves_synthesis_identity() {
                     name: "gain staging".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
+                    state: hex_project::test_instrument_state().expect("fixture instrument state"),
                 }),
                 None,
             )

@@ -209,7 +209,7 @@ fn review_lifecycle_failed_tuning_terminal_refuses_save_as_and_deferred_export(
                 name: "notes".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             }
         ))))
     });

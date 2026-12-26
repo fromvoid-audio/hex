@@ -22,7 +22,7 @@ fn off(pitch: u8) -> LiveNoteEvent {
 #[test]
 fn short_chord_has_exact_velocity_pcm_and_positive_ordered_gates() {
     let (project, track) = fixture();
-    let instrument = hex_devices::prepare_legacy_sine_instrument(48_000).unwrap();
+    let instrument = hex_devices::prepare_test_instrument(48_000).unwrap();
     let a = instrument.prepare_note(60, 37).unwrap();
     let b = instrument.prepare_note(64, 93).unwrap();
     for partition in [1, 17, 256] {
@@ -81,7 +81,7 @@ fn hardware_overflow_releases_its_voices_and_preserves_computer_keyboard() {
     assert!(live.is_cancelled());
     let mut output = [[0.0; 2]; 512];
     tested.render(&mut output).unwrap();
-    let instrument = hex_devices::prepare_legacy_sine_instrument(48_000).unwrap();
+    let instrument = hex_devices::prepare_test_instrument(48_000).unwrap();
     let physical = instrument.prepare_note(60, 100).unwrap();
     let hardware = instrument.prepare_note(64, 37).unwrap();
     for (offset, actual) in output.into_iter().enumerate() {
@@ -348,7 +348,7 @@ fn audition_gate_and_cancel_do_not_release_hardware_playing_the_same_pitch() {
     input
         .trigger_live_note_audition_on_control(&[(60, 93)], 8)
         .unwrap();
-    let instrument = hex_devices::prepare_legacy_sine_instrument(48_000).unwrap();
+    let instrument = hex_devices::prepare_test_instrument(48_000).unwrap();
     let hardware = instrument.prepare_note(60, 37).unwrap();
     let preview = instrument.prepare_note(60, 93).unwrap();
     let mut frames = [[0.0; 2]; 24];

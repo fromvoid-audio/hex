@@ -325,7 +325,7 @@ fn shared_source_and_instrument_host_targets_are_retained_but_refused_before_pla
         .execute(Command::from(
             hex_project::DeviceCommand::CreateNativeSource {
                 name: "shared".into(),
-                devices: vec![hex_project::default_instrument_state().unwrap()],
+                devices: vec![hex_project::test_instrument_state().unwrap()],
                 instrument_index: 0,
             },
         ))
@@ -352,7 +352,7 @@ fn shared_source_and_instrument_host_targets_are_retained_but_refused_before_pla
         hex_project::DeviceCommand::CreateNativeSource {
             name: "retained chain".into(),
             devices: vec![
-                hex_project::default_instrument_state().unwrap(),
+                hex_project::test_instrument_state().unwrap(),
                 hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID)
                     .unwrap(),
             ],

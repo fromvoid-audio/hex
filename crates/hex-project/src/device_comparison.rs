@@ -139,8 +139,8 @@ mod tests {
         assert_eq!(DeviceVariant::A.other(), DeviceVariant::B);
         assert_eq!(DeviceVariant::B.other(), DeviceVariant::A);
 
-        let active = crate::default_instrument_state().unwrap();
-        let inactive = crate::default_instrument_state().unwrap();
+        let active = crate::test_instrument_state().unwrap();
+        let inactive = crate::test_instrument_state().unwrap();
         let comparison = DeviceComparison::new(DeviceVariant::A, inactive.clone());
         assert_eq!(comparison.active(), DeviceVariant::A);
         assert!(comparison.validate(&active).is_ok());

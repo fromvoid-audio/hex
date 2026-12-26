@@ -208,7 +208,7 @@ mod tests {
                 name: "track".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: crate::default_instrument_state().unwrap(),
+                state: crate::test_instrument_state().unwrap(),
             }))
             .unwrap()
         else {

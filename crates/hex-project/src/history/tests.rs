@@ -6,7 +6,7 @@ mod staged_edit_tests {
     fn insert() -> Command {
         Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         })
     }
 
@@ -96,7 +96,7 @@ mod staged_edit_tests {
                 .execute(Command::from(crate::DeviceCommand::InsertDevice {
                     track,
                     before: None,
-                    state: crate::default_instrument_state().unwrap(),
+                    state: crate::test_instrument_state().unwrap(),
                 }))
                 .unwrap()
             else {
@@ -256,7 +256,7 @@ mod retained_source_batch_tests {
         let Created::NativeSource(source) = editor
             .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
                 name: "source".into(),
-                devices: vec![crate::default_instrument_state().unwrap()],
+                devices: vec![crate::test_instrument_state().unwrap()],
                 instrument_index: 0,
             }))
             .unwrap()

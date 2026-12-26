@@ -126,7 +126,7 @@ fn effect_bus_worker_invalid_identity_target_anchor_and_stamps_are_atomic() {
             before.revision,
             EffectBusDestination::Main,
             NativeDeviceClass::Instrument,
-            "hex.instrument.sine",
+            "hex.test.sine",
             None,
         ),
         (
@@ -134,7 +134,7 @@ fn effect_bus_worker_invalid_identity_target_anchor_and_stamps_are_atomic() {
             before.revision,
             EffectBusDestination::Main,
             NativeDeviceClass::Effect,
-            "hex.instrument.sine",
+            "hex.test.sine",
             None,
         ),
         (

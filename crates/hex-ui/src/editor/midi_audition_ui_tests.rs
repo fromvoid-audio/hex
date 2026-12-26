@@ -22,7 +22,7 @@ fn authored(
         assert!(v.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: v.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }
         ))))
     });
@@ -488,7 +488,7 @@ fn clip_owner_wins_over_track_selection_and_stop_or_source_loss_cannot_retrigger
                 name: "other".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }
         ))));
     });

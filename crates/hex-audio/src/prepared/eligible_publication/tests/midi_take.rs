@@ -34,7 +34,7 @@ fn a_take_records_keys_beside_streamed_audio_and_survives_buffering() {
                 name: "record".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

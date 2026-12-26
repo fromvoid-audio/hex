@@ -789,7 +789,7 @@ fn commit_midi_take_reconciles_gesture_barrier_and_tuning_gesture_guards_arm_and
             name: "synth".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         },
     )));
     let track = added.state.project.tracks()[0].id();

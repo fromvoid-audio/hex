@@ -245,7 +245,7 @@ fn malformed_templates_and_unverified_inactive_assets_refuse() {
 #[test]
 fn retained_instrument_root_excludes_a_sibling_effect_and_reroots_its_child() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-    let state = crate::default_instrument_state().unwrap();
+    let state = crate::test_instrument_state().unwrap();
     let Created::NativeSource(source) = editor
         .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "retained".into(),
