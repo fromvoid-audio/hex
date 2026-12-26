@@ -71,7 +71,9 @@ def _tokens(word: bytes) -> tuple[bytes, ...]:
     return (lower, *(part.lower() for part in parts)) if len(parts) > 1 else (lower,)
 
 
-def first_reference(data: bytes, *, manual: bool = False) -> int | None:
+def first_reference(
+    data: bytes, *, manual: bool = False, design_study: bool = False
+) -> int | None:
     """Return a line number without repeating a product name in the diagnostic."""
     words = {
         fingerprint(token): token
@@ -90,10 +92,22 @@ def first_reference(data: bytes, *, manual: bool = False) -> int | None:
     # Only check boundaries at a candidate's position. Searching for the
     # boundary itself at every byte is expensive on large design files.
     pattern = re.compile(LEFT + rb"(?:" + b"|".join(candidates) + rb")" + RIGHT)
+    first_line = None
+    study_names = set()
     for match in re.finditer(b"|".join(sorted(first)), data.lower()):
-        if pattern.match(data, match.start()):
-            return data.count(b"\n", 0, match.start()) + 1
-    return None
+        found = pattern.match(data, match.start())
+        if not found:
+            continue
+        if first_line is None:
+            first_line = data.count(b"\n", 0, match.start()) + 1
+        if not design_study or manual:
+            return first_line
+        # Spelling variations of a single source do not make a comparison.
+        # Reviewers still check the sources and purpose of the study.
+        study_names.add(re.sub(rb"[\s_-]+", b"", found[0].lower()))
+        if len(study_names) >= 2:
+            return None
+    return first_line
 
 
 def violations(root: Path) -> Iterator[str]:
@@ -113,7 +127,8 @@ def violations(root: Path) -> Iterator[str]:
             continue
         data = path.read_bytes()
         if b"\0" not in data:
-            line = first_reference(data)
+            study = name.startswith("docs/design/research/") and path.suffix == ".md"
+            line = first_reference(data, design_study=study)
             if line:
                 yield f"{name}:{line}"
 

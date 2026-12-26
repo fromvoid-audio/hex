@@ -44,3 +44,23 @@ class ProductLanguageTests(unittest.TestCase):
         with patch.object(language, "MANUAL_ONLY", {language.fingerprint(b"example")}):
             self.assertIsNone(language.first_reference(b"example"))
             self.assertEqual(language.first_reference(b"Example", manual=True), 1)
+
+    def test_only_dedicated_grouped_design_studies_allow_comparisons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            studies = root / "docs/design/research"
+            studies.mkdir(parents=True)
+            group = "Mockstation and Samplebox"
+            (studies / "comparison.md").write_text(group)
+            (studies / "single.md").write_text("Mockstation and MOCKSTATION")
+            (studies / "example.rs").write_text(group)
+            (studies.parent / "brief.md").write_text(group)
+            with patch.object(language, "NAMES", {
+                language.fingerprint(b"mockstation"), language.fingerprint(b"samplebox"),
+            }):
+                self.assertCountEqual(language.violations(root), [
+                    "docs/design/research/single.md:1", "docs/design/research/example.rs:1",
+                    "docs/design/brief.md:1",
+                ])
+                self.assertEqual(language.first_reference(group.encode(), manual=True), 1)

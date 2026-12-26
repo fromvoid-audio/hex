@@ -20,7 +20,9 @@ GitHub issues are public. Check screenshots and logs for personal information an
 Keep suggestions, code, tests, designs and documentation in Hex’s own terms.
 Describe the musical goal, the action in Hex and the result you expect.
 Keep outside product names, device comparisons and reference screenshots out
-of submissions. Follow the [Hex identity rule](AGENTS.md#hard-rule-for-hex-identity).
+of submissions. Only dedicated design research comparing multiple third
+parties may include credited examples, as described in the
+[Hex identity rule](AGENTS.md#hard-rule-for-hex-identity).
 
 For a [workflow suggestion](https://github.com/fromvoid-audio/hex/issues/new), describe a moment in a session. What were you making? What did you have to do? What would you like to be able to do while the music plays?
 
