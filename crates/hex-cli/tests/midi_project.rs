@@ -196,3 +196,140 @@ fn saved_mixed_project_preserves_midi_and_renders_audible_mix() {
         );
     }
 }
+
+#[test]
+fn saved_child_gain_reaches_both_group_render_commands() {
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue,
+        DeviceAutomationTarget, DeviceCommand, MidiCommand, Project, TrackCommand,
+        TrackSelectionIds,
+    };
+    let fixture = Fixture::new();
+    let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(
+            TrackCommand::AddTrack {
+                name: "notes".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Clip(clip) = editor
+        .execute(
+            MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    editor
+        .execute(
+            MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }
+            .into(),
+        )
+        .unwrap();
+    let Created::Track(group) = editor
+        .execute(
+            TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[track]).unwrap(),
+                name: "bus".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    editor
+        .execute(
+            DeviceCommand::InsertInstrument {
+                track: group,
+                state: hex_engine::default_native_device_state_for_class(
+                    hex_engine::NativeDeviceClass::Instrument,
+                    hex_devices::operator_state::OPERATOR_TYPE_ID,
+                )
+                .unwrap(),
+            }
+            .into(),
+        )
+        .unwrap();
+    let Created::Device(device) = editor
+        .execute(
+            DeviceCommand::InsertDevice {
+                track: group,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_engine::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("effect")
+    };
+    hex_storage::save_new(fixture.0.join("plain.hex"), editor.project()).unwrap();
+    editor
+        .execute(
+            AutomationCommand::ReplaceGroupDeviceAutomation {
+                track,
+                device,
+                target: DeviceAutomationTarget::HostOutputGain,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.25).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            }
+            .into(),
+        )
+        .unwrap();
+    hex_storage::save_new(fixture.0.join("offset.hex"), editor.project()).unwrap();
+    let peak = |args: &[&str]| {
+        let output = fixture.run(args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let wav = hex_media::decode_wav_file(
+            fixture.0.join(args[2]),
+            hex_media::Limits::new(1_000_000, 100_000),
+        )
+        .unwrap();
+        wav.audio().frames()[..4000]
+            .iter()
+            .flatten()
+            .map(|x| x.abs())
+            .fold(0., f32::max)
+    };
+    let plain = peak(&["render-project", "plain.hex", "plain.wav"]);
+    assert!(plain > 0.1, "plain {plain}");
+    // A quarter-scale negative offset is -60 dB. Allow two PCM16 steps
+    // for the peak quantization of the reference and the rendered file.
+    for actual in [
+        peak(&["render-project", "offset.hex", "render.wav"]),
+        peak(&["export-project", "offset.hex", "export.wav", "0", "4000"]),
+    ] {
+        assert!(
+            (actual - plain * 0.001).abs() <= 2.0 / 32768.0,
+            "plain {plain}, offset {actual}"
+        );
+    }
+}
