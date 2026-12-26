@@ -586,6 +586,20 @@ impl EditorView {
                         cx.notify();
                     })),
             );
+        let scene_column = match scene.follow_action() {
+            hex_project::SceneFollowAction::None => scene_column,
+            hex_project::SceneFollowAction::NextScene { after_bars } => scene_column.child(
+                div()
+                    .id(("session-scene-follow", scene_id.value()))
+                    .debug_selector(move || format!("console-scene-follow-{}", scene_id.value()))
+                    .flex_shrink_0()
+                    .text_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Muted,
+                    )))
+                    .child(theme::text(format!("↓{after_bars}"))),
+            ),
+        };
         let scene_column = self.console_scene_drop_surface(scene_column, Some(scene_id), cx);
         let scene_column = self.scene_reorder_target(scene_column, Some(index), cx);
         #[cfg(feature = "ui-test-support")]
