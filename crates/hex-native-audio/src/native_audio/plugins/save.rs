@@ -626,6 +626,128 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "allocation-probe")]
+    #[test]
+    fn restart_timeout_releases_offline_capture_without_losing_restart_state() {
+        use hex_session::service::{PluginEditorCloseAdmission, PluginEditorCloseAttempt};
+
+        let service = Service::new(48_000, 8, 0).unwrap();
+        let start = Instant::now();
+        let snapshot = loop {
+            if let Ok(event) = service.try_event() {
+                break event.state.canonical_audio_source.clone().unwrap();
+            }
+            assert!(start.elapsed() < Duration::from_secs(1));
+            std::thread::yield_now();
+        };
+        let context = snapshot.context();
+        let generation = context.project_generation;
+        let (events, receiver) = mpsc::sync_channel(1);
+        let mut sink = NativeAudioSink::new(events);
+        sink.desired = Some(snapshot);
+        let binding = Binding {
+            root: 1,
+            instance: 575,
+            graph: 323,
+            epoch: 36,
+        };
+        let owner = ProcessorChainOwner::Main;
+        let state = |component: &[u8]| {
+            hex_plugin_state::encode(hex_plugin_state::State {
+                identity: hex_plugin_state::Identity {
+                    class: hex_plugin_state::ClassId::new([1; 16]).unwrap(),
+                    binary: hex_plugin_state::BinaryIdentity {
+                        executable_sha256: [2; 32],
+                        info_sha256: [3; 32],
+                    },
+                },
+                component: Some(component),
+                controller: None,
+            })
+            .unwrap()
+        };
+        let expected = state(b"original");
+        let captured = state(b"changed");
+        sink.plugins
+            .sources
+            .push(accepted_source(binding, 575, generation));
+        sink.plugins.restart_states = Some((
+            generation,
+            vec![PluginStateCapture {
+                owner,
+                device_id: 575,
+                expected: expected.clone(),
+                captured: captured.clone(),
+            }],
+        ));
+        sink.relinquish_output();
+        sink.plugins.reopen = Some(Reopen::pending_for_test(context));
+        sink.hooks.lifecycle_status = Some(|| None);
+        sink.hooks.output_factory = Some(Box::new(|_| Ok(None)));
+        sink.request_open(Some(48_000), Some(7));
+        sink.poll();
+        assert!(receiver.try_recv().is_err());
+        assert!(sink.plugins.hold_reopen(context));
+        sink.hooks.startup_open_deadline = Duration::ZERO;
+        sink.poll();
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(EditorAudioEvent::Unavailable {
+                restart_request: Some(7),
+                ..
+            })
+        ));
+        assert!(!sink.plugins.hold_reopen(context));
+        assert_eq!(
+            sink.plugins
+                .capture_source_for_device(generation, owner, 575),
+            Ok(None)
+        );
+        let saved = sink
+            .plugins
+            .restart_capture(generation, owner, 575, &expected)
+            .unwrap();
+        assert!(saved.captured.processing_eq(&captured));
+        let attempt = Arc::new(PluginEditorCloseAttempt::default());
+        assert_eq!(
+            sink.plugins
+                .prepare_editor_close(None, generation, &Arc::downgrade(&attempt)),
+            PluginEditorCloseAdmission::Held {
+                admitted_edits: false
+            }
+        );
+    }
+
+    #[test]
+    fn abandoning_restore_retains_the_original_editor_warning() {
+        let context = AudioSourceContext {
+            project_generation: 3,
+            editor_revision: 10,
+        };
+        let binding = Binding {
+            root: 1,
+            instance: 575,
+            graph: 323,
+            epoch: 36,
+        };
+        let mut source = accepted_source(binding, 575, context.project_generation);
+        source.editor_retirement.report_unresolved();
+        let mut plugins = Plugins {
+            sources: vec![source],
+            reopen: Some(Reopen::pending_for_test(context)),
+            ..Default::default()
+        };
+        plugins.abandon_unopened_restore(context.project_generation);
+        assert!(matches!(
+            plugins.take_retiring_editor_issue(),
+            Some(EditorAudioEvent::PluginEditorRetirementIssue {
+                project_generation: 3,
+                device: 575,
+                issue: hex_editor_backend::PluginEditorRetirementIssue::NeedsDisposition,
+            })
+        ));
+    }
+
     #[test]
     fn capture_source_skips_degraded_binding_while_keeping_healthy_siblings() {
         let degraded_binding = Binding {
