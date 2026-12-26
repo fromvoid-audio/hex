@@ -321,9 +321,10 @@ impl MultiProcessing {
         inputs: [Option<NativeTransientInput>; MAX_CONCURRENT_NATIVE_OVERRIDES],
         len: u8,
     ) {
-        for index in 0..inputs.len() {
-            if inputs[index] != self.inputs[index] {
-                self.applied[index] = None;
+        let changed = inputs.iter().zip(&self.inputs).map(|(new, old)| new != old);
+        for (applied, changed) in self.applied.iter_mut().zip(changed) {
+            if changed {
+                *applied = None;
             }
         }
         self.inputs = inputs;
