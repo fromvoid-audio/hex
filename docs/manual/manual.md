@@ -161,6 +161,7 @@ drag the bottom edge of a header to resize a track. hold `option` to resize all 
 
 - `\` mutes the selected tracks.
 - `s` solos the selected tracks and releases other solos. `shift+s` adds to the current solos.
+- the selection stays available from other panels and the separate terrain window. typing, playing notes, snapping an automation point and blocking dialogs take priority over solo.
 - `shift+option+s` locks a solo so it stays on, and `option+s` clears the regular ones.
 
 if a track makes no sound, right-click its header and choose **why is this track silent?** to list the likely causes.
@@ -540,6 +541,8 @@ click **terrain** beside the spectrum to compare how a sound changes over time. 
 - choose **sub**, **body**, **mids** or **highs** to look closer at one range. **all** brings the whole spectrum back.
 - hover over either surface to read time, frequency and level. drag to rotate, `shift`-drag to pan and scroll to zoom. **reset** restores the view and frequency range.
 - switch between **crest** and **shaded** to highlight peaks or see the shape between them.
+- select tracks to see their measured activity in **b**. the surface height still shows the whole mix. where tracks overlap, the strongest one supplies the color. hover a name to trace just that track. a group and its members can carry the same sound, so their highlights can overlap.
+- drag a highlighted area or its track name up or down to change gain. selected tracks move together as they do in the mixer. release to finish one edit or press `escape` to cancel. drag outside the highlights to rotate. `shift`-drag always moves the camera. **freeze** holds the picture and disables gain dragging.
 - **match rms** lines up the display levels after each side has at least one second of signal. **trim a** adjusts the reference display. neither changes the audio.
 - choose **pop out** to keep terrain beside the spectrum and **dock** to bring it back. click **spectrum** to leave terrain.
 
@@ -980,6 +983,7 @@ a filter with an lfo and an envelope follower.
 ![the pan device.](devices/hex.auto-pan.png){.device}
 
 moves a sound from side to side, or pulses its level.
+compare the two waves to see when each side gets louder. **phase** and **offset** are in degrees. for **amount**, type a fraction such as **0.75** or a percentage such as **75%**.
 
 - **mode**: panning or tremolo.
 - **amount** and **rate**: free or in time with the song.
@@ -991,11 +995,12 @@ moves a sound from side to side, or pulses its level.
 ![the chorus device.](devices/hex.chorus.png){.device}
 
 thickens a sound with slightly detuned copies.
+the two rows show one second of delay movement for the left and right channels. each has two voices. raise **width** to separate the timing of the two channels.
 
 - **rate** and **amount**: speed and depth of the movement.
-- **delay** and **fb**.
+- **delay** sets the center time. **feedback** feeds the delayed sound back in.
 - **width** and **warmth**.
-- **hpf**: keeps the low end clean.
+- **high pass** keeps the low end clean.
 - **mix**: dry against wet.
 
 ## phaser-flanger
@@ -1015,6 +1020,7 @@ sweeping comb and notch effects. in **phaser**, the line marks the center and th
 ![the shifter device.](devices/hex.shifter.png){.device}
 
 changes pitch, shifts frequencies or ring modulates.
+the **l** and **r** traces show the lfo depth on each channel. with **amount** at zero, a faint outline shows the selected wave behind the flat traces.
 
 - **mode**: **pitch** transposes, **freq** moves every frequency by the same number of hertz and **ring** multiplies by a tone.
 - **coarse** and **fine**: the amount.
