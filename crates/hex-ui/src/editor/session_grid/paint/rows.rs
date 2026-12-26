@@ -217,6 +217,7 @@ impl EditorView {
                             }),
                         )
                         .child(self.clip_name_label(clip_id, &title))
+                        .children(self.clip_follow_badge(clip_id, active_theme))
                         .children(self.console_loop_display(
                             route_markers,
                             (track_id, scene_id),
@@ -360,6 +361,7 @@ impl EditorView {
                             }),
                         )
                         .child(self.clip_name_label(clip_id, clip.name()))
+                        .children(self.clip_follow_badge(clip_id, active_theme))
                         .children(self.console_loop_display(
                             route_markers,
                             (track_id, scene_id),

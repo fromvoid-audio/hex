@@ -98,6 +98,7 @@ impl Project {
             | ClipCommand::MoveScene { .. }
             | ClipCommand::RenameScene { .. }
             | ClipCommand::SetSceneFollowAction { .. }
+            | ClipCommand::SetClipFollowAction { .. }
             | ClipCommand::RemoveScene(_)
             | ClipCommand::CreateSessionMidiClip { .. }
             | ClipCommand::CreateSessionAudioClip { .. }

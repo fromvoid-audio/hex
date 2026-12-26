@@ -314,6 +314,20 @@ impl SessionPlayback {
         }
     }
 
+    /// The next queued launch, scene follow or clip follow from `frame` on.
+    pub(in crate::session_playback) fn next_route_change(
+        &self,
+        frame: u64,
+        anchor: Option<SessionClockAnchor>,
+    ) -> Option<u64> {
+        let routes = &self.scratch.routes;
+        next_pending_frame(routes)
+            .into_iter()
+            .chain(self.scratch.pending_scene_follow.map(|f| f.trigger_frame))
+            .chain(self.next_clip_follow(routes, frame, anchor))
+            .min()
+    }
+
     pub(in crate::session_playback) fn retained_scene_follow(
         &self,
         pending: Option<PendingSceneFollow>,

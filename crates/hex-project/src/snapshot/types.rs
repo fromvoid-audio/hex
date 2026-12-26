@@ -31,6 +31,8 @@ pub struct Snapshot {
     pub track_io: Vec<crate::TrackIoSnapshot>,
     /// Strictly ascending scene IDs carrying a non-default next-scene follow action.
     pub scene_follow_actions: Vec<crate::SceneFollowActionSnapshot>,
+    /// Strictly ascending console clip IDs that start another clip after a number of passes.
+    pub clip_follow_actions: Vec<crate::ClipFollowActionSnapshot>,
     /// Strictly ascending ordinary track IDs carrying a pre-instrument native MIDI processor.
     pub track_midi_processors: Vec<TrackMidiProcessorSnapshot>,
     /// Strictly ascending device chain owners carrying a nonzero far-right `out` section count.
