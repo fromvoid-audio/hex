@@ -476,6 +476,20 @@ impl Client {
             .read()
             .filter(|s| s.active)
     }
+
+    /// Subscribe to the existing spectrum master stream off the audio callback.
+    /// A new subscription replaces the previous one for this output.
+    pub fn project_terrain_tap(
+        &self,
+        generation: u64,
+    ) -> Option<crate::spectrum_worker::TerrainTap> {
+        self.endpoints
+            .owner_ref()?
+            .spectrum_reader
+            .as_ref()?
+            .terrain_tap(generation)
+    }
+
     pub fn project_spectrum_latest(
         &mut self,
     ) -> Option<crate::spectrum_worker::PublishedProjectSpectrum> {

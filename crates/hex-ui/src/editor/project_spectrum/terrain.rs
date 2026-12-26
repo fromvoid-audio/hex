@@ -1,0 +1,426 @@
+//! An isolated alternative to the spectrum plot. The player supplies immutable
+//! unity-gain PCM. Only a visible, unfrozen live view subscribes to the master.
+use super::*;
+use hex_audio::spectrum_worker::TerrainTap;
+use hex_engine::Audio;
+use hex_preferences::TerrainPreferences;
+use std::{
+    path::PathBuf,
+    sync::{Weak, atomic::Ordering::Acquire},
+};
+
+mod analysis;
+mod geometry;
+mod history;
+mod panel;
+mod raster;
+
+use geometry::{Mapping, Surface};
+use history::{Excerpt, Stream};
+use panel::Pane;
+use raster::Camera;
+
+pub(super) struct Terrain {
+    editor: WeakEntity<EditorView>,
+    prefs: TerrainPreferences,
+    path: Option<PathBuf>,
+    saving: bool,
+    message: Option<String>,
+    panes: [Pane; 2],
+    reference: Option<Weak<Audio>>,
+    playing_reference: bool,
+    held: Option<Excerpt>,
+    excerpt: Option<Excerpt>,
+    follow: bool,
+    frozen: bool,
+    matched: Option<[f32; 2]>,
+    trim: f32,
+    identity: Option<(u64, Option<u64>, u32)>,
+    transport: Option<(u64, u64)>,
+    tap: Option<TerrainTap>,
+    stream: Option<Stream>,
+    phase: f32,
+    delay_ms: u32,
+    epoch: u64,
+    busy: bool,
+    drawing: bool,
+    drag: Option<(Point<Pixels>, Camera)>,
+    hover: Option<(usize, Point<Pixels>)>,
+}
+
+impl EditorView {
+    pub(in crate::editor) fn prepare_terrain(
+        &mut self,
+        path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let editor = cx.entity().downgrade();
+        let entity = cx.new(|cx| Terrain::new(editor, path.clone(), cx));
+        self.device_panel.project_spectrum.terrain = Some(entity.clone());
+        let Some(path) = path else { return };
+        #[cfg(test)]
+        let environment = Arc::clone(&self.test_environment);
+        cx.spawn(async move |editor, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    #[cfg(test)]
+                    let _environment = environment;
+                    TerrainPreferences::load(&path)
+                })
+                .await;
+            let _ = editor.update(cx, |view, cx| {
+                let enabled = entity.update(cx, |terrain, cx| {
+                    if terrain.prefs != TerrainPreferences::default() || terrain.saving {
+                        return false;
+                    }
+                    match result {
+                        Ok(prefs) => {
+                            terrain.prefs = prefs;
+                            prefs.enabled
+                        }
+                        Err(error) => {
+                            terrain.path = None;
+                            terrain.message =
+                                Some(format!("cannot load terrain settings · {error}"));
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if enabled {
+                    view.device_panel.project_spectrum.set_terrain(true);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn show_terrain(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.cancel_project_spectrum_resize(cx);
+        let state = &mut self.device_panel.project_spectrum;
+        state.set_terrain(enabled);
+        state.expanded |= enabled;
+        if let Some(entity) = &state.terrain {
+            entity.update(cx, |terrain, cx| {
+                terrain.prefs.enabled = enabled;
+                terrain.save(cx);
+                terrain.drag = None;
+                terrain.hover = None;
+                cx.notify();
+            });
+        }
+        self.tick_project_spectrum(cx);
+        cx.notify();
+    }
+
+    fn select_terrain_excerpt(&mut self, cx: &mut Context<Self>) {
+        self.show_terrain(false, cx);
+        if let Some(view) = &self.device_panel.project_spectrum.terrain {
+            view.update(cx, |terrain, _| {
+                terrain.held = None;
+                terrain.frozen = false;
+                terrain.follow = false;
+            });
+        }
+        self.open_reference_player(cx);
+    }
+
+    pub(super) fn tick_terrain(&self, visible: bool, cx: &mut Context<Self>) {
+        let spectrum = &self.device_panel.project_spectrum;
+        if let Some(view) = &spectrum.terrain {
+            if visible && spectrum.terrain_shown && spectrum.terrain_mounted {
+                view.update(cx, |terrain, cx| terrain.tick(self, cx));
+            } else if view.read(cx).transport.is_some() || view.read(cx).busy {
+                view.update(cx, |terrain, _| terrain.suspend());
+            }
+        }
+    }
+}
+
+impl ProjectSpectrumState {
+    fn set_terrain(&mut self, enabled: bool) {
+        if enabled != self.terrain_shown {
+            std::mem::swap(&mut self.height, &mut self.other_height);
+            self.terrain_shown = enabled;
+            self.terrain_mounted = false;
+        }
+    }
+}
+
+impl Terrain {
+    fn new(editor: WeakEntity<EditorView>, path: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|this, cx| {
+            for pane in &mut this.panes {
+                pane.discard(cx);
+            }
+        })
+        .detach();
+        Self {
+            editor,
+            path,
+            prefs: Default::default(),
+            saving: false,
+            message: None,
+            panes: std::array::from_fn(|_| Pane::new()),
+            reference: None,
+            playing_reference: false,
+            held: None,
+            excerpt: None,
+            follow: false,
+            frozen: false,
+            matched: None,
+            trim: 0.,
+            identity: None,
+            transport: None,
+            tap: None,
+            stream: None,
+            phase: 0.,
+            delay_ms: 0,
+            epoch: 0,
+            busy: false,
+            drawing: false,
+            drag: None,
+            hover: None,
+        }
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.path.clone().filter(|_| !self.saving) else {
+            return;
+        };
+        self.saving = true;
+        let prefs = self.prefs;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { prefs.save(&path) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.saving = false;
+                if let Err(error) = result {
+                    view.message = Some(format!("cannot save terrain settings · {error}"));
+                    cx.notify();
+                } else if view.prefs != prefs {
+                    view.save(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn suspend(&mut self) {
+        self.tap = None;
+        self.transport = None;
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    fn camera(&self) -> Camera {
+        Camera {
+            yaw: self.prefs.yaw,
+            pitch: self.prefs.pitch,
+            zoom: self.prefs.zoom,
+        }
+    }
+
+    fn map(&mut self) {
+        let gain = self.matched.unwrap_or_default();
+        for (i, pane) in self.panes.iter_mut().enumerate() {
+            let mapping = Mapping {
+                upper: pane.surface.mapping.upper,
+                mono: self.prefs.mono,
+                detail: self.prefs.detail,
+                gain: gain[i] + if i == 0 { self.trim } else { 0. },
+            };
+            if pane.surface.mapping != mapping {
+                pane.surface.remap(mapping);
+                pane.changed();
+            }
+        }
+    }
+
+    fn tick(&mut self, editor: &EditorView, cx: &mut Context<Self>) {
+        let source = &editor.device_panel.reference_player;
+        let audio = editor.audio.as_ref();
+        let rate = audio.map_or_else(
+            || {
+                editor
+                    .state
+                    .as_ref()
+                    .map_or(48_000, |s| s.project.sample_rate())
+            },
+            |output| output.sample_rate,
+        );
+        let identity = (
+            editor.project_generation,
+            audio.and_then(|a| a.control.output_identity()),
+            rate,
+        );
+        let changed = self.identity.replace(identity) != Some(identity);
+        let reference = source
+            .terrain_audio()
+            .filter(|pcm| pcm.sample_rate() == rate);
+        let replaced = match (&self.reference, reference) {
+            (Some(old), Some(new)) => !std::ptr::eq(old.as_ptr(), Arc::as_ptr(new)),
+            (None, None) => false,
+            _ => true,
+        };
+        if changed || replaced {
+            self.reference = reference.map(Arc::downgrade);
+            self.held = None;
+            self.excerpt = None;
+            self.trim = 0.;
+            self.matched = None;
+            self.frozen = false;
+            if changed {
+                self.suspend();
+                let stream = Stream::new(rate);
+                self.delay_ms =
+                    (stream.analyzer.margin as f64 * 1_000. / f64::from(rate)).round() as u32;
+                for pane in &mut self.panes {
+                    pane.surface.mapping.upper = stream.analyzer.upper;
+                }
+                self.stream = Some(stream);
+                self.phase = 0.;
+                self.panes[1].clear(cx);
+            }
+            self.panes[0].clear(cx);
+            self.map();
+            cx.notify();
+        }
+        if self.playing_reference != source.is_playing() {
+            self.playing_reference = source.is_playing();
+            cx.notify();
+        }
+        if self.frozen {
+            return;
+        }
+        let status = editor.audio_status();
+        let transport = status
+            .filter(|s| s.playing.load(Acquire) && !s.stream_buffering.load(Acquire))
+            .map(|s| {
+                (
+                    s.transport_epoch.load(Acquire),
+                    s.stream_starved_callbacks.load(Acquire),
+                )
+            });
+        if transport != self.transport {
+            self.suspend();
+            self.transport = transport;
+            cx.notify();
+        }
+        if transport.is_some() && self.tap.is_none() {
+            self.tap = audio.and_then(|a| a.control.project_terrain_tap(editor.project_generation));
+        }
+        if self.busy {
+            return;
+        }
+        let Some(stream) = self.stream.as_mut() else {
+            return;
+        };
+        let reset = self
+            .tap
+            .as_ref()
+            .is_some_and(|tap| tap.drain(&mut stream.incoming));
+        let hop = stream.analyzer.hop;
+        let requested = reference.map(|pcm| {
+            let total = pcm.frames().len();
+            if self.follow {
+                Excerpt::new(
+                    source.current_position() as usize,
+                    total,
+                    self.prefs.history,
+                    hop,
+                    true,
+                )
+            } else {
+                *self.held.get_or_insert_with(|| {
+                    Excerpt::new(
+                        source.terrain_anchor() as usize,
+                        total,
+                        self.prefs.history,
+                        hop,
+                        false,
+                    )
+                })
+            }
+        });
+        let ref_job = requested
+            .filter(|new| Some(*new) != self.excerpt)
+            .zip(reference)
+            .map(|(range, pcm)| (range, Arc::clone(pcm), range.overlap(self.excerpt, hop)));
+        if ref_job.is_none() && stream.incoming.is_empty() {
+            return;
+        }
+        let Some(mut stream) = self.stream.take() else {
+            return;
+        };
+        self.busy = true;
+        let epoch = self.epoch;
+        let media = self.reference.clone();
+        // One in-flight batch. The output subscription absorbs short stalls
+        // and reports discontinuities if this work ever falls behind.
+        cx.spawn(async move |this, cx| {
+            let (stream, mix, reference) = cx
+                .background_executor()
+                .spawn(async move {
+                    let mix = stream.advance(reset);
+                    let reference = ref_job.map(|(range, pcm, skip)| {
+                        let columns = (skip..range.count)
+                            .map(|i| stream.analyzer.measure(pcm.frames(), range.start + i * hop))
+                            .collect::<Vec<_>>();
+                        (range, skip, columns)
+                    });
+                    (stream, mix, reference)
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.busy = false;
+                let phase = stream.phase();
+                if view.stream.is_none() {
+                    view.stream = Some(stream);
+                }
+                if view.epoch != epoch || view.frozen {
+                    return;
+                }
+                if reset {
+                    view.panes[1].clear(cx);
+                }
+                if let Some((range, keep, columns)) = reference
+                    && let (Some(old), Some(current)) = (media, &view.reference)
+                    && old.ptr_eq(current)
+                    && (view.follow || view.held == Some(range))
+                {
+                    let pane = &mut view.panes[0];
+                    if range.count < 2 {
+                        pane.discard(cx);
+                    }
+                    let remove = pane.surface.columns.len().saturating_sub(keep);
+                    pane.surface.columns.drain(..remove);
+                    for column in columns {
+                        pane.surface.push(column);
+                    }
+                    pane.changed();
+                    view.excerpt = Some(range);
+                    cx.notify();
+                }
+                if view.phase != phase {
+                    view.phase = phase;
+                    cx.notify();
+                }
+                if !mix.is_empty() {
+                    let pane = &mut view.panes[1];
+                    for column in mix {
+                        pane.surface.push(column);
+                    }
+                    pane.changed();
+                    cx.notify();
+                } else if reset {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+}

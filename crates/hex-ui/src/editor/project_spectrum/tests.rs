@@ -1540,3 +1540,38 @@ fn waveform_threshold_badge_clears_the_reference_button(cx: &mut TestAppContext)
         );
     }
 }
+
+#[gpui::test]
+fn terrain_switch_has_equal_panes_and_restores_the_original_plot(cx: &mut TestAppContext) {
+    let (project, _, _, _) = audio_project();
+    let (handle, editor) = editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1280.0), px(800.0)));
+    visual.run_until_parked();
+    let revision = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().revision);
+    for id in [
+        "show-terrain",
+        "terrain-freeze",
+        "terrain-mono",
+        "show-spectrum",
+    ] {
+        let button = visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        visual.simulate_click(button.center(), Modifiers::default());
+        visual.run_until_parked();
+        if id != "show-spectrum" {
+            let a = visual.debug_bounds("terrain-reference").unwrap();
+            let b = visual.debug_bounds("terrain-mix").unwrap();
+            assert!((f32::from(a.size.width - b.size.width)).abs() <= 1.0);
+            assert!(a.right() <= b.left());
+            assert!(visual.debug_bounds("terrain-empty").is_some());
+        }
+    }
+    assert!(visual.debug_bounds("project-spectrum-plot").is_some());
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.device_panel.project_spectrum.options.frozen);
+        assert_eq!(view.state.as_ref().unwrap().revision, revision);
+        assert!(view.pending_requests.is_empty());
+    });
+}
