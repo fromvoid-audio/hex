@@ -174,7 +174,7 @@ pub fn group_has_cells(
     project: &Project,
     hierarchy: &hex_project::TrackHierarchy,
     group: TrackId,
-    has_cell: impl Fn(TrackId) -> bool,
+    mut has_cell: impl FnMut(TrackId) -> bool,
 ) -> bool {
     hierarchy
         .row(group)

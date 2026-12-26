@@ -440,7 +440,7 @@ impl EditorView {
                                 hierarchy,
                                 track_id,
                                 |track| {
-                                    let cells = &self.session_grid.cells;
+                                    let cells = &mut self.session_grid.cells;
                                     cells.cell(&state.project, track, scene_id).is_some()
                                 },
                             )
