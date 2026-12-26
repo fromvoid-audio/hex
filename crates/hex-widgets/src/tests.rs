@@ -1888,6 +1888,7 @@ fn numeric_dial_bounds_stay_fixed_through_press_drag_text_and_release(cx: &mut T
     for appearance in [
         NumericControlPresentation::Knob,
         NumericControlPresentation::CompactDial,
+        NumericControlPresentation::GraphicDial,
         NumericControlPresentation::MicroDial,
     ] {
         let spec = NumericSpec::new(
@@ -2850,6 +2851,12 @@ fn numeric_text_double_click_toggles_without_replacing_draft_or_emitting_value_e
 #[gpui::test]
 fn fixed_numeric_presentations_match_their_public_tile_dimensions(cx: &mut TestAppContext) {
     for (kind, appearance, width, height) in [
+        (
+            NumericControlKind::Knob,
+            NumericControlPresentation::GraphicDial,
+            crate::GRAPHIC_DIAL_WIDTH,
+            crate::GRAPHIC_DIAL_HEIGHT,
+        ),
         (
             NumericControlKind::Knob,
             NumericControlPresentation::CompactDial,
