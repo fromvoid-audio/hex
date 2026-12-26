@@ -28,6 +28,8 @@ def build(name, library, work, args):
     audition = name == "eq"
     wide = name == "eq"
     clock = name in {"auto-pan", "delay", "eq", "filter", "shifter"}
+    # Package keys stay stable when a device's display name changes.
+    display_name = {"redux": "crush", "erosion": "fray"}.get(name, name.replace("_", " "))
     package = f"hex.pkg.{name}.full"
     source = work / f"{name}.c"
     source.write_text(f'#define SOURCE_ID "hex.{name}"\n#define PACKAGE_ID "{package}"\n'
@@ -52,7 +54,7 @@ def build(name, library, work, args):
         capabilities |= 1 << 13
     builder.build_package(
         c_source=source, static_library=library, type_id=package,
-        display_name=name.replace("_", " ") + " candidate", publisher_id="hex.factory",
+        display_name=display_name + " candidate", publisher_id="hex.factory",
         device_kind=1, capabilities=capabilities,
         version=(1, 0, int(name == "eq")), state_version=1, ui_version=1, ui_schema=None,
         notice_text="hex effect comparison build", auth_token="", reviewer_note="",
