@@ -537,6 +537,11 @@ impl EditorView {
                 None => break,
             }
         }
+        // Keep processing port discovery, but do not submit expression
+        // preparation or reconnect a route to an output that has failed.
+        if self.has_output_fault() {
+            return self.recording.controller_input.cancel_active_route() || changed;
+        }
         let target = self.controller_target();
         let revision = self.state.as_ref().map_or(0, |state| state.revision);
         let same_target = target == self.recording.controller_input.target;

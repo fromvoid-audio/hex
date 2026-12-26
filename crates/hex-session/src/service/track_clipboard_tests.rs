@@ -585,3 +585,204 @@ fn saved_tracks_that_shared_an_instrument_are_offered_as_a_group_holding_it() {
         Some(group.id())
     );
 }
+
+#[test]
+fn library_clip_auditions_from_one_file_then_transfers_with_media_and_history() {
+    let dir = TestDir::new();
+    let wav = dir.0.join("take.wav");
+    let bytes = wav_mono(&[3000; 4096]);
+    std::fs::write(&wav, &bytes).unwrap();
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next_event(&service);
+    let initial = run(&service, Request::Import(wav.clone()));
+    let track = &initial.state.project.tracks()[0];
+    let clip = track.clips()[0].id();
+    let library = dir.0.join("library");
+    std::fs::create_dir(&library).unwrap();
+    let path = library.join("take.hexclip");
+    let save = |clip| Request::SaveLibraryItem {
+        project_generation: initial
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .context()
+            .project_generation,
+        revision: initial.state.revision,
+        clip,
+        track: track.id(),
+        directory: library.clone(),
+        control: Default::default(),
+    };
+    let saved = run(&service, save(Some(clip)));
+    assert_eq!(saved.state.revision, initial.state.revision);
+    assert!(path.exists(), "browser save must create an editable clip");
+    run(&service, save(None));
+    run(&service, save(Some(clip)));
+    assert!(library.join("take 2.hexclip").exists());
+    assert_eq!(
+        std::fs::read_dir(library.join("samples")).unwrap().count(),
+        1
+    );
+    let whole = std::fs::read_dir(&library)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| LibraryItemKind::from_path(p) == Some(LibraryItemKind::Track))
+        .unwrap();
+    assert_eq!(saved_project_tracks(whole).unwrap().len(), 1);
+    std::fs::remove_file(&wav).unwrap();
+    let offline = dir.0.join("offline");
+    std::fs::rename(library.join("samples"), &offline).unwrap();
+    let pcm = PreviewSources::default()
+        .prepare_playback(&path, 48_000, &std::sync::atomic::AtomicBool::new(false))
+        .unwrap();
+    assert!(pcm.frames().iter().any(|frame| frame[0].abs() > 0.05));
+    let moved = dir.0.join("moved");
+    std::fs::rename(&library, &moved).unwrap();
+    let path = moved.join("take.hexclip");
+    let source = saved_project_tracks(path.clone()).unwrap().remove(0);
+    let destination = Service::new(48000, 32, 8000000).unwrap();
+    next_event(&destination);
+    let empty = run(
+        &destination,
+        Request::SaveNew(dir.0.join("destination.hex")),
+    );
+    destination
+        .submit(request(
+            &empty,
+            TrackClipboardAction::Import {
+                source: source.clone(),
+                before: None,
+            },
+        ))
+        .unwrap();
+    let refused = next_event(&destination);
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.revision, empty.state.revision);
+    assert!(refused.state.project.tracks().is_empty());
+    std::fs::rename(&offline, moved.join("samples")).unwrap();
+    let placed = run(
+        &destination,
+        request(
+            &empty,
+            TrackClipboardAction::Import {
+                source,
+                before: None,
+            },
+        ),
+    );
+    let project = &placed.state.project;
+    let asset = project
+        .asset(project.tracks()[0].clips()[0].asset())
+        .unwrap();
+    assert!(asset.path().starts_with(moved.join("samples")));
+    assert_eq!(std::fs::read(asset.path()).unwrap(), bytes);
+    assert!(
+        run(&destination, Request::Undo)
+            .state
+            .project
+            .tracks()
+            .is_empty()
+    );
+    let restored = run(&destination, Request::Redo);
+    let saved = run(&destination, Request::SaveVersion(Default::default()));
+    let reopened = run(
+        &destination,
+        Request::Open(saved.state.document_path.clone().unwrap()),
+    );
+    assert_eq!(
+        reopened.state.project.tracks(),
+        restored.state.project.tracks()
+    );
+}
+
+#[test]
+fn library_midi_preview_plays_the_saved_instrument_and_moves_notes_to_a_blank_track() {
+    let service = Service::new(48_000, 32, 0).unwrap();
+    let initial = next_event(&service);
+    let inserted = run(
+        &service,
+        Request::InsertBrowserInstrumentTrack {
+            project_generation: 0,
+            revision: initial.state.revision,
+            class: hex_engine::NativeDeviceClass::Instrument,
+            type_id: hex_lattice_contract::DeviceTypeId::from_static("hex.test.sine"),
+            new_track_gain: None,
+            control: None,
+        },
+    );
+    let track = inserted.state.project.tracks()[0].id();
+    let placed = run(
+        &service,
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: hex_project::BeatTime::ZERO,
+            length: hex_project::BeatTime::ONE,
+        })),
+    );
+    let Some(Created::Clip(clip)) = placed.created else {
+        panic!("clip")
+    };
+    let original = run(
+        &service,
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: hex_project::BeatTime::ZERO,
+            duration: hex_project::BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 80,
+        })),
+    );
+
+    let dir = TestDir::new();
+    run(
+        &service,
+        Request::SaveLibraryItem {
+            project_generation: 0,
+            revision: original.state.revision,
+            track,
+            clip: Some(clip),
+            directory: dir.0.clone(),
+            control: Default::default(),
+        },
+    );
+    let path = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| LibraryItemKind::from_path(p) == Some(LibraryItemKind::Clip))
+        .unwrap();
+    let sound = PreviewSources::default()
+        .prepare_playback(&path, 44100, &std::sync::atomic::AtomicBool::new(false))
+        .unwrap();
+    assert!(sound.frames().iter().any(|pair| pair[0].abs() > 0.0001));
+    let blank = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "blank".into(),
+        })),
+    );
+    let id = blank.state.project.tracks()[1].id();
+    let beat = hex_project::BeatTime::from_quarters(4).unwrap();
+    let source = saved_project_tracks(path)
+        .unwrap()
+        .remove(0)
+        .at_library_drop(Some(id), beat);
+    let placed = run(
+        &service,
+        request(
+            &blank,
+            TrackClipboardAction::Import {
+                source,
+                before: None,
+            },
+        ),
+    );
+    let row = placed.state.project.track(id).unwrap();
+    assert_eq!(placed.state.project.tracks().len(), 2);
+    assert!(row.instrument().is_some());
+    assert_eq!(row.midi_clips()[0].notes()[0].pitch(), 60);
+    assert_eq!(row.midi_clips()[0].start(), beat);
+}
