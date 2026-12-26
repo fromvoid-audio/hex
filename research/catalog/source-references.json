@@ -1,10 +1,4 @@
 {
-  "photocraft": {
-    "repository": "https://github.com/storytold/photocraft",
-    "revision": "eec4af65513b52084926f3c679fc6ac7821cafaf",
-    "inspected": "2026-10-08",
-    "usage": "engineering reference only; no application code or assets copied"
-  },
   "freqs": {
     "repository": "PORTALSURFER/freqs",
     "revision": "f90669b0b193a55d049fc1cd7d30d7127233edca",

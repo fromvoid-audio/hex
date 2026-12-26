@@ -273,7 +273,7 @@ pub(super) fn paint_overlays(
             chip_x += pill_w + 4.0;
         }
 
-        // Interactive Prism-style crosshair + live curve dot + floating HUD pill.
+        // Draw the crosshair, current curve value and floating readout.
         let Some(cross) = config.crosshair.as_ref() else {
             return;
         };

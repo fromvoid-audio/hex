@@ -1,4 +1,4 @@
-//! Original Operator control state and registered shared-context instrument.
+//! Original Vector control state and registered shared-context instrument.
 //!
 //! Versioned state preserves every earlier prefix and appends fixed controls.
 #[cfg(test)]

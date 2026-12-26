@@ -25,9 +25,7 @@
 //! - v1 (`112` bytes): 28 little-endian 4-byte fields in parameter-ID order
 //!   (`u32` tags for Choice/Bool parameters, `f32` scalars for Float parameters).
 //!
-//! This is an independent native implementation; measured Live 12.4.6 reference
-//! comparisons, MIDI pitch-tracking host ingress, and macOS listening review
-//! remain tracked separately in Pulse #3267.
+//! MIDI pitch tracking and macOS listening review are tracked in Pulse #3267.
 
 use hex_dsp::{FrequencyShiftParameters, FrequencyShifter, LinearRamp, ShiftMode};
 use hex_lattice::{

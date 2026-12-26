@@ -1,4 +1,4 @@
-//! Original coefficient provider fixture: independent of Operator and mutable
+//! Original coefficient provider fixture: independent of Vector and mutable
 //! voice admission. Tests exercise the normal prepared revision/handoff paths.
 use super::*;
 use hex_lattice::{
@@ -88,7 +88,7 @@ struct Context {
 }
 
 // Deliberately includes onset age and gate so resets cannot pass by rendering
-// a constant. It is a fixture law, not an oscillator or reference-device claim.
+// a constant.
 fn signal(age: u64, gate: u64, gain: f64) -> [f32; 2] {
     if age >= gate.saturating_add(RELEASE) {
         return [0.0; 2];

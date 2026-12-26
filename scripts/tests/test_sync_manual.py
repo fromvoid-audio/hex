@@ -116,10 +116,15 @@ class SyncManualTests(unittest.TestCase):
             SAMPLE_MANUAL + "\n## what's new in 0.1.0\n\n- the first release of hex.\n", version="0.1.1")
         self.assertTrue(any("latest release" in e for e in errs))
 
-        # Naming commercial DAWs must fail.
-        brand_leak = SAMPLE_MANUAL + "\nhex replaces ableton live.\n"
-        errs = sync_manual.verify_manual_content(brand_leak, version="0.1.1")
-        self.assertTrue(any("commercial daws" in e for e in errs))
+    def test_manual_rejects_outside_product_names_without_repeating_them(self):
+        # Use an invented fixture so the rule applies to tests too.
+        import product_language
+        marker = product_language.fingerprint(b"mockworkstation")
+        with patch.object(product_language, "NAMES", {marker}):
+            errors = sync_manual.verify_manual_content(
+                SAMPLE_MANUAL + "\ntry MockWorkstation.\n", version="0.1.1")
+        self.assertTrue(any("outside product" in error for error in errors))
+        self.assertNotIn("mockworkstation", " ".join(errors).lower())
 
     def test_new_release_replaces_notes_and_archives_older_ones_verbatim(self):
         manual, retired = sync_manual.replace_whats_new(

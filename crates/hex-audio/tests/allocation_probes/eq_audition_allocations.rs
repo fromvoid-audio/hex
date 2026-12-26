@@ -83,7 +83,7 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
     else {
         return Err("track missing".into());
     };
-    // Put the default Operator into its mutable feedback path so the later
+    // Put the default Vector into its mutable feedback path so the later
     // source-removal publication exercises an actual instrument-release tail.
     let instrument = editor
         .project()

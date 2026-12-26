@@ -10,23 +10,15 @@
     "height": 1120
   },
   "files": {
-    "hex.frame.json": "39920cb983f6aeb1129b5d021f1e7baf9a66a1436c07d1fcdf637e6aabe1657c",
-    "arrangement.png": "c75660ddb8cc318dc2d8874a22ad481eb6025bd609f8c51a985c608ec372e78f",
-    "session.png": "fc299603f584738fede8b44466e616b7072ce5720eb811eb4b21cb19603db9f9",
-    "palette.png": "3535e82337594775e7b86024ec68d9b8309ca4ac5431499728116fb4cf05a5ba",
+    "hex.frame.json": "094a213c7a1f79010c725715ed9cfb4fb69ff0cbbc60a74e75382fa2baab765b",
     "theme-palette.png": "f04e095c16a8b65e51ba568168a86d79b210c5077e0c1efe554805ea9cf7d6bf",
     "theme-palette.json": "a64d631e4c3269b95b3da0bb078429664862f1b623fa38e5beb008d61d955fcb",
     "theme-palette.frame.json": "fd80c77a683d8adb3798d0c86231e3442f6de8a39498c185244aac73bdbcba42",
     "clip-colors.json": "8e7b374359b50e703d7d1b71fe7cbf18dc9e956ea5f8d95bedbb12cc9b4b0338",
-    "review.json": "36a2b2d5f091fffccd5668045abccfe82c27bfca9188c7d9337ca1520dc7db3c",
-    "theme_palette.py": "29a4ee9815d59d85bc0399298bee845308ea785375153f5a486d536e4162d11d",
+    "review.json": "ed9a16ae958d9bfc8269ab448cc806ceaf0b5cc6ee326ed512f27653641693d1",
+    "theme_palette.py": "3f7a7e57a7491481a2a999598c01b1e270ef7e1e9cf6e112b36c4fb41146e3ed",
     "clip_palette.py": "64f4ed193d7b526006b819f8cfe3283dd1ca792cc8edb43023b357cc115e09ae",
-    "states/playing.png": "c75660ddb8cc318dc2d8874a22ad481eb6025bd609f8c51a985c608ec372e78f",
-    "states/index.html": "d4abcafffffc5b8c3d30c0a3d61c000211b8da52f268cb0e69f235daad47f4b9",
-    "states/session.png": "22c509de1f6033a7f546a6200f6b4e378bc6248fae9da8afb35dd67bd2b68565",
-    "states/session-playing.png": "fc299603f584738fede8b44466e616b7072ce5720eb811eb4b21cb19603db9f9",
-    "states/README.md": "3b986dc1dbaafc6322b4affc0c442a3d196a674e406f5a9dd76ca65f547d644b",
-    "states/default.png": "be25fc687eb4dadd539b7eb1330e9dacb345bb13465da73a2803bb0de40505c7",
-    "states/clip-colors.png": "3535e82337594775e7b86024ec68d9b8309ca4ac5431499728116fb4cf05a5ba"
+    "states/index.html": "86df881235922a5b89476a20f525a106144d51a8b25c2245be0fab916910acf1",
+    "states/README.md": "2907c60ab3aac6eac846419b8b9eb5d7a731ce66eb7808d880f388fae9a92125"
   }
 }

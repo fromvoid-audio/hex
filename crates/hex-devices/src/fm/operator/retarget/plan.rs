@@ -1,4 +1,4 @@
-//! Ramp construction, rebinding, and boundary evaluation for Operator retargets.
+//! Ramp construction, rebinding, and boundary evaluation for Vector retargets.
 use super::*;
 
 impl PreparedOperatorFeedbackRetarget {
@@ -6,7 +6,7 @@ impl PreparedOperatorFeedbackRetarget {
     /// is exactly 240 frames. The caller must pass this result to `prepare`.
     pub fn default_frames(sample_rate: u32) -> Result<u32, Invalid> {
         if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
-            return Err(Invalid("invalid Operator retarget sample rate"));
+            return Err(Invalid("invalid Vector retarget sample rate"));
         }
         Ok(((u64::from(sample_rate) * 5 + 500) / 1_000) as u32)
     }
@@ -30,7 +30,7 @@ impl PreparedOperatorFeedbackRetarget {
             || !target.note_matches_configuration(&voice.note)
         {
             return Err(Invalid(
-                "Operator retarget changes unsupported configuration or note metadata",
+                "Vector retarget changes unsupported configuration or note metadata",
             ));
         }
         let target_configuration_id = target.configuration_id();
@@ -62,7 +62,7 @@ impl PreparedOperatorFeedbackRetarget {
         validate_frame_count(ramp_frames)?;
         if !current.retarget_compatible_with(target) {
             return Err(Invalid(
-                "Operator retarget changes unsupported immutable configuration",
+                "Vector retarget changes unsupported immutable configuration",
             ));
         }
         let target_parameters = target.feedback_parameters(target_feedback_turns)?;
@@ -93,17 +93,15 @@ impl PreparedOperatorFeedbackRetarget {
             || current_target.configuration_id() != self.target_configuration_id
             || !current_target.retarget_compatible_with(next_target)
         {
-            return Err(Invalid("invalid Operator retarget continuation"));
+            return Err(Invalid("invalid Vector retarget continuation"));
         }
         let actual_current = self.values_at(elapsed_frames)?;
         if !voice_matches_ramp_boundary(voice, self, elapsed_frames, actual_current.feedback_turns)
         {
-            return Err(Invalid("invalid Operator retarget continuation"));
+            return Err(Invalid("invalid Vector retarget continuation"));
         }
         if current_target.feedback_parameters(self.target.feedback_turns)? != self.target {
-            return Err(Invalid(
-                "Operator retarget source no longer matches its ramp",
-            ));
+            return Err(Invalid("Vector retarget source no longer matches its ramp"));
         }
         let target = next_target.feedback_parameters(next_feedback_turns)?;
         ensure_mutable_class(actual_current, target)?;
@@ -136,7 +134,7 @@ impl PreparedOperatorFeedbackRetarget {
             || !current_target.retarget_compatible_with(next_target)
             || current_target.feedback_parameters(self.target.feedback_turns)? != self.target
         {
-            return Err(Invalid("invalid shared Operator retarget continuation"));
+            return Err(Invalid("invalid shared Vector retarget continuation"));
         }
         let start = self.values_at(elapsed_frames)?;
         let target = next_target.feedback_parameters(next_feedback_turns)?;
@@ -159,7 +157,7 @@ impl PreparedOperatorFeedbackRetarget {
     /// are refused rather than silently changing the transition clock.
     pub fn values_at(&self, elapsed_frames: u32) -> Result<OperatorFeedbackParameters, Invalid> {
         if elapsed_frames > self.frames {
-            return Err(Invalid("Operator retarget elapsed frame exceeds ramp"));
+            return Err(Invalid("Vector retarget elapsed frame exceeds ramp"));
         }
         if elapsed_frames == 0 {
             return Ok(self.start);
@@ -200,7 +198,7 @@ impl PreparedOperatorFeedbackRetarget {
         if elapsed_frames >= self.frames
             || configuration.configuration_id() != self.target_configuration_id
         {
-            return Err(Invalid("invalid Operator retarget frame boundary"));
+            return Err(Invalid("invalid Vector retarget frame boundary"));
         }
         let parameters = self.values_at(elapsed_frames)?;
         let next_boundary = elapsed_frames.saturating_add(1).min(self.frames);

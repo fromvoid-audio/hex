@@ -1,4 +1,4 @@
-//! Original limiting laws, explicitly separate from reference parity.
+//! Limiter attack, release, lookahead and output ceilings.
 //!
 //! A bounded monotonic maximum queue anticipates each channel's next lookahead
 //! interval. Standard attack ramps linearly toward the required gain over the
@@ -12,10 +12,9 @@
 //! a 10 ms program envelope to select 50–270 ms recovery, latched while
 //! recovering from attenuation. Link interpolates each
 //! lane's required attenuation toward the worse lane. Soft clip first limits at
-//! 1.15 times ceiling, then applies the independently reconstructed transfer
-//! sign(x) * ceiling * sqrt(tanh((x / ceiling)^2)). This is an empirical fit to
-//! original reference observations, not a proprietary algorithm claim. Maximize applies inverse-threshold gain before a
-//! 0 dB limiter and scales afterward to Output.
+//! 1.15 times ceiling, then applies the empirical transfer function
+//! sign(x) * ceiling * sqrt(tanh((x / ceiling)^2)). Maximize applies
+//! inverse-threshold gain before a 0 dB limiter and scales afterward to Output.
 //!
 //! True peak detects signed, normalized 32-tap Blackman-windowed sinc
 //! reconstruction at thirty-two phases. Thirty-one extra declared frames make every
@@ -31,11 +30,9 @@
 //! M/s uses one independently linked encoded stage followed by a fully linked
 //! l/r safety stage after decoding, so arbitrary stereo signals respect the
 //! physical output ceiling. The final guard has an independent fixed 220 ms
-//! recovery; authored manual/auto release belongs to the encoded stage. This
-//! bounded original law fits the measured asymmetrical-to-mono reference
-//! recovery and is not a claim about unpublished implementation identity.
-//! Both stages' delays are declared. No final
-//! hard clamp is used. Histories, queues and telemetry commit atomically; buffer
+//! recovery; authored manual/auto release belongs to the encoded stage.
+//! Both stages declare their delay. There is no final hard clamp.
+//! Histories, queues and telemetry commit atomically; buffer
 //! copies are bounded by the prepared rate/lookahead, not callback duration.
 //! Metering carries the first-stage linear attenuation with its delayed sample,
 //! combines the final-stage and shaper factors for that same sample, and converts

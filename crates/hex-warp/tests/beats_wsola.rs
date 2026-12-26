@@ -1,4 +1,4 @@
-//! Phase-independent sustain checks, not a proprietary-reference comparison.
+//! Phase-independent sustain checks.
 use hex_warp::*;
 fn prepare(source: &[Frame], rate: u32, output: usize, pitch: i16) -> Rendered {
     let map = TimeMap::new(
