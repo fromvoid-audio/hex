@@ -175,13 +175,38 @@ impl NumericControl {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.visualization_press(PressTarget::Control, event, window, cx);
+    }
+
+    /// Drag a horizontal graph handle by the distance covering this parameter's
+    /// normalized range. The associated readout keeps its usual vertical scrub.
+    pub fn horizontal_handle_mouse_down(
+        &mut self,
+        travel: Pixels,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let travel = f32::from(travel);
+        if travel.is_finite() && travel > 0. {
+            self.visualization_press(PressTarget::Horizontal { travel }, event, window, cx);
+        }
+    }
+
+    fn visualization_press(
+        &mut self,
+        target: PressTarget,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if event.button != MouseButton::Left {
             return;
         }
         cx.stop_propagation();
         self.text_mouse = None;
         self.text_click.clear();
-        self.begin_press(PressTarget::Control, event, window, cx);
+        self.begin_press(target, event, window, cx);
         if self.availability.interactive() || self.pending_busy_press.is_some() {
             self.focus.focus(window);
         }
@@ -311,17 +336,21 @@ impl NumericControl {
         if !press.dragging {
             return (true, false);
         }
-        let delta_y = f32::from(event.position.y - press.last_position.y);
+        let primary_delta = match press.target {
+            PressTarget::Horizontal { .. } => f32::from(event.position.x - press.last_position.x),
+            _ => f32::from(press.last_position.y - event.position.y),
+        };
         press.last_position = event.position;
         self.press = Some(press);
         let shift = event.modifiers.shift;
-        let primary_delta = -delta_y;
         if primary_delta == 0.0 {
             return (true, false);
         }
         let mixer_fader_drag = self.appearance == NumericControlAppearance::MixerFader
             && matches!(press.target, PressTarget::Fader);
-        let travel = if mixer_fader_drag {
+        let travel = if let PressTarget::Horizontal { travel } = press.target {
+            f64::from(travel)
+        } else if mixer_fader_drag {
             f64::from(self.fader_travel_px.get().clamp(48.0, 1000.0))
         } else {
             120.0

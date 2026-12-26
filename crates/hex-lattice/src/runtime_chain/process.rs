@@ -794,12 +794,7 @@ impl NativeRuntimeChain {
                     if entry.committed_cold() {
                         entry.runtime.reset();
                     }
-                    if entry.metering
-                        && !entry.committed_effective_bypassed
-                        && let Some(reading) = entry.runtime.take_dynamics_meter()
-                    {
-                        entry.meter.observe_dynamics(reading);
-                    }
+                    entry.runtime.publish_meters(meter);
                 }
             }
             return;
@@ -830,12 +825,7 @@ impl NativeRuntimeChain {
                 if entry.committed_cold() {
                     entry.runtime.reset();
                 }
-                let reading = entry.runtime.take_dynamics_meter();
-                if let Some(reading) =
-                    reading.filter(|_| entry.metering && !entry.committed_effective_bypassed)
-                {
-                    entry.meter.observe_dynamics(reading);
-                }
+                entry.runtime.publish_meters(meter);
             }
         }
     }
