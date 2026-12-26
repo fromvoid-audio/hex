@@ -325,7 +325,7 @@ fn a_scene_that_recalls_and_morphs_values_allocates_nothing_on_callback() {
                 "scene {index}, block {block}"
             );
         }
-        let morph = control.status().unwrap().scene_morph();
+        let morph = control.status.scene_morph();
         assert_eq!(morph.is_some(), index == 1, "scene {index}: {morph:?}");
     }
     control.request_shutdown();
