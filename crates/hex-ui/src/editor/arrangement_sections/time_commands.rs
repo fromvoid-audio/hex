@@ -1,4 +1,4 @@
-//! Ableton Live-style song-wide Arrangement time commands (`Cmd+Shift+X/C/V/D/Delete`
+//! Song-wide Arrangement time commands (`Cmd+Shift+X/C/V/D/Delete`
 //! and `Cmd+I`) that operate across all tracks, tempo, meter, gain, locators and
 //! device automation, creating new sections for pasted, duplicated or inserted chunks.
 use super::*;

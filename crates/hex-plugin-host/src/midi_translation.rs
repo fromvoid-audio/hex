@@ -6,9 +6,9 @@
 
 use std::fmt;
 
-/// Matches Steinberg's `ControllerNumbers::kAfterTouch`.
+/// Matches VST3 `ControllerNumbers::kAfterTouch`.
 pub const MIDI_CONTROLLER_AFTERTOUCH: u16 = 128;
-/// Matches Steinberg's `ControllerNumbers::kPitchBend`.
+/// Matches VST3 `ControllerNumbers::kPitchBend`.
 pub const MIDI_CONTROLLER_PITCH_BEND: u16 = 129;
 
 /// Bounded per-plugin `IMidiMapping` entry capacity.
@@ -18,7 +18,7 @@ pub const MAX_TRACKED_NOTES: usize = 160;
 /// Bounded per-block output event batch capacity.
 pub const MAX_OUTPUT_EVENTS: usize = 160;
 
-/// Steinberg VST3 `IMidiMapping` controller address.
+/// VST3 `IMidiMapping` controller address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MidiControllerKind {
     Cc(u8),
@@ -78,7 +78,7 @@ pub enum TranslationOutcome {
     Unmapped,
 }
 
-/// Standard Steinberg `NoteExpressionTypeIDs` plus bounded custom expression IDs.
+/// Standard VST3 `NoteExpressionTypeIDs` plus bounded custom expression IDs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NoteExpressionTypeId {
     Volume,
@@ -777,7 +777,7 @@ mod tests {
                     raw_value,
                 };
                 let expression = tracker.translate_mpe_channel_event(event, range).unwrap();
-                // Steinberg ivstnoteexpression.h defines the inverse for kTuningTypeID.
+                // VST3 ivstnoteexpression.h defines the inverse for kTuningTypeID.
                 let semitones = 240.0 * (expression.normalized - 0.5);
                 assert!(
                     (semitones - expected).abs() < 1e-12,

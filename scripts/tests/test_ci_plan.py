@@ -914,6 +914,7 @@ class ScopeTests(unittest.TestCase):
                 steps = ci.planned_steps({"scope": scope})
                 self.assertEqual(steps[:len(ci.QUICK_STEPS)], ci.QUICK_STEPS)
                 ids = [s.step_id for s in steps]
+                self.assertIn("product-language", ids[:len(ci.QUICK_STEPS)])
                 self.assertEqual(ids[len(ci.QUICK_STEPS)], "runner-tests")
                 self.assertEqual(len(ids), len(set(ids)))
 

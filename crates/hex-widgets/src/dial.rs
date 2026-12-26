@@ -13,7 +13,7 @@ pub const MICRO_DIAL_DIAMETER: f32 = 18.0;
 /// Semantic rail orientation, independent of knob density or device identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DialLayout {
-    /// Lower-right opening for the readout (observed Operator shell class).
+    /// Lower-right opening for the readout.
     #[default]
     ReadoutGap,
     /// Bottom-centered opening, for callers with a centered mixer-style rail.

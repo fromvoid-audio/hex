@@ -185,11 +185,10 @@ enum HostRefusal : uint32 { WrongThread=1, UnknownRestart=2, GraphControlRequire
     DuplicateEditBegin=1u<<15, MissingPerformBegin=1u<<16, MissingEndBegin=1u<<17,
     FeedbackParameterMissing=1u<<18, FeedbackSetterRefused=1u<<19, FeedbackValueInvalid=1u<<20 };
 
-// Bounded lock-free MPSC staging for commercial VST3 plug-ins that invoke
-// IComponentHandler / IComponentHandler2 callbacks off the main thread (such
-// as Soundtoys AutoGain or background/processing threads). Producers do zero
-// locking, allocation, or logging; the main lane replays staged events in FIFO
-// order through the ordinary main-thread admission rules.
+// Bounded lock-free MPSC staging for VST3 plug-ins that invoke
+// IComponentHandler / IComponentHandler2 callbacks off the main thread.
+// Producers never lock, allocate or log. The main lane replays staged events
+// in FIFO order through the ordinary main-thread admission rules.
 inline constexpr size_t HOST_OFF_THREAD_CALLBACK_COUNT=256;
 inline constexpr size_t HOST_OFF_THREAD_END_RESERVE=64;
 struct OffThreadCallback {

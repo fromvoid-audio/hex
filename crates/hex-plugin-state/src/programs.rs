@@ -5,9 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// Steinberg root unit identifier (`kRootUnitId = 0`).
+/// VST3 root unit identifier (`kRootUnitId = 0`).
 pub const ROOT_UNIT_ID: UnitId = UnitId(0);
-/// Steinberg sentinel for units without a program list (`kNoProgramListId = -1`).
+/// VST3 sentinel for units without a program list (`kNoProgramListId = -1`).
 pub const NO_PROGRAM_LIST_ID: ProgramListId = ProgramListId(-1);
 
 pub const MAX_UNITS: usize = 256;
@@ -129,7 +129,7 @@ impl fmt::Display for ProgramCatalogError {
 
 impl std::error::Error for ProgramCatalogError {}
 
-/// Steinberg VST3 discrete parameter normalization for a program list of `count` entries.
+/// VST3 discrete parameter normalization for a program list of `count` entries.
 pub fn program_index_to_normalized(index: u32, count: u32) -> Result<f64, ProgramCatalogError> {
     if count == 0 || index >= count {
         return Err(ProgramCatalogError::InvalidProgramIndex);
@@ -140,7 +140,7 @@ pub fn program_index_to_normalized(index: u32, count: u32) -> Result<f64, Progra
     Ok(f64::from(index) / f64::from(count - 1))
 }
 
-/// Steinberg VST3 normalized-to-discrete index conversion (`min(stepCount, floor(norm * (stepCount + 1)))`).
+/// VST3 normalized-to-discrete index conversion (`min(stepCount, floor(norm * (stepCount + 1)))`).
 pub fn normalized_to_program_index(
     normalized: f64,
     count: u32,
@@ -280,7 +280,7 @@ impl ProgramCatalog {
     }
 
     /// Resolve a factory program selection on `unit_id` into its exact stable
-    /// `ParamID` and Steinberg normalized parameter value.
+    /// `ParamID` and VST3 normalized parameter value.
     pub fn select_program(
         &self,
         unit_id: UnitId,

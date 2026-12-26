@@ -274,7 +274,7 @@ static void check_deferred_editor_size() {
         }
         tresult PLUGIN_API attached(void* host,FIDString) override {
             parent=static_cast<NSView*>(host);
-            // Guitar Rig requests its initial resize during attachment.
+            // Exercise an initial resize request during attachment.
             if(width==800) {
                 ViewRect rect{};
                 assert(getSize(&rect)==kResultOk);

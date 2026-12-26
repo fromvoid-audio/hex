@@ -1,11 +1,11 @@
-//! Control-prepared shared ramps for supported mutable Operator parameters.
+//! Control-prepared shared ramps for supported mutable Vector parameters.
 use super::{PreparedOperatorConfiguration, PreparedOperatorFeedbackVoice};
 use crate::{Invalid, fm::OPERATORS};
 
 pub const MAX_OPERATOR_RETARGET_FRAMES: u32 = 4_096;
 
 /// Validated oscillator levels, carrier weights and self-feedback depths.
-/// Values are prepared from an immutable Operator configuration on control.
+/// Values are prepared from an immutable Vector configuration on control.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OperatorFeedbackParameters {
     pub(super) oscillator_levels: [f64; OPERATORS],
@@ -79,7 +79,7 @@ fn validate_rebind_boundary(
         || source_target.feedback_parameters(ramp.target.feedback_turns)? != ramp.target
     {
         return Err(Invalid(
-            "Operator retarget cannot rebind to a different prepared target",
+            "Vector retarget cannot rebind to a different prepared target",
         ));
     }
     let _ = ramp.values_at(elapsed_frames)?;
@@ -129,7 +129,7 @@ fn validate_frame_count(frames: u32) -> Result<(), Invalid> {
         Ok(())
     } else {
         Err(Invalid(
-            "Operator retarget ramp must be between 1 and 4096 frames",
+            "Vector retarget ramp must be between 1 and 4096 frames",
         ))
     }
 }
@@ -140,7 +140,7 @@ fn ensure_mutable_class(
 ) -> Result<(), Invalid> {
     if current.feedback_turns == [0.0; OPERATORS] || target.feedback_turns == [0.0; OPERATORS] {
         return Err(Invalid(
-            "Operator retarget cannot enter or leave the mutable feedback class",
+            "Vector retarget cannot enter or leave the mutable feedback class",
         ));
     }
     Ok(())

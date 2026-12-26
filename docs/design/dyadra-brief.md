@@ -2,9 +2,8 @@
 
 Dyadra is a two-layer macro synthesizer for building sounds whose parts move
 together. It follows the [hex overview](../../README.md) and [device host](device-host-brief.md).
-The [Live 12 instrument reference](https://www.ableton.com/en/live-manual/12/live-instrument-reference/#meld)
-defines the musical scope. The algorithms, controls and sounds are original.
-This brief describes the intended instrument.
+Keep both layers visible while shaping their timbre, linking envelopes and
+routing expression between them.
 
 ## Build a sound
 

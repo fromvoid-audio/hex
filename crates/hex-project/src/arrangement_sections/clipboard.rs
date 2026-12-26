@@ -105,7 +105,7 @@ impl Project {
 
     /// Capture an arbitrary song-wide half-open beat interval `[start, end)`
     /// (all tracks, tempo, meter, gain lanes, locators and device automation)
-    /// for Ableton-style Copy/Cut/Paste Time.
+    /// for Copy/Cut/Paste Time.
     pub fn capture_arrangement_time(
         &self,
         start: BeatTime,

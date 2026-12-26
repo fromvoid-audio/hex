@@ -1,4 +1,4 @@
-//! Interactive Ableton-style Gate live activity & level display with draggable
+//! Interactive Gate live activity & level display with draggable
 //! Threshold (moving Return to preserve hysteresis), Return, and Floor handles.
 //! Hosted in the sibling `PlaybackOverlayView` via
 //! `EditorView::device_overlay_slot_or_inline` so 60–120 Hz meter/activity

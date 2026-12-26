@@ -249,7 +249,7 @@ impl Tree {
 
     pub(super) fn open(&mut self, path: PathBuf, keep_others: bool) {
         if !keep_others {
-            // Live12 documented default: close other branches, retain ancestors.
+            // Keep the ancestors of this item open and close other branches.
             // Explicit Cmd-disclosure retains siblings.
             let closing: Vec<_> = self
                 .expanded

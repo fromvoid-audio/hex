@@ -1,4 +1,4 @@
-# Live 12 Operator to Hex Vector (`hex.instrument.operator`) Parameter Coverage Audit
+# Hex Vector (`hex.instrument.operator`) Parameter Coverage Audit
 
 - **Pulse issue**: `#3880`
 - **Date**: 2026-11-26
@@ -14,14 +14,12 @@
   - `crates/hex-devices/src/operator_waveform.rs`
   - `crates/hex-devices/src/fm4/device.rs`
   - `docs/design/vector-brief.md`
-- **Reference provenance & limits**:
-  - Vector's canonical parameter descriptors, IDs, ranges, defaults, and DSP transfer laws below are verified directly from the inspected Rust source above.
-  - Live 12 Operator control inventory is derived from the public Live 12 Reference Manual (Section 31.9, Operator) and previously recorded Hex observations (`docs/design/vector-brief.md`).
-  - No live binary capture against an installed Ableton Live 12.4.6 build was executed in this audit; numerical DSP parity with Ableton Live Operator remains unmeasured and is not claimed.
+- **Scope and limits**
+  - The tables record Vector’s descriptors, parameter IDs, ranges, defaults and DSP behavior at the inspected revision. They describe the source at that time. The audit included no listening tests or measured audio captures.
 
 ## Summary of Findings vs. 31 October 2026 Preliminary Grep
 
-The preliminary descriptor-label grep noted in `#3880` predated several landed Operator engine suffixes (`harmonics.rs`, `companion.rs`, `fine.rs`, `keytrack.rs`, `tlv_codec.rs`). Direct source inspection confirms:
+The initial search for parameter labels in `#3880` predated several Vector modules (`harmonics.rs`, `companion.rs`, `fine.rs`, `keytrack.rs`, `tlv_codec.rs`). Direct source inspection confirms:
 
 - **Already present (contrary to the 31 Oct preliminary grep)**:
   - **Oscillator harmonic repeat**: IDs `353..=356` (`harmonic repeat`: `off`, `2`, `4`, `8`) in `operator_state/harmonics.rs`.
@@ -42,20 +40,20 @@ The preliminary descriptor-label grep noted in `#3880` predated several landed O
 
 Status legend:
 - **Present**: canonical parameter exists and drives runtime DSP.
-- **Partial**: canonical parameter exists with narrower domain, missing sub-modes, or intentional design divergence documented in `docs/design/vector-brief.md`.
-- **Missing**: no canonical parameter or runtime DSP path exists today.
+- **Partial**: canonical parameter exists with a limited range or missing modes.
+- **Missing**: no canonical parameter or runtime DSP path existed at the inspected revision.
 
-### 1. Oscillators A–D (Per-Operator Controls)
+### 1. Oscillators A–D (Controls per oscillator)
 
-| Live 12 Operator Control | Status | Vector Parameter ID(s) & Label(s) | Current Range / Choices & Default | Known Law / Notes | Follow-up Ticket |
+| Control | Status | Vector Parameter ID(s) & Label(s) | Current Range / Choices & Default | Known Law / Notes | Follow-up Ticket |
 |---|---|---|---|---|---|
 | Osc A–D Enable | **Present** | `513..=516` (`op1..4 enabled`) | Bool, default `true` | Independent of stored level; muting preserves authored level | — |
 | Osc A–D Coarse (Ratio) | **Present** | `1, 4, 7, 10` (`op1..4 ratio`) | Float `[1/128, 128.0]` `"x"`, defaults `1, 2, 3, 4` | Linear multiplier on note frequency; `q` (`359,367,375,383`) quantizes; sample-rate modulation target | — |
-| Osc A–D Fine | **Partial** (design divergence) | `609..=612` (`op1..4 fine hz`) | Float `[-1000.0, +1000.0]` `"hz"`, default `0.0` | Signed Hz added after ratio/fixed multiplication per `docs/design/vector-brief.md` (Live Operator uses dimensionless `0..1000` fractional coarse steps); sample-rate modulation target | — (intentional per `vector-brief.md`) |
+| Osc A–D Fine | **Present** | `609..=612` (`op1..4 fine hz`) | Float `[-1000.0, +1000.0]` `"hz"`, default `0.0` | Signed Hz added after ratio/fixed multiplication per `docs/design/vector-brief.md`; sample-rate modulation target | — |
 | Osc A–D Fixed toggle | **Present** | `62, 65, 68, 71` (`op1..4 fixed`) | Bool, default `false` | Mirrored with `pitch keytrack == 0.0%` (`613..=616`) | — |
 | Osc A–D Fixed Freq | **Present** | `63, 66, 69, 72` (`op1..4 freq`) | Float `[0.1, 20000.0]` `"hz"`, default `440.0` | Multiplied by `opX multi` | — |
-| Osc A–D Fixed Multi | **Present** | `64, 67, 70, 73` (`op1..4 multi`) | Float `[0.01, 1000.0]`, default `1.0` | Continuous multiplier (Live offers discrete `0.1, 1, 10, 100`) | — |
-| Pitch Keytrack (Vector extension) | **Present** | `613..=616` (`op1..4 pitch keytrack`) | Float `[0.0, 100.0]` `"%"`, default `100.0` | Continuous pitch tracking (`0%` = fixed, `100%` = 12-TET); supersedes binary Fixed-only tracking | — |
+| Osc A–D Fixed Multi | **Present** | `64, 67, 70, 73` (`op1..4 multi`) | Float `[0.01, 1000.0]`, default `1.0` | Continuous multiplier | — |
+| Pitch Keytrack | **Present** | `613..=616` (`op1..4 pitch keytrack`) | Float `[0.0, 100.0]` `"%"`, default `100.0` | Continuous pitch tracking (`0%` = fixed, `100%` = 12-TET); supersedes binary Fixed-only tracking | — |
 | Osc A–D Level | **Present** | `2, 5, 8, 11` (`op1..4 level`) | Float `[0.0, 8.0]` `"linear"`, defaults `1.0, 0.0, 0.0, 0.0` | Linear amplitude/modulation scale; UI formats dB; sample-rate modulation target | — |
 | Osc A–D Phase | **Present** | `3, 6, 9, 12` (`op1..4 phase`) | Float `[0.0, 1.0 - ulp]` `"turns"`, default `0.0` | Normalized turns (`[0, 1)`) | — |
 | Osc A–D Retrigger (`R`) | **Present** | `357, 365, 373, 381` (`r`) | Bool, default `true` | `false` free-runs phase from note origin | — |
@@ -73,12 +71,12 @@ Status legend:
 | Osc A–D Env Attack / Decay / Release | **Present** | `33..=56` (`op1..4 attack/decay/release`) | Attack `[0.0, 20.0] s` (def `0.005`), Decay/Release `[0.001, 60.0] s` (def `0.1`) | Linear attack; exponential decay/release snapping at `RELATIVE_CUTOFF = 1e-5` (`operator_envelope.rs`) | — |
 | Osc A–D Env Loop Mode / Time / Beat | **Present** | `362/370/378/386` (`loop`), `363/..` (`loop time`), `364/..` (`beat`) | `loop`: `none`, `loop`, `beat`, `sync`, `trigger`; `loop time`: `[0.001, 60.0] s`; `beat`: `1/64..16` (11 choices) | Implemented in `operator_state/companion/envelope.rs` | — |
 | Osc A–D Env End Level | **Missing** | — | — | Release currently always targets `0.0` | `#13612` |
-| Osc A–D Env Attack / Decay / Release Slopes | **Missing** | — | — | Required by Live 12 Operator and `docs/design/vector-brief.md` | `#13612` |
+| Osc A–D Env Attack / Decay / Release Slopes | **Missing** | — | — | Required by `docs/design/vector-brief.md` | `#13612` |
 | Osc A–D Env Note-Pitch Sync Loop Mode | **Missing** | — | — | Required by `docs/design/vector-brief.md` (loop synced to played-note period with ratio) | `#13612` |
 
 ### 2. Pitch Section (Pitch Envelope & Pitch Performance)
 
-| Live 12 Operator Control | Status | Vector Parameter ID(s) & Label(s) | Current Range / Choices & Default | Known Law / Notes | Follow-up Ticket |
+| Control | Status | Vector Parameter ID(s) & Label(s) | Current Range / Choices & Default | Known Law / Notes | Follow-up Ticket |
 |---|---|---|---|---|---|
 | Pitch Env On/Off | **Missing** | — | — | No pitch envelope in engine | `#13609` |
 | Pitch Env Amount & Amount<Vel | **Missing** | — | — | No pitch envelope in engine | `#13609` |
@@ -88,14 +86,14 @@ Status legend:
 | Pitch Env Destinations (A–D, LFO) | **Missing** | — | — | Engine targets in `#13609`; generalized via shared modulation in `#3892` | `#13609` |
 | Global Transpose (`-48..+48 st`) | **Missing** | — | — | No canonical transpose parameter | `#13608` |
 | Global Spread (`0..100%`) | **Missing** | — | — | No stereo voice detune/spread parameter | `#13608` |
-| Glide On/Off & Glide Time | **Missing** | — | — | Required by both Live 12 Operator and `docs/design/vector-brief.md` / `#3889` | `#13608` |
+| Glide On/Off & Glide Time | **Missing** | — | — | Required by `docs/design/vector-brief.md` / `#3889` | `#13608` |
 
 ### 3. Filter & Shaper Section
 
-| Live 12 Operator Control | Status | Vector Parameter ID(s) & Label(s) | Current Range / Choices & Default | Known Law / Notes | Follow-up Ticket |
+| Control | Status | Vector Parameter ID(s) & Label(s) | Current Range / Choices & Default | Known Law / Notes | Follow-up Ticket |
 |---|---|---|---|---|---|
-| Filter On/Off | **Present** | `20_001` (`filter enabled`) | Bool, default `false` | Pre-envelope carrier SVF (`operator_filter.rs`), 2x oversampled in operator mode | — |
-| Filter Type | **Present** | `20_002` (`filter type`) | Choice: `low-pass`, `high-pass`, `band-pass`, `notch`, `morph`, default `low-pass` | Matches Operator's 5 filter types | — |
+| Filter On/Off | **Present** | `20_001` (`filter enabled`) | Bool, default `false` | Pre-envelope carrier SVF (`operator_filter.rs`), optional 2× oversampling | — |
+| Filter Type | **Present** | `20_002` (`filter type`) | Choice: `low-pass`, `high-pass`, `band-pass`, `notch`, `morph`, default `low-pass` | Five filter responses | — |
 | Filter Slope | **Present** | `20_003` (`filter slope`) | Choice: `12`, `24`, default `24` | 12 dB/oct and 24 dB/oct SVF | — |
 | Filter Frequency | **Present** | `20_005` (`filter frequency`) | Float `[20.0, 20000.0]` `"hz"` (log), default `1000.0` | Clamped to `0.45 * rate`; sample-rate modulation target | — |
 | Filter Resonance | **Present** | `20_006` (`filter resonance`) | Float `[0.0, 100.0]` `"%"`, default `0.0` | Sample-rate modulation target | — |
@@ -107,7 +105,7 @@ Status legend:
 
 ### 4. LFO Section
 
-| Live 12 Operator Control | Status | Vector Parameter ID(s) & Label(s) | Current Range / Choices & Default | Known Law / Notes | Follow-up Ticket |
+| Control | Status | Vector Parameter ID(s) & Label(s) | Current Range / Choices & Default | Known Law / Notes | Follow-up Ticket |
 |---|---|---|---|---|---|
 | LFO On/Off | **Present** | `82` (`lfo enabled`) | Bool, default `false` | Migrates into `"lfo 1"` slot modulator in `#3887`/`#3892` | — |
 | LFO Waveform | **Partial** | `83` (`lfo waveform`) | Choice: `sine`, `triangle`, `saw`, `square`, `sample and hold`, default `sine` | Missing `saw down` and `noise` | `#13613` |
@@ -122,9 +120,9 @@ Status legend:
 
 ### 5. Global, Routing, and Controller Mapping Section
 
-| Live 12 Operator Control | Status | Vector Parameter ID(s) & Label(s) | Current Range / Choices & Default | Known Law / Notes | Follow-up Ticket |
+| Control | Status | Vector Parameter ID(s) & Label(s) | Current Range / Choices & Default | Known Law / Notes | Follow-up Ticket |
 |---|---|---|---|---|---|
-| Routing Algorithm (11 topologies) | **Present** | `600` (`algorithm`), `61` (`routing preset`), `14..27` (`opX to opY`), `29..=32` (`op1..4 carrier`) | `algorithm`: `custom` + `algorithm 1..11` (def `1`); directed DAG edges `[-8, 8]` turns (catalog uses `0.25` turns); carrier gains `[-1, 1]` | `algorithms::CATALOG` matches Operator's 11 four-operator topologies 1:1 | — |
+| Routing Algorithm (11 topologies) | **Present** | `600` (`algorithm`), `61` (`routing preset`), `14..27` (`opX to opY`), `29..=32` (`op1..4 carrier`) | `algorithm`: `custom` + `algorithm 1..11` (def `1`); directed DAG edges `[-8, 8]` turns (catalog uses `0.25` turns); carrier gains `[-1, 1]` | `algorithms::CATALOG` defines 11 routing presets for four FM operators | — |
 | Voices | **Present** | `601` (`voices`) | 15 choices: `1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 32`, default `8` | `608` (`mode`: `legacy` / `operator`) preserves historical pre-v15 playback | — |
 | Global Retrigger | **Present** | `602` (`retrigger`) | Bool, default `true` | Voice stealing/retrigger policy | — |
 | Interpolation & Antialias | **Present** | `603` (`interpolation`), `604` (`antialias`) | Bool, defaults `true` | 2x oversampling + 8th-order Butterworth decimation (`quality.rs`); scheduled for retirement (always on) in `#3892` | — |

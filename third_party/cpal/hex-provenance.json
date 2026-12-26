@@ -30,7 +30,7 @@
       "original": "c922e38cb8301a1edfccd41c869bf92688ed656cf8f36539ebad845d361cb0d2"
     },
     "CHANGELOG.md": {
-      "current": "aed701504812c37c6ffe674e522ac385af0c25648747e4e9de3be4b36d67e7cf",
+      "current": "e32ba4f1b362b666319bd3a9226443ea5d20cafb1ff1e64893d3b1eaf4d1fc69",
       "original": "aed701504812c37c6ffe674e522ac385af0c25648747e4e9de3be4b36d67e7cf"
     },
     "CODE_OF_CONDUCT.md": {
@@ -206,7 +206,7 @@
       "original": "75e2dab7e84135db5b7db59073695d7981ed8dac2db1d20495aea1de5ca61ec6"
     },
     "src/host/coreaudio/macos/loopback.rs": {
-      "current": "29da4b60b376f742a4c7c211bbd8aed7f292fd78b6cfb5045e0f21e676328aa2",
+      "current": "c5c9cf7b37b27907b43de6d90f43b2c670d007dfd361b13e5aa6188aa07fe17e",
       "original": "29da4b60b376f742a4c7c211bbd8aed7f292fd78b6cfb5045e0f21e676328aa2"
     },
     "src/host/coreaudio/macos/mod.rs": {
@@ -323,7 +323,7 @@
     }
   },
   "package": "cpal",
-  "patch_sha256": "35507bc605979da4bedde6b2090616c4a1b4e60fc1a986ff8330937a9cdb72e7",
+  "patch_sha256": "cdb71464432632c05680dc4f62b4c95dd04cb4445bfb82843e5e83e535fed4e8",
   "upstream_vcs": "e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7",
   "version": "0.18.2"
 }

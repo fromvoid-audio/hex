@@ -1,4 +1,4 @@
-//! Global Ableton Live-style MIDI input activity indicator state and passive port sync.
+//! Global MIDI input activity indicator state and passive port sync.
 use super::*;
 use std::time::{Duration, Instant};
 

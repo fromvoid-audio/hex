@@ -620,13 +620,13 @@ fn operator_parameter_value(
         .track(track)
         .and_then(hex_project::Track::instrument)
         .filter(|instrument| instrument.id() == device)
-        .expect("canonical Operator instrument");
+        .expect("canonical Vector instrument");
     hex_engine::native_device_view_for_class(NativeDeviceClass::Instrument, instrument.state())
-        .expect("Operator parameter view")
+        .expect("Vector parameter view")
         .parameters
         .into_iter()
         .find(|item| item.descriptor.id.value() == parameter)
-        .expect("Operator envelope parameter")
+        .expect("Vector envelope parameter")
         .value
 }
 
