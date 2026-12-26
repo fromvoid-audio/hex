@@ -4,6 +4,7 @@ use std::time::Instant;
 
 pub(super) struct Stream {
     pub analyzer: Analyzer,
+    pub highlights: super::highlights::History,
     pcm: Vec<Frame>,
     pub incoming: Vec<Frame>,
     center: usize,
@@ -13,6 +14,7 @@ impl Stream {
     pub fn new(rate: u32) -> Self {
         Self {
             analyzer: Analyzer::new(rate),
+            highlights: Default::default(),
             pcm: Vec::new(),
             incoming: Vec::new(),
             center: 0,
