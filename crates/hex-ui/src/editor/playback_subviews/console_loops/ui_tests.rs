@@ -53,6 +53,16 @@ fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut
                 _ => panic!("midi cell"),
             }
         }));
+        let length = BeatTime::from_quarters(beats).unwrap();
+        let repeat = ClipCommand::SetSessionMidiClipSource {
+            clip: *clips.last().unwrap(),
+            source_length: length,
+            source_start: BeatTime::ZERO,
+            loop_start: BeatTime::ZERO,
+            loop_end: length,
+            looping: true,
+        };
+        edit(&mut visual, Command::from(repeat));
     }
     editor.update(&mut visual, |view, cx| {
         view.mode = EditorMode::Session;
@@ -88,10 +98,15 @@ fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut
     let mut wait = |visual: &mut VisualTestContext,
                     cx: &mut TestAppContext,
                     what: &str,
+                    blocks: usize,
                     done: &dyn Fn(&VisualTestContext) -> bool| {
         let deadline = crate::test_wait::hang_deadline();
         while !done(visual) {
             assert!(Instant::now() < deadline, "{what} never happened");
+            // Play on between window refreshes, so whole beats pass quickly.
+            for _ in 1..blocks {
+                backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            }
             held_pointer_tests::pump_output(&editor, cx, &mut output, &mut backend);
             visual.run_until_parked();
         }
@@ -106,16 +121,20 @@ fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut
             SessionPlaybackCommand::LaunchClip { clip, quantization },
         );
     }
-    wait(&mut visual, cx, "both launches", &|visual| {
+    wait(&mut visual, cx, "both launches", 1, &|visual| {
         (0..2).all(|cell| shown(visual, cell).bar.is_some())
     });
     editor.update(&mut visual, |view, _| {
         let control = &mut view.audio.as_mut().unwrap().control;
         control.command(hex_engine::PlaybackCommand::Play).unwrap();
     });
-    wait(&mut visual, cx, "a repeat of the long loop", &|visual| {
-        shown(visual, 1).repeats == 1
-    });
+    wait(
+        &mut visual,
+        cx,
+        "a repeat of the long loop",
+        32,
+        &|visual| shown(visual, 1).repeats == 1,
+    );
     // Three one-beat passes fit in one three-beat pass, however far the
     // callback has moved past the wrap.
     let (short, long) = (shown(&visual, 0), shown(&visual, 1));
@@ -140,7 +159,7 @@ fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut
             quantization: LaunchQuantization::FourQuarter,
         },
     );
-    wait(&mut visual, cx, "the queued launch", &|visual| {
+    wait(&mut visual, cx, "the queued launch", 1, &|visual| {
         shown(visual, 2).launch_in.is_some()
     });
     let queued = shown(&visual, 2);
@@ -152,7 +171,7 @@ fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut
             track: Some(tracks[0]),
         },
     );
-    wait(&mut visual, cx, "the cancel", &|visual| {
+    wait(&mut visual, cx, "the cancel", 1, &|visual| {
         shown(visual, 2) == ConsoleLoopState::default()
     });
     assert!(shown(&visual, 0).bar.is_some(), "the old clip still plays");
