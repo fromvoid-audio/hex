@@ -185,7 +185,7 @@ pub fn exercise_sample_recorder_layout(cx: &mut gpui::TestAppContext, root: std:
     editor::sample_recorder_layout_fixture(cx, root);
 }
 
-/// Exercise real rendered Operator focus and verify that traversal leaves the project intact.
+/// Exercise real rendered Vector focus and verify that traversal leaves the project intact.
 #[cfg(feature = "ui-test-support")]
 pub fn exercise_operator_focus(cx: &mut gpui::TestAppContext) {
     editor::operator_focus_fixture(cx);

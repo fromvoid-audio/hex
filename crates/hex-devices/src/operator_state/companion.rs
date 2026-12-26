@@ -1,4 +1,4 @@
-//! Original, bounded per-operator companion laws; numerical reference parity is unmeasured.
+//! Bounded per-operator phase, velocity and envelope controls.
 use super::*;
 mod envelope;
 pub(super) use envelope::{Machine, MachineTiming};

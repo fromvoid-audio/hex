@@ -2188,7 +2188,7 @@ fn prepare_live_operator(
     resources: &hex_engine::native_device_resources::PreparedDeviceResources,
 ) -> PreparedRevision {
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    // Desktop playback arms every live control, including Operator release.
+    // Desktop playback arms every live control, including Vector release.
     let targets = hex_engine::global_native_parameter_targets(project).unwrap();
     PreparedRevision::prepare_with_device_resources_and_effect_registry_and_inputs(
         project,

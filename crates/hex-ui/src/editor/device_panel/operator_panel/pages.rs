@@ -1,4 +1,4 @@
-//! Operator detail pages, page tabs, and preview summary rows (LFO and filter).
+//! Vector detail pages, page tabs, and preview summary rows (LFO and filter).
 use super::*;
 
 pub(super) fn page_tabs(

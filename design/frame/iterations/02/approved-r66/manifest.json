@@ -9,16 +9,13 @@
     "height": 1120
   },
   "files": {
-    "hex.frame.json": "53237ae34e51e3ea86fe7adc617e9495985f0519986302f48d90d7442a49ed9a",
-    "arrangement.png": "c75660ddb8cc318dc2d8874a22ad481eb6025bd609f8c51a985c608ec372e78f",
-    "session.png": "471420e58eae277ddb9417282c5354d94b6696ce8beb15932902e64d3ae1fb21",
-    "palette.png": "c819f226a6b34b9004c1f476af07e299271b9bd33b01baead413f077da7ab9d0",
+    "hex.frame.json": "7ee34475ef665fa952cc71b3a4c6e5b77f7b49876f3f5f1f6161ed4720a25f72",
     "theme-palette.png": "b4966209d7e46e9580067411e2ae844cb4ba849307c1aaaa8a85ffc75102e9ab",
     "theme-palette.json": "67103edd08b40bdb2a7dbadcd92045a0c55a58ec72450960cc4d22659e41b867",
     "theme-palette.frame.json": "1ad8b5a17b7f1268a01880af563c28ed5dd8349933b891df6dee5abacd5d195f",
     "clip-colors.json": "27b613a14fc0fe48aae4c8fe4a6fcadde4c3dbca23fa4cbc2052f92001a440a6",
-    "review.json": "95278dc64b2803cc88b751a3ef5a2100f58e15eb2ac8b096911d49b47ab69a9a",
-    "theme_palette.py": "c7f715f3f23fe8f2f2dd33aa6636cd5b2ca007b11f00fc292463614c8a3bccb0",
+    "review.json": "38498731c5ce4e5ec02594effc5e97db12e041189ef845289017087ebfc0e223",
+    "theme_palette.py": "0423fd18d9efb9c47ef3abad4052426593fba02e96b29c220b08f1f46d98c1aa",
     "clip_palette.py": "64f4ed193d7b526006b819f8cfe3283dd1ca792cc8edb43023b357cc115e09ae"
   }
 }

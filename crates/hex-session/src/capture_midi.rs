@@ -1,4 +1,4 @@
-//! Ableton Live-style retrospective Capture MIDI buffer and musical analysis engine.
+//! Retrospective Capture MIDI buffer and musical analysis engine.
 //!
 //! Continuously retains recent live MIDI events (hardware controllers and computer
 //! keyboard) in a bounded control-side ring buffer while recording is off. When the

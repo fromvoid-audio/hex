@@ -1,5 +1,4 @@
-//! Original bounded Operator waveforms, prepared entirely on the control side.
-//! Numeric compatibility with the reference instrument remains unmeasured.
+//! Vector waveform tables prepared entirely on the control side.
 use std::sync::OnceLock;
 
 const TABLE_BITS: u32 = 11;
@@ -163,7 +162,7 @@ pub(crate) struct OperatorWaveformBank {
 impl OperatorWaveformBank {
     /// Callback-only lookup. White noise uses absolute note age and operator
     /// stream seed, independent of modulation phase and block partitioning.
-    /// Equal pitch/velocity/onset is deterministic; no stochastic parity claim.
+    /// Equal pitch, velocity and onset produce the same result.
     pub(crate) fn sample_frame(
         &self,
         waveform: OperatorWaveform,

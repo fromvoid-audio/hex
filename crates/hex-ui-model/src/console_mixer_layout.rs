@@ -1,4 +1,4 @@
-//! Pure geometry and clamping math for the resizable Ableton-style Console mixer.
+//! Pure geometry and clamping math for the resizable Console mixer.
 //!
 //! Keeps vertical fader height bounds, section heights, and meter/fader travel
 //! alignment testable without GPUI or audio/project services.

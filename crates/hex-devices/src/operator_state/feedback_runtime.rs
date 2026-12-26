@@ -1,4 +1,4 @@
-//! Bounded native mutable Operator runtime for effective self-feedback.
+//! Bounded native mutable Vector runtime for effective self-feedback.
 use super::{FEEDBACK_COUNT, FEEDBACK_PAYLOAD_BYTES, OperatorSettings};
 use crate::{
     SineTable,
@@ -883,7 +883,7 @@ mod tests {
             .prepare_history_retarget_target()
             .expect("target proof is source-independent")
         else {
-            panic!("mutable Operator target has a retarget proof");
+            panic!("mutable Vector target has a retarget proof");
         };
         let unsupported_runtime = unsupported.create_runtime();
         let target_runtime = target.create_runtime();

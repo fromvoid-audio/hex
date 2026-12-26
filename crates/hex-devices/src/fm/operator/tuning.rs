@@ -3,7 +3,7 @@ use super::{Invalid, OPERATORS};
 
 pub(crate) const FINE_LIMIT_HZ: f32 = 1000.0;
 
-/// Original fixed-frequency bounds, distinct from measured reference laws.
+/// Tune an oscillator relative to the note or at a fixed frequency.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum OperatorTuning {
     Ratio,

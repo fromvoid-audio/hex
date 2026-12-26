@@ -1,5 +1,5 @@
 //! Original bounded additive kernel for harmonic authoring. Not yet registered
-//! as an Operator state/waveform; authoring domain and controls are separate.
+//! as a Vector state/waveform; authoring domain and controls are separate.
 use crate::{Invalid, SineTable};
 pub(crate) const PARTIALS: usize = 64;
 const NYQUIST: u128 = 1_u128 << 63;

@@ -1,6 +1,5 @@
-//! Original functional room reverb: filtered early reflections and an eight-line
-//! feedback diffusion network. Native controls follow the reference workflow;
-//! this is not an assertion of proprietary DSP or sound parity.
+//! Room reverb with filtered early reflections and an eight-line
+//! feedback diffusion network.
 //!
 //! The wet network runs at sample_rate / ceil(sample_rate / 48000), with input
 //! averaging and output interpolation; dry stays at host rate. Preparation owns

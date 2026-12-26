@@ -173,9 +173,8 @@ fn to_cfstring(cstr: &'static CStr) -> CFRetained<CFString> {
 /// ];
 ///
 /// aggregate_device_properties = @{
-///     @kAudioAggregateDeviceNameKey : @"MiniMetersAggregateDevice",
-///     @kAudioAggregateDeviceUIDKey :
-///         @"com.josephlyncheski.MiniMetersAggregateDevice",
+///     @kAudioAggregateDeviceNameKey : agg_name,
+///     @kAudioAggregateDeviceUIDKey : agg_uid,
 ///     @kAudioAggregateDeviceTapListKey : taps,
 ///     @kAudioAggregateDeviceTapAutoStartKey : @YES,
 ///     @kAudioAggregateDeviceIsPrivateKey : @YES,

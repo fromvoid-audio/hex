@@ -3,10 +3,21 @@
 Baseline: the published crates.io `cpal` 0.18.2 archive, SHA-256
 `6f02e8d0327b42d3e2e4ab2119af397344eb9fc54a34bf0ddeaa1277af8681f1`,
 with upstream VCS revision `e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7`.
-The published archive and Apache-2.0 license are retained. Core Audio changes are
+The published archive and Apache-2.0 license are retained. Core Audio logic changes are
 confined to `src/host/coreaudio/macos/device.rs` and its three public re-export
 and companion files (`src/host/coreaudio/macos/mod.rs`, `src/host/coreaudio/mod.rs`,
 `src/platform/mod.rs`).
+
+## Documentation patches
+
+The ASIO changelog entry describes the driver behavior without a product example.
+The example in `src/host/coreaudio/macos/loopback.rs` uses the caller's
+`agg_name` and `agg_uid` arguments. Neither edit changes executable code.
+On upgrades, review these two files and regenerate their sections of
+`hex-patches.diff` with `git diff --binary` in a scratch checkout with
+`-diff -text` attributes for those paths. This keeps the original example
+names out of the patch text while allowing exact reversal. Keep the upstream
+hashes in `hex-provenance.json` and refresh the current file and patch hashes.
 
 In `src/host/mod.rs`, Windows builds compile `frames_to_duration` only for
 ASIO or JACK. The default WASAPI backend has no caller for this helper.

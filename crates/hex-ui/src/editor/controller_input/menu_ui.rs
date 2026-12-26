@@ -41,7 +41,7 @@ impl EditorView {
         self.recording.controller_input.menu_focus = Some(focus);
         cx.notify();
     }
-    /// Ableton Live-style global MIDI input activity rect in the top-right toolbar.
+    /// Global MIDI input activity rect in the top-right toolbar.
     /// Lights up on any incoming channel-voice MIDI packet from the selected port(s)
     /// and clicks through to the MIDI controller input menu.
     pub(in crate::editor) fn midi_activity_indicator(

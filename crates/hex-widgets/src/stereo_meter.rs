@@ -1,4 +1,4 @@
-//! Bounded, read-only compact stereo meter: MiniMeters-style polar goniometer
+//! Bounded, read-only compact stereo meter: a polar goniometer
 //! (stereometer), phase correlation bar (`-1` .. `+1`), and slim L/R level bars.
 //!
 //! Pure presentation; the caller owns DSP, smoothing, freshness, and colors.

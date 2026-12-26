@@ -1,4 +1,4 @@
-//! Operator shell oscillator rows, FM routing handles, power toggle, and performance rail.
+//! Vector shell oscillator rows, FM routing handles, power toggle, and performance rail.
 use super::*;
 
 pub(super) fn performance_column(
