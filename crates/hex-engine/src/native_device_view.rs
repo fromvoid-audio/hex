@@ -257,7 +257,10 @@ pub fn native_effect_supports_spectrum(kind: DeviceTypeId) -> bool {
             | "hex.overdrive"
             | "hex.delay"
             | "hex.filter_delay"
-            | "hex.reverb")
+            | "hex.reverb"
+            | "hex.erosion"
+            | "hex.phaser_flanger"
+            | "hex.eq_three")
     )
 }
 

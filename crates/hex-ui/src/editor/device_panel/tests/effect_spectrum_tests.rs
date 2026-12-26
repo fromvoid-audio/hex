@@ -20,6 +20,19 @@ fn reverb_input_graph_shows_only_incoming_audio(cx: &mut TestAppContext) {
     check(cx, "hex.reverb");
 }
 
+#[gpui::test]
+fn fray_compares_spectra(cx: &mut TestAppContext) {
+    check(cx, "hex.erosion");
+}
+#[gpui::test]
+fn phaser_flanger_compares_spectra(cx: &mut TestAppContext) {
+    check(cx, "hex.phaser_flanger");
+}
+#[gpui::test]
+fn three_band_eq_compares_spectra(cx: &mut TestAppContext) {
+    check(cx, "hex.eq_three");
+}
+
 fn check(cx: &mut TestAppContext, name: &'static str) {
     let kind = hex_lattice_contract::DeviceTypeId::from_static(name);
     let (service, state, track, device) = actor_native_effect_fixture(kind);

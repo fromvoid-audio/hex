@@ -735,6 +735,8 @@ when you listen to selected frequencies in insight, the eq graph highlights thos
 
 a quick equalizer for the lows, mids and highs, with two shapes.
 
+compare **in** and **out** with the level history on the right. **gentle** draws the filter response and marks the mid frequency. **split** marks the two crossovers and shows each band's level setting. the center line is 0 db for the settings.
+
 - **shape**: **gentle** boosts or cuts each area softly. **split** divides the sound into three separate bands that you can turn down or off.
 - **low**, **mid** and **high** stay in the same positions in both shapes. in **gentle**, the low and high bands have 15 db of cut or boost and the mid band has 12 db. in **split**, each band goes from silence up to 6 db.
 - **high pass**: removes rumble.
@@ -945,7 +947,7 @@ lower **rate** for longer holds. the time window expands at slow rates so the st
 
 ![the fray device.](devices/hex.erosion.png){.device}
 
-roughens a sound by shaking a very short delay.
+roughens a sound by shaking a very short delay. the curve shows the noise filter. higher **width** values narrow its band. **sine** uses a single frequency, marked by a line. compare **in** and **out** to hear and see what the movement adds.
 
 - **mode**: noise, wide noise or sine.
 - **frequency** and **width**: the sound of the shaking.
@@ -990,7 +992,7 @@ thickens a sound with slightly detuned copies.
 
 ![the phaser-flanger device.](devices/hex.phaser_flanger.png){.device}
 
-sweeping comb and notch effects.
+sweeping comb and notch effects. in **phaser**, the line marks the center and the shaded area shows the sweep range. **flanger** and **doubler** show the spacing of the first comb peaks at the base delay. the live **in** and **out** traces show how the sound changes as the delay moves.
 
 - **mode**: phaser, flanger or doubler.
 - **notches** and **center freq**: for the phaser. **delay**: for the other two.
