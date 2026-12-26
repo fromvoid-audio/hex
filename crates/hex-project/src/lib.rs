@@ -293,10 +293,13 @@ mod session;
 mod snapshot;
 mod split_tracks;
 pub use session::{
-    ClipFollowAction, ClipFollowActionSnapshot, ClipFollowTarget, MAX_CLIP_FOLLOW_PASSES,
-    MAX_SCENE_FOLLOW_BARS, Scene, SceneFollowAction, SceneFollowActionSnapshot, SceneTimeline,
-    SessionAudioClip, SessionAudioLoop, SessionCell, SessionCellContent, SessionGrid,
-    SessionMidiClip, SessionSceneTarget, TrackFollowOrder, session_audio_source_frame,
+    ClipFollowAction, ClipFollowActionSnapshot, ClipFollowTarget, ClipFollowTargetSnapshot,
+    ConsolePad, ConsolePadAction, ConsolePadControl, ConsolePadSnapshot, MAX_CLIP_FOLLOW_PASSES,
+    MAX_CONSOLE_PAD_PORT_BYTES, MAX_CONSOLE_PADS, MAX_SCENE_FOLLOW_BARS, MAX_SCENE_RECALL_VALUES,
+    Scene, SceneFollowAction, SceneFollowActionSnapshot, SceneLeadInSnapshot, SceneRecallSnapshot,
+    SceneRecallTarget, SceneRecallValue, SceneRecallValueSnapshot, SceneTimeline, SessionAudioClip,
+    SessionAudioLoop, SessionCell, SessionCellContent, SessionGrid, SessionMidiClip,
+    SessionSceneTarget, TrackFollowOrder, session_audio_source_frame,
 };
 pub mod timebase;
 pub use edit::{

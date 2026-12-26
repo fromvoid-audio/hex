@@ -11,9 +11,10 @@ use super::devices::{
     read_sidechains, read_track_io,
 };
 use super::{SliceSeq, bounded, required_option};
+use crate::StorageError;
 use hex_project::{
-    MAX_ASSETS, MAX_METER_POINTS, MAX_NATIVE_SOURCES, MAX_RETURN_TRACKS, MAX_TEMPO_POINTS,
-    MAX_TRACKS, MeterPoint, TempoPoint,
+    ClipFollowTargetSnapshot, MAX_ASSETS, MAX_METER_POINTS, MAX_NATIVE_SOURCES, MAX_RETURN_TRACKS,
+    MAX_TEMPO_POINTS, MAX_TRACKS, MeterPoint, TempoPoint,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -169,6 +170,12 @@ pub(super) struct ProjectSer<'a> {
     pub(super) scene_follow_actions: Vec<SceneFollowActionDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) clip_follow_actions: Vec<ClipFollowActionDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) scene_lead_ins: Vec<SceneLeadInDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) scene_recalls: Vec<SceneRecallDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) console_pads: Vec<ConsolePadDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) track_midi_processors: Vec<TrackMidiProcessorSer>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -493,7 +500,7 @@ pub(super) struct SceneFollowActionDto {
     pub(super) after_bars: u16,
 }
 
-/// `target` is absent when the clip starts the next one on its track.
+/// With neither `target` nor `pool` the clip starts the next one on its track.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ClipFollowActionDto {
@@ -501,6 +508,57 @@ pub(super) struct ClipFollowActionDto {
     pub(super) passes: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) target: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pool: Option<ClipFollowPoolDto>,
+}
+
+/// Which clips of the pool can start: every one, or every other one.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ClipFollowPoolDto {
+    Any,
+    Other,
+}
+
+impl ClipFollowActionDto {
+    pub(super) fn new(entry: hex_project::ClipFollowActionSnapshot) -> Self {
+        let (target, pool) = match entry.target {
+            ClipFollowTargetSnapshot::Next => (None, None),
+            ClipFollowTargetSnapshot::Clip(clip) => (Some(clip), None),
+            ClipFollowTargetSnapshot::Pool { repeat: true } => (None, Some(ClipFollowPoolDto::Any)),
+            ClipFollowTargetSnapshot::Pool { repeat: false } => {
+                (None, Some(ClipFollowPoolDto::Other))
+            }
+        };
+        Self {
+            clip: entry.clip,
+            passes: entry.passes,
+            target,
+            pool,
+        }
+    }
+
+    pub(super) fn into_snapshot(
+        self,
+    ) -> Result<hex_project::ClipFollowActionSnapshot, StorageError> {
+        let target = match (self.target, self.pool) {
+            (None, None) => ClipFollowTargetSnapshot::Next,
+            (Some(clip), None) => ClipFollowTargetSnapshot::Clip(clip),
+            (None, Some(pool)) => ClipFollowTargetSnapshot::Pool {
+                repeat: matches!(pool, ClipFollowPoolDto::Any),
+            },
+            (Some(_), Some(_)) => {
+                return Err(StorageError::Invalid(
+                    "a clip follow action has both a clip and a pool",
+                ));
+            }
+        };
+        Ok(hex_project::ClipFollowActionSnapshot {
+            clip: self.clip,
+            passes: self.passes,
+            target,
+        })
+    }
 }
 
 fn read_clip_follow_actions<'de, D>(deserializer: D) -> Result<Vec<ClipFollowActionDto>, D::Error>
@@ -508,6 +566,208 @@ where
     D: Deserializer<'de>,
 {
     bounded(deserializer, hex_project::MAX_SESSION_CELLS)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SceneLeadInDto {
+    pub(super) scene: u64,
+    pub(super) clip: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ConsolePadControlDto {
+    Note(u8),
+    Controller(u8),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ConsolePadActionDto {
+    LaunchScene(u64),
+    LaunchClip(u64),
+    LaunchSelected,
+    StopAll,
+    CancelQueued,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ConsolePadDto {
+    port: u32,
+    port_name: String,
+    channel: u8,
+    control: ConsolePadControlDto,
+    action: ConsolePadActionDto,
+}
+
+impl From<hex_project::ConsolePadSnapshot> for ConsolePadDto {
+    fn from(pad: hex_project::ConsolePadSnapshot) -> Self {
+        use hex_project::{ConsolePadAction as Action, ConsolePadControl as Control};
+        Self {
+            port: pad.port,
+            port_name: pad.port_name,
+            channel: pad.channel,
+            control: match pad.control {
+                Control::Note(number) => ConsolePadControlDto::Note(number),
+                Control::Controller(number) => ConsolePadControlDto::Controller(number),
+            },
+            action: match pad.action {
+                Action::LaunchScene(scene) => ConsolePadActionDto::LaunchScene(scene),
+                Action::LaunchClip(clip) => ConsolePadActionDto::LaunchClip(clip),
+                Action::LaunchSelected => ConsolePadActionDto::LaunchSelected,
+                Action::StopAll => ConsolePadActionDto::StopAll,
+                Action::CancelQueued => ConsolePadActionDto::CancelQueued,
+            },
+        }
+    }
+}
+
+impl From<ConsolePadDto> for hex_project::ConsolePadSnapshot {
+    fn from(pad: ConsolePadDto) -> Self {
+        use hex_project::{ConsolePadAction as Action, ConsolePadControl as Control};
+        Self {
+            port: pad.port,
+            port_name: pad.port_name,
+            channel: pad.channel,
+            control: match pad.control {
+                ConsolePadControlDto::Note(number) => Control::Note(number),
+                ConsolePadControlDto::Controller(number) => Control::Controller(number),
+            },
+            action: match pad.action {
+                ConsolePadActionDto::LaunchScene(scene) => Action::LaunchScene(scene),
+                ConsolePadActionDto::LaunchClip(clip) => Action::LaunchClip(clip),
+                ConsolePadActionDto::LaunchSelected => Action::LaunchSelected,
+                ConsolePadActionDto::StopAll => Action::StopAll,
+                ConsolePadActionDto::CancelQueued => Action::CancelQueued,
+            },
+        }
+    }
+}
+
+fn read_console_pads<'de, D>(deserializer: D) -> Result<Vec<ConsolePadDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, hex_project::MAX_CONSOLE_PADS)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SceneRecallTargetDto {
+    Gain(u64),
+    Balance(u64),
+    Mute(u64),
+    Send { track: u64, to: u64 },
+    Parameter { device: u64, id: u32 },
+    InputGain(u64),
+    OutputGain(u64),
+    Bypass(u64),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneRecallValueDto {
+    target: SceneRecallTargetDto,
+    value: f32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SceneRecallDto {
+    scene: u64,
+    #[serde(deserialize_with = "read_scene_recall_values")]
+    values: Vec<SceneRecallValueDto>,
+}
+
+impl SceneRecallDto {
+    pub(super) fn from_model(
+        entry: hex_project::SceneRecallSnapshot,
+    ) -> Result<Self, StorageError> {
+        use SceneRecallTargetDto as Dto;
+        use hex_lattice_contract::DeviceAutomationTarget as Control;
+        use hex_project::SceneRecallTarget as Target;
+        let values = entry.values.into_iter().map(|value| {
+            let target = match value.target {
+                Target::Gain(track) => Dto::Gain(track),
+                Target::Balance(track) => Dto::Balance(track),
+                Target::Mute(track) => Dto::Mute(track),
+                Target::Send(track, to) => Dto::Send { track, to },
+                Target::Device(device, Control::Parameter(id)) => Dto::Parameter {
+                    device,
+                    id: id.value(),
+                },
+                Target::Device(device, Control::HostInputGain) => Dto::InputGain(device),
+                Target::Device(device, Control::HostOutputGain) => Dto::OutputGain(device),
+                Target::Device(device, Control::HostBypass) => Dto::Bypass(device),
+                Target::Device(_, Control::Vst3 { .. }) => {
+                    return Err(StorageError::Invalid(
+                        "scenes cannot set plug-in parameters",
+                    ));
+                }
+            };
+            Ok(SceneRecallValueDto {
+                target,
+                value: value.value,
+            })
+        });
+        Ok(Self {
+            scene: entry.scene,
+            values: values.collect::<Result<_, _>>()?,
+        })
+    }
+
+    pub(super) fn into_model(self) -> Result<hex_project::SceneRecallSnapshot, StorageError> {
+        use SceneRecallTargetDto as Dto;
+        use hex_lattice_contract::DeviceAutomationTarget as Control;
+        use hex_project::SceneRecallTarget as Target;
+        let values = self.values.into_iter().map(|value| {
+            let target = match value.target {
+                Dto::Gain(track) => Target::Gain(track),
+                Dto::Balance(track) => Target::Balance(track),
+                Dto::Mute(track) => Target::Mute(track),
+                Dto::Send { track, to } => Target::Send(track, to),
+                Dto::Parameter { device, id } => {
+                    let id = hex_lattice_contract::ParameterId::new(id)
+                        .map_err(|_| StorageError::Invalid("invalid scene value parameter"))?;
+                    Target::Device(device, Control::Parameter(id))
+                }
+                Dto::InputGain(device) => Target::Device(device, Control::HostInputGain),
+                Dto::OutputGain(device) => Target::Device(device, Control::HostOutputGain),
+                Dto::Bypass(device) => Target::Device(device, Control::HostBypass),
+            };
+            Ok(hex_project::SceneRecallValueSnapshot {
+                target,
+                value: value.value,
+            })
+        });
+        Ok(hex_project::SceneRecallSnapshot {
+            scene: self.scene,
+            values: values.collect::<Result<_, StorageError>>()?,
+        })
+    }
+}
+
+fn read_scene_recall_values<'de, D>(deserializer: D) -> Result<Vec<SceneRecallValueDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, hex_project::MAX_SCENE_RECALL_VALUES)
+}
+
+fn read_scene_recalls<'de, D>(deserializer: D) -> Result<Vec<SceneRecallDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, hex_project::MAX_SCENES)
+}
+
+fn read_scene_lead_ins<'de, D>(deserializer: D) -> Result<Vec<SceneLeadInDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, hex_project::MAX_SCENES)
 }
 
 fn read_scene_follow_actions<'de, D>(deserializer: D) -> Result<Vec<SceneFollowActionDto>, D::Error>
@@ -585,6 +845,12 @@ pub(super) struct ProjectDe<'a> {
     pub(super) scene_follow_actions: Vec<SceneFollowActionDto>,
     #[serde(default, deserialize_with = "read_clip_follow_actions")]
     pub(super) clip_follow_actions: Vec<ClipFollowActionDto>,
+    #[serde(default, deserialize_with = "read_scene_recalls")]
+    pub(super) scene_recalls: Vec<SceneRecallDto>,
+    #[serde(default, deserialize_with = "read_console_pads")]
+    pub(super) console_pads: Vec<ConsolePadDto>,
+    #[serde(default, deserialize_with = "read_scene_lead_ins")]
+    pub(super) scene_lead_ins: Vec<SceneLeadInDto>,
     #[serde(default, borrow, deserialize_with = "read_track_midi_processors")]
     pub(super) track_midi_processors: Vec<TrackMidiProcessorDe<'a>>,
     #[serde(default, deserialize_with = "read_device_chain_out_sections")]

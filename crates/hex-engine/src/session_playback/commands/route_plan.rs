@@ -3,7 +3,10 @@ use super::*;
 use crate::MidiTiming;
 
 impl SessionPlayback {
-    pub(super) fn route_index(&self, track: TrackId) -> Result<usize, SessionPlaybackError> {
+    pub(in crate::session_playback) fn route_index(
+        &self,
+        track: TrackId,
+    ) -> Result<usize, SessionPlaybackError> {
         self.route_state
             .routes
             .iter()
@@ -53,6 +56,7 @@ impl SessionPlayback {
             .releases
             .extend_from_slice(&self.route_state.releases);
         self.scratch.release_order = self.route_state.release_order;
+        self.scratch.recall = self.route_state.recall;
         self.scratch.suppressions.clear();
         self.scratch.suppressions.extend(
             self.route_state
@@ -169,16 +173,16 @@ impl SessionPlayback {
                 .session()
                 .scene_cell_index(scene_position)
                 .ok_or(SessionPlaybackError::UnknownScene)?;
-            let Some(cell) = self.revision.session().cells().get(cell_index).copied() else {
+            let Some((cell_track, content)) = self.revision.session().cell_route(cell_index) else {
                 return Err(SessionPlaybackError::UnknownScene);
             };
             if group
                 .and_then(|group| self.revision.session().tracks_inside(group))
-                .is_some_and(|inside| inside.iter().all(|track| track.id != cell.track))
+                .is_some_and(|inside| inside.iter().all(|track| track.id != cell_track))
             {
                 continue;
             }
-            let target = match cell.content {
+            let target = match content {
                 crate::PreparedSessionCellContent::Stop => RouteTarget::Silence,
                 crate::PreparedSessionCellContent::Midi(clip) => {
                     let prepared = crate::session_inventory::EffectiveSessionMidi::new(
@@ -187,7 +191,7 @@ impl SessionPlayback {
                     )
                     .midi_clip(clip)
                     .ok_or(SessionPlaybackError::UnknownClip)?;
-                    if prepared.track != cell.track {
+                    if prepared.track != cell_track {
                         return Err(SessionPlaybackError::ClipTrackMismatch);
                     }
                     RouteTarget::Session(clip)
@@ -198,7 +202,7 @@ impl SessionPlayback {
                         .session()
                         .audio_clip(clip)
                         .ok_or(SessionPlaybackError::UnknownClip)?;
-                    if prepared.track != cell.track {
+                    if prepared.track != cell_track {
                         return Err(SessionPlaybackError::ClipTrackMismatch);
                     }
                     RouteTarget::Session(clip)
@@ -211,11 +215,11 @@ impl SessionPlayback {
                 .route_state
                 .routes
                 .get(position)
-                .is_some_and(|route| route.id == cell.track)
+                .is_some_and(|route| route.id == cell_track)
             {
                 position
             } else {
-                self.route_index(cell.track)?
+                self.route_index(cell_track)?
             };
             self.set_route(index, target, Some(scene), moment, None, note_chase)?;
         }
@@ -251,6 +255,23 @@ impl SessionPlayback {
             }
             _ => return Err(SessionPlaybackError::InvalidCommand),
         };
+        let lead_in = match command {
+            SessionPlaybackCommand::LaunchScene {
+                scene,
+                quantization,
+            }
+            | SessionPlaybackCommand::LaunchSceneWithNoteChase {
+                scene,
+                quantization,
+                ..
+            } => {
+                scene_lead_in::drop_all(&mut self.scratch.routes);
+                self.plan_lead_in(scene, quantization)?
+            }
+            _ => None,
+        };
+        let (target_frame, target_beat) =
+            lead_in.map_or((target_frame, target_beat), |plan| plan.boundary);
         let immediate = !self.clocks.playing || target_frame == self.clocks.performance_frame;
         let moment = TransitionMoment {
             midi_fanout: self.build_midi_fanout_mask()?,
@@ -304,6 +325,9 @@ impl SessionPlayback {
             SessionPlaybackCommand::LaunchScene { scene, .. }
             | SessionPlaybackCommand::LaunchSceneWithNoteChase { scene, .. } => {
                 self.plan_launch_scene(scene, None, moment, note_chase)?;
+                if let Some(plan) = lead_in {
+                    self.queue_lead_in(scene, plan.start, moment, note_chase)?;
+                }
             }
             SessionPlaybackCommand::LaunchGroupScene { scene, group, .. } => {
                 self.plan_launch_scene(scene, Some(group), moment, note_chase)?;
@@ -331,6 +355,10 @@ impl SessionPlayback {
             }
             _ => return Err(SessionPlaybackError::InvalidCommand),
         }
+        scene_lead_in::drop_orphans(&mut self.scratch.routes);
+        self.scratch
+            .recall
+            .planned(command, immediate, &self.scratch.routes);
         self.check_release_reservations(&self.scratch.routes, self.scratch.releases.len())?;
         self.scratch.releases.sort_unstable_by_key(|entry| {
             (
@@ -379,6 +407,7 @@ impl SessionPlayback {
         );
         self.route_state.release_order = self.scratch.release_order;
         self.route_state.transitions.commit_scratch();
+        self.route_state.recall = self.scratch.recall;
         if route_changed {
             self.advance_route_state_generation();
         }
@@ -388,11 +417,20 @@ impl SessionPlayback {
         &self,
         quantization: LaunchQuantization,
     ) -> Result<(u64, BeatTime), SessionPlaybackError> {
+        self.scheduled_from(quantization, self.clocks.performance_frame)
+    }
+
+    /// The first launch boundary at or after `frame`.
+    pub(in crate::session_playback) fn scheduled_from(
+        &self,
+        quantization: LaunchQuantization,
+        frame: u64,
+    ) -> Result<(u64, BeatTime), SessionPlaybackError> {
         quantization
             .scheduled_at(
                 &self.timing_view(),
                 self.revision.session().meter_map(),
-                self.clocks.performance_frame,
+                frame,
                 self.clocks.playing,
                 self.clocks.anchor.map(|anchor| anchor.old_beat),
             )

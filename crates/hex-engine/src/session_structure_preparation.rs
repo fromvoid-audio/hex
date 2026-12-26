@@ -333,6 +333,7 @@ impl SessionStructureConstruction {
                     id: scene.id(),
                     name: String::new(),
                     follow_action: scene.follow_action(),
+                    lead_in: crate::session_inventory::scene_lead_in::prepare(project, scene.id()),
                 },
                 disposal: Disposal::Unstarted,
                 #[cfg(test)]
@@ -426,7 +427,7 @@ impl SessionStructureConstruction {
                 follow: cell
                     .content()
                     .clip_id()
-                    .and_then(|clip| clip_follows.get(&clip).copied()),
+                    .and_then(|clip| clip_follows.get(&clip).cloned()),
                 audio,
                 midi: match cell.content() {
                     SessionCellContent::Midi(clip) => Some(clip.id()),

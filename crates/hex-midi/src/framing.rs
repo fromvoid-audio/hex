@@ -247,6 +247,19 @@ impl Decoder {
         }
     }
 
+    /// A finished message and its length.
+    #[cfg(any(test, target_os = "macos"))]
+    pub(crate) fn whole_message(&mut self, byte: u8) -> Option<([u8; 3], usize)> {
+        match self.advance_byte(byte) {
+            FramedByte::Complete { message, len } => Some((message, len)),
+            FramedByte::Reset => {
+                self.clear_framing();
+                None
+            }
+            FramedByte::Incomplete => None,
+        }
+    }
+
     fn advance_byte(&mut self, byte: u8) -> FramedByte {
         if byte == 0xff {
             return FramedByte::Reset;

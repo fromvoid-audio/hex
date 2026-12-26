@@ -101,6 +101,13 @@ impl Action {
                 Track::SetProjectTempo { .. } | Track::SetTempoPoint { .. } => "change tempo",
                 Track::SetMeterPoint { .. } => "change time signature",
                 Track::SetTuning(_) => "change tuning",
+                Track::RetrospectiveCapture { commands, .. }
+                    if commands.iter().any(|command| {
+                        matches!(command.as_clip(), Some(Clip::PlaceConsolePerformance(..)))
+                    }) =>
+                {
+                    "record console jam"
+                }
                 _ => "edit track settings",
             },
             Command::Midi(command) => match command.as_ref() {

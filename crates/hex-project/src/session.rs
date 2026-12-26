@@ -5,8 +5,17 @@ use crate::{
     NoteId, SceneId, TrackId, midi_note_capacity,
 };
 pub use clip_follow::{
-    ClipFollowAction, ClipFollowActionSnapshot, ClipFollowTarget, MAX_CLIP_FOLLOW_PASSES,
-    TrackFollowOrder,
+    ClipFollowAction, ClipFollowActionSnapshot, ClipFollowTarget, ClipFollowTargetSnapshot,
+    MAX_CLIP_FOLLOW_PASSES, TrackFollowOrder,
+};
+pub use console_pads::{
+    ConsolePad, ConsolePadAction, ConsolePadControl, ConsolePadSnapshot,
+    MAX_CONSOLE_PAD_PORT_BYTES, MAX_CONSOLE_PADS,
+};
+pub use scene_lead_in::SceneLeadInSnapshot;
+pub use scene_recall::{
+    MAX_SCENE_RECALL_VALUES, SceneRecallSnapshot, SceneRecallTarget, SceneRecallValue,
+    SceneRecallValueSnapshot,
 };
 use std::sync::Arc;
 
@@ -76,6 +85,8 @@ pub struct Scene {
     pub(crate) id: SceneId,
     pub(crate) name: String,
     pub(crate) follow_action: SceneFollowAction,
+    pub(crate) lead_in: Option<ClipId>,
+    pub(crate) recall: Arc<[SceneRecallValue]>,
 }
 impl Scene {
     pub fn timeline(&self) -> Option<&SceneTimeline> {
@@ -285,6 +296,8 @@ impl SessionCell {
 pub struct SessionGrid {
     pub(crate) scenes: Vec<Scene>,
     pub(crate) cells: Vec<SessionCell>,
+    /// MIDI pads that trigger console actions, in the order they were mapped.
+    pub(crate) pads: Vec<ConsolePad>,
 }
 
 pub(crate) fn apply(
@@ -324,6 +337,8 @@ pub(crate) fn apply(
                     id,
                     name,
                     follow_action: SceneFollowAction::None,
+                    lead_in: None,
+                    recall: scene_recall::none(),
                 },
             );
             Ok(Created::Scene(id))
@@ -362,6 +377,10 @@ pub(crate) fn apply(
             target.follow_action = action;
             Ok(Created::None)
         }
+        ClipCommand::SetConsolePad(pad) => console_pads::set(project, pad),
+        ClipCommand::RemoveConsolePad(action) => console_pads::remove(project, action),
+        ClipCommand::SetSceneLeadIn { scene, clip } => scene_lead_in::set(project, scene, clip),
+        ClipCommand::SetSceneRecall { scene, values } => scene_recall::set(project, scene, values),
         ClipCommand::SetClipFollowAction { clip, action } => {
             clip_follow::set(project, clip, action)
         }
@@ -751,7 +770,10 @@ pub(crate) fn apply(
 
 pub(crate) mod clip_follow;
 mod commands;
+pub(crate) mod console_pads;
 pub(crate) mod scene_capture;
+pub(crate) mod scene_lead_in;
+pub(crate) mod scene_recall;
 mod timeline;
 use commands::*;
 pub use timeline::SceneTimeline;
@@ -864,6 +886,8 @@ mod scene_command_tests {
             id: SceneId(project.next_id),
             name: "second".into(),
             follow_action: SceneFollowAction::None,
+            lead_in: None,
+            recall: scene_recall::none(),
         };
         project.next_id += 1;
         project.session.scenes.push(extra.clone());
@@ -873,6 +897,8 @@ mod scene_command_tests {
             id: SceneId(project.next_id),
             name: "third".into(),
             follow_action: SceneFollowAction::None,
+            lead_in: None,
+            recall: scene_recall::none(),
         };
         project.next_id += 1;
         project.session.scenes.push(last.clone());

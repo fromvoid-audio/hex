@@ -74,6 +74,8 @@ struct LiveMixerSlot {
     desired: Option<f32>,
     release: LiveOverrideRelease,
     latched: bool,
+    /// Set by a console scene, not by a gesture.
+    recalled: bool,
     mode: MixerRampMode,
     current: f32,
     from: f32,
@@ -90,6 +92,7 @@ impl Default for LiveMixerSlot {
             desired: None,
             release: LiveOverrideRelease::Rejoin,
             latched: false,
+            recalled: false,
             mode: MixerRampMode::Read,
             current: 0.0,
             from: 0.0,
@@ -393,6 +396,7 @@ impl LiveMixerState {
             slot.desired = Some(value);
             slot.release = release;
             slot.latched = false;
+            slot.recalled = false;
             return Ok(());
         }
         let slot = self
@@ -409,6 +413,43 @@ impl LiveMixerState {
             ..LiveMixerSlot::default()
         };
         Ok(())
+    }
+
+    /// Hold exactly `values` besides the gestures, which win. A value that is
+    /// no longer wanted ramps back like a released gesture.
+    pub(super) fn sync_recall<I>(&mut self, values: impl Fn() -> I)
+    where
+        I: Iterator<Item = (TrackId, MixerRecordingControl, f32)>,
+    {
+        for slot in self.slots.iter_mut().filter(|slot| slot.recalled) {
+            if !values().any(|(track, control, _)| slot.matches(track, control)) {
+                slot.desired = None;
+                slot.recalled = false;
+            }
+        }
+        for (track, control, value) in values() {
+            let held = self
+                .slots
+                .iter()
+                .position(|slot| slot.matches(track, control));
+            let index = held.or_else(|| self.slots.iter().position(|slot| !slot.is_active()));
+            let Some(slot) = index.map(|index| &mut self.slots[index]) else {
+                return;
+            };
+            if held.is_none() {
+                *slot = LiveMixerSlot {
+                    track: Some(track),
+                    control,
+                    ..LiveMixerSlot::default()
+                };
+            } else if !slot.recalled && slot.desired.is_some() {
+                continue;
+            }
+            slot.desired = Some(value);
+            slot.release = LiveOverrideRelease::Rejoin;
+            slot.latched = false;
+            slot.recalled = true;
+        }
     }
 
     pub(super) fn release_target(&mut self, track: TrackId, control: MixerRecordingControl) {

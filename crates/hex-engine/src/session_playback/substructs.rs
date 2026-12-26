@@ -51,6 +51,7 @@ pub(super) struct TransactionScratch {
     pub(super) mixer_recording: gain_recording::LiveMixerState,
     pub(super) routes: Vec<TrackRoute>,
     pub(super) pending_scene_follow: Option<PendingSceneFollow>,
+    pub(super) recall: super::scene_recall::SceneRecallState,
     pub(super) track_faders: [track_fader::TrackFader; MAX_TRACKS],
     pub(super) returns: Vec<[Frame; 256]>,
     // Constructor-owned, transaction-local resident source windows.
@@ -78,6 +79,8 @@ pub(super) struct TransportClocks {
     pub(super) historical_floor: Option<BeatTime>,
     pub(super) route_historical_floors: [Option<BeatTime>; MAX_TRACKS],
     pub(super) performance_frame: u64,
+    /// Counts the times playback went back to the start. Varies random follows.
+    pub(super) run: u64,
     pub(super) arrangement_frame: u64,
     pub(super) arrangement_loop_pass: u64,
     pub(super) playing: bool,
@@ -93,6 +96,7 @@ pub(super) struct RouteState {
     pub(super) pending_shared_chase: Option<PendingSharedChase>,
     /// Bounded inline next-scene follow action scheduled on the performance clock.
     pub(super) pending_scene_follow: Option<PendingSceneFollow>,
+    pub(super) recall: super::scene_recall::SceneRecallState,
     pub(super) pending_shared_live: Option<PendingSharedLive>,
     pub(super) source_voice_envelopes: [u16; MAX_TRACKS],
     pub(super) releases: Vec<ReleaseEntry>,

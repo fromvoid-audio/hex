@@ -172,6 +172,7 @@ pub struct PreparedSessionScene {
     pub id: SceneId,
     pub name: String,
     pub follow_action: hex_project::SceneFollowAction,
+    pub(crate) lead_in: Option<PreparedLeadIn>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,7 +182,7 @@ pub enum PreparedSessionCellContent {
     Audio(ClipId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedSessionCell {
     pub track: TrackId,
     pub scene: SceneId,
@@ -438,7 +439,9 @@ pub struct PreparedSessionInventory {
         crate::owned_shared::OwnedShared<crate::shared_analytic::SharedAnalyticContextTable>,
 }
 pub(crate) mod clip_follow;
+pub(crate) mod scene_lead_in;
 use clip_follow::PreparedClipFollow;
+use scene_lead_in::PreparedLeadIn;
 mod readmission;
 pub(crate) use readmission::{EffectiveSessionMidi, PreparedSessionMidiAdmission};
 

@@ -21,6 +21,7 @@ pub enum KnobMode {
 pub(crate) struct Activity {
     pub count: AtomicU64,
     motion: AtomicU64,
+    pub pads: crate::pads::Pads,
 }
 
 /// Latest absolute position or accumulated relative travel for one editor frame.

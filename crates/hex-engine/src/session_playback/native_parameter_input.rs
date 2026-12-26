@@ -40,6 +40,8 @@ pub(super) struct InlineTransient {
     pub(super) multi_processing: Option<MultiProcessing>,
     pub(super) multi_applications:
         [Option<NativeParameterApplication>; MAX_CONCURRENT_NATIVE_OVERRIDES],
+    /// Values of the console scene in force.
+    recall_slots: [Option<LatchedNativeSlot>; MAX_CONCURRENT_NATIVE_OVERRIDES],
     gain_preview: Option<usize>,
     curve_restore: Option<hex_lattice::CurvePreview>,
     pub(super) live_preview: Option<hex_lattice::NativeTransientBatch>,
@@ -56,6 +58,7 @@ impl Default for InlineTransient {
             multi_slots: [None; MAX_CONCURRENT_NATIVE_OVERRIDES],
             multi_processing: None,
             multi_applications: [None; MAX_CONCURRENT_NATIVE_OVERRIDES],
+            recall_slots: [None; MAX_CONCURRENT_NATIVE_OVERRIDES],
             gain_preview: None,
             curve_restore: None,
             live_preview: None,
@@ -76,17 +79,83 @@ impl InlineTransient {
             self.multi_processing = None;
             return;
         }
+        let (inputs, len) = self.multi_inputs();
+        self.multi_processing =
+            (len > 0).then(|| MultiProcessing::new(inputs, len, performance_frame, final_arrival));
+    }
+
+    /// Gestures in slot order, then the running preview and the scene's values
+    /// where no earlier input holds the same control.
+    fn multi_inputs(&self) -> (MultiInputs, u8) {
         let mut inputs = [None; MAX_CONCURRENT_NATIVE_OVERRIDES];
-        let mut len = 0u8;
+        let mut len = 0;
         for slot in self.multi_slots.iter().flatten() {
-            let idx = usize::from(len);
-            if idx < MAX_CONCURRENT_NATIVE_OVERRIDES {
-                inputs[idx] = Some(slot.input);
+            inputs[len] = Some(slot.input);
+            len += 1;
+        }
+        if self.recall_slots.iter().all(Option::is_none) {
+            return (inputs, len as u8);
+        }
+        let preview = self.live_preview.iter().flat_map(|batch| {
+            batch.iter().map(|operation| NativeTransientInput {
+                identity: batch.identity,
+                operation,
+            })
+        });
+        let recalled = self.recall_slots.iter().flatten().map(|slot| slot.input);
+        for input in preview.chain(recalled) {
+            if len < inputs.len()
+                && !inputs
+                    .iter()
+                    .flatten()
+                    .any(|held| same_control(held, &input))
+            {
+                inputs[len] = Some(input);
                 len += 1;
             }
         }
-        self.multi_processing =
-            (len > 0).then(|| MultiProcessing::new(inputs, len, performance_frame, final_arrival));
+        (inputs, len as u8)
+    }
+
+    /// Hold exactly `values`. One that is no longer wanted is cleared by the
+    /// next processed block. Called again when a scene starts inside a block.
+    /// `start` is where the block starts, `final_arrival` its output delay.
+    pub(super) fn sync_recall<I>(&mut self, values: impl Fn() -> I, start: u64, final_arrival: u32)
+    where
+        I: Iterator<Item = (crate::NativeParameterInputTarget, NativeTransientOperation)>,
+    {
+        for slot in self.recall_slots.iter_mut().flatten() {
+            if !values().any(|(target, _)| target == slot.target) {
+                slot.input.operation = NativeTransientOperation::Clear(slot.target.target());
+                slot.clearing = true;
+            }
+        }
+        for (target, operation) in values() {
+            let mut slots = self.recall_slots.iter_mut();
+            let held = slots.position(|slot| slot.is_some_and(|slot| slot.target == target));
+            let index = held.or_else(|| self.recall_slots.iter().position(Option::is_none));
+            let Some(index) = index else {
+                break;
+            };
+            self.recall_slots[index] = Some(LatchedNativeSlot {
+                target,
+                input: NativeTransientInput {
+                    identity: target.identity(),
+                    operation,
+                },
+                release: LiveOverrideRelease::Rejoin,
+                latched: false,
+                clearing: false,
+            });
+        }
+        let (inputs, len) = self.multi_inputs();
+        match &mut self.multi_processing {
+            Some(processing) => processing.replace_inputs(inputs, len),
+            empty if len > 0 => {
+                *empty = Some(MultiProcessing::new(inputs, len, start, final_arrival));
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn finalize_multi_processing(&mut self) {
@@ -107,7 +176,27 @@ impl InlineTransient {
             }
             compacted_idx += 1;
         }
+        // A cleared scene value is done once its processor ran without it. A
+        // device that did not run keeps the request for the next block.
+        let applied = applied_slice.iter().flatten();
+        for slot in &mut self.recall_slots {
+            if slot.is_some_and(|slot| {
+                slot.clearing
+                    && applied.clone().any(|application| {
+                        application.identity == slot.input.identity
+                            && application.operation == slot.input.operation
+                    })
+            }) {
+                *slot = None;
+            }
+        }
     }
+}
+
+type MultiInputs = [Option<NativeTransientInput>; MAX_CONCURRENT_NATIVE_OVERRIDES];
+
+fn same_control(a: &NativeTransientInput, b: &NativeTransientInput) -> bool {
+    a.identity == b.identity && a.operation.target() == b.operation.target()
 }
 
 pub(super) fn active_processing_mut<'a>(

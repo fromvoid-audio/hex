@@ -314,6 +314,23 @@ impl MultiProcessing {
         }
     }
 
+    /// Swap the inputs inside a block. The first `applied` entries keep their
+    /// place: gestures come first and do not change while rendering.
+    pub(crate) fn replace_inputs(
+        &mut self,
+        inputs: [Option<NativeTransientInput>; MAX_CONCURRENT_NATIVE_OVERRIDES],
+        len: u8,
+    ) {
+        let changed = inputs.iter().zip(&self.inputs).map(|(new, old)| new != old);
+        for (applied, changed) in self.applied.iter_mut().zip(changed) {
+            if changed {
+                *applied = None;
+            }
+        }
+        self.inputs = inputs;
+        self.len = len;
+    }
+
     pub(crate) fn active_slice(&self) -> &[Option<NativeTransientInput>] {
         &self.inputs[..usize::from(self.len).min(MAX_CONCURRENT_NATIVE_OVERRIDES)]
     }

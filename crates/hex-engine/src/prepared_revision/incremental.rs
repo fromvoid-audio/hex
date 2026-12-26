@@ -121,7 +121,7 @@ impl PreparedRevision {
                     let clip = &mut arrangement.tracks[track].clips[index];
                     *clip = clip.clone().with_fade(fade)?;
                 }
-                finish_arrangement_update(previous_revision, arrangement).map(Some)
+                finish_arrangement_update(project, previous_revision, arrangement).map(Some)
             }
             IncrementalDelta::MixerOnly => {
                 prepare_mixer_only(previous_project, project, previous_revision).map(Some)
@@ -643,10 +643,11 @@ fn prepare_mixer_only(
         }
     }
 
-    finish_arrangement_update(previous_revision, arrangement)
+    finish_arrangement_update(project, previous_revision, arrangement)
 }
 
 fn finish_arrangement_update(
+    project: &Project,
     previous_revision: &PreparedRevision,
     arrangement: PlaybackProject,
 ) -> Result<PreparedRevision, Invalid> {
@@ -667,6 +668,7 @@ fn finish_arrangement_update(
         scalar_automation: None,
         foreign_automation: Default::default(),
         wave_precompute,
+        scene_recalls: crate::scene_recall::prepare(project)?,
     })
 }
 

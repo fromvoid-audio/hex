@@ -1,14 +1,38 @@
 //! Console clip follow rules, resolved to playable targets on control.
-use hex_project::{ClipId, Project, SessionCellContent};
-use std::collections::BTreeMap;
+use hex_project::{ClipFollowTarget, ClipId, Project, SessionCellContent};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// What a cell's clip starts next, on the clip's own clock: raw beats for MIDI
 /// and frames for audio.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedClipFollow {
-    pub(crate) target: ClipId,
+    targets: FollowTargets,
     passes: u16,
     clock: PassClock,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FollowTargets {
+    One(ClipId),
+    /// One of `members`, shared by the clips of a track, except `skip`.
+    Pool {
+        members: Arc<[ClipId]>,
+        skip: Option<ClipId>,
+    },
+}
+
+impl FollowTargets {
+    fn pick(&self, random: u64) -> Option<ClipId> {
+        match self {
+            Self::One(target) => Some(*target),
+            Self::Pool { members, skip } => {
+                let open = || members.iter().filter(|member| Some(**member) != *skip);
+                let count = u64::try_from(open().count()).ok()?;
+                let index = usize::try_from(random.checked_rem(count)?).ok()?;
+                open().nth(index).copied()
+            }
+        }
+    }
 }
 
 /// Where the passes of one playback end.
@@ -32,12 +56,26 @@ pub(crate) fn prepare(project: &Project) -> BTreeMap<ClipId, PreparedClipFollow>
             continue;
         };
         let track = cell.track();
-        let order = orders
-            .entry(track)
-            .or_insert_with(|| project.track_follow_order(track));
-        let Some(target) = order.target(clip, action) else {
-            continue;
+        let (order, pool) = orders.entry(track).or_insert_with(|| {
+            let order = project.track_follow_order(track);
+            let pool: Arc<[ClipId]> = order.pool().collect();
+            (order, pool)
+        });
+        let targets = match action.target() {
+            ClipFollowTarget::Pool { repeat } => FollowTargets::Pool {
+                members: Arc::clone(pool),
+                skip: (!repeat).then_some(clip),
+            },
+            ClipFollowTarget::Next | ClipFollowTarget::Clip(_) => {
+                let Some(target) = order.target(clip, action) else {
+                    continue;
+                };
+                FollowTargets::One(target)
+            }
         };
+        if targets.pick(0).is_none() {
+            continue;
+        }
         let (first_pass, cycle, offset) = match cell.content() {
             SessionCellContent::Midi(clip) => {
                 let source = clip.source();
@@ -63,7 +101,7 @@ pub(crate) fn prepare(project: &Project) -> BTreeMap<ClipId, PreparedClipFollow>
         };
         if first_pass > 0 {
             let follow = PreparedClipFollow {
-                target,
+                targets,
                 passes: action.passes(),
                 clock: PassClock {
                     first_pass,
@@ -78,8 +116,13 @@ pub(crate) fn prepare(project: &Project) -> BTreeMap<ClipId, PreparedClipFollow>
 }
 
 impl PreparedClipFollow {
+    /// The clip that starts next. The same `random` gives the same clip.
+    pub(crate) fn target(&self, random: u64) -> Option<ClipId> {
+        self.targets.pick(random)
+    }
+
     /// Times since the launch at which the target may start, given `elapsed`.
-    pub(crate) fn candidates(self, elapsed: u64) -> impl Iterator<Item = u64> {
+    pub(crate) fn candidates(&self, elapsed: u64) -> impl Iterator<Item = u64> {
         self.clock.pass_ends(self.passes, elapsed)
     }
 }

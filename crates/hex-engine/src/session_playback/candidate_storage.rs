@@ -56,6 +56,7 @@ impl SessionPlayback {
                     track_faders: _,
                     pending_shared_chase: _, // inline and charged by size_of::<Self>()
                     pending_scene_follow: _,
+                    recall: _,
                     pending_shared_live: _,
                     source_voice_envelopes: _,
                     releases,
@@ -70,6 +71,7 @@ impl SessionPlayback {
                     mixer_recording: _,
                     routes: route_scratch,
                     pending_scene_follow: _,
+                    recall: _,
                     track_faders: _,
                     returns: return_scratch,
                     resident_sources: resident_source_scratch,

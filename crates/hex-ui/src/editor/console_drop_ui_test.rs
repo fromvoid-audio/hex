@@ -522,6 +522,8 @@ fn console_scene_context_actual_row_empty_list_focus_and_history(cx: &mut TestAp
                 "next scene after 16 bars",
                 "next scene after 32 bars",
                 "next scene after 64 bars",
+                "lead in with…",
+                "map a midi pad…",
             ]
         );
     });
@@ -2174,6 +2176,10 @@ fn console_clip_menu_picks_the_following_clip_and_its_passes(cx: &mut TestAppCon
     let steps = [
         ("answer · second", rule(1, named)),
         ("after 2 passes", rule(2, named)),
+        (
+            "another random clip from the pool",
+            rule(2, ClipFollowTarget::Pool { repeat: false }),
+        ),
         ("next clip on the track", rule(2, ClipFollowTarget::Next)),
         ("do not follow", None),
     ];
@@ -2209,4 +2215,169 @@ fn console_clip_menu_picks_the_following_clip_and_its_passes(cx: &mut TestAppCon
         content(cx, scene).follow_action(),
         rule(2, ClipFollowTarget::Next)
     );
+}
+
+#[gpui::test]
+fn console_scene_menu_picks_the_clip_that_leads_in(cx: &mut TestAppContext) {
+    let (handle, editor, track, scene, _) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let add_scene = hex_project::ClipCommand::AddScene { name: "fx".into() };
+    history(&editor, cx, Request::Edit(Command::from(add_scene)));
+    let fx = project(&editor, cx).scenes().last().unwrap().id();
+    let create = hex_project::ClipCommand::CreateSessionMidiClip {
+        track,
+        scene: fx,
+        name: "riser".into(),
+        source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
+    };
+    history(&editor, cx, Request::Edit(Command::from(create)));
+    let riser = project(&editor, cx)
+        .session_cell(track, fx)
+        .unwrap()
+        .clip_id()
+        .unwrap();
+    let toggle_loop = |cx: &mut TestAppContext| {
+        editor.update(cx, |view, _| {
+            let revision = view.state.as_ref().unwrap().revision;
+            view.toggle_console_clip_loop(riser, revision, view.project_generation);
+        });
+        receive_worker(&editor, cx);
+    };
+    // A new clip repeats, and a lead-in has to end.
+    toggle_loop(cx);
+    let track_name = project(&editor, cx).track(track).unwrap().name().to_owned();
+    let named = format!("riser · {track_name}");
+    let badge: &'static str =
+        Box::leak(format!("console-scene-lead-in-{}", scene.value()).into_boxed_str());
+    let lead_in = |cx: &mut TestAppContext| {
+        let project = project(&editor, cx);
+        let mut scenes = project.scenes().iter();
+        scenes.find(|item| item.id() == scene).unwrap().lead_in()
+    };
+    for (label, expected) in [(named.as_str(), Some(riser)), ("no lead-in", None)] {
+        visual.run_until_parked();
+        let target = bounds(&mut visual, format!("console-scene-menu-{}", scene.value())).center();
+        visual.simulate_mouse_down(target, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(target, MouseButton::Right, Modifiers::default());
+        for label in ["lead in with…", label] {
+            visual.run_until_parked();
+            let row = editor.read_with(cx, |view, _| {
+                let items = &view.interaction.context_menu.as_ref().unwrap().items;
+                let mut labels = items
+                    .iter()
+                    .map(crate::editor::context_menu::context_item_label);
+                labels.position(|item| item.as_ref() == label).unwrap()
+            });
+            for _ in 0..row {
+                visual.simulate_keystrokes("down");
+            }
+            visual.simulate_keystrokes("enter");
+        }
+        receive_worker(&editor, cx);
+        visual.run_until_parked();
+        assert_eq!(lead_in(cx), expected, "{label}");
+        assert_eq!(visual.debug_bounds(badge).is_some(), expected.is_some());
+    }
+    history(&editor, cx, Request::Undo);
+    assert_eq!(lead_in(cx), Some(riser));
+    // The badge stays to say that a repeating clip cannot lead in.
+    toggle_loop(cx);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(badge).is_some());
+    assert!(project(&editor, cx).playable_lead_in(scene).is_none());
+}
+
+#[gpui::test]
+fn track_and_scene_menus_choose_the_values_a_scene_recalls(cx: &mut TestAppContext) {
+    use hex_project::{SceneRecallTarget, SceneRecallValue};
+    let (handle, editor, track, scene, _) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let origin = gpui::point(gpui::px(200.0), gpui::px(200.0));
+    let recall = |cx: &mut TestAppContext| {
+        let project = project(&editor, cx);
+        let mut scenes = project.scenes().iter();
+        let found = scenes.find(|item| item.id() == scene).unwrap();
+        found.recall().to_vec()
+    };
+    let gain = |cx: &mut TestAppContext, gain| {
+        let command = hex_project::TrackCommand::SetTrackGains {
+            gains: vec![(track, gain)],
+        };
+        history(&editor, cx, Request::Edit(Command::from(command)));
+    };
+    let choose = |cx: &mut TestAppContext, visual: &mut VisualTestContext, starts: &[&str]| {
+        for start in starts {
+            visual.run_until_parked();
+            let row = editor.read_with(cx, |view, _| {
+                let items = &view.interaction.context_menu.as_ref().unwrap().items;
+                let labels: Vec<_> = items
+                    .iter()
+                    .map(crate::editor::context_menu::context_item_label)
+                    .collect();
+                let row = labels.iter().position(|label| label.starts_with(start));
+                row.unwrap_or_else(|| panic!("{start} is not in {labels:?}"))
+            });
+            for _ in 0..row {
+                visual.simulate_keystrokes("down");
+            }
+            visual.simulate_keystrokes("enter");
+        }
+        receive_worker(&editor, cx);
+        visual.run_until_parked();
+    };
+    let stored = |value| {
+        let target = SceneRecallTarget::Gain(track);
+        vec![SceneRecallValue { target, value }]
+    };
+    let before = project(&editor, cx);
+    let track_name = before.track(track).unwrap().name().to_owned();
+    let scene_name = content_scene_name(&before, scene);
+    let control = format!("{track_name} gain · ");
+
+    gain(cx, 0.5);
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_color_context_menu(origin, track, window, cx)
+        })
+    });
+    choose(
+        cx,
+        &mut visual,
+        &["recall mix with scene…", &scene_name, &control],
+    );
+    assert_eq!(recall(cx), stored(0.5));
+
+    // The scene keeps its value when the control moves, until it is updated.
+    gain(cx, 0.25);
+    assert_eq!(recall(cx), stored(0.5));
+    let open_scene = |cx: &mut TestAppContext, visual: &mut VisualTestContext| {
+        let _ = cx;
+        let target = bounds(visual, format!("console-scene-menu-{}", scene.value())).center();
+        visual.simulate_mouse_down(target, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(target, MouseButton::Right, Modifiers::default());
+    };
+    open_scene(cx, &mut visual);
+    choose(
+        cx,
+        &mut visual,
+        &["recalled values…", "store the current values"],
+    );
+    assert_eq!(recall(cx), stored(0.25));
+
+    // A value whose track is gone is still listed, and can be dropped.
+    let remove = hex_project::TrackCommand::RemoveTrack(track);
+    history(&editor, cx, Request::Edit(Command::from(remove)));
+    assert_eq!(recall(cx), stored(0.25));
+    visual.run_until_parked();
+    open_scene(cx, &mut visual);
+    choose(cx, &mut visual, &["recalled values…", "removed track gain"]);
+    assert_eq!(recall(cx), []);
+    history(&editor, cx, Request::Undo);
+    assert_eq!(recall(cx), stored(0.25));
+}
+
+fn content_scene_name(project: &hex_project::Project, scene: hex_project::SceneId) -> String {
+    let mut scenes = project.scenes().iter();
+    let found = scenes.find(|item| item.id() == scene).unwrap();
+    found.name().to_owned()
 }

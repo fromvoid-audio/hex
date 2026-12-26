@@ -146,6 +146,14 @@ impl RevisionAssembly {
         {
             return Err(Error::Capacity);
         }
+        // The general preparation resolves scene values.
+        if project
+            .scenes()
+            .iter()
+            .any(|scene| !scene.recall().is_empty())
+        {
+            return Err(Error::UnsupportedGraph);
+        }
         if scope.is_some() {
             if !crate::native_device_resources::current_sampler::validate_project_with_effects(
                 project, effects,
@@ -232,6 +240,7 @@ impl RevisionAssembly {
             scalar_automation,
             foreign_automation: _,
             wave_precompute: _,
+            scene_recalls,
         }) = revision
         {
             if *resource_scope != self.current_sampler_scope
@@ -250,6 +259,7 @@ impl RevisionAssembly {
                 || *native_parameter_input != self.native_parameter_input
                 || mutable_track_revisions.capacity() != 0
                 || authored_midi_sources.capacity() != 0
+                || scene_recalls.capacity() != 0
                 || self.mutable_descriptors.capacity() != 0
             {
                 return Err(Error::UnknownStorage);
@@ -409,6 +419,7 @@ impl RevisionAssembly {
                     scalar_automation: None,
                     foreign_automation: Default::default(),
                     wave_precompute,
+                    scene_recalls: Vec::new(),
                 });
             }
             (arrangement, session, preview) => {
@@ -474,6 +485,7 @@ impl RevisionAssembly {
             scalar_automation: _,
             foreign_automation: _,
             wave_precompute: _,
+            scene_recalls: _,
         }) = self.revision_value.take()
         {
             self.arrangement = Some(arrangement);
@@ -603,10 +615,15 @@ impl RevisionAssembly {
                 scalar_automation: _,
                 foreign_automation,
                 wave_precompute: _,
+                scene_recalls,
             } = revision;
             source_routing.visit_storage(l)?;
             foreign_automation.visit_storage(l)?;
             l.vec(mutable_track_revisions)?;
+            l.vec(scene_recalls)?;
+            for recall in scene_recalls {
+                l.vec(&recall.values)?;
+            }
             // This constructor class never admits ordinary authored-evidence children.
             if authored_midi_sources.capacity() != 0 {
                 return Err(Error::UnknownStorage);

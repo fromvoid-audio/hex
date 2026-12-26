@@ -188,6 +188,7 @@ impl SessionPlayback {
         }
         std::mem::swap(&mut self.route_state.routes, &mut self.scratch.routes);
         self.route_state.pending_scene_follow = self.scratch.pending_scene_follow;
+        self.route_state.recall = self.scratch.recall;
         std::mem::swap(&mut self.route_state.releases, &mut self.scratch.releases);
         std::mem::swap(
             &mut self.route_state.suppressions,
@@ -348,9 +349,10 @@ impl SessionPlayback {
 
     pub(in crate::session_playback) fn scene_follow_cell_target(
         &self,
-        cell: crate::PreparedSessionCell,
+        cell_track: TrackId,
+        content: crate::PreparedSessionCellContent,
     ) -> Option<RouteTarget> {
-        match cell.content {
+        match content {
             crate::PreparedSessionCellContent::Stop => Some(RouteTarget::Silence),
             crate::PreparedSessionCellContent::Midi(clip) => {
                 crate::session_inventory::EffectiveSessionMidi::new(
@@ -358,14 +360,14 @@ impl SessionPlayback {
                     self.midi_admission.as_ref(),
                 )
                 .midi_clip(clip)
-                .is_some_and(|prepared| prepared.track == cell.track)
+                .is_some_and(|prepared| prepared.track == cell_track)
                 .then_some(RouteTarget::Session(clip))
             }
             crate::PreparedSessionCellContent::Audio(clip) => self
                 .revision
                 .session()
                 .audio_clip(clip)
-                .is_some_and(|prepared| prepared.track == cell.track)
+                .is_some_and(|prepared| prepared.track == cell_track)
                 .then_some(RouteTarget::Session(clip)),
         }
     }
@@ -381,9 +383,9 @@ impl SessionPlayback {
             .scene_cell_range(follow.next_scene)?;
         for scene_position in start..end {
             let cell_index = self.revision.session().scene_cell_index(scene_position)?;
-            let cell = self.revision.session().cells().get(cell_index).copied()?;
-            if cell.track == track {
-                return self.scene_follow_cell_target(cell);
+            let (cell_track, content) = self.revision.session().cell_route(cell_index)?;
+            if cell_track == track {
+                return self.scene_follow_cell_target(cell_track, content);
             }
         }
         None
@@ -406,17 +408,17 @@ impl SessionPlayback {
             let Some(cell_index) = self.revision.session().scene_cell_index(scene_position) else {
                 continue;
             };
-            let Some(cell) = self.revision.session().cells().get(cell_index).copied() else {
+            let Some((track, content)) = self.revision.session().cell_route(cell_index) else {
                 continue;
             };
-            let Some(target) = self.scene_follow_cell_target(cell) else {
+            let Some(target) = self.scene_follow_cell_target(track, content) else {
                 continue;
             };
             let Some(track_index) = self
                 .scratch
                 .routes
                 .iter()
-                .position(|route| route.id == cell.track)
+                .position(|route| route.id == track)
             else {
                 continue;
             };
@@ -431,9 +433,11 @@ impl SessionPlayback {
                     target,
                     scene: Some(follow.next_scene),
                     current_reservation: None,
+                    leads_into: None,
                 });
             }
         }
+        self.scratch.recall.start(Some(follow.next_scene));
         self.scratch.pending_scene_follow =
             self.plan_scene_follow(follow.next_scene, follow.trigger_beat, follow.note_chase);
     }
@@ -478,6 +482,7 @@ impl SessionPlayback {
             else {
                 continue;
             };
+            self.scratch.recall.route_applied(&pending);
             let owner = self.scratch.routes[index].owner;
             let current_plan = self
                 .scratch
@@ -638,6 +643,7 @@ impl SessionPlayback {
                 }
             }
         }
+        self.sync_scene_recall();
         Ok((captured_release, applied_route))
     }
 }

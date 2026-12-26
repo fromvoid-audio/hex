@@ -59,6 +59,7 @@ impl PreparedSessionInventory {
                 id: scene.id(),
                 name: clone_string(scene.name())?,
                 follow_action: scene.follow_action(),
+                lead_in: scene_lead_in::prepare(project, scene.id()),
             });
         }
 
@@ -210,7 +211,7 @@ impl PreparedSessionInventory {
                 follow: cell
                     .content()
                     .clip_id()
-                    .and_then(|clip| clip_follows.get(&clip).copied()),
+                    .and_then(|clip| clip_follows.get(&clip).cloned()),
             });
         }
         let mut routed_midi_clips = Vec::new();
