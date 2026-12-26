@@ -161,6 +161,7 @@ drag the bottom edge of a header to resize a track. hold `option` to resize all 
 
 - `\` mutes the selected tracks.
 - `s` solos the selected tracks and releases other solos. `shift+s` adds to the current solos.
+- the selection stays available from other panels and the separate terrain window. typing, playing notes, snapping an automation point and blocking dialogs take priority over solo.
 - `shift+option+s` locks a solo so it stays on, and `option+s` clears the regular ones.
 
 if a track makes no sound, right-click its header and choose **why is this track silent?** to list the likely causes.

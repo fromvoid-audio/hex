@@ -4,13 +4,24 @@ use gpui::{TitlebarOptions, WindowBounds, WindowOptions, size};
 
 struct TerrainWindow {
     terrain: Entity<Terrain>,
+    focus: gpui::FocusHandle,
     _owner_closed: gpui::Subscription,
 }
 
 impl Render for TerrainWindow {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
+                let editor = root.terrain.read(cx).editor.clone();
+                if editor
+                    .update(cx, |view, cx| view.handle_solo_key_down(event, window, cx))
+                    .unwrap_or(false)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .font_family(theme::FONT_FAMILY)
             .child(self.terrain.clone())
     }
@@ -94,8 +105,11 @@ impl EditorView {
                     });
                 })
                 .detach();
+                let focus = cx.focus_handle();
+                focus.focus(window);
                 TerrainWindow {
                     terrain,
+                    focus,
                     _owner_closed: owner_closed,
                 }
             })
