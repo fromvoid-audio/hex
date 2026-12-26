@@ -131,9 +131,8 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
                 state,
             }))
             .unwrap();
-        let device = controller.project().track(track).unwrap().devices()[0]
-            .id()
-            .value();
+        let device_id = controller.project().track(track).unwrap().devices()[0].id();
+        let device = device_id.value();
         let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
             cx,
             controller.project().clone(),
@@ -162,6 +161,29 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
                 && b.bottom() <= body.bottom()
         };
         assert!(contained(scope), "{name} {scope:?} outside {body:?}");
+        let mut occupied = vec![scope];
+        if kind == hex_devices::drum_bus::TYPE_ID {
+            editor.read_with(cx, |view, app| {
+                for (id, expected) in [(6, "20 khz"), (10, "55 hz"), (12, "300 ms"), (15, "100%")] {
+                    let key = ParameterKey {
+                        device: device_id,
+                        parameter: hex_lattice_contract::ParameterId::from_static(id),
+                    };
+                    let ParameterControl::Float { entity, .. } = &view.device_panel.controls[&key]
+                    else {
+                        panic!("expected numeric control {id}")
+                    };
+                    assert_eq!(entity.read(app).display_text(), expected);
+                }
+            });
+            let preview = bounds(format!("drum-bus-resonance-{device}"));
+            assert!(contained(preview) && preview.top() >= scope.bottom());
+            assert!(
+                body.size.width < px(560.),
+                "use less rack space than the generic grid"
+            );
+            occupied.push(preview);
+        }
         if matches!(name, "hex.transient-shaper" | "hex.clipper") {
             let curve = bounds(format!("device-{device}-characteristic"));
             assert!(contained(curve) && curve.bottom() <= scope.top());
@@ -183,6 +205,18 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
                 contained(b) && !b.intersects(&scope),
                 "{name} control {b:?} vs {scope:?} in {body:?}"
             );
+            if kind == hex_devices::drum_bus::TYPE_ID {
+                let min_height = match p.descriptor.id.value() {
+                    4 | 6 | 13 | 14 => 18.,
+                    _ => hex_widgets::COMPACT_DIAL_HEIGHT,
+                };
+                assert!(b.size.height >= px(min_height));
+                assert!(
+                    occupied.iter().all(|other| !b.intersects(other)),
+                    "overlap at {b:?}"
+                );
+                occupied.push(b);
+            }
         }
     }
 }

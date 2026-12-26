@@ -266,7 +266,7 @@ fn automation_display_scales_match_control_scales_for_db_bipolar_and_log_paramet
         .execute(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceState {
                 device,
-                state: hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.eq"))
+                state: hex_engine::default_native_device_state(hex_devices::eq::EQ_TYPE_ID)
                     .unwrap(),
             },
         ))
