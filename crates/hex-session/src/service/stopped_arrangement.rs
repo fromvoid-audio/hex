@@ -37,7 +37,16 @@ use std::time::{Duration, Instant};
 /// callback never wakes the worker (no scheduling on the audio thread), so the
 /// worker polls; this bounds both a deferral and the synchronous poll in-place
 /// bounce adoption still uses (#3917).
-const FENCE_DEADLINE: Duration = Duration::from_millis(100);
+///
+/// Consumers' tests render the callback themselves, between other steps, so a
+/// loaded machine can pause it for longer than any device would. They get a hang
+/// bound instead. This crate's own unit tests cover the real limit.
+const FENCE_DEADLINE: Duration =
+    if cfg!(all(feature = "recovery-checkpoint-test-support", not(test))) {
+        Duration::from_secs(30)
+    } else {
+        Duration::from_millis(100)
+    };
 pub(super) const FENCE_POLL: Duration = Duration::from_millis(2);
 const NOT_ACKNOWLEDGED: &str = "audio output did not acknowledge the arrangement edit; try again";
 const CANCELLED: &str = "arrangement edit cancelled";

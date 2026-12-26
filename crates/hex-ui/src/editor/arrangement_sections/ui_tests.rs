@@ -408,10 +408,14 @@ fn held_recovery_allows_queued_duplicate(cx: &mut TestAppContext, copy_kind: u8)
         {
             break view;
         }
-        assert!(
-            Instant::now() < deadline,
-            "second copy while recovery is held"
-        );
+        if Instant::now() >= deadline {
+            let outcome = editor.read_with(&visual, |view, _| {
+                view.service
+                    .try_event()
+                    .map(|event| (event.state.revision, event.error))
+            });
+            panic!("second copy while recovery is held: {outcome:?}");
+        }
         std::thread::yield_now();
     };
     let committed = second.state.upgrade().unwrap();
