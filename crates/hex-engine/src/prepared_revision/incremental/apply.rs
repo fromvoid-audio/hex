@@ -297,6 +297,7 @@ pub(super) fn prepare_arrangement_midi(
         scalar_automation: None,
         foreign_automation: Default::default(),
         wave_precompute,
+        scene_recalls: crate::scene_recall::prepare(project)?,
     }))
 }
 
@@ -514,6 +515,7 @@ pub(super) fn prepare_single_effect_chain(
         scalar_automation: None,
         foreign_automation: Default::default(),
         wave_precompute,
+        scene_recalls: crate::scene_recall::prepare(project)?,
     }))
 }
 

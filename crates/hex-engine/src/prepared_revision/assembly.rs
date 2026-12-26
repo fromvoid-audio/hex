@@ -603,10 +603,15 @@ impl RevisionAssembly {
                 scalar_automation: _,
                 foreign_automation,
                 wave_precompute: _,
+                scene_recalls,
             } = revision;
             source_routing.visit_storage(l)?;
             foreign_automation.visit_storage(l)?;
             l.vec(mutable_track_revisions)?;
+            l.vec(scene_recalls)?;
+            for recall in scene_recalls {
+                l.vec(&recall.values)?;
+            }
             // This constructor class never admits ordinary authored-evidence children.
             if authored_midi_sources.capacity() != 0 {
                 return Err(Error::UnknownStorage);

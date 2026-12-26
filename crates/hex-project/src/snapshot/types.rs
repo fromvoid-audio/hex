@@ -35,6 +35,8 @@ pub struct Snapshot {
     pub clip_follow_actions: Vec<crate::ClipFollowActionSnapshot>,
     /// Strictly ascending scene IDs with a clip that plays right before the scene.
     pub scene_lead_ins: Vec<crate::SceneLeadInSnapshot>,
+    /// Strictly ascending scene IDs with the mixer and device values they set.
+    pub scene_recalls: Vec<crate::SceneRecallSnapshot>,
     /// MIDI pads that trigger console actions.
     pub console_pads: Vec<crate::ConsolePadSnapshot>,
     /// Strictly ascending ordinary track IDs carrying a pre-instrument native MIDI processor.

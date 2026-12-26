@@ -20,6 +20,7 @@ pub(super) fn duplicate_scene(
         name,
         follow_action: source.follow_action,
         lead_in: source.lead_in,
+        recall: source.recall.clone(),
         timeline: source.timeline().cloned(),
         stopped: &[],
     };
@@ -66,6 +67,7 @@ pub(super) fn scene_from_clips(
         name,
         follow_action: SceneFollowAction::None,
         lead_in: None,
+        recall: super::scene_recall::none(),
         timeline: None,
         stopped,
     };
@@ -80,6 +82,7 @@ struct SceneCopy<'a> {
     name: String,
     follow_action: SceneFollowAction,
     lead_in: Option<ClipId>,
+    recall: Arc<[super::SceneRecallValue]>,
     timeline: Option<super::SceneTimeline>,
     /// Tracks that get a stop cell besides the copied cells.
     stopped: &'a [TrackId],
@@ -239,6 +242,7 @@ fn insert_scene_copy(
             name: copy.name,
             follow_action: copy.follow_action,
             lead_in: copy.lead_in,
+            recall: copy.recall,
         },
     );
     project.session.cells.extend(duplicated_cells);

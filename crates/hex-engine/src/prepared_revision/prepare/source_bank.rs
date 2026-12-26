@@ -259,6 +259,7 @@ impl PreparedRevision {
                 scalar_automation: None,
                 foreign_automation: Default::default(),
                 wave_precompute,
+                scene_recalls: crate::scene_recall::prepare(project)?,
             })
         })
     }
@@ -468,6 +469,7 @@ impl PreparedRevision {
             scalar_automation: None,
             foreign_automation: Default::default(),
             wave_precompute,
+            scene_recalls: crate::scene_recall::prepare(project)?,
         })
     }
 }

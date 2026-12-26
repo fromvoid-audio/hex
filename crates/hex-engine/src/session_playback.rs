@@ -658,6 +658,9 @@ mod device_removal;
 mod scene_lead_in;
 #[cfg(test)]
 mod scene_lead_in_tests;
+mod scene_recall;
+#[cfg(test)]
+mod scene_recall_tests;
 pub use device_removal::NativeRemovalProgress;
 #[cfg(test)]
 mod group_scene_tests;

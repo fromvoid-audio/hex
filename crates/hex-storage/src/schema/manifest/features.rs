@@ -943,6 +943,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "scene_recall",
+        crate::SCENE_RECALL_SCHEMA_VERSION,
+        "older schema cannot save scene values",
+        |project| !project.scene_recalls().is_empty(),
+        ManifestGate::Dto {
+            refusal: "schemas before 186 cannot carry scene values",
+            present: |project| !project.scene_recalls.is_empty(),
+        },
+    ),
+    SchemaFeature::manifest(
         "scene_timeline",
         crate::SCENE_TIMELINE_SCHEMA_VERSION,
         "older schema cannot save timed console scenes",

@@ -120,6 +120,7 @@ fn fixture() -> Result<Project, Box<dyn Error>> {
         scene_follow_actions: Vec::new(),
         clip_follow_actions: Vec::new(),
         scene_lead_ins: Vec::new(),
+        scene_recalls: Vec::new(),
         console_pads: Vec::new(),
         track_midi_processors: Vec::new(),
         device_chain_out_sections: Vec::new(),

@@ -552,6 +552,13 @@ impl SessionPlayback {
         self.clocks.performance_frame = previous.clocks.performance_frame;
         self.route_state.pending_scene_follow =
             self.retained_scene_follow(previous.route_state.pending_scene_follow);
+        self.route_state.recall = previous
+            .route_state
+            .recall
+            .continued(&previous.revision, &self.revision);
+        self.route_state
+            .recall
+            .drop_orphan(&self.route_state.routes);
         self.clocks.arrangement_frame = arrangement_cut;
         self.clocks.arrangement_loop_pass = arrangement_cut_pass;
         self.clocks.interactive_start_frame = previous.clocks.interactive_start_frame;

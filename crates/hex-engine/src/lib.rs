@@ -678,7 +678,9 @@ pub mod compile;
 
 pub mod playback;
 mod scalar_automation;
+mod scene_recall;
 pub use scalar_automation::ScalarAutomationBinding;
+pub use scene_recall::{scene_recall_current_value, scene_recall_unavailable};
 mod scalar_streamed;
 pub use scalar_streamed::{
     BorrowedScalarPage, ScalarFileIdentity, ScalarProjectionIdentity, ScalarSourceKey,
