@@ -456,6 +456,7 @@ impl Playback {
                         | crate::SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
                         | crate::SessionPlaybackCommand::LaunchScene { .. }
                         | crate::SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }
+                        | crate::SessionPlaybackCommand::LaunchGroupScene { .. }
                 ) {
                     return Err(PlaybackActionError::Session(
                         crate::SessionPlaybackError::InvalidCommand,

@@ -110,6 +110,9 @@ impl EditorView {
             crate::editor::session_navigation::EnterTarget::LaunchScene(scene) => {
                 self.launch_scene(scene, revision, self.session_grid.quantization);
             }
+            crate::editor::session_navigation::EnterTarget::LaunchGroupScene { group, scene } => {
+                self.launch_group_scene(group, scene, revision, self.session_grid.quantization);
+            }
         }
     }
 
@@ -545,6 +548,25 @@ impl EditorView {
             SessionPlaybackCommand::LaunchScene {
                 scene,
                 quantization,
+            },
+            revision,
+        );
+    }
+
+    /// Launch the scene's clips and stops on the tracks inside `group`.
+    pub(super) fn launch_group_scene(
+        &mut self,
+        group: TrackId,
+        scene: SceneId,
+        revision: u64,
+        quantization: LaunchQuantization,
+    ) {
+        self.queue_session_launch_batch(
+            SessionPlaybackCommand::LaunchGroupScene {
+                scene,
+                group,
+                quantization,
+                note_chase: hex_engine::NoteChase::On,
             },
             revision,
         );

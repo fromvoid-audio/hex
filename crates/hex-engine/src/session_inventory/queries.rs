@@ -354,6 +354,12 @@ impl PreparedSessionInventory {
         self.scene_cell_indices.get(position).copied()
     }
 
+    /// The tracks inside `group` at any depth, or `None` if it does not exist.
+    pub(crate) fn tracks_inside(&self, group: TrackId) -> Option<&[PreparedSessionTrack]> {
+        let index = self.tracks.iter().position(|track| track.id == group)?;
+        self.tracks.get(index + 1..self.tracks[index].subtree_end)
+    }
+
     /// Track mix state remains in canonical project order.
     pub fn tracks(&self) -> &[PreparedSessionTrack] {
         &self.tracks
