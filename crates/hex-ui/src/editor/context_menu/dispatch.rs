@@ -287,6 +287,7 @@ impl EditorView {
             EditorContextAction::MoveTracksToGroup(action) => {
                 self.perform_move_tracks_to_group(action, window, cx)
             }
+            EditorContextAction::ClipFollow(action) => self.choose_clip_follow(action, window, cx),
             EditorContextAction::PlaceIcon { path, id } => {
                 self.set_browser_place_icon(path, id, cx)
             }
@@ -795,6 +796,7 @@ impl EditorView {
                 EditorContextAction::MoveTracksToGroup(action) => {
                     self.move_tracks_to_group_stale(action)
                 }
+                EditorContextAction::ClipFollow(action) => self.clip_follow_is_stale(action),
                 EditorContextAction::InsertTrack(action) => {
                     action.generation != self.project_generation
                         || self.state.as_ref().is_none_or(|state| {
@@ -923,6 +925,7 @@ impl EditorView {
                         EditorContextAction::NoteChase(_)
                             | EditorContextAction::Automation(_)
                             | EditorContextAction::MoveTracksToGroup(_)
+                            | EditorContextAction::ClipFollow(_)
                     )
                 })
             {
@@ -963,6 +966,9 @@ pub(in super::super) fn context_item_label(
 ) -> gpui::SharedString {
     match &item.action {
         EditorContextAction::Tags(action) => action.label(),
+        EditorContextAction::ClipFollow(action) => {
+            action.label().unwrap_or_else(|| item.label.into())
+        }
         EditorContextAction::MoveTracksToGroup(MoveTracksToGroupAction::Move { label, .. }) => {
             label.clone()
         }

@@ -5,7 +5,10 @@ use hex_devices::SineTable;
 use hex_engine::{
     Audio, LaunchQuantization, PreparedRevision, SessionPlaybackCommand, playback::Playback,
 };
-use hex_project::{Command, Created, Editor, Project, SessionAudioLoop};
+use hex_project::{
+    ClipCommand, ClipFollowAction, ClipFollowTarget, Command, Created, Editor, Project,
+    SessionAudioLoop, TrackCommand,
+};
 use std::{collections::BTreeMap, sync::Arc};
 #[test]
 fn console_audio_loop_launch_wrap_and_stop_have_no_callback_allocation_or_drop() {
@@ -128,4 +131,90 @@ fn console_audio_loop_launch_wrap_and_stop_have_no_callback_allocation_or_drop()
         callback.begin_block();
         control.reclaim();
     }
+}
+
+#[test]
+fn a_console_clip_starts_the_next_one_without_callback_allocation_or_drop() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let mut run = |command: Command| editor.execute(command).unwrap();
+    let Created::Track(track) = run(Command::from(TrackCommand::AddTrack {
+        name: "audio".into(),
+    })) else {
+        panic!("track")
+    };
+    let mut media = BTreeMap::new();
+    let clips = [(0.25, 40), (0.5, 32)].map(|(level, frames)| {
+        let Created::Asset(asset) = run(Command::from(ClipCommand::AddAsset {
+            path: format!("memory/{level}.wav").into(),
+            sample_rate: 48_000,
+            frames,
+        })) else {
+            panic!("asset")
+        };
+        let pcm = vec![[level; 2]; frames as usize];
+        media.insert(asset, Audio::new(48_000, pcm).unwrap());
+        let Created::Scene(scene) = run(Command::from(ClipCommand::AddScene {
+            name: "scene".into(),
+        })) else {
+            panic!("scene")
+        };
+        let Created::SessionClip(clip) = run(Command::from(ClipCommand::CreateSessionAudioClip {
+            track,
+            scene,
+            name: "clip".into(),
+            asset,
+            source_start: 0,
+            source_end: frames,
+        })) else {
+            panic!("clip")
+        };
+        run(Command::from(ClipCommand::SetSessionAudioClipLoop {
+            clip,
+            loop_range: Some(SessionAudioLoop::new(0, frames).unwrap()),
+        }));
+        clip
+    });
+    run(Command::from(ClipCommand::SetClipFollowAction {
+        clip: clips[0],
+        action: Some(ClipFollowAction::new(2, ClipFollowTarget::Next).unwrap()),
+    }));
+    let revision = Arc::new(
+        PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+            .unwrap(),
+    );
+    let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+    control
+        .publish(Playback::try_from_prepared_with_session(revision).unwrap())
+        .unwrap();
+    control
+        .launch_and_play_with_ticket(SessionPlaybackCommand::LaunchClip {
+            clip: clips[0],
+            quantization: LaunchQuantization::Immediate,
+        })
+        .unwrap();
+    let mut output = [[0.0; 2]; 17];
+    // Two passes of 40 frames end inside the fifth block.
+    for block in 0..24 {
+        let measured = measure(|| {
+            callback.begin_block();
+            callback.render(&mut output).unwrap();
+        });
+        assert_eq!(
+            (
+                measured.count_total,
+                measured.bytes_total,
+                measured.count_current,
+                measured.bytes_current
+            ),
+            (0, 0, 0, 0),
+            "block {block}"
+        );
+        if block < 4 {
+            assert_eq!(output, [[0.25; 2]; 17], "block {block}");
+        }
+    }
+    assert_eq!(output, [[0.5; 2]; 17], "the next clip plays");
+    control.request_shutdown();
+    callback.begin_block();
+    control.reclaim();
 }

@@ -644,6 +644,10 @@ impl EditorView {
                     },
                 });
             }
+            let follow = self.clip_follow_item(clip, position);
+            if let Some(menu) = &mut self.interaction.context_menu {
+                menu.items.extend(follow);
+            }
             let mut entries = vec![
                 (
                     "duplicate · d",

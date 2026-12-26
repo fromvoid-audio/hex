@@ -837,22 +837,16 @@ fn native_device_panel_renders_registered_controls_and_routes_chain_actions(
         "generic parameter control should render"
     );
 
-    let last_parameter = entry.parameters.last().expect("utility parameters");
-    let last_parameter_selector = Box::leak(
-        format!(
-            "device-{}-parameter-{}",
-            device_id.value(),
-            last_parameter.id.value()
-        )
-        .into_boxed_str(),
-    );
+    // The headphones are the last control in the panel.
+    let last_control_selector =
+        Box::leak(format!("utility-bass-mono-audition-{}", device_id.value()).into_boxed_str());
     let device_body = visual
         .debug_bounds(Box::leak(
             format!("device-body-{}", device_id.value()).into_boxed_str(),
         ))
         .expect("bounded device controls viewport");
     let last_control = visual
-        .debug_bounds(last_parameter_selector)
+        .debug_bounds(last_control_selector)
         .expect("last utility control is rendered");
     assert!(
         last_control.origin.y >= device_body.origin.y

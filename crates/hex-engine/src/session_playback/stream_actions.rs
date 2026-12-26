@@ -289,6 +289,7 @@ impl SessionPlayback {
             super::stream_demand::StreamChunkQuery {
                 routes: &self.scratch.routes,
                 pending_scene_follow: self.scratch.pending_scene_follow,
+                anchor,
                 performance_frame: performance,
                 arrangement_frame: arrangement,
                 route_generation: self.route_state.generation,
@@ -367,18 +368,18 @@ impl SessionPlayback {
         performance: u64,
         anchor: Option<SessionClockAnchor>,
     ) -> Result<(), Invalid> {
-        let mut last_trigger = None;
-        while let Some(follow) = self
-            .scratch
-            .pending_scene_follow
-            .filter(|follow| follow.trigger_frame <= performance)
+        // A seek may land before the current clock. Its clips start there.
+        let mut cursor = self.clocks.performance_frame.min(performance);
+        let mut last = None;
+        while let Some(next) = self
+            .next_route_change(cursor, anchor)
+            .filter(|next| *next <= performance && last.is_none_or(|last| *next > last))
         {
-            if last_trigger.is_some_and(|prev| follow.trigger_frame <= prev) {
-                break;
-            }
-            last_trigger = Some(follow.trigger_frame);
-            self.stage_due_scene_follow(follow.trigger_frame);
-            self.project_due_stream_routes_up_to(follow.trigger_frame, anchor)?;
+            self.stage_due_scene_follow(next);
+            self.stage_due_clip_follows(next, anchor);
+            self.project_due_stream_routes_up_to(next, anchor)?;
+            cursor = cursor.max(next);
+            last = Some(next);
         }
         self.project_due_stream_routes_up_to(performance, anchor)
     }
@@ -443,6 +444,7 @@ impl SessionPlayback {
                     super::stream_demand::StreamChunkQuery {
                         routes: &self.scratch.routes,
                         pending_scene_follow: self.scratch.pending_scene_follow,
+                        anchor: self.clocks.anchor,
                         performance_frame: performance,
                         arrangement_frame: arrangement,
                         route_generation: self.route_state.generation,
@@ -495,7 +497,12 @@ impl SessionPlayback {
                 && self
                     .route_state
                     .pending_scene_follow
-                    .is_none_or(|follow| follow.trigger_frame != due))
+                    .is_none_or(|follow| follow.trigger_frame != due)
+                && self.next_clip_follow(
+                    &self.route_state.routes,
+                    self.clocks.performance_frame,
+                    self.clocks.anchor,
+                ) != Some(due))
         {
             return Err(Invalid("stream scheduled boundary differs"));
         }
@@ -510,6 +517,7 @@ impl SessionPlayback {
             super::stream_demand::StreamChunkQuery {
                 routes: &self.scratch.routes,
                 pending_scene_follow: self.scratch.pending_scene_follow,
+                anchor: self.clocks.anchor,
                 performance_frame: due,
                 arrangement_frame: arrangement,
                 route_generation: self.route_state.generation,

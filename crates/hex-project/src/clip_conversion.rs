@@ -81,6 +81,7 @@ pub(crate) fn midi_to_audio(
         source_end: frames,
         loop_range: None,
         gain: ClipGain::default(),
+        follow: clip.follow,
     });
     Ok(Created::SessionClip(id))
 }

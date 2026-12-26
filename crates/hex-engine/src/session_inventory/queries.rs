@@ -310,6 +310,29 @@ impl PreparedSessionInventory {
             .map(|item| item.follow_action)
     }
 
+    pub(crate) fn has_clip_follows(&self) -> bool {
+        self.has_clip_follows
+    }
+
+    /// The track and scene a clip sits in.
+    fn clip_place(&self, clip: ClipId) -> Option<(TrackId, SceneId)> {
+        let audio = self.audio_clip(clip).map(|clip| (clip.track, clip.scene));
+        audio.or_else(|| self.midi_clip(clip).map(|clip| (clip.track, clip.scene)))
+    }
+
+    pub(crate) fn clip_scene(&self, clip: ClipId) -> Option<SceneId> {
+        self.clip_place(clip).map(|(_, scene)| scene)
+    }
+
+    /// The follow rule of a playing clip.
+    pub(crate) fn clip_follow(&self, clip: ClipId) -> Option<clip_follow::PreparedClipFollow> {
+        let (track, scene) = self.clip_place(clip)?;
+        let (start, end) = self.scene_cell_range(scene)?;
+        let indices = self.scene_cell_indices.get(start..end)?;
+        let mut cells = indices.iter().filter_map(|&index| self.cells.get(index));
+        cells.find(|cell| cell.track == track)?.follow
+    }
+
     /// Next scene in canonical grid order immediately following `scene`, or
     /// `None` if `scene` is absent or at the end of the grid.
     pub(crate) fn next_scene_after(&self, scene: SceneId) -> Option<SceneId> {

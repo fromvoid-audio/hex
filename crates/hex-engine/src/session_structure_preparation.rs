@@ -66,6 +66,7 @@ struct CellRow {
     scene: SceneId,
     audio: Option<SessionAudioBinding>,
     midi: Option<hex_project::ClipId>,
+    follow: Option<crate::session_inventory::clip_follow::PreparedClipFollow>,
 }
 #[derive(Clone, Copy)]
 struct SceneRange {
@@ -397,6 +398,7 @@ impl SessionStructureConstruction {
             self.tracks[index].value.name.push_str(track.name());
         }
         self.track_index.sort_unstable_by_key(|&(id, _)| id);
+        let clip_follows = crate::session_inventory::clip_follow::prepare(project);
         let mut audio_ordinal = 0;
         for cell in project.session_cells() {
             let audio = match cell.content() {
@@ -417,6 +419,10 @@ impl SessionStructureConstruction {
             self.cells.push(CellRow {
                 track: cell.track(),
                 scene: cell.scene(),
+                follow: cell
+                    .content()
+                    .clip_id()
+                    .and_then(|clip| clip_follows.get(&clip).copied()),
                 audio,
                 midi: match cell.content() {
                     SessionCellContent::Midi(clip) => Some(clip.id()),
