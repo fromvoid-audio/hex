@@ -241,6 +241,7 @@ impl SessionPlayback {
             self.clocks.interactive_start_frame = Some(due);
         }
         self.clocks.performance_frame = due;
+        self.clocks.run = previous.clocks.run;
         self.clocks.anchor = previous.clocks.anchor;
         self.clocks.authored_epoch = previous.clocks.authored_epoch;
 
