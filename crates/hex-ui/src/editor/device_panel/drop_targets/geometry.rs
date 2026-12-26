@@ -65,6 +65,13 @@ pub(in crate::editor::device_panel) fn native_frame_width(
     } else {
         hex_devices::effect_panel_type(type_id)
     };
+    // A generic-row fixture needs the same frame as the panel it mounts.
+    #[cfg(all(test, feature = "ui-test-support"))]
+    let panel = if class == NativeDeviceClass::Effect {
+        view.device_panel.effect_panel_fixture.unwrap_or(panel)
+    } else {
+        panel
+    };
     let frame_width = match (class, panel.as_str().ok()) {
         (NativeDeviceClass::Instrument, _) if type_id == hex_devices::dyadra::TYPE_ID => {
             dyadra_panel::width(view, device)
@@ -101,6 +108,7 @@ pub(in crate::editor::device_panel) fn native_frame_width(
         (NativeDeviceClass::Effect, Some("hex.gate")) => gate_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.reverb")) => reverb_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.delay")) => delay_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.filter_delay")) => filter_delay_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.auto-pan")) => auto_pan_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.chorus")) => chorus_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.multiband_dynamics")) => multiband_panel::FRAME_WIDTH,
