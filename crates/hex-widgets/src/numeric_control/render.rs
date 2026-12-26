@@ -25,6 +25,7 @@ impl NumericControl {
     /// Local knob bounds and sweep for passive overlays on device dials.
     pub fn device_dial(&self) -> Option<(Bounds<Pixels>, DialLayout)> {
         let (x, y, size) = match self.appearance {
+            NumericControlAppearance::GroupedDial => (2.0, 23.0, 40.0),
             NumericControlAppearance::GraphicDial => (1., 1., GRAPHIC_DIAL_DIAMETER),
             NumericControlAppearance::CompactDial => (
                 (COMPACT_DIAL_WIDTH - COMPACT_SIZE) / 2.0,
@@ -173,8 +174,9 @@ impl gpui::Render for NumericControl {
         let label = self.label.clone();
         let value_text = NumericTextElement {
             input: entity.clone(),
-            centered: self.appearance == NumericControlAppearance::CompactDial
-                && self.dial_layout == DialLayout::BottomGap,
+            centered: self.appearance == NumericControlAppearance::GroupedDial
+                || (self.appearance == NumericControlAppearance::CompactDial
+                    && self.dial_layout == DialLayout::BottomGap),
         };
 
         if self.focus_blur.is_none() {
@@ -374,22 +376,32 @@ impl gpui::Render for NumericControl {
                             self.value_mouse_down_listener(cx),
                         )),
                 ),
-            (NumericControlKind::Knob, NumericControlAppearance::CompactDial) => {
-                let (width, height, label_height, label_size, knob_size, value_height, gap) = (
-                    COMPACT_DIAL_WIDTH,
-                    COMPACT_DIAL_HEIGHT,
-                    COMPACT_LABEL,
-                    9.0,
-                    COMPACT_SIZE,
-                    14.0,
-                    COMPACT_GAP,
-                );
+            (
+                NumericControlKind::Knob,
+                NumericControlAppearance::CompactDial | NumericControlAppearance::GroupedDial,
+            ) => {
+                let grouped = self.appearance == NumericControlAppearance::GroupedDial;
+                let (width, height, label_height, label_size, knob_size, value_height, gap) =
+                    if grouped {
+                        (44.0, 87.0, 14.0, 9.0, 40.0, 14.0, 4.0)
+                    } else {
+                        (
+                            COMPACT_DIAL_WIDTH,
+                            COMPACT_DIAL_HEIGHT,
+                            COMPACT_LABEL,
+                            9.0,
+                            COMPACT_SIZE,
+                            14.0,
+                            COMPACT_GAP,
+                        )
+                    };
                 div()
                     .id(self.id.clone())
                     .flex()
                     .flex_col()
                     .w(px(width))
                     .h(px(height))
+                    .when(grouped, |dial| dial.pt(px(5.0)))
                     .gap(px(gap))
                     .items_center()
                     .track_focus(&self.focus)
@@ -407,19 +419,29 @@ impl gpui::Render for NumericControl {
                             .child(label),
                     )
                     .child(self.dial_element(knob_size, dial_value, cx))
-                    .child(value_field_sized(
-                        self.id.clone(),
-                        value_text,
-                        ValueFieldPresentation {
-                            invalid: self.invalid_text,
-                            editing: self.editing.is_editing(),
-                            enabled,
-                            style,
-                            width: px(width),
-                            height: px(value_height),
-                        },
-                        self.value_mouse_down_listener(cx),
-                    ))
+                    .child(
+                        value_field_sized(
+                            self.id.clone(),
+                            value_text,
+                            ValueFieldPresentation {
+                                invalid: self.invalid_text,
+                                editing: self.editing.is_editing(),
+                                enabled,
+                                style: if grouped {
+                                    ControlStyle {
+                                        font_size: 8.5,
+                                        ..style
+                                    }
+                                } else {
+                                    style
+                                },
+                                width: px(width),
+                                height: px(value_height),
+                            },
+                            self.value_mouse_down_listener(cx),
+                        )
+                        .when(grouped, |field| field.px(px(0.0))),
+                    )
             }
             (NumericControlKind::HorizontalSlider, NumericControlAppearance::InlineValue) => div()
                 .id(self.id.clone())

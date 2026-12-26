@@ -302,6 +302,22 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         gpui::NoAction,
         Some("hex_selector"),
     )]);
+    // While the headphones are held, give the raw cutoff and cancel keys
+    // to the button instead of moving the arrangement cursor or stopping.
+    cx.bind_keys(
+        [
+            "left",
+            "right",
+            "up",
+            "down",
+            "shift-left",
+            "shift-right",
+            "shift-up",
+            "shift-down",
+            "escape",
+        ]
+        .map(|key| KeyBinding::new(key, gpui::NoAction, Some("hex_mix_audition"))),
+    );
     hex_widgets::bind_text_input_keys(cx);
     // Foreground automation handles clipboard and duplicate actions. Other
     // background clip shortcuts have no target while automation owns focus.
