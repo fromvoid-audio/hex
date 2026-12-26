@@ -106,6 +106,9 @@ and [local CI guide](docs/local-ci.md). Use `./dev` for focused feedback.
 - Confirm the merge, update the local checkout safely and reconcile tracked work
   with `reconcile_task`. Remove only the task's clean worktree and merged branch.
   Keep primary and persistent integration checkouts. Prune stale entries as needed.
+- When authorized to publish a stable release, include the
+  [online manual deployment](docs/releases.md#deploy-the-online-manual).
+  Record the matching archive ID even when publishing outside `ship`.
 
 ## Pulse and user acceptance
 
