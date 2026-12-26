@@ -242,6 +242,20 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
                 contained(b) && !b.intersects(&scope),
                 "{name} control {b:?} vs {scope:?} in {body:?}"
             );
+            if matches!(name, "hex.eq_three" | "hex.redux") {
+                if matches!(p.value, ParameterValue::Bool(_)) {
+                    let label = p.descriptor.label.as_str();
+                    assert!(
+                        b.size.width >= px(64.),
+                        "{name} {label} too narrow at {b:?}"
+                    );
+                }
+                assert!(
+                    occupied.iter().all(|other| !b.intersects(other)),
+                    "{name} overlap at {b:?}"
+                );
+                occupied.push(b);
+            }
             if kind == hex_devices::drum_bus::TYPE_ID {
                 let min_height = match p.descriptor.id.value() {
                     3 | 5 | 7 | 8 => hex_widgets::COMPACT_DIAL_HEIGHT,
@@ -259,6 +273,122 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
                 occupied.push(b);
             }
         }
+    }
+}
+
+#[gpui::test]
+fn eq_shape_keeps_band_positions_and_independent_switches(cx: &mut TestAppContext) {
+    use hex_devices::eq_three::{EQ_THREE_TYPE_ID, parameter::*};
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (service, state, track, device) = actor_native_effect_fixture(EQ_THREE_TYPE_ID);
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.), px(750.)));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    let selector = |id: hex_lattice_contract::ParameterId, suffix: &str| -> &'static str {
+        Box::leak(
+            format!("device-{}-parameter-{}{suffix}", device.value(), id.value()).into_boxed_str(),
+        )
+    };
+    let gains = [LOW, MID, HIGH].map(|id| selector(id, ""));
+    let before = gains.map(|id| visual.debug_bounds(id).unwrap());
+    assert!(visual.debug_bounds(selector(KILL_MID, "")).is_none());
+    editor.read_with(cx, |view, app| {
+        let key = ParameterKey {
+            device,
+            parameter: MID_FREQ,
+        };
+        let ParameterControl::Float { entity, .. } = &view.device_panel.controls[&key] else {
+            panic!("expected mid frequency")
+        };
+        assert_eq!(entity.read(app).display_text(), "1 khz");
+    });
+    enter_typed_value(&mut visual, device, MID_FREQ, "1.7 khz");
+    visual.simulate_keystrokes("enter");
+    pump_until(&editor, cx, |view| {
+        parameter_value(view.state.as_ref().unwrap(), track, device, MID_FREQ)
+            == ParameterValue::Float(1700.)
+    });
+    click_toggle(&mut visual, device, HIGH_PASS);
+    pump_until(&editor, cx, |view| {
+        bool_value(view.state.as_ref().unwrap(), track, device, HIGH_PASS)
+    });
+    let split = visual
+        .debug_bounds(selector(SHAPE, "-option-1"))
+        .expect("direct split selection");
+    visual.simulate_click(split.center(), Modifiers::default());
+    pump_until(&editor, cx, |view| {
+        parameter_value(view.state.as_ref().unwrap(), track, device, SHAPE)
+            == ParameterValue::Choice(hex_devices::eq_three::SPLIT)
+    });
+    visual.run_until_parked();
+    assert_eq!(before, gains.map(|id| visual.debug_bounds(id).unwrap()));
+    assert!(visual.debug_bounds(selector(MID_FREQ, "")).is_none());
+    click_toggle(&mut visual, device, KILL_MID);
+    pump_until(&editor, cx, |view| {
+        bool_value(view.state.as_ref().unwrap(), track, device, KILL_MID)
+    });
+    editor.read_with(cx, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        assert!(bool_value(state, track, device, HIGH_PASS));
+        assert!(!bool_value(state, track, device, KILL_LOW));
+        assert!(!bool_value(state, track, device, KILL_HIGH));
+    });
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        !bool_value(view.state.as_ref().unwrap(), track, device, KILL_MID)
+    });
+}
+
+#[gpui::test]
+fn crush_readouts_and_filter_switches_follow_their_own_parameters(cx: &mut TestAppContext) {
+    use hex_devices::redux::{REDUX_TYPE_ID, parameter::*};
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (service, state, track, device) = actor_native_effect_fixture(REDUX_TYPE_ID);
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.), px(750.)));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    editor.read_with(cx, |view, app| {
+        for (parameter, expected) in [
+            (RATE, "40 khz"),
+            (JITTER, "0%"),
+            (BITS, "16 bit"),
+            (SHAPE, "0%"),
+            (DRY_WET, "100%"),
+        ] {
+            let key = ParameterKey { device, parameter };
+            let ParameterControl::Float { entity, .. } = &view.device_panel.controls[&key] else {
+                panic!("expected numeric control")
+            };
+            assert_eq!(entity.read(app).display_text(), expected);
+        }
+    });
+    for (id, text, value) in [
+        (RATE, "8.5 khz", 8500.),
+        (BITS, "7.5 bit", 7.5),
+        (DRY_WET, "40%", 0.4),
+    ] {
+        enter_typed_value(&mut visual, device, id, text);
+        visual.simulate_keystrokes("enter");
+        pump_until(&editor, cx, |view| {
+            parameter_value(view.state.as_ref().unwrap(), track, device, id)
+                == ParameterValue::Float(value)
+        });
+    }
+    for (id, pre, post) in [
+        (PRE_FILTER, true, false),
+        (POST_FILTER, true, true),
+        (PRE_FILTER, false, true),
+    ] {
+        click_toggle(&mut visual, device, id);
+        pump_until(&editor, cx, |view| {
+            let state = view.state.as_ref().unwrap();
+            bool_value(state, track, device, PRE_FILTER) == pre
+                && bool_value(state, track, device, POST_FILTER) == post
+        });
     }
 }
 

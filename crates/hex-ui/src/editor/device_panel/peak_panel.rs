@@ -5,6 +5,7 @@ use hex_lattice_contract::DeviceTypeId;
 use hex_widgets::CurvePlotGrid;
 
 mod drum_bus;
+mod tone;
 
 pub(super) const WIDTH: f32 = 344.;
 
@@ -65,32 +66,14 @@ pub(super) fn render_body(
     if metadata.type_id == hex_devices::drum_bus::TYPE_ID {
         return drum_bus::render(view, cx, device, metadata, identity);
     }
+    if matches!(
+        panel,
+        hex_devices::eq_three::EQ_THREE_TYPE_ID | hex_devices::redux::REDUX_TYPE_ID
+    ) {
+        return tone::render(view, cx, device, metadata, panel);
+    }
     if !matches!(panel.as_str(), Ok("hex.clipper" | "hex.transient-shaper")) {
-        let shape = if panel == hex_devices::eq_three::EQ_THREE_TYPE_ID {
-            metadata
-                .parameters
-                .iter()
-                .find_map(|entry| match entry.value {
-                    ParameterValue::Choice(shape)
-                        if entry.descriptor.id == hex_devices::eq_three::parameter::SHAPE =>
-                    {
-                        Some(shape)
-                    }
-                    _ => None,
-                })
-        } else {
-            None
-        };
-        // The shape of the three-band equalizer decides which controls act.
-        let parameters: Vec<_> = metadata
-            .parameters
-            .iter()
-            .filter(|entry| {
-                shape.is_none_or(|shape| {
-                    hex_devices::eq_three::parameter_acts_in_shape(entry.descriptor.id, shape)
-                })
-            })
-            .collect();
+        let parameters = &metadata.parameters;
         let count = parameters.len();
         let columns = if count <= 5 {
             count.max(1)
@@ -105,7 +88,7 @@ pub(super) fn render_body(
             .gap(px(6.))
             .children(device_meter::scope_view(view, device, cx));
         for row in parameters.chunks(columns) {
-            let controls = row.iter().map(|&entry| {
+            let controls = row.iter().map(|entry| {
                 let mode = match entry.value {
                     ParameterValue::Float(_) if count <= 5 => ControlPresentation::CompactDial,
                     ParameterValue::Float(_) => ControlPresentation::MicroDial,

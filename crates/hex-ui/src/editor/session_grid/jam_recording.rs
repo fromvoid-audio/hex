@@ -248,7 +248,7 @@ impl EditorView {
         let take = match capture.resolve(&project) {
             Ok(take) => take,
             Err(error) => {
-                self.error = Some(format!("jam not recorded · {error}"));
+                self.error = Some(format!("jam not recorded · {error}").into());
                 return;
             }
         };
