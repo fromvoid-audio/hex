@@ -139,7 +139,7 @@ impl MultibandDynamicsRuntime {
     }
 
     #[inline(always)]
-    fn process_frame(&mut self, frame: &mut StereoFrame, bypassed: bool) {
+    fn process_frame(&mut self, frame: &mut StereoFrame, bypassed: bool, apply_switches: bool) {
         let freq_moving = !self.freq_low.is_settled() || !self.freq_high.is_settled();
         let freq_low = self.freq_low.advance();
         let freq_high = self.freq_high.advance();
@@ -209,8 +209,11 @@ impl MultibandDynamicsRuntime {
                 let c = if attacking { attack_c } else { release_c };
                 det.gain_db = c * det.gain_db + (1.0 - c) * target_db;
             }
-            let audible = self.mix[b].audible.advance();
-            let wet = self.mix[b].wet.advance();
+            let (audible, wet) = if apply_switches {
+                (self.mix[b].audible.advance(), self.mix[b].wet.advance())
+            } else {
+                (1., 1.)
+            };
             if audible == 0. {
                 continue;
             }
@@ -267,23 +270,36 @@ impl MultibandDynamicsRuntime {
         if frames.is_empty() {
             return;
         }
+        let settled = self
+            .mix
+            .iter()
+            .all(|m| m.wet.is_settled() && m.audible.is_settled());
         if self.quiescent
             && self.freq_low.is_settled()
             && self.freq_high.is_settled()
             && self.amount.is_settled()
             && self.output_gain.is_settled()
             && self.band_gains.iter().all(|s| s.is_settled())
-            && self
-                .mix
-                .iter()
-                .all(|m| m.wet.is_settled() && m.audible.is_settled())
+            && settled
             && frames.iter().all(|&f| f == [0.0; 2])
         {
             return;
         }
         self.quiescent = false;
-        for frame in frames {
-            self.process_frame(frame, bypassed);
+        // Keep six ramp reads and the audition math out of the usual signal path.
+        if settled
+            && self
+                .mix
+                .iter()
+                .all(|m| m.wet.value() == 1. && m.audible.value() == 1.)
+        {
+            for frame in frames {
+                self.process_frame(frame, bypassed, false);
+            }
+        } else {
+            for frame in frames {
+                self.process_frame(frame, bypassed, true);
+            }
         }
         self.flush_block_state();
     }
@@ -317,7 +333,7 @@ impl MultibandDynamicsRuntime {
                 self.apply_targets(next.effective());
                 self.controls.install(next);
             }
-            self.process_frame(frame, bypassed);
+            self.process_frame(frame, bypassed, true);
         }
         self.flush_block_state();
         Ok(())
