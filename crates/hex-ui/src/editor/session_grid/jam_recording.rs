@@ -248,7 +248,7 @@ impl EditorView {
         let take = match capture.resolve(&project) {
             Ok(take) => take,
             Err(error) => {
-                self.error = Some(format!("jam not recorded · {error}").into());
+                self.error = Some(format!("jam not recorded · {error}"));
                 return;
             }
         };
@@ -263,13 +263,12 @@ impl EditorView {
             };
             self.status = format!(
                 "jam covers {bars} · replaces {clips} · click ✓ to write it or × to discard"
-            )
-            .into();
+            );
             self.session_grid.jam.phase = Phase::Confirming(capture);
             return;
         }
         if self.enqueue(Request::Edit(take.command())) {
-            self.status = format!("jam recorded to {bars}").into();
+            self.status = format!("jam recorded to {bars}");
         } else {
             self.session_grid.jam.phase = Phase::Confirming(capture);
         }
