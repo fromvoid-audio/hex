@@ -16,7 +16,7 @@ use hex_project::{
 
 /// `authored` is what the control is set to in the project. When it changes
 /// under a playing scene, the control was moved by hand and wins.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PreparedRecall {
     Mixer {
         track: TrackId,
@@ -29,12 +29,12 @@ pub(crate) enum PreparedRecall {
         operation: NativeTransientOperation,
         authored: NativeTransientOperation,
         /// None for switches and choices, which cannot take steps in between.
-        travel: Option<EffectTravel>,
+        travel: Option<Box<EffectTravel>>,
     },
 }
 
 /// The normalized way from the project's value to the scene's.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EffectTravel {
     pub(crate) from: f32,
     pub(crate) to: f32,
@@ -46,14 +46,14 @@ type ParameterLaw = (ParameterDescriptor, ParameterNormalization);
 impl EffectTravel {
     /// The operation that sets `target` to `normalized`.
     pub(crate) fn operation(
-        self,
+        &self,
         target: DeviceAutomationTarget,
         normalized: f32,
     ) -> Option<NativeTransientOperation> {
         effect_operation(target, self.parameter, normalized).ok()
     }
 
-    fn scale(self) -> AutomationScale {
+    fn scale(&self) -> AutomationScale {
         self.parameter
             .map_or(AutomationScale::HOST_GAIN, |(descriptor, normalization)| {
                 AutomationScale::for_parameter(descriptor, normalization)
@@ -296,10 +296,12 @@ fn resolve(project: &Project, value: SceneRecallValue) -> Result<PreparedRecall,
         target: input,
         operation: effect_operation(target, law, value.value)?,
         authored: effect_operation(target, law, authored)?,
-        travel: continuous.then_some(EffectTravel {
-            from: authored,
-            to: value.value,
-            parameter: law,
+        travel: continuous.then(|| {
+            Box::new(EffectTravel {
+                from: authored,
+                to: value.value,
+                parameter: law,
+            })
         }),
     })
 }

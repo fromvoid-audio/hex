@@ -360,10 +360,11 @@ impl SessionPlayback {
                     PreparedRecall::Effect {
                         target,
                         operation,
-                        travel,
+                        ref travel,
                         ..
                     } => {
                         let between = travel
+                            .as_ref()
                             .filter(|_| step.is_some_and(|step| step.progress < 1.0))
                             .and_then(|travel| {
                                 travel.operation(target.target(), state.values[index])
