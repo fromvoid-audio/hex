@@ -18,6 +18,9 @@ pub(super) struct BandSettings {
     pub(super) attack_ms: f32,
     pub(super) release_ms: f32,
     pub(super) gain_db: f32,
+    pub(super) enabled: bool,
+    pub(super) solo: bool,
+    pub(super) mute: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +52,9 @@ impl Default for Settings {
                     attack_ms: 15.0,
                     release_ms: 200.0,
                     gain_db: 0.0,
+                    enabled: true,
+                    solo: false,
+                    mute: false,
                 },
                 BandSettings {
                     above_thresh_db: -12.0,
@@ -58,6 +64,9 @@ impl Default for Settings {
                     attack_ms: 10.0,
                     release_ms: 150.0,
                     gain_db: 0.0,
+                    enabled: true,
+                    solo: false,
+                    mute: false,
                 },
                 BandSettings {
                     above_thresh_db: -12.0,
@@ -67,6 +76,9 @@ impl Default for Settings {
                     attack_ms: 5.0,
                     release_ms: 100.0,
                     gain_db: 0.0,
+                    enabled: true,
+                    solo: false,
+                    mute: false,
                 },
             ],
         }
@@ -145,6 +157,30 @@ const fn log_float(
     )
 }
 
+const fn band_switch(
+    id: ParameterId,
+    label: &'static str,
+    default: bool,
+    read: fn(&Settings) -> bool,
+    write: fn(&mut Settings, bool),
+) -> Binding<Settings> {
+    Binding::boolean(
+        ParameterDescriptor {
+            id,
+            label: ParameterLabel::from_static(label),
+            kind: ParameterKind::Bool,
+            default: ParameterValue::Bool(default),
+            presentation: ParameterPresentation::Linear,
+        },
+        ParameterSemantics {
+            smoothing: ParameterSmoothing::DeviceManaged,
+            ..crate::parameter_binding::BOOLEAN_ENVELOPE
+        },
+        read,
+        write,
+    )
+}
+
 macro_rules! build_bindings {
     (
         global: [$($global:expr),* $(,)?],
@@ -161,7 +197,10 @@ macro_rules! build_bindings {
                     $below_ratio:path,
                     $attack:path,
                     $release:path,
-                    $gain:path
+                    $gain:path,
+                    $enabled:path,
+                    $solo:path,
+                    $mute:path
                 )
             ),* $(,)?
         ]
@@ -232,6 +271,15 @@ macro_rules! build_bindings {
                     |s| s.bands[$idx].gain_db,
                     |s, v| s.bands[$idx].gain_db = v,
                 ),
+            )*
+            // Appended after the complete v1 descriptor table.
+            $(
+                band_switch($enabled, concat!($prefix, " enabled"), true,
+                    |s| s.bands[$idx].enabled, |s,v| s.bands[$idx].enabled = v),
+                band_switch($solo, concat!($prefix, " solo"), false,
+                    |s| s.bands[$idx].solo, |s,v| s.bands[$idx].solo = v),
+                band_switch($mute, concat!($prefix, " mute"), false,
+                    |s| s.bands[$idx].mute, |s,v| s.bands[$idx].mute = v),
             )*
         ]
     };
@@ -316,7 +364,10 @@ pub(super) const BINDINGS: [Binding<Settings>; STATE_WORDS] = build_bindings!(
             parameter::LOW_BELOW_RATIO,
             parameter::LOW_ATTACK,
             parameter::LOW_RELEASE,
-            parameter::LOW_GAIN
+            parameter::LOW_GAIN,
+            parameter::LOW_ENABLED,
+            parameter::LOW_SOLO,
+            parameter::LOW_MUTE
         ),
         (
             1,
@@ -329,7 +380,10 @@ pub(super) const BINDINGS: [Binding<Settings>; STATE_WORDS] = build_bindings!(
             parameter::MID_BELOW_RATIO,
             parameter::MID_ATTACK,
             parameter::MID_RELEASE,
-            parameter::MID_GAIN
+            parameter::MID_GAIN,
+            parameter::MID_ENABLED,
+            parameter::MID_SOLO,
+            parameter::MID_MUTE
         ),
         (
             2,
@@ -342,7 +396,10 @@ pub(super) const BINDINGS: [Binding<Settings>; STATE_WORDS] = build_bindings!(
             parameter::HIGH_BELOW_RATIO,
             parameter::HIGH_ATTACK,
             parameter::HIGH_RELEASE,
-            parameter::HIGH_GAIN
+            parameter::HIGH_GAIN,
+            parameter::HIGH_ENABLED,
+            parameter::HIGH_SOLO,
+            parameter::HIGH_MUTE
         ),
     ]
 );
@@ -388,15 +445,17 @@ pub(super) fn decode(state: &NativeDeviceState) -> Result<Settings, DeviceContra
     if state.type_id() != MULTIBAND_DYNAMICS_TYPE_ID {
         return Err(DeviceContractError::WrongDeviceType);
     }
-    if state.state_version() != MULTIBAND_DYNAMICS_STATE_VERSION {
-        return Err(DeviceContractError::UnsupportedStateVersion);
-    }
+    let words = match state.state_version() {
+        1 => super::V1_WORDS,
+        MULTIBAND_DYNAMICS_STATE_VERSION => STATE_WORDS,
+        _ => return Err(DeviceContractError::UnsupportedStateVersion),
+    };
     let payload = state.payload();
-    if payload.len() != STATE_BYTES {
+    if payload.len() != words * size_of::<u32>() {
         return Err(DeviceContractError::MalformedState);
     }
     let mut settings = Settings::default();
-    for (index, binding) in BINDINGS.iter().enumerate() {
+    for (index, binding) in BINDINGS[..words].iter().enumerate() {
         let offset = index * 4;
         let word = u32::from_le_bytes([
             payload[offset],
@@ -407,7 +466,8 @@ pub(super) fn decode(state: &NativeDeviceState) -> Result<Settings, DeviceContra
         let value = match binding.descriptor.kind {
             ParameterKind::Float { .. } => ParameterValue::Float(f32::from_bits(word)),
             ParameterKind::Choice { .. } => ParameterValue::Choice(word),
-            ParameterKind::Bool => ParameterValue::Bool(word != 0),
+            ParameterKind::Bool if word <= 1 => ParameterValue::Bool(word == 1),
+            ParameterKind::Bool => return Err(DeviceContractError::MalformedState),
         };
         binding
             .descriptor

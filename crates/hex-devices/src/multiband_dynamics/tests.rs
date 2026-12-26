@@ -25,9 +25,236 @@ fn rms_tail(frames: &[StereoFrame], skip: usize) -> f64 {
 }
 
 #[test]
+fn muting_a_soloed_band_leaves_only_the_other_solos() {
+    let render = |ids: &[u32]| {
+        let definition = &MULTIBAND_DYNAMICS_DEFINITION;
+        let mut state = definition.default_state().unwrap();
+        for &id in ids {
+            state = definition
+                .patch_parameter(
+                    &state,
+                    ParameterId::from_static(id),
+                    ParameterValue::Bool(true),
+                )
+                .expect("the saved band switch must accept boolean changes");
+        }
+        let mut runtime = MultibandDynamicsDefinition::prepare_owned(&state, 48_000, &[])
+            .unwrap()
+            .create_runtime();
+        let mut frames = sine_block(830., 0.5, 1024, 48_000);
+        runtime.process_block(&mut frames, &EMPTY_DEVICE_RESOURCES);
+        frames
+    };
+    // Low solo and mute, mid solo. A muted solo never opens the other bands.
+    assert_eq!(render(&[29, 30, 32]), render(&[32]));
+    assert_eq!(render(&[29, 30]), vec![[0.; 2]; 1024]);
+    assert_ne!(render(&[29, 32]), render(&[32]));
+}
+
+#[test]
+fn disable_passes_the_untrimmed_band_and_all_three_solos_sum_to_the_original() {
+    let render = |params: &[(u32, ParameterValue)]| {
+        let definition = &MULTIBAND_DYNAMICS_DEFINITION;
+        let mut state = definition.default_state().unwrap();
+        for &(id, v) in params {
+            state = definition
+                .patch_parameter(&state, ParameterId::from_static(id), v)
+                .unwrap();
+        }
+        let mut rt = MultibandDynamicsDefinition::prepare_owned(&state, 48_000, &[])
+            .unwrap()
+            .create_runtime();
+        let mut input = vec![[0.; 2]; 512];
+        input[0] = [1., -0.5];
+        let meter = hex_lattice::DeviceMeter::default();
+        rt.process_block(&mut input, &EMPTY_DEVICE_RESOURCES);
+        rt.publish_meters(Some(&meter));
+        (input, meter.take_multiband())
+    };
+    use ParameterValue::{Bool, Float};
+    let (dry, _) = render(&[]);
+    let mut sum = vec![[0.; 2]; dry.len()];
+    for (band, first) in [7, 14, 21].into_iter().enumerate() {
+        let enabled = 28 + 3 * band as u32;
+        let solo = (enabled + 1, Bool(true));
+        let (reference, _) = render(&[solo]);
+        let (disabled, readings) = render(&[
+            solo,
+            (enabled, Bool(false)),
+            (first, Float(-60.)),
+            (first + 1, Float(12.)),
+            (first + 6, Float(-15.)),
+        ]);
+        assert_eq!(disabled, reference);
+        assert!(readings[band].level > 0.);
+        assert_eq!(readings[band].gain_db, 0.);
+        for (i, reading) in readings.iter().enumerate() {
+            if i != band {
+                assert_eq!(reading.level, 0.);
+            }
+        }
+        for (channels, data) in sum.iter_mut().zip(reference) {
+            for (dst, sample) in channels.iter_mut().zip(data) {
+                *dst += sample;
+            }
+        }
+    }
+    for (actual, expected) in sum.iter().flatten().zip(dry.iter().flatten()) {
+        // Each stem was rounded separately to f32 before summing.
+        assert!((actual - expected).abs() <= 2. * f32::EPSILON);
+    }
+}
+
+#[test]
+fn automated_mute_fades_to_exact_silence_across_block_boundaries() {
+    struct Mute(usize);
+    impl hex_lattice::NativeParameterAutomation for Mute {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            const { &[ParameterId::from_static(30)] }
+        }
+        fn value_at(&self, _: ParameterId, offset: usize) -> Option<ParameterValue> {
+            Some(ParameterValue::Bool((16..400).contains(&(self.0 + offset))))
+        }
+    }
+    let def = &MULTIBAND_DYNAMICS_DEFINITION;
+    let state = def
+        .patch_parameter(
+            &def.default_state().unwrap(),
+            ParameterId::from_static(29),
+            ParameterValue::Bool(true),
+        )
+        .unwrap();
+    let prep =
+        MultibandDynamicsDefinition::prepare_owned(&state, 48_000, &[ParameterId::from_static(30)])
+            .unwrap();
+    let render = |size| {
+        let mut rt = prep.create_runtime();
+        rt.process_block(&mut [[0.5; 2]; 2048], &EMPTY_DEVICE_RESOURCES);
+        let mut block = [[0.5; 2]; 800];
+        for (n, chunk) in block.chunks_mut(size).enumerate() {
+            rt.process_block_with_automation(chunk, None, &Mute(n * size), &EMPTY_DEVICE_RESOURCES)
+                .unwrap();
+        }
+        block
+    };
+    let frames = render(800);
+    assert_eq!(frames, render(37));
+    assert!(frames[16][0] > 0.49 && frames[16][0] < frames[15][0]);
+    assert!(frames[256..400].iter().all(|f| *f == [0.; 2]));
+    assert!(frames[400][0] > 0. && frames[400][0] < 0.01);
+    assert!(frames[700][0] > 0.49);
+}
+
+#[test]
+fn live_bypass_keeps_audio_and_finishes_a_fade_through_a_graph_handoff() {
+    let def = &MULTIBAND_DYNAMICS_DEFINITION;
+    let mut state = def.default_state().unwrap();
+    for (id, value) in [
+        (29, ParameterValue::Bool(true)),
+        (13, ParameterValue::Float(-18.)),
+    ] {
+        state = def
+            .patch_parameter(&state, ParameterId::from_static(id), value)
+            .unwrap();
+    }
+    let mut active = MultibandDynamicsDefinition::prepare_owned(&state, 48_000, &[])
+        .unwrap()
+        .create_runtime();
+    active.process_block(&mut [[0.5; 2]; 2048], &EMPTY_DEVICE_RESOURCES);
+    let bypassed = def
+        .patch_parameter(
+            &state,
+            ParameterId::from_static(28),
+            ParameterValue::Bool(false),
+        )
+        .unwrap();
+    let prep = MultibandDynamicsDefinition::prepare_owned(&bypassed, 48_000, &[]).unwrap();
+    let mut a = prep.create_runtime();
+    a.copy_history_from(active.as_ref());
+    let mut fade = [[0.5; 2]; 120];
+    a.process_block(&mut fade, &EMPTY_DEVICE_RESOURCES);
+    assert!(fade[0][0] > 0.06 && fade[0][0] < 0.07);
+    assert!(fade[119][0] > 0.2 && fade[119][0] < 0.4);
+    let mut b = prep.create_runtime();
+    b.copy_history_from(a.as_ref());
+    let mut tail_a = [[0.5; 2]; 120];
+    let mut tail_b = tail_a;
+    a.process_block(&mut tail_a, &EMPTY_DEVICE_RESOURCES);
+    b.process_block(&mut tail_b, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(tail_a, tail_b);
+    assert!(tail_b[119][0] > 0.49);
+}
+
+#[test]
+fn legacy_controls_migrate_exactly_and_switch_words_are_strict() {
+    // Historical descriptor order, with non-default values in all three bands.
+    let words: [f32; 27] = [
+        127.,
+        3000.,
+        f32::from_bits(1),
+        0.8,
+        1.5,
+        -2.,
+        -20.,
+        2.,
+        -48.,
+        3.,
+        12.,
+        225.,
+        1.,
+        -12.,
+        5.,
+        -40.,
+        1.5,
+        5.,
+        95.,
+        0.,
+        -6.,
+        1.,
+        -44.,
+        1.,
+        3.,
+        63.,
+        -1.,
+    ];
+    let bytes: Vec<_> = words.into_iter().flat_map(f32::to_le_bytes).collect();
+    let old = NativeDeviceState::new(MULTIBAND_DYNAMICS_TYPE_ID, 1, bytes.clone()).unwrap();
+    let definition = &MULTIBAND_DYNAMICS_DEFINITION;
+    let new = definition.migrate_state(&old).unwrap();
+    assert_eq!(new.state_version(), 2);
+    assert_eq!(&new.payload()[..108], bytes);
+    assert_eq!(old.payload(), bytes);
+    assert_eq!(definition.migrate_state(&new).unwrap(), new);
+    for id in 28..=36 {
+        assert_eq!(
+            definition
+                .read_parameter(&new, ParameterId::from_static(id))
+                .unwrap(),
+            ParameterValue::Bool((id - 28) % 3 == 0),
+        );
+        let mut bad = new.payload().to_vec();
+        bad[(id as usize - 1) * 4] = 2;
+        let invalid = NativeDeviceState::new(MULTIBAND_DYNAMICS_TYPE_ID, 2, bad).unwrap();
+        assert_eq!(
+            definition.migrate_state(&invalid),
+            Err(DeviceContractError::MalformedState)
+        );
+    }
+    let mut a = sine_block(400., 0.6, 1024, 48_000);
+    let mut b = a.clone();
+    for (s, out) in [(&old, &mut a), (&new, &mut b)] {
+        MultibandDynamicsDefinition::prepare_owned(s, 48_000, &[])
+            .unwrap()
+            .create_runtime()
+            .process_block(out, &EMPTY_DEVICE_RESOURCES);
+    }
+    assert_eq!(a, b);
+}
+
+#[test]
 fn codec_round_trips_and_rejects_malformed_or_unsupported_versions() {
     let default = MULTIBAND_DYNAMICS_DEFINITION.default_state().unwrap();
-    assert_eq!(default.state_version(), 1);
+    assert_eq!(default.state_version(), 2);
     assert_eq!(default.payload().len(), STATE_BYTES);
     assert_eq!(
         MULTIBAND_DYNAMICS_DEFINITION
@@ -52,7 +279,7 @@ fn codec_round_trips_and_rejects_malformed_or_unsupported_versions() {
 
     // Wrong version / truncated / NaN payloads must be explicitly refused.
     let future =
-        NativeDeviceState::new(MULTIBAND_DYNAMICS_TYPE_ID, 2, default.payload().to_vec()).unwrap();
+        NativeDeviceState::new(MULTIBAND_DYNAMICS_TYPE_ID, 3, default.payload().to_vec()).unwrap();
     assert_eq!(
         MULTIBAND_DYNAMICS_DEFINITION.migrate_state(&future),
         Err(DeviceContractError::UnsupportedStateVersion)
@@ -64,7 +291,7 @@ fn codec_round_trips_and_rejects_malformed_or_unsupported_versions() {
     );
     let mut nan_bytes = default.payload().to_vec();
     nan_bytes[0..4].copy_from_slice(&f32::NAN.to_bits().to_le_bytes());
-    let nan_state = NativeDeviceState::new(MULTIBAND_DYNAMICS_TYPE_ID, 1, nan_bytes).unwrap();
+    let nan_state = NativeDeviceState::new(MULTIBAND_DYNAMICS_TYPE_ID, 2, nan_bytes).unwrap();
     assert_eq!(
         MULTIBAND_DYNAMICS_DEFINITION.migrate_state(&nan_state),
         Err(DeviceContractError::MalformedState)
