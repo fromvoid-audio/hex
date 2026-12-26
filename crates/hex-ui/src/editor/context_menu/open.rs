@@ -629,6 +629,21 @@ impl EditorView {
             let generation = self.project_generation;
             let revision = state.revision;
             let linked = state.project.clip_alias(clip).is_some();
+            if let Some(looping) =
+                super::super::session_grid::console_clip_loops(&state.project, clip)
+                && let Some(menu) = &mut self.interaction.context_menu
+            {
+                menu.items.push(MenuItem {
+                    label: "loop",
+                    swatch: None,
+                    checked: looping,
+                    action: EditorContextAction::ConsoleClipLoop {
+                        generation,
+                        revision,
+                        clip,
+                    },
+                });
+            }
             let mut entries = vec![
                 (
                     "duplicate · d",

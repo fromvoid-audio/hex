@@ -131,6 +131,18 @@ fn duplicate_scene_copies_cells_with_fresh_ids_and_independent_sources() {
         ))
         .unwrap();
     let source_b = add_session_clip(&mut editor, track_b, source_scene, "bass source", beat(4));
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionMidiClipSource {
+                clip: source_b,
+                source_length: beat(4),
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: beat(4),
+                looping: false,
+            },
+        ))
+        .unwrap();
     let note_b = add_note(&mut editor, source_b, beat(1), beat(1), 48, 1, 108);
     editor
         .execute(Command::from(

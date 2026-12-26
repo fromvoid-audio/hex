@@ -1466,6 +1466,7 @@ fn stalled_current_window_does_not_prevent_candidate_cancellation() {
     finish(&mut retirement);
 }
 
+#[cfg(feature = "stream-test-support")]
 #[test]
 fn changed_source_during_playback_reports_fault_and_preserves_committed_audio() {
     let _serial = serial();
@@ -1476,8 +1477,13 @@ fn changed_source_during_playback_reports_fault_and_preserves_committed_audio() 
     let asset = project.assets().next().unwrap().id();
     let wav = stream_fixture::Wav::with_frames(8192);
     let definition = wav.definition(asset, 11);
-    #[cfg(feature = "stream-test-support")]
     let key = definition.key;
+    // Hold the next page until the file has changed. The worker could otherwise
+    // read it from the original file first.
+    let (gate, entered, release) = hex_stream::test_support::PageGate::new(hex_stream::PageKey {
+        source: key,
+        page_index: 1,
+    });
     let source_path = definition.path.clone();
     let original = std::fs::read(&source_path).unwrap();
     let mut owner = stream_fixture::owner_with_context(
@@ -1494,9 +1500,18 @@ fn changed_source_during_playback_reports_fault_and_preserves_committed_audio() 
         .configure_audio_candidate_publication(limits)
         .unwrap();
     control.configure_audio_candidate_streaming(3).unwrap();
+    let mut runtime = hex_stream::StreamRuntime::new_with_page_gate(
+        hex_stream::StreamConfig::with_pool_pages(4),
+        vec![definition],
+        gate,
+    )
+    .unwrap();
+    runtime
+        .wait_until_ready(std::time::Duration::from_secs(2))
+        .unwrap();
     let domain = control
         .register_audio_candidate_domain_with_readiness(
-            stream_fixture::pair(definition),
+            runtime.split().ok().unwrap(),
             hex_stream::StreamReadinessReservation {
                 extents_per_role: 3,
             },
@@ -1533,6 +1548,7 @@ fn changed_source_during_playback_reports_fault_and_preserves_committed_audio() 
     }
     assert_eq!(output, [[0.25; 2]; 256]);
     std::fs::write(&source_path, b"changed source bytes").unwrap();
+    release.send(()).unwrap();
     while control.status.position.load(Acquire) < 4096 {
         let measured = allocation_counter::measure(|| {
             data.owner_mut().unwrap().run(|c, _| {
@@ -1554,7 +1570,6 @@ fn changed_source_during_playback_reports_fault_and_preserves_committed_audio() 
     }
     // Make the first unavailable slice observe the real failure before it can
     // start a temporary buffering fade. Peeking leaves the receipt for render.
-    #[cfg(feature = "stream-test-support")]
     loop {
         let mut failure = None;
         data.owner_mut().unwrap().run(|callback, _| {
@@ -1577,6 +1592,9 @@ fn changed_source_during_playback_reports_fault_and_preserves_committed_audio() 
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
+    entered
+        .try_recv()
+        .expect("the held page was never requested");
 
     let mut held_frames = 0;
     let mut refused = false;
@@ -1599,7 +1617,6 @@ fn changed_source_during_playback_reports_fault_and_preserves_committed_audio() 
         );
         assert_page_fade(output, [0.25; 2], [0.0; 2], held_frames);
         refused |= control.status.stream_readiness_refused.load(Acquire);
-        #[cfg(feature = "stream-test-support")]
         assert!(
             refused,
             "the first held slice must consume the queued refusal"
