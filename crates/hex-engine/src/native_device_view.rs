@@ -252,7 +252,12 @@ pub fn native_device_parameter_for_class(
 pub fn native_effect_supports_spectrum(kind: DeviceTypeId) -> bool {
     matches!(
         hex_devices::effect_panel_type(kind).as_str(),
-        Ok("hex.eq" | "hex.filter")
+        Ok("hex.eq"
+            | "hex.filter"
+            | "hex.overdrive"
+            | "hex.delay"
+            | "hex.filter_delay"
+            | "hex.reverb")
     )
 }
 

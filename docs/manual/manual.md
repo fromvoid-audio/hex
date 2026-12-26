@@ -851,6 +851,11 @@ adds harmonics, from soft warmth to hard folding.
 choose which frequencies to distort. the curve shows the filter before
 distortion. read its level in db on the left.
 
+play a sound and watch **in** and **out** behind the curve. the dimmer trace
+shows the input. the brighter one shows the output after the mix control.
+both use a separate scale from −96 to 0 dbfs. raise **drive** and look for
+new peaks above the original notes.
+
 drag the diamond sideways to set **freq** or up to widen the band. the guides
 point to the center frequency below and **width** in octaves on the right.
 with modulation, the moving dot shows the live setting. the diamond stays at
@@ -1000,7 +1005,9 @@ changes pitch, shifts frequencies or ring modulates.
 
 ![the delay device.](devices/hex.delay.png){.device}
 
-echoes with separate times for left and right.
+echoes with separate times for left and right. the filter graph compares
+**in** with the whole **out** signal, including the dry sound. watch the
+repeats fade after the input stops.
 
 - **time**: in milliseconds, or in sixteenths with **sync**. **↔** joins both sides.
 - **feedback**: how many repeats.
@@ -1032,6 +1039,8 @@ each column is a separate delay. click **left**, **l+r** or **right** to switch 
 
 read the three coloured rows together to see when the echoes line up. the marks show the first second, up to 64 repeats per tap. their height estimates the level of each repeat. the matching curves below show which frequencies each tap lets through, even while playback is stopped.
 
+during playback, **in** and **out** compare the original sound with the mix of all three taps and the dry signal.
+
 - **time** sets the delay in milliseconds. **feedback** controls how much of each repeat comes back.
 - **freq** sets the centre of the band-pass filter. raise **filter q** to narrow the band.
 - **level** and **pan** place each tap in the stereo mix.
@@ -1041,7 +1050,8 @@ read the three coloured rows together to see when the echoes line up. the marks 
 
 ![the reverb device.](devices/hex.reverb.png){.device}
 
-places a sound in a room.
+places a sound in a room. the **input filter** graph shows the incoming
+spectrum behind the filter curve. use it to choose what excites the room.
 
 - **decay** and **size**: how long and how large.
 - **predelay**: the gap before the reverb.
