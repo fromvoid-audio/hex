@@ -90,6 +90,40 @@ fn terrain_wheel_focus_and_reset_leave_the_project_untouched(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn terrain_legend_follows_selection_but_freeze_holds_the_measured_tracks(cx: &mut TestAppContext) {
+    let (project, _, _, _) = audio_project();
+    let id = project.tracks()[0].id();
+    let (handle, editor) = editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1280.), px(800.)));
+    visual.run_until_parked();
+    click(&mut visual, "show-terrain");
+    let select = |tracks: &[hex_project::TrackId], visual: &mut VisualTestContext| {
+        editor.update(visual, |e, cx| {
+            e.tracks.selection.replace(tracks);
+            e.tick_project_spectrum(cx);
+            cx.notify();
+        });
+        visual.run_until_parked();
+    };
+    select(&[id], &mut visual);
+    assert!(visual.debug_bounds("terrain-selection").is_some());
+    click(&mut visual, "terrain-freeze");
+    select(&[], &mut visual);
+    assert!(visual.debug_bounds("terrain-selection").is_some());
+    click(&mut visual, "terrain-pop-out");
+    let other = cx.windows().into_iter().find(|h| *h != handle).unwrap();
+    let mut detached = VisualTestContext::from_window(other, cx);
+    detached.run_until_parked();
+    assert!(detached.debug_bounds("terrain-selection").is_some());
+    click(&mut detached, "terrain-freeze");
+    select(&[], &mut detached);
+    assert!(detached.debug_bounds("terrain-selection").is_none());
+    select(&[id], &mut detached);
+    assert!(detached.debug_bounds("terrain-selection").is_some());
+}
+
+#[gpui::test]
 fn terrain_pop_out_reuses_one_view_and_closes_with_its_editor(cx: &mut TestAppContext) {
     let (project, _, _, _) = audio_project();
     let (handle, editor) = editor_window(cx, project, Arc::default());

@@ -54,6 +54,9 @@ impl Pane {
     pub fn clear(&mut self, cx: &mut App) {
         self.surface.columns.clear();
         self.scroll = Scroll::default();
+        self.invalidate_picture(cx);
+    }
+    pub fn invalidate_picture(&mut self, cx: &mut App) {
         self.changed();
         self.cleared = self.revision;
         self.discard(cx);
@@ -244,6 +247,11 @@ impl Terrain {
                 {
                     let seconds = pic.start + frame as f64 * pic.hop;
                     label = format!("{name}    {seconds:.3} s   {hz:.2} hz   {db:.2} dbfs raw");
+                    if let Some(id) = pic.surface.track_at(t, f, pic.key.count)
+                        && let Some(track) = self.legend.iter().find(|t| t.id.value() == id)
+                    {
+                        label = format!("{} · {label}", track.name);
+                    }
                 }
             }
             let difference = if i == 1 {
@@ -267,7 +275,12 @@ impl Terrain {
                 let mut tick = |axis, at, text: String| {
                     let (left, top) = pic.raster.label(axis, at, w, h);
                     if left < 0.
-                        || top < 18.
+                        || top
+                            < if i == 1 && !self.legend.is_empty() {
+                                38.
+                            } else {
+                                18.
+                            }
                         || top > h - 11.
                         || (difference.is_some() && left < 200. && top > h - 28.)
                         || left > w - 38.
@@ -346,6 +359,47 @@ impl Terrain {
                     .debug_selector(move || selector.into())
                     .child(theme::text(message)),
             );
+        }
+        if i == 1 && !self.legend.is_empty() {
+            let mut strip = div()
+                .id("terrain-selection")
+                .debug_selector(|| "terrain-selection".into())
+                .absolute()
+                .left(px(8.))
+                .right(px(8.))
+                .top(px(18.))
+                .h(px(18.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .overflow_x_scroll()
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
+            for (index, track) in self.legend.iter().enumerate() {
+                let id = track.id.value();
+                strip = strip.child(
+                    div()
+                        .id(("terrain-track", index))
+                        .debug_selector(move || format!("terrain-track-{id}").into())
+                        .px(px(5.))
+                        .h(px(17.))
+                        .line_height(px(17.))
+                        .whitespace_nowrap()
+                        .flex_shrink_0()
+                        .bg(rgb(style.background))
+                        .text_color(rgb(track.color))
+                        .hover(move |s| s.bg(rgb(style.raised)))
+                        .on_hover(cx.listener(move |view, over: &bool, _, cx| {
+                            let pane = &mut view.panes[1];
+                            if *over || pane.surface.spotlight == Some(id) {
+                                pane.surface.spotlight = over.then_some(id);
+                                pane.changed();
+                                cx.notify();
+                            }
+                        }))
+                        .child(track.name.clone()),
+                );
+            }
+            area = area.child(strip);
         }
         area.child(
             div()
