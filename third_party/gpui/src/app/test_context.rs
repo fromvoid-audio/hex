@@ -28,6 +28,28 @@ pub struct TestAppContext {
     text_system: Arc<TextSystem>,
     fn_name: Option<&'static str>,
     on_quit: Rc<RefCell<Vec<Box<dyn FnOnce() + 'static>>>>,
+    _failure_teardown: Rc<FailureTeardown>,
+}
+
+/// Hex patch: `#[gpui::test]` only calls [`TestAppContext::quit`] after a test
+/// returns. A failed test would keep its windows, and every view in them, alive
+/// for the rest of the process. Shut the app down while the failure unwinds.
+struct FailureTeardown(Rc<AppCell>);
+
+impl Drop for FailureTeardown {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        // The original failure must stay observable: a second panic, or an app
+        // that is still borrowed, only leaves the cleanup incomplete.
+        let app = std::panic::AssertUnwindSafe(&self.0);
+        let _ = std::panic::catch_unwind(move || {
+            if let Ok(mut app) = app.try_borrow_mut() {
+                app.shutdown();
+            }
+        });
+    }
 }
 
 impl AppContext for TestAppContext {
@@ -148,8 +170,11 @@ impl TestAppContext {
         let http_client = http_client::FakeHttpClient::with_404_response();
         let text_system = Arc::new(TextSystem::new(platform.text_system()));
 
+        let app = App::new_app(platform.clone(), asset_source, http_client);
+
         Self {
-            app: App::new_app(platform.clone(), asset_source, http_client),
+            _failure_teardown: Rc::new(FailureTeardown(app.clone())),
+            app,
             background_executor,
             foreground_executor,
             dispatcher,

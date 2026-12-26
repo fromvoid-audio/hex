@@ -32,7 +32,7 @@ fn open_hosted_editor_window(
                         service,
                         Err("hosted playback subview test".into()),
                     );
-                    while view.service.try_event().is_ok() {}
+                    crate::test_wait::discard_initial_event(&view.service);
                     view.viewport = Some(Viewport::fit(TIMELINE_FRAMES));
                     view.state = Some(Arc::new(ViewState {
                         canonical_audio_source: None,

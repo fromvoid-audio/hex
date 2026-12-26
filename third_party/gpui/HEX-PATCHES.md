@@ -766,3 +766,10 @@ fallback elsewhere. `GPUIApplication` overrides `sendEvent:` to hand a key
 release made with Command down to its own window, because NSApplication drops it
 and a held key then looks pressed until something else ends it. Every other
 event goes to NSApplication unchanged. No workspace FFI or unsafe code is added.
+
+26 December failed-test teardown (test support). `#[gpui::test]` skips its
+teardown when a test panics, which kept the failed test's windows and views alive
+for the rest of the process. In Hex such a view can hold the one audio output, so
+every later test waited for it and failed as well. `TestAppContext` now shuts its
+app down when the last context is dropped by a panic. Tests that pass are
+unchanged. Confined to `src/app/test_context.rs`.
