@@ -138,9 +138,8 @@ fn tabs(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
     device: DeviceId,
-    model: &NativeDeviceView,
+    marked: &[bool; 43],
 ) -> (Page, Div) {
-    let marked = marked_parameters(view, device, model);
     let panel = view
         .device_panel
         .kiln_panels
@@ -236,7 +235,50 @@ pub(super) fn render_body(
         class: NativeDeviceClass::Effect,
         type_id: device_view.type_id,
     };
+    let marked = marked_parameters(view, device, device_view);
+    let mut value = |id: u32| {
+        let parameter = ParameterId::from_static(id);
+        device_view
+            .parameters
+            .iter()
+            .find(|p| p.descriptor.id == parameter)
+            .map(|p| effective_parameter_value(view, ParameterKey { device, parameter }, p.value))
+    };
+    let routing = value(1);
+    let listen = value(2);
+    let bands = routing == Some(ParameterValue::Choice(0));
+    let single = routing == Some(ParameterValue::Choice(5));
+    // An assigned feedback control can move the return even at a zero base.
+    let feedback_off = !marked[7] && value(7) == Some(ParameterValue::Float(0.));
+    let return_off = routing == Some(ParameterValue::Choice(4)) && feedback_off;
+    let split_key = [15, 25, 35]
+        .into_iter()
+        .take(if single { 1 } else { 3 })
+        .any(|id| matches!(value(id), Some(ParameterValue::Choice(1..=3))));
+    let filter_off = [14, 24, 34].map(|id| value(id) == Some(ParameterValue::Choice(0)));
+    let clean = [13, 23, 33].map(|id| value(id) == Some(ParameterValue::Choice(0)));
+    let mutes = [43, 44, 45].map(&mut value);
+    let soloing = matches!(listen, Some(ParameterValue::Choice(1..=3)));
+    let curves = [13, 23, 33].map(|n| {
+        if single && n != 13 {
+            return None;
+        }
+        let (
+            ParameterValue::Choice(kind),
+            ParameterValue::Float(master),
+            ParameterValue::Float(drive),
+            ParameterValue::Float(bias),
+        ) = (value(n)?, value(3)?, value(n + 3)?, value(n + 4)?)
+        else {
+            return None;
+        };
+        let points = hex_devices::kiln::transfer_curve(kind, master + drive, bias)?;
+        hex_widgets::curve_plot(points, style, hex_widgets::CurvePlotGrid::Centered)
+    });
     let lives = [13, 23, 33].map(|n| {
+        if single && n != 13 {
+            return None;
+        }
         live_shape::overlay(
             view,
             cx,
@@ -255,47 +297,53 @@ pub(super) fn render_body(
             },
         )
     });
-    let mut value = |id: u32| {
-        let parameter = ParameterId::from_static(id);
-        device_view
-            .parameters
-            .iter()
-            .find(|p| p.descriptor.id == parameter)
-            .map(|p| effective_parameter_value(view, ParameterKey { device, parameter }, p.value))
-    };
-    let routing = value(1);
-    let listen = value(2);
-    let bands = routing == Some(ParameterValue::Choice(0));
-    let single = routing == Some(ParameterValue::Choice(5));
-    let feedback_off = value(7) == Some(ParameterValue::Float(0.));
-    let filter_off = [14, 24, 34].map(|id| value(id) == Some(ParameterValue::Choice(0)));
-    let clean = [13, 23, 33].map(|id| value(id) == Some(ParameterValue::Choice(0)));
-    let mutes = [43, 44, 45].map(&mut value);
-    let soloing = matches!(listen, Some(ParameterValue::Choice(1..=3)));
-    let curves = [13, 23, 33].map(|n| {
-        let (
-            ParameterValue::Choice(kind),
-            ParameterValue::Float(master),
-            ParameterValue::Float(drive),
-            ParameterValue::Float(bias),
-        ) = (value(n)?, value(3)?, value(n + 3)?, value(n + 4)?)
-        else {
-            return None;
-        };
-        let points = hex_devices::kiln::transfer_curve(kind, master + drive, bias)?;
-        hex_widgets::curve_plot(points, style, hex_widgets::CurvePlotGrid::Centered)
-    });
-    let titles = match routing {
-        Some(ParameterValue::Choice(0)) => ["a · low", "b · mid", "c · high"],
-        Some(ParameterValue::Choice(1)) => ["a · first", "b · next", "c · last"],
-        Some(ParameterValue::Choice(2)) => ["a · path", "b · path", "c · path"],
-        Some(ParameterValue::Choice(3)) => ["a · mid", "b · side", "c · sum"],
-        Some(ParameterValue::Choice(4)) => ["a · input", "b · output", "c · return"],
-        Some(ParameterValue::Choice(5)) => ["a · single", "b · idle", "c · idle"],
-        _ => ["stage a", "stage b", "stage c"],
+    let (titles, path, help) = match routing {
+        Some(ParameterValue::Choice(0)) => (
+            ["a · low", "b · mid", "c · high"],
+            "a low + b mid + c high",
+            "split the signal at the two frequencies, shape each band and add them together.",
+        ),
+        Some(ParameterValue::Choice(1)) => (
+            ["a · first", "b · next", "c · last"],
+            "in → a → b → c → out",
+            "each stage drives the next. changing a also changes what b and c receive.",
+        ),
+        Some(ParameterValue::Choice(2)) => (
+            ["a · path", "b · path", "c · path"],
+            "(a + b + c) ÷ 3 → out",
+            "all three stages receive the same input. the output is their average.",
+        ),
+        Some(ParameterValue::Choice(3)) => (
+            ["a · mid", "b · side", "c · sum"],
+            "(a mid + b side) → c → out",
+            "a shapes the centre. b shapes the stereo difference. c shapes the reconstructed stereo signal.",
+        ),
+        Some(ParameterValue::Choice(4)) => (
+            [
+                "a · input",
+                "b · output",
+                if return_off {
+                    "c · return off"
+                } else {
+                    "c · return"
+                },
+            ],
+            "a → b → out  ·  b → c → b",
+            "b feeds the output. raise feedback to send b through c and back into b.",
+        ),
+        Some(ParameterValue::Choice(5)) => (
+            ["a · single", "b · idle", "c · idle"],
+            "in → a → out",
+            "only a processes audio. switch back to another route to use b and c with their saved settings.",
+        ),
+        _ => (
+            ["stage a", "stage b", "stage c"],
+            "unknown",
+            "choose a signal path.",
+        ),
     };
     let scope = super::device_meter::scope_view(view, device, cx);
-    let (page, edit_tabs) = tabs(view, cx, device, device_view);
+    let (page, edit_tabs) = tabs(view, cx, device, &marked);
     let [a, b, c, delta] = monitor::buttons(view, cx, device, device_view, listen, single);
     let caption = |label: &'static str| {
         div()
@@ -344,19 +392,46 @@ pub(super) fn render_body(
     let routing_panel = column()
         .child(
             row()
-                .child(field(1, Some("routing"), CompactSelector, None))
+                .id(("kiln-route", device.value()))
+                .w(px(236.))
+                .justify_between()
+                .child(caption("routing").text_color(rgb(style.text)))
+                .child(caption(path).text_color(rgb(style.accent)))
+                .tooltip(move |_, cx| {
+                    cx.new(|_| super::super::transport::MiniTooltip {
+                        kind: crate::tooltips::Kind::control("routing"),
+                        description: help.into(),
+                    })
+                    .into()
+                }),
+        )
+        .child(field(1, None, ControlPresentation::WideSegments { columns: 3 }, None))
+        .child(
+            row()
                 .child(field(
                     4,
                     Some(if bands { "low split" } else { "key low" }),
                     FilledSlider,
                     Some(Hertz),
-                ))
+                ).when(!bands && !split_key, |c| c.opacity(0.65)))
                 .child(field(
                     5,
                     Some(if bands { "high split" } else { "key high" }),
                     FilledSlider,
                     Some(Hertz),
-                )),
+                ).when(!bands && !split_key, |c| c.opacity(0.65)))
+                .child(
+                    rail_column().gap(px(2.)).items_center().w(px(64.))
+                        .id(("kiln-delta", device.value()))
+                        .child(caption("compare"))
+                        .child(delta)
+                        .tooltip(|_, cx| {
+                            cx.new(|_| super::super::transport::MiniTooltip {
+                                kind: crate::tooltips::Kind::control("delta"),
+                                description: "hear the processed signal minus the original. press again to return.".into(),
+                            }).into()
+                        }),
+                ),
         )
         .child(
             row()
@@ -370,14 +445,7 @@ pub(super) fn render_body(
                         .when(feedback_off, |c| c.opacity(0.65)),
                 ),
         )
-        .children(scope)
-        .child(
-            row()
-                .justify_center()
-                .gap(px(6.))
-                .child(delta)
-                .child(caption("processed minus dry")),
-        );
+        .children(scope);
     let master = column()
         .child(field(3, Some("main drive"), CompactDial, None))
         .child(
@@ -394,24 +462,45 @@ pub(super) fn render_body(
                 .child(field(11, Some("dry/wet"), FilledSlider, Some(Percent)))
                 .child(field(12, Some("output"), BipolarSlider, None)),
         );
-    let mut plots = row().h(px(112.));
-    let mut edits = row().h(px(56.));
+    // Single gives A the whole editing area. A carried solo on an idle
+    // stage would be silent, so keep its release button next to A's solo.
+    let mut solos = [a, b, c].map(Some);
+    let mut carried = match (single, listen) {
+        (true, Some(ParameterValue::Choice(2))) => Some(("b · idle", solos[1].take())),
+        (true, Some(ParameterValue::Choice(3))) => Some(("c · idle", solos[2].take())),
+        _ => None,
+    };
+    let mut plots = if single {
+        column().w(px(236.))
+    } else {
+        row().h(px(112.))
+    };
+    let mut edits = if single {
+        column().w(px(148.))
+    } else {
+        row().h(px(56.))
+    };
+    let plot_width = if single { 236. } else { 128. };
     for (i, (((title, curve), live), solo_button)) in titles
         .into_iter()
         .zip(curves)
         .zip(lives)
-        .zip([a, b, c])
+        .zip(solos)
+        .take(if single { 1 } else { 3 })
         .enumerate()
     {
         let n = 13 + i as u32 * 10;
         let solo = listen == Some(ParameterValue::Choice(i as u32 + 1));
-        let inactive = single && i != 0;
         let muted = bands && mutes[i] == Some(ParameterValue::Bool(true));
-        let unheard = if soloing { !solo } else { muted };
+        let unheard = if soloing {
+            !solo
+        } else {
+            muted || (return_off && i == 2)
+        };
         let graph = div()
             .id(ElementId::Name(format!("kiln-curve-{}-{i}", device.value()).into()))
-            .w(px(128.))
-            .h(px(80.))
+            .w(px(plot_width))
+            .h(px(if single { 154. } else { 80. }))
             .relative()
             .debug_selector(move || format!("kiln-curve-{}-{i}", device.value()))
             .tooltip(|_, cx| {
@@ -424,14 +513,18 @@ pub(super) fn render_body(
             .children(live);
         let heading =
             row()
-                .w(px(128.))
+                .w(px(plot_width))
                 .justify_between()
                 .child(
                     caption(title)
+                        .debug_selector(move || format!("kiln-stage-{}-{title}", device.value()))
                         .text_color(rgb(if solo { style.accent } else { style.text }))
                         .when(solo, |title| title.underline()),
                 )
-                .child(div().flex().gap(px(3.)).child(solo_button).when(
+                .when_some(carried.take(), |heading, (label, release)| {
+                    heading.child(row().w_auto().gap(px(4.)).child(caption(label)).children(release))
+                })
+                .child(div().flex().gap(px(3.)).children(solo_button).when(
                     bands && mutes[i].is_some(),
                     |buttons| {
                         buttons.child(
@@ -448,50 +541,62 @@ pub(super) fn render_body(
                 ));
         plots = plots.child(
             column()
-                .w(px(132.))
+                .w(px(if single { 236. } else { 132. }))
                 .child(heading)
                 .child(graph.when(unheard, |plot| plot.opacity(0.5)))
                 .child(
                     row()
                         .child(caption("shape"))
                         .child(field(n, None, CompactSelector, None)),
-                )
-                .when(inactive && !solo, |stage| stage.opacity(0.55)),
-        );
-        let group = match page {
-            Page::Drive => row()
-                .child(field(n + 3, Some("drive"), CompactDial, None))
-                .child(field(n + 4, Some("bias"), BipolarSlider, None)),
-            Page::Filter => row()
-                .child(
-                    field(n + 6, Some("cutoff"), CompactDial, Some(Hertz))
-                        .when(filter_off[i], |c| c.opacity(0.65)),
-                )
-                .child(
-                    column()
-                        .w(px(64.))
-                        .child(field(n + 1, Some("filter"), CompactSelector, None))
-                        .child(
-                            field(n + 7, Some("resonance"), FilledSlider, Some(Percent))
-                                .when(filter_off[i], |c| c.opacity(0.65)),
-                        ),
                 ),
-            Page::Motion => row()
-                .child(field(n + 2, Some("key"), CompactSelector, None))
-                .child(field(n + 5, Some("to drive"), BipolarSlider, None)),
-            Page::Balance => row()
-                .child(field(n + 8, Some("mix"), FilledSlider, Some(Percent)))
-                .child(field(n + 9, Some("level"), BipolarSlider, None)),
-        };
-        let bypassed = clean[i] && matches!(page, Page::Drive | Page::Motion);
-        edits = edits.child(
-            group
-                .w(px(132.))
-                .h_full()
-                .when(inactive || bypassed, |group| group.opacity(0.55)),
         );
+        for group_page in Page::ALL
+            .into_iter()
+            .filter(|target| single || *target == page)
+        {
+            let group = match group_page {
+                Page::Drive => row()
+                    .child(field(n + 3, Some("drive"), CompactDial, None))
+                    .child(field(n + 4, Some("bias"), BipolarSlider, None)),
+                Page::Filter => row()
+                    .child(
+                        field(n + 6, Some("cutoff"), CompactDial, Some(Hertz))
+                            .when(filter_off[i], |c| c.opacity(0.65)),
+                    )
+                    .child(
+                        column()
+                            .w(px(64.))
+                            .child(field(n + 1, Some("filter"), CompactSelector, None))
+                            .child(
+                                field(n + 7, Some("resonance"), FilledSlider, Some(Percent))
+                                    .when(filter_off[i], |c| c.opacity(0.65)),
+                            ),
+                    ),
+                Page::Motion => row()
+                    .child(field(n + 2, Some("key"), CompactSelector, None))
+                    .child(field(n + 5, Some("to drive"), BipolarSlider, None)),
+                Page::Balance => row()
+                    .child(field(n + 8, Some("mix"), FilledSlider, Some(Percent)))
+                    .child(field(n + 9, Some("level"), BipolarSlider, None)),
+            };
+            let bypassed = clean[i] && matches!(group_page, Page::Drive | Page::Motion);
+            let height = match group_page {
+                Page::Balance | Page::Motion if single => 28.,
+                _ => 56.,
+            };
+            edits = edits.child(
+                group
+                    .w(px(if single { 148. } else { 132. }))
+                    .h(px(height))
+                    .when(bypassed, |group| group.opacity(0.55)),
+            );
+        }
     }
-    let stages = column().child(plots).child(edit_tabs).child(edits);
+    let stages = if single {
+        row().h_full().child(plots).child(edits)
+    } else {
+        column().child(plots).child(edit_tabs).child(edits)
+    };
     crate::device_composition::body(active)
         .gap(px(GAP))
         .py(px(2.))

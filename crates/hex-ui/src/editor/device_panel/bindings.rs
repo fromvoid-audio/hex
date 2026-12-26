@@ -301,6 +301,7 @@ pub(super) enum ControlPresentation {
     CompactConfirmSelector,
     CompactWideSelector,
     CompactSegments { columns: usize },
+    WideSegments { columns: usize },
 }
 
 #[derive(Clone, Copy, Default)]
@@ -681,10 +682,19 @@ pub(super) fn render_parameter(
                 ControlPresentation::CompactSelector
                 | ControlPresentation::CompactConfirmSelector => (64.0, 14.0),
                 ControlPresentation::CompactWideSelector => (120.0, 14.0),
-                ControlPresentation::CompactSegments { columns } => (
-                    64.0,
-                    values.len().div_ceil(columns.max(1)) as f32 * 16.0 - 2.0,
-                ),
+                ControlPresentation::CompactSegments { columns }
+                | ControlPresentation::WideSegments { columns } => {
+                    let width = if matches!(presentation, ControlPresentation::WideSegments { .. })
+                    {
+                        236.0
+                    } else {
+                        64.0
+                    };
+                    (
+                        width,
+                        values.len().div_ceil(columns.max(1)) as f32 * 16.0 - 2.0,
+                    )
+                }
                 _ => (136.0, 22.0),
             };
             div().w(px(width)).h(px(height)).child(entity.clone())

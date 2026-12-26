@@ -188,6 +188,77 @@ fn kiln_edit_views_leave_solo_and_mute_alone_and_delta_is_undoable(cx: &mut Test
 }
 
 #[gpui::test]
+fn kiln_routing_switches_the_signal_path_and_keeps_stage_edits(cx: &mut TestAppContext) {
+    let (service, state, track, device) =
+        actor_native_effect_fixture(hex_devices::kiln::KILN_TYPE_ID);
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1440.), px(900.)));
+    visual.run_until_parked();
+    let id = device.value();
+    let routing = hex_lattice_contract::ParameterId::from_static(1);
+    let mute = hex_lattice_contract::ParameterId::from_static(45);
+    press(&mut visual, format!("kiln-filter-{id}"));
+    press(&mut visual, format!("device-{id}-parameter-45"));
+    pump_until(&editor, cx, |view| {
+        parameter_value(view.state.as_ref().unwrap(), track, device, mute)
+            == ParameterValue::Bool(true)
+    });
+    visual.run_until_parked();
+    for (mode, role) in [
+        (1, "last"),
+        (2, "path"),
+        (3, "sum"),
+        (4, "return off"),
+        (5, "single"),
+        (0, "high"),
+    ] {
+        press(
+            &mut visual,
+            format!("device-{id}-parameter-1-option-{mode}"),
+        );
+        pump_until(&editor, cx, |view| {
+            parameter_value(view.state.as_ref().unwrap(), track, device, routing)
+                == ParameterValue::Choice(mode)
+        });
+        visual.run_until_parked();
+        let mut bounds = |key: String| visual.debug_bounds(Box::leak(key.into_boxed_str()));
+        let stage = if mode == 5 { "a" } else { "c" };
+        assert!(bounds(format!("kiln-stage-{id}-{stage} · {role}")).is_some());
+        assert_eq!(
+            bounds(format!("device-{id}-parameter-45")).is_some(),
+            mode == 0
+        );
+        assert_eq!(bounds(format!("kiln-curve-{id}-2")).is_none(), mode == 5);
+        if mode == 5 {
+            assert!(bounds(format!("kiln-curve-{id}-0")).unwrap().size.width > px(220.));
+            for parameter in 13..=42 {
+                assert_eq!(
+                    bounds(format!("device-{id}-parameter-{parameter}")).is_some(),
+                    parameter < 23
+                );
+            }
+        } else {
+            assert!(
+                bounds(format!("device-{id}-parameter-39")).is_some(),
+                "filter view retained"
+            );
+        }
+    }
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            parameter_value(view.state.as_ref().unwrap(), track, device, mute),
+            ParameterValue::Bool(true)
+        );
+    });
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        parameter_value(view.state.as_ref().unwrap(), track, device, routing)
+            == ParameterValue::Choice(5)
+    });
+}
+
+#[gpui::test]
 fn kiln_single_mode_hides_band_mutes_and_lets_you_release_an_existing_solo(
     cx: &mut TestAppContext,
 ) {
@@ -431,7 +502,8 @@ fn kiln_all_controls_fit_on_track_and_return_cards(cx: &mut TestAppContext) {
                 // Numeric fields keep their full 18 px drag target.
                 let (width, height) = match parameter {
                     43..=45 => (31., 14.),
-                    1 | 13..=15 | 23..=25 | 33..=35 => (64., 12.),
+                    1 => (230., 30.),
+                    13..=15 | 23..=25 | 33..=35 => (64., 12.),
                     3 | 16 | 19 | 26 | 29 | 36 | 39 => (
                         hex_widgets::COMPACT_DIAL_WIDTH,
                         hex_widgets::COMPACT_DIAL_HEIGHT,

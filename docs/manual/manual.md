@@ -838,7 +838,16 @@ gritty stereo drive on one dial.
 
 ![the kiln device.](devices/hex.kiln.png){.device}
 
-three saturation stages that can work on separate bands or feed each other.
+choose **routing** at the top left. follow the path above the buttons and
+the stage names above the curves. switching routes keeps your settings.
+
+- **bands** splits the input into lows, mids and highs for a, b and c.
+- **serial** sends a into b, then b into c. driving a harder changes what both later stages receive.
+- **parallel** sends the same input to all three stages and averages their outputs.
+- **mid/side** sends the centre to a and the stereo difference to b. c shapes the combined stereo signal.
+- **loop** sends a into b. b feeds the output. raise **feedback** to hear c feed back into b.
+- **single** enlarges a’s curve and shows all its controls. b and c sit out.
+
 the display on the left compares input and output peaks over two seconds.
 turn **drive** or adjust **bias** to see how each shaper bends the signal away
 from the dashed diagonal. the diagonal means equal input and output.
@@ -852,9 +861,9 @@ settings, automation or modulation. use left and right when the tabs have focus.
 - **motion** uses the dry **key** signal to move drive. try **attack** and a negative amount to keep the attack cleaner.
 - **balance** blends each stage with its own input, then sets its level.
 
-**routing** sets how the stages connect. in **bands**, the splits divide
-the signal into lows, mids and highs. in other modes they set the bands
-for the motion keys. **tune** and **damping** shape the feedback repeats.
+**low split** and **high split** set the band edges. outside **bands**,
+they only affect motion keyed to low, mid or high. **tune** and
+**damping** shape the feedback repeats.
 
 in **bands**, press **mute** above a curve to leave that band out of the
 wet mix. try muting the lows to hear what the mids and highs contribute.

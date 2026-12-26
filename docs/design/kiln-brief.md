@@ -2,18 +2,21 @@
 
 Kiln is a native effect for producers shaping the attack, body and stereo image
 of a sound. It follows the [Hex overview](../../README.md) and
-[shared device host](device-host-brief.md). Keep the three stages visible
-together so a musician can compare settings while a loop plays.
+[shared device host](device-host-brief.md). Show the signal path first so
+a musician can choose what to shape, then compare active stages while a loop plays.
 
 ## Working from left to right
 
-Choose the signal path, set the two splits and push the shared drive. Bands
+Put all six routings within one click. Show the selected path above them
+and name each stage by its role. Bands
 assigns A, B and C to lows, mids and highs. Serial chains them, parallel
 averages them, and mid/side sends the centre and difference through A and B
 before processing the reconstructed stereo signal with C. Loop puts C in
-the return path around B. Single uses just A.
+the return path around B. Dim C when the return is off unless the user solos
+it. Single gives A a larger graph and shows all of A’s controls at once.
+Preserve the other stages and the selected tab when the routing changes.
 
-Keep the stage names, shape menus and graphs in place. The selected tab
+In the three-stage routes, keep the shape menus and graphs in place. The selected tab
 changes the controls below all three graphs together. Drive pairs drive and
 bias. Filter groups type, cutoff and resonance. Motion pairs the dry key with
 its signed effect on drive. Balance pairs the local blend and level. Remember
@@ -26,8 +29,8 @@ muted one. A second press restores the previous set of audible bands. Mute
 removes just that band from the wet sum with a 2 ms fade. It leaves the
 stage level, feedback send and dry path alone. Dim the curves of unheard
 bands. Keep a selected solo available to release after routing changes.
-Outside Bands, name each stage for its role and hide Mute. The splits
-still define the low, mid and high keys for motion. Older signed Kilns
+Outside Bands, hide Mute. The splits still define the low, mid and high
+keys for motion. Dim them until a stage selects a band key. Older signed Kilns
 without mute parameters show Solo alone.
 
 The shared display compares input and output peaks over the last two seconds
