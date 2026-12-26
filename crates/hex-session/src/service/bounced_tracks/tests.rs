@@ -194,6 +194,84 @@ fn last_audio(event: &Event, track: TrackId) -> Vec<u8> {
 }
 
 #[test]
+fn bounce_and_mute_keeps_the_edited_original_when_its_source_has_a_high_id() {
+    let dir = TestDir::new();
+    let service = service(&dir);
+    for _ in 0..8 {
+        edit(
+            &service,
+            TrackCommand::AddTrack {
+                name: "other".into(),
+            },
+        );
+    }
+    let wav = dir.0.join("take.wav");
+    fs::write(&wav, wav_mono(&[8_192; 4_096])).unwrap();
+    let imported = run(&service, Request::Import(wav));
+    let row = imported
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| !t.clips().is_empty())
+        .unwrap();
+    let track = row.id();
+    let clip = row.clips()[0].id();
+    edit(
+        &service,
+        hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation: hex_project::AudioEventEdit::SetPitch {
+                path: vec![1],
+                cents: 100,
+            },
+        },
+    );
+    let saved = save_as(&service, dir.0.join("Song.hex"));
+    let root = saved.parent().unwrap();
+    let before = run(&service, Request::SaveCurrent);
+    let source = before.state.project.clip(clip).unwrap();
+    assert!(source.has_retained_audio_roots());
+    let bounced = run(
+        &service,
+        Request::BounceArrangement {
+            project_generation: generation(&before),
+            revision: before.state.revision,
+            target: BounceTarget::Clips(vec![clip]),
+            in_place: false,
+            adoption: BounceAdoption::NewTracksMutingSources,
+            control: ExportControl::default(),
+        },
+    );
+    let Some(Created::Clips { first, .. }) = bounced.created else {
+        panic!("printed clip");
+    };
+    let project = &bounced.state.project;
+    assert!(!project.clip(clip).unwrap().active());
+    let printed = project.clip(first).unwrap();
+    assert_eq!(printed.start(), source.start());
+    assert!(printed.duration() >= source.duration());
+    let names = stored(root);
+    assert_eq!(names.len(), 1);
+    let original = hex_storage::load(root.join(FOLDER).join(&names[0])).unwrap();
+    let retained = &original.tracks()[0].clips()[0];
+    assert!(retained.active() && retained.has_retained_audio_roots());
+    assert_eq!(retained.duration(), source.duration());
+    let undone = run(&service, Request::Undo);
+    assert_eq!(
+        undone.state.project.track(track),
+        before.state.project.track(track)
+    );
+    assert!(undone.state.project.clip(first).is_none());
+    let redone = run(&service, Request::Redo);
+    assert_eq!(redone.state.project.tracks(), project.tracks());
+    run(&service, Request::SaveCurrent);
+    let reopened = hex_storage::load(&saved).unwrap();
+    assert!(!reopened.clip(clip).unwrap().active());
+    assert!(reopened.clip(first).unwrap().active());
+}
+
+#[test]
 fn a_bounced_track_comes_back_from_the_project_folder_and_sounds_the_same() {
     let dir = TestDir::new();
     let service = service(&dir);

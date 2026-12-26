@@ -36,6 +36,6 @@ pub use insight::{
 };
 pub(crate) use selection::ProjectSelectionMailbox;
 pub use selection::{ProjectSelection, PublishedProjectSpectrum};
-pub use terrain::TerrainTap;
+pub use terrain::{TerrainLayers, TerrainTap};
 pub(super) use worker::constructor_storage_quote;
 pub(crate) use worker::{ProjectWorker, channel};

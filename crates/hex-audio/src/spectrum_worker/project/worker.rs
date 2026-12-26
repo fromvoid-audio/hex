@@ -48,7 +48,7 @@ impl ProjectWorker {
                 if self.core.captured_at.is_some() {
                     // Only accepted layer zero, before any audition routing.
                     self.results.terrain.push(
-                        packet.selection.generation,
+                        &packet.selection,
                         packet.sequence,
                         &packet.samples[..packet.frames],
                     );
@@ -64,6 +64,15 @@ impl ProjectWorker {
         let pending = self.core.pending.is_some();
         let mut analyzed = false;
         if let Some(result) = self.core.analyze_if_due(now) {
+            if let Some(sequence) = self.core.sequence {
+                self.results.terrain.publish(
+                    sequence,
+                    &result.selection,
+                    &result.frames,
+                    &self.core.route_delays,
+                    self.core.main_latency_frames,
+                );
+            }
             *self
                 .results
                 .latest
