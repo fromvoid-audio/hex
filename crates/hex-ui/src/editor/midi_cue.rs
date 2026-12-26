@@ -1,13 +1,21 @@
 //! Ruler cue dispatch uses the existing Arrangement seek or accepted Session
 //! route command. It never edits source start or paints an optimistic playhead.
 use super::EditorView;
-use hex_audio::prepared::SessionRouteOwner;
+use hex_audio::prepared::{SessionRouteOwner, SessionRouteSnapshot};
 use hex_engine::SessionPlaybackCommand;
 use hex_project::{BeatTime, ClipId, SessionCellContent};
 
 mod timing;
 pub(super) use timing::arrangement_elapsed;
 use timing::{arrangement_destination, arrangement_source_beat};
+
+/// Where the Session clock is, with the routes it applies to.
+#[derive(Clone, Copy)]
+pub(super) struct PerformancePosition {
+    pub(super) snapshot: SessionRouteSnapshot,
+    pub(super) frame: u64,
+    pub(super) beat: BeatTime,
+}
 
 impl EditorView {
     pub(super) fn midi_editor_cursor_play_start(&self) -> Option<u64> {
@@ -99,18 +107,40 @@ impl EditorView {
 }
 
 impl EditorView {
-    /// Only accepted, revision-bound playback state supplies this cursor. The
-    /// insertion cursor and persisted source-start marker keep their own state.
-    pub(super) fn midi_playhead_source_beat(&self) -> Option<u64> {
+    /// The audible Session clock, or `None` unless the callback plays exactly
+    /// the displayed project.
+    pub(super) fn performance_position(&self) -> Option<PerformancePosition> {
+        use std::sync::atomic::Ordering::Acquire;
+        let audible = self.audio_pub.audible_playback.as_ref()?;
+        let status = self.audio.as_ref()?.control.status()?;
+        let snapshot = self.accepted_session_routes()?;
+        let frame = status.performance_frame.load(Acquire);
+        let beat = match &audible.observation {
+            Some(observation) => observation
+                .activity()
+                .performance_beat_at(frame, snapshot.clock_anchor)
+                .ok()?,
+            None => audible
+                .prepared_revision
+                .as_ref()?
+                .midi_performance_beat_at(frame, snapshot.clock_anchor)
+                .ok()?,
+        };
+        // A publication can change during scalar reads; never map a frame
+        // through another compiled revision's clock.
+        (status.applied_revision.load(Acquire) == audible.audio_revision).then_some(
+            PerformancePosition {
+                snapshot,
+                frame,
+                beat,
+            },
+        )
+    }
+
+    fn accepted_session_routes(&self) -> Option<SessionRouteSnapshot> {
         use std::sync::atomic::Ordering::Acquire;
         let state = self.state.as_ref()?;
-        let clip = self.detail_clip_id()?;
         let audible = self.audio_pub.audible_playback.as_ref()?;
-        if audible.project_generation != self.project_generation
-            || audible.state.revision != state.revision
-        {
-            return None;
-        }
         let audio = self.audio.as_ref()?;
         let status = audio.control.status()?;
         if status.applied_revision.load(Acquire) != audible.audio_revision
@@ -120,16 +150,27 @@ impl EditorView {
         {
             return None;
         }
-        let snapshot = self.session_grid.routes.matching_snapshot(
+        self.session_grid.routes.matching_snapshot(
             audio.control.output_identity()?,
             Some((
                 audible.audio_revision,
-                state.revision,
-                self.project_generation,
+                audible.state.revision,
+                audible.project_generation,
             )),
             state.revision,
             self.project_generation,
-        )?;
+        )
+    }
+
+    /// Only accepted, revision-bound playback state supplies this cursor. The
+    /// insertion cursor and persisted source-start marker keep their own state.
+    pub(super) fn midi_playhead_source_beat(&self) -> Option<u64> {
+        use std::sync::atomic::Ordering::Acquire;
+        let state = self.state.as_ref()?;
+        let clip = self.detail_clip_id()?;
+        let audible = self.audio_pub.audible_playback.as_ref()?;
+        let status = self.audio.as_ref()?.control.status()?;
+        let snapshot = self.accepted_session_routes()?;
         let track = state.project.track(self.selected_track?)?;
         let placement = track.midi_clips().iter().find(|item| item.id() == clip);
         let (source, offset) = if let Some(placement) = placement {
@@ -176,19 +217,9 @@ impl EditorView {
             {
                 return None;
             }
-            let frame = status.performance_frame.load(Acquire);
-            let beat = match &audible.observation {
-                Some(observation) => observation
-                    .activity()
-                    .performance_beat_at(frame, snapshot.clock_anchor)
-                    .ok()?,
-                None => audible
-                    .prepared_revision
-                    .as_ref()?
-                    .midi_performance_beat_at(frame, snapshot.clock_anchor)
-                    .ok()?,
-            };
-            let elapsed = route.active_origin?.elapsed_at(beat)?;
+            let elapsed = route
+                .active_origin?
+                .elapsed_at(self.performance_position()?.beat)?;
             let playback = source
                 .playback_for_duration(BeatTime::from_raw(1))
                 .and_then(|playback| playback.with_playback_offset(offset))
