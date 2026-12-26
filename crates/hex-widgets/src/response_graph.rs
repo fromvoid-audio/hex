@@ -72,6 +72,7 @@ pub struct ResponseGraph {
     references: std::sync::Arc<[ResponseGraphReference]>,
     style: ControlStyle,
     analyzer_style: Option<ResponseGraphAnalyzerStyle>,
+    listening_ranges: Vec<[f32; 2]>,
     center_fill: bool,
     axes: Option<ResponseGraphAxes>,
     axis_label_widths: Option<(gpui::Font, Vec<f32>)>,

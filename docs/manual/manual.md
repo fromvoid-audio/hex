@@ -692,6 +692,8 @@ level and stereo tools.
 
 a parametric equalizer with up to 64 bands.
 
+when you listen to selected frequencies in insight, the eq graph highlights those ranges and dims the rest. you can still edit every band. choose **full** in insight to hear the whole mix again.
+
 - double-click the graph to add a band. double-click a band to remove it.
 - drag a band for frequency and gain. scroll over it to change its width, or `shift`-scroll over a cut to change its slope.
 - bands can be **bell**, **low shelf**, **high shelf**, **low cut**, **high cut** or **notch**.
@@ -739,13 +741,13 @@ drag the dot on the curve to set **threshold**. the shaded area shows how much t
 
 ![the multiband dynamics device.](devices/hex.multiband_dynamics.png){.device}
 
-compresses and expands three frequency bands separately.
+control the high, mid and low bands independently. **hi split** and **lo split** set where the bands meet. **detector** chooses between following peaks and the average level.
 
-- **freq low** and **freq high**: where the bands meet.
-- **above** threshold and ratio: turn loud parts down.
-- **below** threshold and ratio: bring quiet parts up.
-- **attack**, **release** and **gain** for each band.
-- **amount** and **time** scale the whole effect.
+- drag either bracket sideways to set its threshold. drag up or down in the shaded area on the left to lift quiet sounds or on the right to reduce loud sounds. click a value to type it.
+- the thin marker follows the detected level. the fading bars show where it has been recently. the blue line and signed number show the change in gain before the band's **gain** control.
+- **s** solos a band. solo several to hear them together. **m** silences a band even when soloed. **other solo** means another band is soloed.
+- click the lit **on** button to bypass the band's dynamics and gain. you still hear that frequency range. click again to restore your settings.
+- **attack** and **release** set how quickly each band responds and recovers. **amount** scales the dynamics, **time ×** scales all attack and release times, and **out** sets the final level.
 
 ## gate
 

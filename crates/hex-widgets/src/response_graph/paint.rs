@@ -153,6 +153,7 @@ impl gpui::Render for ResponseGraph {
                                     input_analyzer: graph.model.input_analyzer.as_deref(),
                                     analyzer_peak: effective.peak,
                                     analyzer_style: effective.style,
+                                    listening_ranges: &graph.listening_ranges,
                                     nodes: &graph.model.nodes,
                                     live: graph.live.as_ref(),
                                     highlights: &graph.highlights,
@@ -198,6 +199,7 @@ struct PaintGraphSpec<'a> {
     input_analyzer: Option<&'a [[f32; 2]]>,
     analyzer_peak: Option<&'a [[f32; 2]]>,
     analyzer_style: ResponseGraphAnalyzerStyle,
+    listening_ranges: &'a [[f32; 2]],
     nodes: &'a [ResponseGraphNode],
     live: Option<&'a ResponseGraphLive>,
     highlights: &'a (Vec<u32>, u32),
@@ -219,6 +221,7 @@ fn paint_graph(spec: PaintGraphSpec<'_>, window: &mut Window) {
         input_analyzer,
         analyzer_peak,
         analyzer_style,
+        listening_ranges,
         nodes,
         live,
         highlights: (highlighted, highlight),
@@ -267,6 +270,15 @@ fn paint_graph(spec: PaintGraphSpec<'_>, window: &mut Window) {
     }
     spectrum_painter::paint(plot, spectra.clone(), SpectrumPass::Peak, window);
     spectrum_painter::paint(plot, spectra, SpectrumPass::Trace, window);
+    if !listening_ranges.is_empty() {
+        spectrum_painter::paint_passbands(
+            plot,
+            listening_ranges,
+            listening_ranges.iter().flatten().copied(),
+            rgb(style.accent).into(),
+            window,
+        );
+    }
     for (path, color) in &static_paths.references {
         window.paint_path(path.clone(), *color);
     }

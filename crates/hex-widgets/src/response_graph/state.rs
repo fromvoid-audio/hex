@@ -21,6 +21,7 @@ impl ResponseGraph {
             references: std::sync::Arc::from([]),
             style,
             analyzer_style: None,
+            listening_ranges: Vec::new(),
             center_fill: false,
             axes: None,
             axis_label_widths: None,
@@ -82,6 +83,23 @@ impl ResponseGraph {
     pub fn plot_bounds(&self) -> Option<Bounds<Pixels>> {
         self.bounds
             .map(|bounds| axes::plot_bounds(bounds, self.axes.is_some()))
+    }
+
+    /// Shade ordered normalized frequency ranges without changing curves or input.
+    /// An empty list clears the overlay. A range clipped to one edge may be empty.
+    pub fn set_listening_ranges(
+        &mut self,
+        ranges: Vec<[f32; 2]>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        if !spectrum_painter::valid_passbands(&ranges) {
+            return Err("invalid listening ranges");
+        }
+        if self.listening_ranges != ranges {
+            self.listening_ranges = ranges;
+            cx.notify();
+        }
+        Ok(())
     }
 
     /// Shade the authored primary response to the midpoint on bipolar displays.

@@ -2,7 +2,7 @@
 use super::*;
 
 impl EditorView {
-    pub(super) fn spectrum_monitor_band(&self) -> Option<MonitorSelection> {
+    pub(in crate::editor) fn spectrum_monitor_band(&self) -> Option<MonitorSelection> {
         self.audio
             .as_ref()?
             .control

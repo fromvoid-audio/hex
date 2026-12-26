@@ -1,10 +1,11 @@
 //! Only the live layer repaints on playback ticks.
-use super::{BASELINE, LANE, ROW, position};
+use super::{BASELINE, BandState, LANE, ROW, position};
 use gpui::{div, prelude::*, px, rgb};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(in crate::editor::device_panel) struct Meters {
+    states: [BandState; 3],
     bands: [Option<Sample>; 3],
     trails: [Trail; 3],
 }
@@ -64,6 +65,22 @@ impl Trail {
 }
 
 impl Meters {
+    pub(in crate::editor::device_panel) fn set_states(&mut self, states: [BandState; 3]) -> bool {
+        if self.states == states {
+            return false;
+        }
+        for (index, &state) in states.iter().enumerate() {
+            if self.states[index] != state {
+                self.bands[index] = None;
+                if matches!(state, BandState::Muted | BandState::Excluded) {
+                    self.trails[index] = Trail::default();
+                }
+            }
+        }
+        self.states = states;
+        true
+    }
+
     pub(in crate::editor::device_panel) fn record(
         &mut self,
         now: Instant,
@@ -74,14 +91,25 @@ impl Meters {
             let changed = self.bands.iter().any(Option::is_some)
                 || self.trails.iter().any(|trail| trail.updated.is_some());
             if changed {
-                *self = Self::default();
+                self.bands = [None; 3];
+                self.trails = Default::default();
             }
             return changed;
         }
         let mut changed = false;
-        for ((band, trail), (level, gain)) in
-            self.bands.iter_mut().zip(&mut self.trails).zip(readings)
+        for (((band, trail), state), (level, gain)) in self
+            .bands
+            .iter_mut()
+            .zip(&mut self.trails)
+            .zip(self.states)
+            .zip(readings)
         {
+            // Don't resurrect a stale hit from a block drained during a switch fade.
+            let gain = match state {
+                BandState::Active => gain,
+                BandState::Bypassed => 0.,
+                BandState::Muted | BandState::Excluded => continue,
+            };
             let before = *band;
             let mut input = None;
             if level.is_finite() && level > 0.0001 && gain.is_finite() {
@@ -124,6 +152,7 @@ impl gpui::Render for Meters {
         );
         let mut layer = div().absolute().inset_0();
         for (row, (band, trail)) in self.bands.iter().zip(&self.trails).rev().enumerate() {
+            let state = self.states[2 - row];
             let top = ROW * row as f32;
             let y = top + BASELINE;
             if trail.updated.is_some() {
@@ -133,7 +162,8 @@ impl gpui::Render for Meters {
                         |_, _, _| (),
                         move |bounds, _, window, _| {
                             let width = LANE / BINS as f32;
-                            let tint = gpui::Hsla::from(rgb(style.accent)).opacity(0.37);
+                            let tint =
+                                gpui::Hsla::from(rgb(style.accent)).opacity(0.37 * state.opacity());
                             for (i, weight) in bins.iter().enumerate() {
                                 let left = if i == 0 { 0. } else { bins[i - 1] };
                                 let right = bins.get(i + 1).copied().unwrap_or_default();
@@ -157,12 +187,6 @@ impl gpui::Render for Meters {
             let Some(sample) = band else { continue };
             let x = sample.input * LANE;
             let end = sample.output * LANE;
-            let gain = sample.displayed_gain;
-            let (label, color) = if gain == 0. {
-                (crate::theme::text("0.0 db"), style.muted)
-            } else {
-                (crate::theme::text(format!("{gain:+.1} db")), style.accent)
-            };
             let bar = |left, width, height, color| {
                 div()
                     .absolute()
@@ -171,9 +195,16 @@ impl gpui::Render for Meters {
                     .w(px(width))
                     .h(px(height))
                     .bg(rgb(color))
+                    .opacity(state.opacity())
             };
-            layer = layer
-                .child(
+            if state == BandState::Active {
+                let gain = sample.displayed_gain;
+                let (label, color) = if gain == 0. {
+                    (crate::theme::text("0.0 db"), style.muted)
+                } else {
+                    (crate::theme::text(format!("{gain:+.1} db")), style.accent)
+                };
+                layer = layer.child(
                     div()
                         .absolute()
                         .top(px(top + 5.))
@@ -183,7 +214,9 @@ impl gpui::Render for Meters {
                         .line_height(px(14.))
                         .text_color(rgb(color))
                         .child(label),
-                )
+                );
+            }
+            layer = layer
                 .child(bar(0., x, 1.5, style.muted))
                 .child(bar(x.min(end), (end - x).abs(), 4., style.accent))
                 .child(bar((x - 1.).clamp(0., LANE - 2.), 2., 12., style.text));
@@ -195,6 +228,39 @@ impl gpui::Render for Meters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn silent_bands_clear_old_hits_and_bypass_keeps_only_the_input_across_stop() {
+        let mut meters = Meters::default();
+        let start = Instant::now();
+        let signal = [(0.1, -6.); 3];
+        meters.record(start, true, signal);
+        let states = [BandState::Muted, BandState::Excluded, BandState::Bypassed];
+        assert!(meters.set_states(states));
+        assert!(!meters.set_states(states));
+        for ms in [10, 30] {
+            meters.record(start + Duration::from_millis(ms), true, signal);
+            assert!(meters.bands[..2].iter().all(Option::is_none));
+            assert!(
+                meters.trails[..2]
+                    .iter()
+                    .all(|trail| trail.updated.is_none())
+            );
+            let input = meters.bands[2].unwrap();
+            assert_eq!(input.input, input.output);
+            assert_eq!(input.displayed_gain, 0.);
+            assert!(meters.trails[2].updated.is_some());
+            meters.record(start + Duration::from_millis(ms + 5), false, signal);
+        }
+        meters.set_states([BandState::Active; 3]);
+        meters.record(start + Duration::from_millis(40), true, signal);
+        assert!(
+            meters
+                .bands
+                .iter()
+                .all(|hit| hit.unwrap().displayed_gain == -6.)
+        );
+    }
 
     #[test]
     fn trail_and_readout_use_real_hits_even_when_the_output_is_off_scale() {
