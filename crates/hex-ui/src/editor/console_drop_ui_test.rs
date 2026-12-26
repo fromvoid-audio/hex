@@ -444,6 +444,61 @@ fn console_occupied_failure_then_replace_preserves_old_and_one_undo(cx: &mut Tes
 }
 
 #[gpui::test]
+fn console_scene_menu_sets_and_clears_the_next_scene_rule(cx: &mut TestAppContext) {
+    use hex_project::SceneFollowAction::{NextScene, None as Off};
+    let (handle, editor, _, scene, _) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let badge: &'static str =
+        Box::leak(format!("console-scene-follow-{}", scene.value()).into_boxed_str());
+    let rule = |cx: &mut TestAppContext| {
+        let project = project(&editor, cx);
+        let mut scenes = project.scenes().iter();
+        scenes
+            .find(|item| item.id() == scene)
+            .unwrap()
+            .follow_action()
+    };
+    // The menu opens on its first item, so `downs` counts from "add scene".
+    for (checked, downs, expected) in [
+        (
+            "do not follow with next scene",
+            4,
+            NextScene { after_bars: 4 },
+        ),
+        ("next scene after 4 bars", 1, Off),
+    ] {
+        visual.run_until_parked();
+        let target = bounds(&mut visual, format!("console-scene-menu-{}", scene.value())).center();
+        visual.simulate_mouse_down(target, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(target, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(cx, |view, _| {
+            let items = &view.interaction.context_menu.as_ref().unwrap().items;
+            let checked_labels: Vec<_> = items
+                .iter()
+                .filter(|item| item.checked)
+                .map(|item| item.label)
+                .collect();
+            assert_eq!(checked_labels, [checked]);
+        });
+        for _ in 0..downs {
+            visual.simulate_keystrokes("down");
+        }
+        visual.simulate_keystrokes("enter");
+        receive_worker(&editor, cx);
+        visual.run_until_parked();
+        assert_eq!(rule(cx), expected);
+        assert_eq!(visual.debug_bounds(badge).is_some(), expected != Off);
+    }
+    history(&editor, cx, Request::Undo);
+    assert_eq!(rule(cx), NextScene { after_bars: 4 });
+    history(&editor, cx, Request::Undo);
+    assert_eq!(rule(cx), Off);
+    history(&editor, cx, Request::Redo);
+    assert_eq!(rule(cx), NextScene { after_bars: 4 });
+}
+
+#[gpui::test]
 fn console_scene_context_actual_row_empty_list_focus_and_history(cx: &mut TestAppContext) {
     let (handle, editor, _, scene, _) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -457,7 +512,17 @@ fn console_scene_context_actual_row_empty_list_focus_and_history(cx: &mut TestAp
         let menu = view.interaction.context_menu.as_ref().unwrap();
         assert_eq!(
             menu.items.iter().map(|item| item.label).collect::<Vec<_>>(),
-            ["add scene"]
+            [
+                "add scene",
+                "do not follow with next scene",
+                "next scene after 1 bar",
+                "next scene after 2 bars",
+                "next scene after 4 bars",
+                "next scene after 8 bars",
+                "next scene after 16 bars",
+                "next scene after 32 bars",
+                "next scene after 64 bars",
+            ]
         );
     });
     visual.simulate_keystrokes("enter");

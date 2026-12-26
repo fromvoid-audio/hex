@@ -375,6 +375,19 @@ impl EditorView {
             } => {
                 self.insert_console_scene(before, generation, revision, cx);
             }
+            EditorContextAction::SceneFollow {
+                generation,
+                revision,
+                scene,
+                action,
+            } => {
+                if self.session_callback_current(revision, generation) {
+                    self.enqueue(Request::Edit(Command::from(
+                        hex_project::ClipCommand::SetSceneFollowAction { scene, action },
+                    )));
+                }
+                cx.notify();
+            }
             EditorContextAction::InsertReturn { generation } => {
                 if generation != self.project_generation {
                     return;
@@ -807,6 +820,23 @@ impl EditorView {
                                 || before.is_some_and(|id| {
                                     !state.project.scenes().iter().any(|scene| scene.id() == id)
                                 })
+                        })
+                }
+                EditorContextAction::SceneFollow {
+                    generation,
+                    revision,
+                    scene,
+                    ..
+                } => {
+                    self.mode != super::super::EditorMode::Session
+                        || *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|state| {
+                            state.revision != *revision
+                                || !state
+                                    .project
+                                    .scenes()
+                                    .iter()
+                                    .any(|item| item.id() == *scene)
                         })
                 }
                 EditorContextAction::RenameTrackName {

@@ -182,6 +182,12 @@ pub(super) enum EditorContextAction {
         revision: u64,
         before: Option<SceneId>,
     },
+    SceneFollow {
+        generation: u64,
+        revision: u64,
+        scene: SceneId,
+        action: hex_project::SceneFollowAction,
+    },
     UtilityMode(UtilityModeAction),
     AddModulator(device_panel::AddModulatorAction),
     DeviceComparison(super::device_comparison::Intent),
