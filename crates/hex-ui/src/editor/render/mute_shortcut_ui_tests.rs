@@ -521,6 +521,102 @@ fn s_solos_during_knob_focus_and_mid_drag_and_yields_to_numeric_text_entry(
 }
 
 #[gpui::test]
+fn solo_reaches_the_selection_after_a_nonmodal_panel_loses_focus(cx: &mut TestAppContext) {
+    let (handle, editor, track, _) = open_hosted_device_window(cx, hex_devices::eq::EQ_TYPE_ID);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1280.), px(720.)));
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| view.open_undo_history(window, cx));
+    });
+    visual.run_until_parked();
+    visual.update(|window, _| window.blur());
+    visual.run_until_parked();
+    for expected in [true, false] {
+        visual.simulate_keystrokes("s");
+        flush(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert!(view.undo_history.is_some());
+            assert_eq!(
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(track)
+                    .unwrap()
+                    .soloed(),
+                expected
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn solo_is_not_swallowed_by_a_computer_keyboard_without_an_instrument(cx: &mut TestAppContext) {
+    let (handle, editor, track, _) = open_hosted_device_window(cx, hex_devices::eq::EQ_TYPE_ID);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1280.), px(720.)));
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        editor.update(cx, |view, _| {
+            view.recording.computer_keyboard.enabled = true;
+            view.focus.focus(window);
+        });
+    });
+    visual.simulate_keystrokes("s");
+    editor.update(&mut visual, |view, _| {
+        view.recording.computer_keyboard.enabled = false
+    });
+    flush(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .soloed()
+        );
+    });
+}
+
+#[gpui::test]
+fn solo_reaches_the_editor_from_its_detached_terrain_window(cx: &mut TestAppContext) {
+    let (handle, editor, track, _) = open_hosted_device_window(cx, hex_devices::eq::EQ_TYPE_ID);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.), px(800.)));
+    visual.run_until_parked();
+    for id in ["show-terrain", "terrain-pop-out"] {
+        let at = visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        visual.simulate_click(at, Modifiers::default());
+        visual.run_until_parked();
+    }
+    let other = cx.windows().into_iter().find(|h| *h != handle).unwrap();
+    let mut detached = VisualTestContext::from_window(other, cx);
+    detached.run_until_parked();
+    for expected in [true, false] {
+        detached.simulate_keystrokes("s");
+        flush(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(track)
+                    .unwrap()
+                    .soloed(),
+                expected
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn s_solos_from_sibling_eq_graph_browser_and_unmounted_focus_and_yields_to_search_and_modals(
     cx: &mut TestAppContext,
 ) {
