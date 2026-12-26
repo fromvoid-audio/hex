@@ -531,7 +531,7 @@ bouncing renders clips to audio, including their devices.
 - `b` bounces the selection to a new track and switches the originals off.
 - `command+b` does the same and leaves the originals on.
 - `shift+b` mixes a time selection across several tracks into one clip. add `command` to keep the originals on.
-- `shift+b` with track headers selected mixes those tracks into one new track that replaces them. with one header selected, it bounces that track in place.
+- `shift+b` with track headers selected mixes those tracks into one new track that replaces them. with one header selected, it bounces that track in place. if a track inside a selected group has a return send or send automation, hex refuses the merge to keep that route intact.
 - hold `b` while you drop a clip to bounce it where it lands.
 - hold `shift+b` while you drop to merge it into that track's audio.
 - **bounce in place** in the track header menu replaces the whole track.
