@@ -275,7 +275,8 @@ fn a_morph_arrives_four_bars_after_its_scene_in_every_block_size() {
     }
     let at = |frame: u64| whole[(frame - QUEUED_AT) as usize][0];
     // Once the clips have faded over, no value has moved far yet.
-    near(at(BOUNDARY + 300), level(1) + level(3));
+    let left = at(BOUNDARY + 300);
+    assert!((left - level(1) - level(3)).abs() < 0.003, "{left}");
     // The effect has faded out by the end. The gain is still on its way.
     let end = BOUNDARY + 4 * BAR;
     assert!(at(end - 1_000) > level(3) * 0.5);
