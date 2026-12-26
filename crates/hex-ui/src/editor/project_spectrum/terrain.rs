@@ -14,8 +14,9 @@ mod geometry;
 mod history;
 mod panel;
 mod raster;
+mod window;
 
-use geometry::{Mapping, Surface};
+use geometry::{Focus, Mapping, Surface};
 use history::{Excerpt, Stream};
 use panel::Pane;
 use raster::Camera;
@@ -44,8 +45,25 @@ pub(super) struct Terrain {
     epoch: u64,
     busy: bool,
     drawing: bool,
-    drag: Option<(Point<Pixels>, Camera)>,
+    floating: Option<Floating>,
+    focus: Focus,
+    pan: [f32; 2],
+    wheel_save: Option<gpui::Task<()>>,
+    drag: Option<Drag>,
     hover: Option<(usize, Point<Pixels>)>,
+}
+
+#[derive(Clone, Copy)]
+struct Floating {
+    editor: gpui::AnyWindowHandle,
+    window: gpui::AnyWindowHandle,
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    origin: Point<Pixels>,
+    camera: Camera,
+    pan: bool,
 }
 
 impl EditorView {
@@ -71,7 +89,10 @@ impl EditorView {
                 .await;
             let _ = editor.update(cx, |view, cx| {
                 let enabled = entity.update(cx, |terrain, cx| {
-                    if terrain.prefs != TerrainPreferences::default() || terrain.saving {
+                    if terrain.prefs != TerrainPreferences::default()
+                        || terrain.saving
+                        || terrain.floating.is_some()
+                    {
                         return false;
                     }
                     match result {
@@ -98,6 +119,9 @@ impl EditorView {
     }
 
     pub(super) fn show_terrain(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if enabled && self.activate_terrain_window(cx) {
+            return;
+        }
         self.cancel_project_spectrum_resize(cx);
         let state = &mut self.device_panel.project_spectrum;
         state.set_terrain(enabled);
@@ -111,11 +135,28 @@ impl EditorView {
                 cx.notify();
             });
         }
-        self.tick_project_spectrum(cx);
+        // An enabled panel mounts on the next render. Suspending it in
+        // between would interrupt the stream when docking a live view.
+        if !enabled {
+            self.tick_project_spectrum(cx);
+        }
         cx.notify();
     }
 
     fn select_terrain_excerpt(&mut self, cx: &mut Context<Self>) {
+        if let Some(place) = self
+            .device_panel
+            .project_spectrum
+            .terrain
+            .as_ref()
+            .and_then(|v| v.read(cx).floating)
+        {
+            self.open_reference_player(cx);
+            let _ = place
+                .editor
+                .update(cx, |_, window, _| window.activate_window());
+            return;
+        }
         self.show_terrain(false, cx);
         if let Some(view) = &self.device_panel.project_spectrum.terrain {
             view.update(cx, |terrain, _| {
@@ -127,15 +168,22 @@ impl EditorView {
         self.open_reference_player(cx);
     }
 
-    pub(super) fn tick_terrain(&self, visible: bool, cx: &mut Context<Self>) {
+    /// A detached view still needs the master stream when the main plot
+    /// is hidden. Report demand to the existing capture owner.
+    pub(super) fn tick_terrain(&self, visible: bool, cx: &mut Context<Self>) -> bool {
         let spectrum = &self.device_panel.project_spectrum;
         if let Some(view) = &spectrum.terrain {
-            if visible && spectrum.terrain_shown && spectrum.terrain_mounted {
-                view.update(cx, |terrain, cx| terrain.tick(self, cx));
+            let detached = view.read(cx).floating.is_some() && !self.persistence.opening_project;
+            if detached || (visible && spectrum.terrain_shown && spectrum.terrain_mounted) {
+                return view.update(cx, |terrain, cx| {
+                    terrain.tick(self, cx);
+                    detached && !terrain.frozen && terrain.transport.is_some()
+                });
             } else if view.read(cx).transport.is_some() || view.read(cx).busy {
                 view.update(cx, |terrain, _| terrain.suspend());
             }
         }
+        false
     }
 }
 
@@ -181,6 +229,10 @@ impl Terrain {
             epoch: 0,
             busy: false,
             drawing: false,
+            floating: None,
+            focus: Focus::All,
+            pan: [0.; 2],
+            wheel_save: None,
             drag: None,
             hover: None,
         }
@@ -221,7 +273,17 @@ impl Terrain {
             yaw: self.prefs.yaw,
             pitch: self.prefs.pitch,
             zoom: self.prefs.zoom,
+            pan: self.pan,
         }
+    }
+
+    fn zoom_at(&mut self, anchor: [f32; 2], target: f32) {
+        let camera = self.camera().zoom_at(
+            anchor,
+            target.clamp(TerrainPreferences::MIN_ZOOM, TerrainPreferences::MAX_ZOOM),
+        );
+        self.prefs.zoom = camera.zoom;
+        self.pan = camera.pan;
     }
 
     fn map(&mut self) {
@@ -229,6 +291,7 @@ impl Terrain {
         for (i, pane) in self.panes.iter_mut().enumerate() {
             let mapping = Mapping {
                 upper: pane.surface.mapping.upper,
+                focus: self.focus,
                 mono: self.prefs.mono,
                 detail: self.prefs.detail,
                 gain: gain[i] + if i == 0 { self.trim } else { 0. },
@@ -424,3 +487,6 @@ impl Terrain {
         .detach();
     }
 }
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod interaction_tests;
