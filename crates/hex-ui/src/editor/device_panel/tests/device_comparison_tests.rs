@@ -2875,7 +2875,7 @@ fn device_comparison_takes_precedence_over_selector_popup_and_operator_bar_edito
     visual.simulate_resize(size(px(1600.0), px(800.0)));
     visual.run_until_parked();
 
-    // Initialize Slot B distinct from Slot A on Operator.
+    // Initialize Slot B distinct from Slot A on Vector.
     title(&mut visual, operator);
     for _ in 0..2 {
         visual.simulate_keystrokes("'");
@@ -2883,7 +2883,7 @@ fn device_comparison_takes_precedence_over_selector_popup_and_operator_bar_edito
         visual.run_until_parked();
     }
 
-    // Open Operator's oscillator page to access the harmonics BarEditor.
+    // Open Vector's oscillator page to access the harmonics BarEditor.
     let osc_tab = visual
         .debug_bounds(Box::leak(
             format!("operator-page-{}-oscillator", operator.value()).into_boxed_str(),
@@ -2951,7 +2951,7 @@ fn device_comparison_takes_precedence_over_selector_popup_and_operator_bar_edito
         );
     });
 
-    // Open a discrete Selector dropdown inside Operator and verify `'` switches
+    // Open a discrete Selector dropdown inside Vector and verify `'` switches
     // back to Slot A and closes the open popup cleanly.
     let wave_param = hex_lattice_contract::ParameterId::from_static(57);
     let wave_bounds = visual

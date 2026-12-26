@@ -303,7 +303,7 @@ fn paused_session_parameter_drags_do_not_retrigger_suppressed_note_tails() {
             .all(|f| *f == [0.0; 2])
     );
 
-    // Simulate dragging Operator A level across multiple live parameter edits while paused.
+    // Simulate dragging oscillator A level across multiple live parameter edits while paused.
     let level_a = ParameterId::from_static(2);
     let mut state = base;
     for (step, level) in [0.9_f32, 0.8, 0.7, 0.6].into_iter().enumerate() {

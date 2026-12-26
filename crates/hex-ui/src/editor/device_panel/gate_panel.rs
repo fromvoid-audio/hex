@@ -1,4 +1,4 @@
-//! Ableton-style Gate composition using shared Lattice dials, live activity
+//! Gate panel using shared Lattice dials, live activity
 //! display with draggable Threshold/Return/Floor handles, and external sidechain.
 use super::modulators::live_shape;
 use super::{

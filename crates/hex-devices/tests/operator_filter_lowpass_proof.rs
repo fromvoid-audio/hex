@@ -1,4 +1,4 @@
-//! Original mathematical proof only; no registered Operator/filter admission.
+//! Original mathematical proof only; no registered Vector/filter admission.
 #[path = "support/operator_filter_lowpass.rs"]
 mod filter;
 

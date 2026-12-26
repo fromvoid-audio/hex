@@ -514,7 +514,7 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
         1
     );
 
-    // 3. Nested instrument source unit (Operator + bypassed Utility child) across two projects:
+    // 3. Nested instrument source unit (Vector + bypassed Utility child) across two projects:
     // shared native-source binding stays one source runtime and remaps child/modulator IDs atomically.
     let operator_type = DeviceTypeId::from_static("hex.instrument.operator");
     let utility_type = DeviceTypeId::from_static("hex.utility");
@@ -580,7 +580,7 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
         .unwrap();
     assert!(event(&project1).error.is_none());
 
-    // Bind two tracks in project2 to one Operator source, then load the nested Operator preset.
+    // Bind two tracks in project2 to one Vector source, then load the nested Vector preset.
     let op_t2a = redone_reload.state.project.tracks()[0].id();
     let op_t2b = redone_reload.state.project.tracks()[1].id();
     project2

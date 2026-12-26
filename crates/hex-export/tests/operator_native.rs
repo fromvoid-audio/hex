@@ -41,7 +41,7 @@ impl Drop for TestDir {
 
 fn operator_state() -> hex_lattice_contract::NativeDeviceState {
     let mut state = default_native_device_state_for_class(NativeDeviceClass::Instrument, TYPE)
-        .expect("registered Operator defaults");
+        .expect("registered Vector defaults");
     for (id, value) in [
         (29, 1.0),
         (33, 1.0),
@@ -57,7 +57,7 @@ fn operator_state() -> hex_lattice_contract::NativeDeviceState {
             ParameterId::from_static(id),
             ParameterValue::Float(value),
         )
-        .expect("patch valid Operator envelope");
+        .expect("patch valid Vector envelope");
     }
     state
 }
@@ -112,7 +112,7 @@ fn operator_revision_with_tuning(
                 state,
             },
         ))
-        .expect("register Operator state");
+        .expect("register Vector state");
     let clip = match editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
@@ -153,7 +153,7 @@ fn operator_revision_with_tuning(
             Arc::new(SineTable::new()),
             None,
         )
-        .expect("prepared registered Operator"),
+        .expect("prepared registered Vector"),
     )
 }
 
@@ -206,8 +206,8 @@ fn legacy_operator_export_matches_independent_pcm16_oracle_across_blocks_and_rel
     let revision = operator_revision(state);
     let directory = TestDir::new();
     let path = directory.0.join("operator.wav");
-    let report = hex_export::render_prepared_new(&path, revision, 0, 6_500)
-        .expect("prepared Operator export");
+    let report =
+        hex_export::render_prepared_new(&path, revision, 0, 6_500).expect("prepared Vector export");
     assert_eq!(report.frames, 6_500);
 
     let bytes = fs::read(path).expect("read exported WAV");
@@ -340,7 +340,7 @@ fn modulation_export(lfo: Option<bool>, filter: bool, selected: bool) {
 
     let mut playback =
         hex_engine::playback::Playback::try_from_prepared_with_session(Arc::clone(&revision))
-            .expect("mutable Operator playback");
+            .expect("mutable Vector playback");
     playback.apply(hex_engine::PlaybackCommand::Play);
     let mut expected = vec![[0.0; 2]; 6_500];
     for block in expected.chunks_mut(113) {

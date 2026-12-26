@@ -1,4 +1,4 @@
-//! Stereo-linked hysteresis gate with Ableton Live 12 parity controls.
+//! Stereo-linked hysteresis gate.
 //!
 //! Supports Threshold/Return hysteresis, Floor attenuation, Attack/Hold/Release
 //! envelopes, Flip (inverted ducking) mode, 0/1.5/10 ms Lookahead with declared
@@ -42,7 +42,6 @@ const MAX_LOOKAHEAD_FRAMES: usize = 1_920; // 10 ms at 192 kHz
 /// `2 asin(r / a) / omega`, about 4.75 ms at 40 Hz just above a 5 dB
 /// hysteresis), so the hold control's range below 5 ms acts as 5 ms. Lower
 /// tones, or a return level close to the threshold, can still exceed it.
-/// This is a hex decision, not a measured reference behaviour.
 const MIN_HOLD_MS: f32 = 5.0;
 
 pub mod parameter {

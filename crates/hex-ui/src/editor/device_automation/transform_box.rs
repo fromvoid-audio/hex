@@ -1,4 +1,4 @@
-//! Ableton Live–style 8-handle transformation box for Arrangement device
+//! Eight-handle transformation box for Arrangement device
 //! automation time selections (`RangeSelection`).
 //!
 //! Geometry, hit-testing, and point transforms live here as pure functions of

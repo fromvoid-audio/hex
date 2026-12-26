@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "id": "hex-yield",
-  "name": "hex / yield workstation",
-  "revisionId": "hex-yield-r8",
+  "id": "hex-editorial",
+  "name": "hex / workstation",
+  "revisionId": "hex-editorial-r8",
   "width": 1600,
   "height": 896,
   "tokens": {
@@ -12940,8 +12940,8 @@
     }
   ],
   "metadata": {
-    "reference": "yield editorial terminal + supplied live workspace screenshot",
+    "reference": "hex arrangement workspace",
     "prototypeOnly": true
   },
-  "styleguideId": "hex-yield-editorial"
+  "styleguideId": "hex-editorial"
 }

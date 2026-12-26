@@ -375,7 +375,7 @@ fn section_and_empty_lane_menus_cut_copy_paste_and_project_replacement_clears_cl
 }
 
 #[gpui::test]
-fn auto_first_section_and_ableton_time_shortcuts_create_and_edit_sections(cx: &mut TestAppContext) {
+fn first_clip_creates_a_section_and_time_shortcuts_edit_sections(cx: &mut TestAppContext) {
     use crate::editor::time_selection::TimeSelection;
 
     cx.update(crate::editor::bind_editor_keys);

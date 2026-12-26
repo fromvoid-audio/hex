@@ -289,7 +289,7 @@ pub fn instrument_modulation_supported(state: &NativeDeviceState) -> bool {
         })
 }
 
-/// A receiving loaded resident Sampler or Operator using global voice
+/// A receiving loaded resident Sampler or Vector using global voice
 /// settings can modulate its authored output trim after its voices mix.
 /// Source-owned effect recipes still require neutral authored trims.
 pub fn project_device_instrument_output_modulation_supported(

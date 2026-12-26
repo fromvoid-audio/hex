@@ -1,5 +1,5 @@
 //! Track I/O monitoring dispatch, scrollable input/output popover menus with
-//! Ableton-style fuzzy type-to-search, and track-header input drop.
+//! fuzzy type-to-search, and track-header input drop.
 use super::*;
 
 const MENU_WIDTH: f32 = 220.0;
@@ -346,7 +346,7 @@ impl EditorView {
         }
     }
 
-    /// Handle keyboard navigation and Ableton-style fuzzy type-to-search while
+    /// Handle keyboard navigation and fuzzy type-to-search while
     /// the Track I/O routing popup is open. Returns `true` when the keystroke
     /// was consumed by an open Track I/O menu.
     pub(in crate::editor) fn handle_track_io_menu_key_down(
