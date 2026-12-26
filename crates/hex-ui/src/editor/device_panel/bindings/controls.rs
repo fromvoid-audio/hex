@@ -61,7 +61,9 @@ pub(super) fn create_parameter_control(
                     NumericControlPresentation::InlineValue
                 }
                 ControlPresentation::MeterFader => NumericControlPresentation::MeterFader,
-                ControlPresentation::FilledSlider => NumericControlPresentation::FilledSlider,
+                ControlPresentation::FilledSlider | ControlPresentation::BipolarSlider => {
+                    NumericControlPresentation::FilledSlider
+                }
                 ControlPresentation::FilledVerticalSlider => {
                     NumericControlPresentation::FilledVerticalSlider
                 }

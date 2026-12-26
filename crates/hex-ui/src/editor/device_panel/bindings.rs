@@ -246,6 +246,7 @@ pub(super) enum ControlPresentation {
     CompactDial,
     MicroDial,
     FilledSlider,
+    BipolarSlider,
     FilledVerticalSlider,
     InlineValue,
     GraphValue,
@@ -518,7 +519,9 @@ pub(super) fn render_parameter(
                     hex_widgets::INLINE_VALUE_HEIGHT,
                 ),
                 ControlPresentation::MeterFader => (60.0, 154.0),
-                ControlPresentation::FilledSlider => (60.0, 18.0),
+                ControlPresentation::FilledSlider | ControlPresentation::BipolarSlider => {
+                    (60.0, 18.0)
+                }
                 ControlPresentation::FilledVerticalSlider => (12.0, 32.0),
                 _ => (136.0, 26.0),
             };

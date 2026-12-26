@@ -839,11 +839,14 @@ gritty stereo drive on one dial.
 ![the kiln device.](devices/hex.kiln.png){.device}
 
 three saturation stages that can work on separate bands or feed each other.
+the display on the left compares input and output peaks over two seconds.
+turn **drive** or adjust **bias** to see how each shaper bends the signal away
+from the dashed diagonal. the diagonal means equal input and output.
 
 - **routing**: bands, serial, parallel, mid/side, loop or single.
 - **stage a, b, c**: each has a **shape**, a **filter**, **drive**, **bias**, **mix** and **level**. **motion** moves the drive with the signal chosen by **key**.
-- **low hz** and **hi hz**: where the bands meet.
-- **feed**, **tune** and **damp**: the loop.
+- **low split** and **high split** set where the bands meet.
+- **feedback**, **tune** and **damping** control the loop.
 - **drive**, **mix** and **output**: the whole device.
 - **listen**: hear one stage, or only the difference.
 
