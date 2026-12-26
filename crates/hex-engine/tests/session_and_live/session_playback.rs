@@ -2148,3 +2148,170 @@ fn session_render_matches_irregular_partitions_across_loop_wraps() {
     assert_eq!(whole.performance_frame(), split.performance_frame());
     assert_eq!(whole.arrangement_frame(), split.arrangement_frame());
 }
+
+const PHRASE_BEAT: usize = 24_000;
+
+/// Audio and MIDI phrases that play once through ringing delays, and a looping
+/// clip on a track of its own, all launched as one scene on the next bar.
+fn render_phrases(phrases: bool, looped: bool, blocks: &[usize]) -> Vec<[f32; 2]> {
+    use hex_project::{ClipCommand, DeviceCommand, MidiCommand, TrackCommand};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
+    let mut run = |command: Command| editor.execute(command).unwrap();
+    let Created::Scene(scene) = run(Command::from(ClipCommand::AddScene {
+        name: "phrases".into(),
+    })) else {
+        panic!("scene")
+    };
+    let Created::Asset(asset) = run(Command::from(ClipCommand::AddAsset {
+        path: "memory/phrase.wav".into(),
+        sample_rate: 48_000,
+        frames: PHRASE_BEAT as u64,
+    })) else {
+        panic!("asset")
+    };
+    let mut delayed = Vec::new();
+    for (name, wanted, looping) in [("once", phrases, false), ("again", looped, true)] {
+        let Created::Track(track) =
+            run(Command::from(TrackCommand::AddTrack { name: name.into() }))
+        else {
+            panic!("track")
+        };
+        if !wanted {
+            continue;
+        }
+        let Created::SessionClip(clip) = run(Command::from(ClipCommand::CreateSessionAudioClip {
+            track,
+            scene,
+            name: name.into(),
+            asset,
+            source_start: 0,
+            source_end: PHRASE_BEAT as u64,
+        })) else {
+            panic!("clip")
+        };
+        if looping {
+            let range = hex_project::SessionAudioLoop::new(0, PHRASE_BEAT as u64).unwrap();
+            run(Command::from(ClipCommand::SetSessionAudioClipLoop {
+                clip,
+                loop_range: Some(range),
+            }));
+        } else {
+            delayed.push(track);
+        }
+    }
+    let Created::Track(keys) = run(Command::from(TrackCommand::InsertTrackWithDevice {
+        name: "keys".into(),
+        before_track: None,
+        slot: hex_project::TrackDeviceSlot::Instrument,
+        state: hex_project::test_instrument_state().unwrap(),
+    })) else {
+        panic!("keys")
+    };
+    if phrases {
+        let Created::SessionClip(clip) = run(Command::from(ClipCommand::CreateSessionMidiClip {
+            track: keys,
+            scene,
+            name: "held".into(),
+            source_length: BeatTime::ONE,
+        })) else {
+            panic!("clip")
+        };
+        run(Command::from(ClipCommand::SetSessionMidiClipSource {
+            clip,
+            source_length: BeatTime::ONE,
+            source_start: BeatTime::ZERO,
+            loop_start: BeatTime::ZERO,
+            loop_end: BeatTime::ONE,
+            looping: false,
+        }));
+        // Held to the very end of the phrase, so its end must release the note.
+        run(Command::from(MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        }));
+        delayed.push(keys);
+    }
+    for track in delayed {
+        run(Command::from(DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Effect,
+                hex_lattice_contract::DeviceTypeId::from_static("hex.delay"),
+            )
+            .unwrap(),
+        }));
+    }
+    let tone = (0..PHRASE_BEAT)
+        .map(|frame| [(frame as f32 * 0.05).sin() * 0.1; 2])
+        .collect();
+    let media = BTreeMap::from([(asset, Audio::new(48_000, tone).unwrap())]);
+    let revision =
+        PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+            .unwrap();
+    let mut playback = SessionPlayback::new(Arc::new(revision)).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut output = vec![[0.0; 2]; PHRASE_BEAT * 20];
+    // Playback is under way when the scene is queued for the next bar.
+    playback.render(&mut output[..100]).unwrap();
+    let launch = SessionPlaybackCommand::LaunchScene {
+        scene,
+        quantization: LaunchQuantization::FourQuarter,
+    };
+    playback.apply(launch).unwrap();
+    let mut sizes = blocks.iter().copied().cycle();
+    let mut rest = &mut output[100..];
+    while !rest.is_empty() {
+        let size = sizes.next().unwrap().min(rest.len());
+        let (block, later) = rest.split_at_mut(size);
+        playback.render(block).unwrap();
+        rest = later;
+    }
+    output
+}
+
+fn beat_energy(output: &[[f32; 2]], beat: usize) -> f64 {
+    output[beat * PHRASE_BEAT..(beat + 1) * PHRASE_BEAT]
+        .iter()
+        .map(|frame| f64::from(frame[0]).powi(2))
+        .sum()
+}
+
+#[test]
+fn quantized_phrases_play_once_and_ring_out_beside_a_looping_clip() {
+    let blocks = [512, 1, 333, 128];
+    let once = render_phrases(true, false, &blocks);
+    assert_eq!(beat_energy(&once, 3), 0.0, "nothing plays before the bar");
+    let played = beat_energy(&once, 4);
+    assert!(played > 1.0);
+    // The delays ring on after both phrases end and only get quieter: a
+    // restart or a note that was never released would keep the level up.
+    assert!(beat_energy(&once, 5) > 0.0);
+    for beat in 6..20 {
+        let (before, now) = (beat_energy(&once, beat - 1), beat_energy(&once, beat));
+        assert!(now <= before, "beat {beat} got louder: {before} to {now}");
+    }
+    assert!(beat_energy(&once, 19) < played * 1.0e-3);
+
+    let looped = render_phrases(false, true, &blocks);
+    for beat in 4..20 {
+        assert!(
+            beat_energy(&looped, beat) > 1.0,
+            "the loop stopped at {beat}"
+        );
+    }
+    let both = render_phrases(true, true, &blocks);
+    let steady = render_phrases(true, true, &[256]);
+    for (frame, both) in both.iter().enumerate() {
+        let sum = once[frame][0] + looped[frame][0];
+        assert!((both[0] - sum).abs() < 1.0e-5, "tracks differ at {frame}");
+        assert!(
+            (both[0] - steady[frame][0]).abs() < 1.0e-5,
+            "blocks differ at {frame}"
+        );
+    }
+}
