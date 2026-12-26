@@ -423,6 +423,11 @@ pub(in crate::editor) fn parameter_control_with_label(
     let compact_toggle_width = match label_for_width {
         Some("bass mono" | "mono" | "maximize" | "auto" | "mid/side") => 64.0,
         Some("r" | "q") => 14.0,
+        Some("s" | "m")
+            if identity.type_id == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID =>
+        {
+            18.0
+        }
         Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "on" | "fix" | "") => 18.0,
         Some("ø l" | "ø r" | "mute" | "dc") => 31.0,
         _ => 40.0,
