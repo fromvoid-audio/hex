@@ -134,11 +134,11 @@ impl RuntimeOwnership {
         }
         Ok(())
     }
-    pub(super) fn take_dynamics_meter(&mut self) -> Option<crate::DynamicsMeter> {
+    pub(super) fn publish_meters(&mut self, meter: Option<&crate::DeviceMeter>) {
         match self {
-            Self::Legacy { primary, .. } => primary.take_dynamics_meter(),
-            Self::Owned(runtime) => runtime.take_dynamics_meter(),
-            Self::Memoryless | Self::Foreign(_) => None,
+            Self::Legacy { primary, .. } => primary.publish_meters(meter),
+            Self::Owned(runtime) => runtime.publish_meters(meter),
+            Self::Memoryless | Self::Foreign(_) => {}
         }
     }
     pub(super) fn prepare(

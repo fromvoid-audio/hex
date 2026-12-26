@@ -525,6 +525,22 @@ fn sample_levels(
     // charged observation that owns it, especially when this panel is no longer visible.
     let has_source = source.is_some() || preserves_handoff_source(view, id, type_id);
     let peaks = source.map_or_else(Default::default, hex_engine::DeviceMeter::take_peaks);
+    if type_id == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID {
+        let bands = source
+            .map(|meter| {
+                meter
+                    .take_multiband()
+                    .map(|band| (band.level, band.gain_db))
+            })
+            .unwrap_or_default();
+        if let Some(display) = scope.read(cx).bands.clone() {
+            display.update(cx, |display, cx| {
+                if display.record(Instant::now(), playing && has_source, bands) {
+                    cx.notify();
+                }
+            });
+        }
+    }
     let scope_input = if type_id == hex_devices::drum_bus::TYPE_ID {
         source.map_or(0., |meter| meter.take_dynamics().post_input_peak)
     } else {
@@ -554,6 +570,28 @@ fn sample_levels(
         output.update(cx, |meter, cx| meter.sync(type_id, state.levels, cx));
     }
     (state.levels, state.held, state.tooltip_peaks)
+}
+
+/// Keep the inline band overlay independent of the output history inspector.
+pub(super) fn band_view(
+    view: &EditorView,
+    id: DeviceId,
+    cx: &mut Context<EditorView>,
+) -> Option<gpui::AnyView> {
+    let scope = view
+        .device_panel
+        .meter_views
+        .get(&id)?
+        .read(cx)
+        .scope
+        .clone();
+    Some(scope.update(cx, |scope, cx| {
+        scope
+            .bands
+            .get_or_insert_with(|| cx.new(|_| multiband_panel::meters::Meters::default()))
+            .clone()
+            .into()
+    }))
 }
 
 pub(super) fn scope_view(view: &EditorView, id: DeviceId, cx: &App) -> Option<gpui::AnyView> {
