@@ -217,7 +217,7 @@ pub(super) fn render_body(
         RIGHT_PHASE,
         Some("phase"),
         ControlPresentation::MicroDial,
-        None,
+        Some(NumericDisplayCodec::Unscaled(" deg")),
     );
     let spin = control(
         SPIN,
@@ -225,7 +225,12 @@ pub(super) fn render_body(
         ControlPresentation::MicroDial,
         Some(NumericDisplayCodec::Percent),
     );
-    let offset = control(OFFSET, Some("offset"), ControlPresentation::MicroDial, None);
+    let offset = control(
+        OFFSET,
+        Some("offset"),
+        ControlPresentation::MicroDial,
+        Some(NumericDisplayCodec::Unscaled(" deg")),
+    );
     let shape = control(
         SHAPE,
         Some("shape"),
@@ -237,7 +242,7 @@ pub(super) fn render_body(
         AMOUNT,
         Some("amount"),
         ControlPresentation::CompactDial,
-        None,
+        Some(NumericDisplayCodec::RatioAsPercent),
     );
     let rate = control(RATE, Some("rate"), ControlPresentation::CompactDial, None);
     let mod_mode = control(
@@ -256,21 +261,15 @@ pub(super) fn render_body(
         .flex_col();
     match curve {
         Ok(curve) => {
-            for (points, live) in [curve.left, curve.right].into_iter().zip(live) {
-                if let Some(plot) = hex_widgets::curve_plot(
-                    points,
-                    theme::device_style(active_theme, theme::DeviceStyleRole::Display),
+            for (i, (points, live)) in [curve.left, curve.right].into_iter().zip(live).enumerate() {
+                graph = graph.children(live_shape::channel_plot(
+                    active_theme,
+                    i == 1,
                     hex_widgets::CurvePlotGrid::Horizontal,
-                ) {
-                    graph = graph.child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .child(plot)
-                            .children(live),
-                    );
-                }
+                    points,
+                    None,
+                    live,
+                ));
             }
         }
         Err(_) => graph = graph.child(theme::text("preview unavailable")),

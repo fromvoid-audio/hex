@@ -4,6 +4,8 @@ use hex_widgets::{NumericScale, NumericSpec};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NumericDisplayCodec {
     Percent,
+    /// Keep a normalized control's existing bare 0–1 entries when showing percentages.
+    RatioAsPercent,
     Balance,
     Pan,
     MidSide,
@@ -24,7 +26,7 @@ impl NumericDisplayCodec {
         // Keep keyboard increments in the same unit the codec actually shows.
         // This is a view adapter; NumericSpec still validates/clamps the result.
         let spec = match self {
-            Self::Percent | Self::Balance | Self::MidSide => {
+            Self::Percent | Self::RatioAsPercent | Self::Balance | Self::MidSide => {
                 spec.with_keyboard_stepper(|value, delta| Some(value + delta / 100.0))
             }
             Self::HertzOffset => spec.with_keyboard_stepper(|value, delta| Some(value + delta)),
@@ -47,7 +49,9 @@ impl NumericDisplayCodec {
         };
         spec.with_contextual_codec(
             move |value| match self {
-                Self::Percent => format!("{}%", format_number(value * 100.0, 2)),
+                Self::Percent | Self::RatioAsPercent => {
+                    format!("{}%", format_number(value * 100.0, 2))
+                }
                 Self::Balance => format_side(value, "l", "r"),
                 Self::Pan => format_side(value / 100.0, "l", "r"),
                 Self::MidSide if value == 0.0 => "0".to_owned(),
@@ -118,7 +122,8 @@ impl NumericDisplayCodec {
                         .ok()
                         .map(|value| value * factor)
                 }
-                Self::Percent => text
+                Self::RatioAsPercent if !text.trim().ends_with('%') => text.trim().parse().ok(),
+                Self::Percent | Self::RatioAsPercent => text
                     .trim()
                     .strip_suffix('%')
                     .unwrap_or(text.trim())
@@ -217,6 +222,18 @@ fn parse_side(text: &str, negative: &str, positive: &str) -> Option<f64> {
 mod tests {
     use super::NumericDisplayCodec;
     use hex_widgets::{NumericScale, NumericSpec};
+
+    #[test]
+    fn pan_amount_accepts_its_original_ratio_and_formatted_percent() {
+        let spec = NumericDisplayCodec::RatioAsPercent
+            .apply(NumericSpec::new(0., 1., 0.5, NumericScale::Linear, 2, None::<&str>).unwrap());
+        assert_eq!(spec.format(0.75).unwrap(), "75%");
+        assert_eq!(spec.parse("0.75"), Ok(0.75));
+        assert_eq!(spec.parse("75%"), Ok(0.75));
+        assert_eq!(spec.parse("1"), Ok(1.));
+        assert_eq!(spec.parse("1%"), Ok(0.01));
+        assert_eq!(spec.step(0.5, 1., false), Ok(0.51));
+    }
 
     #[test]
     fn unscaled_readouts_preserve_native_values_and_steps() {
