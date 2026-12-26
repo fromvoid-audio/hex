@@ -7,6 +7,7 @@ use hex_preferences::TerrainPreferences;
 use std::{
     path::PathBuf,
     sync::{Weak, atomic::Ordering::Acquire},
+    time::Instant,
 };
 
 mod analysis;
@@ -17,7 +18,7 @@ mod raster;
 mod window;
 
 use geometry::{Focus, Mapping, Surface};
-use history::{Excerpt, Stream};
+use history::{Excerpt, Scroll, Stream};
 use panel::Pane;
 use raster::Camera;
 
@@ -40,7 +41,6 @@ pub(super) struct Terrain {
     transport: Option<(u64, u64)>,
     tap: Option<TerrainTap>,
     stream: Option<Stream>,
-    phase: f32,
     delay_ms: u32,
     epoch: u64,
     busy: bool,
@@ -224,7 +224,6 @@ impl Terrain {
             transport: None,
             tap: None,
             stream: None,
-            phase: 0.,
             delay_ms: 0,
             epoch: 0,
             busy: false,
@@ -345,7 +344,6 @@ impl Terrain {
                     pane.surface.mapping.upper = stream.analyzer.upper;
                 }
                 self.stream = Some(stream);
-                self.phase = 0.;
                 self.panes[1].clear(cx);
             }
             self.panes[0].clear(cx);
@@ -386,17 +384,14 @@ impl Terrain {
             .tap
             .as_ref()
             .is_some_and(|tap| tap.drain(&mut stream.incoming));
+        let received_mix = !stream.incoming.is_empty();
+        let observed_at = Instant::now();
         let hop = stream.analyzer.hop;
+        let position = source.current_position() as usize;
         let requested = reference.map(|pcm| {
             let total = pcm.frames().len();
             if self.follow {
-                Excerpt::new(
-                    source.current_position() as usize,
-                    total,
-                    self.prefs.history,
-                    hop,
-                    true,
-                )
+                Excerpt::new(position, total, self.prefs.history, hop, true)
             } else {
                 *self.held.get_or_insert_with(|| {
                     Excerpt::new(
@@ -413,7 +408,7 @@ impl Terrain {
             .filter(|new| Some(*new) != self.excerpt)
             .zip(reference)
             .map(|(range, pcm)| (range, Arc::clone(pcm), range.overlap(self.excerpt, hop)));
-        if ref_job.is_none() && stream.incoming.is_empty() {
+        if ref_job.is_none() && !received_mix {
             return;
         }
         let Some(mut stream) = self.stream.take() else {
@@ -449,6 +444,7 @@ impl Terrain {
                 }
                 if reset {
                     view.panes[1].clear(cx);
+                    cx.notify();
                 }
                 if let Some((range, keep, columns)) = reference
                     && let (Some(old), Some(current)) = (media, &view.reference)
@@ -459,6 +455,14 @@ impl Terrain {
                     if range.count < 2 {
                         pane.discard(cx);
                     }
+                    if keep == 0 {
+                        pane.scroll = Scroll::default();
+                    }
+                    if view.follow && view.playing_reference {
+                        let added = if keep == 0 { 0 } else { columns.len() };
+                        let fraction = (position % hop) as f32 / hop as f32;
+                        pane.scroll.advance(added, fraction, observed_at);
+                    }
                     let remove = pane.surface.columns.len().saturating_sub(keep);
                     pane.surface.columns.drain(..remove);
                     for column in columns {
@@ -468,18 +472,19 @@ impl Terrain {
                     view.excerpt = Some(range);
                     cx.notify();
                 }
-                if view.phase != phase {
-                    view.phase = phase;
-                    cx.notify();
-                }
-                if !mix.is_empty() {
+                if received_mix {
                     let pane = &mut view.panes[1];
-                    for column in mix {
-                        pane.surface.push(column);
+                    // The initial lookahead has no measured time origin yet.
+                    if mix.is_empty() && pane.surface.columns.is_empty() {
+                        return;
                     }
-                    pane.changed();
-                    cx.notify();
-                } else if reset {
+                    pane.scroll.advance(mix.len(), phase, observed_at);
+                    if !mix.is_empty() {
+                        for column in mix {
+                            pane.surface.push(column);
+                        }
+                        pane.changed();
+                    }
                     cx.notify();
                 }
             });
