@@ -352,6 +352,19 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "clip_follow_pool",
+        crate::CLIP_FOLLOW_POOL_SCHEMA_VERSION,
+        "older schema cannot save random clip follow pools",
+        Project::has_clip_follow_pools,
+        ManifestGate::Dto {
+            refusal: "schemas before 183 cannot carry random clip follow pools",
+            present: |project| {
+                let mut actions = project.clip_follow_actions.iter();
+                actions.any(|action| action.pool.is_some())
+            },
+        },
+    ),
+    SchemaFeature::manifest(
         "clip_rgb",
         crate::CLIP_RGB_SCHEMA_VERSION,
         "older schema cannot save custom clip colors",

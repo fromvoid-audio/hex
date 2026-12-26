@@ -13,6 +13,9 @@ pub enum ClipFollowTarget {
     Next,
     /// One clip. The rule rests while that clip is missing or on another track.
     Clip(ClipId),
+    /// A random clip from the track's pool: the clips with this kind of rule.
+    /// `repeat` lets the same clip play again.
+    Pool { repeat: bool },
 }
 
 /// Start `target` after `passes` passes, or once a clip that plays once ends.
@@ -37,13 +40,19 @@ impl ClipFollowAction {
     }
 }
 
-/// Sparse persisted form of one clip's follow action. `target` is `None` for
-/// the next clip.
+/// Sparse persisted form of one clip's follow action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipFollowActionSnapshot {
     pub clip: u64,
     pub passes: u16,
-    pub target: Option<u64>,
+    pub target: ClipFollowTargetSnapshot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipFollowTargetSnapshot {
+    Next,
+    Clip(u64),
+    Pool { repeat: bool },
 }
 
 impl SessionCellContent {
@@ -61,6 +70,11 @@ impl SessionCellContent {
             Self::Audio(clip) => clip.follow,
             Self::Stop => None,
         }
+    }
+    /// Whether this clip is in its track's random pool.
+    fn pooled(&self) -> bool {
+        let target = self.follow_action().map(ClipFollowAction::target);
+        matches!(target, Some(ClipFollowTarget::Pool { .. }))
     }
     fn active(&self) -> bool {
         match self {
@@ -131,8 +145,9 @@ pub(crate) fn capture(grid: &SessionGrid) -> Vec<ClipFollowActionSnapshot> {
                 clip: cell.content.clip_id()?.value(),
                 passes: action.passes,
                 target: match action.target {
-                    ClipFollowTarget::Next => None,
-                    ClipFollowTarget::Clip(clip) => Some(clip.value()),
+                    ClipFollowTarget::Next => ClipFollowTargetSnapshot::Next,
+                    ClipFollowTarget::Clip(clip) => ClipFollowTargetSnapshot::Clip(clip.value()),
+                    ClipFollowTarget::Pool { repeat } => ClipFollowTargetSnapshot::Pool { repeat },
                 },
             })
         })
@@ -163,12 +178,14 @@ pub(crate) fn restore(
         };
         let entry = entries[index];
         // A missing target is kept: undoing its removal brings the rule back.
-        let target = entry.target.map_or(ClipFollowTarget::Next, |target| {
-            ClipFollowTarget::Clip(ClipId(target))
-        });
-        if entry.target == Some(entry.clip) {
-            return Err(Invalid("a clip cannot follow itself"));
-        }
+        let target = match entry.target {
+            ClipFollowTargetSnapshot::Next => ClipFollowTarget::Next,
+            ClipFollowTargetSnapshot::Clip(target) if target == entry.clip => {
+                return Err(Invalid("a clip cannot follow itself"));
+            }
+            ClipFollowTargetSnapshot::Clip(target) => ClipFollowTarget::Clip(ClipId(target)),
+            ClipFollowTargetSnapshot::Pool { repeat } => ClipFollowTarget::Pool { repeat },
+        };
         if let Some(follow) = cell.content.follow_mut() {
             *follow = Some(ClipFollowAction::new(entry.passes, target)?);
             restored += 1;
@@ -181,21 +198,35 @@ pub(crate) fn restore(
 }
 
 /// The clips on `track` in scene order, for finding what follows what.
-pub struct TrackFollowOrder(Vec<(ClipId, bool)>);
+pub struct TrackFollowOrder(Vec<FollowRow>);
+
+struct FollowRow {
+    clip: ClipId,
+    active: bool,
+    pooled: bool,
+}
 
 impl TrackFollowOrder {
     /// The clip `action` starts when `clip` is playing, if there is one now.
+    /// A pool has no single one: see [`Self::pool`].
     pub fn target(&self, clip: ClipId, action: ClipFollowAction) -> Option<ClipId> {
         match action.target {
             ClipFollowTarget::Clip(target) => (target != clip
-                && self.0.iter().any(|&(id, active)| id == target && active))
+                && self.0.iter().any(|row| row.clip == target && row.active))
             .then_some(target),
             ClipFollowTarget::Next => {
-                let position = self.0.iter().position(|&(id, _)| id == clip)?;
+                let position = self.0.iter().position(|row| row.clip == clip)?;
                 let below = self.0.get(position + 1..)?;
-                below.iter().find(|(_, active)| *active).map(|&(id, _)| id)
+                below.iter().find(|row| row.active).map(|row| row.clip)
             }
+            ClipFollowTarget::Pool { .. } => None,
         }
+    }
+
+    /// The clips in the track's random pool that can play now, in scene order.
+    pub fn pool(&self) -> impl Iterator<Item = ClipId> {
+        let members = self.0.iter().filter(|row| row.pooled && row.active);
+        members.map(|row| row.clip)
     }
 }
 
@@ -203,6 +234,10 @@ impl crate::Project {
     pub fn has_clip_follow_actions(&self) -> bool {
         let mut cells = self.session.cells.iter();
         cells.any(|cell| cell.content.follow_action().is_some())
+    }
+
+    pub fn has_clip_follow_pools(&self) -> bool {
+        self.session.cells.iter().any(|cell| cell.content.pooled())
     }
 
     /// Every clip follow rule, in ascending clip order.
@@ -225,11 +260,16 @@ impl crate::Project {
             .filter(|cell| cell.track == track)
             .filter_map(|cell| {
                 let clip = cell.content.clip_id()?;
-                Some((scenes.get(&cell.scene)?, clip, cell.content.active()))
+                let row = FollowRow {
+                    clip,
+                    active: cell.content.active(),
+                    pooled: cell.content.pooled(),
+                };
+                Some((scenes.get(&cell.scene)?, row))
             })
             .collect();
-        rows.sort_unstable_by_key(|&(scene, ..)| scene);
-        TrackFollowOrder(rows.into_iter().map(|(_, id, on)| (id, on)).collect())
+        rows.sort_unstable_by_key(|&(scene, _)| scene);
+        TrackFollowOrder(rows.into_iter().map(|(_, row)| row).collect())
     }
 }
 
@@ -330,6 +370,37 @@ mod tests {
     }
 
     #[test]
+    fn the_pool_holds_the_playable_clips_with_a_random_rule() {
+        let (mut editor, track, [a, b, c], _) = three_clips();
+        let pool = |editor: &Editor| -> Vec<_> {
+            editor.project().track_follow_order(track).pool().collect()
+        };
+        assert!(!editor.project().has_clip_follow_pools());
+        for (clip, repeat) in [(c, false), (a, true)] {
+            let command = follow(clip, 2, ClipFollowTarget::Pool { repeat });
+            editor.execute(command).unwrap();
+        }
+        editor
+            .execute(follow(b, 2, ClipFollowTarget::Next))
+            .unwrap();
+        assert!(editor.project().has_clip_follow_pools());
+        assert_eq!(pool(&editor), [a, c]);
+        let project = editor.project();
+        assert_eq!(
+            &Project::from_snapshot(project.snapshot()).unwrap(),
+            project
+        );
+        let mute = ClipCommand::SetClipActive {
+            clip: a,
+            active: false,
+        };
+        editor.execute(Command::from(mute)).unwrap();
+        assert_eq!(pool(&editor), [c]);
+        assert!(editor.undo());
+        assert_eq!(pool(&editor), [a, c]);
+    }
+
+    #[test]
     fn invalid_rules_are_refused() {
         let (mut editor, _, [a, _, _], scenes) = three_clips();
         assert!(ClipFollowAction::new(0, ClipFollowTarget::Next).is_err());
@@ -347,7 +418,7 @@ mod tests {
         snapshot.clip_follow_actions = vec![ClipFollowActionSnapshot {
             clip: u64::MAX,
             passes: 1,
-            target: None,
+            target: ClipFollowTargetSnapshot::Next,
         }];
         assert!(Project::from_snapshot(snapshot).is_err());
     }
