@@ -19,7 +19,7 @@ pub(crate) fn hang_deadline() -> Instant {
 ///
 /// It comes from a worker, so a test that installs its own project has to wait
 /// for it. A late one would replace that project as soon as the editor polls.
-#[cfg(test)]
+#[cfg(all(test, feature = "ui-test-support"))]
 pub(crate) fn discard_initial_event(service: &hex_session::service::Service) {
     let deadline = hang_deadline();
     while service.try_event().is_err() {
