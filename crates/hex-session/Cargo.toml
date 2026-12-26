@@ -17,6 +17,8 @@ recording-fault-test-support = []
 recovery-checkpoint-test-support = []
 
 [dependencies]
+# Exclusive scratch directory for the offline library preview renderer.
+tempfile = "=3.27.0"
 hex-device-packages = { path = "../hex-device-packages" }
 hex-storage = { path = "../hex-storage" }
 hex-devices = { path = "../hex-devices" }

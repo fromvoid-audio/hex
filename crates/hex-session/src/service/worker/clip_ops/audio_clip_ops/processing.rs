@@ -209,6 +209,30 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             );
         }
 
+        Request::SaveLibraryItem {
+            project_generation,
+            revision,
+            track,
+            clip,
+            directory,
+            control,
+        } => {
+            match save_library_item(
+                ctx,
+                project_generation,
+                revision,
+                library_save::Selection { track, clip },
+                &directory,
+                &control,
+            ) {
+                Ok(status) => ctx.outcome.status = Some(status),
+                Err(reason) => {
+                    control.cancel();
+                    ctx.outcome.error = Some(reason);
+                }
+            }
+        }
+
         Request::CollectBouncedSamples {
             project_generation,
             revision,
@@ -217,7 +241,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             control,
         } => {
             let spec = crate::arrangement_bounce::SampleCollection {
-                clips: &clips,
+                target: crate::arrangement_bounce::SampleTarget::Wavs(&clips),
                 directory: &directory,
                 control: &control,
             };
@@ -714,4 +738,71 @@ fn collect_bounced_samples(
         sink,
         media.resident_snapshot.as_ref(),
     )
+}
+
+fn save_library_item(
+    ctx: &mut WorkerDispatch<'_>,
+    generation: u64,
+    revision: u64,
+    selection: library_save::Selection,
+    directory: &std::path::Path,
+    control: &hex_export::ExportControl,
+) -> Result<String, String> {
+    let doc = &ctx.worker.doc;
+    if generation != doc.project_generation || revision != doc.revision {
+        return Err("library save cancelled · project changed".into());
+    }
+    let cancellation = RequestCancellation::new(
+        Arc::clone(&doc.session.shutdown),
+        Arc::clone(&doc.document_intent),
+        ctx.meta.request_document_intent,
+    )
+    .with_bounce(control);
+    if cancellation.is_cancelled() {
+        return Err("library save cancelled".into());
+    }
+    let directory = directory.canonicalize().map_err(project_save::display)?;
+    if !directory.is_dir() {
+        return Err("choose a library folder".into());
+    }
+    let item = selection.capture(
+        doc.session.project(),
+        doc.media_base.as_deref(),
+        &directory,
+        hex_engine::AudioSourceContext {
+            project_generation: generation,
+            editor_revision: revision,
+        },
+        &cancellation,
+        ctx.worker.io.events.sampler_edit_audio(),
+    )?;
+    let mut preview = || {
+        let scratch = tempfile::tempdir().map_err(project_save::display)?;
+        let spec = crate::arrangement_bounce::SampleCollection {
+            target: crate::arrangement_bounce::SampleTarget::Preview {
+                track: selection.track,
+                clip: selection.clip,
+            },
+            directory: scratch.path(),
+            control,
+        };
+        collect_bounced_samples(ctx, generation, revision, spec)?;
+        library_save::read_preview(
+            &scratch.path().join("preview.wav"),
+            item.project.sample_rate(),
+        )
+    };
+    let (frames, status) = match preview() {
+        Ok(frames) => (frames, "saved to library".to_owned()),
+        Err(reason) => (Vec::new(), format!("saved without preview · {reason}")),
+    };
+    if cancellation.is_cancelled() {
+        return Err("library save cancelled".into());
+    }
+    control
+        .seal_prepared_adoption()
+        .map_err(project_save::display)?;
+    hex_storage::library_item::save_new(&item.path, &item.project, &frames)
+        .map_err(project_save::display)?;
+    Ok(status)
 }
