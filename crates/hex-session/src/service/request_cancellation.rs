@@ -244,6 +244,7 @@ impl Sender {
             .then(|| self.open_progress.reserve_token());
         let bounce_control = match &request {
             Request::BounceArrangement { control, .. }
+            | Request::SaveLibraryItem { control, .. }
             | Request::CollectBouncedSamples { control, .. }
             | Request::PasteBounce { control, .. } => Some(control.clone()),
             _ => None,

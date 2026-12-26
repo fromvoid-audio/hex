@@ -91,6 +91,12 @@ impl WorkerLoop {
                 control,
                 ..
             }
+            | Request::SaveLibraryItem {
+                project_generation: captured,
+                revision: captured_revision,
+                control,
+                ..
+            }
             | Request::CollectBouncedSamples {
                 project_generation: captured,
                 revision: captured_revision,
