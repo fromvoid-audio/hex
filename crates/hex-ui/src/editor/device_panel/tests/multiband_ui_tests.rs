@@ -15,14 +15,24 @@ fn multiband_has_three_aligned_lanes_and_all_controls_inside_card(cx: &mut TestA
             .unwrap_or_else(|| panic!("missing {name}"))
     };
     let body = bounds(format!("device-body-{id}"));
+    let card = bounds(format!("effect-device-{id}"));
+    assert_eq!(body.size.width, px(816.));
+    assert_eq!(
+        card.size.width,
+        body.size.width
+            + px(hex_widgets::DEVICE_FRAME_HEADER_WIDTH
+                + 2. * hex_widgets::DEVICE_FRAME_BORDER_WIDTH
+                + device_meter::WIDTH),
+        "compact body, separate host header and meter",
+    );
     let lanes = [2, 1, 0].map(|band| bounds(format!("multiband-lane-{id}-{band}")));
     for lane in lanes {
         assert_eq!(lane.left(), lanes[0].left());
         assert_eq!(lane.size, lanes[0].size);
-        assert!(lane.size.width >= px(350.) && lane.size.height >= px(38.));
+        assert_eq!(lane.size, size(px(410.), px(60.)));
     }
     assert!(lanes[0].bottom() <= lanes[1].top() && lanes[1].bottom() <= lanes[2].top());
-    for parameter in 1..=27 {
+    for parameter in 1_usize..=36 {
         let control = bounds(format!("device-{id}-parameter-{parameter}"));
         assert!(
             body.contains(&control.origin)
@@ -33,14 +43,99 @@ fn multiband_has_three_aligned_lanes_and_all_controls_inside_card(cx: &mut TestA
         if parameter <= 3 {
             assert!(control.right() <= lanes[0].left());
         }
-        if parameter >= 7 {
+        if (7..=27).contains(&parameter) {
             let lane = lanes[2 - (parameter - 7) / 7];
             assert!(
                 control.center().y >= lane.top() && control.center().y <= lane.bottom(),
                 "{parameter}"
             );
         }
+        if parameter >= 28 {
+            let lane = lanes[2 - (parameter - 28) / 3];
+            assert!(control.top() >= lane.top() && control.bottom() <= lane.bottom());
+            assert!(control.right() <= lane.left() && control.size.width >= px(18.));
+            if !(parameter - 28).is_multiple_of(3) {
+                let prev = bounds(format!("device-{id}-parameter-{}", parameter - 1));
+                assert!(prev.right() < control.left(), "overlap at {parameter}");
+            }
+        }
     }
+}
+
+#[gpui::test]
+fn multiband_switches_show_mute_solo_and_bypass_and_undo_independently(cx: &mut TestAppContext) {
+    use hex_devices::multiband_dynamics::{MULTIBAND_DYNAMICS_TYPE_ID, parameter::*};
+    let (service, state, track, device) = actor_native_effect_fixture(MULTIBAND_DYNAMICS_TYPE_ID);
+    let original = state.project.clone();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.), px(860.)));
+    visual.run_until_parked();
+    let id = device.value();
+    let idle = |view: &EditorView| {
+        view.worker_requests_pending == 0
+            && view.pending_requests.is_empty()
+            && view.device_panel.gesture_barriers.is_empty()
+    };
+    let steps = [
+        (
+            HIGH_SOLO,
+            true,
+            [None, Some("other solo"), Some("other solo")],
+        ),
+        (MID_SOLO, true, [None, None, Some("other solo")]),
+        (HIGH_MUTE, true, [Some("muted"), None, Some("other solo")]),
+        (
+            MID_ENABLED,
+            false,
+            [Some("muted"), Some("bypass"), Some("other solo")],
+        ),
+        (
+            LOW_MUTE,
+            true,
+            [Some("muted"), Some("bypass"), Some("muted")],
+        ),
+        (MID_ENABLED, true, [Some("muted"), None, Some("muted")]),
+    ];
+    for (parameter, expected, labels) in steps {
+        let control = visual
+            .debug_bounds(Box::leak(
+                format!("device-{id}-parameter-{}", parameter.value()).into_boxed_str(),
+            ))
+            .expect("band switch");
+        visual.simulate_click(control.center(), Modifiers::default());
+        visual.run_until_parked();
+        pump_until(&editor, cx, idle);
+        visual.run_until_parked();
+        editor.read_with(cx, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            let state = project.device(device).unwrap().state();
+            assert_eq!(
+                hex_engine::native_device_parameter(state, parameter).unwrap(),
+                ParameterValue::Bool(expected)
+            );
+        });
+        for (row, label) in labels.into_iter().enumerate() {
+            for status in ["muted", "other solo", "bypass"] {
+                let selector = format!("multiband-state-{id}-{}-{status}", 2 - row);
+                assert_eq!(
+                    visual
+                        .debug_bounds(Box::leak(selector.clone().into_boxed_str()))
+                        .is_some(),
+                    label == Some(status),
+                    "{selector} after {parameter:?}",
+                );
+            }
+        }
+    }
+    for _ in steps {
+        editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+        pump_until(&editor, cx, idle);
+        visual.run_until_parked();
+    }
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project, original)
+    });
 }
 
 #[gpui::test]
