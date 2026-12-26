@@ -3,9 +3,9 @@ use hex_lattice::{NativeInstrumentClock, NativeParameterAutomation};
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 
 fn program() -> hex_lattice::PreparedParameterAutomation {
-    let definition = hex_devices::fm4::device::FM4_DEFINITION;
+    let definition = hex_devices::operator_state::OPERATOR_METADATA;
     let state = definition.default_state().unwrap();
-    let id = hex_devices::fm4::device::parameter::carrier(1);
+    let id = hex_devices::operator_state::parameter::oscillator_level(1);
     hex_lattice::PreparedParameterAutomation::new(
         vec![hex_lattice::ParameterAutomationLane {
             descriptor: *definition
@@ -41,10 +41,10 @@ fn timing() -> crate::PreparedTempoMap {
     crate::PreparedTempoMap::prepare(project.tempo_map().clone(), 48000).unwrap()
 }
 fn value(context: &SourceAutomation<'_>, at: usize) -> Option<ParameterValue> {
-    context
-        .block()
-        .unwrap()
-        .value_at(hex_devices::fm4::device::parameter::carrier(1), at)
+    context.block().unwrap().value_at(
+        hex_devices::operator_state::parameter::oscillator_level(1),
+        at,
+    )
 }
 #[test]
 fn source_controls_follow_content_and_leave_performance_clock_independent() {
@@ -67,11 +67,11 @@ fn source_controls_follow_content_and_leave_performance_clock_independent() {
     };
     assert_eq!(musical.beat_at_offset(0), Some(4 << 32));
     assert_eq!(musical.arrangement_beat_at_offset(0), None);
-    assert_eq!(value(&context, 0), Some(ParameterValue::Float(0.0)));
+    assert_eq!(value(&context, 0), Some(ParameterValue::Float(4.0)));
     let Some(ParameterValue::Float(end)) = value(&context, 48) else {
         panic!("float control")
     };
-    assert!((end - 0.002).abs() < 0.000001);
+    assert!((end - 4.008).abs() < 0.000001);
     assert_eq!(
         context.clock.as_ref().unwrap().loop_pass_at_offset(48),
         Some(3)
@@ -101,7 +101,7 @@ fn stopped_cursor_freezes_and_unavailable_content_selects_base() {
         running: false,
     };
     let stopped = SourceAutomation::with_program(Some(&program), &timing, origin, 64);
-    assert_eq!(value(&stopped, 0), Some(ParameterValue::Float(0.0)));
+    assert_eq!(value(&stopped, 0), Some(ParameterValue::Float(4.0)));
     assert_eq!(value(&stopped, 63), value(&stopped, 0));
     assert_eq!(
         stopped.clock.as_ref().unwrap().transport_is_running(),
@@ -144,8 +144,8 @@ fn loop_reset_and_generation_origin_are_independent_of_downstream_delay() {
     let Some(ParameterValue::Float(before)) = value(&before, 0) else {
         panic!("float control")
     };
-    assert!(before > 0.9999);
-    assert_eq!(value(&wrapped, 0), Some(ParameterValue::Float(-1.0)));
+    assert!(before > 7.9996);
+    assert_eq!(value(&wrapped, 0), Some(ParameterValue::Float(0.0)));
     let generation = SourceAutomation::with_program(
         Some(&program),
         &timing,
@@ -164,6 +164,6 @@ fn loop_reset_and_generation_origin_are_independent_of_downstream_delay() {
         },
         1,
     );
-    assert_eq!(value(&generation, 0), Some(ParameterValue::Float(0.0)));
+    assert_eq!(value(&generation, 0), Some(ParameterValue::Float(4.0)));
     assert_ne!(value(&generation, 0), value(&downstream, 0));
 }

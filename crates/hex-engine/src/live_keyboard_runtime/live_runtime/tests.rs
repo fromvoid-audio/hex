@@ -789,20 +789,20 @@ fn mpe_sustain_ownership_same_channel_reuse_stop_disconnect_and_full_queue_have_
     };
     use hex_project::{Command, Created, Editor, Project};
 
-    // Use FM4 so per-note pitch bend and timbre visibly modulate independent voices in PCM.
+    // Use Vector so per-note pitch bend and timbre visibly modulate independent voices in PCM.
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-    let fm4_state = crate::default_native_device_state_for_class(
+    let vector_state = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Instrument,
-        crate::DeviceTypeId::from_static("hex.instrument.fm4"),
+        crate::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "fm4-mpe".into(),
+                name: "vector-mpe".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: fm4_state,
+                state: vector_state,
             },
         ))
         .unwrap()
@@ -1083,23 +1083,23 @@ fn mpe_sustain_ownership_same_channel_reuse_stop_disconnect_and_full_queue_have_
 }
 
 #[test]
-fn mpe_member_and_master_pitch_bends_produce_independent_fm4_pcm_matching_exact_cent_oracles() {
+fn mpe_member_and_master_pitch_bends_produce_independent_vector_pcm_matching_exact_cent_oracles() {
     use crate::live_keyboard_runtime::LiveNoteEvent;
     use hex_project::{Command, Created, Editor, Project};
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-    let fm4_state = crate::default_native_device_state_for_class(
+    let vector_state = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Instrument,
-        crate::DeviceTypeId::from_static("hex.instrument.fm4"),
+        crate::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "fm4-mpe-bend".into(),
+                name: "vector-mpe-bend".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: fm4_state,
+                state: vector_state,
             },
         ))
         .unwrap()
@@ -1108,7 +1108,7 @@ fn mpe_member_and_master_pitch_bends_produce_independent_fm4_pcm_matching_exact_
     };
     let project = editor.project().clone();
 
-    // Helper rendering one single FM4 note at pitch + exact cents offset.
+    // Helper rendering one single Vector note at pitch + exact cents offset.
     let render_single = |channel: u8, pitch: u8, cents: i16| -> Vec<[f32; 2]> {
         let inp = input();
         let mut pb = playback(&project, track, &inp);
@@ -1161,7 +1161,7 @@ fn mpe_member_and_master_pitch_bends_produce_independent_fm4_pcm_matching_exact_
         zero_crossings(&bent_low)
     );
 
-    // Drive BOTH voices simultaneously on one FM4 instance and verify endpoints (-4800c / +4800c)
+    // Drive BOTH voices simultaneously on one Vector instance and verify endpoints (-4800c / +4800c)
     // stay finite and clean, and same-channel reuse starts unbent at the new pitch.
     let dual_input = input();
     let mut dual = playback(&project, track, &dual_input);
@@ -1224,16 +1224,16 @@ fn mpe_member_and_master_pitch_bends_produce_independent_fm4_pcm_matching_exact_
 }
 
 #[test]
-fn live_control_change_events_reach_fm4_with_two_source_isolation_invalid_refusal_and_queue_pressure()
+fn live_control_change_events_reach_vector_with_two_source_isolation_invalid_refusal_and_queue_pressure()
  {
     use crate::live_keyboard_runtime::{LiveNoteEvent, LiveNotePublishError};
     use hex_project::{Command, Created, Editor, Project};
 
-    let build_fm4_project = || -> (Project, hex_project::TrackId) {
+    let build_vector_project = || -> (Project, hex_project::TrackId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
             .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
-                name: "fm4-cc".into(),
+                name: "vector-cc".into(),
             }))
             .unwrap()
         else {
@@ -1254,14 +1254,21 @@ fn live_control_change_events_reach_fm4_with_two_source_isolation_invalid_refusa
         }
         let base = crate::default_native_device_state_for_class(
             crate::NativeDeviceClass::Instrument,
-            hex_devices::fm4::device::FM4_TYPE_ID,
+            hex_devices::operator_state::OPERATOR_TYPE_ID,
         )
         .unwrap();
         let with_mod = crate::patch_native_device_parameter_for_class(
             crate::NativeDeviceClass::Instrument,
             &base,
-            hex_devices::fm4::device::parameter::modulation(2, 1),
+            hex_devices::operator_state::parameter::modulation(2, 1),
             hex_lattice_contract::ParameterValue::Float(0.6),
+        )
+        .unwrap();
+        let with_mod = crate::patch_native_device_parameter_for_class(
+            crate::NativeDeviceClass::Instrument,
+            &with_mod,
+            hex_devices::operator_state::parameter::oscillator_level(2),
+            hex_lattice_contract::ParameterValue::Float(1.0),
         )
         .unwrap();
         editor
@@ -1275,9 +1282,9 @@ fn live_control_change_events_reach_fm4_with_two_source_isolation_invalid_refusa
         (editor.project().clone(), track)
     };
 
-    let (project, track) = build_fm4_project();
+    let (project, track) = build_vector_project();
 
-    // 1. Live CC74 audibly changes FM4 timbre PCM; CC121 resets it back to baseline.
+    // 1. Live CC74 audibly changes Vector timbre PCM; CC121 resets it back to baseline.
     let render_with_cc = |cc_events: &[LiveNoteEvent]| -> Vec<[f32; 2]> {
         let src = input();
         let mut pb = playback(&project, track, &src);
@@ -1337,11 +1344,11 @@ fn live_control_change_events_reach_fm4_with_two_source_isolation_invalid_refusa
     assert!(dry.iter().flatten().any(|s| s.abs() > 1e-3));
     assert_ne!(
         dry, bright,
-        "live CC74=127 must audibly modulate FM4 native timbre vs CC74=0 at identical onset frame"
+        "live CC74=127 must audibly modulate Vector native timbre vs CC74=0 at identical onset frame"
     );
     assert_eq!(
         reset, two_event_dry,
-        "live CC121 must reset FM4 timbre modulation bit-identically back to dry baseline"
+        "live CC121 must reset Vector timbre modulation bit-identically back to dry baseline"
     );
 
     // 2. Two-source isolation + stale activation + invalid channel/cc/value refusal.

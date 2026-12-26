@@ -39,7 +39,6 @@ impl EffectModulation {
             Some(project),
             project.sample_rate(),
             automation,
-            None,
             true,
         )
     }
@@ -50,7 +49,7 @@ impl EffectModulation {
         sample_rate: u32,
         automation: &[ParameterId],
     ) -> Result<Option<Self>, Invalid> {
-        Self::plan_bank(device, project, sample_rate, automation, None, false)
+        Self::plan_bank(device, project, sample_rate, automation, false)
     }
 
     pub(crate) fn plan_instrument(
@@ -58,18 +57,11 @@ impl EffectModulation {
         project: &Project,
         automation: &[ParameterId],
     ) -> Result<Option<Self>, Invalid> {
-        let voice_source = device
-            .modulation()
-            .sources()
-            .iter()
-            .find(|slot| slot.state.type_id() == note_pressure::TYPE_ID)
-            .map(|slot| slot.id);
         Self::plan_bank(
             device,
             Some(project),
             project.sample_rate(),
             automation,
-            voice_source,
             true,
         )
     }
@@ -79,7 +71,6 @@ impl EffectModulation {
         project: Option<&Project>,
         sample_rate: u32,
         automation: &[ParameterId],
-        voice_source: Option<hex_lattice_contract::ModulationSourceId>,
         instrument_events: bool,
     ) -> Result<Option<Self>, Invalid> {
         let bank = device.modulation();
@@ -102,11 +93,7 @@ impl EffectModulation {
             (f64::from(fallback) / 1e6, f64::from(maximum) / 1e6)
         });
         let mut ordered = reserved(bank.sources().len())?;
-        ordered.extend(
-            bank.sources()
-                .iter()
-                .filter(|slot| Some(slot.id) != voice_source),
-        );
+        ordered.extend(bank.sources());
         ordered.sort_unstable_by_key(|source| source.id);
 
         let output_count = ordered

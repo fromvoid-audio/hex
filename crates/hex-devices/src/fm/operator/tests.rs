@@ -66,7 +66,7 @@ fn independent_envelopes_shape_carriers_and_modulators_before_routing() {
                 ([3, 1, 0, 2], [0.0, 0.0, 0.8, 0.0])
             }
         };
-        let note = PreparedOperatorFm4::new(
+        let note = PreparedOperatorFm::new(
             8000,
             69,
             93,
@@ -129,7 +129,7 @@ fn a_silent_modulator_leaves_the_carrier_releasing_without_modulation() {
         config([0.0; 3], [0; 3]),
         config([0.0; 3], [0; 3]),
     ];
-    let note = PreparedOperatorFm4::new(
+    let note = PreparedOperatorFm::new(
         8000,
         69,
         127,
@@ -158,7 +158,7 @@ fn query_partition_and_order_do_not_change_prepared_note_samples() {
     let envelopes = std::array::from_fn(|i| {
         config([0.1, 0.8, 0.3], [i as u64, (i + 2) as u64, (i + 10) as u64])
     });
-    let note = PreparedOperatorFm4::new(
+    let note = PreparedOperatorFm::new(
         8000,
         57,
         64,
@@ -205,11 +205,10 @@ fn input_validation_remains_control_side_and_nyquist_operators_are_admitted() {
         (8000, 69, 128),
     ] {
         assert!(
-            PreparedOperatorFm4::new(rate, pitch, velocity, [quiet; 4], routing, envelopes)
-                .is_err()
+            PreparedOperatorFm::new(rate, pitch, velocity, [quiet; 4], routing, envelopes).is_err()
         );
     }
     let mut oscillators = [quiet; 4];
     oscillators[3] = Oscillator::new(128.0, 0.0, 0.0).expect("bounded ratio");
-    assert!(PreparedOperatorFm4::new(8000, 69, 127, oscillators, routing, envelopes).is_ok());
+    assert!(PreparedOperatorFm::new(8000, 69, 127, oscillators, routing, envelopes).is_ok());
 }

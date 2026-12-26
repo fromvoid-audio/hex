@@ -2,7 +2,7 @@
 use super::{OPERATOR_TYPE_ID, OperatorMetadata, OperatorSettings, companion, harmonic_runtime};
 use crate::{
     SineTable,
-    fm4::{OPERATORS, PreparedOperatorConfiguration, PreparedOperatorNote},
+    fm::{OPERATORS, PreparedOperatorConfiguration, PreparedOperatorNote},
 };
 use hex_lattice::{
     NativeInstrumentDefinition, PreparedAnalyticNote, PreparedNativeInstrument,

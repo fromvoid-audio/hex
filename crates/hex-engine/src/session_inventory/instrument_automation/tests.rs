@@ -15,7 +15,7 @@ fn fixture() -> (Editor, hex_project::DeviceId) {
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: registry
-                    .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
+                    .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)
                     .unwrap(),
             },
         ))
@@ -35,7 +35,7 @@ fn fixture() -> (Editor, hex_project::DeviceId) {
             .execute(Command::from(
                 hex_project::AutomationCommand::ReplaceDeviceAutomation {
                     device,
-                    parameter: hex_devices::fm4::device::parameter::carrier(operator),
+                    parameter: hex_devices::operator_state::parameter::oscillator_level(operator),
                     points: vec![point(BeatTime::ZERO, 0.0), point(BeatTime::ONE, 1.0)],
                 },
             ))
@@ -83,7 +83,7 @@ impl NativeInstrumentClock for Clock {
 #[test]
 fn four_carrier_program_uses_canonical_mapping_touch_base_and_content_clock() {
     let (mut editor, id) = fixture();
-    let carrier = hex_devices::fm4::device::parameter::carrier(1);
+    let carrier = hex_devices::operator_state::parameter::oscillator_level(1);
     // The neutral canonical lane geometry can be compiled independently.
     // Project source-touch admission intentionally stays closed in this PR.
     let mut lanes = editor.project().device(id).unwrap().automation().to_vec();
@@ -122,18 +122,12 @@ fn four_carrier_program_uses_canonical_mapping_touch_base_and_content_clock() {
     let block = program.values.block(Some(&Clock), 9);
     assert_eq!(
         block.parameter_ids(),
-        &[29, 30, 31, 32].map(ParameterId::from_static)
+        &[2, 5, 8, 11].map(ParameterId::from_static)
     );
-    assert_eq!(
-        block.value_at(carrier, 0),
-        Some(ParameterValue::Float(-1.0))
-    );
-    assert_eq!(
-        block.value_at(carrier, 2),
-        Some(ParameterValue::Float(0.75))
-    );
-    assert_eq!(block.value_at(carrier, 6), Some(ParameterValue::Float(0.5)));
-    assert_eq!(block.value_at(carrier, 8), Some(ParameterValue::Float(1.0)));
+    assert_eq!(block.value_at(carrier, 0), Some(ParameterValue::Float(0.0)));
+    assert_eq!(block.value_at(carrier, 2), Some(ParameterValue::Float(7.0)));
+    assert_eq!(block.value_at(carrier, 6), Some(ParameterValue::Float(6.0)));
+    assert_eq!(block.value_at(carrier, 8), Some(ParameterValue::Float(8.0)));
     assert_eq!(program.values.block(None, 9).value_at(carrier, 2), None);
     editor
         .execute(Command::from(
@@ -149,8 +143,8 @@ fn four_carrier_program_uses_canonical_mapping_touch_base_and_content_clock() {
     assert_eq!(block.parameter_ids().len(), 4);
     assert_eq!(block.value_at(carrier, 2), None);
     assert_eq!(
-        block.value_at(ParameterId::from_static(30), 2),
-        Some(ParameterValue::Float(-0.5))
+        block.value_at(ParameterId::from_static(5), 2),
+        Some(ParameterValue::Float(2.0))
     );
     assert!(crate::project_device_automation_target_supported(
         editor.project(),
@@ -388,7 +382,9 @@ fn ordinary_construction_quote_counts_shared_receiving_program_once() {
                     .execute(Command::from(
                         hex_project::AutomationCommand::ReplaceDeviceAutomation {
                             device: id,
-                            parameter: hex_devices::fm4::device::parameter::carrier(operator),
+                            parameter: hex_devices::operator_state::parameter::oscillator_level(
+                                operator,
+                            ),
                             points: vec![],
                         },
                     ))
@@ -396,7 +392,7 @@ fn ordinary_construction_quote_counts_shared_receiving_program_once() {
             }
             assert!(
                 crate::AudioCandidateReservationQuote::for_project(plain.project(), 0).is_err(),
-                "ordinary allowance does not widen closed FM4 admission"
+                "ordinary allowance does not widen closed Vector admission"
             );
             let without = crate::PreparedRevision::device_handoff_metadata_construction_bytes(
                 plain.project(),
@@ -422,7 +418,7 @@ fn native_quote_does_not_charge_opaque_foreign_source_programs() {
             .execute(Command::from(
                 hex_project::AutomationCommand::ReplaceDeviceAutomation {
                     device,
-                    parameter: hex_devices::fm4::device::parameter::carrier(operator),
+                    parameter: hex_devices::operator_state::parameter::oscillator_level(operator),
                     points: vec![],
                 },
             ))
@@ -447,7 +443,7 @@ fn native_quote_does_not_charge_opaque_foreign_source_programs() {
         .execute(Command::from(
             hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device,
-                parameter: ParameterId::from_static(29),
+                parameter: ParameterId::from_static(2),
                 points: vec![point(BeatTime::ZERO, 0.5)],
             },
         ))
@@ -456,34 +452,11 @@ fn native_quote_does_not_charge_opaque_foreign_source_programs() {
 }
 
 #[test]
-fn saved_fm4_routes_compose_with_authored_curves_and_keep_phase_at_live_handoff() {
-    exercise_saved_fm4_routes(Fm4RouteTargets::Carriers);
-}
-
-#[test]
-fn saved_fm4_oscillator_levels_modulate_the_fm_signal_at_sample_rate() {
-    exercise_saved_fm4_routes(Fm4RouteTargets::Levels);
-}
-
-#[test]
-fn saved_fm4_connection_depths_change_the_real_fm_signal_at_sample_rate() {
-    exercise_saved_fm4_routes(Fm4RouteTargets::Edges);
-}
-
-enum Fm4RouteTargets {
-    Carriers,
-    Levels,
-    Edges,
-}
-
-fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
+fn saved_level_routes_compose_with_authored_curves_and_keep_phase_at_live_handoff() {
     use crate::{LaunchQuantization, PreparedRevision, SessionPlayback, SessionPlaybackCommand};
     use hex_devices::{
-        fm4::device::{FM4_DEFINITION, FM4_TYPE_ID, parameter},
         modulation::lfo::{Rate, Settings, Waveform},
-    };
-    use hex_lattice::{
-        DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeInstrumentDefinition,
+        operator_state::{OPERATOR_METADATA, OPERATOR_TYPE_ID, parameter},
     };
     use hex_lattice_contract::ParameterValue;
     use hex_project::{
@@ -496,42 +469,33 @@ fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
     const RATE: u32 = 48_000;
     const HANDOFF: usize = 11;
     const FRAMES: usize = 137;
-    let (ids, automation, route_scale) = match targets {
-        Fm4RouteTargets::Carriers => ([parameter::carrier(1), parameter::carrier(2)], 0.625, 1.0),
-        Fm4RouteTargets::Levels => (
-            [
-                parameter::oscillator_level(1),
-                parameter::oscillator_level(2),
-            ],
-            0.03125,
-            0.25,
-        ),
-        Fm4RouteTargets::Edges => (
-            [parameter::modulation(2, 1), parameter::modulation(3, 2)],
-            0.515625,
-            0.125,
-        ),
+    // Two independent carriers, so either level scales only its own signal.
+    let ids = [
+        parameter::oscillator_level(1),
+        parameter::oscillator_level(2),
+    ];
+    let (automation, route_scale) = (0.03125, 0.25);
+    let with_levels = |values: [f32; 2]| {
+        [
+            (parameter::modulation(2, 1), 0.0),
+            (parameter::modulation(3, 2), 0.0),
+            (parameter::modulation(4, 3), 0.0),
+            (parameter::carrier(1), 1.0),
+            (parameter::carrier(2), 1.0),
+            (ids[0], values[0]),
+            (ids[1], values[1]),
+        ]
+        .into_iter()
+        .fold(
+            OPERATOR_METADATA.default_state().unwrap(),
+            |state, (id, value)| {
+                OPERATOR_METADATA
+                    .patch_parameter(&state, id, ParameterValue::Float(value))
+                    .unwrap()
+            },
+        )
     };
-    let with_controls = |values: [f32; 2]| {
-        let mut state = FM4_DEFINITION.default_state().unwrap();
-        if matches!(targets, Fm4RouteTargets::Levels) {
-            state = FM4_DEFINITION
-                .patch_parameter(
-                    &state,
-                    parameter::modulation(2, 1),
-                    ParameterValue::Float(0.25),
-                )
-                .unwrap();
-        }
-        for (id, value) in ids.into_iter().zip(values) {
-            state = FM4_DEFINITION
-                .patch_parameter(&state, id, ParameterValue::Float(value))
-                .unwrap();
-        }
-        state
-    };
-    let edges = matches!(targets, Fm4RouteTargets::Edges);
-    let original = with_controls(if edges { [0.25; 2] } else { [0.5; 2] });
+    let original = with_levels([0.5; 2]);
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
@@ -598,7 +562,7 @@ fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
             }))
             .unwrap();
     }
-    // Each lane starts at canonical 0.25 in its own normalized domain.
+    // The lane holds a level of 0.25.
     editor
         .execute(Command::from(
             hex_project::AutomationCommand::ReplaceDeviceAutomation {
@@ -632,7 +596,7 @@ fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
         source,
         output: ModulationOutputId::MAIN,
         destination: ModulationDestination::Device {
-            device_type: FM4_TYPE_ID,
+            device_type: OPERATOR_TYPE_ID,
             target: DeviceAutomationTarget::Parameter(ids[index]),
             vst3_class: None,
         },
@@ -662,12 +626,8 @@ fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
 
     let mut ungranted = edited;
     ungranted[0].destination = ModulationDestination::Device {
-        device_type: FM4_TYPE_ID,
-        target: DeviceAutomationTarget::Parameter(if edges {
-            parameter::modulation(1, 2)
-        } else {
-            parameter::RELEASE
-        }),
+        device_type: OPERATOR_TYPE_ID,
+        target: DeviceAutomationTarget::Parameter(parameter::oscillator_phase(1)),
         vst3_class: None,
     };
     let authored = editor.project().clone();
@@ -705,61 +665,45 @@ fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
         .unwrap();
     assert_eq!(*editor.project(), authored);
 
-    let context = DevicePreparationContext {
-        sample_rate: RATE,
-        tuning: &hex_lattice::TuningTable::default(),
-        resources: &EMPTY_DEVICE_RESOURCES,
+    let play = |revision: &Arc<PreparedRevision>| {
+        let mut playback = SessionPlayback::new(Arc::clone(revision)).unwrap();
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        playback
     };
-    let note = |values| {
-        FM4_DEFINITION
-            .prepare_instrument(&with_controls(values), &context)
-            .unwrap()
-            .prepare_note(60, 127)
-            .unwrap()
+    let whole = |revision| {
+        let mut pcm = [[0.0; 2]; FRAMES];
+        play(revision).render(&mut pcm).unwrap();
+        pcm
     };
-    let (before, after) = if edges {
-        (
-            [note([0.5, 0.0]), note([0.0, 0.5])],
-            [note([0.75, 0.0]), note([-0.25, 0.5])],
-        )
-    } else {
-        (
-            [note([0.75, 0.0]), note([0.25, 0.5])],
-            [note([1.0, 0.0]), note([0.0, 0.5])],
-        )
-    };
-    let expected: [[f32; 2]; FRAMES] = std::array::from_fn(|index| {
-        let note = if index < HANDOFF { &before } else { &after };
-        note[usize::from(index % 4 >= 2)].sample(index as u64, u64::MAX, &EMPTY_DEVICE_RESOURCES)
-    });
-    let mut previous = SessionPlayback::new(Arc::clone(&old)).unwrap();
-    let mut current = SessionPlayback::new(new).unwrap();
-    previous.apply(SessionPlaybackCommand::Play).unwrap();
-    let mut actual = [[0.0; 2]; FRAMES];
-    previous.render(&mut actual[..HANDOFF]).unwrap();
-    current.try_inherit_state_live_from(&mut previous).unwrap();
-    for block in actual[HANDOFF..].chunks_mut(17) {
-        current.render(block).unwrap();
-    }
-    assert_eq!(actual, expected);
+    let (before, after) = (whole(&old), whole(&new));
+    assert!(before.iter().any(|frame| frame[0].abs() > 1e-3));
+    assert_ne!(before, after);
 
-    assert_eq!(
-        current.apply(SessionPlaybackCommand::Seek(0)),
-        Err(crate::SessionPlaybackError::MutableInstrumentActive),
-    );
-    let preroll = current
-        .prepare_arrangement_preroll(0, 0, true, &std::sync::atomic::AtomicBool::new(false))
-        .unwrap();
-    let mut seek = crate::playback::Playback::from_arrangement_preroll(preroll).unwrap();
-    let mut restarted = [[0.0; 2]; 31];
-    seek.render(&mut restarted).unwrap();
-    for (index, frame) in restarted.iter().enumerate() {
-        let expected = after[usize::from(index % 4 >= 2)].sample(
-            index as u64,
-            u64::MAX,
-            &EMPTY_DEVICE_RESOURCES,
+    // An unchanged revision continues every phase exactly; the edited one
+    // takes over at the handoff without touching what already played.
+    for (next, unchanged) in [(&old, true), (&new, false)] {
+        let mut previous = play(&old);
+        let mut current = SessionPlayback::new(Arc::clone(next)).unwrap();
+        let mut actual = [[0.0; 2]; FRAMES];
+        previous.render(&mut actual[..HANDOFF]).unwrap();
+        current.try_inherit_state_live_from(&mut previous).unwrap();
+        for block in actual[HANDOFF..].chunks_mut(17) {
+            current.render(block).unwrap();
+        }
+        assert_eq!(actual[..HANDOFF], before[..HANDOFF]);
+        assert_eq!(actual == before, unchanged);
+
+        assert_eq!(
+            current.apply(SessionPlaybackCommand::Seek(0)),
+            Err(crate::SessionPlaybackError::MutableInstrumentActive),
         );
-        assert_eq!(*frame, expected, "seek frame {index}");
+        let preroll = current
+            .prepare_arrangement_preroll(0, 0, true, &std::sync::atomic::AtomicBool::new(false))
+            .unwrap();
+        let mut seek = crate::playback::Playback::from_arrangement_preroll(preroll).unwrap();
+        let mut restarted = [[0.0; 2]; 31];
+        seek.render(&mut restarted).unwrap();
+        assert_eq!(restarted, if unchanged { before } else { after }[..31]);
     }
 
     // Session uses the same receiver bank and Arrangement-content controls.
@@ -771,43 +715,37 @@ fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
         })
         .unwrap();
     console.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut actual = [[0.0; 2]; FRAMES];
     for block in actual.chunks_mut(29) {
         console.render(block).unwrap();
     }
-    for (index, frame) in actual.iter().enumerate() {
-        let expected = before[usize::from(index % 4 >= 2)].sample(
-            index as u64,
-            u64::MAX,
-            &EMPTY_DEVICE_RESOURCES,
-        );
-        assert_eq!(*frame, expected, "session frame {index}");
-    }
+    assert_eq!(actual, before);
 }
 
 const NOTE_EVENT_SECOND_ONSET: usize = 16;
 
 #[test]
-fn saved_note_counter_changes_a_real_fm4_carrier_at_each_onset_sample() {
+fn saved_note_counter_changes_a_real_output_trim_at_each_onset_sample() {
     use hex_devices::modulation::note_counter;
     let settings = note_counter::Settings {
         steps: 3,
         increment: 1,
         bipolar: false,
     };
-    check_saved_fm4_note_event_source(settings.encode().unwrap(), 120, &[0.5, 1.0], |frame| {
+    check_saved_note_event_source(settings.encode().unwrap(), 120, &[0.5, 1.0], |frame| {
         usize::from(frame >= NOTE_EVENT_SECOND_ONSET)
     });
 }
 
 #[test]
-fn saved_ramp_restarts_a_real_fm4_carrier_on_the_onset_and_holds_its_endpoint() {
+fn saved_ramp_restarts_a_real_output_trim_on_the_onset_and_holds_its_endpoint() {
     use hex_devices::modulation::ramp;
     let settings = ramp::Settings {
         duration_micros: 125,
         ..ramp::Settings::default()
     };
     let steps: [f32; 7] = std::array::from_fn(|step| step as f32 * (1.0 / 6.0));
-    check_saved_fm4_note_event_source(settings.encode().unwrap(), 120, &steps, |frame| {
+    check_saved_note_event_source(settings.encode().unwrap(), 120, &steps, |frame| {
         let age = if frame >= NOTE_EVENT_SECOND_ONSET {
             frame - NOTE_EVENT_SECOND_ONSET
         } else {
@@ -818,7 +756,7 @@ fn saved_ramp_restarts_a_real_fm4_carrier_on_the_onset_and_holds_its_endpoint() 
 }
 
 #[test]
-fn saved_ahd_release_drives_a_real_fm4_carrier_from_each_note_off() {
+fn saved_ahd_release_drives_a_real_output_trim_from_each_note_off() {
     use hex_devices::modulation::ahd_release;
     const NOTE_LENGTH: usize = 8;
     let settings = ahd_release::Settings {
@@ -826,7 +764,7 @@ fn saved_ahd_release_drives_a_real_fm4_carrier_from_each_note_off() {
         ..ahd_release::Settings::default()
     };
     let levels = [0.0, 1.0, 5.0 / 6.0, 4.0 / 6.0, 0.5, 2.0 / 6.0, 1.0 / 6.0];
-    check_saved_fm4_note_event_source(settings.encode().unwrap(), NOTE_LENGTH, &levels, |frame| {
+    check_saved_note_event_source(settings.encode().unwrap(), NOTE_LENGTH, &levels, |frame| {
         let elapsed = if frame >= NOTE_EVENT_SECOND_ONSET + NOTE_LENGTH {
             frame - (NOTE_EVENT_SECOND_ONSET + NOTE_LENGTH)
         } else if frame >= NOTE_LENGTH {
@@ -843,7 +781,7 @@ fn saved_ahd_release_drives_a_real_fm4_carrier_from_each_note_off() {
 }
 
 #[test]
-fn saved_adsr_holds_a_real_fm4_carrier_until_the_last_note_off() {
+fn saved_adsr_holds_a_real_output_trim_until_the_last_note_off() {
     use hex_devices::modulation::adsr;
     const NOTE_LENGTH: usize = 24;
     let settings = adsr::Settings {
@@ -857,7 +795,7 @@ fn saved_adsr_holds_a_real_fm4_carrier_until_the_last_note_off() {
         12 => 0.5,
         _ => 0.5 * (1.0 - (index - 13) as f32 / 6.0),
     });
-    check_saved_fm4_note_event_source(settings.encode().unwrap(), NOTE_LENGTH, &levels, |frame| {
+    check_saved_note_event_source(settings.encode().unwrap(), NOTE_LENGTH, &levels, |frame| {
         let final_off = NOTE_EVENT_SECOND_ONSET + NOTE_LENGTH;
         match frame {
             0..=11 => frame,
@@ -868,7 +806,7 @@ fn saved_adsr_holds_a_real_fm4_carrier_until_the_last_note_off() {
     });
 }
 
-fn check_saved_fm4_note_event_source(
+fn check_saved_note_event_source(
     settings: hex_lattice_contract::NativeDeviceState,
     note_length: usize,
     levels: &[f32],
@@ -876,11 +814,8 @@ fn check_saved_fm4_note_event_source(
 ) {
     use crate::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
     use hex_devices::{
-        fm4::device::{FM4_DEFINITION, FM4_TYPE_ID, parameter},
+        operator_state::{OPERATOR_METADATA, OPERATOR_TYPE_ID},
         utility::UTILITY_DEFINITION,
-    };
-    use hex_lattice::{
-        DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeInstrumentDefinition,
     };
     use hex_project::{
         DeviceModulation, DeviceModulationRoute, ModulationAmount, ModulationDestination,
@@ -890,22 +825,12 @@ fn check_saved_fm4_note_event_source(
 
     const RATE: u32 = 48_000;
     const SECOND: usize = NOTE_EVENT_SECOND_ONSET;
-    let carrier = parameter::carrier(1);
-    let state = |value| {
-        FM4_DEFINITION
-            .patch_parameter(
-                &FM4_DEFINITION.default_state().unwrap(),
-                carrier,
-                ParameterValue::Float(value),
-            )
-            .unwrap()
-    };
-    let authored = state(0.0);
+    let authored = OPERATOR_METADATA.default_state().unwrap();
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "note event fm4".into(),
+                name: "note event vector".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: authored.clone(),
@@ -913,7 +838,7 @@ fn check_saved_fm4_note_event_source(
         ))
         .unwrap()
     else {
-        panic!("FM4 track");
+        panic!("Vector track");
     };
     let device = editor
         .project()
@@ -980,16 +905,22 @@ fn check_saved_fm4_note_event_source(
             .is_err()
     );
     assert_eq!(*editor.project(), before);
+    // The trim scales the whole signal, so an unmodulated render is the oracle.
+    let mut plain = [[0.0; 2]; 52];
+    let mut playback = SessionPlayback::new(prepare(&before).unwrap()).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    playback.render(&mut plain).unwrap();
+    assert!(plain.iter().any(|frame| frame[0].abs() > 1e-3));
     let route = DeviceModulationRoute {
         id: ModulationRouteId::new(next + 1).unwrap(),
         source,
         output: ModulationOutputId::MAIN,
         destination: ModulationDestination::Device {
-            device_type: FM4_TYPE_ID,
-            target: DeviceAutomationTarget::Parameter(carrier),
+            device_type: OPERATOR_TYPE_ID,
+            target: DeviceAutomationTarget::HostOutputGain,
             vst3_class: None,
         },
-        amount: ModulationAmount::new(0.5).unwrap(),
+        amount: ModulationAmount::new(12.0 / 84.0).unwrap(),
         range: ModulationRange::default(),
         enabled: true,
     };
@@ -1004,25 +935,6 @@ fn check_saved_fm4_note_event_source(
         .unwrap();
     assert_eq!(editor.project().device(device).unwrap().state(), &authored);
 
-    let context = DevicePreparationContext {
-        sample_rate: RATE,
-        tuning: &hex_lattice::TuningTable::default(),
-        resources: &EMPTY_DEVICE_RESOURCES,
-    };
-    let note = |carrier, pitch| {
-        FM4_DEFINITION
-            .prepare_instrument(&state(carrier), &context)
-            .unwrap()
-            .prepare_note(pitch, 127)
-            .unwrap()
-    };
-    let oracles: Vec<_> = levels
-        .iter()
-        .map(|&level| [note(level, 60), note(level, 64)])
-        .collect();
-    let render_note = |note: &hex_lattice::PreparedAnalyticNote, frame: usize| {
-        note.sample(frame as u64, note_length as u64, &EMPTY_DEVICE_RESOURCES)
-    };
     let mut playback = SessionPlayback::new(revision).unwrap();
     playback.apply(SessionPlaybackCommand::Play).unwrap();
     let mut output = [[0.0; 2]; 52];
@@ -1030,16 +942,13 @@ fn check_saved_fm4_note_event_source(
         playback.render(block).unwrap();
     }
     for (frame, actual) in output.into_iter().enumerate() {
-        let second = frame >= SECOND;
-        let age = if second { frame - SECOND } else { frame };
-        let oracle = &oracles[select(frame)];
-        let mut expected = render_note(&oracle[0], frame);
-        if second {
-            let next = render_note(&oracle[1], age);
-            expected = [expected[0] + next[0], expected[1] + next[1]];
-        }
+        let millidb = (levels[select(frame)] * 12_000.0).round() as i32;
+        let gain = hex_lattice_contract::HostGain::from_millidb(millidb)
+            .unwrap()
+            .linear();
+        let expected = plain[frame].map(|sample| sample * gain);
         for (actual, expected) in actual.into_iter().zip(expected) {
-            let tolerance = 8.0 * f32::EPSILON * expected.abs();
+            let tolerance = 1e-6;
             assert!(
                 (actual - expected).abs() <= tolerance,
                 "onset frame {frame}: {actual} vs {expected}"

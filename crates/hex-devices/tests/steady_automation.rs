@@ -1,6 +1,6 @@
 //! Compare controls reserved for live use against scalar delivery of the same
 //! values. Include preflight and history across edits in the comparison.
-use hex_devices::{clipper, declick, drum_bus, fm4::device, transient_shaper, wavetable};
+use hex_devices::{clipper, declick, drum_bus, transient_shaper, wavetable};
 use hex_lattice::{
     DevicePreparationContext, DeviceResources, EMPTY_DEVICE_RESOURCES, NativeInstrumentDefinition,
     NativeInstrumentEvent, NativeInstrumentRegistry, NativeParameterAutomation,
@@ -148,20 +148,6 @@ fn instrument(
         }
         out
     });
-}
-
-#[test]
-fn steady_automation_fm4() {
-    let def = &device::FM4_DEFINITION;
-    instrument(
-        def,
-        &def.default_state().unwrap(),
-        &EMPTY_DEVICE_RESOURCES,
-        &[
-            device::parameter::carrier(1),
-            device::parameter::oscillator_phase(1),
-        ],
-    );
 }
 
 #[test]

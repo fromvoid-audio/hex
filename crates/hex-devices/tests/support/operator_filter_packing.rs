@@ -182,7 +182,7 @@ pub struct Twin {
     pub filters: [[[f64; 4]; 4]; 16],
 }
 // Integration-test import, not a workspace library edge or public API change.
-use hex_devices::fm4 as crate_retarg;
+use hex_devices::fm as crate_retarg;
 
 /// Exact field domains from the registered feedback factory plus private filter.
 /// Every root allocation must be charged; moving it out of a twin is not free.

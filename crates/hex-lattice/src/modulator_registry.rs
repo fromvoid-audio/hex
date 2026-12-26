@@ -39,15 +39,9 @@ pub trait NativeModulatorDefinition: Sync {
     fn display_name(&self) -> &'static str;
 
     /// Number of device-local signal buffers occupied by an enabled instance of
-    /// this modulator. Occurrence-owned inputs (such as note pressure) return 0.
+    /// this modulator.
     fn output_count(&self) -> usize {
         1
-    }
-
-    /// True when this modulator is owned per voice/occurrence by the instrument
-    /// runtime rather than occupying a shared device-local bank signal buffer.
-    fn is_occurrence_owned(&self) -> bool {
-        false
     }
 
     /// True when assignments from this modulator retain their exact on/off
@@ -112,9 +106,6 @@ impl<'a> NativeModulatorRegistry<'a> {
             if definition.output_count() > MAX_MODULATION_SOURCES {
                 return Err(DeviceContractError::RuntimeBudgetExceeded);
             }
-            if definition.is_occurrence_owned() && definition.output_count() != 0 {
-                return Err(DeviceContractError::InvalidDescriptor);
-            }
             if definitions[..index]
                 .iter()
                 .any(|prior| prior.type_id() == definition.type_id())
@@ -139,11 +130,6 @@ impl<'a> NativeModulatorRegistry<'a> {
     pub fn output_count(&self, type_id: DeviceTypeId) -> Option<usize> {
         self.definition(type_id)
             .map(NativeModulatorDefinition::output_count)
-    }
-
-    pub fn is_occurrence_owned(&self, type_id: DeviceTypeId) -> bool {
-        self.definition(type_id)
-            .is_some_and(NativeModulatorDefinition::is_occurrence_owned)
     }
 
     pub fn uses_identity_range(&self, type_id: DeviceTypeId) -> bool {

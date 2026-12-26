@@ -974,7 +974,7 @@ fn powered_off_utility_aborts_provider_and_host_gestures_without_holding_publica
 }
 
 #[test]
-fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting_voice() {
+fn unlaned_vector_level_touch_and_clear_reach_compensated_main_without_restarting_voice() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let registry = hex_devices::native_instrument_registry().unwrap();
     let Created::Track(track) = editor
@@ -984,7 +984,7 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: registry
-                    .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
+                    .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)
                     .unwrap(),
             },
         ))
@@ -1025,7 +1025,7 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
             },
         ))
         .unwrap();
-    let id = hex_devices::fm4::device::parameter::carrier(1);
+    let id = hex_devices::operator_state::parameter::oscillator_level(1);
     let revision = Arc::new(
         PreparedRevision::prepare_for_native_parameter_input(
             editor.project(),
@@ -1055,7 +1055,7 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
     }
     assert!(
         pcm.iter().any(|frame| frame[0].abs() > 0.001),
-        "held FM4 note"
+        "held Vector note"
     );
     let begin = 16 + 8 * 64;
     let delay = 288;
@@ -1078,10 +1078,10 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
     let rendered = render(&mut callback, &mut pcm[..1]);
     let unchanged = baseline_render(1)[0];
     assert!(unchanged[0].abs() > 0.01);
-    // FM4 applies the first of 240 ramp samples at the delivered origin.
+    // The smoothed level starts moving at the delivered origin.
     for (actual, base) in pcm[0].into_iter().zip(unchanged) {
         assert!(
-            (actual - base * (239.0 / 240.0)).abs() < 1.0e-5,
+            actual.abs() < base.abs() && (actual - base).abs() < base.abs() * 0.05,
             "{actual} vs {base}"
         );
     }
@@ -1093,7 +1093,7 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
         application,
     }) = control.native_parameter_input.try_receipt()
     else {
-        panic!("delivered FM4 input")
+        panic!("delivered Vector input")
     };
     assert_eq!(actual, target);
     assert_eq!(application.performance_frame, begin);
@@ -1123,7 +1123,7 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
     assert!(write(&mut callback, &mut pcm, &rendered, 2));
     assert!(
         pcm.iter().any(|frame| frame[0].abs() > 0.001),
-        "same held FM4 note restored"
+        "same held Vector note restored"
     );
     let second = Target {
         gesture_serial: 2,
@@ -1162,7 +1162,7 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
     }
     assert!(
         pcm.iter().any(|frame| frame[0].abs() > 0.001),
-        "seek kept the authored FM4 base"
+        "seek kept the authored Vector base"
     );
     assert!(control.native_parameter_input.try_receipt().is_none());
     shutdown(&mut control, &mut callback);

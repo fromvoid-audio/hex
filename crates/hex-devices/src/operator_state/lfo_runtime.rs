@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     SineTable,
-    fm4::{OperatorLfoFrame, PreparedOperatorConfiguration, PreparedOperatorNote},
+    fm::{OperatorLfoFrame, PreparedOperatorConfiguration, PreparedOperatorNote},
 };
 use hex_lattice::{
     InstrumentHistoryRetargetPreparation, MutableInstrumentRuntime, NativeInstrumentClock,
@@ -36,7 +36,7 @@ pub(super) struct OperatorLfoFactory {
 }
 
 impl OperatorLfoFactory {
-    fn feedback_parameters(&self) -> crate::fm4::OperatorFeedbackParameters {
+    fn feedback_parameters(&self) -> crate::fm::OperatorFeedbackParameters {
         self.configuration
             .validated_feedback_parameters(self.feedback)
     }
@@ -141,13 +141,13 @@ impl EnableRamp {
 
 #[derive(Clone, Copy)]
 struct ParameterRamp {
-    start: crate::fm4::OperatorFeedbackParameters,
-    target: crate::fm4::OperatorFeedbackParameters,
+    start: crate::fm::OperatorFeedbackParameters,
+    target: crate::fm::OperatorFeedbackParameters,
     elapsed: u32,
     frames: u32,
 }
 impl ParameterRamp {
-    fn value(self) -> crate::fm4::OperatorFeedbackParameters {
+    fn value(self) -> crate::fm::OperatorFeedbackParameters {
         self.start
             .interpolate(self.target, self.elapsed, self.frames)
     }
@@ -308,7 +308,7 @@ impl<const N: usize> Runtime<N> {
         let target = self.factory.configuration.effective_oscillator_levels();
         self.enable_ramp.map_or(target, |r| r.levels(target))
     }
-    fn current_parameters(&self) -> crate::fm4::OperatorFeedbackParameters {
+    fn current_parameters(&self) -> crate::fm::OperatorFeedbackParameters {
         let p = self
             .filter
             .as_ref()

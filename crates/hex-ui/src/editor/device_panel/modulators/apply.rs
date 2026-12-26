@@ -46,13 +46,6 @@ pub(in crate::editor) fn apply(
             if kind.required_outputs() > hex_engine::device_available_modulation_outputs(device) {
                 return Err(Invalid("device modulator output capacity reached"));
             }
-            if matches!(kind, SourceKind::NotePressure)
-                && !hex_engine::project_device_can_add_note_pressure(project, id)
-            {
-                return Err(Invalid(
-                    "one note pressure source is supported on an fm4 receiver",
-                ));
-            }
             if matches!(
                 kind,
                 SourceKind::NoteCounter
@@ -210,11 +203,6 @@ pub(in crate::editor) fn apply(
             source.state = settings.encode().map_err(unsupported)?;
         }
         Edit::DuplicateSource(id) => {
-            if is_pressure_source(&sources, id) {
-                return Err(Invalid(
-                    "one note pressure source is supported on an fm4 receiver",
-                ));
-            }
             return bank.duplicate_source(id, project.next_identity());
         }
         Edit::RemoveSource(id) => {
@@ -401,11 +389,7 @@ pub(super) fn mapping_route(
         output: source.output,
         destination,
         amount: ModulationAmount::new(depth)?,
-        range: if is_pressure_source(device.modulation().sources(), source.source) {
-            unipolar_range()?
-        } else {
-            ModulationRange::default()
-        },
+        range: ModulationRange::default(),
         enabled: true,
     })
 }
@@ -429,15 +413,6 @@ fn mapping_destination(
     let unsupported = |_| Invalid("modulator settings are unsupported");
     if !sources.iter().any(|slot| source.valid_for(slot)) {
         return Err(Invalid("modulator source output is unsupported"));
-    }
-    let pressure = is_pressure_source(sources, source.source);
-    if pressure
-        && (!matches!(target, MappingTarget::Device(id) if hex_engine::fm4_note_pressure_parameter_supported(id))
-            || routes
-                .iter()
-                .any(|route| Some(route.id) != replacing && source.owns(route)))
-    {
-        return Err(Invalid("note pressure supports one carrier assignment"));
     }
     let destination = match target {
         MappingTarget::Device(parameter) => {

@@ -31,7 +31,6 @@ MODULATORS = {
     "math": dict(operation="multiply", inputs=[0.0, 1.0]),
     "mix": dict(inputs=[0.0, 1.0], blend=0.5),
     "note_counter": dict(steps=8, increment=1, bipolar=False),
-    "note_pressure": {},
     "note_snapshots": dict(glide_micros=0, snapshots=[]),
     "ramp": dict(duration_micros=500000, curve="linear", falling=False, looping=False),
     "random_hold": dict(seed=1, rate_hz=1.0),
@@ -71,7 +70,7 @@ def create(args):
     if args.drum_rack or args.midi_rack:
         if args.drum_rack:
             settings = dict(device="drum_rack", base_note=36, pads=[
-                None, dict(instrument="hex.instrument.fm4", play_note=48, effects=["hex.utility"]),
+                None, dict(instrument="hex.instrument.operator", play_note=48, effects=["hex.utility"]),
             ])
         else:
             settings = dict(device="midi_rack", branches=[

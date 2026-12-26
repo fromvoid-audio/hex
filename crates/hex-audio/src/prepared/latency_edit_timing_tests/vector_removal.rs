@@ -30,16 +30,6 @@ fn removing_a_held_vector_fades_its_original_pcm_and_keeps_the_bed() {
 }
 
 #[test]
-fn removing_a_held_fm4_fades_its_original_pcm_and_keeps_the_bed() {
-    let state = hex_engine::default_native_device_state_for_class(
-        NativeDeviceClass::Instrument,
-        hex_devices::fm4::device::FM4_TYPE_ID,
-    )
-    .unwrap();
-    assert_held_instrument_removal(|_| (state, ResidentDeviceAssets::default()));
-}
-
-#[test]
 fn removing_a_held_resident_sampler_fades_its_pcm_and_keeps_the_bed() {
     const SOURCE_FRAMES: usize = 4096;
     assert_held_instrument_removal(|editor| {
@@ -260,18 +250,18 @@ fn removing_a_routed_instrument_with_effect_and_shared_return_fades_cleanly_with
         asset,
         hex_engine::Audio::new(RATE, vec![BED; 4096]).unwrap(),
     )]);
-    let fm4_state = hex_engine::default_native_device_state_for_class(
+    let vector_state = hex_engine::default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::fm4::device::FM4_TYPE_ID,
+        hex_devices::operator_state::OPERATOR_TYPE_ID,
     )
     .unwrap();
     let Created::Track(inst_track) = editor
         .execute(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "routed fm4".into(),
+                name: "routed vector".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: fm4_state,
+                state: vector_state,
             },
         ))
         .unwrap()
@@ -416,18 +406,18 @@ fn removing_a_live_keyboard_instrument_fades_held_notes_and_keeps_the_bed_withou
         asset,
         hex_engine::Audio::new(RATE, vec![BED; 4096]).unwrap(),
     )]);
-    let fm4_state = hex_engine::default_native_device_state_for_class(
+    let vector_state = hex_engine::default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_devices::fm4::device::FM4_TYPE_ID,
+        hex_devices::operator_state::OPERATOR_TYPE_ID,
     )
     .unwrap();
     let Created::Track(inst_track) = editor
         .execute(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "live fm4".into(),
+                name: "live vector".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: fm4_state,
+                state: vector_state,
             },
         ))
         .unwrap()

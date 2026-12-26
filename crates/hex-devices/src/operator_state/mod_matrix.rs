@@ -24,11 +24,11 @@ pub const MAX_ROUTES: usize = 48;
 /// `osc -> pitch` FM routes (`0.25` turns = `+25%` normalized mod-mode depth).
 pub const DEFAULT_FM_DEPTH_TURNS: f32 = 0.25;
 /// Maximum normalized mod-mode FM depth in turns (`±100%` maps linearly to `±1.0` turn,
-/// well inside `fm4::Routing`'s `[-8.0, 8.0]` turn domain).
+/// well inside `fm::Routing`'s `[-8.0, 8.0]` turn domain).
 pub const MAX_MOD_MODE_FM_DEPTH_TURNS: f32 = 1.0;
 
 /// Non-pitch audio-rate targets currently executed at audio rate by Vector's
-/// `fm4` voice kernel. `OscPitch(_)` is executed at audio rate by `fm4::Routing`;
+/// `fm` voice kernel. `OscPitch(_)` is executed at audio rate by `fm::Routing`;
 /// `OscLevel(_)` and `FilterFrequency` remain declared in the v26 route contract
 /// for future audio-rate DSP wiring and are NOT outlined in FM mod mode today.
 pub const SUPPORTED_NON_PITCH_AUDIO_RATE_TARGETS: &[VectorModTarget] = &[];
@@ -201,7 +201,7 @@ impl VectorModTarget {
         )
     }
 
-    /// True only for targets currently executed at audio rate by the live `fm4` kernel.
+    /// True only for targets currently executed at audio rate by the live `fm` kernel.
     pub const fn supports_live_audio_rate_fm_execution(self) -> bool {
         matches!(self, Self::OscPitch(_))
     }

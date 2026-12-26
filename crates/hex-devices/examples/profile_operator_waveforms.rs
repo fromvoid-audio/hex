@@ -1,7 +1,7 @@
 //! Headless profile for the bounded Operator waveform table path.
 use hex_devices::{
     SineTable,
-    fm4::{Oscillator, PreparedOperatorConfiguration, PreparedOperatorFm4, Routing},
+    fm::{Oscillator, PreparedOperatorConfiguration, PreparedOperatorFm, Routing},
     operator_envelope::OperatorEnvelope,
     operator_waveform::OperatorWaveform,
 };
@@ -72,7 +72,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .collect::<Result<_, _>>()?;
     let mixed_standalone: Vec<_> = (0..100)
         .map(|index| {
-            PreparedOperatorFm4::new_with_waveforms(
+            PreparedOperatorFm::new_with_waveforms(
                 48_000,
                 60 + index % 12,
                 100,

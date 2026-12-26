@@ -1,5 +1,5 @@
 use super::*;
-use crate::fm4::PreparedOperatorNote;
+use crate::fm::PreparedOperatorNote;
 #[test]
 fn suffix_migration_preserves_every_prefix_and_catalog_version_boundary() {
     let current = crate::operator_state::tests::legacy_state();

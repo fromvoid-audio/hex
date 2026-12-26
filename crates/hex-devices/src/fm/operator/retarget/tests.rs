@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     SineTable,
-    fm4::{OperatorTuning, Oscillator, Routing},
+    fm::{OperatorTuning, Oscillator, Routing},
     operator_envelope::OperatorEnvelope,
     operator_waveform::OperatorWaveform,
 };

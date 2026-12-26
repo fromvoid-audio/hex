@@ -824,7 +824,7 @@ fn fenced_nested_effect_removal(effect: hex_lattice_contract::NativeDeviceState)
             hex_project::DeviceCommand::CreateNativeSource {
                 name: "generator".into(),
                 devices: vec![
-                    hex_devices::fm4::device::FM4_DEFINITION
+                    hex_devices::operator_state::OPERATOR_METADATA
                         .default_state()
                         .unwrap(),
                     effect,

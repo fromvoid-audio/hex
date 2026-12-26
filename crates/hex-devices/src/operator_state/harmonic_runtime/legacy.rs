@@ -86,7 +86,7 @@ pub(in super::super) fn builtin_spectrum(base: &[u8; ENABLE_PAYLOAD_BYTES]) -> O
     }
     Some(out)
 }
-pub(in super::super) fn parameter_words(p: crate::fm4::OperatorFeedbackParameters) -> [f64; 12] {
+pub(in super::super) fn parameter_words(p: crate::fm::OperatorFeedbackParameters) -> [f64; 12] {
     std::array::from_fn(|i| match i {
         0..=3 => p.oscillator_levels()[i],
         4..=7 => p.carrier_weights()[i - 4],

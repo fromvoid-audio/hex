@@ -257,7 +257,7 @@ fn header_instrument_drop_inserts_or_replaces_and_preserves_effects_and_history(
                 &mut visual,
                 target,
                 mode,
-                "browser-device-instrument-hex.instrument.fm4",
+                "browser-device-instrument-hex.instrument.operator",
             );
             if let Some(accepted) = accepted_feedback.as_ref() {
                 assert_eq!(
@@ -277,7 +277,7 @@ fn header_instrument_drop_inserts_or_replaces_and_preserves_effects_and_history(
                 let instrument = track.instrument().unwrap();
                 assert_eq!(
                     instrument.state().type_id().as_str().unwrap(),
-                    "hex.instrument.fm4"
+                    "hex.instrument.operator"
                 );
                 if let Some(old_id) = old_instrument {
                     assert_eq!(instrument.id(), old_id);

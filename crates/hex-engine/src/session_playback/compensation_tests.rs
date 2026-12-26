@@ -3459,7 +3459,7 @@ fn compensated_mutable_source_applies_live_input_with_and_without_shared_contrib
                     name: "instrument".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
-                    state: hex_devices::fm4::device::FM4_DEFINITION
+                    state: hex_devices::operator_state::OPERATOR_METADATA
                         .default_state()
                         .unwrap(),
                 },
@@ -3517,7 +3517,7 @@ fn compensated_mutable_source_applies_live_input_with_and_without_shared_contrib
                 state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
             }))
             .unwrap();
-        let parameter = ParameterId::from_static(29);
+        let parameter = ParameterId::from_static(2);
         let target = DeviceAutomationTarget::Parameter(parameter);
         let revision = PreparedRevision::prepare_for_native_parameter_input(
             editor.project(),
@@ -3842,7 +3842,7 @@ fn live_pitch_edit_keeps_other_track_compensation_pcm() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_devices::fm4::device::FM4_DEFINITION
+                state: hex_devices::operator_state::OPERATOR_METADATA
                     .default_state()
                     .unwrap(),
             },

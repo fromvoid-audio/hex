@@ -1,9 +1,6 @@
 //! Direct Resident instrument removal uses its original route fader before the cut.
 use super::{RouteOwner, SessionPlayback};
-use hex_devices::{
-    fm4::device::FM4_TYPE_ID, operator_state::OPERATOR_TYPE_ID,
-    sampler::state::TYPE_ID as SAMPLER_TYPE_ID,
-};
+use hex_devices::{operator_state::OPERATOR_TYPE_ID, sampler::state::TYPE_ID as SAMPLER_TYPE_ID};
 
 impl SessionPlayback {
     pub(super) fn direct_analytic_transition_graph_matches(&self, previous: &Self) -> bool {
@@ -220,7 +217,7 @@ impl SessionPlayback {
         let kind = state.type_id();
         match (kind, track.has_mutable_instrument()) {
             (hex_project::DEFAULT_INSTRUMENT_TYPE_ID, false) => true,
-            (FM4_TYPE_ID | OPERATOR_TYPE_ID | SAMPLER_TYPE_ID, true) => {
+            (OPERATOR_TYPE_ID | SAMPLER_TYPE_ID, true) => {
                 let Some(id) = track.canonical_track_id() else {
                     return false;
                 };
@@ -336,7 +333,7 @@ mod tests {
     #[test]
     fn routed_instrument_removal_ends_track_effect_and_keeps_shared_return_bed() {
         use hex_devices::delay::DEFINITION as DELAY;
-        use hex_devices::fm4::device::FM4_TYPE_ID;
+        use hex_devices::operator_state::OPERATOR_TYPE_ID;
         use hex_devices::utility::UTILITY_DEFINITION;
         use hex_lattice_contract::NativeDeviceMetadata;
 
@@ -362,12 +359,12 @@ mod tests {
         let Created::Track(inst_track) = editor
             .execute(Command::from(
                 hex_project::TrackCommand::InsertTrackWithDevice {
-                    name: "fm4".into(),
+                    name: "vector".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
                     state: crate::default_native_device_state_for_class(
                         crate::NativeDeviceClass::Instrument,
-                        FM4_TYPE_ID,
+                        OPERATOR_TYPE_ID,
                     )
                     .unwrap(),
                 },
@@ -484,7 +481,7 @@ mod tests {
     #[test]
     fn live_keyboard_instrument_removal_fades_and_clears_held_notes_without_tails() {
         use crate::live_keyboard_runtime::ComputerKeyboardInput;
-        use hex_devices::fm4::device::FM4_TYPE_ID;
+        use hex_devices::operator_state::OPERATOR_TYPE_ID;
 
         const RATE: u32 = 48_000;
         const FADE: usize = 240;
@@ -492,12 +489,12 @@ mod tests {
         let Created::Track(track) = editor
             .execute(Command::from(
                 hex_project::TrackCommand::InsertTrackWithDevice {
-                    name: "live fm4".into(),
+                    name: "live vector".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
                     state: crate::default_native_device_state_for_class(
                         crate::NativeDeviceClass::Instrument,
-                        FM4_TYPE_ID,
+                        OPERATOR_TYPE_ID,
                     )
                     .unwrap(),
                 },

@@ -33,7 +33,9 @@ fn arrangement_catalog_pointer_drop_captures_target_and_preview_without_selectio
             visual.run_until_parked();
             let source = visual
                 .debug_bounds(match class {
-                    NativeDeviceClass::Instrument => "browser-device-instrument-hex.instrument.fm4",
+                    NativeDeviceClass::Instrument => {
+                        "browser-device-instrument-hex.instrument.operator"
+                    }
                     NativeDeviceClass::Effect => "browser-device-effect-hex.utility",
                     NativeDeviceClass::MidiProcessor => unreachable!("midi processor not tested"),
                 })
@@ -163,7 +165,7 @@ fn arrangement_catalog_pointer_refuses_stale_busy_main_and_escape_without_edits(
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         let source = visual
-            .debug_bounds("browser-device-instrument-hex.instrument.fm4")
+            .debug_bounds("browser-device-instrument-hex.instrument.operator")
             .expect("catalog");
         let down = point(
             source.origin.x + source.size.width * 0.5,
@@ -387,7 +389,9 @@ fn arrangement_header_column_device_drops_insert_tracks_and_preview_like_the_gri
             visual.run_until_parked();
             let source = visual
                 .debug_bounds(match class {
-                    NativeDeviceClass::Instrument => "browser-device-instrument-hex.instrument.fm4",
+                    NativeDeviceClass::Instrument => {
+                        "browser-device-instrument-hex.instrument.operator"
+                    }
                     NativeDeviceClass::Effect => "browser-device-effect-hex.utility",
                     NativeDeviceClass::MidiProcessor => unreachable!("midi processor not tested"),
                 })

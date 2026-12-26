@@ -179,7 +179,7 @@ fn observed_hz(pcm: &[i16]) -> f64 {
 }
 #[test]
 fn native_tuning_current_generators_export_non_octave_pitch_and_exact_rendered_pcm() {
-    for name in ["sine", "fm4", "operator", "dyadra"] {
+    for name in ["sine", "operator", "dyadra"] {
         let kind = DeviceTypeId::new(&format!("hex.instrument.{name}")).unwrap();
         let revision = revision(kind, name == "operator");
         let scratch = Scratch::new(name);

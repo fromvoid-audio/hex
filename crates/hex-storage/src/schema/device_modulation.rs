@@ -520,7 +520,7 @@ fn contains_source(project: &Project, device_type: DeviceTypeId) -> bool {
 }
 
 pub(crate) fn contains_note_pressure(project: &Project) -> bool {
-    const PRESSURE: DeviceTypeId = hex_lattice_contract::modulator::NOTE_PRESSURE;
+    const PRESSURE: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.note-pressure");
     fm4_banks(project).any(|bank| {
         bank.sources()
             .iter()

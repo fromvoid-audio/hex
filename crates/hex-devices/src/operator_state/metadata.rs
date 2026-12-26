@@ -5,7 +5,7 @@ use super::{
     descriptors::{OperatorRoutingPreset, PARAMETERS, parameter_index, waveform_index},
     mod_matrix, parameter,
 };
-use crate::{fm4::OPERATORS, operator_waveform::OperatorWaveform};
+use crate::{fm::OPERATORS, operator_waveform::OperatorWaveform};
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
     ParameterDescriptor, ParameterId, ParameterValue,

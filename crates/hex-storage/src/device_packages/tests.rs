@@ -1353,7 +1353,8 @@ fn signed_host_profiles_are_data_only_and_reverified_on_activation() {
     let single = br#"{"device":"midi_rack","branches":[{"bypassed":false}]}"#;
     assert!(profile::parse(&manifest, single).is_err());
     manifest.device_kind = DEVICE_KIND_DRUM_RACK;
-    let pad = serde_json::json!({"instrument":"hex.instrument.fm4","play_note":48,"effects":[]});
+    let pad =
+        serde_json::json!({"instrument":"hex.instrument.operator","play_note":48,"effects":[]});
     let mut rack = serde_json::json!({"device":"drum_rack","base_note":127,"pads":[pad.clone()]});
     let parse_rack =
         |rack: &serde_json::Value| profile::parse(&manifest, &serde_json::to_vec(rack).unwrap());

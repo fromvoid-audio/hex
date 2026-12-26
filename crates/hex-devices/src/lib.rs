@@ -47,7 +47,7 @@ pub mod external_audio_effect;
 pub mod external_instrument;
 pub mod filter;
 pub mod filter_delay;
-pub mod fm4;
+pub mod fm;
 pub mod gate;
 pub mod kiln;
 pub mod limiter;
@@ -135,11 +135,10 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = 
     &kiln::KILN_DEFINITION,
     &container::DEFINITION,
 ];
-static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 7] = [
+static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 6] = [
     &SINE_INSTRUMENT,
     &sampler::catalog::DEFINITION,
     &wavetable::WAVETABLE_DEFINITION,
-    &fm4::device::FM4_DEFINITION,
     &operator_state::OPERATOR_METADATA,
     &external_instrument::EXTERNAL_INSTRUMENT_DEFINITION,
     &dyadra::DEFINITION,

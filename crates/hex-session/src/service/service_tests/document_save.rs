@@ -141,7 +141,7 @@ fn time_clipboard_is_worker_owned_cut_is_one_revision_and_open_clears_it() {
 }
 
 #[test]
-fn builtin_fm4_state_edits_save_reopen_undo_redo_and_reject_cycles_atomically() {
+fn builtin_vector_state_edits_save_reopen_undo_redo_and_reject_fixed_edges_atomically() {
     use hex_engine::NativeDeviceClass;
     use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
 
@@ -150,7 +150,7 @@ fn builtin_fm4_state_edits_save_reopen_undo_redo_and_reject_cycles_atomically() 
     service
         .submit(Request::Edit(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "fm4 persistence".into(),
+                name: "vector persistence".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_project::default_instrument_state().expect("fixture instrument state"),
@@ -163,19 +163,19 @@ fn builtin_fm4_state_edits_save_reopen_undo_redo_and_reject_cycles_atomically() 
         .instrument()
         .expect("default sine slot");
     let device = instrument.id();
-    let fm4 = DeviceTypeId::from_static("hex.instrument.fm4");
+    let vector = DeviceTypeId::from_static("hex.instrument.operator");
 
     service
         .submit(Request::ReplaceNativeDevice {
             device,
             class: NativeDeviceClass::Instrument,
-            type_id: Box::new(fm4),
+            type_id: Box::new(vector),
         })
-        .expect("replace default instrument with registered FM4");
+        .expect("replace default instrument with registered Vector");
     let admitted = next_event(&service);
     assert!(admitted.error.is_none(), "{:?}", admitted.error);
     let admitted_state = admitted.state.project.device(device).unwrap().state();
-    assert_eq!(admitted_state.type_id(), fm4);
+    assert_eq!(admitted_state.type_id(), vector);
     let carrier = ParameterId::from_static(29);
     assert_eq!(
         hex_engine::native_device_parameter_for_class(
@@ -192,7 +192,7 @@ fn builtin_fm4_state_edits_save_reopen_undo_redo_and_reject_cycles_atomically() 
             parameter: carrier,
             value: ParameterValue::Float(0.625),
         })
-        .expect("edit FM4 carrier");
+        .expect("edit Vector carrier");
     let changed = next_event(&service);
     assert!(changed.error.is_none(), "{:?}", changed.error);
     assert_eq!(
@@ -206,7 +206,7 @@ fn builtin_fm4_state_edits_save_reopen_undo_redo_and_reject_cycles_atomically() 
 
     service
         .submit(Request::Undo)
-        .expect("undo FM4 parameter edit");
+        .expect("undo Vector parameter edit");
     let undone = next_event(&service);
     assert_eq!(
         hex_engine::native_device_parameter_for_class(
@@ -218,7 +218,7 @@ fn builtin_fm4_state_edits_save_reopen_undo_redo_and_reject_cycles_atomically() 
     );
     service
         .submit(Request::Redo)
-        .expect("redo FM4 parameter edit");
+        .expect("redo Vector parameter edit");
     let redone = next_event(&service);
     assert_eq!(
         hex_engine::native_device_parameter_for_class(
@@ -230,17 +230,17 @@ fn builtin_fm4_state_edits_save_reopen_undo_redo_and_reject_cycles_atomically() 
     );
 
     let directory = TestDir::new();
-    let path = directory.0.join("fm4.hex");
+    let path = directory.0.join("vector.hex");
     service
         .submit(Request::SaveNew(path.clone()))
-        .expect("save FM4 project");
+        .expect("save Vector project");
     let saved = next_event(&service);
     assert!(saved.error.is_none(), "{:?}", saved.error);
     let reopened_service = Service::new(48_000, 16, 0).expect("reopen service");
     next_event(&reopened_service);
     reopened_service
         .submit(Request::Open(path))
-        .expect("reopen FM4 project");
+        .expect("reopen Vector project");
     let reopened = next_event(&reopened_service);
     assert!(reopened.error.is_none(), "{:?}", reopened.error);
     let persisted = reopened
@@ -251,7 +251,7 @@ fn builtin_fm4_state_edits_save_reopen_undo_redo_and_reject_cycles_atomically() 
         .instrument()
         .unwrap();
     assert_eq!(persisted.id(), device);
-    assert_eq!(persisted.state().type_id(), fm4);
+    assert_eq!(persisted.state().type_id(), vector);
     assert_eq!(
         hex_engine::native_device_parameter_for_class(
             NativeDeviceClass::Instrument,
@@ -261,31 +261,23 @@ fn builtin_fm4_state_edits_save_reopen_undo_redo_and_reject_cycles_atomically() 
         Ok(ParameterValue::Float(0.625))
     );
 
+    // The algorithm owns the routing, so a single edge cannot be authored.
+    let before_edge = reopened.state.clone();
     reopened_service
         .submit(Request::SetDeviceParameter {
             device,
             parameter: ParameterId::from_static(14),
             value: ParameterValue::Float(0.2),
         })
-        .expect("author first acyclic edge");
-    let edged = next_event(&reopened_service);
-    assert!(edged.error.is_none(), "{:?}", edged.error);
-    let before_cycle = edged.state.clone();
-    reopened_service
-        .submit(Request::SetDeviceParameter {
-            device,
-            parameter: ParameterId::from_static(17),
-            value: ParameterValue::Float(0.2),
-        })
-        .expect("submit cyclic edge");
+        .expect("submit fixed edge");
     let rejected = next_event(&reopened_service);
     assert_eq!(
         rejected.error.as_deref(),
         Some("device parameter value is invalid")
     );
-    assert_eq!(rejected.state.revision, before_cycle.revision);
-    assert_eq!(rejected.state.project, before_cycle.project);
-    assert_eq!(rejected.state.can_undo, before_cycle.can_undo);
+    assert_eq!(rejected.state.revision, before_edge.revision);
+    assert_eq!(rejected.state.project, before_edge.project);
+    assert_eq!(rejected.state.can_undo, before_edge.can_undo);
     assert!(rejected.playback.is_none());
 }
 

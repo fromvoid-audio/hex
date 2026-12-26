@@ -1,7 +1,7 @@
 //! Canonical identifiers and bounds for Hex's built-in native modulators.
 //!
 //! `hex-lattice` defines the runtime registry (`NativeModulatorRegistry`), `hex-devices` registers
-//! the 18 built-in codecs, and `hex-storage` references these canonical IDs without adding a
+//! the 17 built-in codecs, and `hex-storage` references these canonical IDs without adding a
 //! runtime dependency on `hex-devices` or `hex-lattice`.
 
 use crate::DeviceTypeId;
@@ -22,15 +22,14 @@ pub const MACRO_VALUE: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.m
 pub const MATH: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.math");
 pub const MIX: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.mix");
 pub const NOTE_COUNTER: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.note-counter");
-pub const NOTE_PRESSURE: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.note-pressure");
 pub const NOTE_SNAPSHOTS: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.note-snapshots");
 pub const RAMP: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.ramp");
 pub const RANDOM_HOLD: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.random-hold");
 pub const CURVE: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.curve");
 pub const STEPS: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.steps");
 
-/// All 18 built-in modulator type identifiers in canonical registration order.
-pub const BUILTIN_MODULATOR_TYPES: [DeviceTypeId; 18] = [
+/// All 17 built-in modulator type identifiers in canonical registration order.
+pub const BUILTIN_MODULATOR_TYPES: [DeviceTypeId; 17] = [
     ADSR,
     AHD_RELEASE,
     AUDIO_RATE,
@@ -43,7 +42,6 @@ pub const BUILTIN_MODULATOR_TYPES: [DeviceTypeId; 18] = [
     MATH,
     MIX,
     NOTE_COUNTER,
-    NOTE_PRESSURE,
     NOTE_SNAPSHOTS,
     RAMP,
     RANDOM_HOLD,

@@ -129,7 +129,7 @@ fn browser_instrument_enter_reveals_the_session_append_on_a_full_page(cx: &mut T
         );
     });
     let source = visual
-        .debug_bounds("browser-device-instrument-hex.instrument.fm4")
+        .debug_bounds("browser-device-instrument-hex.instrument.operator")
         .unwrap()
         .center();
     visual.simulate_click(source, gpui::Modifiers::default());
@@ -173,7 +173,10 @@ fn browser_instrument_enter_uses_selected_registered_state_and_single_worker_und
     .unwrap();
     let (handle, editor, original) = instrument_enter_worker_window(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    for kind in ["hex.instrument.fm4", "hex.instrument.sine"] {
+    for (kind, name) in [
+        ("hex.instrument.operator", "vector"),
+        ("hex.instrument.sine", "sine"),
+    ] {
         visual.run_until_parked();
         let selector = Box::leak(format!("browser-device-instrument-{kind}").into_boxed_str());
         let bounds = visual
@@ -221,7 +224,7 @@ fn browser_instrument_enter_uses_selected_registered_state_and_single_worker_und
             let project = &view.state.as_ref().unwrap().project;
             assert_eq!(project.tracks()[0], original.tracks()[0]);
             let added = &project.tracks()[1];
-            assert_eq!(added.name(), kind.trim_start_matches("hex.instrument."));
+            assert_eq!(added.name(), name);
             assert!(added.name_is_automatic());
             assert_eq!(added.gain(), 0.5);
             assert_eq!(added.ordered_device_chain().count(), 1);

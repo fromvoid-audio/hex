@@ -724,7 +724,7 @@ fn clip_conversion_prints_instrument_parameter_automation() {
         .id();
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.fm4"),
+        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
     session
@@ -736,7 +736,7 @@ fn clip_conversion_prints_instrument_parameter_automation() {
         .command(Command::from(
             hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device,
-                parameter: hex_lattice_contract::ParameterId::from_static(29), // FM4 carrier 1
+                parameter: hex_lattice_contract::ParameterId::from_static(2), // Vector operator 1 level
                 points: vec![hex_project::AutomationPoint {
                     beat: BeatTime::ZERO,
                     value: hex_project::AutomationValue::new(0.37).unwrap(),

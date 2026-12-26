@@ -49,135 +49,134 @@ fn max_diff(a: &[[f32; 2]], b: &[[f32; 2]]) -> f32 {
 }
 
 #[test]
-fn clip_cc_pitch_bend_and_per_note_mpe_reach_fm4_and_operator() {
-    for type_name in ["hex.instrument.fm4", "hex.instrument.operator"] {
-        let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
-        let Created::Track(track) = editor
-            .execute(Command::from(
-                hex_project::TrackCommand::InsertTrackWithDevice {
-                    name: format!("{type_name} expr"),
-                    before_track: None,
-                    slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
-                },
-            ))
-            .unwrap()
-        else {
-            panic!("track");
-        };
-        let instrument = editor
-            .project()
-            .track(track)
-            .and_then(|t| t.instrument())
-            .unwrap()
-            .id();
-        let state = hex_engine::default_native_device_state_for_class(
-            hex_engine::NativeDeviceClass::Instrument,
-            DeviceTypeId::from_static(type_name),
-        )
+fn clip_cc_pitch_bend_and_per_note_mpe_reach_vector() {
+    let type_name = "hex.instrument.operator";
+    let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: format!("{type_name} expr"),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let instrument = editor
+        .project()
+        .track(track)
+        .and_then(|t| t.instrument())
+        .unwrap()
+        .id();
+    let state = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Instrument,
+        DeviceTypeId::from_static(type_name),
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state,
+            },
+        ))
         .unwrap();
-        editor
-            .execute(Command::from(
-                hex_project::DeviceCommand::ReplaceDeviceState {
-                    device: instrument,
-                    state,
-                },
-            ))
-            .unwrap();
-        let Created::Clip(clip) = editor
-            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
-                track,
-                start: BeatTime::ZERO,
-                length: beat(4),
-            }))
-            .unwrap()
-        else {
-            panic!("clip");
-        };
-        let Created::Note(note) = editor
-            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+    let Created::Clip(clip) = editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: beat(4),
+        }))
+        .unwrap()
+    else {
+        panic!("clip");
+    };
+    let Created::Note(note) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: beat(2),
+            pitch: 60,
+            channel: 0,
+            velocity: 120,
+        }))
+        .unwrap()
+    else {
+        panic!("note");
+    };
+
+    let baseline = render_native_instrument(editor.project(), 2_048);
+    assert!(
+        peak_abs(&baseline) > 1e-4,
+        "{type_name} baseline must produce audible signal"
+    );
+
+    // 1. Per-note MPE pitch offset + timbre changes rendered pitch & waveform.
+    editor
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiNoteExpression {
                 clip,
-                start: BeatTime::ZERO,
-                duration: beat(2),
-                pitch: 60,
-                channel: 0,
-                velocity: 120,
-            }))
-            .unwrap()
-        else {
-            panic!("note");
-        };
-
-        let baseline = render_native_instrument(editor.project(), 2_048);
-        assert!(
-            peak_abs(&baseline) > 1e-4,
-            "{type_name} baseline must produce audible signal"
-        );
-
-        // 1. Per-note MPE pitch offset + timbre changes rendered pitch & waveform.
-        editor
-            .execute(Command::from(
-                hex_project::MidiCommand::SetMidiNoteExpression {
-                    clip,
-                    note,
-                    expression: NoteExpression {
-                        pitch_offset_cents: 500,
-                        timbre: 110,
-                        pressure: 90,
-                    },
-                    points: Vec::new(),
+                note,
+                expression: NoteExpression {
+                    pitch_offset_cents: 500,
+                    timbre: 110,
+                    pressure: 90,
                 },
-            ))
-            .unwrap();
-        let with_mpe = render_native_instrument(editor.project(), 2_048);
-        assert!(
-            max_diff(&baseline, &with_mpe) > 1e-2,
-            "{type_name} must respond audibly to per-note MPE expression"
-        );
+                points: Vec::new(),
+            },
+        ))
+        .unwrap();
+    let with_mpe = render_native_instrument(editor.project(), 2_048);
+    assert!(
+        max_diff(&baseline, &with_mpe) > 1e-2,
+        "{type_name} must respond audibly to per-note MPE expression"
+    );
 
-        // 2. Clip Pitch Bend + CC74 expression lanes further modulate the instrument.
-        editor
-            .execute(Command::from(
-                hex_project::MidiCommand::SetMidiExpressionLane {
-                    clip,
-                    kind: MidiLaneKind::PitchBend,
-                    points: vec![MidiLanePoint {
-                        beat: BeatTime::from_ratio(1, 64).unwrap(),
-                        channel: 0,
-                        value: 4096,
-                    }],
-                },
-            ))
-            .unwrap();
-        editor
-            .execute(Command::from(
-                hex_project::MidiCommand::SetMidiExpressionLane {
-                    clip,
-                    kind: MidiLaneKind::ControlChange(74),
-                    points: vec![MidiLanePoint {
-                        beat: BeatTime::from_ratio(1, 64).unwrap(),
-                        channel: 0,
-                        value: 120,
-                    }],
-                },
-            ))
-            .unwrap();
-        let with_lanes = render_native_instrument(editor.project(), 2_048);
-        assert!(
-            max_diff(&with_mpe, &with_lanes) > 1e-2,
-            "{type_name} must respond audibly to clip CC and pitch-bend lanes"
-        );
+    // 2. Clip Pitch Bend + CC74 expression lanes further modulate the instrument.
+    editor
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind: MidiLaneKind::PitchBend,
+                points: vec![MidiLanePoint {
+                    beat: BeatTime::from_ratio(1, 64).unwrap(),
+                    channel: 0,
+                    value: 4096,
+                }],
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind: MidiLaneKind::ControlChange(74),
+                points: vec![MidiLanePoint {
+                    beat: BeatTime::from_ratio(1, 64).unwrap(),
+                    channel: 0,
+                    value: 120,
+                }],
+            },
+        ))
+        .unwrap();
+    let with_lanes = render_native_instrument(editor.project(), 2_048);
+    assert!(
+        max_diff(&with_mpe, &with_lanes) > 1e-2,
+        "{type_name} must respond audibly to clip CC and pitch-bend lanes"
+    );
 
-        // 3. Undoing all three expression edits restores bit-identical baseline output.
-        assert!(editor.undo());
-        assert!(editor.undo());
-        assert!(editor.undo());
-        let restored = render_native_instrument(editor.project(), 2_048);
-        assert_eq!(
-            baseline, restored,
-            "{type_name} undo must restore bit-identical output"
-        );
-    }
+    // 3. Undoing all three expression edits restores bit-identical baseline output.
+    assert!(editor.undo());
+    assert!(editor.undo());
+    assert!(editor.undo());
+    let restored = render_native_instrument(editor.project(), 2_048);
+    assert_eq!(
+        baseline, restored,
+        "{type_name} undo must restore bit-identical output"
+    );
 }
 
 const VST3: DeviceTypeId = DeviceTypeId::from_static("hex.vst3");

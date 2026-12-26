@@ -3943,7 +3943,7 @@ fn live_loop_edit_succeeds_with_both_vst3_and_native_mutable_instrument() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: fm_track,
-                state: hex_devices::fm4::device::Fm4Definition
+                state: hex_devices::operator_state::OPERATOR_METADATA
                     .default_state()
                     .unwrap(),
             },
@@ -4322,15 +4322,15 @@ fn live_vst3_instrument_insert_on_existing_midi_track_and_native_synth_replaceme
             panic!("midi track");
         };
         if with_native_synth {
-            let fm4 = hex_devices::fm4::device::Fm4Definition
+            let vector = hex_devices::operator_state::OPERATOR_METADATA
                 .default_state()
                 .unwrap();
             editor
                 .execute(Command::from(hex_project::DeviceCommand::LoadInstrument {
                     track,
                     replacing: None,
-                    state: fm4,
-                    device_name: "fm4".into(),
+                    state: vector,
+                    device_name: "vector".into(),
                 }))
                 .unwrap();
         }
@@ -4540,7 +4540,7 @@ fn live_utility_insert_and_gain_changes_preserve_grouped_vst3_playback() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: native,
-                state: hex_devices::fm4::device::Fm4Definition
+                state: hex_devices::operator_state::OPERATOR_METADATA
                     .default_state()
                     .unwrap(),
             },
@@ -6860,7 +6860,7 @@ fn duplicate_with_held_instrument(hosted: bool) {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track,
-                    state: hex_devices::fm4::device::Fm4Definition
+                    state: hex_devices::operator_state::OPERATOR_METADATA
                         .default_state()
                         .unwrap(),
                 },

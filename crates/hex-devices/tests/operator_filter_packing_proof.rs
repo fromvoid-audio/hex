@@ -179,7 +179,7 @@ fn replacing_all_scratch_voices_keeps_original_committed_owner_and_clocks() {
         .prepare_feedback_voice(60, 100, [0.2, 0.0, 0.0, 0.0])
         .unwrap();
     let target = configuration.clone();
-    let ramp = hex_devices::fm4::PreparedOperatorFeedbackRetarget::prepare(
+    let ramp = hex_devices::fm::PreparedOperatorFeedbackRetarget::prepare(
         &voice,
         &configuration,
         &target,

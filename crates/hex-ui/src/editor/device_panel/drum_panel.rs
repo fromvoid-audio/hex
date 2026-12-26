@@ -946,13 +946,16 @@ mod tests {
             assert_eq!(input.live_audition_word(0).unwrap() & 255, 37);
         });
         click(&mut visual, format!("drum-pad-{id}-51"));
-        let second = load(&mut visual, DeviceTypeId::from_static("hex.instrument.fm4"));
+        let second = load(
+            &mut visual,
+            DeviceTypeId::from_static("hex.instrument.operator"),
+        );
         assert!(
             visual
                 .debug_bounds(format!("drum-child-{id}-51").leak())
                 .is_some()
         );
-        assert_eq!(second[15].name, "fm4");
+        assert_eq!(second[15].name, "vector");
         let child = editor.read_with(&visual, |v, _| {
             voice::device_id(v, device, second[15].pad_id, 0)
                 .unwrap()
@@ -1021,7 +1024,10 @@ mod tests {
         assert!(bounds(&mut visual, 63).top() < bounds(&mut visual, 0).top());
         click(&mut visual, format!("drum-bank-{id}-7"));
         click(&mut visual, format!("drum-pad-{id}-127"));
-        let high = load(&mut visual, DeviceTypeId::from_static("hex.instrument.fm4"));
+        let high = load(
+            &mut visual,
+            DeviceTypeId::from_static("hex.instrument.operator"),
+        );
         assert!(
             high.iter()
                 .any(|p| p.receive_note == 127 && p.occupied_type.is_some())

@@ -4,8 +4,8 @@ use hex_lattice::drum_rack::DrumRackSpec;
 use hex_lattice_contract::{DeviceTypeId, NativeDeviceState, ParameterId};
 use hex_project::{
     AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
-    Command, Created, DeviceCommand, DeviceComparison, DeviceId, DeviceVariant, Editor, Project,
-    TrackCommand, TrackId,
+    Command, Created, DeviceCommand, DeviceComparison, DeviceId, DeviceModulation, DeviceVariant,
+    Editor, ElementColor, ModulationSourceId, Modulator, Project, TrackCommand, TrackId,
 };
 use std::num::NonZeroU64;
 
@@ -206,6 +206,7 @@ fn every_removed_instrument_is_named_and_dropped() {
     for (id, name) in [
         ("hex.instrument.multisample", "multisample"),
         ("hex.instrument.subtractive", "subtractive"),
+        ("hex.instrument.fm4", "fm4"),
     ] {
         let type_id = DeviceTypeId::from_static(id);
         assert!(
@@ -224,4 +225,44 @@ fn every_removed_instrument_is_named_and_dropped() {
         assert_eq!(report.names, [name]);
         assert!(opened.track(keys).unwrap().instrument().is_none());
     }
+}
+
+#[test]
+fn a_removed_instrument_takes_its_removed_modulator_along() {
+    let mut editor = editor();
+    let keys = track(&mut editor, "keys");
+    let fm4 =
+        NativeDeviceState::new(DeviceTypeId::from_static("hex.instrument.fm4"), 1, vec![]).unwrap();
+    let device = instrument(&mut editor, keys, fm4);
+    let pressure = NativeDeviceState::new(
+        DeviceTypeId::from_static("hex.modulator.note-pressure"),
+        1,
+        vec![],
+    )
+    .unwrap();
+    let modulation = DeviceModulation::new(
+        vec![Modulator {
+            id: ModulationSourceId::new(editor.project().next_identity()).unwrap(),
+            color: ElementColor::TRACK_CHOICES[0],
+            enabled: true,
+            state: pressure,
+        }],
+        vec![],
+    )
+    .unwrap();
+    run(
+        &mut editor,
+        DeviceCommand::ReplaceDeviceModulation { device, modulation },
+    );
+
+    let (opened, report) = project_without_removed(editor.project()).unwrap().unwrap();
+    assert_eq!(report.names, ["fm4"]);
+    assert!(opened.track(keys).unwrap().instrument().is_none());
+    hex_engine::PreparedRevision::prepare(
+        &opened,
+        &std::collections::BTreeMap::new(),
+        std::sync::Arc::new(hex_devices::SineTable::new()),
+        None,
+    )
+    .unwrap();
 }

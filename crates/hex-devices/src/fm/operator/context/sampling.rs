@@ -98,7 +98,7 @@ impl PreparedOperatorConfiguration {
             }
             let mut phase = phases[target].wrapping_add(self.configuration.phases[target]);
             if modulation != 0.0 {
-                phase = phase.wrapping_add(crate::fm4::phase_from_turns(modulation));
+                phase = phase.wrapping_add(crate::fm::phase_from_turns(modulation));
             }
             raw[target] = f64::from(sample(target, phase, note.steps[target])) * levels[target];
             signals[target] = raw[target] * amplitudes[target];
@@ -273,7 +273,7 @@ impl PreparedOperatorConfiguration {
         let phase_modulation =
             std::array::from_fn(|index| previous_outputs[index] * feedback_turns[index]);
         let (routed, signals) = if self.all_sine {
-            self.configuration.routed_output_with_feedback::<true>(
+            self.configuration.routed_output_with_feedback(
                 table,
                 age_frames,
                 &note.steps,
@@ -322,7 +322,7 @@ impl PreparedOperatorConfiguration {
         let phase_modulation =
             std::array::from_fn(|index| previous_outputs[index] * parameters.feedback_turns[index]);
         let (routed, signals) = if self.all_sine {
-            configuration.routed_output_with_feedback::<true>(
+            configuration.routed_output_with_feedback(
                 table,
                 age_frames,
                 &note.steps,

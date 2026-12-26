@@ -146,14 +146,6 @@ impl PackageInstance {
         self.0.voice_status()
     }
 
-    /// Control only. Select an occurrence pressure source before bank preparation.
-    pub fn prepare_pressure(
-        &mut self,
-        route: &hex_lattice_contract::package_abi::AbiPressureRoute,
-    ) -> Result<(), AbiStatus> {
-        self.0.prepare_pressure(route)
-    }
-
     /// Control only. Configure the full parameter table before rendering.
     pub fn prepare_parameters(&mut self, values: &[f32]) -> Result<u32, AbiStatus> {
         self.0

@@ -2,7 +2,7 @@
 use super::{FEEDBACK_COUNT, FEEDBACK_PAYLOAD_BYTES, OperatorSettings};
 use crate::{
     SineTable,
-    fm4::{OPERATORS, OperatorFeedbackRetargetFrame, PreparedOperatorConfiguration},
+    fm::{OPERATORS, OperatorFeedbackRetargetFrame, PreparedOperatorConfiguration},
 };
 use hex_lattice::{
     InstrumentHistoryRetargetPreparation, MutableInstrumentRuntime, NativeInstrumentEvent,
@@ -115,7 +115,7 @@ impl PreparedMutableInstrumentRuntime for OperatorFeedbackFactory {
     fn prepare_history_retarget_target(
         &self,
     ) -> Result<InstrumentHistoryRetargetPreparation, DeviceContractError> {
-        let frames = crate::fm4::PreparedOperatorFeedbackRetarget::default_frames(self.sample_rate)
+        let frames = crate::fm::PreparedOperatorFeedbackRetarget::default_frames(self.sample_rate)
             .map_err(|_| DeviceContractError::MalformedState)?;
         let target = self
             .configuration
@@ -134,7 +134,7 @@ impl PreparedMutableInstrumentRuntime for OperatorFeedbackFactory {
 #[derive(Clone, Copy)]
 struct OperatorFeedbackHistoryRetarget {
     target_configuration_id: u64,
-    target: crate::fm4::OperatorFeedbackParameters,
+    target: crate::fm::OperatorFeedbackParameters,
     frames: u32,
 }
 
@@ -151,7 +151,7 @@ impl PreparedInstrumentHistoryRetarget for OperatorFeedbackHistoryRetarget {
 #[derive(Clone, Copy)]
 struct VoiceSlot {
     occurrence_id: u64,
-    voice: Option<crate::fm4::PreparedOperatorFeedbackVoice>,
+    voice: Option<crate::fm::PreparedOperatorFeedbackVoice>,
 }
 
 impl VoiceSlot {
@@ -170,7 +170,7 @@ pub(super) struct OperatorFeedbackRuntime {
     release_frames: u64,
     voices: [VoiceSlot; MAX_VOICES],
     active_mask: u64,
-    retarget: Option<crate::fm4::PreparedOperatorFeedbackRetarget>,
+    retarget: Option<crate::fm::PreparedOperatorFeedbackRetarget>,
     retarget_elapsed: u32,
 }
 
@@ -221,7 +221,7 @@ impl OperatorFeedbackRuntime {
 
     pub(super) fn filter_parameter_boundary(
         &self,
-    ) -> Option<(crate::fm4::OperatorFeedbackParameters, u32)> {
+    ) -> Option<(crate::fm::OperatorFeedbackParameters, u32)> {
         // Elapsed never exceeds the ramp; an impossible overrun reports no
         // boundary instead of panicking on the render/handoff path.
         self.retarget.and_then(|r| {
@@ -405,7 +405,7 @@ impl OperatorFeedbackRuntime {
         &self,
         previous: &Self,
         proof: &OperatorFeedbackHistoryRetarget,
-    ) -> Option<crate::fm4::PreparedOperatorFeedbackRetarget> {
+    ) -> Option<crate::fm::PreparedOperatorFeedbackRetarget> {
         if self.configuration.configuration_id() != proof.target_configuration_id
             || self
                 .configuration
@@ -432,7 +432,7 @@ impl OperatorFeedbackRuntime {
                 .configuration
                 .feedback_parameters(previous.feedback_turns)
                 .ok()?;
-            crate::fm4::PreparedOperatorFeedbackRetarget::prepare_from_shared_parameters(
+            crate::fm::PreparedOperatorFeedbackRetarget::prepare_from_shared_parameters(
                 &previous.configuration,
                 &self.configuration,
                 start,
@@ -505,7 +505,7 @@ impl OperatorFeedbackRuntime {
 mod tests {
     use super::*;
     use crate::operator_state::{OPERATOR_METADATA, parameter};
-    use crate::{fm4::PreparedOperatorFeedbackVoice, operator_state::OperatorSettings};
+    use crate::{fm::PreparedOperatorFeedbackVoice, operator_state::OperatorSettings};
     use hex_lattice::{NativeInstrumentRuntimeLimits, NativeInstrumentRuntimePair};
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 

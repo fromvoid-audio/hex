@@ -1,6 +1,6 @@
 //! A device clipboard copies authored instrument state without copying its live notes.
 use super::*;
-use hex_devices::fm4::device::{FM4_DEFINITION, parameter};
+use hex_devices::operator_state::{OPERATOR_METADATA, parameter};
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 use hex_project::{DeviceChainOwner, DeviceSelectionIds, TrackDeviceSlot};
 
@@ -31,8 +31,8 @@ fn pasted_native_instrument_waits_for_its_own_note_while_the_original_keeps_play
     // Default 120 BPM at 48 kHz places one thirty-second of a beat at frame 750.
     const TARGET_ONSET: usize = 750;
     let target_beat = BeatTime::from_raw(1 << 27);
-    let default_state = FM4_DEFINITION.default_state().unwrap();
-    let state = FM4_DEFINITION
+    let default_state = OPERATOR_METADATA.default_state().unwrap();
+    let state = OPERATOR_METADATA
         .patch_parameter(
             &default_state,
             parameter::oscillator_ratio(1),

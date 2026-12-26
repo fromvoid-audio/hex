@@ -51,7 +51,6 @@ pub enum ModulatorProfile {
         increment: u16,
         bipolar: bool,
     },
-    NotePressure {},
     NoteSnapshots {
         glide_micros: u32,
         snapshots: Vec<Snapshot>,
@@ -135,7 +134,7 @@ mod tests {
     #[test]
     fn source_settings_refuse_unknown_fields_or_invalid_shapes() {
         for json in [
-            r#"{"kind":"note_pressure","route":42}"#,
+            r#"{"kind":"note_snapshots","glide_micros":0,"snapshots":[],"route":42}"#,
             r#"{"kind":"macro_four","values":[0,1]}"#,
             r#"{"kind":"script","code":"example"}"#,
             r#"{"kind":"lfo","phase":0,"waveform":"sine","rate":{"hertz":1,"beats_per_cycle":2}}"#,

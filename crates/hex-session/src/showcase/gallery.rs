@@ -13,8 +13,7 @@ use crate::ResidentNativeReservation;
 use hex_devices::{
     device_view::{NativeDeviceClass, native_device_catalog_for_class},
     drum_rack_drop, eq,
-    fm4::device::FM4_TYPE_ID,
-    modulation::{adsr, ahd_release, note_counter, note_pressure, note_snapshots, ramp},
+    modulation::{adsr, ahd_release, note_counter, note_snapshots, ramp},
     sampler::state::SamplerState,
     utility::UTILITY_TYPE_ID,
     wavetable::WAVETABLE_TYPE_ID,
@@ -152,7 +151,6 @@ fn filled_drum_rack() -> Result<NativeDeviceState, String> {
 /// The device whose strip can present `modulator`.
 fn modulator_host(modulator: DeviceTypeId) -> DeviceTypeId {
     match modulator {
-        note_pressure::TYPE_ID => FM4_TYPE_ID,
         adsr::TYPE_ID
         | ahd_release::TYPE_ID
         | note_counter::TYPE_ID

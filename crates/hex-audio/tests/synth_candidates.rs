@@ -39,7 +39,7 @@ impl hex_lattice::NativeParameterAutomation for Step {
 #[ignore = "requires locally built synth modules via scripts/build_synth_candidates.py --verify"]
 fn signed_synths_match_native_voices() {
     let modules = std::env::var("HEX_SYNTH_MODULES").unwrap();
-    assert_eq!(modules.lines().count(), 5);
+    assert_eq!(modules.lines().count(), 4);
     let mut hz = *TuningTable::neutral().frequencies();
     for (pitch, frequency) in hz.iter_mut().enumerate() {
         *frequency *= 1.0 + ((pitch % 11) as f64 + 1.) * 0.001;
@@ -73,10 +73,6 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
         let package = if name == "wavetable" {
             assert!(!package.supports_modulation_bank(&package.default_state().unwrap()));
             package.with_static_modulation(stock).unwrap()
-        } else if name == "fm4" {
-            package
-                .with_control_model(&hex_devices::fm4::device::FM4_DEFINITION)
-                .unwrap()
         } else {
             package
         };
@@ -186,318 +182,8 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
             compare_sampled(name, stock, &package, tuning);
             continue;
         }
-        if name == "sine" {
-            compare_analytic_sine(stock, &package, tuning);
-            continue;
-        }
-        let ctx = DevicePreparationContext {
-            sample_rate: 48000,
-            tuning,
-            resources: &EMPTY_DEVICE_RESOURCES,
-        };
-        let prepare = |d: &dyn NativeInstrumentDefinition| {
-            d.prepare_instrument(&d.default_state().unwrap(), &ctx)
-                .unwrap()
-                .prepare_mutable_runtime()
-                .unwrap()
-                .unwrap()
-                .create_runtime()
-        };
-        let mut reference = prepare(stock);
-        let mut rt = prepare(&package);
-        let mut on = vec![
-            Event::NoteOn {
-                frame_offset: 17,
-                occurrence_id: 1,
-                pitch: 61,
-                velocity: 99,
-            },
-            Event::NoteOn {
-                frame_offset: 173,
-                occurrence_id: 2,
-                pitch: 65,
-                velocity: 78,
-            },
-            Event::NoteOn {
-                frame_offset: 191,
-                occurrence_id: 3,
-                pitch: 61,
-                velocity: 37,
-            },
-            Event::NotePressure {
-                frame_offset: 211,
-                occurrence_id: 3_u64.try_into().unwrap(),
-                value: 83,
-            },
-            Event::NotePitchBend {
-                frame_offset: 271,
-                occurrence_id: 3_u64.try_into().unwrap(),
-                cents: -421,
-            },
-            Event::NoteTimbre {
-                frame_offset: 318,
-                occurrence_id: 1_u64.try_into().unwrap(),
-                value: 74,
-            },
-            Event::NoteOff {
-                frame_offset: 431,
-                occurrence_id: 3,
-            },
-            Event::PitchBend {
-                frame_offset: 513,
-                value: -1280,
-            },
-        ];
-        assert_eq!(
-            rt.supports_note_pressure(),
-            reference.supports_note_pressure(),
-            "{name}"
-        );
-        if !reference.supports_note_pressure() {
-            on.retain(|event| !matches!(event, Event::NotePressure { .. }));
-        }
-        let off = [
-            Event::ControlChange {
-                frame_offset: 0,
-                cc: 64,
-                value: 127,
-            },
-            Event::NoteOff {
-                frame_offset: 19,
-                occurrence_id: 2,
-            },
-            Event::NoteOff {
-                frame_offset: 37,
-                occurrence_id: 1,
-            },
-            Event::ControlChange {
-                frame_offset: 58,
-                cc: 64,
-                value: 0,
-            },
-        ];
-        let attack = Step::plain(
-            descriptors
-                .iter()
-                .find(|d| d.label.as_str() == "attack")
-                .unwrap()
-                .id,
-        );
-        if name == "fm4" {
-            use hex_devices::fm4::device::parameter::{carrier, modulation};
-            let id = carrier(1);
-            compare_fm4_pressure(stock, &package, &ctx);
-            let routed = package
-                .patch_parameter(&base, modulation(1, 2), ParameterValue::Float(0.5))
-                .unwrap();
-            let factory = package
-                .prepare_instrument(&routed, &ctx)
-                .unwrap()
-                .prepare_mutable_runtime()
-                .unwrap()
-                .unwrap();
-            assert!(factory.parameter_modulation_semantics(id).is_some());
-            assert!(
-                factory
-                    .parameter_modulation_semantics(modulation(1, 2))
-                    .is_some()
-            );
-            assert!(
-                factory
-                    .parameter_modulation_semantics(modulation(2, 1))
-                    .is_none()
-            );
-            let mut render = |modulated| {
-                compare_block(
-                    name,
-                    (&mut *reference, &mut *rt),
-                    &on,
-                    1031,
-                    true,
-                    Some(&Step { id, modulated }),
-                    &EMPTY_DEVICE_RESOURCES,
-                )
-            };
-            let smoothed = render(false);
-            let direct = render(true);
-            assert_ne!(smoothed, direct);
-            assert_eq!(render(false), smoothed);
-            reference.reset();
-            rt.reset();
-        }
-        if name == "fm4" {
-            let mut dense = vec![Event::NoteOn {
-                frame_offset: 0,
-                occurrence_id: 1,
-                pitch: 72,
-                velocity: 121,
-            }];
-            dense.extend((0..258).map(|i| Event::NotePitchBend {
-                frame_offset: 0,
-                occurrence_id: 1_u64.try_into().unwrap(),
-                cents: i - 125,
-            }));
-            compare_block(
-                name,
-                (&mut *reference, &mut *rt),
-                &dense,
-                731,
-                true,
-                None,
-                &EMPTY_DEVICE_RESOURCES,
-            );
-            dense.push(Event::NoteOff {
-                frame_offset: 1,
-                occurrence_id: 1,
-            });
-            assert!(
-                rt.preflight_events(&dense, 731, &EMPTY_DEVICE_RESOURCES)
-                    .is_err()
-            );
-            let chord: Vec<_> = (0..32_u64)
-                .map(|id| Event::NoteOn {
-                    frame_offset: id as usize,
-                    occurrence_id: (1_u64 << 40) + id,
-                    pitch: 60,
-                    velocity: 15,
-                })
-                .collect();
-            compare_block(
-                name,
-                (&mut *reference, &mut *rt),
-                &chord,
-                511,
-                true,
-                None,
-                &EMPTY_DEVICE_RESOURCES,
-            );
-            let mut short = [0; 31];
-            assert!(rt.active_occurrence_ids(&mut short).is_err());
-            handoff(&mut rt, prepare(&package));
-            let off = [Event::NoteOff {
-                frame_offset: 1,
-                occurrence_id: (1_u64 << 40) + 22,
-            }];
-            compare_block(
-                name,
-                (&mut *reference, &mut *rt),
-                &off,
-                129,
-                false,
-                None,
-                &EMPTY_DEVICE_RESOURCES,
-            );
-            reference.reset();
-            rt.reset();
-            assert_eq!(rt.active_occurrence_ids(&mut short), Ok(0));
-        }
-        let mut default_audio = Vec::new();
-        for (events, len, reset, automated) in [
-            (&on[..], 1031, false, false),
-            (&off[..], 257, false, false),
-            (&[][..], 511, false, false),
-            (&[][..], 127, true, false),
-            (&on[..], 1031, false, true),
-        ] {
-            handoff(&mut rt, prepare(&package));
-            let expected = compare_block(
-                name,
-                (&mut *reference, &mut *rt),
-                events,
-                len,
-                reset,
-                automated.then_some(&attack),
-                &EMPTY_DEVICE_RESOURCES,
-            );
-            if len == 1031 {
-                if automated {
-                    assert_ne!(default_audio, expected);
-                } else {
-                    default_audio.clone_from(&expected);
-                }
-                assert!(expected.iter().any(|f| f[0] != 0.));
-            }
-        }
-    }
-}
-
-fn compare_fm4_pressure(
-    stock: &dyn NativeInstrumentDefinition,
-    package: &InstalledPackageInstrument,
-    ctx: &DevicePreparationContext<'_>,
-) {
-    let id = hex_devices::fm4::device::parameter::carrier(1);
-    let native = stock.default_state().unwrap();
-    let d = *stock.descriptors().iter().find(|d| d.id == id).unwrap();
-    let semantics = stock
-        .parameter_semantics_for_state(&native, id)
-        .unwrap()
-        .unwrap();
-    let pressure =
-        hex_lattice::PreparedPressureRoute::new(d, semantics, -0.75, [0.125, 0.875]).unwrap();
-    let source = hex_lattice_contract::ModulationSourceId::new(8).unwrap();
-    let mut plain = Vec::new();
-    for route in [None, Some(pressure)] {
-        let prepare = |definition: &dyn NativeInstrumentDefinition| {
-            let state = definition.default_state().unwrap();
-            definition
-                .prepare_instrument(&state, ctx)
-                .unwrap()
-                .prepare_mutable_note_pressure(source, route)
-                .unwrap()
-        };
-        let original = prepare(stock);
-        let signed = prepare(package);
-        assert!(signed.supports_note_pressure());
-        let mut a = original.create_runtime();
-        let mut b = signed.create_runtime();
-        let events = [
-            Event::NoteOn {
-                frame_offset: 11,
-                occurrence_id: 1,
-                pitch: 60,
-                velocity: 113,
-            },
-            Event::NoteOn {
-                frame_offset: 35,
-                occurrence_id: 2,
-                pitch: 60,
-                velocity: 100,
-            },
-            Event::NotePressure {
-                frame_offset: 301,
-                occurrence_id: 2_u64.try_into().unwrap(),
-                value: 91,
-            },
-            Event::NoteOff {
-                frame_offset: 741,
-                occurrence_id: 1,
-            },
-        ];
-        let actual = compare_block(
-            "fm4 pressure",
-            (&mut *a, &mut *b),
-            &events,
-            1031,
-            false,
-            None,
-            &EMPTY_DEVICE_RESOURCES,
-        );
-        if route.is_some() {
-            assert_ne!(actual, plain);
-        } else {
-            plain = actual;
-        }
-        handoff(&mut b, signed.create_runtime());
-        compare_block(
-            "fm4 pressure",
-            (&mut *a, &mut *b),
-            &[],
-            117,
-            false,
-            None,
-            &EMPTY_DEVICE_RESOURCES,
-        );
+        assert_eq!(name, "sine");
+        compare_analytic_sine(stock, &package, tuning);
     }
 }
 
@@ -510,9 +196,9 @@ fn compare_drum_pad(modules: &str) {
     use std::num::NonZeroU64;
     let before = hex_devices::native_instrument_registry().unwrap();
     let old_leaves = hex_devices::native_leaf_instrument_registry().unwrap();
-    let id = DeviceTypeId::new("hex.pkg.fm4.full").unwrap();
+    let id = DeviceTypeId::new("hex.pkg.operator.full").unwrap();
     assert!(!is_supported_pad_instrument(id));
-    for name in ["fm4", "sampler"] {
+    for name in ["operator", "sampler"] {
         let path = modules
             .lines()
             .find_map(|line| {
@@ -541,7 +227,7 @@ fn compare_drum_pad(modules: &str) {
     assert!(!is_supported_pad_instrument(DRUM_RACK_TYPE_ID));
     let rack = default_drum_rack_with_empty_pads(NonZeroU64::MIN, 36, 1).unwrap();
     let pad = |ty| build_pad_instrument_state(&rack, NonZeroU64::MIN, ty, None).unwrap();
-    let stock = pad(DeviceTypeId::new("hex.instrument.fm4").unwrap());
+    let stock = pad(DeviceTypeId::new("hex.instrument.operator").unwrap());
     let installed = pad(id);
     assert!(before.migrate_state(&installed).is_err());
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
@@ -596,7 +282,7 @@ fn compare_drum_pad(modules: &str) {
         },
     ];
     let out = compare_block(
-        "fm4 pad",
+        "operator pad",
         (&mut *reference, &mut *actual),
         &events,
         512,

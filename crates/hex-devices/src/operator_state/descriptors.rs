@@ -5,7 +5,7 @@ use super::{
     filter_shaper, fine, global, harmonics, keytrack, lfo, lfo_ext, modulation, osc_env_shape,
     performance, pitch_env, pitch_perf, tuning,
 };
-use crate::fm4::OPERATORS;
+use crate::fm::OPERATORS;
 use hex_lattice_contract::{
     DeviceContractError, ParameterDescriptor, ParameterId, ParameterKind, ParameterPresentation,
     ParameterValue,
@@ -125,10 +125,10 @@ impl OperatorRoutingPreset {
 }
 
 const fn parameters() -> [ParameterDescriptor; PARAMETER_COUNT] {
-    let mut result = [crate::fm4::device::PARAMETERS[0]; PARAMETER_COUNT];
+    let mut result = [super::core_parameters::PARAMETERS[0]; PARAMETER_COUNT];
     let mut index = 0;
     while index < CORE_FIELDS - OPERATORS {
-        result[index] = crate::fm4::device::PARAMETERS[index];
+        result[index] = super::core_parameters::PARAMETERS[index];
         if index < 12 && index % 3 == 1 && index > 1 {
             result[index].default = ParameterValue::Float(0.0);
         }

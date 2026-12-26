@@ -138,9 +138,9 @@ fn paused_native_sampler_keeps_its_resident_source_lease() {
 }
 
 #[test]
-fn registered_sampler_mixes_original_pcm_with_vector_and_same_asset_project_rate_audio() {
+fn registered_sampler_mixes_original_pcm_with_sine_and_same_asset_project_rate_audio() {
     // Match the existing bounded production seek-worker stack, including debug-build temporaries.
-    let run = registered_sampler_mixes_original_pcm_with_vector_and_same_asset_project_rate_audio_on_control;
+    let run = registered_sampler_mixes_original_pcm_with_sine_and_same_asset_project_rate_audio_on_control;
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
         .spawn(run)
@@ -166,8 +166,7 @@ fn shared_sampler_has_one_receiver_resource_configuration_and_ordinary_fallback(
         .join()
         .unwrap();
 }
-fn registered_sampler_mixes_original_pcm_with_vector_and_same_asset_project_rate_audio_on_control()
-{
+fn registered_sampler_mixes_original_pcm_with_sine_and_same_asset_project_rate_audio_on_control() {
     registered_sampler_fixture(false, false);
 }
 fn registered_sampler_fixture(streamed: bool, shared: bool) {
@@ -186,9 +185,7 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
         panic!("asset")
     };
     let registry = hex_devices::native_instrument_registry().unwrap();
-    let vector_state = registry
-        .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
-        .unwrap();
+    let sine_state = hex_project::default_instrument_state().unwrap();
     let mut sampler_state =
         hex_devices::sampler::state::SamplerState::for_source_frames(4).unwrap();
     sampler_state.mode = hex_devices::sampler::state::AuthoredMode::OneShot {
@@ -208,7 +205,7 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             asset: DeviceAssetKey::new(asset.value()).unwrap(),
         }])
         .unwrap();
-    for (name, state) in [("sampler", sampler_state), ("vector", vector_state.clone())] {
+    for (name, state) in [("sampler", sampler_state), ("sine", sine_state.clone())] {
         let Created::Track(track) = editor
             .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: name.into(),
@@ -926,9 +923,9 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
         assert_eq!(sought.position(), 3);
         let mut sought_pcm = [[0.0; 2]; 3];
         sought.render(&mut sought_pcm).unwrap();
-        let vector = registry
+        let sine = registry
             .prepare_instrument(
-                &vector_state,
+                &sine_state,
                 &DevicePreparationContext {
                     sample_rate: 16000,
                     tuning: &hex_lattice::TuningTable::default(),
@@ -938,15 +935,15 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             .unwrap()
             .prepare_note(60, 127)
             .unwrap();
-        // Interactive Play-from starts both mutable sampler and FM4 voices
-        // empty at the destination. The frame-anchored audio clip keeps its
-        // authored position; no instrument prefix history is replayed.
+        // Interactive Play-from starts the mutable sampler empty at the
+        // destination. The analytic sine and the frame-anchored audio clip
+        // keep their authored position; no prefix history is replayed.
         for (age, actual) in sought_pcm.into_iter().enumerate() {
             let sampler = derivative[age];
-            let vector = vector.sample(age as u64, 8000, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+            let sine = sine.sample(age as u64 + 3, 8000, &hex_lattice::EMPTY_DEVICE_RESOURCES);
             let audio = derivative[age + 3];
             for lane in 0..2 {
-                assert!((actual[lane] - (sampler[lane] + vector[lane] + audio[lane])).abs() < 1e-6);
+                assert!((actual[lane] - (sampler[lane] + sine[lane] + audio[lane])).abs() < 1e-6);
             }
         }
         // No prefix replays, so the replay work budget does not bind.
@@ -982,9 +979,9 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             "stopped keyboard borrows the same original-rate source, without Arrangement clips"
         );
     }
-    let vector = registry
+    let sine = registry
         .prepare_instrument(
-            &vector_state,
+            &sine_state,
             &DevicePreparationContext {
                 sample_rate: 16000,
                 tuning: &hex_lattice::TuningTable::default(),
@@ -1005,10 +1002,10 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
     playback.render(&mut output).unwrap();
     for (frame, actual) in output.iter().enumerate() {
         let sample = derivative.get(frame).copied().unwrap_or([0.0; 2]);
-        let vector = vector.sample(frame as u64, 8000, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        let sine = sine.sample(frame as u64, 8000, &hex_lattice::EMPTY_DEVICE_RESOURCES);
         for lane in 0..2 {
             assert!(
-                (actual[lane] - (sample[lane] + vector[lane] + sample[lane])).abs() < 1e-6,
+                (actual[lane] - (sample[lane] + sine[lane] + sample[lane])).abs() < 1e-6,
                 "frame {frame} lane {lane}: {}",
                 actual[lane]
             );
@@ -1408,7 +1405,7 @@ fn native_source_program_bytes_remain_charged_through_refusal_and_matching_retir
                         before_track: None,
                         slot: hex_project::TrackDeviceSlot::Instrument,
                         state: registry
-                            .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
+                            .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)
                             .unwrap(),
                     },
                 ))
@@ -1428,7 +1425,7 @@ fn native_source_program_bytes_remain_charged_through_refusal_and_matching_retir
                 .execute(Command::from(
                     hex_project::AutomationCommand::ReplaceDeviceAutomation {
                         device,
-                        parameter: hex_devices::fm4::device::parameter::carrier(1),
+                        parameter: hex_devices::operator_state::parameter::oscillator_level(1),
                         points: vec![hex_project::AutomationPoint {
                             beat: BeatTime::ZERO,
                             value: hex_project::AutomationValue::new(0.75).unwrap(),

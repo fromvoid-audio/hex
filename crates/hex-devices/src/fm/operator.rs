@@ -32,7 +32,7 @@ pub struct OperatorNoteSpec {
 /// Each envelope shapes its oscillator before modulation and carrier routing.
 /// The caller supplies actual note-relative age and gate duration in frames.
 #[derive(Debug, Clone, Copy)]
-pub struct PreparedOperatorFm4 {
+pub struct PreparedOperatorFm {
     core: PreparedFmCore,
     envelopes: PreparedOperatorEnvelopes,
     velocity: f64,
@@ -43,7 +43,7 @@ pub struct PreparedOperatorFm4 {
     amplitude_velocity_active: bool,
 }
 
-impl PreparedOperatorFm4 {
+impl PreparedOperatorFm {
     pub fn new(
         sample_rate: u32,
         pitch: u8,
@@ -195,8 +195,7 @@ impl PreparedOperatorFm4 {
             scale_operator_amplitudes(&mut amplitudes, self.amplitude_velocity_scales);
         }
         let routed = if self.waveforms == [OperatorWaveform::Sine; OPERATORS] {
-            self.core
-                .routed_output::<true>(table, age_frames, amplitudes)
+            self.core.routed_output(table, age_frames, amplitudes)
         } else if let Some(bank) = self.waveform_bank {
             self.core.routed_output_with_waveforms(
                 table,

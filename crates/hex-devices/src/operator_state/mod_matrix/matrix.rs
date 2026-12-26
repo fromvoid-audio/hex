@@ -441,7 +441,7 @@ fn apply_fm_edge_turns(
             .any(|dst| dst != op && settings.fields[12 + op * OPERATORS + dst] != 0.0);
         settings.fields[28 + op] = if modulates_any { 0.0 } else { 1.0 };
     }
-    // Validate the resulting DAG through fm4::Routing before serializing.
+    // Validate the resulting DAG through fm::Routing before serializing.
     settings
         .kernel_parts()
         .map_err(|_| VectorModError::AudioRateCycleDetected)?;

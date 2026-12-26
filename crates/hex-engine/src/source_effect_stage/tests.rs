@@ -4243,7 +4243,6 @@ fn live_source_utility_channel_selection_preserves_filter_history_and_local_audi
 #[test]
 fn live_tuning_enable_and_edit_succeeds_while_playing_with_source_effects() {
     use crate::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
-    use hex_devices::fm4::device::FM4_DEFINITION;
     use hex_devices::operator_state::OPERATOR_METADATA;
     use hex_devices::utility::UTILITY_DEFINITION;
     use hex_lattice_contract::NativeDeviceMetadata;
@@ -4251,7 +4250,6 @@ fn live_tuning_enable_and_edit_succeeds_while_playing_with_source_effects() {
     for (label, instrument_state) in [
         ("sine", hex_project::default_instrument_state().unwrap()),
         ("operator", OPERATOR_METADATA.default_state().unwrap()),
-        ("fm4", FM4_DEFINITION.default_state().unwrap()),
     ] {
         let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor

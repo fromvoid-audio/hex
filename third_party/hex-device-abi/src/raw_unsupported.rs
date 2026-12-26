@@ -105,12 +105,6 @@ impl RawPackageInstance {
     ) -> Result<hex_lattice_contract::package_abi::AbiVoiceStatus, AbiStatus> {
         Err(AbiStatus::UnsupportedAbi)
     }
-    pub(crate) fn prepare_pressure(
-        &mut self,
-        _route: &hex_lattice_contract::package_abi::AbiPressureRoute,
-    ) -> Result<(), AbiStatus> {
-        Err(AbiStatus::UnsupportedAbi)
-    }
     pub(crate) fn prepare_tuning(&mut self, _hz: &[f64; 128]) -> Result<(), AbiStatus> {
         Err(AbiStatus::UnsupportedAbi)
     }

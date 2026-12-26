@@ -119,7 +119,7 @@ fn fixture(routed: bool) -> Fixture {
                 device,
                 state: crate::default_native_device_state_for_class(
                     crate::NativeDeviceClass::Instrument,
-                    hex_devices::fm4::device::FM4_TYPE_ID,
+                    hex_devices::operator_state::OPERATOR_TYPE_ID,
                 )
                 .unwrap(),
             },
@@ -686,7 +686,7 @@ fn profile_real_midi_routed_graph() {
         samples.sort_unstable();
         let frames = 16.0 * 256.0;
         println!(
-            "midi_{}: rate=48000 tracks=3 destinations=2 algorithms=sine+fm4 block=256 source_loop=512 notes_per_period=2 warmup=8192 samples=101 median_ns_per_frame={:.2} p99_ns_per_frame={:.2} median_frames_per_second={:.0}",
+            "midi_{}: rate=48000 tracks=3 destinations=2 algorithms=sine+vector block=256 source_loop=512 notes_per_period=2 warmup=8192 samples=101 median_ns_per_frame={:.2} p99_ns_per_frame={:.2} median_frames_per_second={:.0}",
             if routed { "routed" } else { "local" },
             samples[50] as f64 / frames,
             samples[99] as f64 / frames,

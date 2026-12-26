@@ -1055,63 +1055,25 @@ fn exercise_vector_modulation_mapper(cx: &mut TestAppContext, kind: Option<&str>
     pump_until(&editor, cx, |view| bank(view).routes().is_empty());
 }
 
-enum Fm4MappingFixture {
-    Carriers,
-    Pressure,
+enum VectorSourceFixture {
     Counter,
     Ramp,
     AhdRelease,
     Adsr,
-    OscillatorLevels,
-    OscillatorPhases,
-    ConnectionDepths,
     HostOutput,
     FreeSteps,
 }
 
-fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFixture) {
-    exercise_fm4_provider(cx, fixture, hex_devices::fm4::device::FM4_TYPE_ID);
-}
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[gpui::test]
-#[ignore = "requires locally built signed fm4"]
-fn signed_fm4_pressure(cx: &mut TestAppContext) {
-    use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall, activate_installed};
-    let kit = std::path::PathBuf::from(std::env::var_os("HEX_TEST_INSTRUMENTS").unwrap());
-    let root = std::path::PathBuf::from(std::env::var_os("HEX_TEST_LIBRARY").unwrap());
-    let InstallOutcome::Installed(record) =
-        PendingDeviceInstall::inspect(&kit.join("fm4.hexdevice"))
-            .unwrap()
-            .install_approved(&root)
-            .unwrap()
-    else {
-        panic!("fresh library")
-    };
-    activate_installed(&root, &record).unwrap();
-    let id = hex_lattice_contract::DeviceTypeId::new(&record.type_id).unwrap();
-    exercise_fm4_provider(cx, Fm4MappingFixture::Pressure, id);
-}
-
-fn exercise_fm4_provider(
-    cx: &mut TestAppContext,
-    fixture: Fm4MappingFixture,
-    type_id: hex_lattice_contract::DeviceTypeId,
-) {
+fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture) {
+    let type_id = hex_devices::operator_state::OPERATOR_TYPE_ID;
     cx.update(hex_widgets::bind_numeric_control_keys);
-    use hex_devices::fm4::device::parameter;
     use hex_project::{DeviceAutomationTarget, ModulationDestination};
 
-    let pressure = matches!(fixture, Fm4MappingFixture::Pressure);
-    let counter = matches!(fixture, Fm4MappingFixture::Counter);
-    let ramp = matches!(fixture, Fm4MappingFixture::Ramp);
-    let ahd_release = matches!(fixture, Fm4MappingFixture::AhdRelease);
-    let adsr = matches!(fixture, Fm4MappingFixture::Adsr);
-    let levels = matches!(fixture, Fm4MappingFixture::OscillatorLevels);
-    let phases = matches!(fixture, Fm4MappingFixture::OscillatorPhases);
-    let edges = matches!(fixture, Fm4MappingFixture::ConnectionDepths);
-    let output_trim = matches!(fixture, Fm4MappingFixture::HostOutput);
-    let edge_targets = [parameter::modulation(2, 1), parameter::modulation(3, 2)];
+    let counter = matches!(fixture, VectorSourceFixture::Counter);
+    let ramp = matches!(fixture, VectorSourceFixture::Ramp);
+    let ahd_release = matches!(fixture, VectorSourceFixture::AhdRelease);
+    let adsr = matches!(fixture, VectorSourceFixture::Adsr);
+    let output_trim = matches!(fixture, VectorSourceFixture::HostOutput);
     let service = Service::new(48_000, 8, 8_000_000).unwrap();
     receive_service_event(&service);
     let registry = hex_devices::native_instrument_registry().unwrap();
@@ -1120,17 +1082,10 @@ fn exercise_fm4_provider(
     if output_trim {
         original = original.with_output_gain_millidb(-6_000).unwrap();
     }
-    if edges {
-        for id in edge_targets {
-            original = definition
-                .patch_parameter(&original, id, ParameterValue::Float(0.25))
-                .unwrap();
-        }
-    }
     service
         .submit(Request::Edit(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "fm4 track".into(),
+                name: "vector track".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: original.clone(),
@@ -1176,7 +1131,6 @@ fn exercise_fm4_provider(
             "macro",
             "macro-4",
             "random",
-            "note pressure",
             "button",
             "math",
             "buttons",
@@ -1203,7 +1157,7 @@ fn exercise_fm4_provider(
             .modulation()
             .clone()
     };
-    if matches!(fixture, Fm4MappingFixture::FreeSteps) {
+    if matches!(fixture, VectorSourceFixture::FreeSteps) {
         click(
             &mut visual,
             format!("add-modulator-{}", device.value()),
@@ -1239,15 +1193,13 @@ fn exercise_fm4_provider(
         assert!(visual.debug_bounds(key("step time")).is_some());
         return;
     }
-    let kind = if pressure || counter || ramp || ahd_release || adsr {
+    let kind = if counter || ramp || ahd_release || adsr {
         click(
             &mut visual,
             format!("add-modulator-{}", device.value()),
             false,
         );
-        let kind = if pressure {
-            "note pressure"
-        } else if counter {
+        let kind = if counter {
             "note counter"
         } else if ramp {
             "ramp"
@@ -1424,43 +1376,11 @@ fn exercise_fm4_provider(
             visual.run_until_parked();
         }
     }
-    if pressure {
-        assert!(
-            visual
-                .debug_bounds(Box::leak(
-                    format!("note pressure-{}-duplicate", source.value()).into_boxed_str()
-                ))
-                .is_none()
-        );
-        click(
-            &mut visual,
-            format!("add-modulator-{}", device.value()),
-            false,
-        );
-        assert!(editor.read_with(cx, |view, _| {
-            view.interaction
-                .context_menu
-                .as_ref()
-                .unwrap()
-                .items
-                .iter()
-                .all(|item| item.label != "note pressure")
-        }));
-        visual.simulate_keystrokes("escape");
-        visual.run_until_parked();
-    }
     click(&mut visual, format!("{kind}-{}-map", source.value()), true);
     let host_input: &'static str =
         Box::leak(format!("map-input-gain-{}", device.value()).into_boxed_str());
     let host_output = format!("map-output-gain-{}", device.value());
     assert!(visual.debug_bounds(host_input).is_none());
-    if pressure {
-        assert!(
-            visual
-                .debug_bounds(Box::leak(host_output.clone().into_boxed_str()))
-                .is_none()
-        );
-    }
     if output_trim {
         let start = modulator_control_position(&mut visual, host_output, true);
         let end = point(start.x, start.y + px(45.0));
@@ -1492,157 +1412,28 @@ fn exercise_fm4_provider(
         pump_until(&editor, cx, |view| bank(view).routes().is_empty());
         return;
     }
-    if !levels && !phases && !edges {
-        editor.update(cx, |view, cx| {
-            view.device_panel.parameter_rows[&device]
-                .scroll
-                .set_offset(point(px(0.0), px(-1_000_000.0)));
-            cx.notify();
-        });
-        visual.run_until_parked();
-    }
-
-    let map_key = |parameter: hex_lattice_contract::ParameterId| {
-        format!("map-target-{}-{}", device.value(), parameter.value())
-    };
-    let release_control = Box::leak(
-        format!(
-            "device-{}-parameter-{}-slider",
-            device.value(),
-            parameter::RELEASE.value()
-        )
-        .into_boxed_str(),
-    );
-    if !levels && !phases && !edges {
-        assert!(visual.debug_bounds(release_control).is_some());
-    }
-    assert!(
-        visual
-            .debug_bounds(Box::leak(map_key(parameter::RELEASE).into_boxed_str()))
-            .is_none()
-    );
-
-    let controls = if phases {
-        [1, 2, 3, 4].map(parameter::oscillator_phase)
-    } else if levels {
-        [1, 2, 3, 4].map(parameter::oscillator_level)
-    } else {
-        [1, 2, 3, 4].map(parameter::carrier)
-    };
-    let targets = if edges {
-        &edge_targets[..]
-    } else if pressure || counter || ramp || ahd_release || adsr {
-        &controls[..1]
-    } else {
-        &controls[..]
-    };
-    let body = Box::leak(format!("device-body-{}", device.value()).into_boxed_str());
-    let shell = Box::leak(format!("device-shell-{}", device.value()).into_boxed_str());
-    let viewport = |visual: &mut VisualTestContext| {
-        visual
-            .debug_bounds(body)
-            .unwrap()
-            .intersect(&visual.debug_bounds(shell).unwrap())
-    };
-    for (index, &target) in targets.iter().enumerate() {
-        let key = map_key(target);
-        let selector = Box::leak(key.clone().into_boxed_str());
-        // The inner row window overscans its scroll area. The outer housing
-        // can also clip it when the modulator strip is open.
-        for _ in 0..8 {
-            let bounds = viewport(&mut visual);
-            let position = visual.debug_bounds(selector).map(|target| target.center());
-            if position.is_some_and(|position| bounds.contains(&position)) {
-                break;
-            }
-            let delta = position.map_or(px(-56.0), |position| bounds.center().y - position.y);
-            visual.simulate_event(gpui::ScrollWheelEvent {
-                position: bounds.center(),
-                delta: gpui::ScrollDelta::Pixels(point(px(0.0), delta)),
-                ..Default::default()
-            });
-            visual.run_until_parked();
-        }
-        let bounds = viewport(&mut visual);
-        let position = visual
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("missing {key} in {bounds:?}"))
-            .center();
-        assert!(
-            bounds.contains(&position),
-            "{key} at {position:?} outside {bounds:?}"
-        );
-        click(&mut visual, key, false);
-        assert!(
-            editor.read_with(cx, |view, _| {
-                view.worker_requests_pending > 0
-                    || !view.pending_requests.is_empty()
-                    || bank(view).routes().len() == index + 1
-            }),
-            "carrier {} did not dispatch: {:?}",
-            target.value(),
-            editor.read_with(cx, |view, _| view.error.clone())
-        );
-        pump_until(&editor, cx, |view| bank(view).routes().len() == index + 1);
-        visual.run_until_parked();
-    }
-
-    if pressure {
-        for target in &controls[1..] {
-            assert!(
-                visual
-                    .debug_bounds(Box::leak(map_key(*target).into_boxed_str()))
-                    .is_none()
-            );
-        }
-    }
+    click(&mut visual, host_output, true);
+    pump_until(&editor, cx, |view| bank(view).routes().len() == 1);
+    visual.run_until_parked();
     let mapped = editor.read_with(cx, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
         let current = project.device(device).unwrap();
-        for (route, &target) in current.modulation().routes().iter().zip(targets) {
-            assert_eq!(route.source, source);
-            if pressure {
-                assert_eq!([route.range.start.get(), route.range.end.get()], [0.0, 1.0]);
-                assert_eq!(
-                    current.modulation().sources()[0].state.type_id(),
-                    hex_devices::modulation::note_pressure::TYPE_ID
-                );
+        let route = current.modulation().routes()[0];
+        assert_eq!(route.source, source);
+        assert_eq!(
+            route.destination,
+            ModulationDestination::Device {
+                device_type: type_id,
+                target: DeviceAutomationTarget::HostOutputGain,
+                vst3_class: None,
             }
-            assert_eq!(
-                route.destination,
-                ModulationDestination::Device {
-                    device_type: type_id,
-                    target: DeviceAutomationTarget::Parameter(target),
-                    vst3_class: None,
-                }
-            );
-        }
+        );
         assert_eq!(current.state(), &original);
         let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
         assert_eq!(&reopened, project.as_ref());
         current.modulation().clone()
     });
     let route = mapped.routes()[0].id;
-    for _ in 0..3 {
-        let strip = visual.debug_bounds("device-modulator-scroll").unwrap();
-        let housing = visual.debug_bounds(shell).unwrap();
-        if housing.contains(&strip.origin) {
-            break;
-        }
-        let position = viewport(&mut visual).center();
-        visual.simulate_event(gpui::ScrollWheelEvent {
-            position,
-            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(1000.0))),
-            ..Default::default()
-        });
-        visual.run_until_parked();
-    }
-    let housing = visual.debug_bounds(shell).unwrap();
-    let strip = visual.debug_bounds("device-modulator-scroll").unwrap();
-    assert!(
-        housing.contains(&strip.origin),
-        "the modulator strip is clipped"
-    );
     for expected in [0.05, 0.0, -0.05] {
         drag_modulator_field(
             &mut visual,

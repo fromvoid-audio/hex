@@ -74,7 +74,7 @@ fn active_source_provider_change_applies_while_playing() {
     assert!(h.render().iter().flatten().any(|sample| *sample != 0.0));
     let vector = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        hex_session::device_gesture::DeviceTypeId::from_static("hex.instrument.fm4"),
+        hex_session::device_gesture::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
     let replaced = h.run(Request::Edit(Command::from(
@@ -663,7 +663,7 @@ fn loaded_resident_normal_authoring_history_and_noops_keep_exact_native_context(
     );
     let vector = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        hex_session::device_gesture::DeviceTypeId::from_static("hex.instrument.fm4"),
+        hex_session::device_gesture::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
     let replaced = h.run(Request::Edit(Command::from(

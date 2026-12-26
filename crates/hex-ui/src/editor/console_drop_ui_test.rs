@@ -1423,7 +1423,7 @@ fn console_column_browser_devices_create_only_explicit_device_and_one_atomic_tra
         let selector = if effect {
             "browser-device-effect-hex.utility"
         } else {
-            "browser-device-instrument-hex.instrument.fm4"
+            "browser-device-instrument-hex.instrument.operator"
         };
         let source = visual.debug_bounds(selector).unwrap().center();
         visual.simulate_mouse_down(source, MouseButton::Left, Modifiers::default());
@@ -1507,7 +1507,7 @@ fn console_column_browser_devices_create_only_explicit_device_and_one_atomic_tra
                     .type_id()
                     .as_str()
                     .unwrap(),
-                "hex.instrument.fm4"
+                "hex.instrument.operator"
             );
             assert!(born.devices().is_empty());
         }

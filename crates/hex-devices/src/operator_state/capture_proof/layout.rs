@@ -226,7 +226,7 @@ pub(super) struct Payload {
     modes: [u32; 4],
 }
 pub(super) struct Context {
-    _configuration: crate::fm4::PreparedOperatorConfiguration,
+    _configuration: crate::fm::PreparedOperatorConfiguration,
     _authored: hex_lattice_contract::NativeDeviceState,
     _effective_levels: [f64; 4],
     _format: hex_lattice::analytic::AnalyticContinuationFormat,

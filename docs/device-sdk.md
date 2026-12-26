@@ -73,14 +73,8 @@ frequencies in MIDI key order. The pointer expires on return. Return
 `HEX_ABI_OK` on success. Note-on detune is zero with this capability.
 Other instruments continue to receive per-note detune in cents.
 
-To receive a mapped per-note pressure source, opt into
-`HEX_CAP_INSTRUMENT_PRESSURE` (bit 30) with note slots, parameter events and
-instrument preparation. Export `hex_device_abi_v1_prepare_pressure`. Hex
-sends the source identity and optional live target once after tuning and
-before the bank. Parameter zero keeps an unassigned source active. Preserve
-the authored amount and both endpoints, each in [-1, 1]. Return an error for
-unsupported targets. The current host offers this mapping on validated FM4
-carrier controls. Ordinary pressure expression is independent of this route.
+Capability bit 30 carried a mapped per-note pressure source. It is retired and
+Hex refuses modules that declare it. Ordinary pressure expression is unchanged.
 
 If smoothing differs between automation and sample-rate modulation, declare
 `HEX_CAP_INSTRUMENT_MODULATION` (bit 29) with parameter events. Export
@@ -194,7 +188,7 @@ Start with one of these examples and edit `rack.json` before building.
 ./hex-device build split --key keys/publisher.pem
 ```
 
-The drum starter leaves note 36 empty and sends note 37 to an FM4 playing
+The drum starter leaves note 36 empty and sends note 37 to a Vector playing
 note 48 through Utility. Each pad advances the receive note by one. Use
 `null` to leave a slot empty. Keep receive and play notes within 0–127.
 A template holds up to 16 populated pads and 16 effects overall, with at
@@ -347,7 +341,7 @@ Keep occurrence IDs intact across overlapping notes. Preflight must leave
 history unchanged. Bound event counts and work, support twin history copies,
 and flush held notes when requested. Use the query callback only within the call.
 
-## Package Sine, FM4, Operator and Wavetable
+## Package Sine, Operator and Wavetable
 
 Run `scripts/build_synth_candidates.py` with the same output, signing key
 and `--verify` arguments as the effects builder. These comparison packages keep separate

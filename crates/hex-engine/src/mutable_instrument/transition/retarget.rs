@@ -40,7 +40,7 @@ impl MutableInstrumentTrackRuntime {
     /// 4. Unsupported combinations remain explicitly refused or quiescence-gated:
     ///    simultaneous tempo-map remaps + retarget, standalone non-source
     ///    keyboard release-length changes, and providers that have not opted in
-    ///    (for example FM4 `#6829`, which retains its safe monotonic release
+    ///    (for example Wavetable, which retains its safe monotonic release
     ///    ceiling until provider integration is separately qualified).
     pub(crate) fn can_retarget_from(
         &self,

@@ -9,9 +9,8 @@ use hex_tuning::{Audition, MAX_DEGREES, ProjectTuning, Scale};
 use std::{collections::BTreeMap, sync::Arc};
 
 const RATE: u32 = 48_000;
-const KINDS: [DeviceTypeId; 3] = [
+const KINDS: [DeviceTypeId; 2] = [
     hex_devices::SINE_INSTRUMENT_TYPE_ID,
-    hex_devices::fm4::device::FM4_TYPE_ID,
     hex_devices::operator_state::OPERATOR_TYPE_ID,
 ];
 
@@ -21,7 +20,7 @@ fn tone_state(kind: DeviceTypeId) -> NativeDeviceState {
     if kind == hex_devices::SINE_INSTRUMENT_TYPE_ID {
         return state;
     }
-    use hex_devices::fm4::device::parameter as p;
+    use hex_devices::operator_state::parameter as p;
     // Single carrier, no FM: frequency is independently observable rather than
     // inferred by comparing two users of the same preparation implementation.
     for operator in 1..=4 {
@@ -48,37 +47,28 @@ fn tone_state(kind: DeviceTypeId) -> NativeDeviceState {
             }
         }
     }
-    if kind == hex_devices::fm4::device::FM4_TYPE_ID {
-        for (id, value) in [(p::ATTACK, 0.0), (p::DECAY, 0.0), (p::SUSTAIN, 1.0)] {
-            state = registry
-                .patch_parameter(&state, id, ParameterValue::Float(value))
-                .unwrap();
-        }
-    } else {
-        use hex_devices::operator_state::parameter as v;
-        use v::EnvelopeField::*;
-        // Retain the current Vector processing mode and its default quality,
-        // rather than forcing the legacy renderer to make the oracle pass.
-        assert_eq!(
-            registry
-                .definition(kind)
-                .unwrap()
-                .read_parameter(&state, v::GLOBAL_MODE)
-                .unwrap(),
-            ParameterValue::Choice(1)
-        );
-        for field in [Initial, Peak, Sustain, Attack, Decay] {
-            let value = if matches!(field, Initial | Peak | Sustain) {
-                1.0
-            } else if matches!(field, Decay) {
-                0.001
-            } else {
-                0.0
-            };
-            state = registry
-                .patch_parameter(&state, v::envelope(1, field), ParameterValue::Float(value))
-                .unwrap();
-        }
+    use p::EnvelopeField::*;
+    // Retain the current Vector processing mode and its default quality,
+    // rather than forcing the legacy renderer to make the oracle pass.
+    assert_eq!(
+        registry
+            .definition(kind)
+            .unwrap()
+            .read_parameter(&state, p::GLOBAL_MODE)
+            .unwrap(),
+        ParameterValue::Choice(1)
+    );
+    for field in [Initial, Peak, Sustain, Attack, Decay] {
+        let value = if matches!(field, Initial | Peak | Sustain) {
+            1.0
+        } else if matches!(field, Decay) {
+            0.001
+        } else {
+            0.0
+        };
+        state = registry
+            .patch_parameter(&state, p::envelope(1, field), ParameterValue::Float(value))
+            .unwrap();
     }
     state
 }
@@ -605,7 +595,7 @@ fn native_tuning_fresh_or_ordinary_edit_sources_cannot_rebind_a_keyboard_family(
 #[test]
 fn native_tuning_oscillator_ratio_multiplies_the_effective_pitch_in_both_hosts() {
     for kind in [
-        hex_devices::fm4::device::FM4_TYPE_ID,
+        hex_devices::operator_state::OPERATOR_TYPE_ID,
         hex_devices::operator_state::OPERATOR_TYPE_ID,
     ] {
         let (tuning, cents, count, period) = unequal_tuning(false);
@@ -616,7 +606,7 @@ fn native_tuning_oscillator_ratio_multiplies_the_effective_pitch_in_both_hosts()
             .unwrap()
             .patch_parameter(
                 project.track(track).unwrap().instrument().unwrap().state(),
-                hex_devices::fm4::device::parameter::oscillator_ratio(1),
+                hex_devices::operator_state::parameter::oscillator_ratio(1),
                 ParameterValue::Float(2.5),
             )
             .unwrap();

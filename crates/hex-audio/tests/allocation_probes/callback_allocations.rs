@@ -3058,19 +3058,19 @@ fn arrangement_instrument_bypass_and_reenable_are_callback_allocation_free()
 }
 
 #[test]
-fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free()
+fn builtin_vector_render_state_handoff_and_retirement_are_callback_allocation_free()
 -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
     let track = match editor.execute(Command::from(
         hex_project::TrackCommand::InsertTrackWithDevice {
-            name: "fm4 arrangement".into(),
+            name: "vector arrangement".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
-        _ => return Err("expected FM4 instrument track".into()),
+        _ => return Err("expected Vector instrument track".into()),
     };
     let instrument = editor
         .project()
@@ -3078,15 +3078,15 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
         .and_then(|track| track.instrument())
         .ok_or("default instrument slot missing")?
         .id();
-    let fm4_type = DeviceTypeId::from_static("hex.instrument.fm4");
-    let fm4_default = hex_engine::default_native_device_state_for_class(
+    let vector_type = DeviceTypeId::from_static("hex.instrument.operator");
+    let vector_default = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        fm4_type,
+        vector_type,
     )?;
     editor.execute(Command::from(
         hex_project::DeviceCommand::ReplaceDeviceState {
             device: instrument,
-            state: fm4_default,
+            state: vector_default,
         },
     ))?;
     let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -3118,7 +3118,7 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
     let (mut control, mut callback) = prepared::channel(RATE)?;
     control
         .publish(playback)
-        .map_err(|_| "initial FM4 graph publication failed")?;
+        .map_err(|_| "initial Vector graph publication failed")?;
     control.command(PlaybackCommand::Play).unwrap();
     let mut oracle = Playback::try_from_prepared_with_session(Arc::clone(&first_revision))?;
     oracle.apply(PlaybackCommand::Play);
@@ -3131,7 +3131,7 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
 
     // First assignment while already sounding skips intermediate canonical
     // revisions, then publishes four real source-global streams in one graph.
-    for (index, id) in (29..=32).enumerate() {
+    for (index, id) in [2, 5, 8, 11].into_iter().enumerate() {
         editor.execute(Command::from(
             hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device: instrument,
@@ -3159,7 +3159,7 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
         &authored,
         "source curve Undo/Redo restores the full canonical state"
     );
-    let temp_file = crate::common::TestTempFile::new("hex-fm4-carrier-automation", "hex");
+    let temp_file = crate::common::TestTempFile::new("hex-vector-level-automation", "hex");
     hex_storage::save_new(temp_file.path(), editor.project())?;
     let reopened = hex_storage::load(temp_file.path())?;
     drop(temp_file);
@@ -3177,12 +3177,12 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
     let mut curves_oracle = Playback::try_from_prepared_with_session(Arc::clone(&curves_revision))?;
     curves_oracle
         .try_inherit_runtime_from(&mut oracle)
-        .map_err(|_| "FM4 first-curve oracle handoff failed")?;
+        .map_err(|_| "Vector first-curve oracle handoff failed")?;
     control
         .publish(Playback::try_from_prepared_with_session(Arc::clone(
             &curves_revision,
         ))?)
-        .map_err(|_| "FM4 curve publication failed")?;
+        .map_err(|_| "Vector curve publication failed")?;
     curves_oracle.render(&mut expected)?;
     measured_block(&mut callback, &mut actual);
     compare_output(&actual, &expected);
@@ -3197,9 +3197,9 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
         editor
             .project()
             .device(instrument)
-            .ok_or("FM4 disappeared")?
+            .ok_or("Vector disappeared")?
             .state(),
-        ParameterId::from_static(29),
+        ParameterId::from_static(2),
         ParameterValue::Float(0.5),
     )?;
     editor.execute(Command::from(
@@ -3219,11 +3219,11 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
         Playback::try_from_prepared_with_session(Arc::clone(&changed_revision))?;
     changed_oracle
         .try_inherit_runtime_from(&mut curves_oracle)
-        .map_err(|_| "FM4 state-change oracle handoff failed")?;
+        .map_err(|_| "Vector state-change oracle handoff failed")?;
     let replacement = Playback::try_from_prepared_with_session(Arc::clone(&changed_revision))?;
     control
         .publish(replacement)
-        .map_err(|_| "FM4 state-change publication failed")?;
+        .map_err(|_| "Vector state-change publication failed")?;
     changed_oracle.render(&mut expected)?;
     measured_block(&mut callback, &mut actual);
     compare_output(&actual, &expected);
@@ -3244,12 +3244,12 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
     let mut tail_oracle = Playback::try_from_prepared_with_session(Arc::clone(&tail_revision))?;
     tail_oracle
         .try_inherit_runtime_from(&mut changed_oracle)
-        .map_err(|_| "FM4 tail oracle handoff failed")?;
+        .map_err(|_| "Vector tail oracle handoff failed")?;
     control
         .publish(Playback::try_from_prepared_with_session(Arc::clone(
             &tail_revision,
         ))?)
-        .map_err(|_| "FM4 tail publication failed")?;
+        .map_err(|_| "Vector tail publication failed")?;
     for _ in 0..4 {
         tail_oracle.render(&mut expected)?;
         measured_block(&mut callback, &mut actual);
@@ -3264,7 +3264,10 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
 
     let mut completed = 0;
     let retired = measure(|| completed = control.reclaim());
-    assert!(completed > 0, "old FM4 graph retires on the control side");
+    assert!(
+        completed > 0,
+        "old Vector graph retires on the control side"
+    );
     assert_eq!(retired.count_total, 0, "retirement does not allocate");
     assert!(
         retired.count_current < 0,

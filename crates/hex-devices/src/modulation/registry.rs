@@ -6,7 +6,7 @@
 
 use super::{
     adsr, ahd_release, audio_rate, button, buttons, curve, envelope_follower, lfo, macro_four,
-    macro_value, math, mix, note_counter, note_pressure, note_snapshots, ramp, random_hold, steps,
+    macro_value, math, mix, note_counter, note_snapshots, ramp, random_hold, steps,
 };
 use hex_lattice::{
     ModulationSourceId, ModulatorPreparationContext, ModulatorPreparedOutput,
@@ -462,37 +462,6 @@ impl NativeModulatorDefinition for NoteCounterModulator {
     }
 }
 
-struct NotePressureModulator;
-impl NativeModulatorDefinition for NotePressureModulator {
-    fn type_id(&self) -> DeviceTypeId {
-        note_pressure::TYPE_ID
-    }
-    fn display_name(&self) -> &'static str {
-        "note pressure"
-    }
-    fn output_count(&self) -> usize {
-        0
-    }
-    fn is_occurrence_owned(&self) -> bool {
-        true
-    }
-    fn default_state(&self) -> Result<NativeDeviceState, Error> {
-        note_pressure::default_state()
-    }
-    fn validate_state(&self, state: &NativeDeviceState) -> Result<(), Error> {
-        note_pressure::validate(state)
-    }
-    fn prepare_outputs(
-        &self,
-        _id: ModulationSourceId,
-        state: &NativeDeviceState,
-        _context: ModulatorPreparationContext,
-        _out: &mut Vec<ModulatorPreparedOutput>,
-    ) -> Result<(), Error> {
-        note_pressure::validate(state)
-    }
-}
-
 struct NoteSnapshotsModulator;
 impl NativeModulatorDefinition for NoteSnapshotsModulator {
     fn type_id(&self) -> DeviceTypeId {
@@ -665,7 +634,7 @@ impl NativeModulatorDefinition for StepsModulator {
     }
 }
 
-static BUILTIN_MODULATORS: [&dyn NativeModulatorDefinition; 18] = [
+static BUILTIN_MODULATORS: [&dyn NativeModulatorDefinition; 17] = [
     &AdsrModulator,
     &AhdReleaseModulator,
     &AudioRateModulator,
@@ -678,7 +647,6 @@ static BUILTIN_MODULATORS: [&dyn NativeModulatorDefinition; 18] = [
     &MathModulator,
     &MixModulator,
     &NoteCounterModulator,
-    &NotePressureModulator,
     &NoteSnapshotsModulator,
     &RampModulator,
     &RandomHoldModulator,
@@ -686,7 +654,7 @@ static BUILTIN_MODULATORS: [&dyn NativeModulatorDefinition; 18] = [
     &StepsModulator,
 ];
 
-/// The immutable catalog of all 18 built-in native modulators.
+/// The immutable catalog of all 17 built-in native modulators.
 pub fn native_modulator_registry() -> Result<NativeModulatorRegistry<'static>, Error> {
     NativeModulatorRegistry::new(&BUILTIN_MODULATORS)
 }
@@ -763,11 +731,9 @@ mod tests {
         assert!(registry.uses_identity_range(buttons::TYPE_ID));
         assert!(registry.uses_identity_range(note_snapshots::TYPE_ID));
         assert!(!registry.uses_identity_range(lfo::TYPE_ID));
-        assert!(registry.is_occurrence_owned(note_pressure::TYPE_ID));
         assert_eq!(registry.output_count(macro_four::TYPE_ID), Some(4));
         assert_eq!(registry.output_count(buttons::TYPE_ID), Some(2));
         assert_eq!(registry.output_count(note_snapshots::TYPE_ID), Some(8));
-        assert_eq!(registry.output_count(note_pressure::TYPE_ID), Some(0));
     }
 
     #[test]
