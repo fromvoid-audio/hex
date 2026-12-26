@@ -122,6 +122,8 @@ impl MultibandDynamicsDefinition {
         Ok(PreparedMultibandDynamics {
             settings,
             sample_rate,
+            switch_frames: hex_dsp::ramp_frames_for_ms(sample_rate, SMOOTHING_MS)
+                .map_err(|_| DeviceContractError::InvalidParameterValue)?,
             admitted,
             freq_low,
             freq_high,
@@ -193,6 +195,7 @@ impl NativeDeviceDefinition for MultibandDynamicsDefinition {
 pub struct PreparedMultibandDynamics {
     pub(super) settings: Settings,
     pub(super) sample_rate: u32,
+    pub(super) switch_frames: u32,
     pub(super) admitted: [bool; STATE_WORDS],
     pub(super) freq_low: OnePoleSmoother,
     pub(super) freq_high: OnePoleSmoother,
