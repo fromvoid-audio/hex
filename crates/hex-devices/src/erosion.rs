@@ -1,5 +1,5 @@
-//! Original stereo audio-rate phase-modulation degradation effect
-//! (`hex.erosion`) for the registered native host (`#2685`).
+//! Fray modulates a short stereo delay at audio rate.
+//! Its saved type ID is `hex.erosion` (`#2685`).
 //!
 //! # Signal Path
 //! Modulates a short fractional delay line (`0..3 ms`) with cubic Hermite
@@ -246,7 +246,7 @@ impl NativeDeviceMetadata for ErosionDefinition {
         EROSION_TYPE_ID
     }
     fn display_name(&self) -> Option<&'static str> {
-        Some("erosion")
+        Some("fray")
     }
     fn state_version(&self) -> u32 {
         EROSION_STATE_VERSION

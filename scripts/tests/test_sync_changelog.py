@@ -65,7 +65,7 @@ released 2026-12-03.
 
 ### instruments and effects
 
-- **6 new native audio effects**: `shifter` (pitch, frequency, and ring-mod shifter), `eq three` (3-band isolator), `channel eq` (3-band musical channel strip), `redux` (sample-rate reducer and bitcrusher), `erosion` (audio-rate phase-modulation degradation), and `phaser-flanger` (multi-mode phaser/flanger/doubler).
+- **6 new native audio effects**: `shifter` (pitch, frequency, and ring-mod shifter), `eq three` (3-band isolator), `channel eq` (3-band musical channel strip), `crush` (sample-rate reducer and bitcrusher), `fray` (noise or sine modulation of a short delay), and `phaser-flanger` (multi-mode phaser/flanger/doubler).
 
 ### arrangement, editing and mixing
 

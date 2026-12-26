@@ -1,4 +1,4 @@
-//! Redux parameter bindings, descriptor metadata, and versioned saved-state codec.
+//! Crush parameter bindings, descriptor metadata, and versioned saved-state codec.
 
 use super::{REDUX_STATE_VERSION, REDUX_TYPE_ID, parameter};
 use hex_lattice_contract::{
