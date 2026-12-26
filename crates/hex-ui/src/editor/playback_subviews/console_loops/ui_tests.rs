@@ -178,7 +178,6 @@ fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut
     editor.update(&mut visual, |view, _| {
         view.audio.take();
     });
-    drop(wait);
     backend.close();
     drop(output);
 }
