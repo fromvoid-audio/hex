@@ -2129,6 +2129,177 @@ fn callback_recovers_a_late_chain_without_restarting_transport() {
     check_late_chain(false);
 }
 
+#[cfg(all(
+    feature = "allocation-probe",
+    target_os = "macos",
+    target_arch = "aarch64"
+))]
+#[test]
+fn streamed_worker_hold_preserves_hosted_effect_through_host_delivery() {
+    use hex_lattice::{
+        ProcessorChainOwner, ProcessorInstanceIdentity,
+        foreign::{ForeignProcessorNode, ForeignProcessors, PreparedForeignProcessor},
+    };
+    use hex_lattice_contract::ForeignProcessorBinding;
+
+    let wav = TempStreamWav::new(16_384, 48_000);
+    let (control, mut callback, _domain) = setup_streamed_callback(0, &wav, 8);
+    wait_for_stream_playback(&control, &mut callback);
+    let pool =
+        AudioWorkerPool::with_period(3, 48_000, worker_period(48_000, 48_000, Some(128)), None)
+            .unwrap();
+    let wave = pool.callback_wave.clone();
+    let shared = Arc::clone(&pool.shared);
+    callback.attach_worker_pool_on_control(pool);
+    // The main effect has not been visited when an earlier track wave stalls.
+    let binding = ForeignProcessorBinding {
+        root: 1,
+        instance: 2,
+        graph: 1,
+        epoch: 1,
+    };
+    let identity = ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, 2).unwrap();
+    let state =
+        hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
+    let node = ForeignProcessorNode {
+        owner: identity.owner(),
+        device_id: identity.device_id(),
+        device_type: state.type_id(),
+        sample_rate: 48_000,
+        configuration: &state,
+        prepared: PreparedForeignProcessor::new(128, 0, 256)
+            .unwrap()
+            .with_binding(binding)
+            .unwrap(),
+        automation: None,
+        bypassed: false,
+        input_gain: 1.0,
+        output_gain: 1.0,
+    };
+    let (effect, transport, mut worker) =
+        hex_plugin_host::transport::channel(binding, 128).unwrap();
+    callback.native_sources_for_test().install_for_test(
+        crate::plugin_effects::NativeEffectCallback::for_test(
+            identity,
+            binding,
+            state.clone(),
+            transport,
+        ),
+    );
+    let mut block = |stage_effect: bool| {
+        let start = Instant::now();
+        let position = control.status.position.load(Acquire);
+        let waves = callback.wave_pool_waves_executed();
+        let mut output = [0.0_f32; 256];
+        let mut accepted = false;
+        let info = allocation_counter::measure(|| {
+            callback.with_host_callback_entry(start, |cb| {
+                cb.begin_block();
+                cb.begin_native_effect_callback(128).unwrap();
+                let mut pcm = [[0.0; 2]; 128];
+                if stage_effect {
+                    let mut input = [[0.25; 2]; 128];
+                    cb.native_sources_for_test()
+                        .process_segment(node, 0, &mut input, None)
+                        .unwrap();
+                }
+                let result = cb.render(&mut pcm);
+                accepted = crate::device::finish_host_chunk(
+                    cb,
+                    &mut output,
+                    &mut pcm,
+                    2,
+                    &result,
+                    position,
+                    start,
+                );
+            });
+        });
+        assert_eq!(
+            (
+                info.count_total,
+                info.bytes_total,
+                info.count_current,
+                info.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+        assert!(
+            accepted,
+            "host refused the silent hold: {:?}",
+            control.status.render_fault_snapshot()
+        );
+        assert!(!control.status.render_fault.load(Acquire));
+        assert!(!effect.is_revoked());
+        assert!(control.status.playing.load(Acquire));
+        if stage_effect {
+            assert_eq!(callback.wave_pool_waves_executed(), waves);
+        }
+        output
+    };
+    shared.hold_one_task.store(true, Release);
+    let mut before = 0;
+    for _ in 0..32 {
+        before = control.status.position.load(Acquire);
+        let output = block(false);
+        if shared.task_held.load(Acquire) {
+            assert_eq!(output, [0.0; 256]);
+            break;
+        }
+    }
+    assert!(shared.task_held.load(Acquire));
+    assert_eq!(block(false), [0.0; 256]);
+    assert_eq!(control.status.position.load(Acquire), before);
+    assert!(worker.receive().unwrap().is_none());
+    shared.hold_one_task.store(false, Release);
+    let deadline = Instant::now() + Duration::from_millis(200);
+    loop {
+        let output = block(false);
+        if control.status.position.load(Acquire) > before {
+            assert!(output.iter().any(|sample| sample.abs() > 1e-6));
+            assert!(!control.status.stream_buffering.load(Acquire));
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        thread::yield_now();
+    }
+    // A prior effect may already have consumed its reply and staged real input.
+    // A later track wave must not strand that irreversible work on a worker.
+    shared.task_held.store(false, Release);
+    shared.hold_one_task.store(true, Release);
+    let output = block(true);
+    shared.hold_one_task.store(false, Release);
+    assert!(!shared.task_held.load(Acquire));
+    assert!(output.iter().any(|sample| sample.abs() > 1e-6));
+    let request = worker.receive().unwrap().unwrap();
+    assert_eq!(request.pcm[..128], [[0.25; 2]; 128]);
+    worker.complete(request).unwrap();
+    assert!(worker.receive().unwrap().is_none());
+
+    // An inline effect ahead of a missing slot must not consume input, and
+    // even a held callback must refuse a real failure in final conversion.
+    callback.begin_native_effect_callback(128).unwrap();
+    wave.hold();
+    let mut pcm = [[0.5; 2]; 128];
+    let bank = callback.native_sources_for_test();
+    bank.process_segment(node, 0, &mut pcm, None).unwrap();
+    bank.reject_callback();
+    assert_eq!(pcm, [[0.0; 2]; 128]);
+    assert!(!effect.is_revoked());
+    pcm[0][0] = f32::NAN;
+    assert!(!crate::device::finish_host_chunk(
+        &mut callback,
+        &mut [0.0_f32; 256],
+        &mut pcm,
+        2,
+        &Ok(()),
+        before,
+        Instant::now(),
+    ));
+    assert!(control.status.render_fault.load(Acquire));
+    assert!(effect.is_revoked());
+}
+
 fn check_late_chain(stop: bool) {
     let revision = dense_revision_of(16, false, 16_384);
     let mut reference = Playback::try_from_prepared_with_session(Arc::clone(&revision)).unwrap();
