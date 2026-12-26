@@ -1,5 +1,5 @@
 //! Orthographic projection and depth-tested rendering into a native image.
-use super::geometry::{ROWS, Surface};
+use super::geometry::{ROWS, Surface, depth};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Camera {
@@ -12,7 +12,7 @@ pub(super) struct Camera {
 impl Default for Camera {
     fn default() -> Self {
         Self {
-            yaw: -0.22,
+            yaw: -0.52,
             pitch: 0.92,
             zoom: 1.0,
             pan: [0.; 2],
@@ -21,7 +21,7 @@ impl Default for Camera {
 }
 
 impl Camera {
-    const ORIGIN: [f32; 2] = [0.5, 0.60];
+    const ORIGIN: [f32; 2] = [0.5, 0.5];
 
     pub fn zoom_at(self, anchor: [f32; 2], zoom: f32) -> Self {
         if !zoom.is_finite() || zoom <= 0. || !anchor.iter().all(|v| v.is_finite()) {
@@ -54,13 +54,17 @@ impl Projection {
         let (sin, cos) = camera.yaw.sin_cos();
         let (sp, cp) = camera.pitch.sin_cos();
         let extent = (6.25 * sin.abs() + 2.65 * cos.abs()) * sp;
-        let scale = (width as f32 / 7.9).min(height as f32 / 4.7_f32.max(extent * 1.3 + 0.7 * cp));
+        // Center the full weighted height (0 to 1.05) on the orbit pivot.
+        let height_span = 1.05 * 1.55 * cp;
+        let scale = (width as f32 / 7.42)
+            .min(height as f32 / 4.5_f32.max((extent + height_span) * 1.065))
+            * camera.zoom;
         Self {
             origin: [
                 (Camera::ORIGIN[0] + camera.pan[0]) * width as f32,
-                (Camera::ORIGIN[1] + camera.pan[1]) * height as f32,
+                (Camera::ORIGIN[1] + camera.pan[1]) * height as f32 + height_span * scale * 0.5,
             ],
-            scale: scale * camera.zoom,
+            scale,
             yaw: (sin, cos),
             pitch: (sp, cp),
         }
@@ -80,31 +84,95 @@ impl Projection {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Axis {
+    Time,
+    Frequency,
+}
+
 pub(super) struct Raster {
     pub width: usize,
     pub height: usize,
     pub pixels: Vec<u8>,
     z_buffer: Vec<f32>,
     projection: Projection,
+    shaded: bool,
 }
 
-const PALETTE: [[u8; 3]; 6] = [
-    [95, 145, 255],
-    [46, 201, 196],
-    [162, 216, 134],
-    [230, 196, 111],
-    [243, 161, 133],
-    [215, 140, 218],
-];
+// Fixed in the full frequency scale, so a band keeps its color when isolated.
+fn frequency_color(at: f32) -> [f32; 3] {
+    const STOPS: [(f32, [u8; 3]); 7] = [
+        (0., [130, 106, 239]),
+        (0.175, [103, 139, 242]),
+        (0.365, [98, 196, 250]),
+        (0.56, [161, 214, 220]),
+        (0.76, [236, 216, 180]),
+        (0.90, [253, 171, 134]),
+        (1., [245, 129, 116]),
+    ];
+    let i = STOPS
+        .partition_point(|(d, _)| *d < at)
+        .clamp(1, STOPS.len() - 1);
+    let (a, low) = STOPS[i - 1];
+    let (b, high) = STOPS[i];
+    let t = ((at - a) / (b - a)).clamp(0., 1.);
+    std::array::from_fn(|k| low[k] as f32 + t * (high[k] as f32 - low[k] as f32))
+}
 
-// A short, symmetric contrast filter brings out separate hits and the
-// space between them. It changes illumination only, never z or picking.
-fn shade(z: f32, dx: f32, dy: f32, body: f32) -> (f32, f32) {
+// Smooth directional contrast on the time axis. A broad local comparison
+// separates a peak from a sustained note at the same measured height.
+fn shade(color: [f32; 3], z: f32, dx: f32, dy: f32, body: f32) -> [f32; 3] {
     let relief = (z - body) / (0.10 + z + body);
-    let base = 0.49 + 0.39 * z;
-    let light = (base - 1.5 * dx + 1.4 * dy + 0.62 * relief).clamp(0.21, 1.1);
-    let gleam = (relief * 1.2 + (dy - dx) - 0.22).clamp(0., 0.38);
-    (light, gleam)
+    let light = (0.55 + 0.35 * z + 0.57 * relief - 0.73 * dx + 0.38 * dy).clamp(0., 1.);
+    let direction = dx / (dx.abs() + 0.011 + 0.049 * z);
+    let gain = 1. + direction * if direction > 0. { 0.51 } else { 0.87 };
+    let strength = (0.036 + 0.59 * (0.35 + 0.86 * light)) * gain;
+    let highlight = 0.59 * (18. * light * gain + 33. * direction.max(0.));
+    std::array::from_fn(|k| {
+        let base = [19., 20., 23.][k];
+        base + (color[k] - base) * strength + highlight
+    })
+}
+
+#[derive(Clone, Copy, Default)]
+struct Tone {
+    rgb: [f32; 3],
+    slope: f32,
+    curvature: f32,
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+// Interpolate the signed derivative before deciding which face is rising.
+// This keeps the crest on the peak even when it crosses a facet diagonally.
+fn paint([a, b, c]: &[Tone; 3], u: f32, v: f32, shaded: bool) -> [u8; 4] {
+    let mix = |a: f32, b: f32, c: f32| a + u * (b - a) + v * (c - a);
+    let (factor, offset, accent) = if shaded {
+        (1., 0., 0.)
+    } else {
+        let slope = mix(a.slope, b.slope, c.slope);
+        let curve = mix(a.curvature, b.curvature, c.curvature);
+        let rise = smooth(0.5 + slope * (0.5 / 0.0015));
+        // A zero slope also occurs at a valley or on a plateau. Only
+        // local maxima get a narrow accent, tapered by prominence.
+        let crest = if curve > 0.0015 && slope.abs() < 0.64 * curve {
+            smooth(1. - slope.abs() / (0.64 * curve)) * ((curve - 0.0015) / 0.009).min(1.) * 0.79
+        } else {
+            0.
+        };
+        (
+            (0.272 + 0.537 * rise) * (1. - crest),
+            (9. + 18. * rise) * (1. - crest),
+            crest,
+        )
+    };
+    let channel = |k: usize, white: f32| {
+        (mix(a.rgb[k], b.rgb[k], c.rgb[k]) * factor + offset + white * accent + 0.5) as u8
+    };
+    [channel(2, 255.), channel(1, 250.), channel(0, 246.), 255]
 }
 
 impl Raster {
@@ -114,6 +182,7 @@ impl Raster {
         height: usize,
         surface: &Surface,
         count: usize,
+        shaded: bool,
     ) -> Self {
         let projection = Projection::new(camera, width, height);
         let mut raster = Self {
@@ -122,56 +191,66 @@ impl Raster {
             pixels: vec![0; width * height * 4],
             z_buffer: vec![f32::NEG_INFINITY; width * height],
             projection,
+            shaded,
         };
         let mut previous = [[0.0; 3]; ROWS + 1];
-        let mut last_z = None;
+        let mut previous_tones = [Tone::default(); ROWS + 1];
         let n = surface.columns.len().min(count);
-        let colors: [_; ROWS] = std::array::from_fn(|j| {
-            let hz = surface.mapping.frequency(j as f32 / ROWS as f32);
-            PALETTE[[80., 300., 1000., 3000., 8000.].partition_point(|edge| *edge <= hz)]
-        });
-        for (i, slice) in surface
-            .columns
-            .iter()
-            .skip(surface.columns.len() - n)
-            .enumerate()
-        {
+        let first = surface.columns.len() - n;
+        let (low, high) = surface.mapping.range();
+        let start = depth(low);
+        let span = depth(high) - start;
+        let colors: [_; ROWS + 1] =
+            std::array::from_fn(|j| frequency_color(start + span * j as f32 / ROWS as f32));
+        // Walk from the front so hidden parts of steep views fail the
+        // depth test before we interpolate colors. Preserve the same diagonal.
+        let reverse = projection.yaw.0 > 0.;
+        for step in 0..n {
+            let i = if reverse { n - 1 - step } else { step };
+            let slice = &surface.columns[first + i];
             let x = (count - n + i) as f32 / (count - 1) as f32;
             let points =
                 std::array::from_fn(|j| projection.project(x, j as f32 / ROWS as f32, slice.z[j]));
-            if let Some(old) = last_z {
-                let old: &[f32; ROWS + 1] = old;
-                // Each face is centered between two 20 ms samples. Compare it
-                // with observations 70 ms either side, within the visible span.
-                let index = surface.columns.len() - n + i;
-                let ahead = &surface.columns[(index + 3).min(surface.columns.len() - 1)].z;
-                let behind =
-                    &surface.columns[index.saturating_sub(4).max(surface.columns.len() - n)].z;
+            let at = |offset: isize| {
+                &surface.columns[first + i.saturating_add_signed(offset).min(n - 1)].z
+            };
+            let (before, after) = (at(-1), at(1));
+            let radius = if shaded { 4 } else { 2 };
+            let (left, right) = (at(-radius), at(radius));
+            let tones = std::array::from_fn(|j: usize| {
+                let z = slice.z[j];
+                let slope = (after[j] - before[j]) * 0.5;
+                let body = (left[j] + right[j]) * 0.5;
+                let rgb = if shaded {
+                    let dy = (slice.z[(j + 1).min(ROWS)] - slice.z[j.saturating_sub(1)]) * 0.5;
+                    shade(colors[j], z, slope, dy, body)
+                } else {
+                    colors[j]
+                };
+                Tone {
+                    rgb,
+                    slope,
+                    curvature: (z - body) * 0.5,
+                }
+            });
+            if step > 0 {
+                let (p, q, a, b) = if reverse {
+                    (&points, &previous, &tones, &previous_tones)
+                } else {
+                    (&previous, &points, &previous_tones, &tones)
+                };
                 for j in 0..ROWS {
-                    let [p, q, r, s] = [previous[j], points[j], points[j + 1], previous[j + 1]];
-
-                    let dx = (slice.z[j] - old[j] + slice.z[j + 1] - old[j + 1]) * 0.5;
-                    let dy = (slice.z[j + 1] - slice.z[j] + old[j + 1] - old[j]) * 0.5;
-                    let z = (old[j] + old[j + 1] + slice.z[j] + slice.z[j + 1]) * 0.25;
-
-                    let body = (behind[j] + ahead[j] + behind[j + 1] + ahead[j + 1]) * 0.25;
-                    let (light, gleam) = shade(z, dx, dy, body);
-                    let [red, green, blue] = colors[j].map(|c| {
-                        let value = c as f32 * light;
-                        (value + (255. - value) * gleam).round() as u8
-                    });
-                    let bgra = [blue, green, red, 255];
-                    raster.triangle(p, q, r, bgra);
-                    raster.triangle(p, r, s, bgra);
+                    raster.triangle(p[j], q[j], q[j + 1], [a[j], b[j], b[j + 1]]);
+                    raster.triangle(p[j], q[j + 1], p[j + 1], [a[j], b[j + 1], a[j + 1]]);
                 }
             }
             previous = points;
-            last_z = Some(&slice.z);
+            previous_tones = tones;
         }
         raster
     }
 
-    fn triangle(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], color: [u8; 4]) {
+    fn triangle(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], tones: [Tone; 3]) {
         let (bx, by) = (b[0] - a[0], b[1] - a[1]);
         let (cx, cy) = (c[0] - a[0], c[1] - a[1]);
         let area = bx * cy - cx * by;
@@ -230,7 +309,12 @@ impl Raster {
                 let idx = y * self.width + x;
                 if z > self.z_buffer[idx] {
                     self.z_buffer[idx] = z;
-                    self.pixels[idx * 4..idx * 4 + 4].copy_from_slice(&color);
+                    self.pixels[idx * 4..idx * 4 + 4].copy_from_slice(&paint(
+                        &tones,
+                        u,
+                        v,
+                        self.shaded,
+                    ));
                 }
             }
         }
@@ -239,6 +323,33 @@ impl Raster {
     pub fn axis(&self, x: f32, y: f32) -> (f32, f32) {
         let [a, b, _] = self.projection.project(x, y, 0.);
         (a / self.width as f32, b / self.height as f32)
+    }
+
+    // Label the near edge of the floor. Its outward normal always has
+    // a downward screen component, so even a tall peak stays behind it.
+    pub fn label(&self, axis: Axis, t: f32, w: f32, h: f32) -> (f32, f32) {
+        let (sin, cos) = self.projection.yaw;
+        let pitch = self.projection.pitch.0;
+        let (x, y, nx, ny) = match axis {
+            Axis::Time => (
+                t,
+                if cos.is_sign_positive() { 1. } else { 0. },
+                -sin * pitch * cos.signum(),
+                cos.abs(),
+            ),
+            Axis::Frequency => (
+                if sin.is_sign_positive() { 1. } else { 0. },
+                t,
+                cos * pitch * sin.signum(),
+                sin.abs(),
+            ),
+        };
+        let norm = nx.hypot(ny);
+        let (nx, ny) = (nx / norm, ny / norm);
+        let (a, b) = self.axis(x, y);
+        // Keep the entire 38 × 12 logical pixel text box outside the plot.
+        let margin = 19. * nx.abs() + 6. * ny + 5.;
+        (a * w + margin * nx - 19., b * h + margin * ny - 6.)
     }
 
     /// The depth buffer picks the frontmost triangle even at grazing angles.
@@ -268,7 +379,7 @@ mod tests {
     #[test]
     fn steep_clipped_and_vertical_facets_match_exhaustive_pixel_coverage() {
         let (w, h) = (48, 56);
-        let mut raster = Raster::draw(Camera::default(), w, h, &Surface::new(16_000.), 340);
+        let mut raster = Raster::draw(Camera::default(), w, h, &Surface::new(16_000.), 340, false);
         for [a, b, c] in [
             [[2.5, 0.5, -1.], [2.5, 55.5, 2.], [4.3, 43., 0.]],
             [[0.5, 17.5, 0.], [37.5, 17.5, 2.], [43.2, 18.1, 4.]],
@@ -279,7 +390,7 @@ mod tests {
             [[24., 64., 0.], [24., 16., 1.], [24., 4., 0.]],
         ] {
             raster.z_buffer.fill(f32::NEG_INFINITY);
-            raster.triangle(a, b, c, [255; 4]);
+            raster.triangle(a, b, c, [Tone::default(); 3]);
             let (bx, by) = (b[0] - a[0], b[1] - a[1]);
             let (cx, cy) = (c[0] - a[0], c[1] - a[1]);
             let area = bx * cy - cx * by;
@@ -319,8 +430,8 @@ mod tests {
                 yaw,
                 ..Camera::default()
             };
-            let left = Raster::draw(camera, w, h, &a, 340);
-            let right = Raster::draw(camera, w, h, &b, 340);
+            let left = Raster::draw(camera, w, h, &a, 340, false);
+            let right = Raster::draw(camera, w, h, &b, 340, false);
             assert!(left.pixels == right.pixels);
             assert_eq!(left.pick(w, h), None);
             let (x, y) = left.pick(w / 2, h / 2).expect("pick visible surface");
@@ -329,6 +440,7 @@ mod tests {
             assert_ne!(left.pixels[4 * (h / 2 * w + w / 2) + 3], 0);
         }
     }
+
     #[test]
     fn wheel_zoom_keeps_the_projection_under_the_cursor() {
         let start = Camera::default();
@@ -345,13 +457,155 @@ mod tests {
         assert!(back.pan.iter().all(|v| v.abs() < 0.00001));
         assert!(start.zoom_at(anchor, f32::NAN) == start);
     }
+
     #[test]
     fn light_separates_a_peak_from_a_tail_at_the_same_measured_height() {
-        let cut = shade(0.23, 0., 0., 0.08);
-        let held = shade(0.23, 0., 0., 0.23);
-        let gap = shade(0.23, 0., 0., 0.41);
-        assert!(cut.0 > held.0 && held.0 > gap.0);
-        assert!(cut.1 > held.1 && gap.1 == 0.);
-        assert_eq!(shade(0., 0., 0., 0.).1, 0.);
+        let color = frequency_color(0.2);
+        let cut = shade(color, 0.23, 0., 0., 0.08);
+        let held = shade(color, 0.23, 0., 0., 0.23);
+        let gap = shade(color, 0.23, 0., 0., 0.41);
+        for k in 0..3 {
+            assert!(cut[k] > held[k] && held[k] > gap[k]);
+        }
+        let crest = |curvature| {
+            paint(
+                &[Tone {
+                    rgb: color,
+                    slope: 0.,
+                    curvature,
+                }; 3],
+                0.,
+                0.,
+                false,
+            )
+        };
+        assert!(crest(0.1)[1] > crest(0.)[1]);
+        assert_eq!(crest(0.), crest(-0.1));
+    }
+
+    #[test]
+    fn crest_separates_attack_from_decay_and_keeps_a_continuous_palette() {
+        let mut a = Surface::new(16_000.);
+        for i in 0..171 {
+            let db = -20. - (i as f32 - 85.).abs() * 0.30;
+            a.push(Column {
+                bands: [[db; 2]; BANDS],
+                power: [0.01; 2],
+            });
+        }
+        let camera = Camera {
+            yaw: 0.,
+            pitch: 1.4,
+            ..Camera::default()
+        };
+        let r = Raster::draw(camera, 880, 530, &a, 171, false);
+        let sample = |i: usize, j: usize| {
+            let v =
+                r.projection
+                    .project(i as f32 / 170., j as f32 / ROWS as f32, a.columns[i].z[j]);
+            let idx = (v[1] as usize * r.width + v[0] as usize) * 4;
+            assert_eq!(r.pixels[idx + 3], 255);
+            i32::from(r.pixels[idx + 1])
+        };
+        assert!(
+            sample(59, 12) > sample(111, 12) + 70,
+            "the rise must be distinctly brighter than an equally loud decay"
+        );
+        for j in 2..ROWS - 1 {
+            assert!(
+                (sample(59, j) - sample(59, j - 1)).abs() < 22,
+                "frequency color should change continuously"
+            );
+        }
+    }
+
+    #[test]
+    fn steep_and_reverse_views_remain_solid_and_pick_the_same_surface_in_both_styles() {
+        let mut a = Surface::new(16_000.);
+        for i in 0..340 {
+            a.push(Column {
+                bands: std::array::from_fn(|j| [-16. - ((i + j / 4) % 17) as f32 * 2.5; 2]),
+                power: [0.01; 2],
+            });
+        }
+        let (w, h) = (396, 228);
+        for yaw in [1.31, std::f32::consts::FRAC_PI_2, 2.52, -0.52] {
+            let camera = Camera {
+                yaw,
+                ..Camera::default()
+            };
+            let crest = Raster::draw(camera, w, h, &a, 340, false);
+            let shaded = Raster::draw(camera, w, h, &a, 340, true);
+            assert!(crest.pixels != shaded.pixels);
+            assert!(crest.z_buffer == shaded.z_buffer);
+            // At a fixed screen x the orthographic projection of a
+            // continuous surface occupies one unbroken vertical span.
+            for x in 0..w {
+                let mut hits = (0..h).filter(|&y| crest.pick(x, y).is_some());
+                if let Some(first) = hits.next() {
+                    for (expected, actual) in (first + 1..).zip(hits) {
+                        assert_eq!(expected, actual, "gap in column {x} at yaw {yaw}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reset_and_orbit_fit_the_entire_weighted_range() {
+        assert!((Camera::default().yaw + 0.52).abs() < 0.0001);
+        for yaw in [-0.52, 0., 1.31, std::f32::consts::FRAC_PI_2, 2.52, 3.8] {
+            for pitch in [0.16, 0.92, 1.4] {
+                let p = Projection::new(
+                    Camera {
+                        yaw,
+                        pitch,
+                        ..Camera::default()
+                    },
+                    800,
+                    500,
+                );
+                for x in [0., 1.] {
+                    for y in [0., 1.] {
+                        for z in [0., 1.05] {
+                            let [x, y, _] = p.project(x, y, z);
+                            assert!((0.0..800.).contains(&x) && (0.0..500.).contains(&y));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn axis_labels_clear_the_surface_as_the_camera_turns() {
+        let mut a = Surface::new(16_000.);
+        for _ in 0..170 {
+            a.push(Column {
+                bands: [[-16.; 2]; BANDS],
+                power: [0.02; 2],
+            });
+        }
+        let (w, h) = (662, 390);
+        for yaw in [-0.52, -0.0, 0.0, 1.31, 2.52, 3.8] {
+            let camera = Camera {
+                yaw,
+                ..Camera::default()
+            };
+            let r = Raster::draw(camera, w, h, &a, 170, false);
+            for axis in [Axis::Frequency, Axis::Time] {
+                for step in 0..=8 {
+                    let (left, top) = r.label(axis, step as f32 / 8., w as f32, h as f32);
+                    for y in top as usize..(top + 12.) as usize {
+                        for x in left as usize..(left + 38.) as usize {
+                            assert!(
+                                r.pick(x, y).is_none(),
+                                "label on the surface at {x},{y} yaw {yaw}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

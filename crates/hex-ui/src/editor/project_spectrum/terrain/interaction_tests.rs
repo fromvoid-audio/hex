@@ -27,6 +27,14 @@ fn terrain_wheel_focus_and_reset_leave_the_project_untouched(cx: &mut TestAppCon
         )
     });
     let before = view.read_with(&visual, |v, _| v.camera());
+    click(&mut visual, "terrain-freeze");
+    for shaded in [true, false] {
+        click(&mut visual, "terrain-shading");
+        view.read_with(&visual, |v, _| {
+            assert_eq!(v.prefs.shaded, shaded);
+            assert!(v.frozen && v.camera() == before);
+        });
+    }
     let pane = visual.debug_bounds("terrain-mix").unwrap();
     let at = pane.center() + point(px(60.), px(10.));
     visual.simulate_event(ScrollWheelEvent {

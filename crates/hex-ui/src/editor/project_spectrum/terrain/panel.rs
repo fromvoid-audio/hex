@@ -1,13 +1,14 @@
 //! Shared controls and two equally scaled, independently cached native surfaces.
 use super::*;
 use gpui::{App, Div, RenderImage, Stateful, relative};
-use raster::Raster;
+use raster::{Axis, Raster};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
     revision: u64,
     size: (usize, usize),
     camera: Camera,
+    shaded: bool,
     count: usize,
 }
 
@@ -86,6 +87,7 @@ impl Terrain {
                     revision: pane.revision,
                     size,
                     camera,
+                    shaded: self.prefs.shaded,
                     count,
                 };
                 if size.0 < 2 || size.1 < 2 || pane.picture.as_ref().is_some_and(|p| p.key == key) {
@@ -112,7 +114,8 @@ impl Terrain {
                     jobs.into_iter()
                         .filter_map(|(i, key, surface, start)| {
                             let (w, h) = key.size;
-                            let mut raster = Raster::draw(key.camera, w, h, &surface, key.count);
+                            let mut raster =
+                                Raster::draw(key.camera, w, h, &surface, key.count, key.shaded);
                             let buffer = image::RgbaImage::from_raw(
                                 w as u32,
                                 h as u32,
@@ -254,9 +257,8 @@ impl Terrain {
             }
             if h >= 108. {
                 let mut occupied: Vec<(f32, f32)> = Vec::new();
-                let mut tick = |x: f32, y: f32, dx: f32, dy: f32, text: String| {
-                    let (a, b) = pic.raster.axis(x, y);
-                    let (left, top) = (a * w + dx, b * h + dy);
+                let mut tick = |axis, at, text: String| {
+                    let (left, top) = pic.raster.label(axis, at, w, h);
                     if left < 0.
                         || top < 18.
                         || top > h - 11.
@@ -274,6 +276,8 @@ impl Terrain {
                             .absolute()
                             .left(px(left))
                             .top(px(top))
+                            .w(px(38.))
+                            .text_center()
                             .text_color(rgb(style.muted))
                             .child(theme::text(text)),
                     )
@@ -302,13 +306,13 @@ impl Terrain {
                     .filter(|_| pic.surface.mapping.focus != Focus::All);
                 for (hz, caption) in ticks.into_iter().chain(extra) {
                     if let Some(y) = pic.surface.mapping.position(hz) {
-                        area = area.children(tick(1., y, 12., -6., caption.into()));
+                        area = area.children(tick(Axis::Frequency, y, caption.into()));
                     }
                 }
                 for k in 0..=4 {
                     let x = k as f32 * 0.25;
                     let time = pic.start + f64::from(x) * (pic.key.count - 1) as f64 * pic.hop;
-                    area = area.children(tick(x, 1., -15., 5., format!("{time:.1}s")));
+                    area = area.children(tick(Axis::Time, x, format!("{time:.1}s")));
                 }
             }
         } else {
@@ -604,6 +608,17 @@ impl Terrain {
         let prefs = self.prefs;
         let controls = [
             (
+                "terrain-shading",
+                if prefs.shaded {
+                    "shaded ▾"
+                } else {
+                    "crest ▾"
+                }
+                .into(),
+                "switch both panes between highlighted crests and smooth shading",
+                prefs.shaded,
+            ),
+            (
                 "terrain-follow",
                 "follow".into(),
                 "follow the reference playhead · turn off to hold this excerpt",
@@ -668,6 +683,7 @@ impl Terrain {
                     let step = if e.modifiers().shift { -1. } else { 1. };
                     v.message = None;
                     match id {
+                        "terrain-shading" => v.prefs.shaded = !v.prefs.shaded,
                         "terrain-follow" => {
                             v.follow = !v.follow;
                             v.held = v.excerpt.filter(|range| !v.follow && range.count >= 2);
