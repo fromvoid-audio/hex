@@ -269,19 +269,18 @@ impl Terrain {
         if let (Some(pic), Some(bounds)) = (&pane.picture, pane.bounds.get()) {
             let w = f32::from(bounds.size.width);
             let h = f32::from(bounds.size.height);
-            if let Some((_, pos)) = self.hover.filter(|(index, _)| *index == i) {
-                if let Some((t, f)) = pane.pick(pos, dx, dy)
-                    && let Some((frame, hz, db)) = pic.surface.read(t, f, pic.key.count)
+            if let Some((_, pos)) = self.hover.filter(|(index, _)| *index == i)
+                && let Some((t, f)) = pane.pick(pos, dx, dy)
+                && let Some((frame, hz, db)) = pic.surface.read(t, f, pic.key.count)
+            {
+                let seconds = pic.start + frame as f64 * pic.hop;
+                label = format!("{name}    {seconds:.3} s   {hz:.2} hz   {db:.2} dbfs raw");
+                if let Some(id) = pic.surface.track_at(t, f, pic.key.count)
+                    && let Some(track) = self.legend.iter().find(|t| t.id.value() == id)
                 {
-                    let seconds = pic.start + frame as f64 * pic.hop;
-                    label = format!("{name}    {seconds:.3} s   {hz:.2} hz   {db:.2} dbfs raw");
-                    if let Some(id) = pic.surface.track_at(t, f, pic.key.count)
-                        && let Some(track) = self.legend.iter().find(|t| t.id.value() == id)
-                    {
-                        label = format!("{} · {label}", track.name);
-                        if !self.frozen {
-                            area = area.cursor(CursorStyle::ResizeUpDown);
-                        }
+                    label = format!("{} · {label}", track.name);
+                    if !self.frozen {
+                        area = area.cursor(CursorStyle::ResizeUpDown);
                     }
                 }
             }
