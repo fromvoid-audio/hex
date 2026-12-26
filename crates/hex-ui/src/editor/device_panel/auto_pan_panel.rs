@@ -217,7 +217,7 @@ pub(super) fn render_body(
         RIGHT_PHASE,
         Some("phase"),
         ControlPresentation::MicroDial,
-        None,
+        Some(NumericDisplayCodec::Unscaled(" deg")),
     );
     let spin = control(
         SPIN,
@@ -225,7 +225,12 @@ pub(super) fn render_body(
         ControlPresentation::MicroDial,
         Some(NumericDisplayCodec::Percent),
     );
-    let offset = control(OFFSET, Some("offset"), ControlPresentation::MicroDial, None);
+    let offset = control(
+        OFFSET,
+        Some("offset"),
+        ControlPresentation::MicroDial,
+        Some(NumericDisplayCodec::Unscaled(" deg")),
+    );
     let shape = control(
         SHAPE,
         Some("shape"),
@@ -237,7 +242,7 @@ pub(super) fn render_body(
         AMOUNT,
         Some("amount"),
         ControlPresentation::CompactDial,
-        None,
+        Some(NumericDisplayCodec::Percent),
     );
     let rate = control(RATE, Some("rate"), ControlPresentation::CompactDial, None);
     let mod_mode = control(

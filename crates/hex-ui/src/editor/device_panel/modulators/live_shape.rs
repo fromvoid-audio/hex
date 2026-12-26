@@ -136,6 +136,21 @@ pub(in crate::editor::device_panel) fn paint_diamonds(
     }
 }
 
+/// A second, fixed curve sharing the normalized axes of a bordered plot.
+pub(in crate::editor::device_panel) fn reference(
+    points: impl Into<Vec<[f32; 2]>>,
+    color: u32,
+) -> Div {
+    let curve = Shape::curve(points);
+    div().absolute().inset(px(1.)).child(
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| curve.paint(&curve, bounds, color, window),
+        )
+        .size_full(),
+    )
+}
+
 /// The device behind a display, with the parameters its panel is drawing. A
 /// panel takes them out of the view while it renders.
 #[derive(Clone, Copy)]
@@ -174,7 +189,10 @@ impl<'a> Subject<'a> {
 
     /// The state a panel draws: the user's settings with automation and any
     /// drag in progress, without modulation.
-    fn displayed(self, view: &mut EditorView) -> Option<NativeDeviceState> {
+    pub(in crate::editor::device_panel) fn displayed(
+        self,
+        view: &mut EditorView,
+    ) -> Option<NativeDeviceState> {
         let authored = view.state.as_ref()?.project.device(self.device)?.state();
         let mut state = match self.class {
             NativeDeviceClass::Effect => {

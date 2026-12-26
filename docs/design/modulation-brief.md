@@ -45,7 +45,7 @@ Displays with a setting that can be modulated draw the audible shape over the
 user's own:
 
 - Filter, Compressor, Gate, Overdrive, Saturator, Kiln and Rattle
-- Auto Pan and Shifter LFO shapes, Reverb decay
+- Auto Pan and Shifter LFO shapes, Chorus delay voices, Reverb decay
 - Vector filter, envelopes and LFO
 - Wavetable graphs, Dyadra envelopes, Sampler region and envelope
 

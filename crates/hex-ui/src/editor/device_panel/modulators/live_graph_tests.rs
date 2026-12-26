@@ -424,6 +424,7 @@ macro_rules! effect_displays {
 }
 
 effect_displays! {
+    chorus_width_moves_the_right_voices: hex_devices::chorus::CHORUS_TYPE_ID, hex_devices::chorus::parameter::STEREO_WIDTH, 2;
     saturator_curve_follows: hex_devices::saturator::SATURATOR_TYPE_ID, ParameterId::from_static(1), 1;
     auto_pan_waves_follow: hex_devices::auto_pan::AUTO_PAN_TYPE_ID, hex_devices::auto_pan::parameter::AMOUNT, 2;
     shifter_waves_follow: hex_devices::shifter::SHIFTER_TYPE_ID, hex_devices::shifter::parameter::LFO_AMOUNT, 1;
