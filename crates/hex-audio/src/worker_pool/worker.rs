@@ -158,6 +158,18 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
             while let Some((slot_index, mut task)) =
                 pop_local_or_steal(&shared, worker_index, worker_count, wave_epoch)
             {
+                #[cfg(test)]
+                if shared.hold_one_task.load(Acquire) && !shared.task_held.swap(true, SeqCst) {
+                    // Simulate preemption with a live chain. A failed assertion
+                    // must not strand the worker during pool teardown.
+                    let start = Instant::now();
+                    while shared.hold_one_task.load(Acquire)
+                        && !shared.shutdown.load(Acquire)
+                        && start.elapsed() < Duration::from_millis(400)
+                    {
+                        thread::yield_now();
+                    }
+                }
                 let ns = run_slot(&mut task, &clock, sample_timing);
                 // Record before handing the task back: the callback may read
                 // the result as soon as it has the last one.
