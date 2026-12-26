@@ -1,4 +1,4 @@
-//! Reusable Ableton-style fuzzy subsequence matcher and type-ahead query buffer
+//! Reusable fuzzy subsequence matcher and type-ahead query buffer
 //! for dropdown menus and [`crate::Selector`] popups.
 use std::time::{Duration, Instant};
 

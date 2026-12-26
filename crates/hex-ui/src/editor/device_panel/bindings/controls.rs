@@ -187,7 +187,7 @@ pub(super) fn create_parameter_control(
                     return;
                 }
                 // A discrete control may hide a numeric field (for example,
-                // switching Operator tuning to fixed frequency). Do not let
+                // switching Vector tuning to fixed frequency). Do not let
                 // that transition strand an invalid draft offscreen.
                 if !finalize_controls(view, cx) {
                     let previous = view

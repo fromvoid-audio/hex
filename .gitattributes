@@ -8,3 +8,10 @@ third_party/cpal/** -text
 third_party/xattr/** -text
 third_party/block/** -text
 third_party/proc-macro-error2/** -text
+
+# Multi-megabyte single-line design exports exceed the release note input limit.
+# Review the editable JSON structurally instead of emitting the entire line twice.
+design/frame/**/hex.frame.json -diff
+
+# PDF objects and cross-reference offsets require byte-exact storage.
+docs/Hex-device-design-language.pdf binary

@@ -40,11 +40,11 @@ fn operator_preroll(lfo: Option<bool>) {
         .project()
         .track(track)
         .and_then(|track| track.instrument())
-        .expect("Operator slot")
+        .expect("Vector slot")
         .id();
     let state =
         hex_engine::default_native_device_state_for_class(NativeDeviceClass::Instrument, OPERATOR)
-            .expect("Operator default state");
+            .expect("Vector default state");
     let state = hex_engine::patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &state,
@@ -106,7 +106,7 @@ fn operator_preroll(lfo: Option<bool>) {
             Arc::new(SineTable::new()),
             None,
         )
-        .expect("prepared feedback Operator"),
+        .expect("prepared feedback Vector"),
     );
     assert!(revision.has_arrangement_mutable_instruments());
     assert!(revision.arrangement_seek_requires_preroll());
@@ -130,13 +130,13 @@ fn operator_preroll(lfo: Option<bool>) {
                     work_budget_frames: destination,
                     start_playing: mode != ArrangementSeekMode::Interactive,
                 })
-                .expect("submit mutable Operator preroll");
+                .expect("submit mutable Vector preroll");
             let deadline = Instant::now() + std::time::Duration::from_secs(60);
             let result = loop {
                 if let Some(result) = worker.try_result() {
                     break result;
                 }
-                assert!(Instant::now() < deadline, "Operator seek did not finish");
+                assert!(Instant::now() < deadline, "Vector seek did not finish");
                 std::thread::sleep(std::time::Duration::from_millis(1));
             };
             assert_eq!(result.request_id, request_id);
@@ -144,10 +144,10 @@ fn operator_preroll(lfo: Option<bool>) {
             assert_eq!(result.note_chase, note_chase);
             assert_eq!(result.destination_frame, destination);
             assert!(Arc::ptr_eq(&result.prepared_revision, &revision));
-            let mut sought = result.result.expect("mutable Operator seek candidate");
+            let mut sought = result.result.expect("mutable Vector seek candidate");
             sought.apply(PlaybackCommand::Play);
 
-            // Seeks share the interactive Play-from law: Operator feedback/LFO
+            // Seeks share the interactive Play-from law: Vector feedback/LFO
             // history starts empty and the captured policy controls held-note chase.
             let mut reference = hex_engine::playback::Playback::try_from_prepared_with_session(
                 Arc::clone(&revision),

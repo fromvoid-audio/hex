@@ -399,9 +399,9 @@ pub const SOURCE_EFFECT_TOUCH_WITH_STEPS_SCHEMA_VERSION: u32 = 108;
 pub const ARRANGEMENT_STEPS_SCHEMA_VERSION: u32 = 109;
 /// Schema110 preserves recorded source effect touches with Arrangement Steps.
 pub const SOURCE_EFFECT_TOUCH_WITH_ARRANGEMENT_STEPS_SCHEMA_VERSION: u32 = 110;
-/// Schema111 admits playable mutable Operator modulation banks.
+/// Schema111 admits playable mutable Vector modulation banks.
 pub const OPERATOR_MODULATION_SCHEMA_VERSION: u32 = 111;
-/// Schema112 preserves recorded source effect touches with an Operator bank.
+/// Schema112 preserves recorded source effect touches with a Vector bank.
 pub const SOURCE_EFFECT_TOUCH_WITH_OPERATOR_MODULATION_SCHEMA_VERSION: u32 = 112;
 
 /// Older readers rejected documents above this size. This is compatibility

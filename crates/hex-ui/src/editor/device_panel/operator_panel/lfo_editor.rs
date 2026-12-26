@@ -1,6 +1,6 @@
 //! Vector "lfo 1" slot modulator editor view and two-cycle waveform preview.
 //!
-//! Binds every canonical Operator LFO parameter (`82..=92` and v25 `711..=728`)
+//! Binds every canonical Vector LFO parameter (`82..=92` and v25 `711..=728`)
 //! without duplicating controls owned by `lfo_summary` (`82`, `83`, active rate, `87`).
 //! Layout preserves `tabbed_detail`'s `y = 86..102` navigation slot so no control
 //! or caption overlaps the shared tab strip.

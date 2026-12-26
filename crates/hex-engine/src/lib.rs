@@ -27,7 +27,7 @@ pub use hex_lattice::ports::ValidatedPortGraph;
 pub use hex_lattice_contract::{DevicePortCapabilities, DevicePortDescriptor, DeviceTypeId};
 
 /// Whether a track's input monitoring mode passes live input given record arm
-/// and active clip playback (Ableton Live 12 §17.1 semantics).
+/// and active clip playback. Auto passes input only when armed and no clip is playing.
 pub fn monitoring_passes_input(
     mode: hex_project::InputMonitoring,
     armed: bool,

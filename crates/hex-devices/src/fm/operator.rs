@@ -20,7 +20,7 @@ pub use retarget::{OperatorFeedbackParameters, PreparedOperatorFeedbackRetarget}
 pub(crate) use tuning::FINE_LIMIT_HZ;
 pub use tuning::OperatorTuning;
 
-/// Scalar note-on parameters for standalone Operator preparation.
+/// Scalar note-on parameters for standalone Vector preparation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OperatorNoteSpec {
     pub sample_rate: u32,
@@ -63,7 +63,7 @@ impl PreparedOperatorFm {
         )
     }
 
-    /// Prepare a standalone Operator note with per-operator periodic shapes.
+    /// Prepare a standalone Vector note with per-operator periodic shapes.
     /// Non-sine tables are initialized and retained on the control side only.
     pub fn new_with_waveforms(
         sample_rate: u32,

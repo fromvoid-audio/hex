@@ -1,4 +1,4 @@
-//! Steinberg VST3 `.vstpreset` container codec and canonical state conversion.
+//! VST3 `.vstpreset` container codec and canonical state conversion.
 //!
 //! Pure byte-level control-side codec with no filesystem or SDK ABI dependency.
 //! Refuses malformed, truncated, trailing-byte, overlapping-chunk, duplicate-chunk,
@@ -15,7 +15,7 @@ const CHUNK_COMP: &[u8; 4] = b"Comp";
 const CHUNK_CONT: &[u8; 4] = b"Cont";
 const CHUNK_INFO: &[u8; 4] = b"Info";
 
-/// Current Steinberg `.vstpreset` container format version.
+/// Current VST3 `.vstpreset` container format version.
 pub const VSTPRESET_VERSION: i32 = 1;
 const HEADER_BYTES: usize = 48;
 const LIST_HEADER_BYTES: usize = 8;
@@ -24,7 +24,7 @@ const MAX_PRESET_CHUNKS: usize = 64;
 /// Bounded limit for optional UTF-8 `Info` XML metadata inside a `.vstpreset`.
 pub const MAX_PRESET_INFO_BYTES: usize = 256 * 1024;
 
-/// Decoded or to-be-encoded Steinberg `.vstpreset` payload.
+/// Decoded or to-be-encoded VST3 `.vstpreset` payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VstPreset<'a> {
     pub class: ClassId,
@@ -102,7 +102,7 @@ fn decode_class_id_hex(bytes: &[u8]) -> Result<ClassId, VstPresetError> {
     ClassId::new(raw).map_err(|_| VstPresetError::InvalidClassId)
 }
 
-/// Encode a validated `VstPreset` into Steinberg's `.vstpreset` binary format.
+/// Encode a validated `VstPreset` into VST3 `.vstpreset` binary format.
 pub fn encode_vstpreset(preset: VstPreset<'_>) -> Result<Vec<u8>, VstPresetError> {
     let component_len = preset.component.map_or(0, <[u8]>::len);
     let controller_len = preset.controller.map_or(0, <[u8]>::len);

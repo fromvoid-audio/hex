@@ -168,7 +168,7 @@ impl PreparedOperatorConfiguration {
         feedback_turns: [f64; OPERATORS],
     ) -> Result<OperatorFeedbackParameters, Invalid> {
         if !self.feedback_amounts_are_valid(feedback_turns) {
-            return Err(Invalid("invalid Operator feedback retarget values"));
+            return Err(Invalid("invalid Vector feedback retarget values"));
         }
         Ok(self.validated_feedback_parameters(feedback_turns))
     }
@@ -201,7 +201,7 @@ impl PreparedOperatorConfiguration {
             .any(|level| !level.is_finite() || !(0.0..=8.0).contains(level))
             || !self.note_matches_configuration(note)
         {
-            return Err(Invalid("invalid Operator enable continuation"));
+            return Err(Invalid("invalid Vector enable continuation"));
         }
         let mut parameters = self.feedback_parameters([0.0; OPERATORS])?;
         parameters.oscillator_levels = levels;
@@ -423,7 +423,7 @@ impl PreparedOperatorNote {
         }
         let amplitude_velocity_scales =
             if payload[6] == 0 && payload[7] == 0 && !amplitude_velocity_active {
-                // Earlier Operator contexts left these two words reserved-zero.
+                // Earlier Vector contexts left these two words reserved-zero.
                 [1.0; OPERATORS]
             } else {
                 let unpack = |word: u64| {

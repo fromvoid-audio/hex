@@ -755,7 +755,7 @@ fn operator_lfo_and_routing_widgets_have_one_focus_group_and_release_previous_gr
                 .operator_section_focus
                 .values()
                 .all(|state| !state.focused),
-            "leaving Operator deactivates every section"
+            "leaving Vector deactivates every section"
         )
     });
 }

@@ -1,4 +1,4 @@
-//! Control-side device preview curves, frequency responses, and Operator FM
+//! Control-side device preview curves, frequency responses, and Vector FM
 //! topology queries for GPUI device panels.
 
 pub use crate::auto_pan::{

@@ -3305,7 +3305,7 @@ fn check_operator_callback_lifecycle(mixed_waveforms: bool) -> Result<(), Box<dy
         },
     ))? {
         Created::Track(track) => track,
-        _ => return Err("expected Operator track".into()),
+        _ => return Err("expected Vector track".into()),
     };
     let instrument = editor
         .project()
@@ -3379,7 +3379,7 @@ fn check_operator_callback_lifecycle(mixed_waveforms: bool) -> Result<(), Box<dy
     let (mut control, mut callback) = prepared::channel(RATE)?;
     control
         .publish(playback)
-        .map_err(|_| "initial Operator graph publication failed")?;
+        .map_err(|_| "initial Vector graph publication failed")?;
     control.command(PlaybackCommand::Play).unwrap();
     let mut oracle = Playback::try_from_prepared_with_session(Arc::clone(&first_revision))?;
     oracle.apply(PlaybackCommand::Play);
@@ -3395,7 +3395,7 @@ fn check_operator_callback_lifecycle(mixed_waveforms: bool) -> Result<(), Box<dy
         editor
             .project()
             .device(instrument)
-            .ok_or("Operator disappeared")?
+            .ok_or("Vector disappeared")?
             .state(),
         ParameterId::from_static(29),
         ParameterValue::Float(0.6),
@@ -3422,11 +3422,11 @@ fn check_operator_callback_lifecycle(mixed_waveforms: bool) -> Result<(), Box<dy
         Playback::try_from_prepared_with_session(Arc::clone(&second_revision))?;
     changed_oracle
         .try_inherit_runtime_from(&mut oracle)
-        .map_err(|_| "Operator state-change oracle handoff failed")?;
+        .map_err(|_| "Vector state-change oracle handoff failed")?;
     let replacement = Playback::try_from_prepared_with_session(Arc::clone(&second_revision))?;
     control
         .publish(replacement)
-        .map_err(|_| "Operator state-change publication failed")?;
+        .map_err(|_| "Vector state-change publication failed")?;
     changed_oracle.render(&mut expected)?;
     measured_block(&mut callback, &mut actual);
     compare_output(&actual, &expected);
@@ -3434,7 +3434,7 @@ fn check_operator_callback_lifecycle(mixed_waveforms: bool) -> Result<(), Box<dy
 
     let mut completed = 0;
     let retired = measure(|| completed = control.reclaim());
-    assert!(completed > 0, "old Operator graph retires on control");
+    assert!(completed > 0, "old Vector graph retires on control");
     assert_eq!(retired.count_total, 0, "retirement does not allocate");
     assert!(retired.count_current < 0, "retirement drops on control");
     assert!(retired.bytes_current < 0);

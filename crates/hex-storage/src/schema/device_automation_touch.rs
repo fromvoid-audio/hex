@@ -16,7 +16,7 @@
 //! schema103 AHD release bank. Schema106 requires a schema105 ADSR bank.
 //! Schema108 requires a schema107 free-running Steps bank.
 //! Schema110 requires a schema109 Arrangement Steps bank.
-//! Schema112 requires a schema111 Operator modulation bank.
+//! Schema112 requires a schema111 Vector modulation bank.
 use super::{automation_read::Selection, device_automation};
 use crate::{
     ADSR_MODULATOR_SCHEMA_VERSION, AHD_RELEASE_MODULATOR_SCHEMA_VERSION,

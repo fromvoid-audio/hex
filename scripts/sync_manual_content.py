@@ -22,6 +22,8 @@ import subprocess
 import sys
 import tempfile
 
+from product_language import first_reference
+
 MANUAL_REL = Path("docs/manual/manual.md")
 HISTORY_REL = Path("docs/release-notes.md")
 STATE_REL = Path("docs/manual/manual-state.json")
@@ -43,12 +45,6 @@ REQUIRED_CHAPTER_PREFIXES = (
     "modulators",
     "keyboard shortcuts",
     "what's new in hex",
-)
-
-# Existing DAW product names must never appear anywhere in the shipped Hex user guide.
-FORBIDDEN_DAW_BRAND_RE = re.compile(
-    r"\b(?:ableton|bitwig|studio\s+one|fl\s+studio|fruity\s+loops|logic\s+pro|garageband|pro\s+tools|cubase|nuendo|reaper|reason|ardour|renoise|cakewalk|digital\s+performer|mixbus|lmms)\b",
-    re.IGNORECASE,
 )
 
 RESPONSE_SCHEMA = {
@@ -388,13 +384,9 @@ def verify_manual_content(markdown: str, version: str | None = None) -> list[str
     if len(releases) > 1:
         errors.append(f"manual must only describe the latest release; move older notes to {HISTORY_REL}")
 
-    for line_no, line in enumerate(markdown.splitlines(), start=1):
-        match = FORBIDDEN_DAW_BRAND_RE.search(line)
-        if match:
-            errors.append(
-                f"line {line_no}: manual must not name commercial daws ({match.group(0)!r}); "
-                "describe hex on its own terms"
-            )
+    line_no = first_reference(markdown.encode(), manual=True)
+    if line_no:
+        errors.append(f"line {line_no}: remove the outside product name and describe hex on its own terms")
 
     if version:
         if not SEMVER_RE.fullmatch(version):

@@ -292,7 +292,7 @@ pub(super) fn map_bands_to_curve(
     let plan = BAND_PLAN_CACHE.with(|cache| {
         cache.borrow_mut().get(BandPlanKey {
             sample_rate_hz,
-            slope: SlopePreset::Prism,
+            slope: SlopePreset::Balanced,
             smoothing: SmoothingPreset::Fine,
         })
     });
@@ -333,7 +333,7 @@ mod tests {
             process_display_bands(
                 &[FLOOR_DBFS; SPECTRUM_BANDS],
                 48_000,
-                SlopePreset::Prism,
+                SlopePreset::Balanced,
                 SmoothingPreset::Human,
             ),
             [FLOOR_DBFS; SPECTRUM_BANDS]
