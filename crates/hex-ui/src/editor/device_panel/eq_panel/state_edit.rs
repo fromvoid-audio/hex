@@ -73,9 +73,7 @@ pub(super) fn prepare(
 mod tests {
     use super::*;
     use hex_devices::eq::{Node, NodeId, OUTPUT_GAIN};
-    use hex_lattice_contract::{
-        DeviceAutomationTarget as Target, NativeDeviceMetadata, ParameterId,
-    };
+    use hex_lattice_contract::{DeviceAutomationTarget as Target, ParameterId};
     use hex_project::{
         AutomationInterpolation, AutomationPoint, AutomationReadSelection, AutomationValue,
         BeatTime, Command, Created, Editor, Project,
