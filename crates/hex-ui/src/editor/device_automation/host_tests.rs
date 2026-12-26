@@ -4058,7 +4058,7 @@ fn dragging_a_new_lane_publishes_before_mouse_up_without_editing_history(cx: &mu
     visual.simulate_mouse_down(from, MouseButton::Left, CMD);
     visual.simulate_mouse_move(to, Some(MouseButton::Left), CMD);
     visual.run_until_parked();
-    let deadline = Instant::now() + std::time::Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         if editor.read_with(&visual, |view, _| {
