@@ -529,6 +529,7 @@ bouncing renders clips to audio, including their devices.
 - hold `b` while you drop a clip to bounce it where it lands.
 - hold `shift+b` while you drop to merge it into that track's audio.
 - **bounce in place** in the track header menu replaces the whole track.
+- every bounce keeps the original track in **bounced tracks** inside the project folder, with its instrument, effects, notes and automation. to bring it back, open that folder under **projects** in the browser, expand the file and drag the track in. sends and connections to other tracks are not kept.
 
 reverb and delay tails are kept beyond the end of the clip. drag its right edge to reveal them.
 

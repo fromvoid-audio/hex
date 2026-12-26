@@ -283,7 +283,7 @@ impl Image {
         )
     }
 
-    fn new(
+    pub(super) fn new(
         project: Arc<Project>,
         root: Option<&Path>,
         source_document: Option<&DocumentHandle>,
@@ -789,6 +789,11 @@ pub(super) fn bounce_directory(
     {
         return project_folder::sample_directory(root, Path::new("bounces")).map_err(display);
     }
+    app_media(recovery_path).map(|media| media.join("bounces"))
+}
+
+/// App-owned media of projects that have no folder.
+pub(super) fn app_media(recovery_path: Option<&Path>) -> Result<PathBuf, String> {
     let default;
     let path = if let Some(path) = recovery_path {
         path
@@ -797,7 +802,7 @@ pub(super) fn bounce_directory(
         &default
     };
     app_root(path)
-        .map(|root| root.join("media/bounces"))
+        .map(|root| root.join("media"))
         .ok_or("bounce media folder is unavailable".into())
 }
 

@@ -1135,6 +1135,51 @@ impl Project {
         }
     }
 
+    /// Tracks whose sound a bounce prints, in project order. A group stands for
+    /// everything in it. Clip-level renders keep the devices live and paste
+    /// renders have no original here, so both are empty.
+    pub fn bounce_originals(
+        &self,
+        target: &BounceTarget,
+        in_place: bool,
+    ) -> Result<Vec<TrackId>, Invalid> {
+        let ids: BTreeSet<TrackId> = match target {
+            BounceTarget::Track(id) => [*id].into(),
+            BounceTarget::Tracks(ids) => ids.iter().copied().collect(),
+            BounceTarget::Clips(_) | BounceTarget::Range(_) => self
+                .plan_arrangement_bounce(target, in_place)?
+                .iter()
+                .map(|item| item.track)
+                .collect(),
+            BounceTarget::MergedRange {
+                range,
+                expand_groups,
+            } => self
+                .merged_bounce_tracks(range, *expand_groups)?
+                .tracks()
+                .iter()
+                .copied()
+                .collect(),
+            BounceTarget::MergeInto { source, target } => {
+                let plan = self.plan_merge_into_bounce(source, *target)?;
+                plan.source_tracks.into_iter().chain([*target]).collect()
+            }
+            BounceTarget::ConsoleScene { .. }
+            | BounceTarget::AudioGroup { .. }
+            | BounceTarget::Consolidate { .. }
+            | BounceTarget::PasteClipboard { .. } => BTreeSet::new(),
+        };
+        Ok(self
+            .tracks()
+            .iter()
+            .filter(|track| {
+                ids.contains(&track.id())
+                    && !has_selected_ancestor(self, &ids, track.parent_group())
+            })
+            .map(crate::Track::id)
+            .collect())
+    }
+
     /// Strict parent-group chain from outermost root group to direct parent.
     fn strict_parent_groups(&self, track: TrackId) -> Vec<TrackId> {
         let mut chain = Vec::new();

@@ -296,6 +296,7 @@ pub(super) struct CoreDocumentState {
     pub(super) project_generation: u64,
     pub(super) state: Arc<ViewState>,
     pub(super) document: Option<DocumentHandle>,
+    pub(super) bounced_tracks: bounced_tracks::Waiting,
     pub(super) media_base: Option<PathBuf>,
     pub(super) recovery: Option<PathBuf>,
     pub(super) default_template: Option<PathBuf>,
