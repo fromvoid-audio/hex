@@ -253,6 +253,7 @@ impl EditorView {
         &self,
         viewport: super::super::viewport::Viewport,
         theme: impl theme::ThemeSource,
+        cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let active_theme = theme.active_theme();
         if !self.interaction.time_selection_project_scope && self.scene_time_range().is_none() {
@@ -353,7 +354,7 @@ impl EditorView {
                                 .top_0()
                                 .w_full()
                                 .h(relative(SELECTION_HANDLE_FRACTION))
-                                .cursor(CursorStyle::OpenHand)
+                                .child(main_handle_cursor(cx.entity()))
                                 .hover(move |style| {
                                     style.bg(rgb(theme::color_in(
                                         active_theme,
@@ -513,4 +514,20 @@ impl EditorView {
             copy_modifier,
         })
     }
+}
+
+/// A hand on Main's selection handle, except where a press resizes a scene.
+fn main_handle_cursor(editor: gpui::Entity<EditorView>) -> impl IntoElement {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        move |_, hitbox, window, cx| {
+            let position = window.mouse_position();
+            let (x, y) = (f32::from(position.x), f32::from(position.y));
+            if hitbox.is_hovered(window) && !editor.read(cx).section_edge_hovered(x, y) {
+                window.set_cursor_style(CursorStyle::OpenHand, &hitbox);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }

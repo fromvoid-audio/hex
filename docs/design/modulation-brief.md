@@ -45,7 +45,7 @@ Displays with a setting that can be modulated draw the audible shape over the
 user's own:
 
 - Filter, Compressor, Gate, Overdrive, Saturator, Kiln and Rattle
-- Auto Pan and Shifter LFO shapes, Reverb decay
+- Auto Pan and Shifter LFO shapes, Chorus delay voices, Reverb decay
 - Filter Delay repeats and filter bands
 - Fray modulation band, Phaser–Flanger sweep or spacing and Three Band EQ response or splits
 - Crush sample holds and reduced levels

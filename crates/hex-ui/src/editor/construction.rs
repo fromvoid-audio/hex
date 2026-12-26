@@ -518,25 +518,15 @@ impl EditorView {
             // editor surface focused, while still yielding to automation
             // snapping, keyboard audition, active text editing, and blocking
             // modals.
-            let solo_modifiers = event.keystroke.modifiers;
             if let Some(shortcut) = super::render::classify_solo_keystroke(&event.keystroke)
                 && let Some(entity) = keyboard_entity.upgrade()
                 && !entity.read(cx).contains_focused_surface(window, cx)
-                && !entity.read(cx).has_blocking_overlay()
-                && !entity.read(cx).persistence.close_prompt_open
-                && !entity.read(cx).is_free_text_naming()
-                && !entity.read(cx).tuning_audition_accepts(
-                    &event.keystroke.key,
-                    solo_modifiers,
-                    window,
-                )
-                && !entity.read(cx).computer_keyboard_accepts(
-                    &event.keystroke.key,
-                    solo_modifiers,
+                && entity.read(cx).solo_key_available(
+                    &event.keystroke,
+                    &event.context_stack,
                     window,
                     cx,
                 )
-                && !super::render::solo_key_blocked_by_context(&event.context_stack)
             {
                 entity.update(cx, |view, cx| {
                     if matches!(
@@ -547,7 +537,9 @@ impl EditorView {
                         cx.notify();
                         return;
                     }
-                    view.focus.focus(window);
+                    if window.focused(cx).is_none() {
+                        view.focus.focus(window);
+                    }
                     let _scope = crate::diagnostics::action_scope(cx, shortcut.action_name());
                     view.apply_solo_shortcut(shortcut);
                     cx.notify();

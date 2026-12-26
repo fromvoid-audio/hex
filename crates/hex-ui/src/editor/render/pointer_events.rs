@@ -249,6 +249,24 @@ impl EditorView {
         false
     }
 
+    /// Mounted surfaces and the fallback for a lost focus use the same rules.
+    pub(in crate::editor) fn solo_key_available(
+        &self,
+        key: &gpui::Keystroke,
+        contexts: &[gpui::KeyContext],
+        window: &gpui::Window,
+        cx: &gpui::App,
+    ) -> bool {
+        !self.has_strict_blocking_modal()
+            && !super::super::device_panel::picker_is_open(self)
+            && !self.settings.issue_report.is_open()
+            && !self.tag_picker_open()
+            && !self.is_free_text_naming()
+            && !solo_key_blocked_by_context(contexts)
+            && !self.tuning_audition_accepts(&key.key, key.modifiers, window)
+            && !self.computer_keyboard_accepts(&key.key, key.modifiers, window, cx)
+    }
+
     /// Handle `s` (toggle isolated solo for selected track(s)), `shift-s`
     /// (additively toggle solo for selected track(s)), and `alt-s` (clear all
     /// solos) in capture phase from anywhere in `EditorView` or a sibling
@@ -266,15 +284,7 @@ impl EditorView {
         let Some(shortcut) = classify_solo_keystroke(&event.keystroke) else {
             return false;
         };
-        let modifiers = event.keystroke.modifiers;
-        if super::super::device_panel::picker_is_open(self)
-            || self.has_strict_blocking_modal()
-            || self.settings.issue_report.is_open()
-            || self.is_free_text_naming()
-            || solo_key_blocked_by_context(&window.context_stack())
-            || self.tuning_audition_accepts(&event.keystroke.key, modifiers, window)
-            || self.computer_keyboard_accepts(&event.keystroke.key, modifiers, window, cx)
-        {
+        if !self.solo_key_available(&event.keystroke, &window.context_stack(), window, cx) {
             return false;
         }
         if matches!(shortcut, SoloShortcut::Isolate | SoloShortcut::Toggle)
@@ -654,11 +664,6 @@ impl EditorView {
             }
             if view.handle_mute_key_down(event, window, cx) {
                 cx.stop_propagation();
-                return;
-            }
-            if view.automation_snap_key_down(event, window) {
-                cx.stop_propagation();
-                cx.notify();
                 return;
             }
             if view.handle_solo_key_down(event, window, cx) {
