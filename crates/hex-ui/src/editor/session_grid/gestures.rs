@@ -282,7 +282,11 @@ impl EditorView {
         }
     }
 
-    pub(super) fn session_callback_current(&self, revision: u64, generation: u64) -> bool {
+    pub(in crate::editor) fn session_callback_current(
+        &self,
+        revision: u64,
+        generation: u64,
+    ) -> bool {
         !self.edit_pending()
             && self.project_generation == generation
             && self

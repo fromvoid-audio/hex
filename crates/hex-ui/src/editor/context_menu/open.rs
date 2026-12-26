@@ -20,6 +20,39 @@ fn normalize_item(
     }
 }
 
+/// Off and the usual phrase lengths, with the scene's current rule checked.
+fn scene_follow_items(
+    generation: u64,
+    revision: u64,
+    scene: &hex_project::Scene,
+) -> impl Iterator<Item = MenuItem<EditorContextAction>> {
+    use hex_project::SceneFollowAction::{NextScene, None};
+    let current = scene.follow_action();
+    let scene = scene.id();
+    [
+        ("do not follow with next scene", None),
+        ("next scene after 1 bar", NextScene { after_bars: 1 }),
+        ("next scene after 2 bars", NextScene { after_bars: 2 }),
+        ("next scene after 4 bars", NextScene { after_bars: 4 }),
+        ("next scene after 8 bars", NextScene { after_bars: 8 }),
+        ("next scene after 16 bars", NextScene { after_bars: 16 }),
+        ("next scene after 32 bars", NextScene { after_bars: 32 }),
+        ("next scene after 64 bars", NextScene { after_bars: 64 }),
+    ]
+    .into_iter()
+    .map(move |(label, action)| MenuItem {
+        label,
+        swatch: Option::None,
+        checked: action == current,
+        action: EditorContextAction::SceneFollow {
+            generation,
+            revision,
+            scene,
+            action,
+        },
+    })
+}
+
 impl EditorView {
     pub(in super::super) fn open_console_scene_context_menu(
         &mut self,
@@ -37,10 +70,24 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        if before.is_some_and(|id| !state.project.scenes().iter().any(|scene| scene.id() == id)) {
+        let scene = before.map(|id| state.project.scenes().iter().find(|scene| scene.id() == id));
+        if scene == Some(None) {
             return;
         }
         let revision = state.revision;
+        let mut items = vec![MenuItem {
+            label: "add scene",
+            swatch: None,
+            checked: false,
+            action: EditorContextAction::InsertScene {
+                generation: self.project_generation,
+                revision,
+                before,
+            },
+        }];
+        if let Some(scene) = scene.flatten() {
+            items.extend(scene_follow_items(self.project_generation, revision, scene));
+        }
         let previous_focus = self
             .interaction
             .context_menu
@@ -56,16 +103,7 @@ impl EditorView {
             selected: 0,
             focus,
             previous_focus,
-            items: vec![MenuItem {
-                label: "add scene",
-                swatch: None,
-                checked: false,
-                action: EditorContextAction::InsertScene {
-                    generation: self.project_generation,
-                    revision,
-                    before,
-                },
-            }],
+            items,
         });
         cx.notify();
     }
