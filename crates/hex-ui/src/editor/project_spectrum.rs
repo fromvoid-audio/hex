@@ -32,6 +32,7 @@ mod layout;
 mod presets;
 mod processing;
 mod render;
+mod terrain;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
 
@@ -76,6 +77,10 @@ pub(super) struct ProjectSpectrumState {
     pub(super) visible: bool,
     pub(super) expanded: bool,
     height: f32,
+    other_height: f32,
+    terrain_shown: bool,
+    terrain_mounted: bool,
+    terrain: Option<Entity<terrain::Terrain>>,
     pub(super) detail_height: Option<f32>,
     waveform_width: Option<f32>,
     resize: Option<Resize>,
@@ -140,6 +145,10 @@ impl Default for ProjectSpectrumState {
             visible: true,
             expanded: true,
             height: 120.0,
+            other_height: 300.0,
+            terrain_shown: false,
+            terrain_mounted: false,
+            terrain: None,
             detail_height: None,
             waveform_width: None,
             resize: None,
