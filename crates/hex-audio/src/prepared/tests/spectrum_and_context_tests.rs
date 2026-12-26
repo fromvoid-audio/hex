@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn overdrive_tap_sees_both_sides_without_changing_the_render() {
+    let (mut control, mut callback, _reader, reaper) = spectrum_test_channel();
+    let kind = hex_engine::DeviceTypeId::from_static("hex.overdrive");
+    let build = || spectrum_graph(true, 0, 12.0, 1.0, false, Some(kind)).0;
+    let revision = control.publish(build()).unwrap();
+    let identity = PostNodeIdentity::new(hex_engine::ProcessorChainOwner::Main, 13, kind);
+    control
+        .spectrum_target
+        .select(identity, 0, revision, 48_000)
+        .unwrap();
+    let mut actual = [[0.; 2]; 256];
+    let mut expected = actual;
+    build().render(&mut expected).unwrap();
+    let mut render = || {
+        callback.begin_block();
+        callback.render(&mut actual).unwrap();
+    };
+    #[cfg(feature = "allocation-probe")]
+    assert_eq!(allocation_counter::measure(&mut render).count_total, 0);
+    #[cfg(not(feature = "allocation-probe"))]
+    render();
+    let pair = callback.capture.spectrum_stages().get(0).unwrap();
+    assert!(pair.complete());
+    assert_eq!(actual, expected);
+    assert_eq!(pair.frames, expected);
+    assert!(pair.input_frames.iter().any(|frame| frame[0].abs() > 0.01));
+    assert_ne!(pair.input_frames, pair.frames);
+    shutdown_spectrum_test_channel(control, callback, reaper);
+}
+
+#[test]
 fn playback_audition_routes_to_arrangement_session_runtime_and_return_owner() {
     let (mut playback, _) = spectrum_eq_graph();
     let selection = hex_engine::ProcessorAuditionSelection { index: 1, lane: 0 };

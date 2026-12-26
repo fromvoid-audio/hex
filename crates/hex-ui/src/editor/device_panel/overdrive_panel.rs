@@ -405,6 +405,7 @@ fn graph_entity(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
     device: DeviceId,
+    owner: hex_engine::ProcessorChainOwner,
     response: Result<OverdriveFilterResponse, String>,
     device_view: &NativeDeviceView,
 ) -> Div {
@@ -494,6 +495,13 @@ fn graph_entity(
         .state
         .as_ref()
         .map_or(48_000, |state| state.project.sample_rate());
+    super::effect_spectrum::response(
+        view,
+        cx,
+        hex_engine::PostNodeIdentity::new(owner, device.value(), device_view.type_id),
+        MAX_PLOT_HZ,
+        &entity,
+    );
     let follower = live_shape::follow_graph(
         view,
         cx,
@@ -524,10 +532,16 @@ pub(super) fn render_body(
     device: DeviceId,
     state: &NativeDeviceState,
     device_view: &NativeDeviceView,
+    owner: hex_engine::ProcessorChainOwner,
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let response = preview(view, device, state, device_view);
-    let graph = graph_entity(view, cx, device, response, device_view);
+    let graph = div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(super::effect_spectrum::legend(active_theme))
+        .child(graph_entity(view, cx, device, owner, response, device_view));
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
         type_id: device_view.type_id,
