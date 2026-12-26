@@ -810,3 +810,67 @@ mod stroke_preview_tests;
 
 #[path = "midi_source_prefix_ui_tests.rs"]
 mod source_prefix_tests;
+
+/// The drawn guide and its fill.
+fn guide(visual: &mut VisualTestContext) -> Option<(gpui::Bounds<gpui::Pixels>, gpui::Background)> {
+    let bounds = visual.debug_bounds("midi-timing-guide")?;
+    let (_, background) = visual.rendered_filled_quads("midi-timing-guide").pop()?;
+    Some((bounds, background))
+}
+
+#[gpui::test]
+fn a_free_move_shows_how_early_or_late_until_release(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    seed(&editor, &mut visual, clip);
+    editor.update(&mut visual, |v, cx| {
+        let source = v.state.as_ref().unwrap().project.midi_source(clip);
+        let first = source.unwrap().notes()[0].id();
+        v.midi_editor.selection.set_single(first);
+        v.midi_editor.piano_beat_span = beat(4.0);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let free = Modifiers::secondary_key();
+    let line = position(&editor, &mut visual, 0.5, 60).x;
+    let grab = position(&editor, &mut visual, 0.75, 60);
+    let theme = |visual: &VisualTestContext, role| {
+        gpui::Hsla::from(gpui::rgb(crate::theme::color_in(visual, role)))
+    };
+    let fade = |hue: gpui::Hsla, left: f32, right: f32| {
+        gpui::linear_gradient(
+            90.0,
+            gpui::linear_color_stop(hue.opacity(left), 0.0),
+            gpui::linear_color_stop(hue.opacity(right), 1.0),
+        )
+    };
+    visual.simulate_mouse_down(grab, MouseButton::Left, Modifiers::default());
+    assert!(guide(&mut visual).is_none());
+
+    // 2 percent of a beat is 8 percent of a sixteenth.
+    let early = position(&editor, &mut visual, 0.73, 60);
+    visual.simulate_mouse_move(early, Some(MouseButton::Left), free);
+    let (bounds, background) = guide(&mut visual).expect("early guide");
+    assert!((bounds.right() - line).abs() < px(0.1));
+    assert!((bounds.size.width - (grab.x - early.x)).abs() < px(0.1));
+    let green = theme(&visual, crate::theme::PaletteRole::Success);
+    assert_eq!(background, fade(green, 0.22, 0.88));
+
+    let late = position(&editor, &mut visual, 0.87, 60);
+    visual.simulate_mouse_move(late, Some(MouseButton::Left), free);
+    let (bounds, background) = guide(&mut visual).expect("late guide");
+    assert!((bounds.left() - line).abs() < px(0.1));
+    let red = theme(&visual, crate::theme::PaletteRole::Error);
+    assert_eq!(background, fade(red, 0.88, 0.22));
+
+    // Snapping again removes it, and so does a release that is not yet applied.
+    visual.simulate_mouse_move(early, Some(MouseButton::Left), Modifiers::default());
+    assert!(guide(&mut visual).is_none());
+    visual.simulate_mouse_move(late, Some(MouseButton::Left), free);
+    assert!(guide(&mut visual).is_some());
+    let held = bodies(&editor, &mut visual);
+    visual.simulate_mouse_up(late, MouseButton::Left, free);
+    repaint(&editor, &mut visual);
+    assert!(guide(&mut visual).is_none());
+    assert_eq!(bodies(&editor, &mut visual), held);
+    editor.read_with(&visual, |v, _| assert!(v.edit_pending()));
+}

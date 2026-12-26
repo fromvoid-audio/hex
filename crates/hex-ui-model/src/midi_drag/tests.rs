@@ -1051,3 +1051,74 @@ fn stale_revision_generation_selection_owner_and_view_geometry_cancel() {
         }
     ));
 }
+
+mod timing {
+    use super::*;
+    use crate::midi_drag::NoteGesture;
+
+    const STEP: f64 = BeatTime::ONE.raw() as f64 / 4.0;
+
+    fn at(start: f64, kind: HitKind, grid: MidiGrid) -> NoteGesture {
+        let original = NotePreview {
+            start: (start * STEP) as u64,
+            duration: BeatTime::ONE.raw(),
+            pitch: 60,
+        };
+        gesture_for_grid(original, kind, [250.0, 335.0], grid)
+    }
+
+    /// Drag by `steps` sixteenths, 25 pixels each, holding the snap modifier.
+    fn offset(note: &mut NoteGesture, steps: f32) -> Option<(f64, f32)> {
+        update_with_modifier(note, 250.0 + 25.0 * steps, 335.0, true);
+        note.timing_offset()
+            .map(|o| ((o.start - o.line) as f64 / STEP, o.fraction))
+    }
+
+    #[test]
+    fn measures_the_nearest_line_on_both_sides() {
+        let mut note = at(4.0, HitKind::Move, MidiGrid::Sixteenth);
+        for steps in [-0.1_f32, 0.1, 0.25, 0.44] {
+            let (signed, fraction) = offset(&mut note, steps).unwrap();
+            assert!(
+                (signed - f64::from(steps)).abs() < 1e-3,
+                "{steps}: {signed}"
+            );
+            assert!((fraction - steps.abs()).abs() < 1e-3);
+        }
+        // Past halfway the next line takes over, and on it the guide is gone.
+        let (signed, fraction) = offset(&mut note, 0.8).unwrap();
+        assert!((signed + 0.2).abs() < 1e-3 && (fraction - 0.2).abs() < 1e-3);
+        assert_eq!(offset(&mut note, 1.0), None);
+    }
+
+    #[test]
+    fn a_coarser_grid_scales_and_no_grid_uses_sixteenths() {
+        let mut note = at(4.0, HitKind::Move, MidiGrid::Eighth);
+        assert!((offset(&mut note, 0.2).unwrap().1 - 0.1).abs() < 1e-3);
+        let mut note = at(4.0, HitKind::Move, MidiGrid::Off);
+        update(&mut note, 255.0, 335.0);
+        assert!((note.timing_offset().unwrap().fraction - 0.2).abs() < 1e-3);
+    }
+
+    #[test]
+    fn an_off_grid_note_is_measured_from_its_start() {
+        let mut note = at(4.2, HitKind::Move, MidiGrid::Sixteenth);
+        assert_eq!(note.timing_offset(), None);
+        assert!((offset(&mut note, 0.1).unwrap().1 - 0.3).abs() < 1e-3);
+    }
+
+    #[test]
+    fn snapped_pitch_only_and_resize_drags_have_no_offset() {
+        let mut note = at(4.0, HitKind::Move, MidiGrid::Sixteenth);
+        update(&mut note, 262.0, 335.0);
+        assert_eq!(note.timing_offset(), None);
+        let mut note = at(4.2, HitKind::Move, MidiGrid::Sixteenth);
+        update_with_modifier(&mut note, 250.0, 300.0, true);
+        assert_ne!(note.preview.pitch, 60);
+        assert_eq!(note.timing_offset(), None);
+        for kind in [HitKind::ResizeLeading, HitKind::ResizeTrailing] {
+            let mut note = at(4.0, kind, MidiGrid::Sixteenth);
+            assert_eq!(offset(&mut note, 0.3), None);
+        }
+    }
+}

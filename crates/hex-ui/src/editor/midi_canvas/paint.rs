@@ -3,12 +3,14 @@
 //! Orchestrates piano-roll state gathering across cohesive sibling submodules:
 //! - `roll_paint`: note grid, pitch lanes, previews, marquee, and marker painting.
 //! - `roll_events`: canvas scroll-wheel, mouse-down, and hover event handlers.
+//! - `timing_guide`: how early or late a freely dragged note sits.
 //! - `chrome`: clip source-control sidebar and MIDI editor toolbar.
 use super::*;
 
 mod chrome;
 mod roll_events;
 mod roll_paint;
+mod timing_guide;
 
 pub(super) struct RollPaintInput {
     references: Option<std::sync::Arc<[crate::editor::midi_scene::InsertGeometry]>>,
@@ -36,6 +38,7 @@ pub(super) struct RollPaintInput {
         std::sync::Arc<[crate::editor::midi_group_drag::GroupNote]>,
         crate::editor::midi_group_drag::GroupGesture,
     )>,
+    pub(super) draw_timing: Option<timing_guide::TimingGuide>,
     pub(super) draw_stroke: Option<std::sync::Arc<crate::editor::midi_stroke::StrokePreview>>,
     pub(super) draw_creation: Option<(hex_project::MidiNoteInsert, u64)>,
     pub(super) draw_live_recorded: Vec<(hex_project::MidiNoteInsert, bool)>,
@@ -239,6 +242,7 @@ impl EditorView {
         let draw_selected = selected_ids;
         let draw_previews = self.displayed_midi_single_previews();
         let draw_groups = self.displayed_midi_group_previews();
+        let draw_timing = self.midi_timing_guide();
         let draw_stroke = self.displayed_midi_stroke_preview();
         let draw_creation = self.displayed_midi_creation();
         let draw_live_recorded = arrangement
@@ -346,6 +350,7 @@ impl EditorView {
             draw_primary,
             draw_previews,
             draw_groups,
+            draw_timing,
             draw_stroke,
             draw_creation,
             draw_live_recorded,
