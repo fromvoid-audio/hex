@@ -134,6 +134,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) eq_panels: HashMap<DeviceId, eq_panel::Panel>,
     pub(super) delay_panels: HashMap<DeviceId, delay_panel::Panel>,
     pub(super) eq_spectrum: eq_panel::SpectrumSelection,
+    pub(super) frequency_displays: Vec<effect_spectrum::Display>,
     pub(super) sampler_cursor: sampler_overview::CursorState,
     pub(super) sampler_tabs: HashMap<DeviceId, chain_render::sampler::SamplerTab>,
     pub(super) saturator_previews: HashMap<DeviceId, saturator_panel::PreviewCache>,

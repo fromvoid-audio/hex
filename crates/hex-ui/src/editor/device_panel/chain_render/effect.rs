@@ -405,21 +405,21 @@ pub(in crate::editor::device_panel) fn effect_body(
     } else if panel.as_str() == Ok("hex.saturator") {
         saturator_panel::render_body(view, cx, device_id, device.state(), device_view)
     } else if panel.as_str() == Ok("hex.reverb") {
-        reverb_panel::render_body(view, cx, device_id, device_view)
+        reverb_panel::render_body(view, cx, device_id, device_view, owner)
     } else if panel == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID {
-        filter_delay_panel::render_body(view, cx, device_id, device_view)
+        filter_delay_panel::render_body(view, cx, device_id, device_view, owner)
     } else if panel.as_str() == Ok("hex.delay") {
-        delay_panel::render_body(view, cx, device_id, device.state(), device_view)
+        delay_panel::render_body(view, cx, device_id, device.state(), device_view, owner)
     } else if panel == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID {
         multiband_panel::render_body(view, cx, device_id, device_view)
     } else if panel.as_str() == Ok("hex.kiln") {
         kiln_panel::render_body(view, cx, device_id, device_view)
     } else if panel.as_str() == Ok("hex.overdrive") {
-        overdrive_panel::render_body(view, cx, device_id, device.state(), device_view)
+        overdrive_panel::render_body(view, cx, device_id, device.state(), device_view, owner)
     } else if panel.as_str() == Ok("hex.rattle") {
         rattle_panel::render_body(view, cx, device, device_view)
     } else if peak_panel::supports(device_view.type_id) {
-        peak_panel::render_body(view, cx, device.id(), device_view)
+        peak_panel::render_body(view, cx, device.id(), device_view, owner)
     } else if panel.as_str() == Ok("hex.filter") {
         filter_panel::render_body(view, cx, device, device_view, owner)
     } else if panel.as_str() == Ok("hex.gate") {

@@ -1258,6 +1258,91 @@ fn foreign_track_preserves_device_banks_and_cells_without_matching_unrelated_ids
     assert!(editor.project().track(first).is_some());
 }
 
+fn edited_take() -> (Project, TrackId, ClipId) {
+    use crate::{AudioEventEdit, ClipCommand, TrackCommand};
+    let mut editor = Editor::new(Project::new(44_100).unwrap(), 16).unwrap();
+    // Make the source clip's identity larger than the entire exported project.
+    for _ in 0..8 {
+        editor
+            .execute(
+                TrackCommand::AddTrack {
+                    name: "other".into(),
+                }
+                .into(),
+            )
+            .unwrap();
+    }
+    let Created::Imported { track, clip, .. } = editor
+        .execute(
+            ClipCommand::ImportAudioTrack {
+                name: "take".into(),
+                path: "take.wav".into(),
+                sample_rate: 44_100,
+                frames: 44_100,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    for operation in [
+        AudioEventEdit::Split { at: 22_050 },
+        AudioEventEdit::SetPitch {
+            path: vec![1],
+            cents: 100,
+        },
+    ] {
+        editor
+            .execute(ClipCommand::EditAudioEvents { clip, operation }.into())
+            .unwrap();
+    }
+    (editor.project().clone(), track, clip)
+}
+
+#[test]
+fn saved_tracks_rebind_retained_clip_ids_without_losing_shared_history() {
+    let (source, track, clip) = edited_take();
+    let before = source.snapshot();
+    let saved = source
+        .track_as_project(track, &std::env::temp_dir())
+        .unwrap();
+    let outer = &saved.tracks()[0].clips()[0];
+    let roots = outer.retained_audio_roots().collect::<Vec<_>>();
+    assert_eq!(roots.len(), 2);
+    assert_eq!(roots[0].clip.id(), roots[1].clip.id());
+    assert_ne!(roots[0].id, roots[1].id);
+    assert_ne!(roots[0].clip.id(), outer.id());
+    assert!(roots[0].clip.id().value() < saved.next_identity());
+    assert!(saved.next_identity() < clip.value());
+    assert_eq!(roots[0].clip.asset(), outer.asset());
+    assert_eq!(source.snapshot(), before);
+    assert_eq!(Project::from_snapshot(saved.snapshot()).unwrap(), saved);
+}
+
+#[test]
+fn saving_a_track_still_rejects_bad_retained_ids_and_clocks() {
+    for bad_clock in [false, true] {
+        let (mut source, track, _) = edited_take();
+        let clip = &mut source.track_mut(track).unwrap().content.audio_clips[0];
+        let edit = Arc::make_mut(clip.edit.as_mut().unwrap());
+        let events = Arc::make_mut(&mut edit.domain).events.as_mut().unwrap();
+        let root = &mut Arc::make_mut(events).sources[0];
+        if bad_clock {
+            root.tempo = Project::new(48_000).unwrap().tempo_map;
+        } else {
+            root.clip.id = ClipId(0);
+        }
+        let before = source.snapshot();
+        assert!(
+            source
+                .track_as_project(track, &std::env::temp_dir())
+                .is_err()
+        );
+        assert_eq!(source.snapshot(), before);
+    }
+}
+
 #[test]
 fn library_clip_isolates_one_loop_source_and_its_devices() {
     let (mut source, [_, track, _]) = fixture();

@@ -317,6 +317,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - click **+▶** in the console toolbar to save the clips playing now as a new scene. the copies are independent. stopped tracks stop when you launch it, and tracks playing the arrangement keep doing so.
 - click **●** in the console toolbar to record a jam. every launch and stop that you hear while playing is written into the arrangement at that time when you click **●** again or stop playback. click **×** to drop the recording instead. if that would replace arrangement clips, hex shows how many and waits for **✓** to write it or **×** to discard it. stopped tracks clear the arrangement while recording, tracks playing the arrangement stay as they are, and one undo takes everything back. mixer and device moves are not recorded.
 - each track plays one clip at a time. launched clips replace that track's arrangement until you click **↩** in the console toolbar, which returns every track.
+- click **▶** in a group's column to launch a scene only on the tracks inside that group, including groups within it. every other track keeps playing. as with a whole scene, a stop cell stops its track and a track without a cell plays on. the button shows where the group has something to launch, and `enter` does the same for a selected group cell.
 - right-click a scene and choose **next scene after 4 bars**, or another length, to launch the row below it automatically. the row shows ↓ and the number of bars. launching something else, stopping or turning the rule off cancels it. a new length counts from the scene's next launch.
 - drag a scene's name to move the row, or press `command+option+up` and `command+option+down`.
 
@@ -736,6 +737,8 @@ when you listen to selected frequencies in insight, the eq graph highlights thos
 
 a quick equalizer for the lows, mids and highs, with two shapes.
 
+compare **in** and **out** with the level history on the right. **gentle** draws the filter response and marks the mid frequency. **split** marks the two crossovers and shows each band's level setting. the center line is 0 db for the settings.
+
 - **shape**: **gentle** boosts or cuts each area softly. **split** divides the sound into three separate bands that you can turn down or off.
 - **low**, **mid** and **high** stay in the same positions in both shapes. in **gentle**, the low and high bands have 15 db of cut or boost and the mid band has 12 db. in **split**, each band goes from silence up to 6 db.
 - **high pass**: removes rumble.
@@ -861,6 +864,11 @@ adds harmonics, from soft warmth to hard folding.
 choose which frequencies to distort. the curve shows the filter before
 distortion. read its level in db on the left.
 
+play a sound and watch **in** and **out** behind the curve. the dimmer trace
+shows the input. the brighter one shows the output after the mix control.
+both use a separate scale from −96 to 0 dbfs. raise **drive** and look for
+new peaks above the original notes.
+
 drag the diamond sideways to set **freq** or up to widen the band. the guides
 point to the center frequency below and **width** in octaves on the right.
 with modulation, the moving dot shows the live setting. the diamond stays at
@@ -941,7 +949,7 @@ lower **rate** for longer holds. the time window expands at slow rates so the st
 
 ![the fray device.](devices/hex.erosion.png){.device}
 
-roughens a sound by shaking a very short delay.
+roughens a sound by shaking a very short delay. the curve shows the noise filter. higher **width** values narrow its band. **sine** uses a single frequency, marked by a line. compare **in** and **out** to hear and see what the movement adds.
 
 - **mode**: noise, wide noise or sine.
 - **frequency** and **width**: the sound of the shaking.
@@ -986,7 +994,7 @@ thickens a sound with slightly detuned copies.
 
 ![the phaser-flanger device.](devices/hex.phaser_flanger.png){.device}
 
-sweeping comb and notch effects.
+sweeping comb and notch effects. in **phaser**, the line marks the center and the shaded area shows the sweep range. **flanger** and **doubler** show the spacing of the first comb peaks at the base delay. the live **in** and **out** traces show how the sound changes as the delay moves.
 
 - **mode**: phaser, flanger or doubler.
 - **notches** and **center freq**: for the phaser. **delay**: for the other two.
@@ -1012,7 +1020,9 @@ changes pitch, shifts frequencies or ring modulates.
 
 ![the delay device.](devices/hex.delay.png){.device}
 
-echoes with separate times for left and right.
+echoes with separate times for left and right. the filter graph compares
+**in** with the whole **out** signal, including the dry sound. watch the
+repeats fade after the input stops.
 
 - **time**: in milliseconds, or in sixteenths with **sync**. **↔** joins both sides.
 - **feedback**: how many repeats.
@@ -1044,6 +1054,8 @@ each column is a separate delay. click **left**, **l+r** or **right** to switch 
 
 read the three coloured rows together to see when the echoes line up. the marks show the first second, up to 64 repeats per tap. their height estimates the level of each repeat. the matching curves below show which frequencies each tap lets through, even while playback is stopped.
 
+during playback, **in** and **out** compare the original sound with the mix of all three taps and the dry signal.
+
 - **time** sets the delay in milliseconds. **feedback** controls how much of each repeat comes back.
 - **freq** sets the centre of the band-pass filter. raise **filter q** to narrow the band.
 - **level** and **pan** place each tap in the stereo mix.
@@ -1053,7 +1065,8 @@ read the three coloured rows together to see when the echoes line up. the marks 
 
 ![the reverb device.](devices/hex.reverb.png){.device}
 
-places a sound in a room.
+places a sound in a room. the **input filter** graph shows the incoming
+spectrum behind the filter curve. use it to choose what excites the room.
 
 - **decay** and **size**: how long and how large.
 - **predelay**: the gap before the reverb.

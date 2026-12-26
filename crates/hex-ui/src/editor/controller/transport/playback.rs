@@ -84,6 +84,17 @@ impl EditorView {
                 quantization,
                 note_chase,
             },
+            hex_engine::SessionPlaybackCommand::LaunchGroupScene {
+                scene,
+                group,
+                quantization,
+                ..
+            } => hex_engine::SessionPlaybackCommand::LaunchGroupScene {
+                scene,
+                group,
+                quantization,
+                note_chase,
+            },
             command => command,
         };
         self.wake_poll();
@@ -94,6 +105,7 @@ impl EditorView {
                 | hex_engine::SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
                 | hex_engine::SessionPlaybackCommand::LaunchScene { .. }
                 | hex_engine::SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }
+                | hex_engine::SessionPlaybackCommand::LaunchGroupScene { .. }
         ) {
             self.error = Some("only session clips and scenes can start playback".into());
             return;
