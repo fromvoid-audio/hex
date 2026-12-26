@@ -955,7 +955,7 @@ a filter with an lfo and an envelope follower.
 ![the pan device.](devices/hex.auto-pan.png){.device}
 
 moves a sound from side to side, or pulses its level.
-compare the two waves to see when each side gets louder. **phase** and **offset** are in degrees.
+compare the two waves to see when each side gets louder. **phase** and **offset** are in degrees. for **amount**, type a fraction such as **0.75** or a percentage such as **75%**.
 
 - **mode**: panning or tremolo.
 - **amount** and **rate**: free or in time with the song.

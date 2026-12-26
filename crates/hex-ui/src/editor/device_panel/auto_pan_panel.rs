@@ -242,7 +242,7 @@ pub(super) fn render_body(
         AMOUNT,
         Some("amount"),
         ControlPresentation::CompactDial,
-        Some(NumericDisplayCodec::Percent),
+        Some(NumericDisplayCodec::RatioAsPercent),
     );
     let rate = control(RATE, Some("rate"), ControlPresentation::CompactDial, None);
     let mod_mode = control(
