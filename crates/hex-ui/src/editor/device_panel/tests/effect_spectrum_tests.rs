@@ -83,8 +83,23 @@ fn check(cx: &mut TestAppContext, name: &'static str) {
     idle(&mut visual, cx);
     let now = std::time::Instant::now();
     use eq_ui_tests::graph_layout_tests::analyzed_tone;
-    let mut pair = analyzed_tone(target, 2000., 0.125, now);
+    let mut pair = analyzed_tone(target, 2000., 0.015625, now);
     pair.input = analyzed_tone(target, 250., 0.5, now).input;
+    // The analyzer uses frequency-dependent windows. Check the actual peak
+    // levels it published, including any startup attenuation in the bass.
+    let level = |frame: &hex_audio::spectrum::SpectrumFrame| {
+        let db = frame
+            .bins_dbfs
+            .iter()
+            .copied()
+            .fold(f32::NEG_INFINITY, f32::max);
+        ((db + 96.) / 96.).clamp(0., 1.)
+    };
+    let expected = [
+        level(pair.input.as_ref().unwrap()),
+        level(&pair.output.frame),
+    ];
+    assert!(expected[0] > expected[1]);
     editor.update(cx, |view, cx| {
         view.device_panel.eq_spectrum.test_now = Some(now);
         view.device_panel
@@ -103,6 +118,7 @@ fn check(cx: &mut TestAppContext, name: &'static str) {
                     .unwrap()
             });
             assert!(input[0] < out[0] && input[1] > out[1]);
+            assert_eq!([input[1], out[1]], expected);
             assert!((input[0] - 0.366).abs() < 0.04 && (out[0] - 0.667).abs() < 0.04);
         });
     } else {
@@ -115,13 +131,14 @@ fn check(cx: &mut TestAppContext, name: &'static str) {
             view.device_panel.frequency_displays[0].overlay_layers(app)
         });
         assert_eq!(layers.len(), if name == "hex.reverb" { 1 } else { 2 });
-        for (layer, peak) in layers.iter().zip([0.366, 0.667]) {
+        for ((layer, peak), expected) in layers.iter().zip([0.366, 0.667]).zip(expected) {
             let loudest = layer
                 .points
                 .iter()
                 .max_by(|a, b| a[1].total_cmp(&b[1]))
                 .unwrap();
             assert!((loudest[0] - peak).abs() < 0.04);
+            assert_eq!(loudest[1], expected);
         }
     }
     editor.update(cx, |view, cx| {

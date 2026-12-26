@@ -25,7 +25,26 @@ fn overdrive_tap_sees_both_sides_without_changing_the_render() {
     let pair = callback.capture.spectrum_stages().get(0).unwrap();
     assert!(pair.complete());
     assert_eq!(actual, expected);
-    assert_eq!(pair.frames, expected);
+    // The main output can still be latency-aligned after this insert. Compare
+    // the staged samples to the engine's synchronous device boundaries.
+    let mut before = [[f32::NAN; 2]; 256];
+    let mut after = before;
+    let mut observe = |id, phase, offset: usize, frames: &[hex_engine::Frame]| {
+        if id == identity {
+            let dst = match phase {
+                hex_engine::NodeSignalPhase::Input => &mut before,
+                hex_engine::NodeSignalPhase::Output => &mut after,
+            };
+            dst[offset..offset + frames.len()].copy_from_slice(frames);
+        }
+    };
+    let mut observed = [[0.; 2]; 256];
+    build()
+        .render_with_node_signal_observer(&mut observed, Some(&mut observe))
+        .unwrap();
+    assert_eq!(observed, expected);
+    assert_eq!(pair.input_frames, before);
+    assert_eq!(pair.frames, after);
     assert!(pair.input_frames.iter().any(|frame| frame[0].abs() > 0.01));
     assert_ne!(pair.input_frames, pair.frames);
     shutdown_spectrum_test_channel(control, callback, reaper);
