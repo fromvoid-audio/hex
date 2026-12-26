@@ -184,6 +184,10 @@ pub(crate) fn isolated(
             .map_err(|e| e.to_string())?;
         return isolate_merge_target(project, &merge, item);
     }
+    if let BounceTarget::MergedTracks(ids) = target {
+        let (merged, group) = project.with_merged_tracks(ids).map_err(|e| e.to_string())?;
+        return isolate_item(&merged, &BounceTarget::Track(group), item, in_place, false);
+    }
     isolate_item(project, target, item, in_place, false)
 }
 
@@ -288,6 +292,7 @@ fn isolate_item(
             | BounceTarget::AudioGroup { .. }
             | BounceTarget::Consolidate { .. } => true,
             BounceTarget::MergedRange { .. }
+            | BounceTarget::MergedTracks(_)
             | BounceTarget::MergeInto { .. }
             | BounceTarget::PasteClipboard { .. } => false,
         };

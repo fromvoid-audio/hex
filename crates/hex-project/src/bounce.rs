@@ -113,6 +113,11 @@ pub enum BounceTarget {
     /// group, empty tracks and silent groups are skipped, and ordinary tracks
     /// with only deactivated Arrangement clips are cleared without rendering.
     Tracks(Vec<TrackId>),
+    /// Two or more complete tracks mixed into one, which takes the place of
+    /// the last of them. It is a whole-group bounce of a group made for the
+    /// occasion, so mixers, automation, tails and Undo follow [`Self::Track`].
+    /// Requires in-place adoption.
+    MergedTracks(Vec<TrackId>),
     Range(TimeRange),
     /// One mixed output for the exact selected Arrangement interval.
     /// When `expand_groups` is true, selected group rows expand to their full
@@ -188,6 +193,7 @@ impl BounceTarget {
             Self::Clips(_)
                 | Self::Track(_)
                 | Self::Tracks(_)
+                | Self::MergedTracks(_)
                 | Self::MergeInto { .. }
                 | Self::PasteClipboard {
                     source: BouncePasteSource::Clips(_),
@@ -197,7 +203,10 @@ impl BounceTarget {
     }
     /// True for single- or multi-track whole-track in-place bakes.
     pub fn is_whole_track(&self) -> bool {
-        matches!(self, Self::Track(_) | Self::Tracks(_))
+        matches!(
+            self,
+            Self::Track(_) | Self::Tracks(_) | Self::MergedTracks(_)
+        )
     }
     /// Only a device bake replaces live voices and needs the stopped fence.
     pub fn bakes_devices(&self, in_place: bool) -> bool {

@@ -526,6 +526,7 @@ bouncing renders clips to audio, including their devices.
 - `b` bounces the selection to a new track and switches the originals off.
 - `command+b` does the same and leaves the originals on.
 - `shift+b` mixes a time selection across several tracks into one clip. add `command` to keep the originals on.
+- `shift+b` with track headers selected mixes those tracks into one new track that replaces them. with one header selected, it bounces that track in place.
 - hold `b` while you drop a clip to bounce it where it lands.
 - hold `shift+b` while you drop to merge it into that track's audio.
 - **bounce in place** in the track header menu replaces the whole track.
@@ -1459,6 +1460,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | --- | --- |
 | bounce and mute the source / keep the source | `b` / `command+b` |
 | bounce as one mixed file and mute / keep the source | `shift+b` / `command+shift+b` |
+| merge the selected track headers into one track | `shift+b` |
 | bounce by dragging / merge into an existing track | hold `b` / hold `shift+b` while dropping |
 | paste as audio | `shift+v` |
 
