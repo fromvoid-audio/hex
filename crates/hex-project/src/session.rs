@@ -386,11 +386,13 @@ pub(crate) fn apply(
                 BeatTime::ZERO,
                 BeatTime::ZERO,
                 source_length,
-                false,
+                true,
             )?;
             ensure_clip_room(project, 1)?;
             reserve_cell(project)?;
             let id = ClipId(project.allocate_id()?);
+            let mut source = MidiSource::defaults(source_length);
+            source.looping = true;
             project.session.cells.push(SessionCell {
                 track,
                 scene,
@@ -401,7 +403,7 @@ pub(crate) fn apply(
                     id,
                     name: name.into(),
                     volume: crate::MidiClipVolume::default(),
-                    source: Arc::new(MidiSource::defaults(source_length)),
+                    source: Arc::new(source),
                 }),
             });
             Ok(Created::SessionClip(id))
