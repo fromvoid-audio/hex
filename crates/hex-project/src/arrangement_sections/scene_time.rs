@@ -219,7 +219,7 @@ mod tests {
     use super::*;
     use crate::{Command, Editor, ElementColor, SectionCommand};
 
-    fn beat(value: u32) -> BeatTime {
+    fn beat(value: u64) -> BeatTime {
         BeatTime::from_quarters(value).unwrap()
     }
 
