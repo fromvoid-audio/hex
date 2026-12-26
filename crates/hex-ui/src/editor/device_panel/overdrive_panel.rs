@@ -611,15 +611,14 @@ pub(super) fn render_body(
     let controls = device_composition::control_row(active_theme)
         .flex_col()
         .flex_shrink_0()
-        .py(px(3.0))
+        .py(px(2.0))
         .gap(px(2.0))
         .child(row(field(FREQUENCY, "freq"), field(BANDWIDTH, "width")))
         .child(row(field(DRIVE, "drive"), field(TONE, "tone")))
         .child(row(field(DYNAMICS, "dynamics"), field(DRY_WET, "mix")));
     device_composition::body(active_theme)
         .flex_col()
-        .py(px(3.0))
-        .gap(px(3.0))
+        .gap(px(2.0))
         .child(device_composition::plot(active_theme, graph))
         .child(controls)
         .id(ElementId::Name(
