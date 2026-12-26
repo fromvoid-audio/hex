@@ -203,8 +203,7 @@ fn carry(
     scene: SceneId,
     mut visit: impl FnMut(usize, usize, bool),
 ) {
-    let values = |revision: &PreparedRevision| revision.scene_recall(scene);
-    let (Some(old), Some(new)) = (values(old), values(new)) else {
+    let (Some(old), Some(new)) = (old.scene_recall(scene), new.scene_recall(scene)) else {
         return;
     };
     for (index, value) in new.values.iter().enumerate() {
