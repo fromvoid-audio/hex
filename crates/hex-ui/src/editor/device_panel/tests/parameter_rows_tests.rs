@@ -428,50 +428,29 @@ fn generic_rows_deliver_captured_outside_release(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn generic_fm4_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAppContext) {
+fn generic_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAppContext) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    let (service, _, track, _, _, _) = actor_utility_fixture();
-    service
-        .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::RemoveInstrument { track },
-        )))
-        .unwrap();
-    receive_service_event(&service);
-    service
-        .submit(Request::AddNativeDevice {
-            track,
-            class: NativeDeviceClass::Instrument,
-            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
-                "hex.instrument.operator",
-            )),
-            before: None,
-        })
-        .unwrap();
-    let state = receive_service_event(&service).state;
-    let device = state
-        .project
-        .track(track)
-        .unwrap()
-        .ordered_device_chain()
-        .find_map(|node| match node {
-            hex_project::TrackDeviceRef::Instrument(device) => Some(device.id()),
-            _ => None,
-        })
-        .unwrap();
+    let (service, state, track, device) =
+        actor_native_effect_fixture(hex_devices::filter_delay::FILTER_DELAY_TYPE_ID);
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let key = ParameterKey {
         device,
-        parameter: hex_lattice_contract::ParameterId::from_static(1),
+        parameter: hex_devices::filter_delay::parameter::DRY_DB,
     };
     let numeric = editor.read_with(cx, |view, _| match &view.device_panel.controls[&key] {
         ParameterControl::Float { entity, .. } => entity.clone(),
-        _ => panic!("ratio"),
+        _ => panic!("dry level"),
     });
     let bounds = visual
         .debug_bounds(Box::leak(
-            format!("device-{}-parameter-1-value", device.value()).into_boxed_str(),
+            format!(
+                "device-{}-parameter-{}-value",
+                device.value(),
+                key.parameter.value()
+            )
+            .into_boxed_str(),
         ))
         .unwrap();
     visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
@@ -484,18 +463,9 @@ fn generic_fm4_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAp
     visual.simulate_keystrokes("enter");
     let value = |view: &EditorView| {
         let project = &view.state.as_ref().unwrap().project;
-        let instrument = project
-            .track(track)
-            .unwrap()
-            .ordered_device_chain()
-            .find_map(|node| match node {
-                hex_project::TrackDeviceRef::Instrument(device) => Some(device),
-                _ => None,
-            })
-            .unwrap();
         hex_engine::native_device_parameter_for_class(
-            NativeDeviceClass::Instrument,
-            instrument.state(),
+            NativeDeviceClass::Effect,
+            project.device(device).unwrap().state(),
             key.parameter,
         )
         .unwrap()
@@ -505,7 +475,7 @@ fn generic_fm4_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAp
     });
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
     pump_until(&editor, cx, |view| {
-        value(view) == ParameterValue::Float(1.0) && view.worker_requests_pending == 0
+        value(view) == ParameterValue::Float(0.0) && view.worker_requests_pending == 0
     });
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Redo)));
     pump_until(&editor, cx, |view| {
@@ -516,12 +486,12 @@ fn generic_fm4_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAp
         numeric.entity_id(),
         editor.read_with(cx, |view, _| match &view.device_panel.controls[&key] {
             ParameterControl::Float { entity, .. } => entity.entity_id(),
-            _ => panic!("ratio"),
+            _ => panic!("dry level"),
         })
     );
     editor.update(cx, |view, _| {
         assert!(view.enqueue(Request::Edit(Command::from(
-            hex_project::DeviceCommand::RemoveInstrument { track }
+            hex_project::DeviceCommand::RemoveDevice(device)
         ))))
     });
     pump_until(&editor, cx, |view| {
@@ -529,10 +499,8 @@ fn generic_fm4_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAp
             .as_ref()
             .unwrap()
             .project
-            .track(track)
-            .unwrap()
-            .ordered_device_chain()
-            .all(|node| !matches!(node, hex_project::TrackDeviceRef::Instrument(_)))
+            .device(device)
+            .is_none()
             && view.worker_requests_pending == 0
     });
     visual.run_until_parked();
@@ -546,10 +514,8 @@ fn generic_fm4_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAp
             .as_ref()
             .unwrap()
             .project
-            .track(track)
-            .unwrap()
-            .ordered_device_chain()
-            .any(|node| matches!(node, hex_project::TrackDeviceRef::Instrument(_)))
+            .device(device)
+            .is_some()
             && view.worker_requests_pending == 0
     });
     visual.run_until_parked();
@@ -564,7 +530,7 @@ fn generic_fm4_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAp
         numeric.entity_id(),
         editor.read_with(cx, |view, _| match &view.device_panel.controls[&key] {
             ParameterControl::Float { entity, .. } => entity.entity_id(),
-            _ => panic!("ratio"),
+            _ => panic!("dry level"),
         }),
         "actual removal retires entities; undo reconstructs"
     );

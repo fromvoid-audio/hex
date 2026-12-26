@@ -1,13 +1,8 @@
 use super::*;
 
 #[gpui::test]
-fn modulation_panel_maps_fm4_adsr_and_edits_all_controls(cx: &mut TestAppContext) {
-    exercise_fm4_modulation_mapper(cx, Fm4MappingFixture::Adsr);
-}
-
-#[gpui::test]
-fn modulation_panel_maps_authored_fm4_connection_depths(cx: &mut TestAppContext) {
-    exercise_fm4_modulation_mapper(cx, Fm4MappingFixture::ConnectionDepths);
+fn modulation_panel_maps_vector_adsr_and_edits_all_controls(cx: &mut TestAppContext) {
+    exercise_vector_source(cx, VectorSourceFixture::Adsr);
 }
 
 #[gpui::test]
@@ -16,25 +11,18 @@ fn modulation_panel_maps_vector_attack_and_preserves_the_authored_state(cx: &mut
 }
 
 #[gpui::test]
-fn modulation_panel_maps_vector_adsr_and_keeps_occurrence_pressure_fm4_only(
-    cx: &mut TestAppContext,
-) {
-    exercise_vector_modulation_mapper(cx, Some("adsr"));
-}
-
-#[gpui::test]
 fn modulation_panel_omits_note_sources_on_legacy_vector(cx: &mut TestAppContext) {
     exercise_vector_modulation_mapper(cx, None);
 }
 
 #[gpui::test]
-fn modulation_panel_maps_only_the_fm4_host_output_stage(cx: &mut TestAppContext) {
-    exercise_fm4_modulation_mapper(cx, Fm4MappingFixture::HostOutput);
+fn modulation_panel_maps_only_the_vector_host_output_stage(cx: &mut TestAppContext) {
+    exercise_vector_source(cx, VectorSourceFixture::HostOutput);
 }
 
 #[gpui::test]
-fn modulation_panel_keeps_fm4_steps_free_running(cx: &mut TestAppContext) {
-    exercise_fm4_modulation_mapper(cx, Fm4MappingFixture::FreeSteps);
+fn modulation_panel_keeps_vector_steps_free_running(cx: &mut TestAppContext) {
+    exercise_vector_source(cx, VectorSourceFixture::FreeSteps);
 }
 
 #[gpui::test]
@@ -1266,8 +1254,8 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
     cx: &mut TestAppContext,
 ) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    use hex_devices::operator_state::{OPERATOR_METADATA, parameter as fm4};
     use hex_devices::modulation::note_snapshots;
+    use hex_devices::operator_state::{OPERATOR_METADATA, parameter};
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
     use hex_project::{DeviceAutomationTarget, ModulationDestination, TrackDeviceSlot};
 
@@ -1276,14 +1264,14 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
     let base_state = OPERATOR_METADATA
         .patch_parameter(
             &OPERATOR_METADATA.default_state().unwrap(),
-            fm4::carrier(1),
-            ParameterValue::Float(0.5),
+            parameter::oscillator_level(1),
+            ParameterValue::Float(2.0),
         )
         .unwrap();
     service
         .submit(Request::Edit(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "fm4".into(),
+                name: "vector".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
                 state: base_state.clone(),
@@ -1292,7 +1280,7 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
         .unwrap();
     let event = receive_service_event(&service);
     let Some(Created::Track(track)) = event.created else {
-        panic!("fm4 track: {:?}", event.error);
+        panic!("vector track: {:?}", event.error);
     };
     let device = event
         .state
@@ -1358,8 +1346,8 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
     );
 
     // Hold C3 ('a' with default base_pitch = 60) on ComputerKeyboard and commit
-    // a parameter move to 1.0 (on carrier 0.0..=2.0) -> captures +0.25 normalized
-    // offset without modifying base 0.50.
+    // a parameter move to 4.0 (on level 0.0..=8.0) -> captures +0.25 normalized
+    // offset without modifying base 2.0.
     editor.update(cx, |view, cx| {
         view.recording.computer_keyboard.enabled = true;
         assert!(view.recording.computer_keyboard.key_down("a", false));
@@ -1368,11 +1356,11 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
             view,
             hex_session::device_gesture::GestureTarget::DeviceParameter {
                 device,
-                parameter: fm4::carrier(1),
+                parameter: parameter::oscillator_level(1),
             },
             &lease,
             hex_widgets::NumericEventPhase::Commit,
-            ParameterValue::Float(1.0),
+            ParameterValue::Float(4.0),
         )
         .unwrap();
         cx.notify();
@@ -1392,7 +1380,7 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
             bank.routes()[0].destination,
             ModulationDestination::Device {
                 device_type: dev.state().type_id(),
-                target: DeviceAutomationTarget::Parameter(fm4::carrier(1)),
+                target: DeviceAutomationTarget::Parameter(parameter::oscillator_level(1)),
                 vst3_class: None,
             }
         );
@@ -1410,7 +1398,7 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
             view,
             hex_session::device_gesture::GestureTarget::DeviceParameter {
                 device,
-                parameter: fm4::carrier(1),
+                parameter: parameter::oscillator_level(1),
             },
             &lease,
             hex_widgets::NumericEventPhase::Commit,

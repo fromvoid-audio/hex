@@ -2,12 +2,8 @@
 use super::*;
 
 #[test]
-fn builtin_fm4_and_operator_custom_tuning_handoff_and_release_allocate_nothing() {
-    for kind in [
-        "hex.instrument.operator",
-        "hex.instrument.operator",
-        "hex.instrument.dyadra",
-    ] {
+fn builtin_vector_and_dyadra_custom_tuning_handoff_and_release_allocate_nothing() {
+    for kind in ["hex.instrument.operator", "hex.instrument.dyadra"] {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
             .execute(Command::from(

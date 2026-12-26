@@ -901,7 +901,7 @@ fn device_drop_then_space_does_not_start_when_worker_refuses_stale_drop(cx: &mut
 }
 
 #[gpui::test]
-fn fm4_browser_drop_admits_builtin_instrument_in_fixed_panel(cx: &mut TestAppContext) {
+fn vector_browser_drop_admits_builtin_instrument_in_fixed_panel(cx: &mut TestAppContext) {
     let (service, _state, track, effect, _, _) = actor_utility_fixture();
     service
         .submit(Request::Edit(Command::from(
@@ -933,7 +933,7 @@ fn fm4_browser_drop_admits_builtin_instrument_in_fixed_panel(cx: &mut TestAppCon
     assert_eq!(panel_before.size.height, px(207.0));
     let source = visual
         .debug_bounds("browser-device-instrument-hex.instrument.operator")
-        .expect("registered FM4 browser entry after sine");
+        .expect("registered Vector browser entry after sine");
     let down = point(
         source.origin.x + source.size.width / 2.0,
         source.origin.y + source.size.height / 2.0,
@@ -998,30 +998,7 @@ fn fm4_browser_drop_admits_builtin_instrument_in_fixed_panel(cx: &mut TestAppCon
     let body = Box::leak(format!("instrument-device-{}", instrument_id.value()).into_boxed_str());
     assert!(
         visual.debug_bounds(body).is_some(),
-        "FM4 has a rendered card"
-    );
-    assert!(
-        editor.read_with(cx, |view, _| view.device_panel.views[&instrument_id]
-            .2
-            .as_ref()
-            .unwrap()
-            .parameters
-            .iter()
-            .any(|p| p.descriptor.id.value() == 29)),
-        "full carrier metadata remains available before scrolling"
-    );
-    editor.update(cx, |view, cx| {
-        view.device_panel.parameter_rows[&instrument_id]
-            .scroll
-            .set_offset(point(px(0.0), px(-1_000_000.0)));
-        cx.notify();
-    });
-    visual.run_until_parked();
-    let carrier =
-        Box::leak(format!("device-{}-parameter-29-slider", instrument_id.value()).into_boxed_str());
-    assert!(
-        visual.debug_bounds(carrier).is_some(),
-        "FM4's real carrier descriptor is rendered"
+        "Vector has a rendered card"
     );
     let panel_after = visual.debug_bounds("device-panel").expect("device panel");
     assert_eq!(panel_after.size.height, px(207.0));

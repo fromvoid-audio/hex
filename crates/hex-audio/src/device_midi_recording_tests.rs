@@ -1236,7 +1236,7 @@ fn per_note_expression_recording_delivers_distinct_occurrences_at_zero_callback_
 #[test]
 fn mpe_sustain_reuse_stop_and_queue_overflow_make_zero_callback_allocations() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
-    let fm4_state = hex_engine::default_native_device_state_for_class(
+    let vector_state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
         hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
     )
@@ -1247,7 +1247,7 @@ fn mpe_sustain_reuse_stop_and_queue_overflow_make_zero_callback_allocations() {
                 name: "mpe-sustain".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: fm4_state,
+                state: vector_state,
             },
         ))
         .unwrap()
@@ -1407,7 +1407,7 @@ fn mpe_sustain_reuse_stop_and_queue_overflow_make_zero_callback_allocations() {
 #[test]
 fn mpe_dual_note_member_and_master_pitch_bend_endpoints_make_zero_callback_allocations() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
-    let fm4_state = hex_engine::default_native_device_state_for_class(
+    let vector_state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
         hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
     )
@@ -1418,7 +1418,7 @@ fn mpe_dual_note_member_and_master_pitch_bend_endpoints_make_zero_callback_alloc
                 name: "mpe-bend-alloc".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: fm4_state,
+                state: vector_state,
             },
         ))
         .unwrap()
@@ -1845,14 +1845,17 @@ fn concurrent_midi_and_unarmed_mixer_plus_native_parameter_capture_make_zero_cal
     else {
         panic!("track")
     };
-    let fm4 = hex_engine::default_native_device_state_for_class(
+    let vector = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
         hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
     let Created::Device(instrument) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::InsertInstrument { track, state: fm4 },
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: vector,
+            },
         ))
         .unwrap()
     else {

@@ -1938,7 +1938,7 @@ fn schema_138_round_trips_note_snapshots_modulator_and_refuses_downgrade() {
         panic!("midi track");
     };
     let state = hex_lattice_contract::NativeDeviceState::new(
-        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.fm4"),
+        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.operator"),
         1,
         vec![],
     )

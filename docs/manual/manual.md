@@ -625,17 +625,6 @@ two oscillators that scan through tables of waveforms, plus a sub oscillator.
 
 drop a short wav on the device to use your own table. the preset menu includes five sounds to start from.
 
-## fm4
-
-![the fm4 device.](devices/hex.instrument.fm4.png){.device}
-
-a bare four-operator fm synthesizer with every connection exposed.
-
-- **op 1–4 ratio, level, phase**: pitch, strength and start of each operator.
-- **op x to op y**: how much one operator modulates another.
-- **carrier**: how much of each operator you hear.
-- **attack, decay, sustain, release**: the volume envelope.
-
 ## dyadra
 
 ![the dyadra device.](devices/hex.instrument.dyadra.png){.device}
@@ -1248,12 +1237,6 @@ stores control positions for single notes.
 
 - **map notes**: hold a key and move a control to store its position for that note. click **done mapping** when you finish.
 - **glide**: the time taken to move between them.
-
-## note pressure
-
-![the note pressure modulator.](devices/hex.modulator.note-pressure.png){.device}
-
-follows the pressure on each held key separately. it works in **fm4**, where it controls how loud one of the operators is.
 
 ## math
 

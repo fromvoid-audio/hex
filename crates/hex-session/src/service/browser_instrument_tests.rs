@@ -26,10 +26,10 @@ fn request(revision: u64, kind: &'static str) -> Request {
 fn browser_enter_worker_selected_defaults_created_track_and_one_undo_redo() {
     let service = Service::new(48_000, 32, 0).unwrap();
     let original = event(&service).state;
-    for kind in [
-        "hex.instrument.operator",
-        "hex.instrument.sine",
-        "hex.instrument.sampler",
+    for (kind, name) in [
+        ("hex.instrument.operator", "vector"),
+        ("hex.instrument.sine", "sine"),
+        ("hex.instrument.sampler", "sampler"),
     ] {
         let before = if kind == "hex.instrument.operator" {
             Arc::clone(&original)
@@ -44,7 +44,7 @@ fn browser_enter_worker_selected_defaults_created_track_and_one_undo_redo() {
         assert!(added.error.is_none(), "{:?}", added.error);
         let track = &added.state.project.tracks()[0];
         assert!(matches!(added.created, Some(hex_project::Created::Track(id)) if id == track.id()));
-        assert_eq!(track.name(), kind.trim_start_matches("hex.instrument."));
+        assert_eq!(track.name(), name);
         assert!(track.name_is_automatic());
         assert_eq!(track.ordered_device_chain().count(), 1);
         assert_eq!(

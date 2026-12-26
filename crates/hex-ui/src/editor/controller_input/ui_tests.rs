@@ -409,7 +409,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
     use gpui::{Modifiers, point};
 
     let (mut visual, editor, _environment, _) = fixture(cx);
-    // Start with an unsupported target (Sine) to verify visible MPE refusal before switching to FM4.
+    // Start with an unsupported target (Sine) to verify visible MPE refusal before switching to Vector.
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(hex_session::service::Request::Edit(
             hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
@@ -484,7 +484,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
     visual.simulate_mouse_up(lower_click, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
 
-    // Verify unsupported Sine target refuses MPE visibly before switching track to FM4.
+    // Verify unsupported Sine target refuses MPE visibly before switching track to Vector.
     editor.update(&mut visual, |view, cx| {
         let live_root = Arc::new(
             hex_live_input::ComputerKeyboardInput::default()
@@ -511,7 +511,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
     pump(&editor, &mut visual);
     visual.run_until_parked();
 
-    // Replace Sine with FM4 (which supports per-note MPE pitch) and verify full activation + live range updates.
+    // Replace Sine with Vector (which supports per-note MPE pitch) and verify full activation + live range updates.
     editor.update(&mut visual, |view, _| {
         let existing = view
             .state
@@ -523,7 +523,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
             .instrument()
             .unwrap()
             .id();
-        let fm4 = hex_engine::default_native_device_state_for_class(
+        let vector = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
             hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
         )
@@ -532,8 +532,8 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
             hex_project::Command::from(hex_project::DeviceCommand::LoadInstrument {
                 track: view.selected_track.unwrap(),
                 replacing: Some(existing),
-                state: fm4,
-                device_name: "fm4".into(),
+                state: vector,
+                device_name: "vector".into(),
             })
         )));
     });
@@ -584,7 +584,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
             .map(|instrument| (instrument.state().type_id(), instrument.bypassed()));
         assert!(
             view.controller_target_supports_mpe_pitch(),
-            "expected FM4 target, got inst={inst:?} error={:?}",
+            "expected Vector target, got inst={inst:?} error={:?}",
             view.error
         );
         assert_eq!(
@@ -993,7 +993,7 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
         );
     });
 
-    // Switching to an expression-capable instrument (FM4) binds live expression cleanly.
+    // Switching to an expression-capable instrument (Vector) binds live expression cleanly.
     editor.update(&mut visual, |view, _| {
         let track = view.selected_track.unwrap();
         let existing = view
@@ -1006,7 +1006,7 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
             .instrument()
             .unwrap()
             .id();
-        let fm4 = hex_engine::default_native_device_state_for_class(
+        let vector = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
             hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
         )
@@ -1015,8 +1015,8 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
             hex_project::Command::from(hex_project::DeviceCommand::LoadInstrument {
                 track,
                 replacing: Some(existing),
-                state: fm4,
-                device_name: "fm4".into(),
+                state: vector,
+                device_name: "vector".into(),
             })
         )));
     });
@@ -1076,7 +1076,7 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
     let (mut visual, editor, _environment, _) = fixture(cx);
     editor.update(&mut visual, |view, _| {
         let track = view.selected_track.unwrap();
-        let fm4 = hex_engine::default_native_device_state_for_class(
+        let vector = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
             hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
         )
@@ -1084,7 +1084,7 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
         assert!(view.enqueue(hex_session::service::Request::Edit(
             hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: fm4
+                state: vector
             })
         )));
     });
@@ -1773,13 +1773,6 @@ fn mpe_pitch_support_follows_the_selected_instrument(cx: &mut gpui::TestAppConte
         ),
         (
             "operator",
-            hex_devices::operator_state::OPERATOR_METADATA
-                .default_state()
-                .unwrap(),
-            true,
-        ),
-        (
-            "fm4",
             hex_devices::operator_state::OPERATOR_METADATA
                 .default_state()
                 .unwrap(),

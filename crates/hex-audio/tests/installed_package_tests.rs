@@ -1288,8 +1288,7 @@ fn eq_package_passes_biquad_oracle_curve_schema_stale_band_refusal_and_zero_allo
 }
 
 #[test]
-fn vector_operator_and_fm4_instrument_packages_pass_odd_blocks_expression_tails_schema_and_zero_allocs()
- {
+fn vector_instrument_package_passes_odd_blocks_expression_tails_schema_and_zero_allocs() {
     use hex_lattice_contract::package_abi::{CAP_CHANNEL_EXPRESSION, CAP_NOTE_EXPRESSION};
     use hex_lattice_contract::package_ui::{
         PACKAGE_UI_VERSION_V1, PackageUiEnvelopePlot, PackageUiHarmonicBarGraph, PackageUiItem,
@@ -1312,18 +1311,15 @@ fn vector_operator_and_fm4_instrument_packages_pass_odd_blocks_expression_tails_
 
     let lib_dir = tmp.path().join("library");
     let catalog = DevicePackageCatalog::open_and_recover(&lib_dir).unwrap();
-    let specs = [
-        (
-            "operator_v1.c",
-            "hex.pkg.operator",
-            "vector",
-            12u32,
-            13u32,
-            14u32,
-            15u32,
-        ),
-        ("fm4_v1.c", "hex.pkg.fm4", "fm4", 5u32, 6u32, 7u32, 8u32),
-    ];
+    let specs = [(
+        "operator_v1.c",
+        "hex.pkg.operator",
+        "vector",
+        12u32,
+        13u32,
+        14u32,
+        15u32,
+    )];
 
     let tuning = TuningTable::default();
     let ctx = DevicePreparationContext {
@@ -2766,7 +2762,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
     assert_eq!(custom_sine_rec.origin, PackageOrigin::User);
 
     // 4. App upgrade to v1.1.0:
-    // - installs 9 new factory v1.1.0 generations
+    // - installs 8 new factory v1.1.0 generations
     // - preserves the conflicting user-origin `hex.pkg.sine 1.1.0` without overwriting!
     // - preserves the user-pinned default on `hex.pkg.utility 1.0.0`!
     let report_upgrade = bootstrap_factory_library(
@@ -2776,7 +2772,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         FactoryBootstrapMode::StartupOrUpgrade,
         None,
     );
-    assert_eq!(report_upgrade.installed_count(), 9);
+    assert_eq!(report_upgrade.installed_count(), 8);
     assert_eq!(report_upgrade.preserved_user_conflicts(), 1);
     assert_eq!(
         catalog
@@ -2884,7 +2880,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         let rec = catalog
             .default_generation_for(spec.type_id)
             .unwrap()
-            .expect("all 10 devices discoverable via catalog");
+            .expect("all 9 devices discoverable via catalog");
         load_entries.push(InstalledPackageLoadEntry {
             dylib_path: lib_dir
                 .join(&rec.generation_rel_dir)
@@ -2896,7 +2892,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
     }
     let bank = InstalledPackageRuntimeBank::load_on_control(&load_entries).unwrap();
     assert_eq!(bank.effects().len(), 6);
-    assert_eq!(bank.instruments().len(), 4);
+    assert_eq!(bank.instruments().len(), 3);
     let eff_refs = bank.effect_refs();
     let inst_refs = bank.instrument_refs();
     let eff_reg = NativeDeviceRegistry::new(&eff_refs).unwrap();

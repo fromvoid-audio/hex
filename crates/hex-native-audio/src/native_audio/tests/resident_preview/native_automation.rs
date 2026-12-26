@@ -2,16 +2,16 @@
 use super::*;
 
 #[test]
-fn native_fm4_recorded_touch_adopts_and_replays_the_actual_delivered_frames() {
-    verify_native_fm4_take(false);
+fn native_vector_recorded_touch_adopts_and_replays_the_actual_delivered_frames() {
+    verify_native_vector_take(false);
 }
 
 #[test]
-fn native_fm4_recorded_touch_replays_through_a_source_effect() {
-    verify_native_fm4_take(true);
+fn native_vector_recorded_touch_replays_through_a_source_effect() {
+    verify_native_vector_take(true);
 }
 
-fn verify_native_fm4_take(with_source_effect: bool) {
+fn verify_native_vector_take(with_source_effect: bool) {
     use hex_audio::native_parameter_input::{Receipt, Target};
     use hex_engine::{NativeDeviceClass, NativeTransientValue};
     use hex_project::{
@@ -27,11 +27,11 @@ fn verify_native_fm4_take(with_source_effect: bool) {
 
     let _native = native_fixture();
     let files = Files::new();
-    let mut h = ResidentHarness::with_recovery(8192, files.0.join("fm4.hex-journal"));
+    let mut h = ResidentHarness::with_recovery(8192, files.0.join("vector.hex-journal"));
     h.next();
     let mut applied = h.applied(0).0;
     let receiver = with_source_effect.then(|| {
-        let wave = files.constant_wav("fm4-local.wav", 48_000, 8192, &[8192, -4096]);
+        let wave = files.constant_wav("vector-local.wav", 48_000, 8192, &[8192, -4096]);
         let imported = h.run(Request::Import(wave));
         applied = h.applied(applied).0;
         imported.state.project.tracks()[0].id()
@@ -50,7 +50,7 @@ fn verify_native_fm4_take(with_source_effect: bool) {
     .unwrap();
     let inserted = h.run(Request::Edit(Command::from(
         hex_project::TrackCommand::InsertTrackWithDevice {
-            name: "held fm4".into(),
+            name: "held vector".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
             state,
@@ -132,7 +132,7 @@ fn verify_native_fm4_take(with_source_effect: bool) {
         },
     )));
     applied = h.applied(applied).0;
-    let id = ParameterId::new(29).unwrap();
+    let id = ParameterId::new(2).unwrap();
     let kind = DeviceAutomationTarget::Parameter(id);
     let authored = with_source_effect.then(|| AutomationPoint {
         beat: BeatTime::ZERO,
@@ -205,7 +205,7 @@ fn verify_native_fm4_take(with_source_effect: bool) {
                 assert_eq!(block, [[0.0; 2]; 64]);
                 assert!(
                     Instant::now() < deadline,
-                    "FM4 receiver file remained buffered"
+                    "Vector receiver file remained buffered"
                 );
                 std::thread::yield_now();
             } else {
@@ -308,7 +308,7 @@ fn verify_native_fm4_take(with_source_effect: bool) {
         ..
     }) = h.audio.as_mut().unwrap().control.native_parameter_receipt()
     else {
-        panic!("delivered FM4 set")
+        panic!("delivered Vector set")
     };
     assert_eq!(
         send(
@@ -336,7 +336,7 @@ fn verify_native_fm4_take(with_source_effect: bool) {
         ..
     }) = h.audio.as_mut().unwrap().control.native_parameter_receipt()
     else {
-        panic!("delivered FM4 restoration")
+        panic!("delivered Vector restoration")
     };
     let mut restored_pcm = Vec::from(first_restored);
     for _ in 0..4 {
@@ -354,7 +354,7 @@ fn verify_native_fm4_take(with_source_effect: bool) {
             break event;
         }
         assert_eq!(progress, Progress::Pending);
-        assert!(Instant::now() < end, "FM4 take did not commit");
+        assert!(Instant::now() < end, "Vector take did not commit");
     };
     applied = h.applied(applied).0;
     let recorded = committed.state.project.device(device).unwrap();
@@ -363,8 +363,8 @@ fn verify_native_fm4_take(with_source_effect: bool) {
     assert!(lane.touch.is_empty());
     let map = committed.state.project.tempo_map();
     let at = |frame| lane.value_at(map.frame_to_beat(frame).unwrap()).unwrap();
-    assert_eq!(at(application.arrangement_frame).get(), 0.5);
-    assert_eq!(at(restoration.arrangement_frame - 1).get(), 0.5);
+    assert_eq!(at(application.arrangement_frame).get(), 0.0);
+    assert_eq!(at(restoration.arrangement_frame - 1).get(), 0.0);
     assert_eq!(
         at(restoration.arrangement_frame),
         at(application.arrangement_frame - 1)
@@ -378,7 +378,7 @@ fn verify_native_fm4_take(with_source_effect: bool) {
     applied = h.applied(applied).0;
     assert_eq!(h.run(Request::Redo).state.project, committed.state.project);
     h.applied(applied);
-    let path = files.0.join("fm4-touch.hex");
+    let path = files.0.join("vector-touch.hex");
     assert!(h.run(Request::SaveNew(path.clone())).save_complete);
     assert_eq!(hex_storage::load(&path).unwrap(), *committed.state.project);
     let old_output = h.audio.as_ref().unwrap().control.output_identity().unwrap();
@@ -404,6 +404,6 @@ fn verify_native_fm4_take(with_source_effect: bool) {
         .fold(0.0_f32, f32::max);
     assert!(
         error < 1.0e-6,
-        "reopened FM4 differs from actual recorded output: {error}"
+        "reopened Vector differs from actual recorded output: {error}"
     );
 }

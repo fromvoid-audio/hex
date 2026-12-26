@@ -105,12 +105,12 @@ fn host_metadata_has_no_provider_id_and_keeps_identity_across_native_provider_ch
 }
 
 #[test]
-fn receiving_fm4_exposes_granted_assignments_and_retires_unrouted_targets() {
+fn receiving_vector_exposes_granted_assignments_and_retires_unrouted_targets() {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "carrier assignment".into(),
+                name: "level assignment".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_engine::default_native_device_state_for_class(
@@ -134,7 +134,7 @@ fn receiving_fm4_exposes_granted_assignments_and_retires_unrouted_targets() {
     let source = editor.project().track(track).unwrap().source_id().unwrap();
     let before = editor.project().clone();
     let mut targets = Vec::new();
-    for id in [1, 2, 5, 8, 11, 29, 30, 31, 32, 33, 36] {
+    for id in [1, 2, 4, 5, 7, 8, 10, 11] {
         let entry = Entry::read(
             editor.project(),
             4,
@@ -147,8 +147,8 @@ fn receiving_fm4_exposes_granted_assignments_and_retires_unrouted_targets() {
         assert!(entry.target.current(editor.project(), 5).is_none());
         targets.push(entry.target);
     }
-    // Diagonal self-modulation edges would create a cycle and remain excluded.
-    for id in [13, 18, 23, 28] {
+    // Fixed routing edges, phases and carriers are not automated.
+    for id in [3, 13, 14, 29] {
         assert!(
             Entry::read(
                 editor.project(),

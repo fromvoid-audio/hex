@@ -33,7 +33,9 @@ fn arrangement_catalog_pointer_drop_captures_target_and_preview_without_selectio
             visual.run_until_parked();
             let source = visual
                 .debug_bounds(match class {
-                    NativeDeviceClass::Instrument => "browser-device-instrument-hex.instrument.operator",
+                    NativeDeviceClass::Instrument => {
+                        "browser-device-instrument-hex.instrument.operator"
+                    }
                     NativeDeviceClass::Effect => "browser-device-effect-hex.utility",
                     NativeDeviceClass::MidiProcessor => unreachable!("midi processor not tested"),
                 })
@@ -387,7 +389,9 @@ fn arrangement_header_column_device_drops_insert_tracks_and_preview_like_the_gri
             visual.run_until_parked();
             let source = visual
                 .debug_bounds(match class {
-                    NativeDeviceClass::Instrument => "browser-device-instrument-hex.instrument.operator",
+                    NativeDeviceClass::Instrument => {
+                        "browser-device-instrument-hex.instrument.operator"
+                    }
                     NativeDeviceClass::Effect => "browser-device-effect-hex.utility",
                     NativeDeviceClass::MidiProcessor => unreachable!("midi processor not tested"),
                 })

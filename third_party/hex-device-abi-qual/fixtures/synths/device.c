@@ -248,7 +248,7 @@ int32_t hex_device_abi_v1_entry(uint32_t version, HexAbiVtableV1 *out) {
 }
 
 #if PREPARE
-extern Synth *synth_prepare(const uint8_t (*)[128], uint32_t, const float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, uint32_t *, const double (*)[128], const HexAbiPressureRoute *);
+extern Synth *synth_prepare(const uint8_t (*)[128], uint32_t, const float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, uint32_t *, const double (*)[128]);
 int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t count, uint32_t *timing) {
     Instance *s = instance;
     if (!s || !values || count > HEX_PACKAGE_ABI_WIDE_PARAMS || !timing) return HEX_ABI_INVALID_ARG;
@@ -259,7 +259,7 @@ int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t 
     }
     float bank[HEX_PACKAGE_ABI_WIDE_PARAMS] = {0};
     memcpy(bank, values, count * sizeof(*values));
-    Synth *next = synth_prepare(&source_id, s->rate, &bank, count, &timing[1], &s->hz, &s->pressure);
+    Synth *next = synth_prepare(&source_id, s->rate, &bank, count, &timing[1], &s->hz);
     if (!next) return HEX_ABI_INVALID_ARG;
 #if STATEFUL
     if (s->setup_len && !synth_restore(next, &s->setup, s->setup_len)) {

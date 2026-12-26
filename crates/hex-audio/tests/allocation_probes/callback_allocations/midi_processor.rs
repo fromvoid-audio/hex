@@ -690,7 +690,7 @@ fn canonical_random_midi_processor_seeded_live_edit_and_bypass_allocate_nothing_
 }
 
 #[test]
-fn bounded_control_change_remapping_and_fm4_consumption_allocate_nothing_on_callback() {
+fn bounded_control_change_remapping_and_vector_consumption_allocate_nothing_on_callback() {
     use hex_lattice::conformance::midi_cc_remap::PreparedCcRemapMidiProcessor;
     use hex_project::{MidiLaneKind, MidiLanePoint};
 

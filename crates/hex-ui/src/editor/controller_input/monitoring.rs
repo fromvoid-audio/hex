@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn mpe_wire_ingress_routes_per_note_expression_to_host_pcm_and_retires_held_notes_on_cancel() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-        let fm4_state = hex_engine::default_native_device_state_for_class(
+        let vector_state = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
             hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
         )
@@ -312,7 +312,7 @@ mod tests {
                     name: "mpe".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: fm4_state,
+                    state: vector_state,
                 },
             ))
             .unwrap()

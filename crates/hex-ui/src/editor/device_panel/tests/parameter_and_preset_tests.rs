@@ -885,38 +885,16 @@ fn modulation_panel_maps_continuous_and_discrete_eq_controls_without_editing_aut
 }
 
 #[gpui::test]
-fn modulation_panel_maps_all_fm4_carriers_through_the_scrolled_instrument_body(
-    cx: &mut TestAppContext,
-) {
-    exercise_fm4_modulation_mapper(cx, Fm4MappingFixture::Carriers);
+fn modulation_panel_maps_vector_note_counter_and_edits_its_settings(cx: &mut TestAppContext) {
+    exercise_vector_source(cx, VectorSourceFixture::Counter);
 }
 
 #[gpui::test]
-fn modulation_panel_maps_unipolar_fm4_pressure_to_one_carrier(cx: &mut TestAppContext) {
-    exercise_fm4_modulation_mapper(cx, Fm4MappingFixture::Pressure);
+fn modulation_panel_maps_vector_ramp_and_edits_all_controls(cx: &mut TestAppContext) {
+    exercise_vector_source(cx, VectorSourceFixture::Ramp);
 }
 
 #[gpui::test]
-fn modulation_panel_maps_fm4_oscillator_levels(cx: &mut TestAppContext) {
-    exercise_fm4_modulation_mapper(cx, Fm4MappingFixture::OscillatorLevels);
-}
-
-#[gpui::test]
-fn modulation_panel_maps_fm4_note_counter_and_edits_its_settings(cx: &mut TestAppContext) {
-    exercise_fm4_modulation_mapper(cx, Fm4MappingFixture::Counter);
-}
-
-#[gpui::test]
-fn modulation_panel_maps_fm4_ramp_and_edits_all_controls(cx: &mut TestAppContext) {
-    exercise_fm4_modulation_mapper(cx, Fm4MappingFixture::Ramp);
-}
-
-#[gpui::test]
-fn modulation_panel_maps_all_four_fm4_oscillator_phases(cx: &mut TestAppContext) {
-    exercise_fm4_modulation_mapper(cx, Fm4MappingFixture::OscillatorPhases);
-}
-
-#[gpui::test]
-fn modulation_panel_maps_fm4_ahd_release_and_edits_all_controls(cx: &mut TestAppContext) {
-    exercise_fm4_modulation_mapper(cx, Fm4MappingFixture::AhdRelease);
+fn modulation_panel_maps_vector_ahd_release_and_edits_all_controls(cx: &mut TestAppContext) {
+    exercise_vector_source(cx, VectorSourceFixture::AhdRelease);
 }

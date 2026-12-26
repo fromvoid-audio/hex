@@ -282,12 +282,12 @@ fn overlapping_note_expression_edit_uses_receipt_across_delayed_ack_and_produces
         assert_eq!(&v.state.as_ref().unwrap().project, &before_bad);
     });
 
-    // 8. Independent playback PCM: two same-pitch (pitch 60) notes on two FM4 tracks edited to
+    // 8. Independent playback PCM: two same-pitch (pitch 60) notes on two Vector tracks edited to
     //    distinct per-note pitch offsets (+700 vs -500 cents) produce measurably different PCM!
-    let render_fm4_with_pitch_offset = |cents: i16| -> Vec<[f32; 2]> {
+    let render_vector_with_pitch_offset = |cents: i16| -> Vec<[f32; 2]> {
         let mut proj_ed =
             hex_project::Editor::new(hex_project::Project::new(8_000).unwrap(), 8).unwrap();
-        let fm4_state = hex_engine::default_native_device_state_for_class(
+        let vector_state = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
             hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
         )
@@ -295,10 +295,10 @@ fn overlapping_note_expression_edit_uses_receipt_across_delayed_ack_and_produces
         let Created::Track(t) = proj_ed
             .execute(Command::from(
                 hex_project::TrackCommand::InsertTrackWithDevice {
-                    name: "fm4".into(),
+                    name: "vector".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: fm4_state,
+                    state: vector_state,
                 },
             ))
             .unwrap()
@@ -357,8 +357,8 @@ fn overlapping_note_expression_edit_uses_receipt_across_delayed_ack_and_produces
         pb.render(&mut pcm).unwrap();
         pcm
     };
-    let pcm_up = render_fm4_with_pitch_offset(700);
-    let pcm_down = render_fm4_with_pitch_offset(-500);
+    let pcm_up = render_vector_with_pitch_offset(700);
+    let pcm_down = render_vector_with_pitch_offset(-500);
     let max_diff = pcm_up
         .iter()
         .zip(pcm_down.iter())

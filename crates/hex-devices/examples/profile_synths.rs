@@ -6,12 +6,10 @@
 use hex_devices::wavetable::{WAVETABLE_DEFINITION, WavetableInterpolation, WavetableState};
 use hex_lattice::{
     BorrowedDeviceResources, DevicePreparationContext, DeviceResourceIdentity, DeviceResourcePcm,
-    DeviceResourceView, MutableInstrumentRuntime,
-    NativeInstrumentDefinition, NativeInstrumentEvent, StereoFrame, TuningTable,
+    DeviceResourceView, MutableInstrumentRuntime, NativeInstrumentDefinition,
+    NativeInstrumentEvent, StereoFrame, TuningTable,
 };
-use hex_lattice_contract::{
-    DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot,
-};
+use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
 use std::f64::consts::TAU;
 use std::hint::black_box;
 use std::time::{Duration, Instant};

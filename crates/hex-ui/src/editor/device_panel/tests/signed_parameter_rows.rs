@@ -16,7 +16,6 @@ macro_rules! panel {
 panel!(filter_delay, Effect);
 panel!(multiband_dynamics, Effect);
 panel!(sine, Instrument);
-panel!(fm4, Instrument);
 panel!(wavetable, Instrument);
 
 fn exercise(cx: &mut TestAppContext, name: &str, class: NativeDeviceClass) {
@@ -120,7 +119,7 @@ fn exercise(cx: &mut TestAppContext, name: &str, class: NativeDeviceClass) {
         let registry = hex_devices::native_instrument_registry().unwrap();
         let pitch = |id| registry.definition(id).unwrap().supports_per_note_pitch();
         assert_eq!(pitch(package), pitch(stock));
-        if matches!(name, "fm4" | "wavetable") {
+        if name == "wavetable" {
             let installed = registry.definition(package).unwrap();
             let builtin = registry.definition(stock).unwrap();
             let base = installed.default_state().unwrap();

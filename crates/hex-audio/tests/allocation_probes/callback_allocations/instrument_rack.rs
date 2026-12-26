@@ -48,7 +48,7 @@ fn two_branch_shared_source_instrument_rack_allocates_nothing_on_callback() {
         ParameterValue::Float(0.005),
     )
     .unwrap();
-    let fm4 = default_native_device_state_for_class(
+    let vector = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
         hex_devices::operator_state::OPERATOR_TYPE_ID,
     )
@@ -72,7 +72,7 @@ fn two_branch_shared_source_instrument_rack_allocates_nothing_on_callback() {
                 gain: 0.4,
                 bypassed: false,
                 zone: hex_lattice::instrument_rack::InstrumentRackZone::default(),
-                state: Some(fm4),
+                state: Some(vector),
             },
         ],
     }
@@ -258,7 +258,7 @@ fn zoned_crossfade_instrument_rack_and_live_zone_edit_allocate_nothing_on_callba
         ParameterValue::Float(0.005),
     )
     .unwrap();
-    let fm4 = default_native_device_state_for_class(
+    let vector = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
         hex_devices::operator_state::OPERATOR_TYPE_ID,
     )
@@ -302,7 +302,7 @@ fn zoned_crossfade_instrument_rack_and_live_zone_edit_allocate_nothing_on_callba
                 gain: 0.4,
                 bypassed: false,
                 zone: zone_fade_b,
-                state: Some(fm4),
+                state: Some(vector),
             },
         ],
     };
@@ -466,7 +466,7 @@ fn nested_two_level_shared_source_instrument_rack_allocates_nothing_on_callback(
         ParameterValue::Float(0.005),
     )
     .unwrap();
-    let fm4 = default_native_device_state_for_class(
+    let vector = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
         hex_devices::operator_state::OPERATOR_TYPE_ID,
     )
@@ -491,7 +491,7 @@ fn nested_two_level_shared_source_instrument_rack_allocates_nothing_on_callback(
                     gain: 1.0,
                     bypassed: false,
                     zone: inner_b1_zone,
-                    state: Some(fm4.clone()),
+                    state: Some(vector.clone()),
                 },
             ],
         };

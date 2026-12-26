@@ -784,7 +784,7 @@ mod tests {
         else {
             panic!("midi track")
         };
-        let fm4 = hex_engine::default_native_device_state_for_class(
+        let vector = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
             hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
         )
@@ -793,7 +793,7 @@ mod tests {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track: midi_track,
-                    state: fm4,
+                    state: vector,
                 },
             ))
             .unwrap();
@@ -1122,7 +1122,7 @@ mod tests {
         });
         // Insert Operator instrument via Service so worker + audio graph stay canonical.
         editor.update(cx, |view, _| {
-            let fm4 = hex_engine::default_native_device_state_for_class(
+            let vector = hex_engine::default_native_device_state_for_class(
                 hex_engine::NativeDeviceClass::Instrument,
                 hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
             )
@@ -1131,7 +1131,7 @@ mod tests {
                 view.enqueue(hex_session::service::Request::Edit(Command::from(
                     hex_project::DeviceCommand::InsertInstrument {
                         track: midi_track,
-                        state: fm4,
+                        state: vector,
                     }
                 ),))
             );
@@ -1563,7 +1563,7 @@ mod tests {
             view.state.as_ref().unwrap().project.tracks()[0].id()
         });
         editor.update(cx, |view, _| {
-            let fm4 = hex_engine::default_native_device_state_for_class(
+            let vector = hex_engine::default_native_device_state_for_class(
                 hex_engine::NativeDeviceClass::Instrument,
                 hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
             )
@@ -1572,7 +1572,7 @@ mod tests {
                 view.enqueue(hex_session::service::Request::Edit(Command::from(
                     hex_project::DeviceCommand::InsertInstrument {
                         track: midi_track,
-                        state: fm4,
+                        state: vector,
                     }
                 )))
             );
