@@ -17,27 +17,42 @@ const SNAP: ParameterId = ParameterId::from_static(11);
 const DECAY: ParameterId = ParameterId::from_static(12);
 const PREVIEW_MS: f64 = 150.;
 
+#[derive(Debug, PartialEq)]
+struct Resonance {
+    pitch: String,
+    points: [[f32; 2]; 241],
+}
+
 /// Free decay of the resonator before saturation and gain. Like the processor,
 /// interpolate in Hz toward the nearest equal-tempered note. A fixed scale
 /// keeps pitch and the 60 dB decay time comparable even with Bass at zero.
-fn resonance(tune: f32, snap: f32, decay: f32) -> [[f32; 2]; 241] {
+fn resonance(tune: f32, snap: f32, decay: f32) -> Resonance {
     let tune = f64::from(tune);
     let note = (12. * (tune / 440.).log2()).round();
-    let hz = tune + (440. * (note / 12.).exp2() - tune) * f64::from(snap) / 100.;
-    std::array::from_fn(|i| {
+    let target = 440. * (note / 12.).exp2();
+    let hz = tune + (target - tune) * f64::from(snap) / 100.;
+    let pitch = note_name((69. + note) as u8);
+    let cents = (1200. * (hz / target).log2()).round() as i32;
+    let pitch = if cents == 0 {
+        pitch
+    } else {
+        format!("{pitch} {cents:+}c")
+    };
+    let points = std::array::from_fn(|i| {
         let x = i as f64 / 240.;
         let ms = x * PREVIEW_MS;
         let level = 10_f64.powf(-3. * ms / f64::from(decay));
         let wave = (std::f64::consts::TAU * hz * ms / 1000.).cos();
         [x as f32, (0.5 + 0.46 * level * wave) as f32]
-    })
+    });
+    Resonance { pitch, points }
 }
 
 fn displayed_resonance(
     view: &mut EditorView,
     device: DeviceId,
     metadata: &NativeDeviceView,
-) -> Option<[[f32; 2]; 241]> {
+) -> Option<Resonance> {
     let mut value = |parameter| {
         let row = metadata
             .parameters
@@ -65,8 +80,14 @@ fn bass_preview(
         [TUNE, SNAP, DECAY],
     )
     .unwrap_or_else(|| active.color(theme::PaletteRole::WarmAccent));
-    let plot = displayed_resonance(view, device, metadata)
-        .and_then(|points| hex_widgets::curve_plot(points, style, CurvePlotGrid::Centered));
+    let (pitch, plot) = displayed_resonance(view, device, metadata)
+        .map(|p| {
+            (
+                p.pitch,
+                hex_widgets::curve_plot(p.points, style, CurvePlotGrid::Centered),
+            )
+        })
+        .unwrap_or_default();
     div()
         .flex()
         .flex_col()
@@ -78,6 +99,7 @@ fn bass_preview(
                 .justify_between()
                 .text_color(rgb(style.accent))
                 .child(theme::text("bass preview"))
+                .child(div().text_color(rgb(style.text)).child(theme::text(pitch)))
                 .child(
                     div()
                         .text_color(rgb(style.muted))
@@ -231,9 +253,13 @@ mod tests {
     #[test]
     fn preview_shows_pitch_snap_and_the_resonator_decay_time() {
         // 54 Hz is nearest to A at 55 Hz, so half snap should show 54.5 Hz.
+        assert_eq!(resonance(54., 0., 300.).pitch, "a0 -32c");
+        assert_eq!(resonance(54., 50., 300.).pitch, "a0 -16c");
+        assert_eq!(resonance(54., 100., 300.).pitch, "a0");
+        assert_eq!(resonance(55.5, 0., 300.).pitch, "a0 +16c");
         assert_eq!(resonance(54., 50., 300.), resonance(54.5, 0., 300.));
         assert_eq!(resonance(54., 100., 300.), resonance(55., 0., 300.));
-        let trace = resonance(40., 0., 150.);
+        let trace = resonance(40., 0., 150.).points;
         // Six cycles at 40 Hz in 150 ms. At T60 only 1/1000 of the peak remains.
         assert!((trace[20][1] - (0.5 - 0.46 * 10_f32.powf(-0.25))).abs() < 1e-6);
         assert!((trace[240][1] - 0.50046).abs() < 1e-6);
