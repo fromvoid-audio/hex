@@ -294,6 +294,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
 - each track plays one clip at a time. launched clips replace that track's arrangement until you click **↩** in the console toolbar, which returns every track.
+- right-click a scene and choose **next scene after 4 bars**, or another length, to launch the row below it automatically. the row shows ↓ and the number of bars. launching something else, stopping or turning the rule off cancels it. a new length counts from the scene's next launch.
 - drag a scene's name to move the row, or press `command+option+up` and `command+option+down`.
 
 ## between console and arrangement
