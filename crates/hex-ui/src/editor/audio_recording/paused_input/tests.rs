@@ -51,7 +51,7 @@ fn start_fixture_monitor(
         assert!(view.recording.audio.software_monitor);
     });
     let mut block = [[0.0; 2]; 64];
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.editor.update(cx, |view, cx| {
             view.tick(cx);
@@ -105,7 +105,7 @@ fn monitor_after_equivalent_comparison(
         }));
         state
     });
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         let changed = fixture.editor.update(cx, |view, cx| {
             view.tick(cx);
@@ -236,7 +236,7 @@ fn stopped_software_monitor_reaches_the_armed_track_and_holds_record_until_retir
         view.toggle_audio_recording();
         assert!(view.recording.audio.record_after_monitor.is_none());
     });
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.backend.render(&mut block).unwrap();
         let finished = fixture.editor.update(cx, |view, _| {
@@ -261,7 +261,7 @@ fn stopped_monitor_off_drains_buffered_main_effect_audio(cx: &mut TestAppContext
     let mut block = [[0.0; 2]; 64];
     fixture.backend.render(&mut block).unwrap();
     assert!(block.iter().any(|frame| frame[0] > 0.0));
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.backend.render(&mut block).unwrap();
         let finished = fixture.editor.update(cx, |view, _| {
@@ -308,7 +308,7 @@ fn stopped_monitor_keeps_its_tail_during_an_inheriting_edit(cx: &mut TestAppCont
             ..before
         }
     });
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     let mut block = [[0.0; 2]; 64];
     loop {
         let pending = fixture.editor.update(cx, |view, cx| {
@@ -367,7 +367,7 @@ fn failed_stopped_monitor_stays_closed_after_returning_its_endpoints(cx: &mut Te
     fixture.editor.update(cx, |view, _| {
         view.recording.audio.paused_input.fixture_input = Some(receive);
     });
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         let finished = fixture.editor.update(cx, |view, cx| {

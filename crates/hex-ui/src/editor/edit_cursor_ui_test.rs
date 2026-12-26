@@ -4522,7 +4522,7 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
             ),))
         );
     });
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     let clip = loop {
         render(&mut fixture, &mut visual);
         let ready = editor.read_with(&visual, |view, _| {
@@ -4681,7 +4681,7 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
     //    and mode switch cancel RulerPlace and restore prior state without stopping playback.
     visual.simulate_keystrokes("space");
     // The worker can admit playback after the first rendered block.
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         render(&mut fixture, &mut visual);
         if editor.read_with(&visual, |view, _| {
@@ -4980,7 +4980,7 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
     editor.read_with(&visual, |view, _| {
         assert!(!view.timeline_nav.locators.naming())
     });
-    let rename_deadline = Instant::now() + Duration::from_secs(2);
+    let rename_deadline = crate::test_wait::hang_deadline();
     while editor.read_with(&visual, |view, _| view.edit_pending()) {
         assert!(Instant::now() < rename_deadline, "locator rename timed out");
         render(&mut fixture, &mut visual);

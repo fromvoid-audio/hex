@@ -175,6 +175,42 @@ fn keyboard_node_cycle_handles_coincident_nodes_and_empty_graphs() {
 }
 
 #[gpui::test]
+fn center_fill_shades_only_the_area_between_the_curve_and_midline(cx: &mut gpui::TestAppContext) {
+    let handle = cx.add_window(|_, cx| {
+        let mut graph = ResponseGraph::new(cx, "response", crate::tests::STYLE);
+        graph
+            .set_axes(Some(ResponseGraphAxes::default()), cx)
+            .unwrap();
+        graph.set_model(model(), crate::tests::STYLE, cx).unwrap();
+        graph
+    });
+    let mut visual = gpui::VisualTestContext::from_window(*handle, cx);
+    visual.simulate_resize(size(px(384.), px(188.)));
+    visual.run_until_parked();
+    assert!(visual.rendered_path_triangles("response-plot").is_empty());
+    let graph = handle.entity(cx).unwrap();
+    graph.update(&mut visual, |graph, cx| graph.set_center_fill(true, cx));
+    visual.run_until_parked();
+    let plot = visual.debug_bounds("response-plot").unwrap();
+    let mesh = visual.rendered_path_triangles("response-plot");
+    // Two cuts and one boost, each bounded by the diagonal and the center line.
+    let area: f64 = mesh
+        .iter()
+        .map(|triangle| {
+            let [a, b, c] = triangle.vertices;
+            let x = |p: gpui::Point<gpui::ScaledPixels>| f64::from(p.x);
+            let y = |p: gpui::Point<gpui::ScaledPixels>| f64::from(p.y);
+            ((x(b) - x(a)) * (y(c) - y(a)) - (x(c) - x(a)) * (y(b) - y(a))).abs() / 2.
+        })
+        .sum();
+    let scale = visual.update(|window, _| window.scale_factor());
+    let size = plot.size.scale(scale);
+    let ratio = area / (f64::from(size.width) * f64::from(size.height));
+    assert!((ratio - 0.25).abs() < 0.001, "shaded fraction {ratio}");
+    assert!(paint::build_center_fill(plot, &[[0., 0.5], [1., 0.5]]).is_none());
+}
+
+#[gpui::test]
 fn set_analyzers_reuses_cached_static_paths_and_rebuilds_on_curve_or_size_change(
     cx: &mut gpui::TestAppContext,
 ) {
