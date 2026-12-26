@@ -238,6 +238,14 @@ pub(in crate::editor::device_panel) fn render_body(
         .collect();
     let highlight = super::super::modulators::affected_color(active_theme);
     if let Some(model) = model {
+        // The EQ axis can stop below the master spectrum's upper frequency.
+        let x = |hz: u16| axes::x(f32::from(hz), sample_rate);
+        let passbands = view
+            .spectrum_monitor_band()
+            .unwrap_or_default()
+            .ranges()
+            .map(|(low, high)| [low.map_or(0.0, x), high.map_or(1.0, x)])
+            .collect();
         let policies = node_policies(&model.nodes, nodes_editable);
         entity.update(cx, |graph, cx| {
             graph.set_highlighted_nodes(highlighted, highlight, cx);
@@ -253,6 +261,7 @@ pub(in crate::editor::device_panel) fn render_body(
                 cx,
             );
             let _ = graph.set_axes(Some(axes::frequency_axes(sample_rate)), cx);
+            let _ = graph.set_listening_ranges(passbands, cx);
             let _ = graph.set_analyzer_style(theme::device_analyzer_style(active_theme), cx);
             let _ = graph.set_scroll_nodes(scroll_nodes, slope_nodes, cx);
             let _ = graph.set_relative_command_y_nodes(relative_command_y_nodes, cx);
