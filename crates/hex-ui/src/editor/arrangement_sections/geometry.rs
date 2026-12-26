@@ -151,6 +151,11 @@ impl EditorView {
             clicked,
         )
     }
+    /// Whether a press at this point resizes a scene.
+    pub(in crate::editor) fn section_edge_hovered(&self, x: f32, y: f32) -> bool {
+        self.section_edge_hit(x, y).is_some()
+    }
+
     pub(super) fn section_edge_hit(&self, x: f32, y: f32) -> Option<SectionEdge> {
         self.section_edge_hit_in(x, y, self.section_layout()?)
     }
