@@ -48,6 +48,7 @@ pub mod filter;
 pub mod filter_delay;
 pub mod fm;
 pub mod gate;
+pub mod grain_echo;
 pub mod kiln;
 pub mod limiter;
 pub mod midi_arpeggiator;
@@ -98,7 +99,7 @@ pub use installed::{
     publish_template_on_control,
 };
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 27] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = [
     &utility::UTILITY_DEFINITION,
     &eq::EQ_DEFINITION,
     &eq_three::EQ_THREE_DEFINITION,
@@ -123,6 +124,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 27] = 
     &shifter::SHIFTER_DEFINITION,
     &multiband_dynamics::MULTIBAND_DYNAMICS_DEFINITION,
     &filter_delay::FILTER_DELAY_DEFINITION,
+    &grain_echo::DEFINITION,
     &external_audio_effect::EXTERNAL_AUDIO_EFFECT_DEFINITION,
     &kiln::KILN_DEFINITION,
     &container::DEFINITION,

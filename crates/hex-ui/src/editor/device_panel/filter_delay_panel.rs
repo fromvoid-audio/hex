@@ -3,6 +3,10 @@ use super::*;
 use hex_devices::filter_delay::parameter::*;
 use numeric_display::NumericDisplayCodec as Codec;
 
+mod display;
+
+pub(super) const FRAME_WIDTH: f32 = 540.;
+
 pub(super) fn render_body(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -13,6 +17,7 @@ pub(super) fn render_body(
     const TAP_WIDTH: f32 = 70.;
     let active = theme::ActiveTheme::get(cx);
     let style = theme::device_style(active, theme::DeviceStyleRole::Layout);
+    let display = display::render(view, cx, device, metadata);
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
         type_id: metadata.type_id,
@@ -43,7 +48,10 @@ pub(super) fn render_body(
         [(L_ON, "left"), (C_ON, "l+r"), (R_ON, "right")]
             .map(|(id, label)| control(id, CompactButton, Some(label), None).w(px(TAP_WIDTH))),
     );
-    let mut body = crate::device_composition::body(active)
+    let mut body = div()
+        .flex()
+        .w(px(278.))
+        .h_full()
         .flex_col()
         .justify_between()
         .gap(px(2.))
@@ -88,12 +96,17 @@ pub(super) fn render_body(
                 .children(ids.map(|id| control(id, kind, None, Some(codec)).w(px(TAP_WIDTH)))),
         );
     }
-    body.child(
+    let controls = body.child(
         row("dry")
             .child(control(DRY_DB, BipolarSlider, None, Some(Codec::Unscaled(" db"))).flex_1()),
-    )
-    .id(ElementId::Name(
-        format!("device-body-{}", device.value()).into(),
-    ))
-    .debug_selector(move || format!("device-body-{}", device.value()))
+    );
+    crate::device_composition::body(active)
+        .min_w(px(FRAME_WIDTH))
+        .gap(px(8.))
+        .child(controls)
+        .child(display)
+        .id(ElementId::Name(
+            format!("device-body-{}", device.value()).into(),
+        ))
+        .debug_selector(move || format!("device-body-{}", device.value()))
 }

@@ -16,6 +16,14 @@ fn three_taps_fit_and_edit_independently(cx: &mut TestAppContext) {
             .unwrap_or_else(|| panic!("missing {name}"))
     };
     let body = bounds(format!("device-body-{}", device.value()));
+    let echoes = bounds(format!("filter-delay-echoes-{}", device.value()));
+    let bands = bounds(format!("filter-delay-bands-{}", device.value()));
+    assert!(echoes.bottom() <= bands.top());
+    for plot in [echoes, bands] {
+        assert!(plot.left() >= body.left() && plot.right() <= body.right());
+        assert!(plot.top() >= body.top() && plot.bottom() <= body.bottom());
+        assert!(plot.size.width >= px(180.) && plot.size.height >= px(60.));
+    }
     let mut fields = Vec::new();
     for id in 1..=22 {
         let field = bounds(format!("device-{}-parameter-{id}", device.value()));
@@ -31,6 +39,7 @@ fn three_taps_fit_and_edit_independently(cx: &mut TestAppContext) {
             "control {id} overlaps"
         );
         fields.push(field);
+        assert!(!field.intersects(&echoes) && !field.intersects(&bands));
     }
     for row in 1..=7 {
         let [left, sum, right] = [row, row + 7, row + 14].map(|i| fields[i]);
@@ -63,6 +72,19 @@ fn three_taps_fit_and_edit_independently(cx: &mut TestAppContext) {
         (DRY_DB, "-3 db", -3.),
     ] {
         enter_typed_value(&mut visual, device, id, text);
+        editor.read_with(cx, |view, app| {
+            let key = ParameterKey {
+                device,
+                parameter: id,
+            };
+            let ParameterControl::Float { entity, .. } = &view.device_panel.controls[&key] else {
+                panic!("expected numeric control")
+            };
+            assert!(
+                entity.read(app).is_editing(),
+                "could not focus {id:?} in {body:?}"
+            );
+        });
         visual.simulate_keystrokes("enter");
         pump_until(&editor, cx, |view| {
             parameter_value(view.state.as_ref().unwrap(), track, device, id)
