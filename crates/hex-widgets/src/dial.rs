@@ -63,6 +63,7 @@ pub(crate) struct DialValue {
     position: f32,
     origin: f32,
     layout: DialLayout,
+    rim_marker: bool,
 }
 
 impl DialValue {
@@ -70,12 +71,19 @@ impl DialValue {
         Self {
             position,
             layout,
+            rim_marker: false,
             origin: if scale == NumericScale::Bipolar {
                 0.5
             } else {
                 0.0
             },
         }
+    }
+
+    /// Keep the center free for a graphic inside the rail.
+    pub(crate) fn with_rim_marker(mut self) -> Self {
+        self.rim_marker = true;
+        self
     }
 
     fn angle(self, position: f32) -> f32 {
@@ -146,8 +154,13 @@ pub(crate) fn paint_dial(
         }
     }
     let mut needle = PathBuilder::stroke(px(1.5));
-    needle.move_to(polar(value.angle(value.position), radius * 0.12));
-    needle.line_to(polar(value.angle(value.position), radius * 0.85));
+    let (inner, outer) = if value.rim_marker {
+        (radius - 6.5, radius + 1.0)
+    } else {
+        (radius * 0.12, radius * 0.85)
+    };
+    needle.move_to(polar(value.angle(value.position), inner));
+    needle.line_to(polar(value.angle(value.position), outer));
     if let Ok(path) = needle.build() {
         window.paint_path(path, rgb(if enabled { style.text } else { style.muted }));
     }
