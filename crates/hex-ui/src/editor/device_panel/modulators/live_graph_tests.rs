@@ -424,6 +424,9 @@ macro_rules! effect_displays {
 }
 
 effect_displays! {
+    fray_width_moves_the_band: hex_devices::erosion::EROSION_TYPE_ID, hex_devices::erosion::parameter::WIDTH, 1;
+    phaser_center_moves_the_sweep: hex_devices::phaser_flanger::PHASER_FLANGER_TYPE_ID, hex_devices::phaser_flanger::parameter::CENTER_FREQ, 1;
+    three_band_mid_moves_the_marker: hex_devices::eq_three::EQ_THREE_TYPE_ID, hex_devices::eq_three::parameter::MID_FREQ, 1;
     filter_delay_repeats_follow: hex_devices::filter_delay::FILTER_DELAY_TYPE_ID, hex_devices::filter_delay::parameter::L_TIME_MS, 1;
     filter_delay_band_follows: hex_devices::filter_delay::FILTER_DELAY_TYPE_ID, hex_devices::filter_delay::parameter::R_FILTER_FREQ, 1;
     saturator_curve_follows: hex_devices::saturator::SATURATOR_TYPE_ID, ParameterId::from_static(1), 1;

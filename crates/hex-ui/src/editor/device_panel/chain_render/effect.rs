@@ -419,7 +419,7 @@ pub(in crate::editor::device_panel) fn effect_body(
     } else if panel.as_str() == Ok("hex.rattle") {
         rattle_panel::render_body(view, cx, device, device_view)
     } else if peak_panel::supports(device_view.type_id) {
-        peak_panel::render_body(view, cx, device.id(), device_view)
+        peak_panel::render_body(view, cx, device.id(), device_view, owner)
     } else if panel.as_str() == Ok("hex.filter") {
         filter_panel::render_body(view, cx, device, device_view, owner)
     } else if panel.as_str() == Ok("hex.gate") {

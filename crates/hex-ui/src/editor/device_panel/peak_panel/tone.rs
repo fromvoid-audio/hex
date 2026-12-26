@@ -9,6 +9,7 @@ pub(super) fn render(
     device: DeviceId,
     metadata: &NativeDeviceView,
     panel: DeviceTypeId,
+    spectrum: Option<Div>,
 ) -> Stateful<Div> {
     use ControlPresentation::{CenteredCompactDial as Dial, CompactButton, Standard, WideSegments};
     let active = theme::ActiveTheme::get(cx);
@@ -66,27 +67,36 @@ pub(super) fn render(
         let main = column()
             .w(px(236.))
             .h_full()
-            .py(px(4.))
+            .children(spectrum)
             .child(shape)
-            .children(scope)
             .child(bands);
-        let tuning = column().justify_center().w_full().h(px(76.)).gap(px(5.));
-        let tuning = if split {
-            tuning
-                .child(row().children(
-                    [FREQ_LOW, FREQ_HIGH].map(|id| control(id, Dial, None, Some(Codec::Hertz))),
-                ))
-                .child(control(SLOPE, segments, None, None).w(px(136.)))
+        let mut tuning = row();
+        if split {
+            for id in [FREQ_LOW, FREQ_HIGH] {
+                tuning = tuning.child(control(id, Dial, None, Some(Codec::Hertz)));
+            }
         } else {
-            tuning.child(control(MID_FREQ, Dial, None, Some(Codec::Hertz)))
-        };
-        let side = section()
-            .w(px(150.))
-            .h_full()
-            .py(px(6.))
-            .child(tuning)
+            tuning = tuning.child(control(MID_FREQ, Dial, None, Some(Codec::Hertz)));
+        }
+        let tuning = tuning.child(control(OUTPUT_GAIN, Dial, Some("output"), db));
+        let switches = row()
             .child(control(HIGH_PASS, Standard, None, None))
-            .child(control(OUTPUT_GAIN, Dial, Some("output"), db));
+            .when(split, |row| {
+                row.child(control(SLOPE, segments, None, None).w(px(120.)))
+            });
+        let side = column()
+            .w(px(236.))
+            .h_full()
+            .py(px(4.))
+            .children(scope)
+            .child(
+                section()
+                    .w_full()
+                    .py(px(4.))
+                    .gap(px(5.))
+                    .child(tuning)
+                    .child(switches),
+            );
         body.justify_around().child(main).child(side)
     } else {
         use hex_devices::redux::parameter::*;
