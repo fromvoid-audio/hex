@@ -2141,3 +2141,70 @@ fn console_clip_menu_switches_between_looping_and_playing_once(cx: &mut TestAppC
     history(&editor, cx, Request::Undo);
     assert!(!looping(cx));
 }
+
+#[gpui::test]
+fn console_clip_menu_picks_the_following_clip_and_its_passes(cx: &mut TestAppContext) {
+    use hex_project::{ClipFollowAction, ClipFollowTarget};
+    let (handle, editor, track, scene, _) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let add_scene = hex_project::ClipCommand::AddScene {
+        name: "second".into(),
+    };
+    history(&editor, cx, Request::Edit(Command::from(add_scene)));
+    let second = project(&editor, cx).scenes().last().unwrap().id();
+    for (scene, name) in [(scene, "phrase"), (second, "answer")] {
+        let create = hex_project::ClipCommand::CreateSessionMidiClip {
+            track,
+            scene,
+            name: name.into(),
+            source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
+        };
+        history(&editor, cx, Request::Edit(Command::from(create)));
+    }
+    let content = |cx: &mut TestAppContext, scene| {
+        let project = project(&editor, cx);
+        project.session_cell(track, scene).unwrap().clone()
+    };
+    let clip = content(cx, scene).clip_id().unwrap();
+    let answer = content(cx, second).clip_id().unwrap();
+    let badge: &'static str =
+        Box::leak(format!("console-clip-follow-{}", clip.value()).into_boxed_str());
+    let rule = |passes, target| Some(ClipFollowAction::new(passes, target).unwrap());
+    let named = ClipFollowTarget::Clip(answer);
+    let steps = [
+        ("answer · second", rule(1, named)),
+        ("after 2 passes", rule(2, named)),
+        ("next clip on the track", rule(2, ClipFollowTarget::Next)),
+        ("do not follow", None),
+    ];
+    for (label, expected) in steps {
+        visual.run_until_parked();
+        let cell = bounds(
+            &mut visual,
+            format!("console-cell-{}-{}", track.value(), scene.value()),
+        );
+        visual.simulate_mouse_down(cell.center(), MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(cell.center(), MouseButton::Right, Modifiers::default());
+        for label in ["follow with…", label] {
+            visual.run_until_parked();
+            let row = editor.read_with(cx, |view, _| {
+                let items = &view.interaction.context_menu.as_ref().unwrap().items;
+                let mut labels = items.iter().map(super::context_menu::context_item_label);
+                labels.position(|item| item.as_ref() == label).unwrap()
+            });
+            for _ in 0..row {
+                visual.simulate_keystrokes("down");
+            }
+            visual.simulate_keystrokes("enter");
+        }
+        receive_worker(&editor, cx);
+        visual.run_until_parked();
+        assert_eq!(content(cx, scene).follow_action(), expected, "{label}");
+        assert_eq!(visual.debug_bounds(badge).is_some(), expected.is_some());
+    }
+    history(&editor, cx, Request::Undo);
+    assert_eq!(
+        content(cx, scene).follow_action(),
+        rule(2, ClipFollowTarget::Next)
+    );
+}
