@@ -20,6 +20,114 @@ fn render(s: Settings) -> Vec<StereoFrame> {
 }
 
 #[test]
+fn band_mutes_remove_only_the_selected_taps_and_solo_overrides_them() {
+    let def = &KILN_DEFINITION;
+    let mut s = Settings::default();
+    s.0[6] = 0.3;
+    let solo = [1., 2., 3.].map(|tap| {
+        let mut single = s;
+        single.0[1] = tap;
+        render(single)
+    });
+    for mask in 0..8 {
+        let mut state = encode(s).unwrap();
+        for i in 0..3 {
+            state = def
+                .patch_parameter(
+                    &state,
+                    ParameterId::from_static(43 + i),
+                    ParameterValue::Bool(mask & (1 << i) != 0),
+                )
+                .expect("each band has a mute");
+        }
+        let mut muted = decode(&state).unwrap();
+        for (frame, output) in render(muted).into_iter().enumerate() {
+            for (ch, sample) in output.into_iter().enumerate() {
+                let expected: f32 = (0..3)
+                    .filter(|i| mask & (1 << i) == 0)
+                    .map(|i| solo[i][frame][ch])
+                    .sum();
+                assert!((sample - expected).abs() < 1e-6);
+            }
+        }
+        muted.0[1] = 2.;
+        assert_eq!(render(muted), solo[1]);
+        muted.0[1] = 0.;
+        for mode in 1..6 {
+            muted.0[0] = mode as f32;
+            let mut reference = s;
+            reference.0[0] = mode as f32;
+            assert_eq!(render(muted), render(reference));
+        }
+    }
+}
+
+#[test]
+fn v1_keeps_the_original_bank_and_starts_with_all_bands_audible() {
+    let def = &KILN_DEFINITION;
+    let mut bytes = def.default_state().unwrap().payload()[..42 * 4].to_vec();
+    bytes[4..8].copy_from_slice(&3_f32.to_le_bytes());
+    bytes[164..].copy_from_slice(&(-12_f32).to_le_bytes());
+    let legacy = NativeDeviceState::new(KILN_TYPE_ID, 1, bytes.clone()).unwrap();
+    let migrated = def.migrate_state(&legacy).unwrap();
+    assert_eq!(migrated.state_version(), 2);
+    assert_eq!(&migrated.payload()[..42 * 4], bytes);
+    assert_eq!(&migrated.payload()[42 * 4..], &[0; 12]);
+    assert_eq!(def.migrate_state(&migrated).unwrap(), migrated);
+    assert_eq!(legacy.payload(), bytes);
+    for (version, wrong) in [(1, migrated.payload()), (2, &bytes[..]), (1, &bytes[..164])] {
+        let bad = NativeDeviceState::new(KILN_TYPE_ID, version, wrong.to_vec()).unwrap();
+        assert!(def.migrate_state(&bad).is_err());
+    }
+    for value in [-1_f32, 0.5, 2., f32::NAN, f32::INFINITY] {
+        let mut bytes = migrated.payload().to_vec();
+        bytes[172..176].copy_from_slice(&value.to_le_bytes());
+        let bad = NativeDeviceState::new(KILN_TYPE_ID, 2, bytes).unwrap();
+        assert!(def.migrate_state(&bad).is_err());
+    }
+}
+
+#[test]
+fn muting_over_a_block_edge_is_smoothed_and_matches_continuous_playback() {
+    const MUTES: [ParameterId; 3] = [
+        ParameterId::from_static(43),
+        ParameterId::from_static(44),
+        ParameterId::from_static(45),
+    ];
+    struct Lane(usize);
+    impl hex_lattice::NativeParameterAutomation for Lane {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &MUTES
+        }
+        fn value_at(&self, _: ParameterId, offset: usize) -> Option<ParameterValue> {
+            Some(ParameterValue::Bool(
+                (127..513).contains(&(self.0 + offset)),
+            ))
+        }
+    }
+    let state = KILN_DEFINITION.default_state().unwrap();
+    let prep = KilnDefinition::prepare_owned(&state, 48000, &MUTES).unwrap();
+    let mut r = KilnRuntime::new(prep);
+    let mut whole = drums();
+    r.process_block_with_automation(&mut whole, None, &Lane(0), &RES)
+        .unwrap();
+    let reference = render(Settings::default());
+    assert_eq!(&whole[..127], &reference[..127]);
+    for (sample, original) in whole[174].into_iter().zip(reference[174]) {
+        assert!((sample - 0.5 * original).abs() < 1e-6);
+    }
+    assert!(whole[224..513].iter().all(|frame| *frame == [0.; 2]));
+    assert_eq!(&whole[620..], &reference[620..]);
+    r.reset();
+    let mut split = drums();
+    for (index, block) in split.chunks_mut(128).enumerate() {
+        r.process_block_with_automation(block, None, &Lane(index * 128), &RES)
+            .unwrap();
+    }
+    assert_eq!(whole, split);
+}
+
+#[test]
 fn state_round_trip_and_refusal() {
     let def = &KILN_DEFINITION;
     let mut state = def.default_state().unwrap();
@@ -28,13 +136,13 @@ fn state_round_trip_and_refusal() {
         let v = match d.kind {
             ParameterKind::Choice { labels } => ParameterValue::Choice(labels.len() as u32 - 1),
             ParameterKind::Float { max, .. } => ParameterValue::Float(max),
-            _ => panic!("unexpected control"),
+            ParameterKind::Bool => ParameterValue::Bool(true),
         };
         state = def.patch_parameter(&state, d.id, v).unwrap();
         assert_eq!(def.read_parameter(&state, d.id).unwrap(), v);
     }
     assert_eq!(def.migrate_state(&state).unwrap(), state);
-    for (version, word) in [(2, 0.), (1, 1.5f32), (1, -1.), (1, f32::NAN), (1, 100.)] {
+    for (version, word) in [(3, 0.), (2, 1.5f32), (2, -1.), (2, f32::NAN), (2, 100.)] {
         let mut bytes = state.payload().to_vec();
         bytes[..4].copy_from_slice(&word.to_le_bytes());
         let bad = NativeDeviceState::new(KILN_TYPE_ID, version, bytes).unwrap();
