@@ -84,7 +84,9 @@ impl SessionPlayback {
         }
     }
 
-    /// The next start on one track. A queued launch or stop replaces it.
+    /// The next start on one track. A queued launch or stop replaces it. A
+    /// track fades one clip at a time, so an audio clip shorter than the fade
+    /// before it plays on and starts the next one at a later pass.
     pub(super) fn track_clip_follow(
         &self,
         route: &TrackRoute,
@@ -94,6 +96,10 @@ impl SessionPlayback {
         if route.pending.is_some() {
             return None;
         }
+        let from = match (route.owner, route.audio_release) {
+            (RouteOwner::SessionAudio { .. }, Some(release)) => from.max(release.end_frame()),
+            _ => from,
+        };
         self.clip_follow_start(route.owner, from, anchor)
     }
 
