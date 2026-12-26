@@ -263,10 +263,10 @@ impl ProjectCapture {
 /// Newer analyzed frames overwrite an unread older frame instead of being dropped.
 #[derive(Default)]
 pub(super) struct ProjectDisplay {
-    pub latest: Option<PublishedProjectSpectrum>,
+    pub latest: Mutex<Option<PublishedProjectSpectrum>>,
     pub terrain: super::terrain::TerrainSender,
 }
-pub(super) type LatestProjectSlot = Arc<Mutex<ProjectDisplay>>;
+pub(super) type LatestProjectSlot = Arc<ProjectDisplay>;
 
 pub(crate) struct ProjectReader {
     pub(super) results: LatestProjectSlot,
@@ -275,11 +275,7 @@ pub(crate) struct ProjectReader {
 }
 impl ProjectReader {
     pub(crate) fn terrain_tap(&self, generation: u64) -> super::TerrainTap {
-        self.results
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .terrain
-            .subscribe(generation)
+        self.results.terrain.subscribe(generation)
     }
 
     pub(crate) fn ring_identity(&self) -> (usize, usize) {
@@ -292,9 +288,9 @@ impl ProjectReader {
     ) -> Option<PublishedProjectSpectrum> {
         if let Some(result) = self
             .results
+            .latest
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .latest
             .take()
         {
             self.latest = Some(result);
