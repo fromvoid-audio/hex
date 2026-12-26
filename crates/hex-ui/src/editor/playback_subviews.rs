@@ -132,6 +132,7 @@ pub(super) struct PlaybackOverlaySlots {
     pub(super) piano_roll_playhead: Option<PianoRollPlayheadSlot>,
     pub(super) audio_detail_playhead: Option<AudioDetailPlayheadSlot>,
     pub(super) meters: Vec<MeterSlot>,
+    pub(super) console_loops: Vec<PlacedConsoleLoop>,
     pub(super) peak_readouts: Vec<PeakReadoutSlot>,
     pub(super) focal_headers: Vec<FocalHeaderSlot>,
     pub(super) device_overlays: Vec<DeviceOverlaySlot>,
@@ -155,6 +156,7 @@ impl PlaybackOverlaySlots {
         self.piano_roll_playhead = None;
         self.audio_detail_playhead = None;
         self.meters.clear();
+        self.console_loops.clear();
         self.peak_readouts.clear();
         self.focal_headers.clear();
         self.device_overlays.clear();
@@ -203,11 +205,15 @@ impl PlaybackOverlaySlots {
     }
 }
 
+mod console_loops;
 mod editor_sync;
 mod live_meters;
 mod playhead_views;
 mod transport_views;
 
+pub(super) use console_loops::{
+    ConsoleLoopSlot, ConsoleLoopsView, LABEL_WIDTH as CONSOLE_LOOP_LABEL_WIDTH, PlacedConsoleLoop,
+};
 pub(super) use live_meters::LiveMetersView;
 pub(super) use playhead_views::{
     ArrangementEditCursorView, ArrangementPlayheadView, AudioDetailPlayheadView,
@@ -230,6 +236,7 @@ pub(super) struct PlaybackOverlayView {
     audio_detail_playhead: Entity<AudioDetailPlayheadView>,
     focal_headers: Entity<FocalHeadersView>,
     live_meters: Entity<LiveMetersView>,
+    console_loops: Entity<ConsoleLoopsView>,
     device_overlays: Entity<DeviceOverlaysView>,
 }
 
@@ -242,6 +249,7 @@ impl Render for PlaybackOverlayView {
             self.audio_detail_playhead.clone().into_any_element(),
             self.focal_headers.clone().into_any_element(),
             self.live_meters.clone().into_any_element(),
+            self.console_loops.clone().into_any_element(),
             self.device_overlays.clone().into_any_element(),
             self.position_readout.clone().into_any_element(),
             self.metronome.clone().into_any_element(),
@@ -356,6 +364,7 @@ pub(super) struct PlaybackSubviews {
     pub(super) audio_detail_playhead: Entity<AudioDetailPlayheadView>,
     pub(super) focal_headers: Entity<FocalHeadersView>,
     pub(super) live_meters: Entity<LiveMetersView>,
+    pub(super) console_loops: Entity<ConsoleLoopsView>,
     pub(super) device_overlays_focus: gpui::FocusHandle,
     pub(super) overlay: Entity<PlaybackOverlayView>,
     tick_activity: Cell<bool>,
@@ -407,6 +416,7 @@ impl PlaybackSubviews {
         let audio_detail_playhead = cx.new(|_| AudioDetailPlayheadView::new(Rc::clone(&slots)));
         let focal_headers = cx.new(|_| FocalHeadersView::new(Rc::clone(&slots)));
         let live_meters = cx.new(|_| LiveMetersView::new(Rc::clone(&slots), active_theme));
+        let console_loops = cx.new(|_| ConsoleLoopsView::new(Rc::clone(&slots)));
         let device_overlays_focus = cx.focus_handle();
         let device_overlays = cx.new(|_| {
             DeviceOverlaysView::new(editor, Rc::clone(&slots), device_overlays_focus.clone())
@@ -422,6 +432,7 @@ impl PlaybackSubviews {
             audio_detail_playhead: audio_detail_playhead.clone(),
             focal_headers: focal_headers.clone(),
             live_meters: live_meters.clone(),
+            console_loops: console_loops.clone(),
             device_overlays,
         });
         Self {
@@ -440,6 +451,7 @@ impl PlaybackSubviews {
             audio_detail_playhead,
             focal_headers,
             live_meters,
+            console_loops,
             device_overlays_focus,
             overlay,
             tick_activity: Cell::new(false),

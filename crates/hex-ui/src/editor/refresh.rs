@@ -96,6 +96,7 @@ impl super::EditorView {
             self.sync_playhead_and_position_subviews(cx, notify_isolated);
         }
         self.sync_metronome_subview(cx, notify_isolated);
+        self.sync_console_loops_subview(cx, notify_isolated);
         if cpu_changed || decision.root {
             self.sync_cpu_meter_subview(cx, notify_isolated);
         }

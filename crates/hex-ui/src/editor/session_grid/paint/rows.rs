@@ -217,6 +217,13 @@ impl EditorView {
                             }),
                         )
                         .child(self.clip_name_label(clip_id, &title))
+                        .children(self.console_loop_display(
+                            route_markers,
+                            (track_id, scene_id),
+                            text,
+                            self.clip_has_alias(clip_id),
+                            column_width,
+                        ))
                         .children(route_markers.into_iter().flatten().map(|marker| {
                             self.route_marker(
                                 marker.glyph,
@@ -353,6 +360,13 @@ impl EditorView {
                             }),
                         )
                         .child(self.clip_name_label(clip_id, clip.name()))
+                        .children(self.console_loop_display(
+                            route_markers,
+                            (track_id, scene_id),
+                            text,
+                            self.clip_has_alias(clip_id),
+                            column_width,
+                        ))
                         .children(route_markers.into_iter().flatten().map(|marker| {
                             self.route_marker(
                                 marker.glyph,
