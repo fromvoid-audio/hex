@@ -851,14 +851,45 @@ an exact value. double-click the diamond to reset to 40%.
 
 ![the kiln device.](devices/hex.kiln.png){.device}
 
-three saturation stages that can work on separate bands or feed each other.
+choose **routing** at the top left. follow each stage’s color from the
+signal path to its name and curve. switching routes keeps your settings.
 
-- **routing**: bands, serial, parallel, mid/side, loop or single.
-- **stage a, b, c**: each has a **shape**, a **filter**, **drive**, **bias**, **mix** and **level**. **motion** moves the drive with the signal chosen by **key**.
-- **low hz** and **hi hz**: where the bands meet.
-- **feed**, **tune** and **damp**: the loop.
-- **drive**, **mix** and **output**: the whole device.
-- **listen**: hear one stage, or only the difference.
+- **bands** splits the input into lows, mids and highs for a, b and c.
+- **serial** sends a into b, then b into c. driving a harder changes what both later stages receive.
+- **parallel** sends the same input to all three stages and averages their outputs.
+- **mid/side** sends the centre to a and the stereo difference to b. c shapes the combined stereo signal.
+- **loop** sends a into b. b feeds the output. raise **feedback** to hear c feed back into b.
+- **single** enlarges a’s curve and shows all its controls. b and c sit out.
+
+the display on the left compares input and output peaks over two seconds.
+turn **drive** or adjust **bias** to see how each shaper bends the signal away
+from the dashed diagonal. the diagonal means equal input and output.
+
+choose a shape below each graph. use the tabs to edit the same controls
+across stages a, b and c. a letter on a tab marks a stage with changed
+settings, automation or modulation. use left and right when the tabs have focus.
+
+- **drive** sets how hard each shaper works. **bias** changes the symmetry.
+- **filter** groups type, cutoff and resonance. choose a **pre** type to filter before shaping.
+- **motion** uses the dry **key** signal to move drive. try **attack** and a negative amount to keep the attack cleaner.
+- **balance** blends each stage with its own input, then sets its level.
+
+**low split** and **high split** set the band edges. outside **bands**,
+they only affect motion keyed to low, mid or high. **tune** and
+**damping** shape the feedback repeats.
+
+in **bands**, press **mute** above a curve to leave that band out of the
+wet mix. try muting the lows to hear what the mids and highs contribute.
+**solo** isolates one stage, even a muted one. press it again to return to
+your previous mix. dimmed curves show which bands are out of the mix.
+mute leaves each band’s level and the feedback path intact. older signed
+versions of kiln have solo only.
+
+press **delta** beside the display to hear the processed signal minus the
+original. press it again to return. solo and delta share the **listen**
+automation lane. **release** affects both motion and compression. **dry/wet**
+blends the wet mix with the original. set it to 100% to hear just the
+bands you’ve left on.
 
 ## crush
 

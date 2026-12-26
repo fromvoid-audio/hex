@@ -354,6 +354,7 @@ impl StaticPathCacheKey {
 pub(super) struct CachedStaticPaths {
     pub(super) key: StaticPathCacheKey,
     pub(super) grid: Option<gpui::Path<Pixels>>,
+    pub(super) center_fill: Option<gpui::Path<Pixels>>,
     pub(super) references: Vec<(gpui::Path<Pixels>, gpui::Hsla)>,
     pub(super) secondary: Option<gpui::Path<Pixels>>,
     pub(super) primary: Option<gpui::Path<Pixels>>,
