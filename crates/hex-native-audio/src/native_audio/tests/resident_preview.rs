@@ -2341,11 +2341,19 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
     // Keep the first placement out of earshot. Only the repeated paste can sound.
     let path = files.wav(48_000, 32_768);
     let mut wav = std::fs::read(&path).unwrap();
-    wav[44..46].copy_from_slice(&24_576_i16.to_le_bytes());
-    // Distinguish the performance clock's first page from the authored second page.
-    for sample in wav[44 + 4096 * 2..].chunks_exact_mut(2) {
-        sample.copy_from_slice(&4096_i16.to_le_bytes());
+    // Each 64-frame block has its own level, so what sounds names its place in the
+    // file. How many blocks play before the edit is installed depends on the worker.
+    let level = |block: usize| 1024 + 16 * i16::try_from(block).unwrap();
+    for (block, samples) in wav[44..].chunks_exact_mut(64 * 2).enumerate() {
+        for sample in samples.chunks_exact_mut(2) {
+            sample.copy_from_slice(&level(block).to_le_bytes());
+        }
     }
+    wav[44..46].copy_from_slice(&24_576_i16.to_le_bytes());
+    let heard = |block: usize| match block {
+        0..512 => [f32::from(level(block)) / 32_768.0; 2],
+        _ => [0.0; 2],
+    };
     std::fs::write(&path, wav).unwrap();
     let (request, _control) = Request::browser_audio_batch(
         path,
@@ -2386,6 +2394,10 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
         h.render();
     }
     let launch_frame = status.position.load(Acquire);
+    let position = |h: &ResidentHarness| {
+        let audio = h.audio.as_ref().unwrap();
+        audio.status().unwrap().position.load(Acquire)
+    };
     let start = launch_frame - 5_120;
     let epoch = status.transport_epoch.load(Acquire);
     let revision = status.applied_revision.load(Acquire);
@@ -2426,6 +2438,7 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
         .unwrap()
         .control
         .trigger_live_paste_window(target, head, epoch, revision);
+    let hit_frame = position(&h);
     let before_commit = h.render();
     resume.send(()).unwrap();
     let pasted = h.next();
@@ -2435,7 +2448,7 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
         before_commit[0], [0.75; 2],
         "V must sound before publication"
     );
-    assert_eq!(before_commit[1..], [[0.25; 2]; 63]);
+    assert_eq!(before_commit[1..], [heard(0); 63]);
     let (applied, _) = h.applied(applied);
     assert_eq!(pasted.state.project.assets().count(), 1);
     assert_eq!(verified(&pasted), original);
@@ -2448,8 +2461,9 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
     );
     // The edit must reserve the performance page before taking over.
     for _ in 0..6 {
+        let played = usize::try_from(position(&h) - hit_frame).unwrap() / 64;
         let block = h.render();
-        assert_eq!(block, [[0.25; 2]; 64], "streamed handoff broke the hit");
+        assert_eq!(block, [heard(played); 64], "streamed handoff broke the hit");
     }
 
     // Undo restores the original placement without recycling the new clip ID.
