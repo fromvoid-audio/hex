@@ -71,13 +71,15 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
         .unwrap();
     assert!(plot.size.width >= px(128.0) && plot.size.height >= px(135.0));
     let threshold = visual.debug_bounds(parameter(1)).unwrap();
-    assert!(threshold.size.width >= px(58.0), "room for -60.00 db");
+    assert_eq!(threshold.size.width, px(64.0), "room for -60.00 db");
     let slider = visual
         .debug_bounds(Box::leak(
             format!("{}-slider", parameter(1)).into_boxed_str(),
         ))
         .expect("threshold slider");
-    assert_eq!(slider.size.width, threshold.size.width);
+    // The shared numeric control reserves a one-pixel focus inset on all sides.
+    assert_eq!(slider.left(), threshold.left() + px(1.0));
+    assert_eq!(slider.right(), threshold.right() - px(1.0));
     assert!(slider.top() >= plot.bottom());
     // The automatic switches sit directly under their release and output dials.
     for (left, right) in [(2, 5), (3, 7), (4, 6), (11, 12)] {
@@ -168,6 +170,22 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
         assert!(control.origin.y >= body.origin.y);
         assert!(control.origin.y + control.size.height <= body.origin.y + body.size.height);
         assert!(control.origin.x + control.size.width <= body.origin.x + body.size.width);
+    }
+    for mode in [
+        "compressor-view-meters",
+        "compressor-view-activity",
+        "compressor-view-curve",
+    ] {
+        let button = visual.debug_bounds(selector(mode)).unwrap();
+        visual.simulate_click(button.center(), Modifiers::default());
+        visual.run_until_parked();
+        for &(id, bounds) in &fields {
+            assert_eq!(
+                visual.debug_bounds(parameter(id)),
+                Some(bounds),
+                "{mode} moved or hid parameter {id}"
+            );
+        }
     }
     let advanced = toggle(&mut visual, "compressor-toggle-sidechain");
     assert_eq!(
@@ -861,9 +879,6 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
     visual.run_until_parked();
     let toggle =
         Box::leak(format!("compressor-toggle-sidechain-{}", device.value()).into_boxed_str());
-    let button = visual.debug_bounds(toggle).unwrap();
-    visual.simulate_click(button.center(), Modifiers::default());
-    visual.run_until_parked();
     let id = format!("compressor-sidechain-{}", device.value());
     let field: &'static str = Box::leak(id.clone().into_boxed_str());
     let option = |i| -> &'static str { Box::leak(format!("{id}-option-{i}").into_boxed_str()) };
@@ -877,6 +892,51 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
             .map(|route| route.source)
     };
 
+    let drag = |visual: &mut VisualTestContext, track: TrackId, target: &'static str| {
+        let header = Box::leak(format!("session-track-{}", track.value()).into_boxed_str());
+        let from = visual
+            .debug_bounds(header)
+            .expect("visible source track")
+            .center();
+        let to = visual
+            .debug_bounds(target)
+            .expect("visible drop target")
+            .center();
+        visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    };
+    let compact = visual.debug_bounds(toggle).unwrap();
+    assert!(visual.debug_bounds(field).is_none());
+    drag(&mut visual, first, toggle);
+    pump_until(&editor, cx, |view| {
+        view.worker_requests_pending == 0 && view.pending_requests.is_empty()
+    });
+    assert_eq!(
+        editor.read_with(cx, |view, _| source(view)),
+        Some(first),
+        "closed Sidechain accepts a track header"
+    );
+    assert!(
+        visual.debug_bounds(field).is_none(),
+        "routing keeps the card compact"
+    );
+    assert_eq!(visual.debug_bounds(toggle), Some(compact));
+    drag(&mut visual, blocked, toggle);
+    editor.read_with(cx, |view, _| {
+        assert_eq!(source(view), Some(first));
+        assert_eq!(
+            view.error.as_deref(),
+            Some("track cannot feed this compressor sidechain")
+        );
+    });
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| source(view).is_none());
+    visual.run_until_parked();
+    visual.simulate_click(compact.center(), Modifiers::default());
+    visual.run_until_parked();
     let anchor = visual
         .debug_bounds(field)
         .expect("sidechain field")
@@ -908,26 +968,11 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
     visual.simulate_click(curve_tab, Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds(named("transfer")).is_some());
-    let drag = |visual: &mut VisualTestContext, track: TrackId| {
-        let header = Box::leak(format!("session-track-{}", track.value()).into_boxed_str());
-        let from = visual
-            .debug_bounds(header)
-            .expect("visible source track")
-            .center();
-        let to = visual
-            .debug_bounds(field)
-            .expect("visible drop target")
-            .center();
-        visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
-        visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
-        visual.run_until_parked();
-        visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
-    };
-    drag(&mut visual, second);
+    drag(&mut visual, second, field);
     pump_until(&editor, cx, |view| source(view) == Some(second));
     visual.run_until_parked();
     assert!(visual.debug_bounds(named("transfer")).is_some());
-    drag(&mut visual, blocked);
+    drag(&mut visual, blocked, field);
     assert_eq!(editor.read_with(cx, |view, _| source(view)), Some(second));
     editor.read_with(cx, |view, _| {
         assert_eq!(
@@ -1134,6 +1179,33 @@ fn compressor_threshold_and_output_handles_drag_preview_commit_reset_and_undo(
     wait_idle(cx);
     visual.run_until_parked();
     assert!(read_param(cx, 1) > before_act + 3.0);
+
+    // The main output knob stays usable without opening either optional panel.
+    let output: &'static str =
+        Box::leak(format!("device-{}-parameter-6-knob", device.value()).into_boxed_str());
+    let knob = visual.debug_bounds(output).unwrap();
+    for name in [
+        "compressor-view-curve",
+        "compressor-view-meters",
+        "compressor-view-activity",
+    ] {
+        let tab = visual.debug_bounds(selector(name)).unwrap();
+        visual.simulate_click(tab.center(), Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(visual.debug_bounds(output), Some(knob), "{name}");
+        let start = knob.center();
+        let end = point(start.x, start.y - px(20.0));
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        wait_idle(cx);
+        visual.run_until_parked();
+        assert!(read_param(cx, 6) > initial_output, "{name} output drag");
+        editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+        wait_idle(cx);
+        visual.run_until_parked();
+        assert_eq!(read_param(cx, 6), initial_output);
+    }
 }
 
 #[gpui::test]
