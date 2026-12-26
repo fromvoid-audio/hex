@@ -843,7 +843,7 @@ the display on the left compares input and output peaks over two seconds.
 turn **drive** or adjust **bias** to see how each shaper bends the signal away
 from the dashed diagonal. the diagonal means equal input and output.
 
-choose a shape above each graph. use the tabs to edit the same controls
+choose a shape below each graph. use the tabs to edit the same controls
 across stages a, b and c. a letter on a tab marks a stage with changed
 settings, automation or modulation. use left and right when the tabs have focus.
 
@@ -856,10 +856,18 @@ settings, automation or modulation. use left and right when the tabs have focus.
 the signal into lows, mids and highs. in other modes they set the bands
 for the motion keys. **tune** and **damping** shape the feedback repeats.
 
-use **listen** to hear a stage, **delta** to hear the difference from dry,
-or **all** to return to the full mix. the controls on the right affect the
-whole device. **release** affects both motion and compression. **dry/wet**
-blends the processed sound with the original.
+in **bands**, press **mute** above a curve to leave that band out of the
+wet mix. try muting the lows to hear what the mids and highs contribute.
+**solo** isolates one stage, even a muted one. press it again to return to
+your previous mix. dimmed curves show which bands are out of the mix.
+mute leaves each band’s level and the feedback path intact. older signed
+versions of kiln have solo only.
+
+press **delta** beside the display to hear the processed signal minus the
+original. press it again to return. solo and delta share the **listen**
+automation lane. **release** affects both motion and compression. **dry/wet**
+blends the wet mix with the original. set it to 100% to hear just the
+bands you’ve left on.
 
 ## redux
 

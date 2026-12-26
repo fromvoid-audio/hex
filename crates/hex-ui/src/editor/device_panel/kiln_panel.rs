@@ -1,4 +1,6 @@
 //! Compare the stage transfer curves with the shared input and output history.
+mod monitor;
+
 use super::modulators::live_shape;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
@@ -23,7 +25,7 @@ pub(super) const FRAME_WIDTH: f32 = ROUTING
     + 2. * GAP
     + 2. * (hex_widgets::DEVICE_BODY_INSET + hex_widgets::DEVICE_FRAME_BORDER_WIDTH);
 
-/// Choosing a group changes the editor only. Listen is a separate audio parameter.
+/// Choosing a group never changes which stage is audible.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Drive,
@@ -68,6 +70,8 @@ impl Page {
 pub(super) struct Panel {
     page: Page,
     focus: gpui::FocusHandle,
+    monitor: Option<super::bindings::CapturedBinding>,
+    buttons: [Option<monitor::Button>; 4],
 }
 
 fn select(
@@ -143,6 +147,8 @@ fn tabs(
         .entry(device)
         .or_insert_with(|| Panel {
             page: Page::Drive,
+            monitor: None,
+            buttons: std::array::from_fn(|_| None),
             focus: cx.focus_handle().tab_index(0).tab_stop(true),
         });
     let page = panel.page;
@@ -220,7 +226,9 @@ pub(super) fn render_body(
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
     use super::numeric_display::NumericDisplayCodec::{Hertz, Percent};
-    use ControlPresentation::{BipolarSlider, CompactDial, CompactSelector, FilledSlider};
+    use ControlPresentation::{
+        BipolarSlider, CompactButton, CompactDial, CompactSelector, FilledSlider,
+    };
 
     let active = theme::ActiveTheme::get(cx);
     let style = theme::device_style(active, theme::DeviceStyleRole::Display);
@@ -262,14 +270,8 @@ pub(super) fn render_body(
     let feedback_off = value(7) == Some(ParameterValue::Float(0.));
     let filter_off = [14, 24, 34].map(|id| value(id) == Some(ParameterValue::Choice(0)));
     let clean = [13, 23, 33].map(|id| value(id) == Some(ParameterValue::Choice(0)));
-    let monitor = match listen {
-        Some(ParameterValue::Choice(1)) => "listen · stage a",
-        Some(ParameterValue::Choice(2 | 3)) if single => "listen · idle stage in single",
-        Some(ParameterValue::Choice(2)) => "listen · stage b",
-        Some(ParameterValue::Choice(3)) => "listen · stage c",
-        Some(ParameterValue::Choice(4)) => "listen · processed minus dry",
-        _ => "listen · full mix",
-    };
+    let mutes = [43, 44, 45].map(|id| value(id));
+    let soloing = matches!(listen, Some(ParameterValue::Choice(1..=3)));
     let curves = [13, 23, 33].map(|n| {
         let (
             ParameterValue::Choice(kind),
@@ -294,6 +296,7 @@ pub(super) fn render_body(
     };
     let scope = super::device_meter::scope_view(view, device, cx);
     let (page, edit_tabs) = tabs(view, cx, device, device_view);
+    let [a, b, c, delta] = monitor::buttons(view, cx, device, device_view, listen, single);
     let caption = |label: &'static str| {
         div()
             .text_size(px(9.))
@@ -328,7 +331,7 @@ pub(super) fn render_body(
             ControlText { label, codec },
         );
         match label {
-            Some(label) if presentation != CompactDial => div()
+            Some(label) if !matches!(presentation, CompactDial | CompactButton) => div()
                 .flex()
                 .flex_col()
                 .items_center()
@@ -369,16 +372,11 @@ pub(super) fn render_body(
         )
         .children(scope)
         .child(
-            rail_column()
-                .gap(px(3.))
-                .items_center()
-                .child(caption(monitor))
-                .child(field(
-                    2,
-                    None,
-                    ControlPresentation::SegmentRow { width: 236 },
-                    None,
-                )),
+            row()
+                .justify_center()
+                .gap(px(6.))
+                .child(delta)
+                .child(caption("processed minus dry")),
         );
     let master = column()
         .child(field(3, Some("main drive"), CompactDial, None))
@@ -396,16 +394,24 @@ pub(super) fn render_body(
                 .child(field(11, Some("dry/wet"), FilledSlider, Some(Percent)))
                 .child(field(12, Some("output"), BipolarSlider, None)),
         );
-    let mut plots = row().h(px(104.));
+    let mut plots = row().h(px(112.));
     let mut edits = row().h(px(56.));
-    for (i, ((title, curve), live)) in titles.into_iter().zip(curves).zip(lives).enumerate() {
+    for (i, (((title, curve), live), solo_button)) in titles
+        .into_iter()
+        .zip(curves)
+        .zip(lives)
+        .zip([a, b, c])
+        .enumerate()
+    {
         let n = 13 + i as u32 * 10;
         let solo = listen == Some(ParameterValue::Choice(i as u32 + 1));
         let inactive = single && i != 0;
+        let muted = bands && mutes[i] == Some(ParameterValue::Bool(true));
+        let unheard = if soloing { !solo } else { muted };
         let graph = div()
             .id(ElementId::Name(format!("kiln-curve-{}-{i}", device.value()).into()))
             .w(px(128.))
-            .h(px(84.))
+            .h(px(80.))
             .relative()
             .debug_selector(move || format!("kiln-curve-{}-{i}", device.value()))
             .tooltip(|_, cx| {
@@ -416,19 +422,41 @@ pub(super) fn render_body(
             })
             .children(curve.map(|plot| plot.child(dry_reference(style.muted))))
             .children(live);
-        let heading = row()
-            .child(
-                caption(title)
-                    .text_color(rgb(if solo { style.accent } else { style.text }))
-                    .when(solo, |title| title.underline()),
-            )
-            .child(field(n, None, CompactSelector, None));
+        let heading =
+            row()
+                .w(px(128.))
+                .justify_between()
+                .child(
+                    caption(title)
+                        .text_color(rgb(if solo { style.accent } else { style.text }))
+                        .when(solo, |title| title.underline()),
+                )
+                .child(div().flex().gap(px(3.)).child(solo_button).when(
+                    bands && mutes[i].is_some(),
+                    |buttons| {
+                        buttons.child(
+                            field(43 + i as u32, Some("mute"), CompactButton, None)
+                                .id(ElementId::Name(format!("kiln-mute-help-{}-{i}", device.value()).into()))
+                                .tooltip(|_, cx| {
+                                    cx.new(|_| super::super::transport::MiniTooltip {
+                                        kind: crate::tooltips::Kind::control("mute"),
+                                        description: "remove this band from the wet mix. solo still lets you hear it.".into(),
+                                    }).into()
+                                })
+                        )
+                    },
+                ));
         plots = plots.child(
             column()
                 .w(px(132.))
                 .child(heading)
-                .child(graph)
-                .when(inactive, |stage| stage.opacity(0.55)),
+                .child(graph.when(unheard, |plot| plot.opacity(0.5)))
+                .child(
+                    row()
+                        .child(caption("shape"))
+                        .child(field(n, None, CompactSelector, None)),
+                )
+                .when(inactive && !solo, |stage| stage.opacity(0.55)),
         );
         let group = match page {
             Page::Drive => row()

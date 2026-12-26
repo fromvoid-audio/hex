@@ -38,7 +38,7 @@ pub(in crate::editor) struct SendControl {
     pub(in crate::editor) _subscription: Subscription,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::editor) struct DeviceControlIdentity {
     pub(in crate::editor) class: NativeDeviceClass,
     pub(in crate::editor) type_id: hex_lattice_contract::DeviceTypeId,

@@ -8,6 +8,45 @@ fn press(visual: &mut VisualTestContext, selector: String) {
     visual.run_until_parked();
 }
 
+#[test]
+fn kiln_band_mutes_round_trip_through_undo_redo_and_project_reopen() {
+    let (service, _, track, device) = actor_native_effect_fixture(hex_devices::kiln::KILN_TYPE_ID);
+    let edit = |request| {
+        service.submit(request).unwrap();
+        let event = receive_service_event(&service);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        event.state
+    };
+    let mute = |id| Request::SetDeviceParameter {
+        device,
+        parameter: hex_lattice_contract::ParameterId::from_static(id),
+        value: ParameterValue::Bool(true),
+    };
+    let a = edit(mute(43));
+    let ac = edit(mute(45));
+    let device_state = |state: &ViewState| state.project.device(device).unwrap().state().clone();
+    assert_ne!(device_state(&a), device_state(&ac));
+    assert_eq!(device_state(&edit(Request::Undo)), device_state(&a));
+    assert_eq!(device_state(&edit(Request::Redo)), device_state(&ac));
+    let temp = crate::test_temp::TestTempFile::new("kiln-mutes", "hex");
+    let saved = edit(Request::SaveNew(temp.path().to_path_buf()));
+    let reload = Service::new(48_000, 8, 8_000_000).unwrap();
+    let _ = receive_service_event(&reload);
+    reload
+        .submit(Request::Open(saved.document_path.clone().unwrap()))
+        .unwrap();
+    let reopened = receive_service_event(&reload);
+    assert!(reopened.error.is_none(), "{:?}", reopened.error);
+    assert_eq!(device_state(&reopened.state), device_state(&ac));
+    for (id, muted) in [(43, true), (44, false), (45, true)] {
+        let parameter = hex_lattice_contract::ParameterId::from_static(id);
+        assert_eq!(
+            parameter_value(&reopened.state, track, device, parameter),
+            ParameterValue::Bool(muted)
+        );
+    }
+}
+
 #[gpui::test]
 fn kiln_marks_a_hidden_mapping_at_its_default_value(cx: &mut TestAppContext) {
     use hex_project::{
@@ -86,7 +125,7 @@ fn kiln_marks_a_hidden_mapping_at_its_default_value(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn kiln_edit_views_leave_monitoring_alone_and_listen_is_undoable(cx: &mut TestAppContext) {
+fn kiln_edit_views_leave_solo_and_mute_alone_and_delta_is_undoable(cx: &mut TestAppContext) {
     let (service, state, track, device) =
         actor_native_effect_fixture(hex_devices::kiln::KILN_TYPE_ID);
     let original = state.project.device(device).unwrap().state().clone();
@@ -118,11 +157,26 @@ fn kiln_edit_views_leave_monitoring_alone_and_listen_is_undoable(cx: &mut TestAp
         );
     });
     let listen = hex_lattice_contract::ParameterId::from_static(2);
-    for tap in [2, 4, 0] {
-        press(&mut visual, format!("device-{id}-parameter-2-option-{tap}"));
+    let mute = hex_lattice_contract::ParameterId::from_static(44);
+    press(&mut visual, format!("device-{id}-parameter-44"));
+    pump_until(&editor, cx, |view| {
+        parameter_value(view.state.as_ref().unwrap(), track, device, mute)
+            == ParameterValue::Bool(true)
+    });
+    visual.run_until_parked();
+    for (action, tap) in [
+        ("solo-b", 2),
+        ("solo-a", 1),
+        ("solo-a", 0),
+        ("delta", 4),
+        ("delta", 0),
+    ] {
+        press(&mut visual, format!("kiln-{action}-{id}"));
         pump_until(&editor, cx, |view| {
             parameter_value(view.state.as_ref().unwrap(), track, device, listen)
                 == ParameterValue::Choice(tap)
+                && parameter_value(view.state.as_ref().unwrap(), track, device, mute)
+                    == ParameterValue::Bool(true)
         });
         visual.run_until_parked();
     }
@@ -130,6 +184,46 @@ fn kiln_edit_views_leave_monitoring_alone_and_listen_is_undoable(cx: &mut TestAp
     pump_until(&editor, cx, |view| {
         parameter_value(view.state.as_ref().unwrap(), track, device, listen)
             == ParameterValue::Choice(4)
+    });
+}
+
+#[gpui::test]
+fn kiln_single_mode_hides_band_mutes_and_lets_you_release_an_existing_solo(
+    cx: &mut TestAppContext,
+) {
+    let (service, _, track, device) = actor_native_effect_fixture(hex_devices::kiln::KILN_TYPE_ID);
+    let choose = |id, choice| {
+        service
+            .submit(Request::SetDeviceParameter {
+                device,
+                parameter: hex_lattice_contract::ParameterId::from_static(id),
+                value: ParameterValue::Choice(choice),
+            })
+            .unwrap();
+        let event = receive_service_event(&service);
+        assert!(event.error.is_none());
+        event.state
+    };
+    choose(2, 2);
+    let state = choose(1, 5);
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1440.), px(900.)));
+    visual.run_until_parked();
+    for id in 43..=45 {
+        assert!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("device-{}-parameter-{id}", device.value()).into_boxed_str()
+                ))
+                .is_none()
+        );
+    }
+    press(&mut visual, format!("kiln-solo-b-{}", device.value()));
+    let listen = hex_lattice_contract::ParameterId::from_static(2);
+    pump_until(&editor, cx, |view| {
+        parameter_value(view.state.as_ref().unwrap(), track, device, listen)
+            == ParameterValue::Choice(0)
     });
 }
 
@@ -260,7 +354,7 @@ fn kiln_all_controls_fit_on_track_and_return_cards(cx: &mut TestAppContext) {
     );
     assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
     let check_panel = |visual: &mut VisualTestContext, id: hex_project::DeviceId| {
-        let mut seen = [false; 42];
+        let mut seen = [false; 45];
         for (page, offsets) in [
             ("drive", &[3, 4][..]),
             ("filter", &[1, 6, 7]),
@@ -283,6 +377,15 @@ fn kiln_all_controls_fit_on_track_and_return_cards(cx: &mut TestAppContext) {
                 .expect("inline input and output history");
             assert!(scope.size.width >= px(230.) && scope.size.height >= px(75.));
             let mut occupied = vec![scope];
+            for action in ["solo-a", "solo-b", "solo-c", "delta"] {
+                let button = visual
+                    .debug_bounds(Box::leak(
+                        format!("kiln-{action}-{}", id.value()).into_boxed_str(),
+                    ))
+                    .expect("one-click audition");
+                assert!(button.size.width >= px(31.) && button.size.height >= px(14.));
+                occupied.push(button);
+            }
             for i in 0..3 {
                 let plot = visual
                     .debug_bounds(Box::leak(
@@ -306,7 +409,13 @@ fn kiln_all_controls_fit_on_track_and_return_cards(cx: &mut TestAppContext) {
                 let control = visual.debug_bounds(Box::leak(
                     format!("device-{}-parameter-{parameter}", id.value()).into_boxed_str(),
                 ));
-                if parameter > 12
+                if parameter == 2 {
+                    // The four audition toggles above share the original listen lane.
+                    assert!(control.is_none(), "remove the separate Listen section");
+                    *seen = true;
+                    continue;
+                }
+                if (13..=42).contains(&parameter)
                     && !matches!(parameter, 13 | 23 | 33)
                     && !offsets.contains(&((parameter - 13) % 10))
                 {
@@ -321,7 +430,7 @@ fn kiln_all_controls_fit_on_track_and_return_cards(cx: &mut TestAppContext) {
                 // Compact selectors have a 12 px face in a 14 px layout slot.
                 // Numeric fields keep their full 18 px drag target.
                 let (width, height) = match parameter {
-                    2 => (236., 14.),
+                    43..=45 => (31., 14.),
                     1 | 13..=15 | 23..=25 | 33..=35 => (64., 12.),
                     3 | 16 | 19 | 26 | 29 | 36 | 39 => (
                         hex_widgets::COMPACT_DIAL_WIDTH,

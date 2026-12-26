@@ -37,7 +37,7 @@ pub(super) struct BindingPresentation {
     pub(super) compact_toggle_width: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct CapturedBinding {
     pub(super) pad: Option<drum_panel::voice::Address>,
     generation: u64,
@@ -70,6 +70,50 @@ fn current_device_package_sha256(
 }
 
 impl CapturedBinding {
+    pub(super) fn capture(
+        view: &EditorView,
+        key: ParameterKey,
+        identity: DeviceControlIdentity,
+        descriptor: ParameterDescriptor,
+    ) -> Self {
+        Self {
+            pad: drum_panel::voice::address(view, key.device),
+            generation: view.project_generation,
+            owner: view.device_panel.owner,
+            key,
+            identity,
+            descriptor,
+            package_sha256: current_device_package_sha256(view, key, identity),
+        }
+    }
+
+    /// A set of separately positioned buttons can share one choice lane.
+    pub(super) fn commit_choice(
+        self,
+        view: &mut EditorView,
+        choice: u32,
+        cx: &mut Context<EditorView>,
+    ) {
+        let value = ParameterValue::Choice(choice);
+        if !self.current(view, true)
+            || self.descriptor.validate(value).is_err()
+            || !finalize_controls(view, cx)
+        {
+            cx.notify();
+            return;
+        }
+        if let Some(pad) = self.pad {
+            pad.change(view, self.key, value, NumericEventPhase::Commit, cx);
+        } else {
+            view.remember_automation_parameter(
+                self.key.device,
+                automation_target(self.key.parameter),
+            );
+            controls::apply_discrete_parameter(view, self.key, value);
+        }
+        cx.notify();
+    }
+
     fn accepts_event(self, view: &EditorView, require_enabled: bool) -> bool {
         self.current(view, require_enabled)
     }
@@ -257,7 +301,6 @@ pub(super) enum ControlPresentation {
     CompactConfirmSelector,
     CompactWideSelector,
     CompactSegments { columns: usize },
-    SegmentRow { width: u16 },
 }
 
 #[derive(Clone, Copy, Default)]
@@ -638,7 +681,6 @@ pub(super) fn render_parameter(
                 ControlPresentation::CompactSelector
                 | ControlPresentation::CompactConfirmSelector => (64.0, 14.0),
                 ControlPresentation::CompactWideSelector => (120.0, 14.0),
-                ControlPresentation::SegmentRow { width } => (f32::from(width), 14.0),
                 ControlPresentation::CompactSegments { columns } => (
                     64.0,
                     values.len().div_ceil(columns.max(1)) as f32 * 16.0 - 2.0,

@@ -21,15 +21,19 @@ the view per device. Mark a tab with the relevant stage letters when settings
 depart from defaults or have automation or modulation assignments. Keep a
 direct path back to those controls even when the signal is silent.
 
-Listen selects the signal to hear. The edit tabs never select a listening
-tap. Keep the two actions visually distinct. When routing changes, name
-each stage for its role. Outside bands mode, the crossover frequencies
-still define the low, mid and high keys for motion.
+Put Solo and Mute in each band header. Solo selects one tap, including a
+muted one. A second press restores the previous set of audible bands. Mute
+removes just that band from the wet sum with a 2 ms fade. It leaves the
+stage level, feedback send and dry path alone. Dim the curves of unheard
+bands. Keep a selected solo available to release after routing changes.
+Outside Bands, name each stage for its role and hide Mute. The splits
+still define the low, mid and high keys for motion. Older signed Kilns
+without mute parameters show Solo alone.
 
 The shared display compares input and output peaks over the last two seconds
 of playback. Each stage plots output against input for the selected shape,
 shared and stage drive, and bias. The dashed diagonal is unity gain. Compare
-the bend against that line, then use listen to audition the result. The curve
+the bend against that line, then solo the stage to audition it. The curve
 excludes detector motion, filtering, mix and level.
 
 Filter choices with ‘pre’ act before saturation. Motion adds or removes drive
@@ -39,8 +43,9 @@ and turn B's motion up. The key stays independent of feedback. Use release
 to change how long the detector responds.
 
 Feedback is bipolar. Tune sets the delay by frequency and damping rolls off
-the repeats. Start with low output when exploring resonant settings. Use
-listen to isolate a stage or hear the difference from dry with delta. Adjust
+the repeats. Start with low output when exploring resonant settings. Delta
+beside the peak display plays the difference from dry. It shares the
+original Listen automation lane with the three solo buttons. Adjust
 compression, dry/wet and output while comparing with bypass. Release also
 controls the compressor detector.
 
