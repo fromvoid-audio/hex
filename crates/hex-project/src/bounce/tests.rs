@@ -4450,3 +4450,29 @@ fn paste_clipboard_bounce_overwrites_target_span_preserves_target_devices_and_un
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot().tracks, before.tracks);
 }
+
+#[test]
+fn a_selection_that_is_one_track_or_group_is_not_a_merge() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let mut add = |command: crate::TrackCommand| {
+        let Created::Track(track) = editor.execute(Command::from(command)).unwrap() else {
+            panic!("track")
+        };
+        track
+    };
+    let [inside, loose] =
+        ["inside", "loose"].map(|name| add(crate::TrackCommand::AddTrack { name: name.into() }));
+    let group = add(crate::TrackCommand::GroupTracks {
+        tracks: crate::TrackSelectionIds::new(&[inside]).unwrap(),
+        name: "group".into(),
+    });
+    let project = editor.project();
+    let originals = |ids: &[TrackId]| {
+        let target = BounceTarget::MergedTracks(ids.to_vec());
+        project.bounce_originals(&target, true)
+    };
+    assert_eq!(originals(&[loose]), Ok(vec![loose]));
+    assert_eq!(originals(&[inside, group]), Ok(vec![group]));
+    assert_eq!(originals(&[group, loose]), Ok(vec![group, loose]));
+    assert!(originals(&[inside, loose]).is_err(), "different groups");
+}
