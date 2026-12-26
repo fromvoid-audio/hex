@@ -148,19 +148,20 @@ pub(super) fn render_body(
     let active_theme = theme::ActiveTheme::get(cx);
     let device = model.id();
     let open = panels(view, device);
-    let keyed = view.state.as_ref().is_some_and(|state| {
+    let key_source = view.state.as_ref().and_then(|state| {
         state
             .project
             .sidechains()
             .iter()
-            .any(|route| route.device == device)
+            .find(|route| route.device == device)
+            .map(|route| route.source)
     });
     let mode = view
         .device_panel
         .compressor_modes
         .get(&device)
         .copied()
-        .unwrap_or(if keyed {
+        .unwrap_or(if key_source.is_some() {
             display::Mode::Activity
         } else {
             display::Mode::Curve
@@ -191,9 +192,11 @@ pub(super) fn render_body(
             })
             .unwrap_or(CompressorBallisticsCurve::Exponential)
     };
-    let sidechain = (open.sidechain && device_view.port_capabilities.has_sidechain_input())
+    let can_key = device_view.port_capabilities.has_sidechain_input();
+    let sidechain = (open.sidechain && can_key)
         .then(|| sidechain::control(view, cx, device))
-        .flatten();
+        .flatten()
+        .map(|row| row.w_full());
     let curve =
         (mode == display::Mode::Curve).then(|| preview(view, device, model.state(), device_view));
     let effective_float = |view: &mut EditorView, id: ParameterId| {
@@ -258,6 +261,11 @@ pub(super) fn render_body(
         )
     };
     let (sidechain_toggle, advanced_toggle) = navigation::toggles(cx, device, open);
+    let sidechain_toggle = if can_key {
+        sidechain::drop_button(view, cx, device, key_source, sidechain_toggle)
+    } else {
+        sidechain_toggle.child(theme::text("sidechain"))
+    };
     let has_hold = device_view
         .parameters
         .iter()

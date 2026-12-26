@@ -79,7 +79,9 @@ pub(super) fn button(
             cx.new(|_| super::super::super::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::control(label),
                 description: match icon {
-                    Icon::Sidechain => "show or hide key routing and eq",
+                    Icon::Sidechain => {
+                        "drop a track header to set the key · click for routing and eq"
+                    }
                     Icon::Advanced => "show or hide timing and envelope settings",
                     Icon::View(Mode::Curve) => "input −60…0 db · output −66…24 db",
                     Icon::View(Mode::Meters) => "input, gain reduction and output",
@@ -119,7 +121,8 @@ pub(super) fn button(
                     }
                 },
             )
-            .size(px(14.0)),
+            .size(px(14.0))
+            .flex_shrink_0(),
         )
 }
 
@@ -132,7 +135,6 @@ pub(super) fn toggles(
     let toggle = |icon: Icon, active, field: fn(&mut Panels) -> &mut bool| {
         button(theme, device, icon, active)
             .w_full()
-            .child(theme::text(icon.label()))
             .debug_selector(move || {
                 format!("compressor-toggle-{}-{}", icon.label(), device.value())
             })
@@ -152,6 +154,7 @@ pub(super) fn toggles(
     };
     (
         toggle(Icon::Sidechain, open.sidechain, |p| &mut p.sidechain),
-        toggle(Icon::Advanced, open.advanced, |p| &mut p.advanced),
+        toggle(Icon::Advanced, open.advanced, |p| &mut p.advanced)
+            .child(theme::text(Icon::Advanced.label())),
     )
 }

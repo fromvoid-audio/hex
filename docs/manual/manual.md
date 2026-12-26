@@ -729,7 +729,7 @@ drag the dot on the curve to set **threshold**. the shaded area shows how much t
 - **attack** and **release** set how fast it reacts and lets go. **auto release** adapts the timing to the signal.
 - **dry/wet** blends in the compressed sound. **output** adds gain and **auto makeup** compensates for compression.
 - beside the view buttons, choose **peak** for transients or **rms** for average level.
-- open **sidechain** to choose another track. **key mix** blends that track with the input, and the eq filters what the detector hears.
+- drag a track header onto **sidechain** to use it as the key. click the button to choose a different source or return to **internal**. **key mix** blends the key with the input, and the eq filters what the detector hears.
 - open **advanced** to switch between compression and expansion, shape the envelope, or set **hold** and **range**. range limits gain reduction. **lookahead** catches fast peaks and adds latency.
 
 ## multiband dynamics

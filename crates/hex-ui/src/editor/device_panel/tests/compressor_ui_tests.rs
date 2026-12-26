@@ -924,6 +924,14 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
         "routing keeps the card compact"
     );
     assert_eq!(visual.debug_bounds(toggle), Some(compact));
+    drag(&mut visual, first, toggle);
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.worker_requests_pending, 0,
+            "same key is already active"
+        );
+        assert!(view.pending_requests.is_empty());
+    });
     drag(&mut visual, blocked, toggle);
     editor.read_with(cx, |view, _| {
         assert_eq!(source(view), Some(first));
