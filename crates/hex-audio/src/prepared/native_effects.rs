@@ -138,16 +138,6 @@ impl ForeignProcessors for PausedNoteBanks<'_> {
 }
 
 impl Callback {
-    #[cfg(all(
-        test,
-        feature = "allocation-probe",
-        target_os = "macos",
-        target_arch = "aarch64"
-    ))]
-    pub(crate) fn native_sources_for_test(&mut self) -> &mut NativeEndpointBank {
-        self.plugins.native_sources_mut()
-    }
-
     pub(crate) fn native_effect_quantum(&self) -> Option<usize> {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
