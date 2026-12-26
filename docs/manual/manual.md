@@ -295,6 +295,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - launches wait for the launch quantization in the toolbar.
 - midi clips loop and audio clips play once. switch **loop** on or off in the clip editor to change that.
 - a playing clip shows its position as a line along the bottom and counts finished repeats, such as ×3. a clip waiting to launch counts down the beats, such as -2.
+- click **+▶** in the console toolbar to save the clips playing now as a new scene. the copies are independent. stopped tracks stop when you launch it, and tracks playing the arrangement keep doing so.
 - each track plays one clip at a time. launched clips replace that track's arrangement until you click **↩** in the console toolbar, which returns every track.
 - drag a scene's name to move the row, or press `command+option+up` and `command+option+down`.
 

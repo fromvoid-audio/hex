@@ -450,6 +450,13 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::DuplicateScene(value0) => {
             describe!("duplicate_scene"; ["value0" => value0.value()]; omitted="")
         }
+        ClipCommand::SceneFromClips {
+            name,
+            clips,
+            stopped,
+        } => {
+            describe!("scene_from_clips"; ["name_redacted_bytes" => name.len(), "clips_count" => clips.len(), "stopped_count" => stopped.len()]; omitted="")
+        }
         ClipCommand::MoveScene { scene, before } => {
             describe!("move_scene"; ["scene" => scene.value(), "before" => before.map(|id| id.value())]; omitted="")
         }
