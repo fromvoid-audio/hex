@@ -692,6 +692,8 @@ level and stereo tools.
 
 a parametric equalizer with up to 64 bands.
 
+when you listen to selected frequencies in insight, the eq graph highlights those ranges and dims the rest. you can still edit every band. choose **full** in insight to hear the whole mix again.
+
 - double-click the graph to add a band. double-click a band to remove it.
 - drag a band for frequency and gain. scroll over it to change its width, or `shift`-scroll over a cut to change its slope.
 - bands can be **bell**, **low shelf**, **high shelf**, **low cut**, **high cut** or **notch**.
