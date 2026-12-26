@@ -110,42 +110,38 @@ impl Gallery {
         match entry.composition {
             CompositionKind::Vector => self.vector_body(fixture, cx),
             CompositionKind::Utility => {
-                let input = device_composition::rail_column()
-                    .w(px(64.0))
-                    .h_full()
-                    .justify_between()
-                    .child(hex_widgets::device_caption(
-                        theme::text("input"),
-                        theme::device_style(active_theme, theme::DeviceStyleRole::Control),
-                    ))
-                    .child(
-                        device_layout(DeviceLayout::Row)
-                            .gap(px(2.0))
-                            .child(fixture.toggle(0, 31.0))
-                            .child(fixture.toggle(1, 31.0)),
-                    )
-                    .child(fixture.selector(0, 64.0))
-                    .child(fixture.number(0))
+                let row = device_composition::utility_row;
+                let channels = row()
+                    .child(fixture.toggle(0, 31.0))
+                    .child(fixture.toggle(1, 31.0))
+                    .child(fixture.selector(0, 64.0));
+                let switches = row()
                     .child(fixture.toggle(2, 64.0))
+                    .child(fixture.toggle(4, 31.0))
+                    .child(fixture.toggle(5, 31.0));
+                let bass = row()
                     .child(fixture.toggle(3, 64.0))
-                    .child(fixture.number(3));
-                let output = device_composition::rail_column()
-                    .w(px(64.0))
-                    .h_full()
-                    .justify_between()
-                    .child(hex_widgets::device_caption(
-                        theme::text("output"),
-                        theme::device_style(active_theme, theme::DeviceStyleRole::Control),
-                    ))
-                    .child(fixture.number(1))
-                    .child(fixture.number(2))
+                    .child(fixture.number(3))
                     .child(
-                        device_layout(DeviceLayout::Row)
-                            .gap(px(2.0))
-                            .child(fixture.toggle(4, 31.0))
-                            .child(fixture.toggle(5, 31.0)),
+                        hex_widgets::action_surface(theme::device_segment_style(
+                            active_theme,
+                            false,
+                        ))
+                        .w(px(16.0))
+                        .h(px(14.0))
+                        .child(
+                            gpui::svg()
+                                .path("icons/browser-place/headphones.svg")
+                                .size(px(11.0)),
+                        ),
                     );
-                device_composition::utility(active_theme, input, output)
+                device_composition::utility(
+                    active_theme,
+                    channels,
+                    [fixture.number(0), fixture.number(1), fixture.number(2)],
+                    switches,
+                    bass,
+                )
             }
             CompositionKind::StackedPlot => device_composition::stacked_plot(
                 active_theme,
