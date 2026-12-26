@@ -204,6 +204,13 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
             assert_eq!(bass.left(), snap.left());
             assert_eq!(tune.left(), decay.left());
             assert!(bass.right() < tune.left() && bass.bottom() < snap.top());
+            for ids in [[1, 2, 4, 6], [13, 14, 15, 16]] {
+                let edges = ids.map(|id| bounds(format!("device-{device}-parameter-{id}")).right());
+                assert!(
+                    edges.iter().all(|edge| *edge == edges[0]),
+                    "{ids:?}: {edges:?}"
+                );
+            }
             for id in [2, 4, 6, 9, 11, 13, 14, 15] {
                 let bar = bounds(format!("device-{device}-parameter-{id}-slider"));
                 assert!(bar.size.width >= px(60.) && bar.size.height >= px(14.));

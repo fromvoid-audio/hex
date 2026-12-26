@@ -242,7 +242,7 @@ pub(super) fn render(
             .flex_col()
             .items_center()
             .justify_between()
-            .w_full()
+            .w(px(SIDE))
             .h(px(height))
             .px(px(5.))
             .child(
