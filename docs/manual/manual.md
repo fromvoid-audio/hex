@@ -852,9 +852,9 @@ three saturation stages that can work on separate bands or feed each other.
 - **drive**, **mix** and **output**: the whole device.
 - **listen**: hear one stage, or only the difference.
 
-## redux
+## crush
 
-![the redux device.](devices/hex.redux.png){.device}
+![the crush device.](devices/hex.redux.png){.device}
 
 lowers sample rate and bit depth.
 
@@ -863,9 +863,9 @@ lowers sample rate and bit depth.
 - **pre filter** and **post filter**: soften the result.
 - **dry/wet**.
 
-## erosion
+## fray
 
-![the erosion device.](devices/hex.erosion.png){.device}
+![the fray device.](devices/hex.erosion.png){.device}
 
 roughens a sound by shaking a very short delay.
 
