@@ -351,7 +351,7 @@ fn a_removed_control_leaves_the_choice_to_write_the_clips(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn midi_pads_launch_and_stop_on_the_grid_like_the_buttons(cx: &mut TestAppContext) {
+fn a_midi_pad_stops_the_clips_of_a_jam_on_the_grid(cx: &mut TestAppContext) {
     use hex_project::ConsolePadAction;
     let _guard = graph_layout_tests::status_fixture_guard();
     let mut jam = Jam::new(cx);
@@ -366,8 +366,8 @@ fn midi_pads_launch_and_stop_on_the_grid_like_the_buttons(cx: &mut TestAppContex
     jam.run_until("the armed stop", |seen| !seen.playing);
     jam.command(PlaybackCommand::Play);
     jam.run_until("the first beat", |seen| seen.performance_frame > 100);
-    let clip = jam.clips[1];
-    press(&mut jam, ConsolePadAction::LaunchClip(clip));
+    // This output has no prepared source, which a launch by hand asks for.
+    jam.launch(jam.clips[1]);
     jam.run_until("beat 1", |seen| seen.performance_frame > BEAT);
     press(&mut jam, ConsolePadAction::StopAll);
     jam.run_until("beat 3", |seen| seen.performance_frame > 3 * BEAT);
@@ -384,4 +384,46 @@ fn midi_pads_launch_and_stop_on_the_grid_like_the_buttons(cx: &mut TestAppContex
         (BeatTime::ONE, BeatTime::ONE)
     );
     jam.close();
+}
+
+#[gpui::test]
+fn a_midi_pad_launches_a_clip_like_its_button(cx: &mut TestAppContext) {
+    use crate::editor::worker_ui_fixture::open_with_setup;
+    let mut clip = None;
+    let fixture = open_with_setup(cx, false, true, None, false, |edit| {
+        let add = MidiCommand::AddMidiTrack { name: "pad".into() };
+        edit(add.into());
+        let add = ClipCommand::AddScene {
+            name: "scene".into(),
+        };
+        let project = edit(add.into());
+        let (track, scene) = (project.tracks()[0].id(), project.scenes()[0].id());
+        let create = ClipCommand::CreateSessionMidiClip {
+            track,
+            scene,
+            name: "riff".into(),
+            source_length: BeatTime::ONE,
+        };
+        let project = edit(create.into());
+        clip = project.session_cell(track, scene).unwrap().clip_id();
+    });
+    let clip = clip.unwrap();
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        view.session_grid.quantization = LaunchQuantization::Quarter;
+        view.trigger_console_action(hex_project::ConsolePadAction::LaunchClip(clip));
+        assert_eq!(view.error, None);
+        let queued = view.audio_pub.pending_audio_commands.front().unwrap();
+        assert!(matches!(
+            queued.action,
+            hex_engine::PlaybackAction::LaunchAndPlay(
+                SessionPlaybackCommand::LaunchClipWithNoteChase {
+                    clip: launched,
+                    quantization: LaunchQuantization::Quarter,
+                    ..
+                }
+            ) if launched == clip
+        ));
+    });
+    fixture.finish(cx);
 }
