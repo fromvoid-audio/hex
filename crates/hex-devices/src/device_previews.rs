@@ -4,6 +4,7 @@
 pub use crate::auto_pan::{
     AutoPanWaveformPreview, waveform_preview as native_auto_pan_waveform_preview,
 };
+pub use crate::chorus::{ChorusPreview, preview as native_chorus_preview};
 pub use crate::compressor::{
     BallisticsCurve as CompressorBallisticsCurve,
     BallisticsCurvePreview as CompressorBallisticsCurvePreview, CompressorTransferCurve,
