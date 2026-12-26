@@ -107,12 +107,13 @@ fn filter_axes() -> ResponseGraphAxes {
             (0.25, "-36".into()),
             (0.0, "-48".into()),
         ],
+        // Leave one character of clearance for the handle at 20 kHz.
         right: vec![
-            (1.0, "9 oct".into()),
-            (bw_to_y(7.0), "7".into()),
-            (bw_to_y(5.0), "5".into()),
-            (bw_to_y(3.0), "3".into()),
-            (0.0, "0.5".into()),
+            (1.0, " 9 oct".into()),
+            (bw_to_y(7.0), " 7".into()),
+            (bw_to_y(5.0), " 5".into()),
+            (bw_to_y(3.0), " 3".into()),
+            (0.0, " 0.5".into()),
         ],
     }
 }
@@ -378,7 +379,7 @@ fn grab_ring(device: DeviceId, graph: Entity<ResponseGraph>, color: u32) -> impl
                                 plot.left() + plot.size.width * x,
                                 plot.bottom() - plot.size.height * y,
                             );
-                            let radius = px(5.0 + 3.0 * progress);
+                            let radius = px(4.5 + 2.0 * progress);
                             let ink = Hsla::from(rgb(color));
                             window.paint_quad(gpui::quad(
                                 gpui::Bounds::centered_at(
