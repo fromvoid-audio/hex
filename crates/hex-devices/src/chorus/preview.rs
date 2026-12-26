@@ -15,13 +15,14 @@ pub fn preview(state: &NativeDeviceState) -> Result<ChorusPreview, DeviceContrac
     let depth = f64::from(settings.amount) * MAX_MOD_EXCURSION_MS * 0.5;
     let delay = |phase: f64| (f64::from(settings.delay_ms) + depth * phase).max(0.5) as f32;
     let mut voices = [[0.; 129]; 4];
-    for i in 0..=128 {
+    let [left_sin, left_cos, right_sin, right_cos] = &mut voices;
+    for (i, sample) in left_sin.iter_mut().enumerate() {
         let phase = i as f64 / 128. * TAU * f64::from(settings.rate_hz);
         let (s, c) = phase.sin_cos();
-        voices[0][i] = delay(s);
-        voices[1][i] = delay(c);
-        voices[2][i] = delay(s * cos + c * sin);
-        voices[3][i] = delay(c * cos - s * sin);
+        *sample = delay(s);
+        left_cos[i] = delay(c);
+        right_sin[i] = delay(s * cos + c * sin);
+        right_cos[i] = delay(c * cos - s * sin);
     }
     Ok(ChorusPreview {
         delay_ms: settings.delay_ms,
