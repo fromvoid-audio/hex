@@ -187,12 +187,13 @@ impl Control {
         self.publication.reclaim()
     }
 
-    /// Drain callback-delivered applied Session route transitions into `out`.
+    /// Pass callback-delivered applied Session route transitions to `visit`.
     pub fn drain_session_route_transitions(
         &mut self,
-        out: &mut [SessionRouteTransitionObservation],
+        visit: impl FnMut(SessionRouteTransitionObservation),
     ) -> SessionRouteTransitionDrain {
-        self.route_transitions.drain(&self.publication.status, out)
+        self.route_transitions
+            .drain(&self.publication.status, visit)
     }
 
     /// True if the route transition observation buffer overflowed since the

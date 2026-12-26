@@ -279,6 +279,32 @@ impl Project {
     }
 }
 
+/// A plain placement of part of a Console clip's file, with the clip's settings.
+pub(crate) fn audio_placement(
+    audio: &SessionAudioClip,
+    start: u64,
+    source_offset: u64,
+    source_length: u64,
+    duration: u64,
+) -> Result<Clip, Invalid> {
+    Ok(Clip {
+        active: audio.active(),
+        name: Arc::clone(&audio.name),
+        flavor: audio.flavor(),
+        id: audio.id(),
+        asset: audio.asset(),
+        start,
+        duration,
+        source_offset,
+        source_length,
+        looping: false,
+        source_phase: 0,
+        fade: ClipFade::neutral(duration)?,
+        gain: audio.gain(),
+        edit: None,
+    })
+}
+
 fn arrangement_audio(
     audio: &SessionAudioClip,
     start: u64,
@@ -288,22 +314,7 @@ fn arrangement_audio(
         range.start().min(audio.source_start())
     });
     let source_length = audio.source_end() - source_offset;
-    let mut clip = Clip {
-        active: audio.active(),
-        name: Arc::clone(&audio.name),
-        flavor: audio.flavor(),
-        id: audio.id(),
-        asset: audio.asset(),
-        start,
-        duration: source_length,
-        source_offset,
-        source_length,
-        looping: false,
-        source_phase: 0,
-        fade: ClipFade::neutral(source_length)?,
-        gain: audio.gain(),
-        edit: None,
-    };
+    let mut clip = audio_placement(audio, start, source_offset, source_length, source_length)?;
     if let Some(range) = audio.loop_range() {
         let view_start = range.start() - source_offset;
         let cycle_phase = audio.source_start().saturating_sub(range.start());

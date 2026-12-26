@@ -79,6 +79,7 @@ impl Action {
                 Clip::MoveTimeRange { .. } | Clip::MoveTimeRangeToNewTracks { .. } => {
                     "move time range"
                 }
+                Clip::PlaceConsolePerformance(..) => "record console jam",
                 Clip::DeleteTimeRange { .. } => "delete time range",
                 Clip::EditAudioEvents { .. } => "edit audio events",
                 _ => "edit clip",
