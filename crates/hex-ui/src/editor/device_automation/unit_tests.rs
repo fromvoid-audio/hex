@@ -262,36 +262,32 @@ fn automation_display_scales_match_control_scales_for_db_bipolar_and_log_paramet
     assert!((sat_output.canonical_from_display(0.5).unwrap() - 36.0 / 42.0).abs() < 1e-6);
 
     // EQ OUTPUT_GAIN (0..=16.0 linear amplitude): 0 dB sits near 57%.
-    for type_id in ["hex.eq"] {
-        editor
-            .execute(Command::from(
-                hex_project::DeviceCommand::ReplaceDeviceState {
-                    device,
-                    state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                        type_id,
-                    ))
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.eq"))
                     .unwrap(),
-                },
-            ))
-            .unwrap();
-        let eq_out = Entry::read(
-            editor.project(),
-            1,
-            Owner::Track(track),
-            device,
-            DeviceAutomationTarget::Parameter(ParameterId::from_static(202)),
-        )
+            },
+        ))
         .unwrap();
-        assert_ne!(
-            eq_out.display_scale(),
-            hex_lattice_contract::AutomationScale::IDENTITY
-        );
-        let eq_unity = eq_out.display_position(eq_out.base);
-        assert!(
-            (eq_unity - 0.5708).abs() < 1.0e-3,
-            "{type_id} 0 dB expected ~0.5708, got {eq_unity}"
-        );
-    }
+    let eq_out = Entry::read(
+        editor.project(),
+        1,
+        Owner::Track(track),
+        device,
+        DeviceAutomationTarget::Parameter(ParameterId::from_static(202)),
+    )
+    .unwrap();
+    assert_ne!(
+        eq_out.display_scale(),
+        hex_lattice_contract::AutomationScale::IDENTITY
+    );
+    let eq_unity = eq_out.display_position(eq_out.base);
+    assert!(
+        (eq_unity - 0.5708).abs() < 1.0e-3,
+        "hex.eq 0 dB expected ~0.5708, got {eq_unity}"
+    );
 
     // Logarithmic parameter (Auto-Pan Rate) aligns with PositiveLogarithmic.
     editor
