@@ -2449,6 +2449,23 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
         "V must sound before publication"
     );
     assert_eq!(before_commit[1..], [heard(0); 63]);
+    // Play no blocks while the worker builds the edit, then pace them like a
+    // device. A slow machine must not decide where in the file the handoff lands.
+    let until = Instant::now() + Duration::from_secs(10);
+    while h.submitted.is_none_or(|(revision, _)| revision <= applied) {
+        h.pump();
+        assert!(Instant::now() < until, "the paste never reached the output");
+        std::thread::yield_now();
+    }
+    let installed = |h: &ResidentHarness| {
+        let audio = h.audio.as_ref().unwrap();
+        audio.status().unwrap().applied_revision.load(Acquire) > applied
+    };
+    while !installed(&h) {
+        h.render();
+        assert!(Instant::now() < until, "the paste was never installed");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let (applied, _) = h.applied(applied);
     assert_eq!(pasted.state.project.assets().count(), 1);
     assert_eq!(verified(&pasted), original);
