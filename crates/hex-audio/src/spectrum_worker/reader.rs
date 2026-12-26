@@ -31,6 +31,10 @@ impl SpectrumReader {
         }
     }
 
+    pub(crate) fn terrain_tap(&self, generation: u64) -> Option<super::TerrainTap> {
+        Some(self.project.as_ref()?.terrain_tap(generation))
+    }
+
     pub fn project_available(&self) -> bool {
         self.project.is_some()
     }

@@ -21,6 +21,7 @@ mod recent_devices;
 mod recent_projects;
 mod silence_removal;
 mod storage;
+mod terrain;
 mod theme;
 mod track_defaults;
 mod ui_scale;
@@ -73,6 +74,7 @@ pub use silence_removal::{
     save_silence_removal_preferences, silence_removal_preferences_path,
 };
 pub use storage::{PreferencesError, app_support_dir, app_support_dir_from};
+pub use terrain::TerrainPreferences;
 pub use theme::{
     ElementPalette, RgbColor, ThemePreferences, load_theme_preferences, save_theme_preferences,
     theme_preferences_path,
