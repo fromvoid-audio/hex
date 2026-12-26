@@ -104,6 +104,10 @@ pub(in crate::editor) fn action_matches_project(
         SessionPlaybackCommand::LaunchScene { scene, .. } | SessionPlaybackCommand::LaunchSceneWithNoteChase { scene, .. } => {
             project.scenes().iter().any(|item| item.id() == scene)
         }
+        SessionPlaybackCommand::LaunchGroupScene { scene, group, .. } => {
+            project.track(group).is_some_and(hex_project::Track::is_group)
+                && project.scenes().iter().any(|item| item.id() == scene)
+        }
         SessionPlaybackCommand::StopTrack { track, .. } => project.track(track).is_some(),
         SessionPlaybackCommand::StopAllClips { .. }
         | SessionPlaybackCommand::BackToArrangement { .. }
@@ -131,6 +135,17 @@ pub(super) fn with_quantization(
             scene, note_chase, ..
         } => SessionPlaybackCommand::LaunchSceneWithNoteChase {
             scene,
+            quantization,
+            note_chase,
+        },
+        SessionPlaybackCommand::LaunchGroupScene {
+            scene,
+            group,
+            note_chase,
+            ..
+        } => SessionPlaybackCommand::LaunchGroupScene {
+            scene,
+            group,
             quantization,
             note_chase,
         },

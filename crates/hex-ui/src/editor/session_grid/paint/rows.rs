@@ -54,6 +54,11 @@ impl EditorView {
                 active_theme,
                 theme::PaletteRole::Border,
             )));
+        let hierarchy = state
+            .project
+            .has_group_tracks()
+            .then(|| state.project.track_hierarchy().ok())
+            .flatten();
         for column in page.displayed_columns() {
             let Some(column) = column else {
                 row = row.child(pending_device_column(active_theme, column_width));
@@ -428,12 +433,29 @@ impl EditorView {
                         }));
                 }
                 None => {
+                    let launches = track.is_group()
+                        && hierarchy.as_ref().is_some_and(|hierarchy| {
+                            crate::editor::session_navigation::group_has_cells(
+                                &state.project,
+                                hierarchy,
+                                track_id,
+                                |track| {
+                                    let cells = &self.session_grid.cells;
+                                    cells.cell(&state.project, track, scene_id).is_some()
+                                },
+                            )
+                        });
                     cell = cell
                         .text_color(rgb(theme::color_in(
                             active_theme,
                             theme::PaletteRole::Muted,
                         )))
-                        .child(theme::text("·"))
+                        .child(match launches {
+                            true => self
+                                .group_scene_button(track_id, scene_id, revision, generation, cx)
+                                .into_any_element(),
+                            false => theme::text("·").into_any_element(),
+                        })
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {
                                 if view.session_callback_current(revision, generation)
@@ -626,6 +648,39 @@ impl EditorView {
             SCENE_ROW_HEIGHT,
         )
         .id(("session-scene-row", scene_id.value()))
+    }
+}
+
+impl EditorView {
+    fn group_scene_button(
+        &self,
+        group: hex_project::TrackId,
+        scene: hex_project::SceneId,
+        revision: u64,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let name = format!("console-launch-group-{}-{}", group.value(), scene.value());
+        let selector = name.clone();
+        self.session_icon(
+            theme::ActiveTheme::get(cx),
+            "▶",
+            "launch scene in this group",
+            ElementId::Name(name.into()),
+            cx.listener(move |view, _, window, cx| {
+                cx.stop_propagation();
+                if view.session_callback_current(revision, generation) {
+                    view.focus_track_details(window);
+                    view.focus.focus(window);
+                    view.advance_selection_intent();
+                    view.select_session_cell(group, scene);
+                    view.launch_group_scene(group, scene, revision, view.session_grid.quantization);
+                }
+                cx.notify();
+            }),
+        )
+        .size(px(19.0))
+        .debug_selector(move || selector)
     }
 }
 
