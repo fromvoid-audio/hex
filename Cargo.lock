@@ -2962,6 +2962,7 @@ dependencies = [
  "hex-storage",
  "hex-tuning",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
