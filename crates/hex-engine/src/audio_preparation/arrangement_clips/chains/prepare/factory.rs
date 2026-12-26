@@ -86,6 +86,23 @@ pub(super) fn prepare_processor_factory(
             Some(PreparedProcessorFactory::Owned(owner)),
             Some(declaration),
         ))
+    } else if migrated_type == hex_devices::grain_echo::TYPE_ID {
+        let (owner, declaration) = OwnedShared::new_owned(
+            hex_devices::grain_echo::GrainEchoDefinition::prepare_owned(
+                configuration,
+                rate,
+                parameters,
+            )
+            .map_err(|_| AudioStorageError::UnsupportedGraph)?,
+        )
+        .into_owned_processor_parts_on_control();
+        declaration
+            .parts(&owner)
+            .ok_or(AudioStorageError::UnknownStorage)?;
+        Ok((
+            Some(PreparedProcessorFactory::Owned(owner)),
+            Some(declaration),
+        ))
     } else if migrated_type == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID {
         let (owner, declaration) = OwnedShared::new_owned(
             hex_devices::filter_delay::FilterDelayDefinition::prepare_owned(
@@ -200,6 +217,8 @@ pub(super) fn native_effect_metadata(
         Ok(&hex_devices::phaser_flanger::PHASER_FLANGER_DEFINITION)
     } else if migrated_type == hex_devices::delay::TYPE_ID {
         Ok(&hex_devices::delay::DEFINITION)
+    } else if migrated_type == hex_devices::grain_echo::TYPE_ID {
+        Ok(&hex_devices::grain_echo::DEFINITION)
     } else if migrated_type == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID {
         Ok(&hex_devices::filter_delay::FILTER_DELAY_DEFINITION)
     } else if migrated_type == hex_devices::chorus::CHORUS_TYPE_ID {
