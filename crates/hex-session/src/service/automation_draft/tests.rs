@@ -282,6 +282,45 @@ fn failed_copy_reconciles_partial_and_complete_overlaps() {
     }
 }
 
+/// A starting process holds an inherited draft lock for a moment. Copying waits
+/// for that, and still reports a draft that stays locked.
+#[test]
+fn failed_copy_waits_briefly_for_a_closed_writer_lock() {
+    let files = Files::new();
+    let source = files.path("source");
+    let (project, target, stamp) = fixture();
+    let mut writer = DraftWriter::create_new(&source, &project, target, stamp).unwrap();
+    writer.append(&[event(1)]).unwrap();
+    let identity = writer.durable_prefix_identity();
+    drop(writer);
+    let original = fs::read(&source).unwrap();
+    let outcome = failed_outcome(source.clone(), 1, identity, &[event(2)]);
+    let limits = DraftReadLimits {
+        max_source_bytes: 65536,
+    };
+
+    let held = fs::File::open(&source).unwrap();
+    held.lock().unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        drop(held);
+    });
+    let output = files.path("copy");
+    copy_test(&outcome, &output, limits, 2).unwrap();
+    release.join().unwrap();
+    assert_eq!(reader(&output).progress().durable_events, 2);
+
+    let held = fs::File::open(&source).unwrap();
+    held.lock().unwrap();
+    let refused = files.path("refused");
+    let started = Instant::now();
+    let error = copy_test(&outcome, &refused, limits, 2).unwrap_err();
+    assert!(started.elapsed() >= recovery_copy::CLOSED_WRITER_WAIT);
+    assert!(error.contains("automation draft is busy"), "{error}");
+    assert!(!refused.exists());
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
 #[test]
 fn failed_copy_refuses_inconsistent_custody_and_keeps_original() {
     let files = Files::new();
