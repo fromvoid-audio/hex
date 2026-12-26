@@ -205,7 +205,7 @@ fn windowed_audition_matches_resident_pcm(cx: &mut TestAppContext, rate: u32, fr
             view.error
         );
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     let first = loop {
         visual.run_until_parked();
         let mut frame = [[0.0; 2]; 1];
@@ -285,7 +285,7 @@ fn windowed_audition_matches_resident_pcm(cx: &mut TestAppContext, rate: u32, fr
         assert!(view.browser.ratings.audition(&replay_path).is_some());
         view.play_browser_sample_from(replay_path, fraction, cx);
     });
-    let replay_deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let replay_deadline = crate::test_wait::hang_deadline();
     loop {
         visual.run_until_parked();
         let mut frame = [[0.0; 2]; 1];

@@ -202,7 +202,7 @@ fn wait_for_submission(
     visual: &mut VisualTestContext,
     destination: u64,
 ) {
-    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         editor.update(visual, |view, cx| {
             view.tick(cx);

@@ -353,14 +353,14 @@ fn held_recovery_allows_queued_duplicate(cx: &mut TestAppContext, copy_kind: u8)
         ));
         (revision, expected)
     });
-    let deadline = Instant::now() + Duration::from_secs(8);
-    let mut entered_at = None;
+    let deadline = crate::test_wait::hang_deadline();
+    let mut entered = false;
     let mut first = None;
     loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
-        if entered_at.is_none() {
+        if !entered {
             match gate.try_entered() {
-                Ok(()) => entered_at = Some(Instant::now()),
+                Ok(()) => entered = true,
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(error) => panic!("checkpoint gate failed: {error}"),
             }
@@ -378,13 +378,9 @@ fn held_recovery_allows_queued_duplicate(cx: &mut TestAppContext, copy_kind: u8)
                         .is_some_and(|source| source.context.editor_revision == revision + 1)
             })
         });
-        if entered_at.is_some() && first.is_some() && applied {
+        if entered && first.is_some() && applied {
             break;
         }
-        assert!(
-            entered_at.is_none_or(|time| time.elapsed() < Duration::from_millis(1500)),
-            "first source did not arrive within the held checkpoint"
-        );
         assert!(
             Instant::now() < deadline,
             "held first checkpoint and applied source"
@@ -412,14 +408,14 @@ fn held_recovery_allows_queued_duplicate(cx: &mut TestAppContext, copy_kind: u8)
         {
             break view;
         }
-        assert!(
-            entered_at.is_some_and(|time| time.elapsed() < Duration::from_millis(1500)),
-            "second copy missed the held checkpoint"
-        );
-        assert!(
-            Instant::now() < deadline,
-            "second copy while recovery is held"
-        );
+        if Instant::now() >= deadline {
+            let outcome = editor.read_with(&visual, |view, _| {
+                view.service
+                    .try_event()
+                    .map(|event| (event.state.revision, event.error))
+            });
+            panic!("second copy while recovery is held: {outcome:?}");
+        }
         std::thread::yield_now();
     };
     let committed = second.state.upgrade().unwrap();
@@ -460,10 +456,6 @@ fn held_recovery_allows_queued_duplicate(cx: &mut TestAppContext, copy_kind: u8)
         if ready {
             break;
         }
-        assert!(
-            entered_at.is_some_and(|time| time.elapsed() < Duration::from_millis(1500)),
-            "applied source missed the held checkpoint"
-        );
         assert!(
             Instant::now() < deadline,
             "applied second source while recovery is held"

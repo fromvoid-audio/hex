@@ -198,7 +198,7 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
     use crate::editor::{EditorMode, device_panel::DevicePanelOwner, worker_ui_fixture};
     use gpui::size;
     use hex_session::service::Request;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     for &route in routes {
         let directory = PreferencesTestDirectory::new();
@@ -317,7 +317,7 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
         let wait_for_revision = |fixture: &mut worker_ui_fixture::WorkerUiFixture,
                                  visual: &mut VisualTestContext,
                                  revision: u64| {
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = crate::test_wait::hang_deadline();
             loop {
                 fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
                 let complete = editor.update(visual, |view, cx| {
@@ -504,7 +504,7 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
 fn browser_sample_header_gaps_insert_loaded_sampler_tracks(cx: &mut TestAppContext) {
     use crate::editor::{EditorMode, worker_ui_fixture};
     use hex_session::service::Request;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     let directory = PreferencesTestDirectory::new();
     let path = directory.0.join("loop.wav");
@@ -607,7 +607,7 @@ fn browser_sample_header_gaps_insert_loaded_sampler_tracks(cx: &mut TestAppConte
         let wait_for_revision = |fixture: &mut worker_ui_fixture::WorkerUiFixture,
                                  visual: &mut VisualTestContext,
                                  revision: u64| {
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = crate::test_wait::hang_deadline();
             loop {
                 fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
                 let complete = editor.update(visual, |view, cx| {

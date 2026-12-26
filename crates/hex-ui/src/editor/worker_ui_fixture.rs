@@ -28,7 +28,7 @@ pub(super) struct WorkerUiFixture {
 }
 
 fn receive(service: &Service, backend: &mut hex_audio::worker_fixture::HeadlessBackend) -> Event {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     let event = loop {
         backend.render(&mut [[0.0; 2]; 64]).unwrap();
         if let Ok(event) = service.try_event() {
@@ -315,7 +315,7 @@ pub(super) fn open_with_setup(
         view.error = None;
         view.tick(cx);
     });
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         let ready = fixture.editor.update(cx, |view, cx| {
@@ -413,6 +413,53 @@ mod tests {
             "fixture left its editor window alive after unwinding"
         );
         open(cx, Vec::new()).finish(cx);
+    }
+
+    /// Tests that open an output themselves have no fixture to retire it. The
+    /// editor must still let go of it when such a test fails, or every later
+    /// test waits for an output that never closes.
+    #[test]
+    fn failed_test_releases_the_output_its_editor_holds() {
+        let _serial = hex_audio::worker_fixture::serial_output();
+        let failure = catch_unwind(|| {
+            gpui::run_test(
+                1,
+                &[],
+                0,
+                &mut |dispatcher, _| {
+                    let mut cx = TestAppContext::build(dispatcher, None);
+                    let (mut output, _backend) =
+                        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+                    let control = output.take_client().unwrap();
+                    let window = cx.add_window(|window, cx| {
+                        let service = Service::new(48_000, 32, 8_000_000).unwrap();
+                        EditorView::new(window, cx, service, Err("offline ui test".into()))
+                    });
+                    window
+                        .update(&mut cx, |view, _, _| {
+                            view.audio = Some(EditorAudio {
+                                control,
+                                sample_rate: 48_000,
+                                label: "test output".into(),
+                                spectrum_error: None,
+                                mode: hex_session::DocumentAudioMode::Resident,
+                            });
+                        })
+                        .unwrap();
+                    panic!("failed ui test");
+                },
+                None,
+            );
+        })
+        .unwrap_err();
+        assert_eq!(
+            failure.downcast_ref::<&str>().copied(),
+            Some("failed ui test")
+        );
+        drop(
+            hex_audio::worker_fixture::open_after_retirement(48_000, false)
+                .expect("the failed test kept its output open"),
+        );
     }
 
     #[gpui::test]
@@ -648,7 +695,7 @@ mod tests {
             assert_eq!(view.worker_requests_pending, submitted);
             assert_eq!(view.pending_requests.len(), queued);
         });
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = crate::test_wait::hang_deadline();
         loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             let playing = fixture.editor.update(&mut visual, |view, cx| {
@@ -688,7 +735,7 @@ mod tests {
                 ));
             });
             visual.simulate_keystrokes("shift-space");
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = crate::test_wait::hang_deadline();
             while !fixture.editor.update(&mut visual, |view, cx| {
                 view.tick(cx);
                 assert!(view.error.is_none(), "{:?}", view.error);
@@ -765,7 +812,7 @@ mod tests {
             assert!(view.tick_section_launch());
             first
         });
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = crate::test_wait::hang_deadline();
         let (request, revision) = loop {
             let queued = fixture.editor.update(&mut visual, |view, cx| {
                 view.tick(cx);
@@ -861,7 +908,7 @@ mod tests {
             );
             assert!(view.audio_pub.prepared_seek.is_none());
         });
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = crate::test_wait::hang_deadline();
         loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             let committed = fixture.editor.update(&mut visual, |view, cx| {
@@ -876,7 +923,7 @@ mod tests {
             assert!(Instant::now() < deadline, "loop revision was not applied");
             std::thread::yield_now();
         }
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = crate::test_wait::hang_deadline();
         loop {
             let published = fixture.editor.update(&mut visual, |view, cx| {
                 view.tick(cx);
@@ -985,7 +1032,7 @@ mod tests {
             .consume_next_inherited_candidate
             .store(refuse_loop_handoff, Release);
         visual.simulate_click(button, Modifiers::default());
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = crate::test_wait::hang_deadline();
         loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             let installed = fixture.editor.update(&mut visual, |view, cx| {

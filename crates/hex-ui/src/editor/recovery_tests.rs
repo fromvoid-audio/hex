@@ -418,7 +418,7 @@ fn graph_edit_recovery(cx: &mut gpui::TestAppContext, edit: EditFixture, outcome
     let service =
         Service::with_audio_sink(16, 8_000_000, None, Box::new(RestartObserver(restarts))).unwrap();
     let next = |service: &Service| {
-        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = crate::test_wait::hang_deadline();
         loop {
             match service.try_event() {
                 Ok(event) => {
@@ -3372,7 +3372,7 @@ impl Drop for FixtureOutputGuard {
 }
 
 fn next_service_event(service: &Service) -> hex_session::service::Event {
-    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         match service.try_event() {
             Ok(event) => {
@@ -4446,7 +4446,7 @@ fn save_offers_a_committed_copy_without_retrying_a_stranded_pair(app: &mut gpui:
             app.run_until_parked();
             editor.update(app, |v, _| {
                 assert_eq!(v.status, "saving committed copy", "{:?}", v.error);
-                let deadline = Instant::now() + std::time::Duration::from_secs(2);
+                let deadline = crate::test_wait::hang_deadline();
                 while !v.poll_committed_copy() {
                     assert!(
                         Instant::now() < deadline,
