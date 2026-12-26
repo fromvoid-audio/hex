@@ -62,20 +62,19 @@ pub(super) fn render_body(
                 div()
                     .min_w_0()
                     .truncate()
-                    .child(gpui::SharedString::from(name)),
+                    .child(theme::text(hex_session::service::text::verbatim(name))),
             )
     };
     let [send, ret] =
         saved_ports(model.state()).unwrap_or_else(|_| ["unavailable".into(), "unavailable".into()]);
-    let ports = div()
+    let ports = hex_widgets::device_section(style, hex_widgets::DeviceSectionSurface::Display)
         .debug_selector(move || format!("saved-ports-{}", device.value()))
         .flex()
         .flex_col()
         .w_full()
         .gap(px(2.))
-        .px(px(7.))
+        .px(px(4.))
         .py(px(4.))
-        .bg(rgb(style.background))
         .child(
             div()
                 .text_color(rgb(style.accent))
@@ -152,32 +151,31 @@ pub(super) fn render_body(
             Some(FEEDBACK_GUARD_ENABLED),
         )
     };
-    let timing = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .gap(px(4.))
-        .py(px(4.))
-        .bg(rgb(style.rail))
-        .child(
-            row()
-                .px(px(7.))
-                .child(theme::text("hardware latency"))
-                .child(
-                    control(
-                        latency,
-                        FilledSlider,
-                        "latency",
-                        Some(Codec::Unscaled(" ms")),
-                    )
-                    .w(px(128.)),
-                ),
-        )
-        .child(
-            row()
-                .child(control(compensate, Standard, "compensate", None))
-                .children(guard.map(|id| control(id, Standard, "feedback guard", None))),
-        );
+    let timing =
+        hex_widgets::device_compact_section(style, hex_widgets::DeviceSectionSurface::Rail)
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(4.))
+            .child(
+                row()
+                    .px(px(7.))
+                    .child(theme::text("hardware latency"))
+                    .child(
+                        control(
+                            latency,
+                            FilledSlider,
+                            "latency",
+                            Some(Codec::Unscaled(" ms")),
+                        )
+                        .w(px(128.)),
+                    ),
+            )
+            .child(
+                row()
+                    .child(control(compensate, Standard, "compensate", None))
+                    .children(guard.map(|id| control(id, Standard, "feedback guard", None))),
+            );
     crate::device_composition::body(active)
         .flex_col()
         .justify_between()
