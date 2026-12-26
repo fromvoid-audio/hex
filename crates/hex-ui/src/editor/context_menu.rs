@@ -188,6 +188,11 @@ pub(super) enum EditorContextAction {
         scene: SceneId,
         action: hex_project::SceneFollowAction,
     },
+    ConsoleClipLoop {
+        generation: u64,
+        revision: u64,
+        clip: ClipId,
+    },
     UtilityMode(UtilityModeAction),
     AddModulator(device_panel::AddModulatorAction),
     DeviceComparison(super::device_comparison::Intent),
