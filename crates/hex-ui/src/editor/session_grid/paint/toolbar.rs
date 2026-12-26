@@ -92,6 +92,20 @@ impl EditorView {
             ))
             .child(self.session_icon(
                 active_theme,
+                "+▶",
+                "save the clips playing now as a new scene",
+                "session-scene-from-playing",
+                cx.listener(move |view, _, _, cx| {
+                    if revision
+                        .is_some_and(|revision| view.session_callback_current(revision, generation))
+                    {
+                        view.save_playing_clips_as_scene();
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(self.session_icon(
+                active_theme,
                 "▶",
                 "launch selected scene",
                 "session-launch-selected-scene",

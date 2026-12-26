@@ -94,6 +94,7 @@ impl Project {
             session_cmd @ (ClipCommand::AddScene { .. }
             | ClipCommand::InsertScene { .. }
             | ClipCommand::DuplicateScene(_)
+            | ClipCommand::SceneFromClips { .. }
             | ClipCommand::MoveScene { .. }
             | ClipCommand::RenameScene { .. }
             | ClipCommand::SetSceneFollowAction { .. }

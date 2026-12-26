@@ -200,6 +200,7 @@ impl Command {
                 | ClipCommand::AddScene { .. }
                 | ClipCommand::InsertScene { .. }
                 | ClipCommand::DuplicateScene(..)
+                | ClipCommand::SceneFromClips { .. }
                 | ClipCommand::MoveScene { .. }
                 | ClipCommand::RenameScene { .. }
                 | ClipCommand::SetSceneFollowAction { .. }

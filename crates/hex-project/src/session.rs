@@ -265,6 +265,14 @@ impl SessionCell {
     pub fn content(&self) -> &SessionCellContent {
         &self.content
     }
+    /// The cell's clip, or `None` for a stop cell.
+    pub fn clip_id(&self) -> Option<ClipId> {
+        match &self.content {
+            SessionCellContent::Midi(clip) => Some(clip.id),
+            SessionCellContent::Audio(clip) => Some(clip.id),
+            SessionCellContent::Stop => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -315,6 +323,11 @@ pub(crate) fn apply(
             Ok(Created::Scene(id))
         }
         ClipCommand::DuplicateScene(scene) => duplicate_scene(project, scene),
+        ClipCommand::SceneFromClips {
+            name,
+            clips,
+            stopped,
+        } => scene_from_clips(project, name, &clips, &stopped),
         ClipCommand::MoveScene { scene, before } => move_scene(project, scene, before),
         ClipCommand::RenameScene { scene, name } => {
             crate::edit::name_valid(&name)?;

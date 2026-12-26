@@ -368,3 +368,67 @@ fn move_scene_uses_stable_targets_and_invalid_moves_preserve_redo() {
     assert_eq!(editor.project(), &current);
     assert!(editor.can_redo());
 }
+
+#[test]
+fn scene_from_clips_combines_rows_and_undo_removes_only_the_new_scene() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let tracks: Vec<_> = ["a", "b", "stopped", "arrangement"]
+        .iter()
+        .map(|name| add_track(&mut editor, name))
+        .collect();
+    let first = add_scene(&mut editor, "first");
+    let second = add_scene(&mut editor, "second");
+    let a = add_session_clip(&mut editor, tracks[0], first, "a1", beat(4));
+    let other = add_session_clip(&mut editor, tracks[0], second, "a2", beat(4));
+    let b = add_session_clip(&mut editor, tracks[1], second, "b2", beat(8));
+    let note = add_note(&mut editor, b, beat(1), beat(1), 48, 1, 108);
+    let before = editor.project().clone();
+    let combine = |clips: Vec<_>, stopped| {
+        Command::from(hex_project::ClipCommand::SceneFromClips {
+            name: "mix".into(),
+            clips,
+            stopped,
+        })
+    };
+    for refused in [
+        combine(vec![], vec![tracks[2]]),
+        combine(vec![a, other], vec![]),
+        combine(vec![a, a], vec![]),
+        combine(vec![a], vec![tracks[0]]),
+        combine(vec![a], vec![tracks[2], tracks[2]]),
+    ] {
+        assert!(editor.execute(refused).is_err());
+        assert_eq!(editor.project(), &before);
+    }
+
+    let Created::Scene(scene) = editor
+        .execute(combine(vec![b, a], vec![tracks[2]]))
+        .unwrap()
+    else {
+        panic!("scene expected")
+    };
+    let project = editor.project();
+    assert_eq!(scene_order(&editor), [first, second, scene]);
+    let copies = [
+        midi_cell(project, tracks[0], scene),
+        midi_cell(project, tracks[1], scene),
+    ];
+    assert_eq!(copies.map(|clip| clip.name()), ["a1", "b2"]);
+    assert_eq!(copies[1].source().notes()[0].pitch(), 48);
+    assert_ne!(copies[1].source().notes()[0].id(), note);
+    assert_eq!(
+        project.session_cell(tracks[2], scene),
+        Some(&SessionCellContent::Stop)
+    );
+    assert_eq!(project.session_cell(tracks[3], scene), None);
+    for (track, row) in [(tracks[0], first), (tracks[0], second), (tracks[1], second)] {
+        assert_eq!(
+            project.session_cell(track, row),
+            before.session_cell(track, row)
+        );
+    }
+    let restored = Project::from_snapshot(project.snapshot()).unwrap();
+    assert_eq!(&restored, project);
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot().scenes, before.snapshot().scenes);
+}
