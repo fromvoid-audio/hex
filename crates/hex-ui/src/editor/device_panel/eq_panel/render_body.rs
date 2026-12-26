@@ -392,7 +392,10 @@ pub(in crate::editor::device_panel) fn render_body(
     let mut band = div()
         .flex()
         .flex_col()
-        .gap(px(3.))
+        // Reserve the same five rows for every shape so the output divider
+        // stays put when a notch or an empty selection needs fewer controls.
+        .min_h(px(102.))
+        .gap(px(5.))
         .child(hex_widgets::device_divider(style).w_full().h(px(1.)));
     if let Some((index, node)) = selected_band {
         let id = node.id;
@@ -518,16 +521,10 @@ pub(in crate::editor::device_panel) fn render_body(
         div()
             .flex()
             .flex_col()
-            .h_full()
-            .gap(px(6.))
+            .gap(px(8.))
             .child(toolbar)
             .child(band)
-            .child(
-                hex_widgets::device_divider(style)
-                    .w_full()
-                    .h(px(1.))
-                    .mt_auto(),
-            ),
+            .child(hex_widgets::device_divider(style).w_full().h(px(1.))),
         footer,
     )
     .debug_selector(move || format!("eq-sidebar-{}", device.value()));
