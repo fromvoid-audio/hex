@@ -11,6 +11,7 @@ use std::path::Path;
 pub(super) struct Transfer {
     pub(super) placement: Option<library::Placement>,
     next_id: u64,
+    retained_clip_ids: usize,
     scenes: Vec<Scene>,
 }
 
@@ -120,6 +121,21 @@ impl Project {
             crate::DeviceOutputDestination::Main => true,
             crate::DeviceOutputDestination::Return(_) => false,
         });
+        // A retained clip names its original placement in the source project.
+        // Repeated reads of that placement must share one destination identity.
+        // Event and root IDs, in contrast, are local to their event sequence.
+        let mut retained = BTreeMap::new();
+        let mut map_retained = |id: ClipId| {
+            if id.value() == 0 || id.value() >= source.next_identity() {
+                return Err(Invalid("invalid retained clip identity in imported track"));
+            }
+            match retained.entry(id) {
+                std::collections::btree_map::Entry::Occupied(entry) => Ok(*entry.get()),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    Ok(*entry.insert(ClipId(ids.allocate_id()?)))
+                }
+            }
+        };
         for track in &mut copy.tracks {
             track.sends.clear();
             track.send_lanes.clear();
@@ -134,7 +150,7 @@ impl Project {
                 frozen.asset = map(frozen.asset)?;
             }
             for clip in &mut track.content.audio_clips {
-                rebind_clip(clip, &map)?;
+                rebind_clip(clip, &map, &mut map_retained)?;
             }
             for device in &mut track.devices {
                 rebind_device(device, &map)?;
@@ -182,6 +198,7 @@ impl Project {
         copy.transfer = Some(Transfer {
             placement,
             next_id: self.next_identity(),
+            retained_clip_ids: retained.len(),
             scenes,
         });
         Ok(copy)
@@ -210,6 +227,9 @@ impl TrackClipboard {
                 return Err(Invalid("track asset identity conflict"));
             }
         }
+        if transfer.retained_clip_ids != 0 {
+            project.allocate_id_range(transfer.retained_clip_ids)?;
+        }
         for scene in &transfer.scenes {
             if project.allocate_id()? != scene.id().value() {
                 return Err(Invalid("track scene identity conflict"));
@@ -223,6 +243,7 @@ impl TrackClipboard {
 fn rebind_clip(
     clip: &mut crate::Clip,
     map: &impl Fn(AssetId) -> Result<AssetId, Invalid>,
+    map_retained: &mut impl FnMut(ClipId) -> Result<ClipId, Invalid>,
 ) -> Result<(), Invalid> {
     clip.asset = map(clip.asset)?;
     if clip.has_retained_audio_roots()
@@ -230,7 +251,8 @@ fn rebind_clip(
         && let Some(events) = &mut Arc::make_mut(&mut Arc::make_mut(edit).domain).events
     {
         for root in &mut Arc::make_mut(events).sources {
-            rebind_clip(&mut root.clip, map)?;
+            root.clip.id = map_retained(root.clip.id)?;
+            rebind_clip(&mut root.clip, map, map_retained)?;
         }
     }
     Ok(())
