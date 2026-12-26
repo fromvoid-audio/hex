@@ -171,6 +171,7 @@ impl EditorView {
                 self.timeline_nav.sections.selection = vec![kept.id()];
                 self.sync_section_focus_cursor_checkpoint();
             }
+            self.follow_placed_scenes(event);
             let cut_time_start = match self
                 .timeline_nav
                 .sections
@@ -188,6 +189,7 @@ impl EditorView {
                 && let Some(pending) = self.timeline_nav.sections.pending.as_mut()
                 && let Some(captured) = pending.cut_clipboard.take()
             {
+                self.timeline_nav.sections.copied_scenes = None;
                 self.timeline_nav.sections.clipboard = Some(captured);
                 if let Some(beat) = pending.cut_cursor.take() {
                     self.timeline_nav.sections.cursor = Some(SectionCursor {

@@ -85,6 +85,7 @@ pub(crate) fn exchange(
                 source_end: commands::console_audio_copy_end(clip)?,
                 loop_range: None,
                 gain: clip.gain(),
+                follow: None,
             })
         } else {
             let clip = project
@@ -98,6 +99,7 @@ pub(crate) fn exchange(
                 playback_offset: clip.playback_offset(),
                 volume: clip.volume().clone(),
                 source: clip.source.clone(),
+                follow: None,
             };
             if crate::console_to_arrangement::arrangement_midi_duration(&midi)?
                 != clip.length().raw()

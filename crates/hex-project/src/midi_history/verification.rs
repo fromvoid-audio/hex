@@ -364,12 +364,14 @@ impl<'a> MidiPlacement<'a> {
                     flavor,
                     source: _,
                     volume,
+                    follow,
                 } = a;
                 *active == b.active
                     && *playback_offset == b.playback_offset
                     && *id == b.id
                     && *name == b.name
                     && *flavor == b.flavor
+                    && *follow == b.follow
                     && (volume_edit || volume == &b.volume)
             }
             _ => false,

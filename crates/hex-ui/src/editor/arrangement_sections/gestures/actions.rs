@@ -110,6 +110,9 @@ impl EditorView {
         marker_only: bool,
         window: &Window,
     ) -> bool {
+        if self.delete_scene_time(window) {
+            return true;
+        }
         let Some(id) = self.timeline_nav.sections.selected else {
             return false;
         };
@@ -133,6 +136,9 @@ impl EditorView {
         true
     }
     pub(in crate::editor) fn duplicate_section(&mut self, window: &Window) -> bool {
+        if self.duplicate_scene_time(window) {
+            return true;
+        }
         if !self.section_has_focus(window) {
             return false;
         }
@@ -161,6 +167,9 @@ impl EditorView {
     /// Never fall through to clip splitting after a section-context refusal.
     pub(in crate::editor) fn split_section_at_cursor(&mut self, window: &Window) -> bool {
         if self.timeline_nav.sections.naming() {
+            return true;
+        }
+        if self.split_scene_time(window) {
             return true;
         }
         if !self.section_has_focus(window) || self.selected_time_span().is_some() {
@@ -410,6 +419,7 @@ impl EditorView {
             | hex_project::SectionCommand::ReplaceArrangementSection { .. }
             | hex_project::SectionCommand::PasteArrangementSection { .. }
             | hex_project::SectionCommand::SplitArrangementSection { .. }
+            | hex_project::SectionCommand::EditSceneTime(_)
             | hex_project::SectionCommand::MergeArrangementSections(_) => {
                 match state.project.preview_arrangement_section_edit(&command) {
                     Ok(preview) => {

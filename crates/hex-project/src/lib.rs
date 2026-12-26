@@ -70,7 +70,8 @@ pub use arrangement_locators::{
 mod arrangement_sections;
 pub use arrangement_sections::{
     ArrangementSection, ArrangementSectionSnapshot, AutoFirstSection, AutoFirstSectionSnapshot,
-    MAX_ARRANGEMENT_SECTIONS, SectionClipboard, SectionReorderPreview, SectionSplicePreview,
+    MAX_ARRANGEMENT_SECTIONS, SceneTimeClipboard, SceneTimeEdit, SectionClipboard,
+    SectionReorderPreview, SectionSplicePreview,
 };
 mod audio_event_fade;
 mod audio_events;
@@ -290,9 +291,10 @@ mod session;
 mod snapshot;
 mod split_tracks;
 pub use session::{
+    ClipFollowAction, ClipFollowActionSnapshot, ClipFollowTarget, MAX_CLIP_FOLLOW_PASSES,
     MAX_SCENE_FOLLOW_BARS, Scene, SceneFollowAction, SceneFollowActionSnapshot, SceneTimeline,
     SessionAudioClip, SessionAudioLoop, SessionCell, SessionCellContent, SessionGrid,
-    SessionMidiClip, SessionSceneTarget, session_audio_source_frame,
+    SessionMidiClip, SessionSceneTarget, TrackFollowOrder, session_audio_source_frame,
 };
 pub mod timebase;
 pub use edit::{

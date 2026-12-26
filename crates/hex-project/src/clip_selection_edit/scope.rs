@@ -204,6 +204,7 @@ impl Command {
                 | ClipCommand::MoveScene { .. }
                 | ClipCommand::RenameScene { .. }
                 | ClipCommand::SetSceneFollowAction { .. }
+                | ClipCommand::SetClipFollowAction { .. }
                 | ClipCommand::RemoveScene(..)
                 | ClipCommand::CreateSessionMidiClip { .. }
                 | ClipCommand::CreateSessionAudioClip { .. }
@@ -297,6 +298,7 @@ impl Command {
                 | SectionCommand::ReplaceArrangementSection { .. }
                 | SectionCommand::PasteArrangementSection { .. }
                 | SectionCommand::SplitArrangementSection { .. }
+                | SectionCommand::EditSceneTime(_)
                 | SectionCommand::MergeArrangementSections(_) => ClipCommandScope::Unrelated,
             },
             Self::Routing(c) => match c.as_ref() {

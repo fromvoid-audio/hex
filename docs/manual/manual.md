@@ -266,6 +266,7 @@ a scene is a named section of the song, such as a verse. scenes sit in the lane 
 
 - click in the scene lane and press `e` to split a scene. `command+r` renames it.
 - select time below the scene headers on **main** and press `g` to create a scene in a gap or merge two or more scenes. the clips stay in place.
+- the clip shortcuts work on that selection too: `command+x`, `command+c`, `command+v`, `command+d`, `delete` and `e` to split at its edges. drag its top edge to move the scenes, with `option` to copy them. only the scenes change. the clips, automation and tempo stay in place.
 - drag a scene's header to move the section with its clips, automation and tempo.
 - hold `option` while dragging to copy it. drop it on another scene to replace that one.
 - hold `command+option` while dragging to move only the marker. `command+option+backspace` removes the marker and keeps the music.
@@ -294,6 +295,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
 - a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.
+- right-click a clip and choose **follow with…** to pick the clip on its track that plays next. open the menu again to set how many passes a looping clip plays first. the clip shows ↓ and the number of passes. launching or stopping something on that track cancels the wait.
 - a playing clip shows its position as a line along the bottom and counts finished repeats, such as ×3. a clip waiting to launch counts down the beats, such as -2.
 - click **+▶** in the console toolbar to save the clips playing now as a new scene. the copies are independent. stopped tracks stop when you launch it, and tracks playing the arrangement keep doing so.
 - each track plays one clip at a time. launched clips replace that track's arrangement until you click **↩** in the console toolbar, which returns every track.
@@ -1488,6 +1490,8 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | --- | --- |
 | split a scene on main | `e` |
 | create or merge scenes from a main selection | `g` |
+| cut, copy, paste, duplicate, delete or split a main selection | the clip shortcuts |
+| move / copy a main selection | drag / `option`-drag its top edge |
 | rename a scene | `command+r` |
 | copy / cut / paste arrangement scenes | `command+c` / `command+x` / `command+v` |
 | duplicate selected arrangement scenes | `command+d` |
@@ -1665,6 +1669,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 ### arrangement and editing
 
 - drag below scene headers on **main** to select scene time alone. press `g` to create a scene in a gap or merge selected scenes.
+- cut, copy, paste, duplicate, split, delete or drag scenes selected on **main**. the clips stay in place.
 - drag either beat ruler to select time across every track, including hidden tracks.
 - see bars, beats and subdivisions more clearly. the adaptive grid follows bar boundaries when zoomed out in 3/4, 6/8 and 7/8.
 - split close to a clip edge. hex removes pieces shorter than a 1/128 note and keeps the original if every piece would be too short.
