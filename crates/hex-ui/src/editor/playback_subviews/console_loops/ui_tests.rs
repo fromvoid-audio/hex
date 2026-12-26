@@ -109,7 +109,10 @@ fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut
     wait(&mut visual, cx, "both launches", &|visual| {
         (0..2).all(|cell| shown(visual, cell).bar.is_some())
     });
-    editor.update(&mut visual, |view, _| view.toggle_play());
+    editor.update(&mut visual, |view, _| {
+        let control = &view.audio.as_ref().unwrap().control;
+        control.command(hex_engine::PlaybackCommand::Play).unwrap();
+    });
     wait(&mut visual, cx, "a repeat of the long loop", &|visual| {
         shown(visual, 1).repeats == 1
     });
