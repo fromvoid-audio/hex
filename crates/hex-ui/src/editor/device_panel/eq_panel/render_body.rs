@@ -392,9 +392,6 @@ pub(in crate::editor::device_panel) fn render_body(
     let mut band = div()
         .flex()
         .flex_col()
-        // Reserve the same five rows for every shape so the output divider
-        // stays put when a notch or an empty selection needs fewer controls.
-        .min_h(px(102.))
         .gap(px(5.))
         .child(hex_widgets::device_divider(style).w_full().h(px(1.)));
     if let Some((index, node)) = selected_band {
@@ -505,8 +502,19 @@ pub(in crate::editor::device_panel) fn render_body(
             );
     }
 
+    // Keep the output separator anchored to the fixed footer, outside the
+    // scrollable band controls that change height with the filter shape.
     let footer = row()
+        .relative()
         .debug_selector(move || format!("eq-footer-{}", device.value()))
+        .child(
+            hex_widgets::device_divider(style)
+                .absolute()
+                .left_0()
+                .top(px(-10.))
+                .w_full()
+                .h(px(1.)),
+        )
         .child(control(
             view,
             cx,
@@ -523,8 +531,7 @@ pub(in crate::editor::device_panel) fn render_body(
             .flex_col()
             .gap(px(8.))
             .child(toolbar)
-            .child(band)
-            .child(hex_widgets::device_divider(style).w_full().h(px(1.))),
+            .child(band),
         footer,
     )
     .debug_selector(move || format!("eq-sidebar-{}", device.value()));
