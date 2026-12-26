@@ -4755,3 +4755,52 @@ fn schema182_clip_follow_actions_round_trip_and_refuse_a_downgrade() {
         .retain(|capability| capability != "clip_follow_action");
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }
+
+#[test]
+fn schema183_random_pools_round_trip_and_refuse_a_downgrade() {
+    use hex_project::{ClipCommand, ClipFollowAction, ClipFollowTarget};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let add_track = hex_project::MidiCommand::AddMidiTrack {
+        name: "drums".into(),
+    };
+    let Created::Track(track) = editor.execute(Command::from(add_track)).unwrap() else {
+        panic!("track")
+    };
+    for repeat in [true, false] {
+        let add_scene = ClipCommand::AddScene { name: "one".into() };
+        let Created::Scene(scene) = editor.execute(Command::from(add_scene)).unwrap() else {
+            panic!("scene")
+        };
+        let create = ClipCommand::CreateSessionMidiClip {
+            track,
+            scene,
+            name: "beat".into(),
+            source_length: BeatTime::from_quarters(4).unwrap(),
+        };
+        let Created::SessionClip(clip) = editor.execute(Command::from(create)).unwrap() else {
+            panic!("clip")
+        };
+        let action = Some(ClipFollowAction::new(2, ClipFollowTarget::Pool { repeat }).unwrap());
+        let set = ClipCommand::SetClipFollowAction { clip, action };
+        editor.execute(Command::from(set)).unwrap();
+    }
+    let project = editor.project();
+    let encoded = crate::encode(project).unwrap();
+    let json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::CLIP_FOLLOW_POOL_SCHEMA_VERSION);
+    assert_eq!(&crate::decode(&encoded).unwrap(), project);
+
+    let mut both = json.clone();
+    both["project"]["clip_follow_actions"][0]["target"] = 1.into();
+    let error = crate::decode(&serde_json::to_vec(&both).unwrap()).unwrap_err();
+    assert!(
+        error.to_string().contains("both a clip and a pool"),
+        "{error}"
+    );
+
+    let mut older = json;
+    older["version"] = (crate::CLIP_FOLLOW_POOL_SCHEMA_VERSION - 1).into();
+    let capabilities = older["capabilities"].as_array_mut().unwrap();
+    capabilities.retain(|capability| capability != "clip_follow_pool");
+    assert!(crate::decode(&serde_json::to_vec(&older).unwrap()).is_err());
+}

@@ -22,6 +22,7 @@ impl SessionPlayback {
             input.rendered = false;
         }
         self.clocks.performance_frame = 0;
+        self.clocks.run = self.clocks.run.wrapping_add(1);
         self.clocks.arrangement_frame = 0;
         self.clocks.arrangement_loop_pass = 0;
         self.clocks.anchor = None;

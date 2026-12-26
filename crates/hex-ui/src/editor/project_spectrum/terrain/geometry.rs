@@ -1,9 +1,10 @@
 //! The height and frequency transforms are visual weights, not loudness units.
 use super::analysis::{BANDS, Column};
+use super::highlights::Activity;
 use std::collections::VecDeque;
 
 pub(super) const ROWS: usize = 36;
-const LIMIT: usize = 510;
+pub(super) const LIMIT: usize = 510;
 
 fn log_position(hz: f32) -> f32 {
     (hz / 25.0).ln() / 640.0_f32.ln()
@@ -117,18 +118,23 @@ impl Mapping {
 pub(super) struct Slice {
     pub raw: Column,
     pub z: [f32; ROWS + 1],
+    pub activity: Activity,
 }
 
 #[derive(Clone)]
 pub(super) struct Surface {
     pub columns: VecDeque<Slice>,
     pub mapping: Mapping,
+    pub colors: Vec<(u64, u32)>,
+    pub spotlight: Option<u64>,
 }
 
 impl Surface {
     pub fn new(upper: f32) -> Self {
         Self {
             columns: VecDeque::new(),
+            colors: Vec::new(),
+            spotlight: None,
             mapping: Mapping {
                 upper,
                 focus: Focus::All,
@@ -140,11 +146,32 @@ impl Surface {
     }
 
     pub fn push(&mut self, raw: Column) {
+        self.push_mix(raw, Activity::default());
+    }
+
+    pub fn push_mix(&mut self, raw: Column, activity: Activity) {
         if self.columns.len() == LIMIT {
             self.columns.pop_front();
         }
         let z = self.mapping.heights(&raw);
-        self.columns.push_back(Slice { raw, z });
+        self.columns.push_back(Slice { raw, z, activity });
+    }
+
+    pub fn band(&self, y: f32) -> usize {
+        self.mapping
+            .index(self.mapping.frequency(y.clamp(0., 1.)))
+            .round() as usize
+    }
+
+    pub fn track_at(&self, x: f32, y: f32, count: usize) -> Option<u64> {
+        let t = (x.clamp(0., 1.) * (count - 1) as f32).round() as usize;
+        let idx = (self.columns.len() + t).checked_sub(count)?;
+        let (id, _) = self
+            .columns
+            .get(idx)?
+            .activity
+            .at(self.band(y), self.spotlight)?;
+        Some(id)
     }
 
     /// Rebuild older slices only when the user changes a display parameter.
