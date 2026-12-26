@@ -236,6 +236,10 @@ pub(crate) fn channel_with_interface_and_buffer(
 impl Callback {
     /// Attach a control-created lock-free DSP wave worker pool before callback exposure.
     pub fn attach_worker_pool_on_control(&mut self, pool: crate::worker_pool::AudioWorkerPool) {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        self.plugins
+            .native_sources_mut()
+            .attach_callback_wave(pool.callback_wave.clone());
         self.transport.set_wave_pool(Some(pool));
     }
 
@@ -250,6 +254,18 @@ impl Callback {
 
     pub(crate) fn worker_timing(&self) -> Option<crate::audio_diagnostics::WorkerTiming> {
         self.transport.wave_pool()?.callback_timing()
+    }
+
+    #[cfg(all(
+        test,
+        feature = "allocation-probe",
+        target_os = "macos",
+        target_arch = "aarch64"
+    ))]
+    pub(crate) fn native_sources_for_test(
+        &mut self,
+    ) -> &mut crate::candidate_custody::NativeEndpointBank {
+        self.plugins.native_sources_mut()
     }
 
     #[cfg(test)]

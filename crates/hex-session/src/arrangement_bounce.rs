@@ -31,7 +31,7 @@ pub(crate) use console::console_midi_clip;
 pub(crate) use execute::{BounceJobSpec, ParallelBounceSpec};
 pub(crate) use isolate::isolated;
 pub(crate) use parallel::{PrepareBounceError, PreparedBounceMedia, PreparedBounceWork};
-pub(crate) use sample_collection::SampleCollection;
+pub(crate) use sample_collection::{SampleCollection, SampleTarget};
 pub use streamed::{StreamedBounceRequest, StreamedBouncer};
 
 #[cfg(test)]

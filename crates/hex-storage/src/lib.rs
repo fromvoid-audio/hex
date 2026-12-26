@@ -18,6 +18,7 @@ pub mod device_packages;
 pub mod factory_library;
 mod files;
 mod journal;
+pub mod library_item;
 pub mod preset;
 pub mod project_folder;
 pub mod project_name;
