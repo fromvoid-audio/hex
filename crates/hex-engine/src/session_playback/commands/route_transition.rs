@@ -229,7 +229,7 @@ impl SessionPlayback {
         Ok(())
     }
 
-    pub(super) fn set_route(
+    pub(in crate::session_playback) fn set_route(
         &mut self,
         index: usize,
         target: RouteTarget,
