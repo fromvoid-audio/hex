@@ -74,6 +74,12 @@ fn chorus_panel_fits_track_and_return_and_drag_commits_one_undoable_edit(cx: &mu
                 + device_meter::WIDTH)
         );
         assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
+        let motion = visual
+            .debug_bounds(Box::leak(
+                format!("chorus-voices-{}", dev.value()).into_boxed_str(),
+            ))
+            .expect("stereo delay motion");
+        assert!(motion.size.width >= px(235.) && motion.size.height >= px(64.));
         for parameter in 1..=8 {
             let control = visual
                 .debug_bounds(Box::leak(
@@ -81,6 +87,7 @@ fn chorus_panel_fits_track_and_return_and_drag_commits_one_undoable_edit(cx: &mu
                 ))
                 .expect("chorus control");
             assert!(control.origin.x >= body.origin.x);
+            assert!(!control.intersects(&motion));
             assert!(control.origin.y >= body.origin.y);
             assert!(control.origin.x + control.size.width <= body.origin.x + body.size.width);
             assert!(control.origin.y + control.size.height <= body.origin.y + body.size.height);

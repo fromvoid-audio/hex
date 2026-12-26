@@ -153,3 +153,18 @@ fn clicking_a_header_under_a_scene_range_selects_that_scene(cx: &mut TestAppCont
         assert_eq!(*project, before);
     });
 }
+
+#[gpui::test]
+fn a_scene_range_is_drawn_over_the_scenes_it_covers(cx: &mut TestAppContext) {
+    let (mut visual, _editor, _) = selected(cx, (1, 6));
+    let orders = |visual: &mut VisualTestContext, name: &'static str| {
+        let layers = visual.rendered_quad_paint_layers(name, false);
+        let orders: Vec<_> = layers.iter().map(|(order, _)| *order).collect();
+        assert!(!orders.is_empty(), "{name} is not painted");
+        orders
+    };
+    let selection = orders(&mut visual, "main-project-time-selection");
+    // The seam on beat 4 lies inside the range.
+    let scene = orders(&mut visual, "arrangement-section-trailing-0");
+    assert!(selection.iter().min() > scene.iter().max());
+}
